@@ -309,10 +309,13 @@ def _registered(manifest) -> Dict[str, object]:
     return found
 
 
-def _carried(manifest, registered: Dict[str, object]) -> None:
+def _carried(release, registered: Dict[str, object]) -> None:
     """Every side file and value key the manifest writes reaches a release, or `Refused`: a signed key no PEP holds would
     read as enforced and be dropped. A side file is read by a target that lists it in `manifest_inputs`. A value key is
-    carried by a target that lists it in `manifest_values`, at that value only, by every target that lists it."""
+    carried by a target that lists it in `manifest_values`, at that value only, by every target that lists it. A kind
+    whose carried value depends on the release lists a function of (release, written value) instead, which answers
+    None when the release carries the value and the reason otherwise."""
+    manifest = release.manifest
     from prismpath.kernel import policy_manifest
     inputs = {key for kind in registered.values() for key in kind.manifest_inputs}
     for key in sorted(manifest.files):
@@ -327,7 +330,11 @@ def _carried(manifest, registered: Dict[str, object]) -> None:
             raise Refused(kinds.BAD_FORMAT, f"policy.{key}: no PEP holds this yet, no artifact of a "
                                             f"{', '.join(manifest.targets)} release carries it, so it is not sealed")
         for name, value in carriers:
-            if not _same_value(manifest.values[key], value):
+            if callable(value):
+                why = value(release, manifest.values[key])
+                if why is not None:
+                    raise Refused(kinds.BAD_FORMAT, f"policy.{key}: {why}")
+            elif not _same_value(manifest.values[key], value):
                 raise Refused(kinds.BAD_FORMAT, f"policy.{key} is not the value a {name} release carries; no artifact "
                                                 f"of a release holds another value yet, so it is not sealed")
 
@@ -394,7 +401,7 @@ def seal_manifest(release, signers: List[Signer], *, held: Optional[str] = None)
     from prismpath.distribution import widening
     manifest = release.manifest
     registered = _registered(manifest)
-    _carried(manifest, registered)
+    _carried(release, registered)
     bodies = {}
     for target, kind in registered.items():
         derived = dict(kind.derive(release))

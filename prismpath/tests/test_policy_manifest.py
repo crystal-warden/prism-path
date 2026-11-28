@@ -58,7 +58,9 @@ def test_the_shipped_starter_manifest_reads_and_writes_no_value_key_a_pep_does_n
     manifest = pm.parse((POLICY / "agent_default.policy.md").read_text(encoding="utf-8"))
     assert (manifest.stream, manifest.seq, manifest.targets, manifest.valid_days) == ("agent-default", 1, ("agent",), 90)
     assert manifest.files == {}                                                   # hosts empty, zones absent
-    assert not set(manifest.values) & set(pm.VALUE_KEYS)       # no artifact of a release holds a value key yet
+    # only the Context Cloud requirements, at the defaults every agent PEP runs (test_manifest_migration.py)
+    assert {k: manifest.values[k] for k in set(manifest.values) & set(pm.VALUE_KEYS)} == \
+        {"cc_required_certainty": "likely", "cc_engine_agreement": 1}
     assert manifest.widens is True and manifest.replaces == ""
 
 

@@ -280,6 +280,7 @@
       "agent/landlock.py",
       "agent/launcher.py",
       "agent/local_route.py",
+      "agent/manifest_home.py",
       "agent/mcp_map.py",
       "agent/mcp_proxy.py",
       "agent/observe.py",

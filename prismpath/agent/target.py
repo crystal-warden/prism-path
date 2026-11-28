@@ -88,7 +88,13 @@ def monotone(loaded, bound) -> List[Tuple[Where, str]]:
             continue
         others = [(n, g) for n, g in zip(names, groups) if n != name]
         bad = set()
-        for combo in itertools.product(*(g for _n, g in others)):
+        fast = [counterexample(loaded, name, value, have.restrictive,
+                                lambda at_value, at_other: at_value == "allow" and at_other != "allow")
+                for value in have.no_evidence]
+        if all(found is not NotImplemented for found in fast):
+            bad = {value for value, found in zip(have.no_evidence, fast) if found is not None}
+            others = None                   # answered: the walk below has nothing to do
+        for combo in (itertools.product(*(g for _n, g in others)) if others is not None else ()):
             reading = {n: members[0] for (n, _g), members in zip(others, combo)}
             reading.update(constant)
             for value in have.no_evidence:
@@ -109,6 +115,107 @@ def monotone(loaded, bound) -> List[Tuple[Where, str]]:
 
 
 ORDER = {"refuse": 0, "escalate": 1, "allow": 2}
+_UNKNOWN = object()
+
+
+def _holds(when, assign):
+    """A rule condition's truth under a partial reading: True, False, or `_UNKNOWN` when a field it needs is not yet
+    assigned. Raises KeyError for a form this does not read, so the caller walks every class instead."""
+    head = when[0]
+    if head == "always":
+        return True
+    if head == "never":
+        return False
+    if head == "not":
+        inner = _holds(when[1], assign)
+        return inner if inner is _UNKNOWN else not inner
+    if head in ("and", "or"):
+        unknown = False
+        for part in when[1:]:
+            value = _holds(part, assign)
+            if value is _UNKNOWN:
+                unknown = True
+            elif value is (head == "or"):
+                return value
+        return _UNKNOWN if unknown else head == "and"
+    if head not in ("cmp", "in", "truthy") or when[1] not in assign:
+        if head in ("cmp", "in", "truthy"):
+            return _UNKNOWN
+        raise KeyError(head)
+    value = assign[when[1]]
+    if head == "truthy":
+        return bool(value)
+    if head == "in":
+        return value in [const[1] for const in when[2]]
+    _cmp, _field, op, (_kind, const) = when
+    return {"==": value == const, "!=": value != const, ">=": value >= const, ">": value > const,
+            "<=": value <= const, "<": value < const}[op]
+
+
+def _first(rules, assign):
+    """The kind of the first rule that holds under a partial reading, `refuse` when none can, or (`_UNKNOWN`, the
+    first rule whose truth is not yet known)."""
+    for when, kind in rules:
+        value = _holds(when, assign)
+        if value is _UNKNOWN:
+            return _UNKNOWN, when
+        if value:
+            return kind, None
+    return "refuse", None
+
+
+def counterexample(loaded, name, value, other, worse):
+    """A reading of the policy's finite domain, as {field: value}, at which `worse(kind at value, kind at other)` holds
+    for the field `name`, each kind confirmed by `Policy.decide`, or None when there is none. A search over the classes
+    of the other fields that branches only on a field a rule still needs and stops when both kinds are known, so a
+    policy the size of a starter is answered in a fraction of a second, not by walking a million readings. Returns
+    `NotImplemented` when a rule has a form the search does not read, and the caller walks every class instead."""
+    from prismpath.kernel import domain as kdomain
+    from prismpath.kernel.decision import target_decision
+    doc, domain = loaded.doc, loaded.domain
+    names, constant, groups = kdomain.domain_classes([doc], domain, (name,))
+    classes = {n: g for n, g in zip(names, groups) if n != name}
+    rules = []
+    for rule in doc["rules"]:
+        decided = target_decision(rule["target"])
+        if decided is None:
+            return NotImplemented
+        rules.append((rule["when"], decided[0]))
+
+    def complete(assign):
+        """A produced completion of `assign` (field -> class) whose kinds `Policy.decide` confirms, or None."""
+        import itertools
+        rest = [n for n in classes if n not in assign]
+        for combo in itertools.product(*(classes[n] for n in rest)):
+            chosen = {**assign, **dict(zip(rest, combo))}
+            full = {n: members[0] for n, members in chosen.items()}
+            if profile_unproduced(list(chosen) + [name], tuple(list(chosen.values()) + [[value]])):
+                continue
+            reading = {**constant, **full}
+            at_value = loaded.decide(loaded.reading_bytes({**reading, name: value})).kind
+            at_other = loaded.decide(loaded.reading_bytes({**reading, name: other})).kind
+            if worse(at_value, at_other):
+                return {**reading, name: value}
+        return None
+
+    def search(assign):
+        at = {n: members[0] for n, members in assign.items()}
+        kind_value, need_value = _first(rules, {**at, name: value})
+        kind_other, need_other = _first(rules, {**at, name: other})
+        if kind_value is not _UNKNOWN and kind_other is not _UNKNOWN:
+            return complete(assign) if worse(kind_value, kind_other) else None
+        need = need_value if kind_value is _UNKNOWN else need_other
+        field = next(n for n in sorted(kdomain.names_read(need, doc["fields"])) if n in classes and n not in assign)
+        for members in classes[field]:
+            found = search({**assign, field: members})
+            if found is not None:
+                return found
+        return None
+
+    try:
+        return search({})
+    except (KeyError, StopIteration, TypeError, ValueError, IndexError):
+        return NotImplemented
 
 
 def dominance(loaded, bound) -> List[Tuple[Where, str]]:
@@ -135,7 +242,13 @@ def dominance(loaded, bound) -> List[Tuple[Where, str]]:
         others = [(n, g) for n, g in zip(names, groups) if n != name]
         values = [members[0] for members in groups[list(names).index(name)]]
         bad = None
-        for combo in itertools.product(*(g for _n, g in others)):
+        fast = [(value, counterexample(loaded, name, value, have.restrictive,
+                                        lambda at_value, at_other: ORDER[at_value] < ORDER[at_other]))
+                for value in values if value != have.restrictive]
+        if all(found is not NotImplemented for _v, found in fast):
+            bad = next((value for value, found in fast if found is not None), None)
+            others = None                   # answered: the walk below has nothing to do
+        for combo in (itertools.product(*(g for _n, g in others)) if others is not None else ()):
             reading = {n: members[0] for (n, _g), members in zip(others, combo)}
             reading.update(constant)
             chosen = {n: members for (n, _g), members in zip(others, combo)}

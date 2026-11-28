@@ -102,7 +102,13 @@ def load_checked(home: Path):
     the authority key (`home.load_checked`). Raises with the reason otherwise; the hook answers that reason with a
     deny. A home that follows a stream reads its committed release instead (`load_distributed`)."""
     from prismpath.agent.run import RunStore
-    return onion_home.load_checked(home), RunStore(home / RUNS_DIR)
+    from prismpath.agent import manifest_home
+    policy = onion_home.load_checked(home)
+    try:
+        manifest_home.terms(home, policy.image)     # a recorded manifest verifies again, or nothing is decided
+    except manifest_home.ManifestHomeError as exc:
+        raise AgentError(str(exc)) from None
+    return policy, RunStore(home / RUNS_DIR)
 
 
 # --------------------------------------------------------------------------------------------- settings
@@ -227,7 +233,8 @@ def follow(project: Path, stream: str, anchor: Optional[Path], fingerprint: Opti
 
 
 CUSTOM = "custom"                     # the name `init` and `status` give a recorded image that is no starter
-POLICY_SUFFIXES = (".rules.md", ".core.json")
+MANIFEST = "manifest"                 # the name `init` gives a policy recorded from a policy manifest
+POLICY_SUFFIXES = (".rules.md", ".core.json", ".policy.md")
 
 
 def custom_image(path: Path) -> Tuple[bytes, List[str]]:
@@ -275,6 +282,76 @@ def custom_image(path: Path) -> Tuple[bytes, List[str]]:
     return image, warnings
 
 
+def _copy_manifest(source: Path, target_dir: Path) -> Path:
+    """Copy the manifest at `source` and every file it names, each confined to the manifest's directory, into
+    `target_dir`. AgentError when one does not read or is not there."""
+    from prismpath.agent import manifest_home
+    from prismpath.kernel import policy_manifest
+    try:
+        text = source.read_bytes().decode("utf-8")
+        manifest = policy_manifest.parse(text, str(source))
+    except (OSError, UnicodeDecodeError) as error:
+        raise AgentError(f"{source}: {getattr(error, 'strerror', None) or error}") from None
+    except policy_manifest.ManifestError as error:
+        raise AgentError("the manifest does not read\n" + "\n".join(error.lines())) from None
+    (target_dir / source.name).write_text(text, encoding="utf-8")
+    for name in (manifest.rules, manifest.image, *(ref.path for ref in manifest.files.values())):
+        data = manifest_home.read_beside(source.parent, name)
+        if data is None:
+            raise AgentError(f"{name}, which the manifest names, is not a file beside it of at most 16 MiB")
+        out = target_dir / name
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(data)
+    return target_dir / source.name
+
+
+def record_manifest(home: Path, source: Path):
+    """`agent init --policy NAME.policy.md`: copy the manifest and its files into the home, sign the copy with the home's
+    authority key at `policy.seq`, check it as `prismpath policy manifest check` checks it (the agent target alone,
+    the target's compile checks with the points it names among them), and put it in place of any manifest recorded
+    before. Returns (image, terms); AgentError, with the recorded manifest left as it was, when anything does not hold."""
+    import shutil
+    import tempfile
+    from prismpath.agent import manifest_home
+    from prismpath.distribution import manifest_cli
+    from prismpath.hotswap import flow_authority
+    from prismpath.kernel import policy_manifest
+    priv, pub = (str(path) for path in _key_paths(home, "authority"))
+    staging = Path(tempfile.mkdtemp(prefix=manifest_home.MANIFEST_DIR + ".", dir=home))
+    try:
+        os.chmod(staging, 0o700)
+        copy = _copy_manifest(Path(source), staging)
+        manifest = policy_manifest.parse(copy.read_text(encoding="utf-8"), str(copy))
+        flow_authority.sign_flow(str(copy), manifest.seq, priv, pub)
+        try:
+            done = manifest_cli.examine(str(copy), [pub])
+        except manifest_cli.Unreadable as error:
+            raise AgentError("\n".join(error.lines)) from None
+        if done.findings or done.release is None:
+            raise AgentError("the manifest does not hold\n" + "\n".join(f.render(Path(source).name)
+                                                                          for f in done.findings))
+        release = done.release
+        if release.manifest.targets != ("agent",):
+            raise AgentError(f"an agent home records a release for the agent target alone, and {Path(source).name} is "
+                             f"for {', '.join(release.manifest.targets)}")
+        try:
+            terms = manifest_home.terms_of(release.manifest, dict(release.files), release.image)
+        except Exception as error:   # noqa: BLE001 - a key no reader holds, or a side file that does not read
+            raise AgentError(str(error)) from None
+        final, old = home / manifest_home.MANIFEST_DIR, home / (manifest_home.MANIFEST_DIR + ".old")
+        if old.exists():
+            shutil.rmtree(old)
+        if final.exists():
+            os.replace(final, old)
+        os.replace(staging, final)
+        shutil.rmtree(old, ignore_errors=True)
+        from dataclasses import replace
+        return release.image, replace(terms, path=str(final / copy.name))
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+
+
 def _where(where, doc) -> str:
     if isinstance(where, str):
         return f"field {where}, "
@@ -297,20 +374,33 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
     if policy is not None and policy not in STARTERS:
         if not policy.endswith(POLICY_SUFFIXES):
             raise AgentError(f"no starter policy named {policy!r}. The starters are {', '.join(STARTERS)}, and your "
-                             f"own policy is a file ending in .rules.md or .core.json")
-        custom, warnings = custom_image(Path(policy))          # checked before the home is touched
+                             f"own policy is a file ending in .rules.md or .core.json, or a policy manifest ending in .policy.md")
+        if not policy.endswith(".policy.md"):
+            custom, warnings = custom_image(Path(policy))      # checked before the home is touched
         label = Path(policy).name
     _make_dir(home)
     keys = {role: _ensure_key(home, role) for role in KEY_ROLES}
     from prismpath.ledgers import root_statement
     root_statement.check_separation(root_statement.InstanceKey.load(str(_key_paths(home, "instance")[0])),
                                     [_key_id(home, "authority")])
+    from prismpath.agent import manifest_home
     try:
         recorded: Optional[bytes] = load_checked(home)[0].image
+        recorded_terms = manifest_home.terms(home, recorded)
     except Exception:  # noqa: BLE001 - absent or not verifying: record it again
-        recorded = None
+        recorded, recorded_terms = None, manifest_home.DEFAULT
+    terms = None
+    if policy is not None and policy.endswith(".policy.md"):
+        # the manifest and its files are copied into the home, signed there with the home's authority key and checked
+        # as `policy manifest check` checks it; the image it names is the one recorded (manifest_home.record)
+        try:
+            custom, terms = record_manifest(home, Path(policy))
+        except AgentError as exc:
+            raise AgentError(f"{policy} is not a manifest the governed agent can run\n{exc}") from None
     kept = recorded is not None and (starter_of(recorded) or (older_starter_of(recorded) or (None,))[0] or CUSTOM)
-    starter = CUSTOM if custom is not None else (policy or kept or DEFAULT_STARTER)
+    if policy is None and recorded_terms.manifest_sha256:
+        terms = recorded_terms                    # a policy recorded from a manifest is kept with its manifest
+    starter = (MANIFEST if terms is not None else CUSTOM) if custom is not None else (policy or kept or DEFAULT_STARTER)
     if custom is not None:
         image = custom
     elif starter == CUSTOM:
@@ -322,6 +412,9 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
         policy_state = "recorded"
     else:
         policy_state = "kept" if recorded == image else "updated"
+    if terms is None:
+        manifest_home.forget(home)                # the policy recorded now is no manifest's
+    loosened = manifest_home.loosened(recorded_terms, terms) if terms is not None and recorded is not None else []
     # a home recorded before 0.3.0 keeps its policy and has its older attestation sealed again as an envelope (L1)
     older = (home / ATTESTATION_FILE).is_file() and not _is_sealed((home / ATTESTATION_FILE).read_bytes())
     if policy_state != "kept" or older:
@@ -345,6 +438,8 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
               "keys": {role: {"id": _key_id(home, role), "state": keys[role]} for role in KEY_ROLES},
               "policy": {"name": starter, "image": label, "sha256": _sha256_hex(image),
                          "state": policy_state, "warnings": warnings},
+              **({"manifest": {"path": terms.path, "sha256": terms.manifest_sha256, "points": list(terms.points),
+                               "loosened": loosened}} if terms is not None else {}),
               "settings": {"path": str(path), "state": settings_state, "diff": diff, "command": hook_command()},
               "sandbox": {"problem": sandbox_problem}}
     if as_json:
@@ -356,6 +451,11 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
             print(warning, file=out)
         print(f"policy {starter} ({label}) sha256 {report['policy']['sha256']} ({policy_state}), "
               f"attested by the authority key", file=out)
+        if terms is not None:
+            print(f"manifest {terms.path} sha256 {terms.manifest_sha256}, signed by the authority key", file=out)
+            if loosened:
+                print(f"warning: the manifest's terms allow more than the ones recorded before: {', '.join(loosened)}",
+                      file=out)
         if custom is not None:
             print("the policy passed the governed agent's checks (reading domain, fields, control files, connections, "
                   "sandbox profile); `prismpath agent rules` shows what it decides", file=out)
@@ -495,7 +595,8 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
     return decision, raw, answered
 
 
-def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested) -> Optional[Dict[str, Any]]:
+def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
+                uncovered: Tuple[str, ...] = ()) -> Optional[Dict[str, Any]]:
     """AF1: the hook of a home that follows a stream asks its action floor first, in every state. When the floor
     answers, its decision is the answer, written as a receipt of the floor's own run, and an allowed shell command
     runs under the profile of the policy in force and the floor together. None when the floor is silent."""
@@ -533,7 +634,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested) -> 
     index = run.append(raw, decision.verdict, extras=run_module.Extras(
         sandbox_profile=profile.hash() if profile is not None else None,
         sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
-        tool_use_id=data.get("tool_use_id")))
+        tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None))
     answer = claude_code.hook_answer(decision)
     if profile is not None:
         from prismpath.ledgers import core_evidence
@@ -552,7 +653,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested) -> 
 
 
 def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
-         launch: Optional[List[str]] = None) -> Dict[str, Any]:
+         launch: Optional[List[str]] = None, uncovered: Tuple[str, ...] = ()) -> Dict[str, Any]:
     """The answer to one hook input. Never raises; whatever fails is a deny with cause 126.
 
     `nested` (a `sandbox_hook.Nested`) is for the decider of `prismpath agent run`, where the hook client is inside
@@ -563,7 +664,11 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
 
     `launch` is the list of sessions one `prismpath agent run` has decided calls for, which its decider keeps and this
     extends: a policy that reads the session's history reads every one of them, so a new Claude Code session in the
-    same launch (`/clear`) keeps the state. With no launch (the stdin hook) the state is the session's own."""
+    same launch (`/clear`) keeps the state. With no launch (the stdin hook) the state is the session's own.
+
+    `uncovered` are the `agent run` flags the signed policy does not cover (`uncovered_flags`), which the decider of that
+    run passes, and every receipt written is marked with them (`Extras.uncovered`). A receipt with none is unmarked, and
+    its journal line is byte for byte what it was before the mark existed."""
     event = None
     try:
         data = json.loads(raw.decode("utf-8"))
@@ -577,7 +682,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
         if event == "PreToolUse":
             from prismpath.agent import dist_kind as agent_home
             if agent_home.floor_image(home) is not None:
-                floored = _floor_hook(data, env, home, session, nested)       # AF1: asked first, in every state
+                floored = _floor_hook(data, env, home, session, nested, uncovered)   # AF1: asked first, in every state
                 if floored is not None:
                     return floored
         policy, store = load_checked(home)
@@ -637,7 +742,8 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                                    extras=run_module.Extras(
                                        sandbox_profile=profile.hash() if profile is not None else None,
                                        sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
-                                       tool_use_id=data.get("tool_use_id")), expect=held)
+                                       tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None),
+                                   expect=held)
                 break
             except run_module.RunStale:
                 continue
@@ -804,10 +910,18 @@ def run(program: List[str], workspace: Optional[str] = None, credential: Optiona
     mismatch = classifier_mismatch(policy)
     if mismatch:
         raise AgentError(f"{mismatch}; nothing was run")
+    from prismpath.agent import manifest_home
+    terms = manifest_home.terms(config_dir(), policy.image)
     egress_kwargs: Dict[str, Any] = {}
     confinement_kwargs: Dict[str, Any] = {}
+    # The flags below change what the run allows beside the signed policy, so a run that names one is not covered by
+    # it: each is said on stderr and every receipt the run's hook writes carries the flags (`Extras.uncovered`).
+    flags = uncovered_flags(max_processes, local_model, extra_ro, allowed_hosts)
+    if max_processes is None:
+        max_processes = terms.max_processes
     if max_processes is not None:
         confinement_kwargs["max_processes"] = max_processes
+    local_model = local_model or terms.local_model
     if local_model:
         egress_kwargs["local_model"] = local_model
     if extra_ro:
@@ -818,11 +932,28 @@ def run(program: List[str], workspace: Optional[str] = None, credential: Optiona
             raise AgentError("this home follows a stream, so its hosts are the committed egress.hosts and "
                              "--allow-host is refused; nothing was run")
         allowed_hosts = list(hosts_of(config_dir()))
+    elif terms.hosts is not None:
+        allowed_hosts = sorted(set(terms.hosts) | {host.lower() for host in allowed_hosts or ()})
     if allowed_hosts:
         egress_kwargs["allowed_hosts"] = [host.lower() for host in allowed_hosts]
+    if flags:
+        print(f"note: this run is not covered by the signed policy, since {', '.join(flags)} "
+              f"{'is' if len(flags) == 1 else 'are'} not part of it; every receipt of the run is marked with "
+              f"{'it' if len(flags) == 1 else 'them'}", file=sys.stderr)
     return launcher.launch(program, workspace or os.getcwd(), credential=credential, egress_log=egress_log,
                            egress_settings=launcher.EgressSettings(**egress_kwargs),
-                           confinement=launcher.Confinement(**confinement_kwargs))
+                           confinement=launcher.Confinement(**confinement_kwargs), uncovered=flags)
+
+
+UNCOVERED_FLAGS = ("--allow-host", "--local-model", "--max-processes", "--ro")   # `Extras.uncovered`, sorted
+
+
+def uncovered_flags(max_processes=None, local_model=None, extra_ro=None, allowed_hosts=None) -> Tuple[str, ...]:
+    """The `agent run` flags given that the signed policy does not cover, sorted: each changes what the run allows (a
+    host, a model route, a process limit, a read only path) by a value no signature names."""
+    given = {"--allow-host": bool(allowed_hosts), "--local-model": bool(local_model),
+             "--max-processes": max_processes is not None, "--ro": bool(extra_ro)}
+    return tuple(flag for flag in UNCOVERED_FLAGS if given[flag])
 
 
 def confinement_state() -> Dict[str, Any]:
@@ -880,9 +1011,19 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
             if problem:
                 raise zones.ZoneError(problem)
             doc = zones.zone_document(names, project, Path(index) if index else None, image, program=program)
-            zones.rebuild_index_after_signing(home, doc, lambda: zones.sign(home, doc))
+            from prismpath.agent import manifest_home
+            manifest = manifest_home.recorded_path(home)
+
+            def record_zones():
+                zones.sign(home, doc)
+                if manifest is not None:
+                    # a home recorded from a manifest: the names are also its zone file, and the copy is signed again
+                    manifest_home.write_zones(home, doc["protected"])
+            zones.rebuild_index_after_signing(home, doc, record_zones)
             result = {"recorded": True, "project": doc["project"], "index": doc["index"],
                       "protected": doc["protected"], "policy_sha256": doc["policy_sha256"]}
+            if manifest is not None:
+                result["manifest"] = str(manifest)
         elif action == "status":
             result = zones.status(home, image, project)
         else:
@@ -895,6 +1036,11 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
                       "by_fact": {k: sum(1 for v in facts.values() if v == k) for k in zones.ANSWERS}}
     except zones.ZoneError as exc:
         raise AgentError(str(exc))
+    except Exception as exc:   # noqa: BLE001 - a manifest that cannot be written again is said, not a traceback
+        from prismpath.agent import manifest_home
+        if isinstance(exc, manifest_home.ManifestHomeError):
+            raise AgentError(str(exc)) from None
+        raise
     if as_json:
         print(json.dumps(result, indent=1, sort_keys=True), file=out)
     else:

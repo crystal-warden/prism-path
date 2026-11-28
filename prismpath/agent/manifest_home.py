@@ -1,0 +1,375 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Crystal Warden Supply Chain Labs LLC
+"""A policy manifest an agent home runs under: the terms of the release beside its image (SPEC.md section 10).
+
+`prismpath agent init --policy NAME.policy.md` records a manifest. The manifest and every file it names are copied into
+`<home>/manifest/`, the copy is signed with the home's authority key at the version `policy.seq` (the home's owner is
+the authority of a home that holds its key, as `init` already attests the image it records), and the copy is checked
+as `prismpath policy manifest check` checks a manifest before its image is recorded. Every load of the home (the
+hook, `agent run`, the floor, `agent zones`) verifies the copy again (`recorded`): the signature under the home's
+authority key, the image it names is the recorded one, each side file it names is the one its hash says, and the
+release has not ended. A copy that does not verify refuses every call, as an attestation that does not verify does.
+
+What the terms are (`Terms`), and who holds each.
+
+  points                 `policy.points`: the information points the image is built with. They must be exactly the
+                         points whose evidence fields the image declares (`implied_points`), so the policy every reader
+                         builds from the image alone (`policy`) is the one the manifest names
+  cc_required_certainty  the Context Cloud point's requirements, which every caller of `zones.information_point` builds
+  cc_engine_agreement    the point with, the hook's point and the action floor's alike
+  cc_protected           names protected beside the zone file's; the set in force is the union of every signed list
+  zones, egress_hosts    the side files: the zone file's protected names join the union, and the host list is what
+                         `agent run` allows beside the model API (`--allow-host` then adds hosts the policy does not cover)
+  max_processes          the process limit of the `agent run` sandbox
+  local_model            the one local model server of `agent run`
+
+Every other value key (`timeout_s`, `shell_many`, `toolchain_dirs`, `ro_mounts`, `allowed_remotes`, `grant_classes`,
+`cc_index`, `cc_freshness_s`) is held by no reader of an agent home yet, and `init` refuses it, as the sealing tool
+does, so a signed key never reads as enforced and is not.
+
+A release a home follows carries its terms in its artifacts: the points in `policy.core` itself (`implied_points`), the
+protected names in `agent.zones`, the hosts in `egress.hosts`. The Context Cloud requirements have no artifact yet, so
+the sealing tool carries them only at the values every agent PEP runs (`likely` and 1), and a release can therefore
+never loosen them. A home that follows a stream runs `DEFAULT` with the points its image implies.
+
+A requirement stricter than the default moves `zone_reach` from `protected` to `unknown`, which narrows only a policy
+that decides `unknown` no more permissively than `protected` (`zone_dominance`); `init` refuses one that does not.
+`loosened` names what one set of terms allows that another does not, for `init` to say when it records a manifest
+whose terms are wider than the recorded ones.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+MANIFEST_DIR = "manifest"
+SUFFIX = ".policy.md"
+DEFAULT_CERTAINTY, DEFAULT_AGREEMENT = "likely", 1
+# The value keys a home that holds its key holds, and the side files it reads.
+HELD_VALUES = ("points", "cc_required_certainty", "cc_engine_agreement", "cc_protected", "max_processes", "local_model")
+HELD_FILES = ("egress_hosts", "zones")
+
+
+class ManifestHomeError(Exception):
+    """A manifest that cannot be recorded or does not verify on load; the message says why."""
+
+
+@dataclass(frozen=True)
+class Terms:
+    """The terms an agent home runs under beside its image. The defaults are what a home with no manifest runs."""
+    points: Tuple[str, ...] = ()
+    required_certainty: str = DEFAULT_CERTAINTY
+    engine_agreement: int = DEFAULT_AGREEMENT
+    protected: Tuple[str, ...] = ()               # cc_protected and the manifest's zone file's names, sorted
+    hosts: Optional[Tuple[str, ...]] = None        # the manifest's egress hosts, None when it names none
+    max_processes: Optional[int] = None
+    local_model: Optional[str] = None
+    manifest_sha256: str = ""                      # "" for a home with no manifest
+    path: Optional[str] = field(default=None, compare=False)   # the recorded copy, for `agent zones set`
+
+
+DEFAULT = Terms()
+
+
+# ---------------------------------------------------------------------------------------------- the image's points
+def implied_points(image: bytes) -> Tuple[str, ...]:
+    """The information points whose evidence fields `image` declares, sorted. A field that is neither the classifier's
+    nor a point's names no point here; the image's own checks refuse it."""
+    from prismpath.agent import fields as agent_fields
+    from prismpath.kernel import canon2
+    declared = canon2.loads(image)["fields"]
+    known = agent_fields.by_name()
+    unknown = [name for name in declared if name not in known]
+    if not unknown:
+        return ()                                   # every starter: nothing of the catalog is imported
+    from prismpath.information import catalog
+    evidence = catalog.evidence_fields()
+    return tuple(sorted({evidence[name].point for name in unknown if name in evidence}))
+
+
+def governed(image: bytes, points: Tuple[str, ...]):
+    """`agent.policy.Policy(image, points)`, refused (ValueError) when a bound evidence field's restrictive value is
+    decided more permissively than another of its values (`target.dominance`, `target.monotone`), so a reader that
+    builds a release's policy from its image alone holds the check the compiler and the sealing tool hold."""
+    from prismpath.agent import target
+    from prismpath.agent.policy import Policy
+    from prismpath.information import catalog
+    loaded = Policy(image, points)
+    if points:
+        bound = {name: one for name, one in catalog.evidence_fields().items()
+                 if name in loaded.doc["fields"] and one.point in points}
+        found = target.monotone(loaded, bound) + target.dominance(loaded, bound)
+        if found:
+            raise ValueError(f"the policy's rules over {found[0][0]} fail closed only as allows: {found[0][1]}")
+    return loaded
+
+
+def policy(image: bytes):
+    """The policy an agent home decides with: the image built with the points it implies (`implied_points`), which is
+    `agent.policy.Policy(image)` for every image that declares no evidence field."""
+    points = implied_points(image)
+    if not points:
+        from prismpath.agent.policy import Policy
+        return Policy(image)
+    return governed(image, points)
+
+
+def zone_dominance(image: bytes, points: Tuple[str, ...] = ()) -> List[str]:
+    """Why a stricter Context Cloud requirement would widen this policy, or []: a requirement only moves `zone_reach`
+    from `protected` to `unknown`, so `unknown` must be decided no more permissively than `protected` at every reading
+    (refuse < escalate < allow). Searched as the dominance check searches (`target.counterexample`), with the reference
+    decision confirming what it finds; a policy the search cannot read is refused, the cautious answer."""
+    from prismpath.agent import target
+    from prismpath.agent.policy import Policy
+    loaded = Policy(image, points)
+    if "zone_reach" not in loaded.doc["fields"]:
+        return []
+    found = target.counterexample(loaded, "zone_reach", "unknown", "protected",
+                                   lambda at_unknown, at_protected: target.ORDER[at_unknown] > target.ORDER[at_protected])
+    if found is NotImplemented:
+        return ["zone_reach is read by a rule the search does not read, so the requirement's effect cannot be told"]
+    if found is None:
+        return []
+    return [f"zone_reach read as 'unknown' is decided more permissively than read as 'protected' (for example a "
+            f"{found.get('tool')} call), so a requirement that reads a protected answer as unknown would let it through"]
+
+
+# ---------------------------------------------------------------------------------------------- terms of a manifest
+def _zone_names(data: bytes) -> Tuple[str, ...]:
+    from prismpath.distribution import kinds
+    return tuple(kinds.read_zones(data)["protected"])
+
+
+def _hosts(data: bytes) -> Tuple[str, ...]:
+    from prismpath.agent import dist_kind
+    return tuple(dist_kind.read_hosts(data))
+
+
+def terms_of(manifest, files: Dict[str, bytes], image: bytes) -> Terms:
+    """The terms a verified manifest gives (`files` the side files it names, by key), or ManifestHomeError naming the
+    first key no reader of an agent home holds."""
+    problems = refusals(manifest, files, image, held=HELD_VALUES)
+    if problems:
+        raise ManifestHomeError(problems[0])
+    protected = set(manifest.get("cc_protected", ()))
+    if "zones" in files:
+        protected |= set(_zone_names(files["zones"]))
+    return Terms(points=tuple(sorted(manifest.get("points", ()))),
+                 required_certainty=manifest.get("cc_required_certainty", DEFAULT_CERTAINTY),
+                 engine_agreement=manifest.get("cc_engine_agreement", DEFAULT_AGREEMENT),
+                 protected=tuple(sorted(protected)),
+                 hosts=_hosts(files["egress_hosts"]) if "egress_hosts" in files else None,
+                 max_processes=manifest.get("max_processes"), local_model=manifest.get("local_model"),
+                 manifest_sha256=manifest.sha256)
+
+
+def refusals(manifest, files: Dict[str, bytes], image: bytes, *, held: Tuple[str, ...]) -> List[str]:
+    """Why a manifest's terms cannot be held, given the value keys `held` a reader holds, in key order: a key held by
+    no reader, `policy.points` other than the points the image implies, and a Context Cloud requirement stricter than
+    the default on a policy it would widen (`zone_dominance`)."""
+    from prismpath.kernel import policy_manifest
+    found: List[str] = []
+    for key in sorted(manifest.files):
+        if key not in HELD_FILES:
+            found.append(f"policy.{key}: no reader of an agent home holds this yet, so it is not recorded")
+    for key in policy_manifest.VALUE_KEYS:
+        if key in manifest.values and key not in held:
+            found.append(f"policy.{key}: no reader of an agent home holds this yet, so it is not recorded")
+    implied = implied_points(image)
+    named = tuple(sorted(manifest.get("points", ())))
+    if named != implied:
+        found.append(f"policy.points names {', '.join(named) or 'no point'} and the rules read the fields of "
+                     f"{', '.join(implied) or 'no point'}; a manifest names exactly the points its rules read, so the "
+                     f"policy built from the image alone is the one it names")
+    if (manifest.get("cc_required_certainty", DEFAULT_CERTAINTY), manifest.get("cc_engine_agreement", DEFAULT_AGREEMENT)) \
+            != (DEFAULT_CERTAINTY, DEFAULT_AGREEMENT):
+        widen = zone_dominance(image, implied)
+        if widen:
+            found.append(f"policy.cc_required_certainty and policy.cc_engine_agreement stricter than likely and 1 move "
+                         f"zone_reach from protected to unknown, and this policy decides unknown more permissively: "
+                         f"{widen[0]}")
+    return found
+
+
+RANK = {"likely": 0, "certain": 1}
+
+
+def loosened(old: Terms, new: Terms) -> List[str]:
+    """What `new` allows that `old` does not, by key: a weaker required certainty or fewer engines (a protected answer
+    that read `unknown` reads `protected` again, which widens a policy that decides `protected` more permissively), a
+    protected name dropped, a host added, a higher process limit, a local model route that is new or another. An empty
+    list when `new` allows nothing more."""
+    found = []
+    if RANK.get(new.required_certainty, 1) < RANK.get(old.required_certainty, 1):
+        found.append("cc_required_certainty")
+    if new.engine_agreement < old.engine_agreement:
+        found.append("cc_engine_agreement")
+    if set(old.protected) - set(new.protected):
+        found.append("cc_protected")
+    if set(new.hosts or ()) - set(old.hosts or ()):
+        found.append("egress_hosts")
+    if new.max_processes is not None and (old.max_processes is None or new.max_processes > old.max_processes):
+        found.append("max_processes")
+    if new.local_model is not None and new.local_model != old.local_model:
+        found.append("local_model")
+    if set(new.points) != set(old.points):
+        found.append("points")
+    return found
+
+
+# ---------------------------------------------------------------------------------------------- recorded in a home
+def _authority(home: Path) -> Tuple[str, str]:
+    from prismpath.onion import home as onion_home
+    priv, pub = onion_home.key_paths(home, "authority")
+    if not priv.is_file() or not pub.is_file():
+        raise ManifestHomeError(f"no authority key in {home}; run `prismpath agent init`")
+    return str(priv), str(pub)
+
+
+def forget(home: Path) -> None:
+    """Remove the recorded manifest: `init` recorded a policy that is not a manifest's."""
+    path = Path(home) / MANIFEST_DIR
+    if path.exists():
+        shutil.rmtree(path)
+
+
+def recorded_path(home: Path) -> Optional[Path]:
+    """The recorded copy of the home's manifest, None when the home recorded none."""
+    directory = Path(home) / MANIFEST_DIR
+    if not directory.is_dir():
+        return None
+    found = sorted(p for p in directory.iterdir() if p.name.endswith(SUFFIX))
+    if len(found) != 1:
+        raise ManifestHomeError(f"{directory} holds {len(found)} manifests, and a home records one; run "
+                                f"`prismpath agent init --policy` again")
+    return found[0]
+
+
+def recorded(home: Path, image: bytes, now: Optional[int] = None) -> Terms:
+    """The terms of a home that holds its authority key: `DEFAULT` when it recorded no manifest and its image implies no
+    point, else the recorded copy verified again (signature under the home's authority key, the image it names is
+    `image`, every side file its hash, the release in force at `now`). ManifestHomeError otherwise, and for an image
+    that reads an evidence field with no manifest, which only a manifest may bind (Q9)."""
+    path = recorded_path(home)
+    if path is None:
+        if implied_points(image):
+            raise ManifestHomeError("the recorded policy reads an evidence field and the home recorded no manifest that "
+                                    "names its point; record it with `prismpath agent init --policy NAME.policy.md`")
+        return DEFAULT
+    from prismpath.hotswap import flow_authority
+    from prismpath.kernel import policy_manifest
+    _priv, pub = _authority(home)
+    ok, reasons, signed = flow_authority.verify_flow(str(path), [pub])
+    if not ok:
+        raise ManifestHomeError(f"the recorded manifest's signature does not hold ({', '.join(reasons)})")
+    try:
+        manifest = policy_manifest.parse(path.read_text(encoding="utf-8"), path.name)
+    except (OSError, UnicodeDecodeError, policy_manifest.ManifestError) as error:
+        raise ManifestHomeError(f"the recorded manifest does not read ({type(error).__name__})") from None
+    if signed.get("flow_sha256") != manifest.sha256:
+        raise ManifestHomeError("the recorded manifest is not the text its signature covers")
+    if manifest.image_sha256 != _sha256(image):
+        raise ManifestHomeError("the recorded manifest names another image than the recorded policy; run "
+                                "`prismpath agent init --policy` again")
+    end = policy_manifest.expiry(manifest, signed_time(signed))
+    now = int(time.time()) if now is None else now
+    if end is None or now >= end or (manifest.not_before is not None and now < manifest.not_before):
+        raise ManifestHomeError("the recorded manifest is not in force now (its release ended or has not begun); "
+                                "sign a new release and run `prismpath agent init --policy` again")
+    files = {}
+    for key, ref in manifest.files.items():
+        data = read_beside(path.parent, ref.path)
+        if data is None or _sha256(data) != ref.sha256:
+            raise ManifestHomeError(f"the recorded manifest's {ref.path} is not the file its hash says")
+        files[key] = data
+    try:
+        terms = terms_of(manifest, files, image)
+    except Exception as error:   # noqa: BLE001 - a side file that does not read is a manifest that does not verify
+        raise ManifestHomeError(f"the recorded manifest's terms do not read ({error})") from None
+    return Terms(**{**terms.__dict__, "path": str(path)})
+
+
+def signed_time(signed) -> Optional[int]:
+    """Unix seconds of a verified flow manifest's `created`, or None when it is not a time."""
+    from datetime import datetime, timezone
+    try:
+        moment = datetime.fromisoformat(str((signed or {}).get("created")))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return int(moment.timestamp())
+
+
+def read_beside(directory: Path, name: str, limit: int = 16 * 1024 * 1024) -> Optional[bytes]:
+    """The bytes of the regular file `name` under `directory`, None when it is not there, resolves outside the
+    directory, is a link at its last part or is larger than `limit`."""
+    import stat
+    root = os.path.realpath(directory)
+    full = os.path.realpath(os.path.join(root, name))
+    if os.path.commonpath([root, full]) != root:
+        return None
+    try:
+        descriptor = os.open(full, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    with os.fdopen(descriptor, "rb") as handle:
+        opened = os.fstat(handle.fileno())
+        if not stat.S_ISREG(opened.st_mode) or opened.st_size > limit:
+            return None
+        return handle.read(limit + 1)
+
+
+def terms(home: Path, image: bytes) -> Terms:
+    """The terms the home decides `image` under: a home that follows a stream runs `DEFAULT` with the points its image
+    implies (its release carries the rest in its artifacts), a home that holds its key its recorded manifest's."""
+    from prismpath.onion import home as onion_home
+    if onion_home.is_distributed(home):
+        return Terms(points=implied_points(image))
+    return recorded(home, image)
+
+
+def _sha256(data: bytes) -> str:
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
+# ---------------------------------------------------------------------------------------------- `agent zones set`
+def write_zones(home: Path, names: List[str]) -> Path:
+    """`agent zones set` in a home that recorded a manifest: write the protected names as the manifest's zone file
+    (an `agent.zones` body, `kinds.ZONES_FORMAT`), write its path and hash into the recorded copy, and sign the copy
+    again with the home's authority key at its own `policy.seq`. Returns the copy's path."""
+    from prismpath import canon
+    from prismpath.distribution import kinds
+    from prismpath.hotswap import flow_authority
+    from prismpath.kernel import policy_manifest
+    path = recorded_path(home)
+    if path is None:
+        raise ManifestHomeError("the home recorded no manifest")
+    priv, pub = _authority(home)
+    text = path.read_text(encoding="utf-8")
+    manifest = policy_manifest.parse(text, path.name)
+    body = canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": kinds.ZONES_FORMAT,
+                               "protected": sorted(set(names))})
+    kinds.read_zones(body)
+    zone_path = manifest.files["zones"].path if "zones" in manifest.files else "zones.dist.json"
+    lines = text.split("\n")
+    keys = {"zones": f"policy.zones: {zone_path}", "zones_sha256": f"policy.zones_sha256: {_sha256(body)}"}
+    for key, line in keys.items():
+        at = manifest.lines.get(key)
+        if at:
+            lines[at - 1] = line
+        else:
+            closing = lines.index("---", 1)
+            lines.insert(closing, line)
+    new_text = "\n".join(lines)
+    policy_manifest.parse(new_text, path.name)            # still a manifest
+    (path.parent / zone_path).parent.mkdir(parents=True, exist_ok=True)
+    (path.parent / zone_path).write_bytes(body)
+    path.write_text(new_text, encoding="utf-8")
+    flow_authority.sign_flow(str(path), manifest.seq, priv, pub)
+    return path

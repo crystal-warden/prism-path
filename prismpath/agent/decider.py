@@ -39,13 +39,14 @@ MAX_CONNECTIONS = 8
 class Decider:
     def __init__(self, path, env: Optional[Mapping[str, str]] = None, max_input: int = MAX_INPUT,
                  read_timeout_s: float = READ_TIMEOUT_S, max_connections: int = MAX_CONNECTIONS,
-                 handler: Optional[Callable[[bytes], dict]] = None, nested=None):
+                 handler: Optional[Callable[[bytes], dict]] = None, nested=None, uncovered: tuple = ()):
         self.path = Path(path)
         self.env = dict(os.environ if env is None else env)
         self.max_input = max_input
         self.read_timeout_s = read_timeout_s
         self.launch: list = []     # the sessions this launch decided calls for, so state survives a new session (`/clear`)
-        self._handler = handler or (lambda raw: commands.hook(raw, self.env, nested=nested, launch=self.launch))
+        self._handler = handler or (lambda raw: commands.hook(raw, self.env, nested=nested, launch=self.launch,
+                                                                 uncovered=uncovered))
         self._slots = threading.BoundedSemaphore(max_connections)
         self._decide = threading.Lock()
         self._server: Optional[socket.socket] = None

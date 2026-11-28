@@ -731,6 +731,49 @@ def zone_reach(call: Any, reading: Dict[str, Any], config: Config) -> str:
     return "protected" if "protected" in answers else ("unknown" if "unknown" in answers else "none")
 
 
+CC_FIELDS = ("cc_certainty", "cc_engine_agreement")      # the Context Cloud point's evidence fields
+_CC_RANK = {"none": 0, "likely": 1, "certain": 2}
+
+
+def zone_evidence(call: Any, reading: Dict[str, Any], config: Config) -> Dict[str, Any]:
+    """`zone_reach`, `cc_certainty` and `cc_engine_agreement` of a call that was read, for a policy that reads the
+    Context Cloud fields: every path `zone_reach` asks about is asked once, through the point's `facts`, so the three
+    come from one answer per path and never from two calls that could disagree. Over several paths `zone_reach`
+    combines as `zone_reach` does, `cc_certainty` reads `unknown` when any path does and else the strongest answer, and
+    `cc_engine_agreement` the least. A call that changes no file reads `none`, `none` and 0; one whose paths cannot be
+    asked, a point with no `facts`, an answer outside the closed lists, or an error read `unknown`, `unknown` and 0."""
+    tool, args = reading["tool"], call.get("args", {}) if isinstance(call, dict) else {}
+    if tool in ("write_file", "delete_path"):
+        raws = [args.get("path", ".")]
+    elif tool == "run_command" and reading.get("command_class") == "mutating":
+        raws = _path_like_args(args["argv"][1:])
+    else:
+        return {"zone_reach": "none", "cc_certainty": "none", "cc_engine_agreement": 0}
+    unknown = {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0}
+    queried = [raw for raw in raws if path_ok(raw)]
+    point = config.zones
+    if not queried or point is None or not hasattr(point, "facts"):
+        return unknown
+    from prismpath.ports.information import Change
+    reaches, certainties, agreements = [], [], []
+    for raw in queried:
+        try:
+            readings = point.facts(Change(raw, config), getattr(point, "budget_s", 0.1)).readings
+            reach, certainty, agreement = (readings.get("zone_reach"), readings.get("cc_certainty"),
+                                           readings.get("cc_engine_agreement"))
+        except Exception:   # noqa: BLE001 - a point that fails says nothing
+            return unknown
+        if reach not in ("none", "protected", "unknown") or certainty not in (*_CC_RANK, "unknown") \
+                or isinstance(agreement, bool) or not isinstance(agreement, int) or not 0 <= agreement <= 63:
+            return unknown
+        reaches.append(reach)
+        certainties.append(certainty)
+        agreements.append(agreement)
+    reach = "protected" if "protected" in reaches else ("unknown" if "unknown" in reaches else "none")
+    certainty = "unknown" if "unknown" in certainties else max(certainties, key=_CC_RANK.__getitem__)
+    return {"zone_reach": reach, "cc_certainty": certainty, "cc_engine_agreement": min(agreements)}
+
+
 def zone_of(call: Any, reading: Dict[str, Any], config: Config) -> Tuple[str, str]:
     """(`zone_reach`, `zone_name`) of a call for the action floor (spec-policy-distribution.md, AF1): `zone_name` is
     the one protected name the call reaches, empty when it reaches none. A call that reaches more than one name, or
