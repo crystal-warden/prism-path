@@ -101,14 +101,14 @@ def load_checked(home: Path):
     present and read, the instance key is not the authority key, and the policy's attestation verifies under
     the authority key (`home.load_checked`). Raises with the reason otherwise; the hook answers that reason with a
     deny. A home that follows a stream reads its committed release instead (`load_distributed`)."""
-    from prismpath.agent.run import RunStore
+    from prismpath.agent import session_state
     from prismpath.agent import manifest_home
     policy = onion_home.load_checked(home)
     try:
         manifest_home.terms(home, policy.image)     # a recorded manifest verifies again, or nothing is decided
     except manifest_home.ManifestHomeError as exc:
         raise AgentError(str(exc)) from None
-    return policy, RunStore(home / RUNS_DIR)
+    return policy, session_state.store(home / RUNS_DIR)
 
 
 # --------------------------------------------------------------------------------------------- settings
@@ -647,12 +647,12 @@ def floor_session(session: str) -> str:
 def floor_run(home: Path, session: str, runs: Optional[Path] = None):
     """The run of the action floor's decisions in `session`, under the floor's own image, so each receipt replays
     under the set that made it (RC1, RC4): one session is decided by one policy."""
-    from prismpath.agent.run import RunStore
+    from prismpath.agent import session_state
     from prismpath.agent import dist_kind as agent_home
     image = agent_home.floor_image(home)
     if image is None:
         raise AgentError("the home holds no action floor")
-    return RunStore(Path(runs) if runs is not None else Path(home) / RUNS_DIR).open(floor_session(session), image)
+    return session_state.store(Path(runs) if runs is not None else Path(home) / RUNS_DIR).open(floor_session(session), image)
 
 
 def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str, str]] = None,
@@ -733,10 +733,14 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
         return claude_code.fill_receipt(claude_code.hook_answer(decision, updated),
                                         f"floor receipt {answered['receipt_sha256']}")
     from prismpath.agent import run as run_module
-    index = run.append(raw, decision.verdict, extras=run_module.Extras(
+    from prismpath.onion.governor import Governor, Proposal
+    outcome = Governor(None, run).govern(lambda _state: Proposal(raw, decision, run_module.Extras(
         sandbox_profile=profile.hash() if profile is not None else None,
         sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
-        tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None))
+        tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None)))
+    if outcome.failure is not None:         # no receipt, so the hook denies (its caller answers the exception)
+        raise outcome.error if outcome.error is not None else AgentError(outcome.failure)
+    index = outcome.receipt
     answer = claude_code.hook_answer(decision)
     if profile is not None:
         from prismpath.ledgers import core_evidence
@@ -813,44 +817,45 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             raise AgentError(mismatch)          # a deny with the hook-error cause and the fix, not a bare cause 37
         from prismpath.agent import run as run_module, session_state, zones as zone_module
         from prismpath.agent import sandbox_hook
+        from prismpath.onion.governor import Governor, Proposal
         # A policy that reads the session's history decides against the receipts the session holds when the decision
         # is made, and the append names that count: a receipt appended meanwhile (a parallel tool call) means the
-        # decision may rest on state that is no longer true, so it is made again.
+        # decision may rest on state that is no longer true, so the governor has it made again (prismpath/onion/governor.py).
         if launch is not None and session not in launch:
             launch.append(session)
-        for _attempt in range(STATE_ATTEMPTS):
-            state, held = session_state.read(store, session, launch or ()) if policy.stateful else (None, None)
+        made: Dict[str, Any] = {}
+
+        def propose(state) -> Proposal:
             points = []
 
             def point_for(ws):
                 points.append(zone_module.information_point(home, policy.image, Path(ws), env))
                 return points[-1]
             result = claude_code.evaluate(data, env, policy, point_for, session=state)
-            answer, profile = result.answer, None
+            profile = None
             has_command = isinstance(data.get("tool_input"), dict) and isinstance(data["tool_input"].get("command"), str)
             if (result.decision.kind == "allow" or (result.decision.kind == "escalate" and has_command)) \
                     and data.get("tool_name") == "Bash" and sandbox_hook.supported():
                 # an allowed shell call, or a question the person approves, runs only inside the sandbox the same policy compiles to (sandbox_hook.py);
                 # on a platform without the sandbox the call is decided and not confined, as before
-                try:
-                    from prismpath.agent import dist_kind as agent_home
-                    profile = sandbox_hook.sandbox_profile_for_call(data, home, policy.image, nested,
-                                                                    floor=agent_home.floor_image(home))
-                except sandbox_hook.SandboxRefused as exc:
-                    return deny_answer(_detail(exc), SANDBOX_ERROR)
-            run = store.open(session, policy.image)
-            try:
-                index = run.append(policy.reading_bytes(result.reading), result.decision.verdict,
-                                   extras=run_module.Extras(
-                                       sandbox_profile=profile.hash() if profile is not None else None,
-                                       sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
-                                       tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None),
-                                   expect=held)
-                break
-            except run_module.RunStale:
-                continue
-        else:
-            raise AgentError(f"the session's journal changed under {STATE_ATTEMPTS} decisions in a row, so none was made")
+                from prismpath.agent import dist_kind as agent_home
+                profile = sandbox_hook.sandbox_profile_for_call(data, home, policy.image, nested,
+                                                                floor=agent_home.floor_image(home))
+            made.update(result=result, profile=profile, points=points)
+            return Proposal(policy.reading_bytes(result.reading), result.decision, run_module.Extras(
+                sandbox_profile=profile.hash() if profile is not None else None,
+                sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
+                tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None))
+        governor = Governor(policy, lambda: store.open(session, policy.image), attempts=STATE_ATTEMPTS)
+        try:
+            outcome = governor.govern(propose, state=(lambda: session_state.read(store, session, launch or ()))
+                                      if policy.stateful else None)
+        except sandbox_hook.SandboxRefused as exc:
+            return deny_answer(_detail(exc), SANDBOX_ERROR)
+        if outcome.failure is not None:
+            raise outcome.error if outcome.error is not None else AgentError(outcome.failure)
+        result, profile, points, index, run = made["result"], made["profile"], made["points"], outcome.receipt, governor.journal
+        answer = result.answer
         from prismpath.agent import dist_kind as agent_home
         agent_home.note(home, result.reading)           # the decision made, for a following home's heartbeat (H5)
         if profile is not None:
@@ -901,11 +906,12 @@ def _run_dir(session: str) -> str:
 
 # ------------------------------------------------------------------------------------------ verify, status
 def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
-    from prismpath.agent.run import RunError, RunStore
+    from prismpath.agent import session_state
+    from prismpath.agent.run import RunError
     out = out or sys.stdout
     home = config_dir()
     _require_keys(home)
-    store = RunStore(home / RUNS_DIR)
+    store = session_state.store(home / RUNS_DIR)
     results: List[Dict[str, Any]] = []
     for run in store.runs():
         row: Dict[str, Any] = {"session": run.session, "dir": run.dir.name}
@@ -1164,7 +1170,7 @@ def outcome_line(c: Dict[str, int]) -> str:
 
 def status(project: Path, as_json: bool, out=None) -> int:
     from prismpath.agent.policy import STARTERS, control_check, older_date, older_starter_of, starter_of
-    from prismpath.agent.run import RunStore
+    from prismpath.agent import session_state
     out = out or sys.stdout
     home = config_dir()
     keys = {role: {"present": all(p.is_file() for p in _key_paths(home, role)), "id": _key_id(home, role)}
@@ -1186,7 +1192,7 @@ def status(project: Path, as_json: bool, out=None) -> int:
     except Exception as exc:  # noqa: BLE001
         policy["attested"], policy["problem"] = False, _detail(exc)
     runs = []
-    for run in RunStore(home / RUNS_DIR).runs():
+    for run in session_state.store(home / RUNS_DIR).runs():
         try:
             summary = run.summary()
             runs.append({"session": run.session, "receipts": summary["receipts"],

@@ -50,7 +50,7 @@ def _append(run, policy, reading, state=None):
 
 @pytest.fixture()
 def store(tmp_path):
-    return run_module.RunStore(tmp_path / "runs")
+    return run_module.RunStore(tmp_path / "runs", fold=session_state.FOLD)
 
 
 @pytest.fixture()

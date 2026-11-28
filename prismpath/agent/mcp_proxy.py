@@ -69,13 +69,13 @@ import sys
 import threading
 import time
 import uuid
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Sequence
 
-from . import classifier, mcp_map
+from prismpath.onion import governor as onion_governor
+from prismpath.onion.governor import Outcome  # noqa: F401 - the outcome of one call is the governor's
+from . import classifier, mcp_map, session_state
 from . import policy as policymod
-from .run import RunStore
 
 PROTOCOL_VERSION = "2026-07-28"
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
@@ -100,17 +100,9 @@ def parse_message(line: bytes) -> Any:
     return json.loads(line.decode("utf-8"), object_pairs_hook=_pairs)
 
 
-@dataclass(frozen=True)
-class Outcome:
-    kind: str                          # allow | refuse | escalate
-    cause: Optional[str] = None
-    code: Optional[int] = None
-    receipt: Optional[int] = None
-    failure: Optional[str] = None      # what failed, for a refusal with no core decision
-
-
 class Governor:
-    """The decision and the receipt of one `tools/call`, against one policy and one run."""
+    """The decision and the receipt of one `tools/call`, against one policy and one run. The decision and the receipt
+    are the onion's governor (prismpath/onion/governor.py); this reads the call and keeps what a call needs."""
 
     def __init__(self, home: Path, runs: Optional[Path], session: str, workspace: Path, server_cwd: str,
                  policy_path: Optional[Path] = None):
@@ -133,7 +125,7 @@ class Governor:
             self.failure = f"the policy could not be loaded ({type(exc).__name__}: {exc})"
             return
         try:
-            self.run = (RunStore(runs) if runs is not None else store).open(session, self.policy.image)
+            self.run = (session_state.store(runs) if runs is not None else store).open(session, self.policy.image)
         except Exception as exc:   # noqa: BLE001
             self.failure = f"the run could not be opened ({type(exc).__name__}: {exc})"
 
@@ -150,11 +142,9 @@ class Governor:
         if floored is None:
             return None
         decision, raw, _answered = floored
-        try:
-            index = commands.floor_run(self.home, self.session, self.runs).append(raw, decision.verdict)
-        except Exception as exc:   # noqa: BLE001 - never forward a call whose receipt is not durable
-            return Outcome("refuse", failure=f"its receipt could not be written ({type(exc).__name__}: {exc})")
-        return Outcome(decision.kind, decision.cause, decision.cause_code, index)
+        # never forward a call whose receipt is not durable: a floor run that does not open or append is a refusal
+        return onion_governor.Governor(None, lambda: commands.floor_run(self.home, self.session, self.runs)).govern(
+            lambda _state: onion_governor.Proposal(raw, decision))
 
     def decide(self, params: Any) -> Outcome:
         floored = self._floor(params)
@@ -186,17 +176,13 @@ class Governor:
                 self.workspace, zones=zone_module.information_point(self.home, self.policy.image, self.workspace))
             call = mcp_map.classifier_call(params, self.server_cwd)
             reading = classifier.classify(call, config)
-            raw = self.policy.reading_bytes(reading)
-            decision = self.policy.decide(raw)
         except Exception as exc:   # noqa: BLE001
             return Outcome("refuse", failure=f"the call could not be decided ({type(exc).__name__}: {exc})")
         from prismpath.agent import dist_kind as agent_home
-        agent_home.note(self.home, reading)                     # a home that follows a stream, for its heartbeat
-        try:
-            index = self.run.append(raw, decision.verdict)
-        except Exception as exc:   # noqa: BLE001 - never forward a call whose receipt is not durable
-            return Outcome("refuse", failure=f"its receipt could not be written ({type(exc).__name__}: {exc})")
-        return Outcome(decision.kind, decision.cause, decision.cause_code, index)
+        # the governor decides and writes the receipt before anything is forwarded; a receipt that is not durable is a
+        # refusal. A home that follows a stream is told the reading for its heartbeat, after the decision.
+        return onion_governor.Governor(self.policy, self.run).decide(
+            reading, decided=lambda _decision: agent_home.note(self.home, reading), subject="call")
 
     def text(self, outcome: Outcome) -> str:
         if outcome.failure:

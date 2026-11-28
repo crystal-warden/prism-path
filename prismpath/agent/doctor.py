@@ -282,8 +282,8 @@ def _check_dry_run(home: Path, project: Path, interpreter: Optional[str], budget
 
 # -------------------------------------------------------------------------------------------- runs
 def _check_runs(home: Path, now: float) -> Dict[str, Any]:
-    from prismpath.agent import run as runmod
-    store = runmod.RunStore(home / RUNS_DIR)
+    from prismpath.agent import run as runmod, session_state
+    store = runmod.RunStore(home / RUNS_DIR, fold=session_state.FOLD)
     try:
         runs = store.runs()
     except Exception as exc:  # noqa: BLE001
@@ -297,7 +297,7 @@ def _check_runs(home: Path, now: float) -> Dict[str, Any]:
             try:
                 copy = scratch / str(index)
                 shutil.copytree(original.dir, copy)
-                run = runmod.Run(copy, original.session)
+                run = runmod.Run(copy, original.session, session_state.FOLD)
                 summary = run.summary()
                 if summary["receipts"]:
                     run.verify(home, seal=summary["seal"] != "diverged")

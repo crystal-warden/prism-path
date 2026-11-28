@@ -194,6 +194,12 @@ def _decision(verdict) -> dict:
     return out
 
 
+# The public names of the two helpers the receipt journal and the episode writer use (prismpath/ledgers/run_store.py,
+# prismpath/ledgers/evidence.py), so a receipt they write is built by the same code as a receipt this module writes.
+receipt_decision = _decision
+read_lines = _lines
+
+
 def _reference_row(case, row):
     """The reference's decisions on one case from its python leg row, as (decisions, problem): a list of
     receipt decision members per reading, or None for a case it has no decision on (an image with no flow
