@@ -229,6 +229,8 @@ checks the form when it reads the envelope (V4), before any check uses the membe
 | `install.floor` | `rate` | an object with exactly `allows`, an integer from 1 to 65535, and `window`, an integer from 1 to 86400 |
 | `install.floor` | `command` | an integer from 0 to 255, the register of the command field |
 | `install.floor` | `layout` | 64 lower case hex digits, the SHA-256 of the layout document (AF10) |
+| `install.floor` | `purpose` | an object mapping each floor rule to `safe` or `recover` (AF11) |
+| `install.floor` | `reconcile` | an integer, seconds of the PEP's own time before C14 lapses a held release and resets the runtime, default 300 (C14) |
 | `install.floor`, `install.fallback`, `install.ceiling` | the members of the artifact that `as` names | the forms this table gives them for that artifact |
 
 The members `manifest_sha256`, `source_sha256` and `rules_sha256` are written by `dist seal --manifest` only, and each
@@ -532,6 +534,7 @@ A PEP runs one machine per stream it follows. The states are these.
 | `locked` | The floor is lost (Q5) |
 | `fallback` | No release is active and the installed fallback policy decides (FB1). It is a sub state of `no-policy` and of `locked` |
 | `reconciling` | The active record is durable and the runtime may run something else (C6). The action floor still answers, the fallback policy decides once the runtime is withdrawn, and every other decision is a refusal with `dist:reconciling` (C8) |
+| `contained` | The reconcile deadline passed and the runtime was replaced with a fresh one holding only the action floor and the fallback policy (C14, C15). No release is held, the PEP decides as FB1 says, and the state ends only by a commit or a provisioning (C16) |
 
 ### 9.1 Verify
 
@@ -876,6 +879,34 @@ before it sent it reports the transition in no record of its own. The controller
 **C13.** A locked PEP stays `locked` (Q5), and its runtime must run its fallback set or nothing (X3,
 FB1). When the runtime does not withdraw, the locked PEP tries again at every tick and start. Its records carry the entry of H14 with
 the cause `dist:floor-lost` and no running release named, since a locked PEP reads no active record.
+
+**C14.** Reconciling has a deadline. The engineer sets `reconcile` in seconds in the action floor's signed
+`meta` beside `rate`, per target at the install threshold, with a default of 300 seconds (five tries of
+C9). A longer value is a widening (IS12, H13), and a shorter one applies at once. The PEP counts
+`reconcile` seconds of its own time (T1, T2) from when it enters `reconciling`, saved durably so a restart
+does not move it. The controller signed epoch (H9) plays no part. At the deadline the PEP lapses the held
+release with cause `dist:reconcile-timeout` (172) and runs its kind's reset (C15).
+
+**C15.** A reset replaces the runtime rather than asking it, with a fresh one holding only the action floor
+and the fallback policy (FB1).
+
+| Kind | Reset |
+|---|---|
+| `host` | Stop the runtime process and start a new one with the action floor and fallback `policy.ppt` |
+| `agent` | The launcher kills each session that will not end, then the hook decides under the action floor and fallback policy |
+| `gateway` | None, it never reconciles (C6) |
+| `xdp` | Attach a floor program built at provisioning from the action floor's edge table, kept pinned. If that fails, attach a drop all program. Detaching alone would pass every packet and is never used |
+| `mesh`, `cfs` | None, they never reconcile (C6). A stuck `locked` node stays under Q5 |
+
+When the reset works the PEP enters `contained`, status 4 (H1), holds no release, decides as FB1 says and
+sends event `fallback` or `lapsed` with cause `dist:reconcile-timeout`. When the reset fails the PEP
+retries each tick, speaks under AF13 and names the running release as H14 does.
+
+**C16.** `contained` ends only by a commit of a release that passes every rule, larger from no policy as
+FB5 says and needing a widening statement whose `from` is empty, or by a provisioning (P5).
+
+**C17.** The ledger gets audit events `reconcile-timeout` and `contained` with the runtime's errors. The
+controller files `dist:reconcile-timeout` while status 4 lasts.
 
 ## 10. Revocation
 
@@ -1241,11 +1272,13 @@ offset  size  field
                         5 trust-applied, 6 lapsed, 7 rolled-back, 8 provisioned, 9 held,
                         10 fallback, 11 install-applied, 12 install-widened, 13 answered,
                         14 reconciling
+                        15 floor-unable (AF13)
 6       1     status    0 no-policy, 1 active, 2 locked, 3 reconciling (C6). Bit 7 set when a
                         release is staged.
                         Bit 6 set when this is a dev build (D3). Bit 5 set while the PEP is
                         on hold past expiry (X7). Bit 4 set while the installed fallback
                         policy decides (FB2)
+                        Status 4 contained (C15)
 7       1     cause     a registered cause code, 0 for none
 8       16    PEP id, the first 16 bytes of SHA-256 of the instance public key
 24      8     counter
@@ -1377,6 +1410,7 @@ PEP that holds an install statement or install keys, and it is 27 bytes.
         4 install trust statement, 5 operator answer
 19  4   floor answers, every request the action floor allowed or escalated since provisioning
 23  4   floor overrides, those of them the release or the fallback policy would not have allowed
+27  4   floor unable, every request on which a matched action floor rule could not answer (AF12, AF13)
 ```
 
 Integers are little endian. The two counts are cumulative and stop at 2^32 - 1. The PEP saves them with
@@ -1388,6 +1422,10 @@ Type 4 is the reconciling entry of H14. A PEP in this version sends no other typ
 A controller skips a type it does not know and never treats an extension as a signature on the record.
 A type 1 entry that does not read, or whose `eat_nonce` is not that hash, makes the record
 `fleet:state-invalid` at step 1 of H6.
+
+With the 4 byte `floor unable` count of AF13 at offset 27, cumulative to `2^32 - 1` and saved with the
+other two counts, type 3 is 31 bytes, which makes a `mesh` or `cfs` record 246 bytes and its frame 250 of
+the 250 bytes ESP-NOW carries.
 
 **H7.** A PEP with no accepted record for three intervals is filed as `fleet:silent`.
 
@@ -1649,6 +1687,8 @@ written. If another change lands first the numbers move up together and the name
 | 168 | `dist:answer-unbound` | authority | An operator's answer that names no open escalation of this PEP, or one already answered |
 | 169 | `dist:reconciling` | state | A decision the action floor and the fallback policy leave, a commit or a rollback asked of a PEP whose runtime may not run what it holds (C6), and the controller's finding for it |
 | 170 | `dist:save-failed` | state | A floor override or an operator's answer `allow` refused because the write that saves its count or its answered mark before the PEP acts did not take (AF8, OP3, OP4) |
+| 171 | `dist:floor-unable` | state | A matched action floor rule that could not answer because an independent field was absent or stale, its rate was spent with no escalation, its save failed, `zone_reach` was `unknown`, the runtime did not hold the action floor, or its escalation closed unanswered (AF12), and the controller's finding for it (AF13) |
+| 172 | `dist:reconcile-timeout` | state | A reconciling PEP passed its reconcile deadline, lapsed its held release and ran its kind's reset into `contained` (C14, C15), and the controller's finding while status 4 lasts (C17) |
 
 Reused as they are. `sig:invalid` (2), `sig:revoked-key` (3), `wire:codebook-mismatch` (51),
 `document:not-canonical` (103), and the causes of the artifact checks of section 3.
@@ -2026,6 +2066,17 @@ are the change statement on every PEP that takes it.
 | 308 | A withheld artifact at commit on host. A `host` PEP with a release active, and in the C core a `mesh` PEP, is offered a release whose signed release id covers a `policy.ppt` and a `policy.spiral`, and only the `policy.ppt` is staged and committed. The same table is then sent with a release id over what is staged | `dist:incomplete` and the release active before stays active, then `committed` | C2, E10 | P R C |
 | 309 | A `host` and a `mesh` PEP are sent a `policy.core` envelope sealed from a policy manifest, its `meta` naming `manifest_sha256` and `source_sha256`, and an `egress.hosts` envelope of the same release naming `manifest_sha256` and `rules_sha256` | `dist:target-mismatch` for each, after the envelope reads, since neither kind uses them | E11, V4, V5 | P R C |
 | 310 | A `host` and a `mesh` PEP are sent a `policy.core` envelope whose `meta` names `rules_sha256`, an `egress.hosts` envelope whose `meta` names `source_sha256`, and a `policy.core` envelope whose `manifest_sha256` is 63 hex digits | `dist:bad-format` each on `host`. On `mesh`, whose scanner skips `meta` (E9), `dist:target-mismatch` | E9, E11, V4, V5 | P R C |
+| 311 | A matched floor rule with a stale independent field | release decides, `dist:floor-unable`, event 15 | AF12, AF13 | P R |
+| 312 | That rule ten times in one interval | one event 15, count 10 | AF13 | P R |
+| 313 | A `cfs` and a `mesh` floor with a spent rate and a failed save | `dist:floor-unable`, EVS event, status flag | AF12, AF13 | P C |
+| 314 | A floor rule with no `purpose` | `dist:floor-broad` | AF11 | P |
+| 315 | A ceiling lapses a release | `dist:above-ceiling`, `ceiling-triggered` with witness, no notice | CL8 | P R C |
+| 316 | A `host` withdrawal fails past `reconcile` | `dist:reconcile-timeout`, status 4, audit events `reconcile-timeout` and `contained`, and the controller finding | C14, C15, C17 | P R |
+| 317 | The reset fails, then works | AF13 notice each tick, then status 4 | C15 | P R |
+| 318 | An `agent` session will not end past the deadline | killed, status 4 | C15 | P |
+| 319 | An `xdp` swap and withdrawal fail past the deadline | floor program, then drop all | C15 | P |
+| 320 | A restart midway, and a high epoch statement | the deadline does not move | C14 | P R |
+| 321 | A commit in `contained` with and without a widening from empty | refused, then `committed` | C16 | P R |
 
 ## 21. The action floor, the fallback policy and the ceiling
 
@@ -2444,6 +2495,33 @@ was built with, with `dist:target-mismatch`. On `agent`, `gateway` and `xdp` the
 from the request itself, so all of them are independent. The cFS app today takes a monitor staleness
 bound of 0 as never stale, and PR 18 closes that before a cFS floor may test the monitor.
 
+**AF11.** Every floor rule carries a signed `purpose`, `safe` or `recover`, in the `meta` of its set.
+The sealing tool and the controller refuse a floor whose rule has none, with `dist:floor-broad`, and the
+receipt carries it. No machine can check it.
+
+**AF12.** An action floor is unable when a rule's equality test on the action field (AF9) matches and the
+rule still does not answer, because an independent field is absent or stale (AF10), its rate is spent with
+no escalation (AF8), its save failed (`dist:save-failed`), `zone_reach` is `unknown` (AF1), or the runtime
+does not hold the action floor the PEP holds (C10, H14). An escalation that closes unanswered after 600
+seconds (OP3) is unable too. The decision is still made as AF2 says, so nothing fails open. The receipt
+carries cause `dist:floor-unable` (171), the rule and the reason.
+
+**AF13.** An unable action floor tells the requester, the local log and the controller, naming the reason
+and the rule's `purpose` only and never the floor's rules, in its kind's channel below. It counts the case
+in the 4 byte `floor unable` count of the type 3 entry (H10), cumulative to `2^32 - 1` and saved with the
+other two counts, which makes the `mesh` frame 250 of the 250 bytes ESP-NOW carries. It sends a state
+record with event `floor-unable` (15) and cause `dist:floor-unable` at most once per heartbeat interval per
+rule. The controller files `dist:floor-unable` until the count is still for three intervals.
+
+| Kind | Channel |
+|---|---|
+| `agent` | The hook's refusal text in the session, naming the rule's `purpose` and the reason |
+| `gateway` | An RFC 9457 problem body and a `PrismPath-Floor: unable` header |
+| `host` | The runtime's return code and a journald warning |
+| `xdp` | No per packet channel. The loader logs to journald and the count rises |
+| `mesh` | A flag on the status line |
+| `cfs` | A new EVS error event the mission's fault response can act on (FB4) |
+
 ### 21.3 The fallback policy
 
 **FB1.** A PEP that holds a fallback policy decides under it whenever no release is active. That is at
@@ -2594,6 +2672,12 @@ one else is offered that ceiling. The engineer then seals the next one. Without 
 ceiling at once, which is the emergency path. The option is unsigned and no PEP reads it. It paces and never
 authorizes, and a controller may withhold any set already (section 21.7), so signing it would add nothing a PEP
 could check. A ceiling some PEP was already offered cannot be staged after.
+
+**CL8.** A ceiling trigger is a ledger entry. Each CL2 refusal and CL3 lapse writes an audit event
+`ceiling-triggered` with the release or set it stopped, the ceiling's set id and the witness the section
+9.4 walk found. RC4 evidence holds it. No user is told. The state record keeps its event and cause
+(`dist:above-ceiling`), since the controller needs them to know what the PEP runs (H6 step 3), and the
+witness goes only to the ledger.
 
 ### 21.5 The operator's answer
 
