@@ -39,6 +39,14 @@ STREAM = "agent/demo"
 SIGNERS = [_dist.GEN.test_key("A")]
 
 
+@pytest.fixture
+def without_gateway_checks(monkeypatch):
+    """A manifest has one rules source, and no source passes both the agent's checks and the gateway's, since the
+    agent reads its classifier's fields and the gateway the HTTP reading's. These tests seal one source to both kinds
+    to exercise the sealing, so the gateway's compile checks (prismpath/gateway/target.py) are set aside for them."""
+    monkeypatch.delitem(policy_source.COMPILE_CHECKS, "gateway")
+
+
 def zones(*names) -> bytes:
     return canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-zones/1",
                                "protected": sorted(names)})
@@ -215,7 +223,7 @@ def test_no_target_carries_a_value_key_and_the_shipped_manifest_writes_none():
     assert not set(shipped.values) & set(pm.VALUE_KEYS)
 
 
-def test_a_gateway_release_needs_its_routes(owner):
+def test_a_gateway_release_needs_its_routes(owner, without_gateway_checks):
     from prismpath.gateway.reading import Routes
     with pytest.raises(Refused) as raised:
         seal.seal_manifest(owner.release(targets="gateway"), SIGNERS)
@@ -317,7 +325,7 @@ def test_a_target_that_cannot_decide_is_not_sealed_from_a_manifest(owner, monkey
     assert "cannot decide larger" in str(raised.value)
 
 
-def test_mixed_targets_that_replace_different_policies_are_refused(owner, tmp_path):
+def test_mixed_targets_that_replace_different_policies_are_refused(owner, tmp_path, without_gateway_checks):
     first = owner.release(side={"egress_hosts": HOSTS})
     held = _held(tmp_path, first)
     from prismpath.gateway.reading import Routes
@@ -471,7 +479,7 @@ def test_the_flag_form_still_seals_and_says_it_is_deprecated(tmp_path):
     assert code == 2 and "--body" in err and "--seq" in err
 
 
-def test_a_controller_stores_both_releases_of_a_mixed_manifest_at_one_seq(owner, tmp_path):
+def test_a_controller_stores_both_releases_of_a_mixed_manifest_at_one_seq(owner, tmp_path, without_gateway_checks):
     from prismpath.distribution import trust
     from prismpath.distribution.controller import Controller
     from prismpath.gateway.reading import Routes
