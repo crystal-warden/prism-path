@@ -114,6 +114,8 @@ def main(argv=None) -> int:
         parser.print_help()
         return 2
     try:
+        if args.command == 'policy' and getattr(args, 'target', None) == 'cfs':
+            kinds_builtin.load_cfs()                   # the cFS app's kind is not a built in kind: load it when asked
         return args.func(args)
     except Exception as exc:
         message = None if os.environ.get("PRISMPATH_DEBUG") else _user_error(exc)

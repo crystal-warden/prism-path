@@ -25,6 +25,7 @@ from prismpath.agent import dist_kind as _agent_kind  # noqa: F401 - the agent k
 #                                                       table's core image is checked and compared under (Q4)
 from prismpath.distribution import kinds
 from prismpath.distribution.adapters import Adapter
+from prismpath.ports.target import TargetKind
 
 BODY_SIZE = table.OFF["ImageSig"]
 _HEAD = struct.Struct("<IHHHHIHH")               # LayoutHash ImageLen RuleCount ContractCause NoMatchCause Version CoreLen FlowJsonLen
@@ -44,6 +45,12 @@ def check_cfs_table(envelope, body: bytes, _pep) -> Optional[str]:
     return None
 
 
+def compile_checks(image: bytes, values, points=()) -> list:
+    """`prismpath policy compile --target cfs`: the table generator's own checks on the image (integrations/cfs/target.py)."""
+    from integrations.cfs import target
+    return target.compile_checks(image, values, points)
+
+
 def compare_cfs_tables(active: bytes, staged: bytes) -> str:
     """W1 for `cfs.table` (section 9.4): ordered by the core image inside it, as a `policy.core` is. Two tables
     with one core image and any other difference are larger, and so is a table whose core image does not read."""
@@ -61,7 +68,8 @@ def compare_cfs_tables(active: bytes, staged: bytes) -> str:
 
 TARGET = kinds.Target(needs=frozenset({"cfs.table"}), decides=False, expiry_hold=True, body_bound=BODY_SIZE,
                       checks={"cfs.table": check_cfs_table}, reads_meta=False)
-kinds.register_target("cfs", TARGET)
+KIND = TargetKind(name="cfs", row=TARGET, compile_checks=compile_checks)
+kinds.register(KIND)
 
 
 def _register_comparator() -> None:

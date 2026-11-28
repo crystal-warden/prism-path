@@ -42,6 +42,21 @@ def read_dests(body: bytes):
     return edge_reader().read_dests(body)
 
 
+REPO_DIR = Path(__file__).resolve().parents[1]
+
+
+def load_cfs() -> None:
+    """Register the `cfs` kind from `integrations/cfs/dist_kind.py` beside the package, for a command that asks for it
+    (`prismpath policy compile --target cfs`). Only a source tree carries the cFS app, and the kind is not one of the
+    built in kinds `load` registers, so it is loaded when it is asked for and nowhere else. A tree that does not carry
+    it leaves the kind unregistered, and the command that asked refuses rather than check nothing."""
+    if not (REPO_DIR / "integrations" / "cfs" / "dist_kind.py").is_file():
+        return
+    if str(REPO_DIR) not in sys.path:
+        sys.path.insert(0, str(REPO_DIR))
+    importlib.import_module("integrations.cfs.dist_kind")
+
+
 def load() -> None:
     """Register every built in kind. Loading again changes nothing."""
     from prismpath.agent import dist_kind as _agent  # noqa: F401 - registers the agent kind

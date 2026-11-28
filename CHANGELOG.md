@@ -8,6 +8,10 @@ spec stable.
 
 ## [Unreleased]
 
+### Added: `policy compile --target gateway` and `--target cfs` (2026-11-28)
+
+- **The gateway and the cFS app check a compiled image as the agent does.** Each registers its checks with the target registry, and `prismpath/gateway/target.py` and `integrations/cfs/target.py` name each problem on the line of its field or rule. The shipped gateway and cFS rules sources pass their own check, and the images they compile to are unchanged.
+
 ### Added: a one pass verifier for the smallest enforcement points, and a radio relay that holds no key (2026-11-27)
 
 - **`pp_dist.c` built with `PP_DIST_PROFILE_MIN` is the constrained profile of B12.** It is a `mesh` PEP on one stream behind an ordered link (B11). It checks one Ed25519 signature in one pass as the sealed envelope arrives, with Monocypher's `crypto_sha512_update`, `crypto_eddsa_reduce` and `crypto_eddsa_check_equation`, reads the envelope with a streaming scanner whose answer waits for V3, and reads a trust body as it arrives. It keeps one authority key, the trust sequence, the time floor, the floor and the active and staged releases by their hashes, and sends signed state records with no Facet body. The default build is unchanged byte for byte.

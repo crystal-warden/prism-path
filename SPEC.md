@@ -566,6 +566,13 @@ written `refuse_<code>`) is a flow and parses as one.
 declared field is one the agent's classifier reads with the kind it gives it, the required fields are
 declared, every change to a control file and every connection but the model's API is refused, and a
 sandbox profile can be built. docs/guides/writing-agent-rules.md lists the fields and their values.
+`--target gateway` runs the gateway's checks (`prismpath/gateway/target.py`): the declared fields are the seven fields
+of the HTTP reading, with `workload` when the policy reads it, each of the kind the reading gives it, every value a rule
+names is one of the reading's classes, and a category that lists values lists the reading's own. `--target cfs` runs the
+cFS app's checks (`integrations/cfs/target.py`): every declared field is a field of the app's reading layout with its
+kind and bounds, every layout field is declared, no rule acts as a route, and a table can be built within its bounds.
+Each kind registers its checks with the target registry, and the kernel imports none of them. The cFS kind is loaded
+from a source tree only when `--target cfs` is asked for.
 
 ## 10. Policy manifests
 
