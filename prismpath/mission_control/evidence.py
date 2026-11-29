@@ -75,7 +75,7 @@ class EvidenceRefused(ValueError):
 
 
 # ----------------------------------------------------------------- confinement and bounded reads
-def _roots(roots: Optional[Iterable[str]]) -> List[str]:
+def evidence_roots(roots: Optional[Iterable[str]]) -> List[str]:
     """The roots as real paths, in the order given: the launch's evidence roots unless a caller names its own."""
     named = SETTINGS.evidence_roots if roots is None else roots
     out: List[str] = []
@@ -87,13 +87,13 @@ def _roots(roots: Optional[Iterable[str]]) -> List[str]:
     return out
 
 
-def _confine(path: Any, roots: Optional[Iterable[str]]) -> Tuple[str, str]:
+def confine(path: Any, roots: Optional[Iterable[str]]) -> Tuple[str, str]:
     """(real path, the root holding it) for `path`, or EvidenceRefused. A relative path is taken against each
     root in turn, the first under which it exists; an absolute one must already be inside a root."""
     if not isinstance(path, (str, os.PathLike)) or not str(path) or "\x00" in str(path):
         raise EvidenceRefused("bad-request", "name a path under an evidence root")
     path = os.fspath(path)
-    real_roots = _roots(roots)
+    real_roots = evidence_roots(roots)
     if not real_roots:
         raise EvidenceRefused("outside-roots", "refused: no evidence root was named (MC_EVIDENCE)")
     if os.path.isabs(path):
@@ -119,7 +119,7 @@ def _refuse_secret(asked: str, real: str) -> None:
         raise EvidenceRefused(reason, secret_material.MESSAGES[reason])
 
 
-def _read_bounded(real: str, limit: int, what: str = "the file") -> bytes:
+def read_bounded(real: str, limit: int, what: str = "the file") -> bytes:
     """The bytes of the regular file at `real`, at most `limit` of them, or EvidenceRefused. The final
     component is opened without following a symlink, so a link swapped in after confinement is refused."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
@@ -189,8 +189,8 @@ def _pins(pinned: Optional[Iterable[Any]]) -> Optional[List[bytes]]:
 
 def _pin_file(path: Any, roots: Optional[Iterable[str]], what: str) -> str:
     """The real path of a public key file under the roots, holding a raw 32 byte key, or EvidenceRefused."""
-    real, _root = _confine(path, roots)
-    if len(_read_bounded(real, KEY_BYTES + 1, what)) != KEY_BYTES:
+    real, _root = confine(path, roots)
+    if len(read_bounded(real, KEY_BYTES + 1, what)) != KEY_BYTES:
         raise EvidenceRefused("bad-pin", f"{what} is not a raw 32 byte Ed25519 public key")
     return real
 
@@ -208,7 +208,7 @@ def read_pins(paths: Optional[Iterable[Any]], roots: Optional[Iterable[str]] = N
         if isinstance(path, str) and len(path) == 2 * KEY_BYTES and all(c in "0123456789abcdefABCDEF" for c in path):
             raise EvidenceRefused("bad-pin", "name a public key file under an evidence root, not the key itself")
         real = _pin_file(path, roots, "a pinned key")
-        out.append(_read_bounded(real, KEY_BYTES + 1, "a pinned key"))
+        out.append(read_bounded(real, KEY_BYTES + 1, "a pinned key"))
     return out
 
 
@@ -222,7 +222,7 @@ def _since(since: Optional[str]) -> None:
     if since is None:
         return
     try:
-        trail._parse_since(since)
+        trail.parse_since(since)
     except (TypeError, ValueError, AttributeError):
         raise EvidenceRefused("bad-request", "since is an ISO 8601 time") from None
 
@@ -232,14 +232,14 @@ class _Snapshot:
 
     def __init__(self, path: Any, roots: Optional[Iterable[str]]):
         limit = SETTINGS.max_evidence_bytes
-        self.path, self.root = _confine(path, roots)
-        self.data = _read_bounded(self.path, limit, "the audit log")
+        self.path, self.root = confine(path, roots)
+        self.data = read_bounded(self.path, limit, "the audit log")
         statements = root_statement.statements_path_for(self.path)
         self.statements_path: Optional[str] = None
         self.statements_data = b""
         if os.path.lexists(statements):
-            self.statements_path, _root = _confine(statements, roots)
-            self.statements_data = _read_bounded(self.statements_path, limit, "the statements file")
+            self.statements_path, _root = confine(statements, roots)
+            self.statements_data = read_bounded(self.statements_path, limit, "the statements file")
         self.log = audit_log.AuditLog(self.path, statements_path=statements, source=self.data,
                                       statements_source=self.statements_data)
 
@@ -346,7 +346,7 @@ def discover_logs(roots: Optional[Iterable[str]] = None) -> Dict[str, Any]:
     as logs.
     Symlinked directories are not walked and a file whose real path leaves its root is not listed. The
     listing stops at `SETTINGS.max_tree_entries` entries, and `truncated` says so."""
-    real_roots = _roots(roots)
+    real_roots = evidence_roots(roots)
     logs: List[Dict[str, Any]] = []
     runs: List[Dict[str, Any]] = []
     feeds: List[Dict[str, Any]] = []
@@ -475,8 +475,8 @@ def raw_lines(path: Any, start: Any = 0, count: Any = 100, roots: Optional[Itera
     leaf, a root or a signature from without trusting the console."""
     start = _positive(start, "start", allow_zero=True)
     count = min(_positive(count, "count"), MAX_RAW_LINES)
-    real, root = _confine(path, roots)
-    data = _read_bounded(real, SETTINGS.max_evidence_bytes)
+    real, root = confine(path, roots)
+    data = read_bounded(real, SETTINGS.max_evidence_bytes)
     lines = data.split(b"\n")
     if lines and lines[-1] == b"":
         lines.pop()
@@ -499,7 +499,7 @@ def cause_series(path: Any, bucket_s: Any, since: Optional[str] = None, last: Op
     snapshot = _Snapshot(path, roots)
     events = [event for event in snapshot.log.events if isinstance(event, dict)]
     if since is not None:
-        floor = trail._parse_since(since)
+        floor = trail.parse_since(since)
         events = [event for event in events if audit_log.event_seconds(event) >= floor]
     if last:
         events = events[-last:]
@@ -532,7 +532,7 @@ def _run_files(real: str, roots: Optional[Iterable[str]]) -> Dict[str, Tuple[int
         full = os.path.join(real, name)
         if not os.path.lexists(full):
             continue                                      # the verifier names a missing file itself
-        confined, _root = _confine(full, roots)
+        confined, _root = confine(full, roots)
         info = _regular_size(confined, f"the run's {name}")
         total += info.st_size
         if total > SETTINGS.max_evidence_bytes:
@@ -559,7 +559,7 @@ def run_report(run_dir: Any, pins: Optional[Dict[str, Any]] = None, sample: Opti
     replay = cap if sample is None else min(_positive(sample, "sample"), cap)
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise EvidenceRefused("bad-request", "seed is an integer")
-    real, root = _confine(run_dir, roots)
+    real, root = confine(run_dir, roots)
     if not os.path.isdir(real):
         raise EvidenceRefused("not-a-file", "an evidence run is a directory")
     before = _run_files(real, roots)
@@ -594,12 +594,12 @@ def manifest_status(flow_path: Any, pins: Optional[Iterable[Any]] = None,
     manifest and its signature must all be under the roots: a manifest linked in from elsewhere is refused.
     `roots` defaults to the evidence roots; authoring passes the followed project."""
     from prismpath.hotswap import flow_authority
-    real, root = _confine(flow_path, roots)
-    _read_bounded(real, SETTINGS.max_file_bytes, "the flow")
+    real, root = confine(flow_path, roots)
+    read_bounded(real, SETTINGS.max_file_bytes, "the flow")
     for side in flow_authority.manifest_paths(real):
         if os.path.lexists(side):
-            confined, _root = _confine(side, roots)
-            _read_bounded(confined, SETTINGS.max_file_bytes, "the flow manifest")
+            confined, _root = confine(side, roots)
+            read_bounded(confined, SETTINGS.max_file_bytes, "the flow manifest")
     pin_paths = [_pin_file(path, roots, "a pinned authority key") for path in (pins or [])]
     try:
         flow_sha = flow_authority.flow_sha256(real)
@@ -642,14 +642,14 @@ def pack_report(ppt_path: Any, pins: Optional[Iterable[Any]] = None,
     cause) or `unchecked` (no key to check it with). The image, its manifest and its signature must be under
     the roots and within the bound."""
     from prismpath.hotswap import policy_pack
-    real, root = _confine(ppt_path, roots)
-    _read_bounded(real, SETTINGS.max_evidence_bytes, "the policy image")
+    real, root = confine(ppt_path, roots)
+    read_bounded(real, SETTINGS.max_evidence_bytes, "the policy image")
     sides = (real + ".manifest.json", real + ".manifest.sig")
     sealed = real + policy_pack.SEALED              # the pack as a sealed envelope (L1), read first
     for side in (*sides, sealed):
         if os.path.lexists(side):
-            confined, _root = _confine(side, roots)
-            _read_bounded(confined, SETTINGS.max_file_bytes, "the pack manifest")
+            confined, _root = confine(side, roots)
+            read_bounded(confined, SETTINGS.max_file_bytes, "the pack manifest")
     pin_paths = [_pin_file(path, roots, "a pinned authority key") for path in (pins or [])]
     present = os.path.lexists(sealed) or all(os.path.lexists(side) for side in sides)
     if not pin_paths:
@@ -683,8 +683,8 @@ def anchor_report(leaf: Optional[str] = None, anchor_dir: Any = None, label: str
             raise EvidenceRefused("bad-request", "an RFC 3161 verify names the root file, the response and the CA file")
         paths = {}
         for name, path in (("root", root_file), ("tsr", tsr), ("cafile", cafile)):
-            real, _root = _confine(path, roots)
-            _read_bounded(real, SETTINGS.max_file_bytes, f"the {name} file")
+            real, _root = confine(path, roots)
+            read_bounded(real, SETTINGS.max_file_bytes, f"the {name} file")
             paths[name] = real
         try:
             result = ledger_airgap.rfc3161_verify(paths["root"], paths["tsr"], paths["cafile"])
@@ -698,14 +698,14 @@ def anchor_report(leaf: Optional[str] = None, anchor_dir: Any = None, label: str
                                              "or a root file with its RFC 3161 response and CA file")
     if not isinstance(label, str) or not re.fullmatch(ANCHOR_LABEL, label):
         raise EvidenceRefused("bad-request", "an anchor label is letters, digits, dot, dash or underscore")
-    real, root = _confine(anchor_dir, roots)
+    real, root = confine(anchor_dir, roots)
     if not os.path.isdir(real):
         raise EvidenceRefused("not-a-file", "an anchor directory is a directory")
     for name in (f"manifest_{label}.json", f"root_{label}.txt.ots"):
         side = os.path.join(real, name)
         if os.path.lexists(side):
-            confined, _root = _confine(side, roots)
-            _read_bounded(confined, SETTINGS.max_evidence_bytes, f"the anchor's {name}")
+            confined, _root = confine(side, roots)
+            read_bounded(confined, SETTINGS.max_evidence_bytes, f"the anchor's {name}")
         elif name.startswith("manifest_"):
             raise EvidenceRefused("not-found", f"no anchor manifest for label {label!r} in that directory")
     try:
@@ -717,3 +717,8 @@ def anchor_report(leaf: Optional[str] = None, anchor_dir: Any = None, label: str
         result = {"merkle_ok": False, "reason": "the anchor manifest does not read"}
     return {"mode": "ots", "dir": real, "evidence_root": root, "label": label, **result, "verdict_of": VERDICT_OF,
             "command": f"prismpath ledger verify --out {_quote(real)} --leaf {leaf.lower()} --label {_quote(label)}"}
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_confine = confine
+_read_bounded = read_bounded
+_roots = evidence_roots

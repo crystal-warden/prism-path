@@ -79,7 +79,7 @@ def test_a_chain_signed_through_the_daemon_is_the_chain_the_key_file_signs(runni
     leaves = _leaves(9)
     path = str(tmp_path / "a.roots.jsonl")
     clock = iter(range(100, 200))
-    monkeypatch.setattr(rs, "_now_us", lambda: next(clock))
+    monkeypatch.setattr(rs, "now_us", lambda: next(clock))
     _chain(rs.RootSigner(key, path, rs.LOG_AUDIT), (2, 6, 9), leaves)
     statements, findings = rs.read_statements(path)
     report = rs.verify_chain(statements, findings, lambda n: rs.merkle_root(leaves[:n]), 9, pinned=[running.pub])

@@ -28,9 +28,9 @@ import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from prismpath.routing import embedder# noqa: E402
-from prismpath.routing.centroid import _decision_items, _unit, load_graphs      # noqa: E402
+from prismpath.routing.centroid import decision_items, unit, load_graphs      # noqa: E402
 from prismpath.comparisons.gemma import routing_prompt                  # noqa: E402
-from prismpath.comparisons.baselines import _parse_choice               # noqa: E402
+from prismpath.comparisons.baselines import parse_choice               # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BENCH = os.path.join(HERE, "routing_bench.jsonl")
@@ -47,14 +47,14 @@ def llm_choice(prompt: str, n_edges: int) -> int:
         "model": MODEL, "temperature": 0.0, "max_tokens": 8,
         "messages": [{"role": "user", "content": prompt}]}, timeout=120)
     response.raise_for_status()
-    return _parse_choice(response.json()["choices"][0]["message"]["content"], n_edges)
+    return parse_choice(response.json()["choices"][0]["message"]["content"], n_edges)
 
 
 def main() -> None:
     import numpy as np
     records = [json.loads(line) for line in open(BENCH, encoding="utf-8") if line.strip()]
     graphs = load_graphs(records)
-    items = _decision_items(records, graphs)
+    items = decision_items(records, graphs)
     decision_count = len(items)
     print(f"decisions: {decision_count}")
 
@@ -100,13 +100,13 @@ def main() -> None:
         for item_index in train:
             _r, sem, ci = items[item_index]
             by_cond.setdefault(sem[ci][1], []).append(op[item_index])
-        cen = {condition: _unit(np.mean(vs, axis=0)) for condition, vs in by_cond.items()}
+        cen = {condition: unit(np.mean(vs, axis=0)) for condition, vs in by_cond.items()}
         cnt = {condition: len(vs) for condition, vs in by_cond.items()}
         for item_index in test:
             _r, sem, _ci = items[item_index]
             ec = [condition for _, condition in sem]
-            eff = [(_unit(cvec[condition]) if cnt.get(condition, 0) == 0
-                    else _unit((PRIOR * cvec[condition] + cnt[condition] * cen[condition]) / (PRIOR + cnt[condition])))
+            eff = [(unit(cvec[condition]) if cnt.get(condition, 0) == 0
+                    else unit((PRIOR * cvec[condition] + cnt[condition] * cen[condition]) / (PRIOR + cnt[condition])))
                    for condition in ec]
             scores = embedder.cosine(op[item_index], np.asarray(eff))[0]
             top = np.argsort(scores)[::-1]

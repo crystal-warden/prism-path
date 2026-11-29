@@ -36,7 +36,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from . import core, evidence, policy
-from .edit import _sha256_of_file
+from .edit import sha256_of_file
 from .files import file_kind
 from .posture import WRITE
 
@@ -174,7 +174,7 @@ def scaffold(req: ScaffoldReq, request: Request):
         try:
             with core.audit.audited("author.scaffold", intent, actor) as outcome:
                 _write_all(planned, directory)
-                outcome["detail"] = {"files": [{"path": item["path"], "sha256": _sha256_of_file(item["real"])}
+                outcome["detail"] = {"files": [{"path": item["path"], "sha256": sha256_of_file(item["real"])}
                                                for item in planned]}
         except FileExistsError as raced:            # another writer created a file after the check
             raise HTTPException(409, f"refused: {os.path.basename(str(raced.filename or ''))} appeared while the "
@@ -250,8 +250,8 @@ def _bounded_document(path: str, roots) -> Optional[dict]:
     or does not parse. Read for display only; a verdict on it comes from its own verifier."""
     from prismpath import canon
     try:
-        real, _root = evidence._confine(path, roots)
-        data = evidence._read_bounded(real, core.SETTINGS.max_file_bytes, "the document")
+        real, _root = evidence.confine(path, roots)
+        data = evidence.read_bounded(real, core.SETTINGS.max_file_bytes, "the document")
         document = canon.loads_document(data.decode("utf-8"))
     except (evidence.EvidenceRefused, UnicodeDecodeError, ValueError):
         return None
@@ -262,12 +262,12 @@ def _bounded_document(path: str, roots) -> Optional[dict]:
 
 
 def _confined_state_dir(state_dir: str, roots) -> str:
-    real, _root = evidence._confine(state_dir, roots)
+    real, _root = evidence.confine(state_dir, roots)
     if not os.path.isdir(real):
         raise evidence.EvidenceRefused("not-found", "no state directory there")
     # The report opens the state directory's files by name, so a link in it that leads out of the roots
     # would be followed; such a directory is refused whole.
-    real_roots = evidence._roots(roots)
+    real_roots = evidence.evidence_roots(roots)
     with os.scandir(real) as entries:
         for entry in entries:
             if entry.is_symlink() and not any(core.is_contained(os.path.realpath(entry.path), allowed)
@@ -337,7 +337,7 @@ def status(req: StatusReq):
     roots = [proj] + [root for root in core.SETTINGS.evidence_roots if root]
     try:
         evidence.read_pins(req.pins, roots)                   # key files only, never the key itself
-        pin_paths = [evidence._confine(path, roots)[0] for path in req.pins]
+        pin_paths = [evidence.confine(path, roots)[0] for path in req.pins]
         manifest = evidence.manifest_status(real_flow, pin_paths or None, roots)
         deployment = (_deployment(req.state_dir, roots, pin_paths, manifest["flow_sha256"])
                       if req.state_dir else None)

@@ -45,7 +45,7 @@ MissingSigningExtra = keys.MissingSigningExtra
 # The older private names, kept as the same functions until the shims go: integrations and the certified caller
 # (comparisons/groupa/ai_worker_governance_loop.py) read them. New code calls `prismpath.onion.keys`.
 _ed25519 = keys.primitives
-_load_private = keys.load_private_key
+load_private = keys.load_private_key
 
 
 def canonical_bytes(obj) -> bytes:
@@ -587,3 +587,6 @@ def check_envelope(manifest: dict, image: bytes, envelope: dict) -> Tuple[bool, 
     ok, img_reasons = validate_image(image, caps=envelope.get("caps", DEFAULT_CAPS))
     reasons.extend(img_reasons)
     return (not reasons) and ok, reasons
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_load_private = load_private

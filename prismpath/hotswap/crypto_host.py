@@ -28,7 +28,7 @@ from prismpath.hotswap import policy_pack as pp
 from prismpath.ledgers.audit_log import AuditLog
 from prismpath.ledgers import root_statement
 from prismpath.onion import keys
-from prismpath.hotswap.policy_host import _authority_key_ids
+from prismpath.hotswap.policy_host import authority_key_ids
 from prismpath import canon
 
 _PQ_KEM_TOKENS = ("ml-kem", "kyber")
@@ -147,7 +147,7 @@ class CryptoHost:
         os.makedirs(state_dir, exist_ok=True)
         if instance_key is None:                 # as PolicyHost: signed roots after every audit event
             instance_key = root_statement.key_from_env()
-        root_statement.check_separation(instance_key, _authority_key_ids(self.pubkey_paths))
+        root_statement.check_separation(instance_key, authority_key_ids(self.pubkey_paths))
         self.audit = AuditLog(audit_path or os.path.join(state_dir, "crypto_swaps.log"),
                               instance_key=instance_key, sign_appends=True)
         self._lock = threading.Lock()

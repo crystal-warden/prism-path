@@ -367,7 +367,7 @@ def routed_fields(graph) -> List[str]:
             if tree is None:
                 continue
             try:
-                atoms = _atoms(level_m._desugar_chains(tree))
+                atoms = _atoms(level_m.desugar_chains(tree))
             except (AttributeError, KeyError, IndexError):
                 continue
             read.update(field_name for field_name, _op, _constant in atoms if field_name in defined)
@@ -487,9 +487,9 @@ def lower_condition(cond: str, definitions: Dict[str, FieldDefinition]) -> str:
     """A `when` or `on error when` condition with its expression lowered; any other condition as is."""
     from prismpath.kernel import predicates
     if predicates.is_deterministic(cond):
-        expr = predicates._expr_of(cond)
+        expr = predicates.expr_of(cond)
     elif predicates.is_error(cond) and predicates.error_expr(cond).lower().startswith("when "):
-        expr = predicates._expr_of(predicates.error_expr(cond))
+        expr = predicates.expr_of(predicates.error_expr(cond))
     else:
         return cond
     if expr.lower() in predicates.ALWAYS or expr.lower() in predicates.NEVER:
@@ -655,7 +655,7 @@ def decode_condition(cond: str, where: str = "core"):
     """The core's abstract syntax of one deterministic condition (spec section 2.2), after the one
     desugaring of chains, or the Problem that refuses it at decoding: phase 1 of section 4."""
     from prismpath.kernel import level_m, predicates
-    expr = predicates._expr_of(cond)
+    expr = predicates.expr_of(cond)
     if expr.lower() in predicates.ALWAYS:
         return ("always",)
     if expr.lower() in predicates.NEVER:
@@ -673,14 +673,14 @@ def decode_condition(cond: str, where: str = "core"):
             return Problem(f"{where}: {cond!r} uses syntax outside the predicate language ({type(node).__name__})",
                            "policy:not-level-m", None, "disallowed-or-unparseable")
     try:
-        decoded = _decode_cond(expr, level_m._desugar_chains(tree.body), where, cond)
+        decoded = _decode_cond(expr, level_m.desugar_chains(tree.body), where, cond)
     except _Refused as refused:
         return refused.problem
-    if _core_depth(decoded) > predicates._MAX_DEPTH:
+    if _core_depth(decoded) > predicates.MAX_DEPTH:
         # SPEC section 4.1: a predicate nested beyond the bound is invalid. The Level M classifier has no depth
         # bound, so until November 2026 a defined flow deeper than 50 loaded, and from depth 52 the evaluator's
         # run time bound raised on every reading and the edge silently never matched (D1)
-        return Problem(f"{where}: {cond!r} is nested too deeply (> {predicates._MAX_DEPTH})", "policy:not-level-m",
+        return Problem(f"{where}: {cond!r} is nested too deeply (> {predicates.MAX_DEPTH})", "policy:not-level-m",
                        None, "depth")
     return decoded
 
