@@ -222,6 +222,7 @@ prismpath/agent/hook_client.py
 prismpath/agent/landlock.py
 prismpath/agent/launcher.py
 prismpath/agent/local_route.py
+prismpath/agent/manifest_home.py
 prismpath/agent/mcp_map.py
 prismpath/agent/mcp_proxy.py
 prismpath/agent/observe.py
@@ -230,10 +231,13 @@ prismpath/agent/policy/agent_default.core.json
 prismpath/agent/policy/agent_default.policy.md
 prismpath/agent/policy/agent_default.rules.md
 prismpath/agent/policy/agent_review.core.json
+prismpath/agent/policy/agent_review.policy.md
 prismpath/agent/policy/agent_review.rules.md
 prismpath/agent/policy/agent_rules.core.json
+prismpath/agent/policy/agent_rules.policy.md
 prismpath/agent/policy/agent_rules.rules.md
 prismpath/agent/policy/agent_session.core.json
+prismpath/agent/policy/agent_session.policy.md
 prismpath/agent/policy/agent_session.rules.md
 prismpath/agent/profile.py
 prismpath/agent/rules.py
@@ -934,6 +938,7 @@ prismpath/tests/test_llm_local.py
 prismpath/tests/test_lockfile.py
 prismpath/tests/test_lockfile_tree.py
 prismpath/tests/test_lsp.py
+prismpath/tests/test_manifest_migration.py
 prismpath/tests/test_manifest_seal.py
 prismpath/tests/test_merkle_consistency.py
 prismpath/tests/test_merkle_rfc6962.py

@@ -516,6 +516,11 @@ def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: O
     config = classifier.Config.for_workspace(hc.workspace) if point is None \
         else classifier.Config.for_workspace(hc.workspace, zones=point)
     reading = hook_reading(hook_input, hc, config)
+    if reading.get("tool") != "unknown" and any(name in policy.doc["fields"] for name in classifier.CC_FIELDS):
+        # a policy that reads the Context Cloud fields reads them off the zone point, with `zone_reach` from the same
+        # answer for each path (classifier.zone_evidence); a policy that does not declares no such field, and its
+        # reading is what it was
+        reading = {**reading, **classifier.zone_evidence(hc.call, reading, config)}
     if policy.stateful:
         reading = {**reading, **({name: session[name] for name in session_state.FIELDS} if session is not None
                                  else session_state.RESTRICTIVE)}

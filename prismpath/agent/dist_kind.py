@@ -483,9 +483,10 @@ def reading_domain():
 
 
 def policy(image: bytes):
-    """The policy an agent home decides with: the kernel's, bound to the agent's domain (`agent.policy.Policy`)."""
-    from prismpath.agent.policy import Policy
-    return Policy(image)
+    """The policy an agent home decides with: the kernel's, bound to the agent's domain (`agent.policy.Policy`) and to
+    the information points the image's evidence fields name (`manifest_home.policy`), none for every starter."""
+    from prismpath.agent import manifest_home
+    return manifest_home.policy(image)
 
 
 def domain_document() -> dict:
@@ -505,11 +506,38 @@ def compile_checks(image: bytes, values, points=()) -> list:
 
 # The side files of a manifest an agent release is made from, and the artifact each one's bytes are (SPEC.md section 10).
 MANIFEST_INPUTS = {"egress_hosts": "egress.hosts", "zones": "agent.zones"}
-# The value keys an agent release carries: none yet. No artifact of a release holds `policy.max_processes`,
-# `policy.timeout_s`, `policy.shell_many`, `policy.toolchain_dirs`, `policy.ro_mounts` or `policy.allowed_remotes`, and
-# the launcher runs values of its own (512 processes, calls of 120 to 600 seconds), so a signed value would read as
-# enforced and not be. The sealing tool refuses each until A4c wires it into what a PEP holds.
-MANIFEST_VALUES: Dict[str, Any] = {}
+def _carried_points(release, written) -> Optional[str]:
+    """`policy.points` is carried by the `policy.core` itself when it names exactly the points the image's evidence
+    fields read: every agent PEP builds the policy with those (`manifest_home.policy`)."""
+    from prismpath.agent import manifest_home
+    implied = manifest_home.implied_points(bytes(release.image))
+    if tuple(sorted(written)) != implied:
+        return (f"names {', '.join(sorted(written)) or 'no point'} and the rules read the fields of "
+                f"{', '.join(implied) or 'no point'}; an agent PEP builds the policy with the points its image reads, so "
+                f"a manifest names exactly those")
+    return None
+
+
+def _carried_protected(release, written) -> Optional[str]:
+    """`policy.cc_protected` is carried when the release's `agent.zones` protects every name it lists: the set in force
+    is the union of the two, and the release holds the union only in its zone file."""
+    zones = release.files.get("zones")
+    held = set(kinds.read_zones(bytes(zones))["protected"]) if zones is not None else set()
+    missing = sorted(set(written) - held)
+    if missing:
+        return (f"{', '.join(missing[:3])} {'is' if len(missing) == 1 else 'are'} not in the release's zone file "
+                f"(policy.zones), and agent.zones is the only artifact that carries protected names; write them there")
+    return None
+
+
+# The value keys an agent release carries. `policy.points` and `policy.cc_protected` are carried by the `policy.core` and
+# the `agent.zones` of the release. The Context Cloud requirements have no artifact, so they are carried only at the
+# values every agent PEP builds its point with, and no release can loosen them. No artifact holds
+# `policy.max_processes`, `policy.timeout_s`, `policy.shell_many`, `policy.toolchain_dirs`, `policy.ro_mounts`,
+# `policy.allowed_remotes` or `policy.local_model`, and the launcher of a home that follows a stream runs values of its
+# own, so a signed value would read as enforced and not be: the sealing tool refuses each.
+MANIFEST_VALUES: Dict[str, Any] = {"points": _carried_points, "cc_protected": _carried_protected,
+                                   "cc_required_certainty": "likely", "cc_engine_agreement": 1}
 NO_HOSTS = canon.canon2_bytes([])                  # `egress.hosts` when the manifest names none: no host is reached
 
 

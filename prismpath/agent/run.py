@@ -112,6 +112,8 @@ _HEX64 = re.compile(r"[0-9a-f]{64}")
 # Digests of a launcher or server argument that is not part of the signed policy: the gateway's route table
 # (`routes_sha256`) and the egress proxy's allowed host list (`hosts_sha256`).
 BOUND_DIGESTS = ("routes_sha256", "hosts_sha256")
+# The `prismpath agent run` flags that change what a run allows by a value no signature names (`Extras.uncovered`).
+UNCOVERED_FLAGS = ("--allow-host", "--local-model", "--max-processes", "--ro")
 _GRANT_ID = re.compile(r"[0-9a-f]{32}(?:[0-9a-f]{32})?")     # an older grant's id, or a grant envelope's id
 
 
@@ -136,16 +138,19 @@ class Extras:
     the PostToolUse outcome of that call can be bound to this receipt (`Run.outcome_of_hook`); a value that is not
     shaped like an id is left off. `grant` is the `{"grant_id", "grant_sha256"}` of the grant a gateway request
     presented. `routes_sha256` and `hosts_sha256` are the digests of the gateway's route table and of the egress
-    proxy's allowed host list, so that `verify` reports which table or list the receipts were decided under."""
+    proxy's allowed host list, so that `verify` reports which table or list the receipts were decided under.
+    `uncovered` names the `prismpath agent run` flags the signed policy does not cover (`UNCOVERED_FLAGS`) that the
+    run was started with, so a receipt decided in a run the policy does not fully describe says so on its line."""
     sandbox_profile: Optional[str] = None
     sandbox_backend: Optional[str] = None
     tool_use_id: Optional[str] = None
     grant: Optional[Dict[str, str]] = None
     routes_sha256: Optional[str] = None
     hosts_sha256: Optional[str] = None
+    uncovered: Optional[tuple] = None
 
     #: the keys a journal line may hold beside `i`, `reading` and `receipt`
-    KEYS = ("sandbox", "tool_use_id", "grant", *BOUND_DIGESTS)
+    KEYS = ("sandbox", "tool_use_id", "grant", *BOUND_DIGESTS, "uncovered")
 
     def apply(self, entry: Dict[str, Any]) -> None:
         """Add the given extras to the journal line `entry`."""
@@ -160,6 +165,8 @@ class Extras:
         for key in BOUND_DIGESTS:
             if getattr(self, key) is not None:
                 entry[key] = getattr(self, key)
+        if self.uncovered:
+            entry["uncovered"] = sorted(set(self.uncovered))
 
     @staticmethod
     def valid(entry: Dict[str, Any]) -> bool:
@@ -175,6 +182,11 @@ class Extras:
                                        and sandbox.get("backend", "bwrap") in ("bwrap", "landlock")):
             return False
         if "tool_use_id" in entry and not valid_tool_use_id(entry["tool_use_id"]):
+            return False
+        uncovered = entry.get("uncovered")
+        if "uncovered" in entry and not (isinstance(uncovered, list) and uncovered
+                                         and uncovered == sorted(set(uncovered))
+                                         and all(isinstance(flag, str) and flag in UNCOVERED_FLAGS for flag in uncovered)):
             return False
         if "grant" in entry and not (isinstance(grant, dict) and set(grant) == {"grant_id", "grant_sha256"}
                                      and _GRANT_ID.fullmatch(str(grant["grant_id"]))
@@ -857,7 +869,9 @@ class Run:
         and more than one is a run that was resumed under another."""
         with _locked(self.dir / LOCK):
             entries = self._entries()
-        return {key: sorted({e[key] for e in entries if key in e}) for key in BOUND_DIGESTS}
+        bound = {key: sorted({e[key] for e in entries if key in e}) for key in BOUND_DIGESTS}
+        marks = sorted({" ".join(e["uncovered"]) for e in entries if "uncovered" in e})
+        return {**bound, "uncovered": marks} if marks else bound      # the flag lists the policy did not cover
 
     def summary(self) -> Dict[str, Any]:
         """The receipt count, whether the run is open, and how its seal stands against the journal, every
@@ -875,7 +889,9 @@ class Run:
             else:
                 sealed, journal = (self.dir / "receipts.jsonl").read_bytes(), self._receipt_bytes(entries)
                 seal = "sealed" if sealed == journal else "behind" if journal.startswith(sealed) else "diverged"
-            return {"receipts": len(entries), "open": seal != "sealed", "seal": seal}
+            out = {"receipts": len(entries), "open": seal != "sealed", "seal": seal}
+            marked = sum(1 for e in entries if "uncovered" in e)
+            return {**out, "uncovered": marked} if marked else out      # receipts of a run the policy did not cover
 
     def is_open(self) -> bool:
         """True when the sealed files do not hold exactly the journal's receipts (never sealed, a crash

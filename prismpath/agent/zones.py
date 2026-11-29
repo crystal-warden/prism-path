@@ -376,22 +376,41 @@ def rebuild_index_after_signing(home: Path, doc: Dict[str, Any], sign_now, env: 
                         f"({' '.join(done.stderr.split())[:200]}); run it")
 
 
-def information_point(home: Path, policy_image: bytes, workspace: Path, env: Optional[Mapping[str, str]] = None):
+def information_point(home: Path, policy_image: bytes, workspace: Path, env: Optional[Mapping[str, str]] = None,
+                      terms=None):
     """The point the hook gives the classifier: no zone file is NO_ZONES; a zone file that does not verify, or
-    without Context Cloud or its index, is a point that says `unknown`; otherwise the Context Cloud adapter."""
+    without Context Cloud or its index, is a point that says `unknown`; otherwise the Context Cloud adapter.
+
+    The point is built with the terms the home runs `policy_image` under (`manifest_home.terms`, or `terms` when the
+    caller holds them): the Context Cloud requirements, and the protected names a manifest adds, which join the zone
+    file's (the union of every signed list). Every caller builds it here, the hook and the action floor alike, so no
+    path reads a zone with requirements other than the release's. Terms that do not verify, or names a manifest
+    protects with no zone file to say where the project and its index are, read `unknown`."""
+    if terms is None:
+        from prismpath.agent import manifest_home
+        try:
+            terms = manifest_home.terms(home, policy_image)
+        except Exception as exc:   # noqa: BLE001 - terms that do not verify say nothing, which is unknown
+            return unusable(f"the home's policy manifest does not verify ({type(exc).__name__}: {exc})")
     try:
         doc = load(home, policy_image, workspace)
     except ZoneError as exc:
         return unusable(str(exc))
     if doc is None:
+        if terms.protected:
+            return unusable("the policy manifest protects names and no zone file says where the project and its index "
+                            "are; run `prismpath agent zones set`")
         return NO_ZONES
+    if terms.protected:
+        doc = {**doc, "protected": sorted(set(doc["protected"]) | set(terms.protected))}
     held = control_paths_of(doc)
     exe = contextcloud_executable(env)
     if exe is None:
         return unusable("Context Cloud is not installed (no `contextcloud` on the PATH and no $CONTEXTCLOUD)", held)
     if not Path(doc["index"]).is_file():
         return unusable(f"no Context Cloud index at {doc['index']}; run `contextcloud index`", held)
-    return ContextCloudZones(doc, home, exe, host_write=_host_write(home, policy_image))
+    return ContextCloudZones(doc, home, exe, host_write=_host_write(home, policy_image),
+                             required_certainty=terms.required_certainty, engine_agreement=terms.engine_agreement)
 
 
 def _agent_unconfined() -> bool:

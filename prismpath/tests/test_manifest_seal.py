@@ -206,21 +206,23 @@ def test_a_side_file_no_target_reads_is_refused(owner):
 @pytest.mark.parametrize("key,value", [
     ("max_processes", "64"), ("timeout_s", "30"), ("shell_many", "20"), ("allowed_remotes", ""), ("ro_mounts", ""),
     ("toolchain_dirs", "workspace:.toolchain | /usr"), ("max_processes", "8"), ("local_model", "m"),
-    ("cc_freshness_s", "60"), ("grant_classes", "read"), ("cc_protected", "a"), ("cc_required_certainty", "certain"),
-    ("cc_engine_agreement", "2"), ("points", "tests"),
+    ("cc_freshness_s", "60"), ("grant_classes", "read"),
 ])
 def test_every_value_key_is_refused_until_a_pep_holds_it(owner, key, value):
     """The review's F1: the launcher runs 512 processes and calls of 120 to 600 seconds whatever a manifest says, and no
-    artifact carries any value key, so each is refused, today's defaults included."""
+    artifact carries these value keys, so each is refused, today's defaults included. `policy.points`,
+    `policy.cc_protected` and the Context Cloud requirements are carried (test_manifest_migration.py)."""
     with pytest.raises(Refused) as raised:
         seal.seal_manifest(owner.release(**{key: value}), SIGNERS)
     assert f"policy.{key}" in str(raised.value) and "no PEP holds this yet" in str(raised.value)
 
 
-def test_no_target_carries_a_value_key_and_the_shipped_manifest_writes_none():
-    assert all(not kind.manifest_values for kind in kinds.KINDS.values())
+def test_only_the_agent_carries_value_keys_and_the_shipped_manifest_writes_only_those():
+    assert {name for name, kind in kinds.KINDS.items() if kind.manifest_values} == {"agent"}
+    carried = set(kinds.KINDS["agent"].manifest_values)
+    assert carried == {"points", "cc_protected", "cc_required_certainty", "cc_engine_agreement"}
     shipped = pm.parse((POLICY / "agent_default.policy.md").read_text(encoding="utf-8"))
-    assert not set(shipped.values) & set(pm.VALUE_KEYS)
+    assert set(shipped.values) & set(pm.VALUE_KEYS) <= carried
 
 
 GATEWAY_POLICY = Path(__file__).resolve().parents[1] / "gateway" / "policy"

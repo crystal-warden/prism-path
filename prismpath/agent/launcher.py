@@ -193,9 +193,10 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
            egress_log: Optional[str] = None, stage_base: str = STAGE_BASE, home: Optional[str] = None,
            session: Optional[str] = None, hook: Optional[str] = None,
            egress_settings: EgressSettings = EgressSettings(), confinement: Confinement = Confinement(),
-           on_start: Optional[Callable[[int], None]] = None) -> int:
-    """Run `command` as the agent and return its exit status. `on_start(pid)` is for tests. Raises
-    LaunchError, before anything runs, when the run cannot start."""
+           on_start: Optional[Callable[[int], None]] = None, uncovered: Sequence[str] = ()) -> int:
+    """Run `command` as the agent and return its exit status. `on_start(pid)` is for tests. `uncovered` are the flags
+    of `prismpath agent run` the signed policy does not cover (`commands.uncovered_flags`), which the decider marks
+    every receipt with. Raises LaunchError, before anything runs, when the run cannot start."""
     local_model, decider, allowed_hosts = egress_settings.local_model, egress_settings.decider, egress_settings.allowed_hosts
     resolver, connect = egress_settings.resolver, egress_settings.connect
     max_processes, extra_ro, env = confinement.max_processes, confinement.extra_ro, confinement.env
@@ -272,7 +273,7 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
         if hook is None:    # the keys, the policy and the runs stay here; the sandbox only gets the socket
             nested = probe_nested(outer, root)
             hook_decider = decider_module.Decider(staged.decider_socket, env={**os.environ, "CLAUDE_PROJECT_DIR": str(root)},
-                                                  nested=nested).start()
+                                                  nested=nested, uncovered=tuple(uncovered)).start()
             binds.append((str(staged.decider_socket), DECIDER_SOCKET_IN))
         argv = outer(inner)
         read_fd, write_fd = os.pipe()
