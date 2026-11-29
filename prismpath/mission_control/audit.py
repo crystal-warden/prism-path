@@ -16,7 +16,8 @@ console did not live to record. `audited` wraps an effect in both. An event with
 (a refusal) is one event, written with `record`.
 
 The actor is `console/<interface>/<session fingerprint>`: which of the three interfaces asked, and
-which launch of the console, named by the fingerprint of its session token, never the token itself.
+which session, named by the fingerprint of the token the request carried (the launch token's for a script,
+a tab's own for a page), never the token itself.
 """
 import contextlib
 
@@ -35,18 +36,18 @@ class ResultUnrecorded(audit_log.AuditWriteError):
     the intent with no result, which is what it says of an effect whose outcome is unknown."""
 
 
-def actor_for(session, interface: str) -> str:
+def actor_for(session, interface: str, presented=None) -> str:
     """`console/<interface>/<fingerprint>` for a session (`session.Session`) and one of INTERFACES."""
     if interface not in INTERFACES:
         raise ValueError(f"unknown console interface {interface!r}; expected one of {', '.join(INTERFACES)}")
     if session is None:
         raise ValueError("an audit actor needs the console's session")
-    return f"console/{interface}/{session.fingerprint}"
+    return f"console/{interface}/{session.fingerprint_for(presented)}"
 
 
 def actor(request, interface: str) -> str:
     """The actor for a request the session guard let through: the app's session, the route's interface."""
-    return actor_for(getattr(request.app.state, "session", None), interface)
+    return actor_for(getattr(request.app.state, "session", None), interface, request.headers.get("x-prismpath-session"))
 
 
 def _canonical(data):

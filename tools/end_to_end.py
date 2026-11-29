@@ -268,7 +268,8 @@ def mission_control_chain(work: Path, report: dict) -> None:
     port = "9931"
     state_dir = work / "console-state"
     env = dict(os.environ, MC_PROJ=str(work), MC_PORT=port, MC_SCAN=str(work / "status.json"), MC_AUDIT=str(work / "console_audit.log"), MC_STATE_DIR=str(state_dir), LLM_BASE="http://127.0.0.1:9/v1")
-    server = subprocess.Popen([sys.executable, "-m", "prismpath.mission_control"], env=env, cwd=str(work), stdout=open(work / "console.log", "w"), stderr=subprocess.STDOUT)
+    (work / "console.log").unlink(missing_ok=True)   # a log left by an earlier run may be world readable
+    server = subprocess.Popen([sys.executable, "-m", "prismpath.mission_control"], env=env, cwd=str(work), stdout=os.fdopen(os.open(work / "console.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w"), stderr=subprocess.STDOUT)
     session = {}
 
     def post(path, payload):
