@@ -1029,6 +1029,9 @@ pub struct Installed {
     pub ceiling_lost: bool,
     /// IS10: the ceiling the record names and no copy reads, kept named in the record until a ceiling replaces it.
     pub lost_ceiling: Option<SetDoc>,
+    /// IS6, IS10: every set the record names and no copy reads, by kind, kept named until a set replaces it, as the
+    /// Python machine keeps them, so a set lost at one start is still known lost at the next (round 5 S3).
+    pub lost_named: [Option<SetDoc>; 3],
     pub staged: BTreeMap<SetKind, InstallSet>,
     pub marks: Marks,
 }
@@ -1045,6 +1048,7 @@ impl Installed {
             record_lost: false,
             ceiling_lost: false,
             lost_ceiling: None,
+            lost_named: [None, None, None],
             staged: BTreeMap::new(),
             marks: Marks::default(),
         }
@@ -1095,6 +1099,7 @@ impl Installed {
     pub fn load(&mut self) -> Vec<SetKind> {
         self.read_marks();
         (self.record, self.record_lost, self.ceiling_lost, self.lost_ceiling) = (None, false, false, None);
+        self.lost_named = [None, None, None];
         self.staged.clear();
         let read = self.record_paths().iter().find_map(|path| std::fs::read(path).ok().and_then(|raw| Record::from_bytes(&raw).ok()));
         let Some((mut record, named)) = read else {
@@ -1107,7 +1112,10 @@ impl Installed {
             let Some(doc) = &named[kind.index()] else { continue };
             match self.read_set(kind, doc, true) {
                 Some(set) => record.sets[kind.index()] = Some(set),
-                None => lost.push(kind),
+                None => {
+                    lost.push(kind);
+                    self.lost_named[kind.index()] = Some(doc.clone());
+                }
             }
         }
         if lost.contains(&SetKind::Ceiling) {
@@ -1140,7 +1148,7 @@ impl Installed {
                 record.applied[kind.index()] = None;
             }
         }
-        (self.record_lost, self.lost_ceiling) = (true, None);
+        (self.record_lost, self.lost_ceiling, self.lost_named) = (true, None, [None, None, None]);
         self.staged.clear();
         true
     }
@@ -1261,17 +1269,25 @@ impl Installed {
     /// crash between the first ceiling's mark and its record is no lost ceiling (Python's `seqs[CEILING]` test). The
     /// empty ceiling clears the mark, and a provisioning with a key set that shares no key starts the sequences again.
     pub fn named_lost(&self, record: &Record) -> bool {
+        // a withdrawal keeps its set id (`applied`) and names no lost set, so it is no lost ceiling whatever order the
+        // mark and the record reached the disk in; a ceiling dropped for another domain keeps no id (`hold_domain`)
         record.held(SetKind::Ceiling).is_none() && self.marks.ceiling && record.seq(SetKind::Ceiling) > 0
+            && (record.applied(SetKind::Ceiling).is_none() || self.lost_named[SetKind::Ceiling.index()].is_some())
     }
 
     pub fn save(&mut self, record: Record) -> Result<(), HostError> {
         let mut doc = record.document();
-        match &self.lost_ceiling {
-            // IS10: still named, and still lost at the next start
-            Some(lost) if record.held(SetKind::Ceiling).is_none() && record.seq(SetKind::Ceiling) == lost.seq => {
-                doc.sets.insert(SetKind::Ceiling.name().to_string(), Some(lost.clone()));
+        for kind in SetKind::ALL {
+            match &self.lost_named[kind.index()] {
+                // IS10: still named, and still lost at the next start, until a set replaces it
+                Some(lost) if record.held(kind).is_none() && record.seq(kind) == lost.seq => {
+                    doc.sets.insert(kind.name().to_string(), Some(lost.clone()));
+                }
+                _ => self.lost_named[kind.index()] = None,
             }
-            _ => self.lost_ceiling = None,
+        }
+        if self.lost_named[SetKind::Ceiling.index()].is_none() {
+            self.lost_ceiling = None;
         }
         let raw = codec::to_bytes(&doc).map_err(|error| HostError::Canonical(format!("install record: {error}")))?;
         for path in self.record_paths() {
@@ -1328,6 +1344,7 @@ impl Installed {
             }
         }
         (self.record, self.record_lost, self.ceiling_lost, self.lost_ceiling) = (None, false, false, None);
+        self.lost_named = [None, None, None];
         self.staged.clear();
         self.keep();
         Ok(())

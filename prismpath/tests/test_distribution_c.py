@@ -1778,6 +1778,53 @@ def test_case_322_a_provisioning_that_brings_a_dropped_ceiling_unsigned_is_refus
     assert _recs(out[3])[-1]["cause"] == "dist:install-lost"
 
 
+def _ceiling_frozen(line: str) -> bool:
+    words = line.split()
+    assert words[0] == "lostflags", line
+    return words[3] == "1"
+
+
+def test_case_322_a_withdrawal_or_a_ceiling_after_one_cut_at_any_write_never_freezes_the_node(host_check):
+    """case_322: IS6, IS10, cuts of a withdrawal and of the ceiling after it, the mesh half. A node holds a release and
+    a ceiling. Its withdrawal with the empty set, and then a ceiling sent after a withdrawal, are each cut by a power
+    loss after every count of part writes in turn. At the next start the node holds no lost ceiling, since a withdrawn
+    slot keeps the empty set's envelope id and only a slot dropped for another domain names no set, and a release
+    inside the old ceiling commits."""
+    body = _ceiling(RELEASE, BODIES[1])
+    held = canon.sha256_hex(body)
+    built = [*_node(), *_anchor(bring=[_install("install.ceiling", body)]), f"provision {S} {N}",
+             *_release_steps21(RELEASE, 1)]
+    withdrawal = _install("install.ceiling", seq=2, widens=True, replaces=held)
+    again = _install("install.ceiling", body, seq=3, widens=True)
+    for before, cut in (([], withdrawal), ([_stage(withdrawal)], again)):
+        for writes in range(0, 10):
+            out = _run21(host_check, built + before + [f"stop {writes}", _stage(cut), f"restart {N}", "lostflags",
+                                                       *_release_steps21(BODIES[1], 2, replaces=canon.sha256_hex(RELEASE))])
+            assert not _ceiling_frozen(out[-4]), (writes, out[-4])
+            assert _last(out[-1])["event"] == "committed", (writes, _recs(out[-1]))
+
+
+def test_case_322_a_set_part_that_did_not_save_is_held_as_a_start_holds_it(host_check):
+    """case_322: IS4, IS10, RC4, a failed set part write, the mesh half. A node holding a release is sent its first
+    ceiling, and each write call of the apply in turn fails once. Whatever write failed, the running node is not
+    frozen: it holds the ceiling as a start would, or holds none when the install part did not take. The same statement
+    sent again leaves the ceiling held, a release inside it commits and one outside it is dist:above-ceiling, and so
+    after a restart."""
+    body = _ceiling(RELEASE, BODIES[1])
+    ceiling = _install("install.ceiling", body)
+    inside = _release_steps21(BODIES[1], 2, replaces=canon.sha256_hex(RELEASE))
+    outside = _release_steps21(BODIES[2], 3, replaces=canon.sha256_hex(BODIES[1]))
+    for call in range(1, 8):
+        out = _run21(host_check, [
+            *_node(), *_anchor(), f"provision {S} {N}", *_release_steps21(RELEASE, 1), f"wfailat {call}",
+            _stage(ceiling), "lostflags", _stage(ceiling), "held", *inside, *outside, f"restart {N}", "held"])
+        assert not _ceiling_frozen(out[5]), (call, out[5])
+        assert out[7].split()[3] != "-", (call, out[7])                  # the ceiling is held after the resend
+        assert _last(out[10])["event"] == "committed", (call, _recs(out[10]))
+        assert _refused(out[12])[0] == "dist:above-ceiling", (call, _recs(out[12]))
+        assert out[-1].split()[3] != "-", (call, out[-1])
+
+
 def test_case_235_an_anchor_without_an_install_part_leaves_the_install_record(host_check):
     """case_235: P4, P2, K4, the mesh half. An anchor whose `keys` holds an entry in the role `install` is
     dist:bad-format. A PEP that holds an install record is provisioned with a `/1` anchor and with a `/2` anchor with no

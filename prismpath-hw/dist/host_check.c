@@ -40,6 +40,8 @@
  *                 do not read)
  *   stop <n>  after n more part writes nothing reaches the store, as a power loss; a restart restores the power
  *   wfail <0|1>  every write from now on is answered as one that did not take, and keeps nothing (1), or takes (0)
+ *   wfailat <n>  the n-th write call from now is answered as one that did not take, and keeps nothing, once
+ *   lostflags    the sets the machine holds lost, its record lost and its ceiling mark
  *   drop <part>  the part is gone from both copies, as a store that never held it
  *   state     the durable state as read back: active, previous and staged, each its seq or "-"
  *   isets     what the machine holds staged of the floor, the fallback policy and the ceiling: whether a set is staged
@@ -100,11 +102,16 @@ static size_t written, writes, largest_write;
 static pp_durable saved;
 static long stop_after = -1; /* the writes that still reach the store before a power loss, or -1 for no loss */
 static int fail_writes;      /* the store answers that no write took, and keeps nothing */
+static long fail_at = -1;    /* the write call from now that fails once and keeps nothing, or -1 */
 
 static int persist(void *context, const pp_durable *durable, int changed) {
     (void)context;
     size_t bytes = 0;
     if (fail_writes) return -1;
+    if (fail_at > 0 && --fail_at == 0) {
+        fail_at = -1;
+        return -1;
+    }
     for (int k = 0; k < N_PARTS; k++) { /* a store writes the parts it is given one after another */
         if (!(changed & (1 << k))) continue;
         if (stop_after == 0) break;      /* the power is gone: nothing more is written */
@@ -445,6 +452,12 @@ static int machine(const char *args, pp_trust *anchor) {
         } else if (strcmp(word, "wfail") == 0) {
             fail_writes = atoi(rest);
             continue;
+        } else if (strcmp(word, "wfailat") == 0) {
+            fail_at = strtol(rest, NULL, 10);
+            continue;
+        } else if (strcmp(word, "lostflags") == 0) {
+            printf("lostflags %d %d %d record_lost %d ceiling_mark %d\n", pep.set_lost[0], pep.set_lost[1],
+                   pep.set_lost[2], pep.record_lost, pep.d.ceiling_mark);
         } else if (strcmp(word, "drop") == 0) {
             int k = part_index(rest);
             if (k < 0) return 2;
