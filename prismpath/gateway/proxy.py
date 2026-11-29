@@ -60,9 +60,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
-from prismpath.agent.run import Extras
 from prismpath.gateway import dist_kind  # noqa: F401 - registers the gateway kind for every gateway
+from prismpath.ledgers.run_store import Extras
 from prismpath.onion import home as onion_home
+from prismpath.onion.governor import Governor, Outcome  # noqa: F401 - the outcome of one request is the governor's
 from . import reading as rd
 
 CAUSE_NAME = "gateway:request-refused"
@@ -73,12 +74,6 @@ METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE")
 
 def gateway_home(env=None) -> Path:
     return onion_home.config_dir(env).with_name("gateway")
-
-
-class Outcome:
-    def __init__(self, kind: str, cause: Optional[str] = None, code: Optional[int] = None,
-                 receipt: Optional[int] = None, failure: Optional[str] = None):
-        self.kind, self.cause, self.code, self.receipt, self.failure = kind, cause, code, receipt, failure
 
 
 class Gateway:
@@ -114,7 +109,7 @@ class Gateway:
         if not distributed and routes is None:
             raise ValueError("a gateway home that does not follow a stream is given its route table")
         try:
-            from prismpath.agent.run import RunStore
+            from prismpath.ledgers.run_store import RunStore
             from . import grants
             if distributed:
                 from prismpath.gateway.dist_kind import Following
@@ -169,17 +164,10 @@ class Gateway:
                 return Outcome("refuse", failure=failure)
         if self.follow is not None:
             onion_home.note(self.home, reading)                  # for the PEP's heartbeat (H5)
-        try:
-            raw = self.policy.reading_bytes(reading)
-            decision = self.policy.decide(raw)
-        except Exception as exc:   # noqa: BLE001
-            return Outcome("refuse", failure=f"the request could not be decided ({type(exc).__name__}: {exc})")
-        try:
-            with self.lock:
-                index = self.run.append(raw, decision.verdict, extras=Extras(grant=grant, routes_sha256=routes.digest()))
-        except Exception as exc:   # noqa: BLE001 - never forward a request whose receipt is not durable
-            return Outcome("refuse", failure=f"its receipt could not be written ({type(exc).__name__}: {exc})")
-        return Outcome(decision.kind, decision.cause, decision.cause_code, index)
+        # the governor decides and writes the receipt with the lock held; a request whose receipt is not durable is
+        # refused and never forwarded (prismpath/onion/governor.py)
+        return Governor(self.policy, self.run, lock=self.lock).decide(
+            reading, extras=lambda _decision: Extras(grant=grant, routes_sha256=routes.digest()), subject="request")
 
     def refusal(self, outcome: Outcome) -> Tuple[int, Dict[str, Any]]:
         from prismpath.kernel import causes

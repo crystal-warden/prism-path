@@ -80,6 +80,41 @@ def step(counts: Mapping[str, int], entry: Mapping[str, Any]) -> Dict[str, int]:
     return {"changes": changes, "shell": counts["shell"] + (1 if reading.get("tool") == "run_command" else 0)}
 
 
+def counts_ok(state: Any) -> bool:
+    """A validated-prefix record's session counts are shaped like `ZERO`."""
+    return (isinstance(state, dict) and set(state) == set(ZERO)
+            and all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in state.values())
+            and state["changes"] in (0, 1))
+
+
+class _Fold:
+    """The agent's session fold (`prismpath.ports.receipts.SessionFold`), which the agent hands every run it opens so
+    the journal's validated-prefix record keeps these counts. Each call looks `step` and `counts_ok` up in this module
+    when it is made."""
+    zero = ZERO
+
+    def step(self, counts: Mapping[str, int], entry: Mapping[str, Any]) -> Dict[str, int]:
+        return step(counts, entry)
+
+    def valid(self, counts: Any) -> bool:
+        return counts_ok(counts)
+
+
+FOLD = _Fold()
+
+
+def store(root):
+    """The agent's store of runs under `root`, each run kept with this fold (`prismpath.ledgers.run_store.RunStore`)."""
+    from prismpath.ledgers.run_store import RunStore
+    return RunStore(root, fold=FOLD)
+
+
+def run_at(directory, session: str):
+    """The agent's run in `directory` for `session`, kept with this fold (`prismpath.ledgers.run_store.Run`)."""
+    from prismpath.ledgers.run_store import Run
+    return Run(directory, session, FOLD)
+
+
 def fields(counts: Mapping[str, int]) -> Dict[str, str]:
     return {CHANGES: "some" if counts["changes"] else "none", SHELL: band(counts["shell"])}
 
@@ -107,7 +142,7 @@ def read(store, session: str, launch: Sequence[str] = ()) -> Tuple[Dict[str, str
         for name in [*(other for other in launch if other != session), session]:
             if not (store.root / run_module.run_dir_name(name)).exists():
                 continue            # a session with no run directory has not begun
-            run = store.get(name)
+            run = run_module.Run.existing(store.root, name, FOLD)     # with the agent fold, however the store was built
             count, more = run.session_counts()
             if (run.dir / run_module.TORN).exists():
                 # a writer was killed inside an append: its call may have run with no receipt, so the history is incomplete
