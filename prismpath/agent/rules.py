@@ -139,13 +139,14 @@ def _run_time(directory: Path, seal: str) -> float:
 
 def _read_runs(home: Path, policy, since: Optional[datetime]) -> Dict[str, Any]:
     """Count the receipts of every run that verifies, on scratch copies. Returns the tallies."""
+    from prismpath.agent import session_state
     from prismpath.agent.run import IMAGE, JOURNAL, RunStore
     from prismpath.kernel import canon2
     tally: Dict[str, Any] = {"hits": {}, "last": {}, "core": {}, "core_last": {}, "counted": 0, "not_verified": 0,
                              "other_policy": 0, "runs_counted": 0, "skipped": [], "outcome": {}, "approved": {}}
     scratch = Path(tempfile.mkdtemp(prefix="prismpath-rules-"))
     try:
-        for n, run in enumerate(RunStore(home / "runs").runs()):
+        for n, run in enumerate(RunStore(home / "runs", fold=session_state.FOLD).runs()):
             def skip(reason, count, key):
                 tally[key] += count
                 tally["skipped"].append({"session": run.session, "receipts": count, "reason": reason})
@@ -154,7 +155,7 @@ def _read_runs(home: Path, policy, since: Optional[datetime]) -> Dict[str, Any]:
             copy = scratch / str(n)
             shutil.copytree(run.dir, copy)
             from prismpath.agent.run import Run
-            work = Run(copy, run.session)
+            work = Run(copy, run.session, session_state.FOLD)
             try:
                 summary = work.summary()
             except Exception as exc:  # noqa: BLE001

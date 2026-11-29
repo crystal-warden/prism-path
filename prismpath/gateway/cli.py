@@ -101,7 +101,7 @@ def _distributed(home: Path) -> bool:
 def _load(home: Path):
     """(policy, run store) of the home: the committed release of a home that follows a stream, else the recorded,
     attested policy, each the policy a gateway home decides with (`home.policy_of`)."""
-    from prismpath.agent.run import RunStore
+    from prismpath.ledgers.run_store import RunStore
     from prismpath.onion import home as onion_home
     if _distributed(home):
         policy, _bodies = onion_home.load_distributed(Path(home), kind="gateway")
@@ -200,7 +200,7 @@ def serve(args) -> int:
 
 
 def verify(home: Path, as_json: bool, out=None) -> int:
-    from prismpath.agent.run import RunStore
+    from prismpath.ledgers.run_store import RunStore
     from prismpath.onion import home as onion_home
     out = out or sys.stdout
     onion_home.require_keys(home)

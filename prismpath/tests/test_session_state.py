@@ -54,6 +54,13 @@ def store(tmp_path):
 
 
 @pytest.fixture()
+def folded_store(tmp_path):
+    """The store as the agent opens it (`session_state.store`): each run keeps the session counts in its prefix record,
+    which the tests of the record itself read through `Run.session_counts`."""
+    return session_state.store(tmp_path / "runs")
+
+
+@pytest.fixture()
 def session(store):
     policy = _policy()
     return policy, store.open("s1", policy.image)
@@ -407,7 +414,8 @@ MIX = [{**WRITE, "zone_reach": "none"}, SHELL, {**SHELL, "command_class": "mutat
        {"tool": "read_file", "path_scope": "workspace"}, {**WRITE, "zone_reach": "protected"}, {**SHELL, "path_scope": "outside"}]
 
 
-def test_the_counts_the_prefix_record_keeps_are_the_counts_of_every_line(store):
+def test_the_counts_the_prefix_record_keeps_are_the_counts_of_every_line(folded_store):
+    store = folded_store
     import random
     rng = random.Random(5)
     policy = _policy()
@@ -420,7 +428,8 @@ def test_the_counts_the_prefix_record_keeps_are_the_counts_of_every_line(store):
         assert canon2.loads((run.dir / run_module.PREFIX).read_bytes())["state"] == counts
 
 
-def test_a_call_reads_only_the_lines_appended_since_the_record(store, monkeypatch):
+def test_a_call_reads_only_the_lines_appended_since_the_record(folded_store, monkeypatch):
+    store = folded_store
     policy = _policy()
     run = store.open("s", policy.image)
     for _ in range(40):
@@ -435,7 +444,8 @@ def test_a_call_reads_only_the_lines_appended_since_the_record(store, monkeypatc
 
 @pytest.mark.parametrize("state", [None, {"changes": 2, "shell": 0}, {"changes": 0, "shell": -1}, {"changes": 0},
                                    {"changes": True, "shell": 0}, "x"])
-def test_a_record_with_no_counts_or_counts_of_the_wrong_shape_means_the_whole_journal_is_read(store, state):
+def test_a_record_with_no_counts_or_counts_of_the_wrong_shape_means_the_whole_journal_is_read(folded_store, state):
+    store = folded_store
     policy = _policy()
     run = store.open("s", policy.image)
     _append(run, policy, {**WRITE, "zone_reach": "protected"})

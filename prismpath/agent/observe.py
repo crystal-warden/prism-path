@@ -88,8 +88,8 @@ def record(run_dir: str, session: str, receipt: int, image_sha256: str, profile_
     read only like an observation). Returns the observation's sequence number, or None when there was nothing to
     observe. Imported late so a command pays for the run store only when it runs."""
     from pathlib import Path
-    from prismpath.agent.run import Run
-    run = Run(Path(run_dir), session)
+    from prismpath.agent import session_state
+    run = session_state.run_at(Path(run_dir), session)
     body = observed(returncode, stderr, timed_out, backend)
     number = run.observe(receipt, image_sha256, profile_sha256, body) if body is not None else None
     run.outcome_of_runner(receipt, image_sha256, profile_sha256, returncode, timed_out)
