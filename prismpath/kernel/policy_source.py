@@ -833,9 +833,11 @@ def add_parser(subparsers):
     compile_parser.add_argument('--point', action='append', default=[], metavar='NAME',
                                 help='an information point the policy is built with, so a field only it supplies '
                                      '(tests_pass, edit_kind, touches_protected ...) may be declared; with --target')
-    compile_parser.add_argument('--target', choices=('agent',), default=None,
+    compile_parser.add_argument('--target', choices=('agent', 'cfs', 'gateway'), default=None,
                                 help='also run the checks of what will enforce the image: agent is the governed agent '
-                                     '(reading domain, fields, control files, connections, sandbox profile)')
+                                     '(reading domain, fields, control files, connections, sandbox profile), gateway '
+                                     'is the reverse proxy (its reading\'s fields and classes), cfs is the flight '
+                                     'software app (its field layout and the table\'s bounds)')
     render_parser = actions.add_parser('render', help='write the rules source of a prismpath.core/1 image')
     render_parser.add_argument('image', help='the image (.core.json, or any canon/2 spelling of it)')
     render_parser.add_argument('-o', '--out', default=None, help='write the source here (default standard output)')

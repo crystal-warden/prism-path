@@ -160,3 +160,15 @@ def test_the_registered_readers_and_comparators_are_the_kinds_own():
     assert widening.COMPARATORS["agent.zones"] is agent_kind.compare_zones
     assert widening.COMPARATORS["identity.map"] is gateway_kind.compare_maps
     assert policy_source.COMPILE_CHECKS["agent"] is agent_kind.compile_checks
+
+
+def test_a_cfs_compile_in_a_tree_without_integrations_refuses_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    from prismpath import cli, kinds_builtin
+    from prismpath.kernel import policy_source
+    monkeypatch.setattr(kinds_builtin, "REPO_DIR", tmp_path / "empty")
+    monkeypatch.delitem(policy_source.COMPILE_CHECKS, "cfs", raising=False)
+    source = tmp_path / "x.rules.md"
+    source.write_text("---\nfield.a: bool\n---\n## core_decision\n-> allow: always\n", encoding="utf-8")
+    out = tmp_path / "out.json"
+    assert cli.main(["policy", "compile", str(source), "--target", "cfs", "-o", str(out)]) == 2
+    assert "no checks of the cfs target are loaded" in capsys.readouterr().err and not out.exists()
