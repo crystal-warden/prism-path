@@ -115,7 +115,10 @@ def main(argv=None) -> int:
         return 2
     try:
         if args.command == 'policy' and getattr(args, 'target', None) == 'cfs':
-            kinds_builtin.load_cfs()                   # the cFS app's kind is not a built in kind: load it when asked
+            try:
+                kinds_builtin.load_cfs()               # the cFS app's kind is not a built in kind: load it when asked
+            except kinds_builtin.CfsUnavailable as unavailable:
+                raise CliError(str(unavailable)) from unavailable
         return args.func(args)
     except Exception as exc:
         message = None if os.environ.get("PRISMPATH_DEBUG") else _user_error(exc)

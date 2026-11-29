@@ -80,3 +80,33 @@ def test_the_command_checks_a_gateway_source_and_refuses_a_bad_one(tmp_path):
     refused = subprocess.run(run + [str(bad), "--target", "gateway", "-o", str(tmp_path / "out.json")],
                              capture_output=True, text=True)
     assert refused.returncode == 2 and ":9:" in refused.stderr and not (tmp_path / "out.json").exists()
+
+
+ABSENT = (POLICIES / "demo.rules.md").read_text(encoding="utf-8").replace(
+    "field.grant: category", "field.grant: category absent=allowed").replace(
+    "-> refuse gateway:request-refused: always", "-> allow: when grant == None\n-> refuse gateway:request-refused: always")
+
+
+def test_a_field_that_allows_absence_is_checked_and_decides_as_the_gateway_runtime_does():
+    assert _found(ABSENT) == []
+    from prismpath.onion import home as onion_home
+    policy = onion_home.policy_of("gateway", ps.compile_source(ABSENT))
+    reading = {"http_reading_version": 1, "method_class": "write", "path_class": "other", "body_class": "none",
+               "content_class": "none", "query": "none"}                       # no grant: absent
+    assert policy.decide(policy.reading_bytes(reading)).kind == "allow"
+
+
+def test_a_route_target_is_named_on_its_rule_line():
+    found = _found(HEAD + '-> review: when method_class == "read"\n-> allow: always\n')
+    assert found == [(11, "the gateway acts on allow, refuse and escalate only, not the route review")]
+
+
+def test_gateway_init_runs_the_same_checks(tmp_path):
+    import pytest
+    from prismpath.gateway import cli as gateway_cli
+    from prismpath.onion import home as onion_home
+    bad = tmp_path / "bad.rules.md"
+    bad.write_text(HEAD + '-> allow: when method_class == "reed"\n', encoding="utf-8")
+    with pytest.raises(onion_home.AgentError, match="rule 1: a rule names method_class 'reed'"):
+        gateway_cli.init(tmp_path / "home", str(bad))
+    assert not (tmp_path / "home").exists()

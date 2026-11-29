@@ -223,11 +223,38 @@ def test_no_target_carries_a_value_key_and_the_shipped_manifest_writes_none():
     assert not set(shipped.values) & set(pm.VALUE_KEYS)
 
 
-def test_a_gateway_release_needs_its_routes(owner, without_gateway_checks):
+GATEWAY_POLICY = Path(__file__).resolve().parents[1] / "gateway" / "policy"
+GATEWAY_RULES = (GATEWAY_POLICY / "demo.rules.md").read_bytes()
+GATEWAY_IMAGE = (GATEWAY_POLICY / "demo.core.json").read_bytes()
+
+
+def test_a_gateway_release_is_sealed_from_the_gateway_source_with_its_checks_on(owner):
     from prismpath.gateway.reading import Routes
+    assert "gateway" in policy_source.COMPILE_CHECKS
+    gateway = dict(rules=GATEWAY_RULES, image=GATEWAY_IMAGE)
     with pytest.raises(Refused) as raised:
-        seal.seal_manifest(owner.release(targets="gateway"), SIGNERS)
+        seal.seal_manifest(owner.release(targets="gateway", **gateway), SIGNERS)
     assert "route table" in str(raised.value)
+    routes = Routes.from_doc({"routes": [{"match": "/api/*", "class": "api"}]}).canonical()
+    release = owner.release(2, targets="gateway", side={"routes": routes}, **gateway)
+    result = seal.seal_manifest(release, SIGNERS)
+    assert sorted(by_artifact(result, "gateway")) == ["gateway.routes", "policy.core"]
+    assert set(result.releases) == {"gateway"}
+
+
+def test_a_manifest_naming_agent_and_gateway_is_refused_with_the_target_check(owner):
+    """One rules source cannot satisfy the agent's fields and the gateway's, so the check refuses the pair."""
+    routes = canon.canon2_bytes({"routes": [{"match": "/api/*", "class": "api"}]})
+    for kwargs in ({}, dict(rules=GATEWAY_RULES, image=GATEWAY_IMAGE)):
+        done = manifest_cli.examine(str(owner.write(3, targets="agent | gateway", side={"routes": routes,
+                                    "egress_hosts": HOSTS}, **kwargs)), [owner.pub])
+        assert done.release is None and "target-check" in {f.code for f in done.findings}
+    done = manifest_cli.examine(str(owner.write(4, targets="gateway", side={"routes": routes})), [owner.pub])
+    assert [f.code for f in done.findings].count("target-check") > 0 and "gateway:" in done.findings[0].message
+
+
+def test_a_mixed_release_is_sealed_when_the_gateway_checks_are_set_aside(owner, without_gateway_checks):
+    from prismpath.gateway.reading import Routes
     routes = Routes.from_doc({"routes": [{"match": "/api/*", "class": "api"}]}).canonical()
     release = owner.release(2, targets="gateway | agent", side={"routes": routes, "egress_hosts": HOSTS})
     result = seal.seal_manifest(release, SIGNERS)

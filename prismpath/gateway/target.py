@@ -43,6 +43,7 @@ def domain():
 def check(image: bytes) -> List[Tuple[Where, str]]:
     """What stops a gateway from running this image as its policy, in source order. Empty when nothing does."""
     from prismpath.kernel import canon2
+    from prismpath.kernel import decision as kernel_decision
     from prismpath.kernel import domain as kdomain
 
     doc = canon2.loads(image)
@@ -73,6 +74,9 @@ def check(image: bytes) -> List[Tuple[Where, str]]:
         outside = kdomain.outside_domain({"fields": declared, "rules": [rule]}, rule_domain)
         if outside is not None:
             found.append((index, f"{outside} (policy:out-of-domain)"))
+    for index, rule in enumerate(doc["rules"]):
+        if kernel_decision.target_decision(rule["target"]) is None:
+            found.append((index, f"the gateway acts on allow, refuse and escalate only, not the route {rule['target']}"))
     if found:
         return found                   # the load below needs a policy that reads the gateway's fields
     from prismpath.onion import home as onion_home

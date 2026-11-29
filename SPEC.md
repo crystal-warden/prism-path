@@ -716,7 +716,10 @@ image sealed is the compiled image, never the image file's bytes.
   (`policy.image_sha256`), `replaces` and `widens`. `agent` is its `policy.core` and its `egress.hosts`, and
   `agent.zones` when the manifest names zones. `gateway` is its `policy.core` and its `gateway.routes`, and
   `identity.bundle` and `identity.map` when the policy reads `workload` (ID3). A side file is its artifact's body byte
-  for byte and is read as that artifact reads it.
+  for byte and is read as that artifact reads it. The targets of one manifest share one rules source, and the source
+  must pass the checks of each target's kind (`prismpath policy compile --target`). The agent reads its classifier's
+  fields and the gateway the HTTP reading's, which no one source declares both of, so a manifest that names `agent` and
+  `gateway` is refused at `check` and at `seal` with `target-check` findings.
 - **An absent key.** No `policy.egress_hosts` seals the empty host list, the least a release can reach. No
   `policy.zones` seals no `agent.zones`: the release declares no zone and its release id signs that absence (section 3
   of the distribution spec). That protects nothing, so it is larger than any release that had zones, and the tool

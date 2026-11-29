@@ -75,3 +75,9 @@ def test_the_command_loads_the_cfs_kind_and_checks_a_source(tmp_path):
     bad.write_text(HEAD.replace("min=0 max=200", "min=0 max=300") + "-> allow: always\n")
     refused = subprocess.run(run + [str(bad), "--target", "cfs"], capture_output=True, text=True, cwd=ROOT)
     assert refused.returncode == 2 and ":3:" in refused.stderr
+
+
+def test_a_field_that_allows_absence_is_checked_without_a_crash():
+    text = HEAD.replace("field.monitor_ok: bool", "field.monitor_ok: bool absent=allowed") + \
+        "-> escalate route:needs-human: when monitor_ok == None\n-> allow: always\n"
+    assert _found(text) == []

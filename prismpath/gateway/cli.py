@@ -124,6 +124,12 @@ def init(home: Path, policy: Optional[str], out=None) -> int:
         image = path.read_bytes()
     image = image[:-1] if image.endswith(b"\n") else image
     from prismpath.gateway import reading
+    from prismpath.gateway import target as gateway_target
+    problems = gateway_target.check(image)
+    if problems:
+        raise onion_home.AgentError(f"{path} is not a policy this gateway can run: " + "; ".join(
+            message if where is None else f"{'rule ' + str(where + 1) if isinstance(where, int) else where}: {message}"
+            for where, message in problems))
     checked = onion_home.policy_of("gateway", image)
     if not reading.fields_ok(checked.fields):
         raise onion_home.AgentError(f"{path} defines the fields {checked.fields}, not the gateway reading's "
