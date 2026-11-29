@@ -865,6 +865,7 @@ prismpath/tests/test_distribution_http.py
 prismpath/tests/test_distribution_identity.py
 prismpath/tests/test_distribution_install.py
 prismpath/tests/test_distribution_install_controller.py
+prismpath/tests/test_distribution_kind_domain.py
 prismpath/tests/test_distribution_larger.py
 prismpath/tests/test_distribution_legacy.py
 prismpath/tests/test_distribution_ocsf_schema.py

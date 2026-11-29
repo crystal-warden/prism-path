@@ -1597,6 +1597,32 @@ def test_case_230_the_anchor_brings_the_install_keys_to_the_install_record(host_
     assert _last(out[2])["event"] == "install-widened"
 
 
+def test_case_322_a_node_built_with_another_domain_holds_no_install_record_of_the_old_one(host_check):
+    """case_322: P4, CL4, IS10, the mesh half. A node provisioned with an install part holds a fallback policy and a
+    release and restarts built with the domain it was provisioned with, keeping both. Built with another domain it
+    reports refused with dist:install-lost, holds no install set, keeps deciding under its release and takes no
+    release. Provisioned with an anchor of the new domain it takes a fallback policy again, and built with the old
+    domain once more it loses that record the same way."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    fallback = _install("install.fallback", FALLBACK)
+    release = _dist.seal("policy.ppt", BODIES[1], seq=2, targets=("mesh",), widens=True)
+    out = _run21(host_check, [
+        *_node(), *_anchor(), f"provision {S} {N}", _stage(fallback), *_release_steps21(RELEASE, 1), f"restart {N}",
+        f"domain {other}", f"restart {N}", "installid", f"ask {N} {_regs(7)} -", f"stage {release.hex()} {BODIES[1].hex()} {N}",
+        *_anchor(domain=other), f"provision {S} {N}", _stage(fallback), f"restart {N}",
+        f"domain {DOMAIN}", f"restart {N}", "installid"])
+    assert _last(out[0])["event"] == "provisioned" and _last(out[1])["event"] == "install-widened"
+    assert all(one["event"] != "refused" for one in _recs(out[5]))
+    assert [(one["event"], one["cause"]) for one in _recs(out[6])][-1:] == [("refused", "dist:install-lost")]
+    assert out[7] == f"installid {'0' * 32}"
+    assert _ask(out[8])["basis"] == "release"
+    assert _refused(out[9])[0] == "dist:install-lost"
+    assert _last(out[10])["event"] == "provisioned" and _last(out[11])["event"] == "install-widened"
+    assert all(one["event"] != "refused" for one in _recs(out[12]))
+    assert [(one["event"], one["cause"]) for one in _recs(out[13])][-1:] == [("refused", "dist:install-lost")]
+    assert out[14] == f"installid {'0' * 32}"
+
+
 def test_case_235_an_anchor_without_an_install_part_leaves_the_install_record(host_check):
     """case_235: P4, P2, K4, the mesh half. An anchor whose `keys` holds an entry in the role `install` is
     dist:bad-format. A PEP that holds an install record is provisioned with a `/1` anchor and with a `/2` anchor with no

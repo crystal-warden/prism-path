@@ -821,6 +821,46 @@ fn case_226_one_medium_lost_takes_both_copies_of_the_install_record() {
     assert_eq!(point.held(FALLBACK), Some(h(&image(9))));
 }
 
+/// A start of `point`'s PEP built with the qualification `qualification`, so with the domain its fields give (P4).
+fn open_built_with(point: &Installer, qualification: serde_json::Value) -> prismpath_hotswap_rs::dist::pep::Pep<prismpath_hotswap_rs::dist::pep::HostAdapter> {
+    use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
+    let dir = point.state_dir();
+    let host = prismpath_hotswap_rs::host::PolicyHost::new(dir.to_str().unwrap(), Vec::new(), qualification, Vec::new()).unwrap();
+    let adapter = HostAdapter::with_layout(host, layout());
+    Pep::with_install_copy(dir.to_str().unwrap(), adapter, point.key.clone(), clock_of(&point.now), REFUSE, true, None).unwrap()
+}
+
+/// case_322: P4, CL4, IS10, the `host` half. A host PEP provisioned with an install part and holding a fallback policy
+/// restarts built with the domain it was provisioned with and keeps it. Built with another domain, from a
+/// qualification with another field, it reports `refused` with `dist:install-lost`, holds no install set and takes no
+/// release. Provisioned with an anchor of the new domain it takes a fallback policy again, and built with the old
+/// domain once more it loses that record the same way.
+#[test]
+fn case_322_a_pep_built_with_another_domain_holds_no_install_record_of_the_old_one() {
+    let mut point = Installer::new("322", 2);
+    assert_eq!(point.send(&fallback_set(&image(9), &seq(1))).event, "install-widened");
+    point.reopen();
+    assert!(!point.pep.installed.record_lost && point.held(FALLBACK).is_some());
+    let mut other = qualification();
+    other["fields"]["y"] = json!("int");
+    let other_domain = install::domain_sha256(Some(&other));
+    assert_ne!(other_domain, domain());
+    point.pep = open_built_with(&point, other.clone());
+    assert!(point.pep.installed.record_lost && point.pep.installed.record.is_none() && point.held(FALLBACK).is_none());
+    assert!(point.pep.drain().iter().any(|one| point.read(one).cause.as_deref() == Some("dist:install-lost")));
+    assert_eq!(point.send(&[(ppt(&image(7), &at(1)), image(7))]).cause.as_deref(), Some("dist:install-lost"));
+    let anchor = anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 0, other_domain.clone())));
+    provision(&mut point, &anchor, &[]).unwrap();
+    assert!(!point.pep.installed.record_lost);
+    assert_eq!(point.pep.installed.record.as_ref().map(|record| record.domain.clone()), Some(other_domain));
+    assert_eq!(point.send(&fallback_set(&image(9), &seq(1))).event, "install-widened");
+    point.pep = open_built_with(&point, other);
+    assert!(point.held(FALLBACK).is_some());
+    point.reopen();
+    assert!(point.pep.installed.record_lost && point.held(FALLBACK).is_none());
+    assert!(point.pep.drain().iter().any(|one| point.read(one).cause.as_deref() == Some("dist:install-lost")));
+}
+
 /// case_227: IS13, IS6, P3. A PEP with an install threshold of 1, a floor of section 6 at 7, a time floor a day ahead
 /// of its clock and an action floor at `seq` 2 applies an install provisioning with an action floor at 3 with event
 /// `install-applied` and its floor of section 6, trust sequence and time floor unchanged; the same again changes
