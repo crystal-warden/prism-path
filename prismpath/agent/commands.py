@@ -305,7 +305,7 @@ def _copy_manifest(source: Path, target_dir: Path) -> Path:
     return target_dir / source.name
 
 
-def record_manifest(home: Path, source: Path):
+def record_manifest(home: Path, source: Path, witness=None):
     """`agent init --policy NAME.policy.md`: copy the manifest and its files into a staging directory of the home, sign
     the copy with the home's authority key at `policy.seq`, and check it as `prismpath policy manifest check` checks it
     (the agent target alone, the target's compile checks with the points it names among them). A seq below the one the
@@ -324,10 +324,7 @@ def record_manifest(home: Path, source: Path):
         os.chmod(staging, 0o700)
         copy = _copy_manifest(Path(source), staging)
         manifest = policy_manifest.parse(copy.read_text(encoding="utf-8"), str(copy))
-        try:
-            below = manifest_home.floor(home).get(manifest.stream, 0)
-        except manifest_home.ManifestHomeError as error:
-            raise AgentError(str(error)) from None
+        below = witness.streams.get(manifest.stream, 0) if witness is not None else 0   # read by `init` first
         if manifest.seq < below:
             raise AgentError(f"it is seq {manifest.seq} of {manifest.stream}, and the home recorded seq {below}; sign a "
                              f"new release at a higher seq")
@@ -355,6 +352,27 @@ def record_manifest(home: Path, source: Path):
         raise
 
 
+RESET_NOTICE = "manifest.reset.json"   # what `init --reset-floor` discarded, shown by `agent status` until removed
+
+
+def _reset_notice(home: Path, problem: str) -> None:
+    """Keep a notice of a floor reset in the home, for `agent status` to show: when, and what was discarded."""
+    import shutil
+    from prismpath.agent import manifest_home
+    floor_path = home / manifest_home.FLOOR_FILE
+    saved = ""
+    if floor_path.exists():
+        saved = f"{manifest_home.FLOOR_FILE}.discarded.{int(time.time())}"
+        shutil.copy2(floor_path, home / saved)
+    notice = {"reset_at": int(time.time()), "problem": problem, "discarded_floor_kept_as": saved,
+              "said": "the manifest floor did not verify and was discarded by `prismpath agent init --policy FILE "
+                      "--reset-floor`; the home no longer knows which manifests it recorded before"}
+    tmp = home / (RESET_NOTICE + ".tmp")
+    tmp.write_text(json.dumps(notice, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, home / RESET_NOTICE)
+
+
 def _holds_manifest(home: Path) -> bool:
     """Whether the home recorded a policy manifest and has not left it on purpose (`manifest_home.held_manifest`)."""
     from prismpath.agent import manifest_home
@@ -376,11 +394,17 @@ def _where(where, doc) -> str:
     return ""
 
 
-def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy: Optional[str] = None) -> int:
+def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy: Optional[str] = None,
+         reset_floor: bool = False) -> int:
     """Keys, policy and the project's hook entries. `confirm(prompt) -> bool` asks the person; None means
     ask on a terminal and otherwise take no for an answer. `policy` names the starter to record (`strict`,
     `default`, `review`, `session`) or the path of the owner's own rules source or image (`custom_image`); None
-    keeps the policy already recorded, starter or not, and records `default` where there is none."""
+    keeps the policy already recorded, starter or not, and records `default` where there is none.
+
+    `reset_floor` is the one way out of a home whose signed manifest floor does not verify (it was damaged, or the
+    authority key it was signed with is gone): with `policy` given, and only when the floor does not verify, the floor
+    is discarded, the policy is recorded with a new one, and a notice is kept that `agent status` shows. Every check
+    is made before anything in the home is written, so a refused `init` changes nothing."""
     out = out or sys.stdout
     home = config_dir()
     from prismpath.agent.policy import DEFAULT_STARTER, STARTERS, Policy, older_starter_of, starter_of, starter_path
@@ -401,10 +425,21 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
                                     [_key_id(home, "authority")])
     from prismpath.agent import manifest_home
     try:
+        witness = manifest_home.read_floor(home)      # read before anything is written, so a refusal changes nothing
+        floor_problem = ""
+    except manifest_home.ManifestHomeError as exc:
+        witness, floor_problem = None, str(exc)
+    if reset_floor and (policy is None or not floor_problem):
+        raise AgentError("`--reset-floor` is for a home whose manifest floor does not verify, with the policy to record "
+                         "named by `--policy`; " + ("this floor verifies" if not floor_problem else "no --policy was given")
+                         + ", so nothing was changed")
+    if floor_problem and not reset_floor:
+        raise AgentError(f"{floor_problem}; nothing was changed")
+    try:
         recorded: Optional[bytes] = load_checked(home)[0].image
         recorded_terms = manifest_home.terms(home, recorded)
     except Exception as exc:  # noqa: BLE001 - absent or not verifying: record it again
-        if policy is None and _holds_manifest(home):
+        if policy is None and (_holds_manifest(home) or witness is not None):
             # a home that recorded a manifest is never moved to the default starter because its manifest stopped
             # verifying (its release ended, a file changed): that would replace the owner's terms by a timer
             raise AgentError(f"the home's policy manifest does not verify ({_detail(exc)}); nothing was changed. Record "
@@ -425,7 +460,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
         # the manifest and its files are copied into the home, signed there with the home's authority key and checked
         # as `policy manifest check` checks it; the image it names is the one recorded (record_manifest)
         try:
-            custom, terms, staging = record_manifest(home, Path(policy))
+            custom, terms, staging = record_manifest(home, Path(policy), witness)
         except AgentError as exc:
             raise AgentError(f"{policy} is not a manifest the governed agent can run\n{exc}") from None
     kept = recorded is not None and (starter_of(recorded) or (older_starter_of(recorded) or (None,))[0] or CUSTOM)
@@ -453,16 +488,26 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
     # a home recorded before 0.3.0 keeps its policy and has its older attestation sealed again as an envelope (L1)
     older = (home / ATTESTATION_FILE).is_file() and not _is_sealed((home / ATTESTATION_FILE).read_bytes())
     try:
-        attested_now = onion_home.attested_manifest(home) if recorded is not None and not older else None
+        attested_now = onion_home.attested_state(home) if recorded is not None and not older else None
     except Exception:  # noqa: BLE001 - an attestation that does not verify is written again
         attested_now = None
+    # The floor is written when a manifest is put in place, when the home leaves the manifest in force, and after a
+    # reset; each write is a new generation, carried by the attestation written with it.
+    need_floor = staging is not None or reset_floor or (witness is not None and witness.current != named)
+    if need_floor:
+        generation = manifest_home.next_generation(witness, attested_now[1] if attested_now else 1)
+    else:
+        generation = witness.generation if witness is not None else 1
     try:
         # The image and an attestation that names the manifest (or none) are written first, then the copy is put in
         # place, then a copy no longer named is removed: a crash at any point leaves an attestation and a manifest
         # directory that disagree, which refuses every call (manifest_home.recorded), never other terms.
-        if policy_state != "kept" or older or attested_now != named:
+        if reset_floor:
+            _reset_notice(home, floor_problem)
+        if policy_state != "kept" or older or attested_now != (named, generation):
             for name, data in ((POLICY_FILE, image),
-                               (ATTESTATION_FILE, _attestation(home, image, label, manifest_sha256=named))):
+                               (ATTESTATION_FILE, _attestation(home, image, label, manifest_sha256=named,
+                                                               generation=generation))):
                 tmp = home / (name + ".tmp")
                 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                 with os.fdopen(fd, "wb") as handle:
@@ -471,11 +516,11 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
         # then the signed floor names what is in force: a crash before it leaves a floor that names something else
         if staging is not None:
             manifest_home.install(home, staging)
-            manifest_home.write_floor(home, named, *_stream_seq(terms))
         elif terms is None:
             manifest_home.forget(home)            # the policy recorded now is no manifest's
-            if (home / manifest_home.FLOOR_FILE).exists():
-                manifest_home.write_floor(home, "")   # the home left its manifest on purpose
+        if need_floor:
+            stream, seq = _stream_seq(terms) if staging is not None else (None, None)
+            manifest_home.write_floor(home, named, generation, stream, seq, witness)
     finally:
         if staging is not None and staging.exists():
             import shutil
@@ -1165,6 +1210,10 @@ def status(project: Path, as_json: bool, out=None) -> int:
             totals[key] = totals.get(key, 0) + value
     report = {"config_dir": str(home), "keys": keys, "policy": policy, "runs": runs, "shell": confinement,
               "outcomes": totals, "project": {"settings": str(settings_path), "hooks": installed}}
+    try:
+        report["manifest_reset"] = json.loads((home / RESET_NOTICE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
     ready = all(k["present"] for k in keys.values()) and policy["attested"]
     if as_json:
         print(json.dumps(report, indent=2), file=out)
@@ -1177,6 +1226,9 @@ def status(project: Path, as_json: bool, out=None) -> int:
               file=out)
         if policy.get("control", {}).get("refuses_control_changes") is False:
             print(f"warning: {policy['control']['message']}", file=out)
+        if report.get("manifest_reset"):
+            print(f"notice: {report['manifest_reset'].get('said', 'the manifest floor was reset')} (at "
+                  f"{report['manifest_reset'].get('reset_at')}; remove {home / RESET_NOTICE} once read)", file=out)
         print(f"hooks in {settings_path}: " + ", ".join(f"{e} {'yes' if v else 'no'}" for e, v in installed.items()),
               file=out)
         print(f"shell commands: {confinement['detail']}", file=out)

@@ -743,13 +743,16 @@ def zone_evidence(call: Any, reading: Dict[str, Any], config: Config) -> Dict[st
     restrictive values (`unknown`, 0) when the paths disagree. A call that changes no file reads `none`, `none` and 0; one whose paths cannot be
     asked, a point with no `facts`, an answer outside the closed lists, or an error read `unknown`, `unknown` and 0."""
     tool, args = reading["tool"], call.get("args", {}) if isinstance(call, dict) else {}
+    unknown = {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0}
+    args = args if isinstance(args, dict) else {}
     if tool in ("write_file", "delete_path"):
         raws = [args.get("path", ".")]
     elif tool == "run_command" and reading.get("command_class") == "mutating":
+        if not isinstance(args.get("argv"), list):
+            return unknown      # a reading the hazard scan made of a command the classifier could not split
         raws = _path_like_args(args["argv"][1:])
     else:
         return {"zone_reach": "none", "cc_certainty": "none", "cc_engine_agreement": 0}
-    unknown = {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0}
     queried = [raw for raw in raws if path_ok(raw)]
     point = config.zones
     if not queried or point is None or not hasattr(point, "facts"):

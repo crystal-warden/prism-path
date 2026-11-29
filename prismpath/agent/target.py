@@ -188,8 +188,8 @@ def counterexample(loaded, name, value, other, worse):
         for combo in itertools.product(*(classes[n] for n in varied)):
             chosen = {**assign, **fixed, **dict(zip(varied, combo))}
             full = {n: members[0] for n, members in chosen.items()}
-            if profile_unproduced(list(chosen) + [name], tuple(list(chosen.values()) + [[value]])):
-                continue
+            if kdomain.unproduced(list(chosen) + [name], tuple(list(chosen.values()) + [[value]]), domain):
+                continue                    # the rows come from one place, the policy's own domain
             reading = {**constant, **full}
             at_value = loaded.decide(loaded.reading_bytes({**reading, name: value})).kind
             at_other = loaded.decide(loaded.reading_bytes({**reading, name: other})).kind
@@ -198,7 +198,7 @@ def counterexample(loaded, name, value, other, worse):
         return None
 
     def search(assign):
-        if profile_unproduced(list(assign) + [name], tuple(list(assign.values()) + [[value]])):
+        if kdomain.unproduced(list(assign) + [name], tuple(list(assign.values()) + [[value]]), domain):
             return None                     # no reading the classifier gives lies below this branch
         at = {n: members[0] for n, members in assign.items()}
         kind_value, need_value = _first(rules, {**at, name: value})

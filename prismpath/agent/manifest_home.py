@@ -287,8 +287,9 @@ def read_floor(home: Path) -> Optional[Floor]:
     except ManifestHomeError:
         raise
     except Exception as error:   # noqa: BLE001 - a floor that does not read or verify is never no floor
-        raise ManifestHomeError(f"the home's manifest floor {path} does not verify ({type(error).__name__}); run "
-                                f"`prismpath agent init --policy NAME.policy.md` again") from None
+        raise ManifestHomeError(f"the home's manifest floor {path} does not verify ({type(error).__name__}), so "
+                                f"nothing the home holds can be told current; record a policy with `prismpath agent "
+                                f"init --policy FILE --reset-floor`, which discards the floor") from None
     return Floor(dict(streams), generation, current)
 
 
@@ -298,20 +299,28 @@ def floor(home: Path) -> Dict[str, int]:
     return {} if held is None else dict(held.streams)
 
 
-def write_floor(home: Path, current: str, stream: Optional[str] = None, seq: Optional[int] = None) -> Floor:
-    """Write the floor again, signed with the home's authority key: `current` in force, the stream's seq raised to
-    `seq` (it never falls), the generation one more than before."""
+def next_generation(held: Optional[Floor], attested_generation: int = 1) -> int:
+    """The generation the next write of the attestation and the floor carries: one more than the floor's, or than the
+    attestation's when there is no floor that verifies (a floor reset), and 2 for a home's first floor, so generation 1
+    always means a home that never held a manifest."""
+    return max(held.generation if held is not None else 1, attested_generation) + 1
+
+
+def write_floor(home: Path, current: str, generation: int, stream: Optional[str] = None, seq: Optional[int] = None,
+                held: Optional[Floor] = None) -> Floor:
+    """Write the floor, signed with the home's authority key: `current` in force at `generation` (the attestation
+    written just before carries the same), the stream's seq raised to `seq` (it never falls). `held` is the floor it
+    replaces, read before any write; none after a reset."""
     from prismpath.kernel import canon2
     from prismpath.onion import keys as onion_keys
-    held = read_floor(home) or Floor({}, 0, "")
-    streams = dict(held.streams)
+    streams = dict(held.streams) if held is not None else {}
     if stream is not None and seq is not None and streams.get(stream, 0) < seq:
         streams[stream] = seq
-    body = {"current": current, "format": FLOOR_FORMAT, "generation": held.generation + 1, "streams": streams}
+    body = {"current": current, "format": FLOOR_FORMAT, "generation": generation, "streams": streams}
     signer = onion_keys.load_signer(_authority(home)[0])
     doc = {**body, "sig": signer.sign(FLOOR_DOMAIN + canon2.dumps(body)).hex()}
     _atomic(Path(home) / FLOOR_FILE, canon2.dumps(doc) + b"\n")
-    return Floor(streams, held.generation + 1, current)
+    return Floor(streams, generation, current)
 
 
 def held_manifest(home: Path) -> bool:
@@ -327,7 +336,8 @@ def held_manifest(home: Path) -> bool:
     if held is not None and held.current:
         return True
     try:
-        return bool(onion_home.attested_manifest(home))
+        named, generation = onion_home.attested_state(home)
+        return bool(named) or (generation != 1 and held is None)
     except Exception:  # noqa: BLE001 - an attestation that does not read names nothing that can be told
         return held is not None
 
@@ -363,11 +373,12 @@ def install(home: Path, staging: Path) -> Path:
     return final
 
 
-def attest(home: Path, image: bytes, manifest_sha256: str) -> None:
-    """Write the home's attestation of `image` again, naming `manifest_sha256` ("" for none), through one rename."""
+def attest(home: Path, image: bytes, manifest_sha256: str, generation: int) -> None:
+    """Write the home's attestation of `image` again, naming `manifest_sha256` ("" for none) at the floor `generation`,
+    through one rename."""
     from prismpath.onion import home as onion_home
-    _atomic(Path(home) / onion_home.ATTESTATION_FILE, onion_home.attestation(home, _bare(image),
-                                                                             manifest_sha256=manifest_sha256))
+    _atomic(Path(home) / onion_home.ATTESTATION_FILE, onion_home.attestation(
+        home, _bare(image), manifest_sha256=manifest_sha256, generation=generation))
 
 
 def recorded(home: Path, image: bytes, now: Optional[int] = None) -> Terms:
@@ -384,12 +395,16 @@ def recorded(home: Path, image: bytes, now: Optional[int] = None) -> Terms:
         raise ManifestHomeError("the home has held a policy manifest and holds no attestation of its policy; run "
                                 "`prismpath agent init --policy NAME.policy.md` again")
     try:
-        attested = onion_home.attested_manifest(home)
+        attested, generation = onion_home.attested_state(home)
     except (onion_home.AgentError, OSError) as error:
         raise ManifestHomeError(f"the home's attestation does not verify ({error})") from None
-    if witness is None and attested:
-        raise ManifestHomeError("the home's attestation names a policy manifest and the home holds no signed floor of "
-                                "its manifests; run `prismpath agent init --policy NAME.policy.md` again")
+    if witness is None and (attested or generation != 1):
+        raise ManifestHomeError("the home's attestation goes with a manifest floor and the home holds no signed floor; "
+                                "run `prismpath agent init --policy NAME.policy.md` again")
+    if witness is not None and generation != witness.generation:
+        raise ManifestHomeError(f"the home's attestation is of generation {generation} and its signed floor of "
+                                f"{witness.generation}, so one of them is from another time; run `prismpath agent init "
+                                f"--policy NAME.policy.md` again")
     if witness is not None and attested != witness.current:
         raise ManifestHomeError("the home's attestation is not the one its signed floor says is in force (an "
                                 "attestation from before, or one half written); run `prismpath agent init --policy "
@@ -575,9 +590,11 @@ def write_zones(home: Path, image: bytes, names: List[str]) -> Path:
         (staging / zone_path).write_bytes(body)
         (staging / path.name).write_text(new_text, encoding="utf-8")
         flow_authority.sign_flow(str(staging / path.name), manifest.seq, priv, pub)
-        attest(home, image, new.sha256)
+        held = read_floor(home)
+        generation = next_generation(held)
+        attest(home, image, new.sha256, generation)
         final = install(home, staging)
-        write_floor(home, new.sha256, new.stream, new.seq)      # a new generation: the copy from before is refused
+        write_floor(home, new.sha256, generation, new.stream, new.seq, held)   # the copy from before is refused
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)

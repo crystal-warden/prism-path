@@ -34,6 +34,9 @@ def register(subparsers) -> None:
                                  'is your own rules source (.rules.md) or image (.core.json), compiled and checked as '
                                  '`prismpath policy compile --target agent` checks it (default: the one recorded, else '
                                  'default)')
+    agent_init.add_argument('--reset-floor', action='store_true',
+                            help='with --policy: discard a manifest floor that does not verify (damaged, or signed by '
+                                 'a key that is gone) and record the policy with a new one; agent status then says so')
     agent_hook = agent_sub.add_parser(
         'hook', help='what Claude Code runs: the hook JSON on stdin, the answer on stdout; any failure is a deny '
                      'with cause agent:hook-error, never an allow')
@@ -119,7 +122,7 @@ def agent_cmd(args) -> int:
         if args.agent_action == 'init' and args.follow:
             return commands.follow(project, args.follow, args.anchor, args.confirm, args.yes, args.json)
         if args.agent_action == 'init':
-            return commands.init(project, args.yes, args.json, policy=args.policy)
+            return commands.init(project, args.yes, args.json, policy=args.policy, reset_floor=args.reset_floor)
         if args.agent_action == 'verify':
             return commands.verify(args.json, args.tamper_demo)
         if args.agent_action == 'rules':

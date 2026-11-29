@@ -834,3 +834,184 @@ def test_replacing_a_manifest_that_ended_says_what_it_loosens(home, monkeypatch)
     monkeypatch.setattr(manifest_home.time, "time", lambda: later)
     report = init(home, "default")
     assert report["policy"]["loosened"] == ["unverified", "cc_engine_agreement", "max_processes"]
+
+
+# ------------------------------------------------------------------------------------------- after the third review
+def _break_floor(agent):
+    path = agent / manifest_home.FLOOR_FILE
+    path.write_bytes(path.read_bytes().replace(b'"generation":', b'"generation": '))
+
+
+def _files(agent):
+    return {p.relative_to(agent).as_posix(): p.read_bytes() for p in agent.rglob("*") if p.is_file()}
+
+
+def test_a_floor_that_does_not_verify_changes_nothing_until_it_is_reset(home, capsys):
+    """S1: every command refuses before it writes, and `--reset-floor` is the one way through, said by status."""
+    init(home, write_manifest(home / "src", cc_engine_agreement="2"))
+    agent = commands.config_dir()
+    _break_floor(agent)
+    before = _files(agent)
+    for policy in (None, "default", str(home / "src" / "m.policy.md")):
+        with pytest.raises(commands.AgentError) as raised:
+            commands.init(home / "ws", yes=True, as_json=True, policy=policy)
+        assert "--reset-floor" in str(raised.value)
+        assert _files(agent) == before
+    assert _denied(home)
+    with pytest.raises(commands.AgentError):                       # a reset needs a policy named
+        commands.init(home / "ws", yes=True, as_json=True, reset_floor=True)
+    assert _files(agent) == before
+    out = __import__("io").StringIO()
+    assert commands.init(home / "ws", yes=True, as_json=True, out=out, policy="default", reset_floor=True) == 0
+    assert json.loads(out.getvalue())["policy"]["loosened"][0] == "unverified"
+    assert not _denied(home)
+    assert manifest_home.read_floor(agent).current == ""
+    notice = json.loads((agent / commands.RESET_NOTICE).read_text())
+    assert (agent / notice["discarded_floor_kept_as"]).is_file()
+    capsys.readouterr()
+    commands.status(home / "ws", as_json=False)
+    assert "--reset-floor" in capsys.readouterr().out
+    with pytest.raises(commands.AgentError) as raised:              # a floor that verifies is never reset
+        commands.init(home / "ws", yes=True, as_json=True, policy="default", reset_floor=True)
+    assert "this floor verifies" in str(raised.value)
+
+
+def test_the_attestation_carries_the_floors_generation(home):
+    """S3: an attestation and a floor of two different times refuse, and so does a home that left its manifest with its
+    floor deleted."""
+    init(home)                                                       # T0: the default starter
+    agent = commands.config_dir()
+    t0 = _files(agent)
+    init(home, write_manifest(home / "src"))                         # a manifest
+    init(home, "default")                                            # T4: left it on purpose, the same image as T0
+    assert manifest_home.read_floor(agent).current == "" and not _denied(home)
+    from prismpath.onion import home as onion_home
+    assert onion_home.attested_state(agent)[1] == manifest_home.read_floor(agent).generation > 1
+    floor_t4 = (agent / manifest_home.FLOOR_FILE).read_bytes()
+    (agent / commands.ATTESTATION_FILE).write_bytes(t0[commands.ATTESTATION_FILE])      # T4's floor, T0's attestation
+    assert _denied(home)
+    with pytest.raises(commands.AgentError):
+        commands.init(home / "ws", yes=True, as_json=True)
+    (agent / manifest_home.FLOOR_FILE).unlink()     # the whole T0 state put back: only a witness outside can tell
+    assert not _denied(home)
+    (agent / manifest_home.FLOOR_FILE).write_bytes(floor_t4)
+    assert _denied(home)
+
+
+def test_a_home_that_left_its_manifest_refuses_with_its_floor_deleted(home):
+    init(home, write_manifest(home / "src"))
+    init(home, "strict")
+    agent = commands.config_dir()
+    assert not _denied(home)
+    (agent / manifest_home.FLOOR_FILE).unlink()
+    assert _denied(home)
+    with pytest.raises(commands.AgentError):
+        commands.init(home / "ws", yes=True, as_json=True)
+
+
+def test_a_bash_command_the_hazard_scan_reads_gets_the_policys_own_cause(tmp_path):
+    """S5: a reading the hazard scan made has no argv, and the Context Cloud fields of it read unknown, not an error."""
+    cc = manifest_home.policy(policy_source.compile_full(CC_RULES).image)
+    starter = Policy(policy_source.read_image_bytes((POLICY / "agent_default.core.json").read_bytes()))
+    for command in ("echo hi > ../x.py", "cat a | tee /etc/x", "rm -rf ~/x && ls"):
+        payload = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(tmp_path),
+                   "tool_input": {"command": command}}
+        plain = claude_code.evaluate(payload, {}, starter, zones.NO_ZONES).decision
+        read = claude_code.evaluate(payload, {}, cc, zones.NO_ZONES)
+        assert read.decision.cause == plain.cause and read.decision.kind == plain.kind, command
+        assert read.reading.get("cc_certainty") in ("unknown", None)
+
+
+def test_no_producer_gives_a_reading_the_never_produced_rows_exclude(tmp_path):
+    """S4: the dominance and monotone search skip the combinations `AGENT_DOMAIN.unproduced` names, so every producer
+    of a reading is held to them: the hook (with and without the Context Cloud fields, the hazard scan among it), the
+    classifier, zone_evidence, zone_of, the MCP mapping and the egress gate's connect. A producer that starts giving an
+    excluded combination fails here."""
+    import os
+    import random
+    from types import SimpleNamespace
+    from prismpath.agent import egress_policy, mcp_map, profile
+    rng = random.Random(20261128)
+    rows = profile.AGENT_DOMAIN.unproduced
+    ws = str(tmp_path)
+    Path(ws, "a.py").write_text("x=1\n")
+    Path(ws, "d").mkdir()
+
+    class Any_:
+        budget_s, control_paths = 0.1, ()
+
+        def reach(self, raw, config=None, budget_s=None):
+            if rng.random() < 0.05:
+                raise RuntimeError("x")
+            return rng.choice(["none", "protected", "unknown", "garbage", None])
+
+        def reach_names(self, raw, config=None, budget_s=None):
+            return self.reach(raw), frozenset(rng.sample(["a", "b"], rng.randint(0, 2)))
+
+        def facts(self, change, budget_s):
+            if rng.random() < 0.05:
+                raise RuntimeError("x")
+            return Evidence({"zone_reach": rng.choice(["none", "protected", "unknown", "x"]),
+                             "cc_certainty": rng.choice(["none", "likely", "certain", "unknown", "x"]),
+                             "cc_engine_agreement": rng.choice([0, 1, 2, 63, 64, True])}, frozenset(), "", {})
+    words = ["ls", "cat", "rm", "-rf", "a.py", "d", "../x", "/etc/passwd", "git", "push", "status", "commit", "curl",
+             "http://e.com", "pip", "install", "pkill", "python", "kill", "1", "make", "bash", "-c", ">", "|", "&&",
+             ";", "$(", ")", "*", "mv", "cp", "touch", "sed", "-i", "find", "-delete", "tee", "chmod", "env", "xargs",
+             "nc", "ssh", ".claude/settings.json", "CLAUDE.md", "'", '"', "nohup", "&", "echo", "hi"]
+
+    def cmd():
+        return " ".join(rng.choice(words) for _ in range(rng.randint(1, 7)))
+
+    def path():
+        return rng.choice([os.path.join(ws, "a.py"), "a.py", "../q", "/etc/x", os.path.join(ws, "d"), "", "*.py"])
+    point = Any_()
+    config = classifier.Config.for_workspace(ws, zones=point)
+    policies = (Policy(policy_source.read_image_bytes((POLICY / "agent_default.core.json").read_bytes())),
+                Policy(policy_source.compile_full(CC_RULES).image, ("contextcloud",)),
+                Policy(policy_source.read_image_bytes((POLICY / "agent_session.core.json").read_bytes())))
+    produced, errors = [], []
+
+    def note(source, reading):
+        if isinstance(reading, dict):
+            produced.append((source, reading))
+    for _ in range(150):
+        name = rng.choice(["Bash", "Bash", "Bash", "Read", "Write", "Edit", "Glob", "Grep", "LS", "WebFetch",
+                           "mcp__s__write_file"])
+        tool_input = {"Bash": {"command": cmd()}, "Read": {"file_path": path()}, "Write": {"file_path": path(),
+                      "content": "x"}, "Edit": {"file_path": path(), "old_string": "a", "new_string": "b"},
+                      "Glob": {"pattern": "*.py", "path": path()}, "Grep": {"pattern": "x", "path": path()},
+                      "LS": {"path": path()}, "WebFetch": {"url": "http://e.com"}}.get(name, {"path": path()})
+        payload = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": name, "tool_input": tool_input,
+                   "cwd": rng.choice([ws, os.path.join(ws, "d")])}
+        for policy in policies:
+            for zone_point in (point, None):
+                try:
+                    note("hook", claude_code.evaluate(payload, {}, policy, zone_point).reading)
+                except Exception as error:   # noqa: BLE001
+                    errors.append(("hook", repr(error)))
+        tool = rng.choice(list(classifier.CALL_TOOLS))
+        args = {"list_dir": {"path": path()}, "read_file": {"path": path()}, "write_file": {"path": path(),
+                "content": "x"}, "delete_path": {"path": path()}, "run_command": {"argv": cmd().split() or ["ls"]},
+                "git": {"subcommand": rng.choice(["push", "status", "commit", "clean"]), "args": cmd().split()},
+                "connect": {"host": rng.choice(["api.anthropic.com", "e.com", "1.2.3.4"]),
+                            "port": rng.choice([443, 80])}}.get(tool, {})
+        call = {"tool": tool, "args": args}
+        reading = classifier.classify(call, config)
+        note("classify", reading)
+        if reading.get("tool") != "unknown":
+            note("zone_evidence", {**reading, **classifier.zone_evidence(call, reading, config)})
+            note("zone_of", {**reading, "zone_reach": classifier.zone_of(call, reading, config)[0]})
+        mcp_args = args if rng.random() < 0.5 else {"path": path(), "content": "x", "argv": cmd().split()}
+        try:
+            note("mcp", classifier.classify(mcp_map.classifier_call(
+                {"name": rng.choice(["write_file", "read_file", "run_command", "git", "connect", "other"]),
+                 "arguments": mcp_args}, ws), config))
+        except Exception:   # noqa: BLE001 - a call the mapping refuses produces no reading
+            pass
+        note("egress", egress_policy.PolicyGate.reading(SimpleNamespace(config=config),
+                                                        rng.choice(["api.anthropic.com:443", "e.com:443", "x:80"])))
+    assert errors == []
+    excluded = [(source, reading) for source, reading in produced
+                for field, empty, gate, values in rows
+                if field in reading and gate in reading and reading[field] != empty and reading[gate] not in values]
+    assert excluded == [] and len(produced) > 1000

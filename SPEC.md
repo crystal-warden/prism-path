@@ -792,14 +792,23 @@ information only, and refusing a looser manifest is left to the owner. The copy 
 the image names the copy's sha256 (`meta.manifest_sha256` of its `policy.core` envelope), so a copy that is missing,
 put back from before or half written, and a copy no attestation names, each refuse every call and never read as the
 default terms. The home also keeps a floor, `manifest.floor.json`, signed with its authority key: the highest seq it
-recorded for each stream, a generation every write raises, and the manifest in force ("" once the home records a
-starter or rules file over its manifest). Once the floor exists the home has held a manifest, and an attestation that
-is missing, does not verify or is not the one the floor names, a copy that is missing or whose seq is not the floor's,
-and a changed policy file each refuse every call; an attestation that names a manifest with no signed floor refuses
-too. `init` refuses a manifest whose seq is below the floor's for its stream and takes one at the same seq (as the
-sealing tool's floor does), and `agent zones set` writes a new generation, so the copy from before it is refused at the
-same seq. What stays possible is only for someone who holds the home's authority key: putting back an older floor,
-attestation and copy together (a whole home restored from a backup), or signing new ones. A plain `agent init` in a
+recorded for each stream, a generation, and the manifest in force ("" once the home records a starter or rules file
+over its manifest). Every write of the floor is a new generation, and the attestation written with it carries the same
+generation (its envelope's `seq`; 1 for a home that never held a manifest). Once the floor exists the home has held a
+manifest, and an attestation that is missing, does not verify, is of another generation or names another manifest
+than the floor's, a copy that is missing or whose seq is not the floor's, and a changed policy file each refuse every
+call; an attestation of a generation above 1 with no signed floor refuses too, whether it names a manifest or the home
+left its manifest on purpose. `init` refuses a manifest whose seq is below the floor's for its stream and takes one at
+the same seq (as the sealing tool's floor does), and `agent zones set` writes a new generation, so the copy from before
+it is refused at the same seq. `init` checks all of this before it writes anything, so a refused `init` changes
+nothing. A floor that does not verify (damaged, or signed by an authority key that is gone) refuses every command but
+one: `prismpath agent init --policy FILE --reset-floor`, which refuses unless the floor fails to verify, keeps the
+discarded floor beside a notice `agent status` shows until it is removed, and records the policy with a new floor.
+What the home cannot tell from inside: a whole set of files it signed earlier (floor, attestation, copy and policy file
+of one earlier time) put back together, and a home emptied of its floor, attestation and copy and initialised again.
+Neither needs the authority key, only write access to the home and its own older files. Closing them needs a witness
+held outside the home, for example the last generation reported to the distribution controller and checked against
+it, which this version does not build. A plain `agent init` in a
 home that holds or has held a manifest whose terms no longer verify (its release ended, a file changed, a file is
 missing) changes nothing and says to run `agent init --policy` again; a policy recorded over such a manifest reports
 `unverified` and what it loosens against the copy's terms as they read. The MCP proxy and the egress gate of `agent
