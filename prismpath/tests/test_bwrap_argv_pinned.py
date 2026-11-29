@@ -234,3 +234,58 @@ _WORKER_TAIL = ["--", "<PY>", "-m", "prismpath.workers._sandbox_child"]
 def test_the_worker_sandbox_line(tmp_path, monkeypatch, envelope, scratch, prefix_in_tmp, middle):
     assert _worker(tmp_path, monkeypatch, envelope, scratch=scratch, prefix_in_tmp=prefix_in_tmp) == [
         *_WORKER_HEAD, *middle, *_WORKER_TAIL]
+
+
+_PLAIN = [*_HEAD, *_PROC, "--ro-bind", "/usr", "/usr", *_LINKS, *_LIB64, *_FS]
+
+
+def test_a_toolchain_that_is_a_link_is_not_bound(tmp_path, monkeypatch):
+    _host(monkeypatch, True, False)
+    ws = _workspace(tmp_path)
+    real = tmp_path / "elsewhere-toolchain"
+    real.mkdir()
+    (ws / ".toolchain").symlink_to(real)
+    argv = _subs(sandbox_exec.bwrap_argv(ws, Profile(), ["/usr/bin/true"]), [(str(ws), "<WS>")])
+    assert argv == [*_PLAIN, "--bind", "<WS>", "/workspace", "--chdir", "/workspace", "/usr/bin/true"]
+
+
+def test_an_existing_control_path_outside_the_workspace_is_not_bound(tmp_path, monkeypatch):
+    _host(monkeypatch, True, False)
+    ws = _workspace(tmp_path)
+    outside = Path(os.path.realpath(tmp_path)) / "outside"
+    outside.mkdir()
+    sibling = Path(os.path.realpath(tmp_path)) / "ws-sibling"       # shares the workspace's name as a prefix
+    sibling.mkdir()
+    assert outside.exists() and sibling.exists()
+    mounts = sandbox_exec.Mounts(control_binds=[str(outside), str(sibling), str(ws / ".." / "outside"), str(tmp_path)])
+    argv = _subs(sandbox_exec.bwrap_argv(ws, Profile(), ["/usr/bin/true"], mounts), [(str(ws), "<WS>")])
+    assert argv == [*_PLAIN, "--bind", "<WS>", "/workspace", "--chdir", "/workspace", "/usr/bin/true"]
+
+
+def test_the_proxy_socket_is_bound_from_its_real_path(tmp_path, monkeypatch):
+    _host(monkeypatch, True, False)
+    ws = _workspace(tmp_path)
+    real_dir = Path(os.path.realpath(tmp_path)) / "real-run"
+    real_dir.mkdir()
+    (real_dir / "egress.sock").touch()
+    link_dir = Path(os.path.realpath(tmp_path)) / "link-run"
+    link_dir.symlink_to(real_dir)
+    argv = sandbox_exec.bwrap_argv(ws, Profile(net="proxy_model"), ["/usr/bin/true"],
+                                   proxy_socket=str(link_dir / "egress.sock"))
+    at = argv.index("/tmp/.pp-egress.sock")
+    assert argv[at - 2:at] == ["--bind", str(real_dir / "egress.sock")]
+    assert not any("link-run" in word for word in argv)
+
+
+def test_the_workspace_is_bound_from_its_real_path(tmp_path, monkeypatch):
+    _host(monkeypatch, True, False)
+    ws = _workspace(tmp_path)
+    (ws / ".claude").mkdir()
+    (ws / ".toolchain").mkdir()
+    link = Path(os.path.realpath(tmp_path)) / "ws-link"
+    link.symlink_to(ws)
+    mounts = sandbox_exec.Mounts(mount=str(link), control_binds=[str(ws / ".claude")])
+    argv = sandbox_exec.bwrap_argv(link, Profile(), ["/usr/bin/true"], mounts)
+    got = _subs(argv, [(str(link), "<LINK>"), (str(ws), "<WS>")])
+    assert got == [*_PLAIN, "--bind", "<WS>", "<LINK>", "--ro-bind", "<WS>/.toolchain", "<LINK>/.toolchain",
+                   "--ro-bind", "<WS>/.claude", "<LINK>/.claude", "--chdir", "<LINK>", "/usr/bin/true"]
