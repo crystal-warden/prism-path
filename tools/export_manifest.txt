@@ -511,8 +511,10 @@ prismpath/mission_control/status.py
 prismpath/model_check.py
 prismpath/nudges/APP_ARCHITECTURE.md
 prismpath/onion/__init__.py
+prismpath/onion/dir_store.py
 prismpath/onion/home.py
 prismpath/onion/keys.py
+prismpath/onion/memory_store.py
 prismpath/orchestration/__init__.py
 prismpath/orchestration/gates.py
 prismpath/orchestration/hermes_swarm.py
@@ -593,6 +595,7 @@ prismpath/portable/transparency_dev_consistency.json
 prismpath/ports/__init__.py
 prismpath/ports/information.py
 prismpath/ports/keys.py
+prismpath/ports/store.py
 prismpath/ports/target.py
 prismpath/predicates.py
 prismpath/prefilter.py
@@ -1001,6 +1004,7 @@ prismpath/tests/test_signer_daemon.py
 prismpath/tests/test_sprint_config.py
 prismpath/tests/test_sprint_flow.py
 prismpath/tests/test_state_bound.py
+prismpath/tests/test_state_store.py
 prismpath/tests/test_swarm_exporter.py
 prismpath/tests/test_swarm_runner.py
 prismpath/tests/test_trail.py

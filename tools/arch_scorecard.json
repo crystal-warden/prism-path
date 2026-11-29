@@ -48,7 +48,7 @@
   "frozen_paths": {
     "PASS": true,
     "changed": [],
-    "note": "merge base 9a5a14c4e2",
+    "note": "merge base b8ef2408ff",
     "fix": "a refactor branch may add to a frozen path and may not modify, delete or rename one (G8, tools/frozen_paths.txt)"
   },
   "signal_3_core_churn": {
