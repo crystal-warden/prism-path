@@ -1101,7 +1101,7 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
                                       "and `zones set` records where it is")
             program = zones.find_program(exe, home)
             from prismpath.agent import sandbox_hook
-            confined = sandbox_hook.supported() and not zones.write_host_policy(home, image)
+            confined = sandbox_hook.supported() and not zones.profile_writes_host(home, image)
             problem = zones.package_tree_problem(program["package"], project, confined)
             if problem:
                 raise zones.ZoneError(problem)
@@ -1117,7 +1117,7 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
                                       "and `zones set` records where it is")
             program = zones.find_program(exe, home)
             from prismpath.agent import sandbox_hook
-            confined = sandbox_hook.supported() and not zones.write_host_policy(home, image)
+            confined = sandbox_hook.supported() and not zones.profile_writes_host(home, image)
             problem = zones.package_tree_problem(program["package"], project, confined)
             if problem:
                 raise zones.ZoneError(problem)
