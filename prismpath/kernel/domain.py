@@ -353,6 +353,8 @@ def outside_domain(doc, domain: ReadingDomain) -> Optional[str]:
             if bounds is None:
                 continue
             for constant in constants:
+                if constant == ["none"]:
+                    continue                    # the absence constant of `== None`, the kernel's to check (policy:none)
                 value = constant[1] if isinstance(constant, list) and len(constant) == 2 else constant
                 if value is None:
                     continue                    # absence is the kernel's to check (policy:none)

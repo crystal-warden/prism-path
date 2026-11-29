@@ -377,6 +377,7 @@ prismpath/gateway/policy/demo.routes.json
 prismpath/gateway/policy/demo.rules.md
 prismpath/gateway/proxy.py
 prismpath/gateway/reading.py
+prismpath/gateway/target.py
 prismpath/graph_export.py
 prismpath/guard.py
 prismpath/guard_ledger.py
@@ -904,6 +905,7 @@ prismpath/tests/test_gates_infra_error.py
 prismpath/tests/test_gateway.py
 prismpath/tests/test_gateway_any_worker.py
 prismpath/tests/test_gateway_grants.py
+prismpath/tests/test_gateway_target.py
 prismpath/tests/test_gotchas_py_kernel.py
 prismpath/tests/test_governed_agent_guide.py
 prismpath/tests/test_grant_narrowing.py
