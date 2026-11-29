@@ -8,14 +8,13 @@ format requires it. Needs the `control-plane` optional extra (fastapi/uvicorn/py
 `create_app` builds the app in one posture (full, or read only) around one session; `app` is the one
 built from the settings at import. The session guard (`session.SessionGuard`) wraps everything.
 """
-import html
 import logging
 import mimetypes
 import os
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -25,7 +24,7 @@ from prismpath.ledgers.audit_log import AuditWriteError
 from . import (attest, auditing, authoring, control, core, edit, events, feed_routes, inspect, observe,
                picker, policy, prove, quality)
 from .posture import capability
-from .session import META_NAME, Session, SessionGuard
+from .session import COOKIE_NAME, TOKEN_QUERY, Session, SessionGuard, cookie_value
 
 API_PREFIX = "/api/v1"
 STATIC_DIR = os.path.join(core.SETTINGS.package_dir, "static")
@@ -33,10 +32,9 @@ STATIC_DIR = os.path.join(core.SETTINGS.package_dir, "static")
 # modules beside the kernel's corpora, so these two files, and nothing else there, are served at /portable/.
 PORTABLE_DIR = os.path.join(os.path.dirname(core.SETTINGS.package_dir), "portable")
 PORTABLE_MODULES = frozenset({"canon2.mjs", "merkle.mjs"})
-# The tags index.html ships with; the page route fills them with this launch's token and the console's
-# posture as it serves the page, so the client shows read-only controls as unavailable instead of
-# sending requests the guard refuses.
-SESSION_META_EMPTY = f'<meta name="{META_NAME}" content="">'
+# The tag index.html ships with; the page route fills it with the console's posture as it serves the
+# page, so the client shows read-only controls as unavailable instead of sending requests the guard
+# refuses. The page never holds the token.
 POSTURE_META_NAME = "prismpath-posture"
 POSTURE_META_EMPTY = f'<meta name="{POSTURE_META_NAME}" content="">'
 # The client is ES modules, which a browser runs only when served with a JavaScript type, and the
@@ -81,17 +79,21 @@ async def _unhandled(request: Request, exc: Exception):
     return _envelope(500, "internal error")
 
 
-def _page_text(session: Session, read_only: bool) -> str:
-    """index.html with this launch's token in its session meta tag and the posture in its posture tag.
-    The file on disk never holds either."""
+SHELL_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>PrismPath Mission Control</title></head>
+<body><h1>Mission Control</h1>
+<p>Open the console from the URL it printed when it started. That address carries this launch's session.</p>
+</body></html>
+"""
+
+
+def _page_text(read_only: bool) -> str:
+    """index.html with the posture in its posture tag. The file on disk never holds it."""
     with open(os.path.join(STATIC_DIR, "index.html"), encoding="utf-8") as page_file:
         text = page_file.read()
-    if SESSION_META_EMPTY not in text:
-        raise RuntimeError("index.html has no session meta tag")
     if POSTURE_META_EMPTY not in text:
         raise RuntimeError("index.html has no posture meta tag")
     posture = "read-only" if read_only else "full"
-    text = text.replace(SESSION_META_EMPTY, f'<meta name="{META_NAME}" content="{html.escape(session.token)}">', 1)
     return text.replace(POSTURE_META_EMPTY, f'<meta name="{POSTURE_META_NAME}" content="{posture}">', 1)
 
 
@@ -159,12 +161,21 @@ def create_app(read_only=None, session=None) -> FastAPI:
     application.add_middleware(SessionGuard, session=session, port=lambda: core.SETTINGS.port,
                                api_prefix=API_PREFIX, write_routes=write_routes, read_only=read_only)
 
-    # The command center. The page itself is served by a route, which writes the token into it; the
+    # The command center. The page itself is served by a route: the launch URL's token is exchanged for
+    # the session cookie, a request holding the cookie gets the page, and any other gets a shell. The
     # rest of the static files are mounted last so the /api/v1 routes win over the catch-all.
     @application.get("/", include_in_schema=False)
     @application.get("/index.html", include_in_schema=False)
-    def _index():
-        return HTMLResponse(_page_text(session, read_only))
+    def _index(request: Request):
+        presented = request.query_params.get(TOKEN_QUERY)
+        if presented is not None and session.matches(presented):
+            reply = RedirectResponse(request.url.path, status_code=303)
+            # No Secure flag: the console is plain loopback HTTP, which a browser would not send it over.
+            reply.set_cookie(COOKIE_NAME, session.token, httponly=True, samesite="strict", path="/")
+            return reply
+        if session.matches(cookie_value(request.headers.get("cookie"))):
+            return HTMLResponse(_page_text(read_only))
+        return HTMLResponse(SHELL_PAGE)
 
     @application.get("/portable/{name}", include_in_schema=False)
     def _portable(name: str):

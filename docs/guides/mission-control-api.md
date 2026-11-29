@@ -217,9 +217,10 @@ deployment's own log, so it is the operator's `prismpath swap attest`, not a con
 ## The session
 
 A launch mints one random token, its **session**. The server writes it 0600 to
-`mission_control-<port>.session` in the state directory, writes it into the page it serves, and removes
-the file when it stops. Every request under `/api/v1` carries it in `X-PrismPath-Session`, compared in
-constant time, and a request without it is a 403. The URL a launch prints has no token in it. The token
+`mission_control-<port>.session` in the state directory, prints a launch URL that carries it, and removes
+the file when it stops. Every request under `/api/v1` carries it in `X-PrismPath-Session` or in the session cookie, compared in
+constant time, and a request with neither is a 403. The URL a launch prints, `http://127.0.0.1:<port>/?token=<token>`,
+carries the token, as Jupyter's does, so the log of a terminal that shows it should be treated as secret. The token
 is never written to the audit log. What the log names is the session's fingerprint, the first sixteen hex
 digits of the sha256 of the token, inside the actor `console/<interface>/<fingerprint>`, so two launches
 can be told apart and a token cannot be recovered from the log. A new launch is a new session, and the
@@ -239,19 +240,21 @@ status 403, any request that fails one of these checks.
 2. An `Origin` header, when the request has one, is that same origin. A form or a fetch from another
    site is refused before it reaches a route, even when it carries the token.
 3. Every request under `/api/v1` carries `X-PrismPath-Session` equal to this launch's session token,
-   compared in constant time. The token is minted at random on every launch. The page gets it in a
-   `<meta name="prismpath-session">` tag written into `index.html` as the page is served (the file
-   on disk never holds one), and a script on the same machine reads it from
+   compared in constant time, or the `prismpath_session` cookie holding it. The token is minted at random
+   on every launch. The page never holds it. Opening the launch URL (`/?token=...`) is answered with a
+   redirect to `/` that sets the cookie, `HttpOnly; SameSite=Strict; Path=/` and no `Secure` flag, since
+   the console is plain loopback HTTP, so a script on the page cannot read it. A request for the page
+   without the cookie, or with a wrong token in the query, gets a shell that says to open the console from the
+   printed URL and grants nothing. A script on the same machine reads the token from
    `mission_control-<port>.session` in the state directory, a file only the console's user can read,
-   which the console removes when it stops. The URL the launch prints has no token in it.
+   which the console removes when it stops, and sends the header.
 
 Every response carries `Content-Security-Policy: default-src 'self'; img-src 'self' data:;
 connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
 `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`, and
-the page and the API answer with `Cache-Control: no-store`, since the page holds the token. A script
-on the page can read the token, which the policy makes safe by running only the console's own
-scripts. What the guard does not stop is another account on the same machine that can reach the port
-and fetch the page, so on a shared machine the console is for its own user's session only.
+the page and the API answer with `Cache-Control: no-store`, so a cached page or redirect never outlives a launch. The token
+is not in any page the console serves, so another process that can reach the port and fetch the page
+learns nothing. It can still read the token file only if it runs as the console's user.
 
 The console has two postures. The full posture is the default on loopback. `--read-only` (or
 `MC_READ_ONLY=1`) mounts no route marked `write`, the sprint controls, the queue decision, the file

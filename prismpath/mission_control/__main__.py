@@ -4,8 +4,8 @@
 
 The console binds loopback. MC_HOST naming any other address is refused unless MC_ALLOW_NON_LOOPBACK=1
 is set as well, which prints a warning; even then the session guard serves only a loopback `Host`.
-The launch writes this session's token to a file only its user can read, prints the URL without the
-token (the page carries it) and removes the file when the console stops.
+The launch writes this session's token to a file only its user can read, prints a URL that carries the
+token (opening it gives the browser the session cookie) and removes the file when the console stops.
 """
 import argparse
 import os

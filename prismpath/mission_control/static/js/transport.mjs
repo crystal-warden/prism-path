@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
 //
-// Transport. The console refuses any /api/v1 request that does not carry this launch's session token
-// in SESSION_HEADER; main.mjs reads the token from the page's meta tag once and hands it here. Every
+// Transport. The console refuses any /api/v1 request that does not carry this launch's session token.
+// The page never sees it: the browser sends it as an HttpOnly cookie on every same origin request. A
+// token handed to configureTransport (a test, or a script) goes in SESSION_HEADER as well. Every
 // call answers with the parsed body, and a body that is not JSON comes back in the console's own
 // error envelope, so a screen has one shape to check.
 import { API_PREFIX } from "./paths.mjs";
@@ -21,7 +22,7 @@ export function configureTransport({ token, fetch } = {}) {
 }
 
 export function requestHeaders(extra = {}) {
-  return { ...extra, [SESSION_HEADER]: settings.token };
+  return settings.token ? { ...extra, [SESSION_HEADER]: settings.token } : { ...extra };
 }
 
 export function apiUrl(path, query) {

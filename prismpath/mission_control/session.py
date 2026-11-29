@@ -8,11 +8,15 @@ checks `Host`. So nothing reaches a route unless all three hold:
 
     the `Host` header names the bound port on a loopback spelling (`127.0.0.1`, `localhost`, `[::1]`)
     an `Origin` header, when the browser sends one, is that same origin
-    a request under /api/v1 carries `X-PrismPath-Session` equal to this launch's token
+    a request under /api/v1 carries this launch's token, in the `X-PrismPath-Session` header or in the
+    session cookie
 
-The token reaches the page in a `<meta>` tag the page route writes into `index.html` as it serves it,
-and reaches a script on the same machine in a file only the console's user can read. A refusal is the
-console's error envelope with status 403 and nothing else runs. Every response also carries the
+The page never holds the token. The launch prints a URL that carries it (`/?token=...`), as Jupyter
+does. The page route answers a request that presents the right token there with a redirect to the bare
+path that sets the session cookie (HttpOnly, SameSite=Strict, Path=/), so a script on the page cannot
+read it, and answers any other request for the page with a shell that holds nothing that grants access.
+A script on the same machine that drives the API reads the token from a file only the console's user can
+read and sends the header. A refusal is the console's error envelope with status 403 and nothing else runs. Every response also carries the
 content security policy and the headers that keep the page from being framed, sniffed or cached.
 
 The guard is pure ASGI, so it sees the event stream's request before the stream starts and adds its
@@ -27,7 +31,8 @@ import secrets
 import tempfile
 
 TOKEN_HEADER = "X-PrismPath-Session"
-META_NAME = "prismpath-session"
+COOKIE_NAME = "prismpath_session"
+TOKEN_QUERY = "token"
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 
 # The plan's policy, then the three directives `default-src` does not cover: no framing (a page that
@@ -85,6 +90,20 @@ class Session:
         return path
 
 
+def cookie_value(cookie_header, name: str = COOKIE_NAME):
+    """The value of one cookie in a `Cookie` header, or None. A name sent twice reads as absent."""
+    if not cookie_header or cookie_header == _REPEATED:
+        return None
+    found = [part.split("=", 1)[1].strip() for part in cookie_header.split(";")
+             if "=" in part and part.split("=", 1)[0].strip() == name]
+    return found[0] if len(found) == 1 else None
+
+
+def launch_url(port: int, token: str, host: str = "127.0.0.1") -> str:
+    """The one URL that hands a browser the session: opening it sets the cookie and drops the token."""
+    return f"http://{host}:{port}/?{TOKEN_QUERY}={token}"
+
+
 def token_file_path(state_dir: str, port: int) -> str:
     return os.path.join(state_dir, f"mission_control-{port}.session")
 
@@ -137,8 +156,9 @@ class SessionGuard:
         if origin is not None and origin != f"http://{host}":
             return 403, "refused: the request comes from another origin"
         api = path == self.api_prefix or path.startswith(self.api_prefix + "/")
-        if api and not self.session.matches(headers.get(TOKEN_HEADER.lower())):
-            return 403, f"refused: missing or wrong {TOKEN_HEADER} header"
+        if api and not (self.session.matches(headers.get(TOKEN_HEADER.lower()))
+                        or self.session.matches(cookie_value(headers.get("cookie")))):
+            return 403, f"refused: missing or wrong {TOKEN_HEADER} header or session cookie"
         if self.read_only and (method, path) in self.write_routes:
             return 403, "refused: the console runs read-only and mounts no write routes"
         return None
@@ -205,10 +225,12 @@ def check_bind_host(host: str, environ=None):
 
 
 def startup_lines(settings, session, token_path, log):
-    """What the launch prints. The URL carries no token: the page served at it does."""
+    """What the launch prints. The first line's URL carries the token: opening it is how a browser gets
+    the session. The token is also in the owner only file, for scripts."""
     return [
-        f"mission control at http://127.0.0.1:{settings.port}/  ({'read-only' if settings.read_only else 'full'} "
-        f"posture)  proj={settings.proj}  audit_root={log.current_root()[:16]}",
+        f"mission control ({'read-only' if settings.read_only else 'full'} posture)  proj={settings.proj}  "
+        f"audit_root={log.current_root()[:16]}",
+        f"open {launch_url(settings.port, session.token)}",
         f"session {session.fingerprint}: token in {token_path} (owner only), sent as {TOKEN_HEADER}",
         (f"audit log signed by instance key {log.instance_key.fingerprint}, statements in {log.statements_path}"
          if log.signing else

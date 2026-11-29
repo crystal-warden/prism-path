@@ -168,6 +168,7 @@ def test_the_page_carries_the_posture_and_the_modules_are_javascript(read_only, 
     from prismpath.mission_control.app import create_app
     application = create_app(read_only=read_only)
     client = TestClient(application, base_url=f"http://127.0.0.1:{core.SETTINGS.port}")
+    client.cookies.set("prismpath_session", application.state.session.token)
     page = client.get("/").text
     assert f'<meta name="prismpath-posture" content="{posture}">' in page
     assert '<meta name="prismpath-posture" content="">' in (STATIC / "index.html").read_text(encoding="utf-8")

@@ -4,7 +4,7 @@
 // Mission Control, the browser half. It reads the console's API under /api/v1, follows the live event
 // stream, and lays the screens out under three interfaces: authoring (the process owner), operating
 // (the operator and the engineer) and auditing (the assessor). The page carries two facts from the
-// server in its meta tags, this launch's session token and the console's posture.
+// server in its meta tag, the console's posture. The session is a cookie the browser sends and the page cannot read.
 import { IDS } from "./ids.mjs";
 import { PATHS, POSTURE_FULL, POSTURE_READ_ONLY } from "./paths.mjs";
 import { state } from "./state.mjs";
@@ -133,7 +133,6 @@ function wireTabs() {
 }
 
 function start() {
-  configureTransport({ token: metaContent("prismpath-session") });
   // Anything but the server's explicit "full" is treated as read only, so a page that lost its
   // posture never offers a write.
   state.posture = metaContent("prismpath-posture") === POSTURE_FULL ? POSTURE_FULL : POSTURE_READ_ONLY;

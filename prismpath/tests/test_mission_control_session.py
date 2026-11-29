@@ -168,13 +168,52 @@ def test_the_token_compare_is_exact(tmp_path):
 
 
 # ── the page carries the token, the response headers carry the policy ─────────────────────────
-def test_index_html_holds_the_session_meta_tag(client):
-    page = client.get("/")
-    assert page.status_code == 200 and "Mission Control" in page.text
-    assert f'<meta name="prismpath-session" content="{_token()}">' in page.text
-    assert client.get("/index.html").text == page.text
+def _no_token_anywhere(response):
+    assert _token() not in response.text
+    assert all(_token() not in f"{name}: {value}" for name, value in response.headers.items())
+
+
+def test_the_page_without_the_token_holds_no_token_and_no_session_meta(raw):
+    for path in ("/", "/index.html"):
+        page = raw.get(path)
+        assert page.status_code == 200 and "Open the console from the URL it printed" in page.text
+        _no_token_anywhere(page)
+        assert "prismpath-session" not in page.text and "set-cookie" not in page.headers
+    for wrong in ("", "nope", _token()[:-1], _token() + "x"):
+        refused = raw.get("/", params={"token": wrong}, follow_redirects=False)
+        assert refused.status_code == 200 and "Open the console" in refused.text and "set-cookie" not in refused.headers
+        _no_token_anywhere(refused)
     with open(os.path.join(core.SETTINGS.package_dir, "static", "index.html"), encoding="utf-8") as shipped:
-        assert '<meta name="prismpath-session" content="">' in shipped.read()   # the token is never on disk
+        assert "prismpath-session" not in shipped.read()
+
+
+def test_the_right_token_redirects_to_the_bare_path_and_sets_the_cookie(raw):
+    sent = raw.get("/", params={"token": _token()}, follow_redirects=False)
+    assert sent.status_code in (302, 303, 307) and sent.headers["location"] == "/"
+    cookie = sent.headers["set-cookie"]
+    assert cookie.startswith(f"{session.COOKIE_NAME}={_token()}")
+    lowered = cookie.lower()
+    assert "httponly" in lowered and "samesite=strict" in lowered and "path=/" in lowered
+    assert "secure" not in lowered.replace("samesite", "")
+    assert sent.headers["cache-control"] == "no-store"
+    # with the cookie the page is the console, and still holds no token
+    page = raw.get("/", headers={"Cookie": f"{session.COOKIE_NAME}={_token()}"})
+    assert 'name="prismpath-posture"' in page.text and "Open the console" not in page.text
+    _no_token_anywhere(page)
+
+
+def test_a_write_with_the_cookie_works_with_the_header_works_and_with_neither_is_refused(raw, proj):
+    stop = API_V1 + "/sprint/stop"
+    assert raw.post(stop).status_code == 403
+    assert raw.post(stop, headers={"Cookie": f"{session.COOKIE_NAME}=wrong"}).status_code == 403
+    assert raw.post(stop, headers={"Cookie": f"{session.COOKIE_NAME}={_token()}"}).status_code == 200
+    assert raw.post(stop, headers={HEADER: _token()}).status_code == 200
+
+
+def test_host_and_origin_are_still_refused_with_the_cookie(raw):
+    cookie = {"Cookie": f"{session.COOKIE_NAME}={_token()}"}
+    assert raw.post(API_V1 + "/sprint/stop", headers={**cookie, "Host": "evil.example"}).status_code == 403
+    assert raw.post(API_V1 + "/sprint/stop", headers={**cookie, "Origin": "http://evil.example"}).status_code == 403
 
 
 def test_the_csp_header_is_on_the_page_and_the_api(client):
@@ -187,18 +226,17 @@ def test_the_csp_header_is_on_the_page_and_the_api(client):
         assert response.headers.get("x-content-type-options") == "nosniff", path
         assert response.headers.get("referrer-policy") == "no-referrer", path
     assert client.get(API_V1 + "/status").headers.get("cache-control") == "no-store"
-    assert client.get("/").headers.get("cache-control") == "no-store"          # the page holds the token
+    assert client.get("/").headers.get("cache-control") == "no-store"
     refused = client.get(API_V1 + "/status", headers={"Host": "evil.example"})
     assert refused.headers.get("content-security-policy", "").startswith("default-src 'self'")
 
 
-def test_the_startup_lines_name_the_url_without_the_token(tmp_path):
+def test_the_startup_lines_print_the_launch_url_with_the_token(tmp_path):
     assert session is not None, "no session module"
     live = session.Session.mint()
     lines = session.startup_lines(core.SETTINGS, live, str(tmp_path / "token"), core.audit.LOG)
     text = "\n".join(lines)
-    assert f"http://127.0.0.1:{core.SETTINGS.port}/" in text
-    assert live.token not in text
+    assert f"http://127.0.0.1:{core.SETTINGS.port}/?token={live.token}" in text
 
 
 # ── the bind host ──────────────────────────────────────────────────────────────────────────────
