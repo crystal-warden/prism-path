@@ -468,3 +468,12 @@ def test_the_hook_marks_every_receipt_of_an_uncovered_run(home):
     assert "uncovered" not in lines["t"][0]
     store = run_module.RunStore(agent / "runs")
     assert store.get("s").verify(agent)["disagree"] == 0
+
+
+def test_an_image_file_with_its_final_line_feed_reads_as_the_image():
+    """A home's image file may hold the final line feed of the shipped file, which `Policy` reads as the image."""
+    shipped = (POLICY / "agent_default.core.json").read_bytes()
+    assert shipped.endswith(b"\n") and manifest_home.implied_points(shipped) == ()
+    assert manifest_home.policy(shipped).image == Policy(shipped).image
+    with_field = policy_source.compile_full(BOOL_RULES).image + b"\n"
+    assert manifest_home.implied_points(with_field) == ("cc_graph",)

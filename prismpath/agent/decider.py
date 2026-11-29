@@ -45,8 +45,8 @@ class Decider:
         self.max_input = max_input
         self.read_timeout_s = read_timeout_s
         self.launch: list = []     # the sessions this launch decided calls for, so state survives a new session (`/clear`)
-        self._handler = handler or (lambda raw: commands.hook(raw, self.env, nested=nested, launch=self.launch,
-                                                                 uncovered=uncovered))
+        marks = {"uncovered": tuple(uncovered)} if uncovered else {}     # a run every flag of which the policy covers
+        self._handler = handler or (lambda raw: commands.hook(raw, self.env, nested=nested, launch=self.launch, **marks))
         self._slots = threading.BoundedSemaphore(max_connections)
         self._decide = threading.Lock()
         self._server: Optional[socket.socket] = None

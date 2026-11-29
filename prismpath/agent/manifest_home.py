@@ -81,7 +81,7 @@ def implied_points(image: bytes) -> Tuple[str, ...]:
     nor a point's names no point here; the image's own checks refuse it."""
     from prismpath.agent import fields as agent_fields
     from prismpath.kernel import canon2
-    declared = canon2.loads(image)["fields"]
+    declared = canon2.loads(_bare(image))["fields"]
     known = agent_fields.by_name()
     unknown = [name for name in declared if name not in known]
     if not unknown:
@@ -272,7 +272,7 @@ def recorded(home: Path, image: bytes, now: Optional[int] = None) -> Terms:
         raise ManifestHomeError(f"the recorded manifest does not read ({type(error).__name__})") from None
     if signed.get("flow_sha256") != manifest.sha256:
         raise ManifestHomeError("the recorded manifest is not the text its signature covers")
-    if manifest.image_sha256 != _sha256(image):
+    if manifest.image_sha256 != _sha256(_bare(image)):
         raise ManifestHomeError("the recorded manifest names another image than the recorded policy; run "
                                 "`prismpath agent init --policy` again")
     end = policy_manifest.expiry(manifest, signed_time(signed))
@@ -331,6 +331,11 @@ def terms(home: Path, image: bytes) -> Terms:
     if onion_home.is_distributed(home):
         return Terms(points=implied_points(image))
     return recorded(home, image)
+
+
+def _bare(image: bytes) -> bytes:
+    """An image's canonical bytes without the final line feed a file of it may hold, as `Policy` reads it."""
+    return image[:-1] if image.endswith(b"\n") else image
 
 
 def _sha256(data: bytes) -> str:
