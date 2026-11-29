@@ -117,8 +117,9 @@ keys. The `Policy.source_hash` is the hook for that; signing itself is future wo
    `prismpath/portable/conformance/safety.json`; a second, independent TypeScript guard passes them)*
 5. Policy signing + `arch_guard` signal that flags a model call not routed through a guard.
    *(policy signing shipped: Ed25519 signed packs with envelope conformance, see
-   [spec-secure-hotswap.md](spec-secure-hotswap.md); the arch_guard unguarded model call signal
-   remains open)*
+   [spec-secure-hotswap.md](spec-secure-hotswap.md). `arch_guard` now checks layers and rule S5, which fails a file
+   outside `prismpath/onion/` that both decides and appends a receipt, so every enforcement point goes through
+   the governor. The signal that flags a model call not routed through a guard is not written and remains open)*
 
 ## 6. Claim upgrade gate
 

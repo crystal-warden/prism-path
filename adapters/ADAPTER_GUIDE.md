@@ -23,6 +23,8 @@ toolchain; the adapter owns the domain knowledge, the decision prompts, and the 
 
 ## 2. The six ports
 
+These are the ports a domain adapter implements. They are not the interfaces in `prismpath/ports/` (`Signer`, `StateStore`, `ReceiptJournal`, `TargetKind` and `Adapter`, `Sandbox`, `InformationPoint`), which sit between the kernel, the onion and the target kinds, and are described in [`docs/design/architecture.md`](../docs/design/architecture.md). A domain adapter lives in `adapters/<domain>/`, outside the `prismpath/` package and outside its six layers.
+
 | Port | Responsibility | Core primitive it reuses | Required? |
 |---|---|---|---|
 | **Ingestion** | pull the next unit of work + hash its inputs | `connector.BaseConnector.ingest_payload` / `compute_ingestion_hash` (override) | ✅ |
