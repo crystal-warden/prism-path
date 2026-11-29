@@ -58,7 +58,7 @@ def proj(tmp_path, monkeypatch):
 
 def _client(read_only=False):
     application = app_module.create_app(read_only=read_only)
-    return TestClient(application, base_url=_origin(), headers={HEADER: application.state.session.token, "Origin": f"http://127.0.0.1:{core.SETTINGS.port}"})
+    return TestClient(application, base_url=_origin(), headers={HEADER: application.state.session.token})
 
 
 @pytest.fixture

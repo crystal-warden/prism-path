@@ -25,7 +25,7 @@ FEED_ROUTES = {("GET", "/feed/live"), ("GET", "/feed/causes"), ("POST", "/eviden
 
 def _client(application):
     return TestClient(application, base_url=f"http://127.0.0.1:{core.SETTINGS.port}",
-                      headers={TOKEN_HEADER: application.state.session.token, "Origin": f"http://127.0.0.1:{core.SETTINGS.port}"})
+                      headers={TOKEN_HEADER: application.state.session.token})
 
 
 @pytest.fixture

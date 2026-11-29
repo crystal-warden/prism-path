@@ -7,8 +7,7 @@ without a preflight, and a page under a hostname that rebinds to 127.0.0.1 is se
 checks `Host`. So nothing reaches a route unless all of these hold:
 
     the `Host` header names the bound port on a loopback spelling (`127.0.0.1`, `localhost`, `[::1]`)
-    an `Origin` header, when the browser sends one, is that same origin, and a request that changes
-    anything (any method but GET, HEAD and OPTIONS) and the code exchange must carry one
+    an `Origin` header, when the request has one, is that same origin; the code exchange must carry one
     a request under /api/v1 carries a session token in `X-PrismPath-Session`
 
 There is no cookie. A cookie ignores the port, so the browser would send it to every other service on
@@ -21,8 +20,9 @@ and port, and sends it in the header. A code that is wrong, used or expired is r
 What remains. A script on the page can read the session token, so the content security policy, which
 runs only the console's own scripts, is what defends it. The printed code is visible in terminal
 scrollback, but it is useless once used or after it expires. A script on the same machine that drives the
-API reads the launch token from a file only the console's user can read and sends it in the header, with
-an `Origin` for a request that writes. A refusal is the console's error envelope with status 403 and
+API reads the launch token from a file only the console's user can read and sends it in the header. The
+header authorises a request alone: a browser page cannot send it to another origin without a CORS
+preflight, and the console grants none (it sends no `Access-Control-Allow-*` header). A refusal is the console's error envelope with status 403 and
 nothing else runs. Every response also carries the content security policy and the headers that keep the
 page from being framed, sniffed or cached.
 
@@ -184,8 +184,8 @@ class SessionGuard:
         origin = headers.get("origin")
         if origin is not None and origin != f"http://{host}":
             return 403, "refused: the request comes from another origin"
-        if origin is None and (path == EXCHANGE_PATH or method not in ("GET", "HEAD", "OPTIONS")):
-            return 403, "refused: a request that writes carries the console's Origin"
+        if origin is None and path == EXCHANGE_PATH:
+            return 403, "refused: the code exchange carries the console's Origin"
         api = path == self.api_prefix or path.startswith(self.api_prefix + "/")
         if api and not self.session.matches(headers.get(TOKEN_HEADER.lower())):
             return 403, f"refused: missing or wrong {TOKEN_HEADER} header"

@@ -72,7 +72,6 @@ def raw(proj, tmp_path, monkeypatch):
 @pytest.fixture
 def client(raw):
     raw.headers[HEADER] = _token()
-    raw.headers["Origin"] = _origin()
     return raw
 
 
@@ -123,8 +122,7 @@ def test_a_foreign_host_is_refused_on_every_route(client, host):
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "[::1]"])
 def test_each_loopback_spelling_of_the_bound_port_is_served(client, host):
-    response = client.get(API_V1 + "/status", headers={"Host": f"{host}:{core.SETTINGS.port}",
-                                                                "Origin": f"http://{host}:{core.SETTINGS.port}"})
+    response = client.get(API_V1 + "/status", headers={"Host": f"{host}:{core.SETTINGS.port}"})
     assert response.status_code == 200, response.text
 
 
@@ -238,21 +236,32 @@ def test_the_exchange_needs_the_host_and_the_origin():
     assert _own(application).post(EXCHANGE, json=body).status_code == 200
 
 
-def test_a_token_with_a_foreign_host_or_a_missing_or_foreign_origin_is_refused(raw):
+def test_a_script_with_the_token_and_no_origin_still_writes_and_a_foreign_origin_is_refused(raw):
     stop = API_V1 + "/sprint/stop"
-    ok = {HEADER: _token(), "Origin": _origin()}
-    assert raw.post(stop, headers={HEADER: _token()}).status_code == 403              # a write without an Origin
-    assert raw.post(stop, headers={HEADER: _token(), "Origin": "http://evil.example"}).status_code == 403
-    assert raw.post(stop, headers={**ok, "Host": "evil.example"}).status_code == 403
-    assert raw.post(stop, headers=ok).status_code == 200
-    assert raw.get(API_V1 + "/status", headers={HEADER: _token()}).status_code == 200  # a read needs no Origin
-    assert raw.get(API_V1 + "/status", headers={HEADER: _token(), "Origin": "http://evil.example"}).status_code == 403
+    assert "origin" not in raw.headers
+    assert raw.post(stop, headers={HEADER: _token()}).status_code == 200              # a script sends no Origin
+    assert raw.post(stop, headers={HEADER: _token(), "Origin": _origin()}).status_code == 200
+    for origin in ("http://evil.example", "null", "http://127.0.0.1:1", "https://127.0.0.1:" + _origin().split(":")[-1]):
+        assert raw.post(stop, headers={HEADER: _token(), "Origin": origin}).status_code == 403, origin
+        assert raw.get(API_V1 + "/status", headers={HEADER: _token(), "Origin": origin}).status_code == 403, origin
+    assert raw.post(stop, headers={HEADER: _token(), "Host": "evil.example"}).status_code == 403
+
+
+def test_the_console_sends_no_cors_header_and_grants_no_preflight(raw):
+    for path in ("/", API_V1 + "/status", "/session/exchange", "/openapi.json", "/js/main.mjs"):
+        for method in ("GET", "POST", "OPTIONS"):
+            response = raw.request(method, path, headers={HEADER: _token(), "Origin": "http://evil.example",
+                                                           "Access-Control-Request-Method": "POST"})
+            assert not [name for name in response.headers if name.lower().startswith("access-control-")], (method, path)
+    preflight = raw.options(API_V1 + "/sprint/stop", headers={"Origin": _origin(), "Access-Control-Request-Method": "POST",
+                                                              "Access-Control-Request-Headers": "x-prismpath-session"})
+    assert "access-control-allow-origin" not in preflight.headers and "access-control-allow-headers" not in preflight.headers
 
 
 def test_a_write_with_neither_token_is_refused_and_a_cookie_is_not_a_token(raw):
     stop = API_V1 + "/sprint/stop"
-    assert raw.post(stop, headers={"Origin": _origin()}).status_code == 403
-    assert raw.post(stop, headers={"Origin": _origin(), "Cookie": f"prismpath_session={_token()}"}).status_code == 403
+    assert raw.post(stop).status_code == 403
+    assert raw.post(stop, headers={"Cookie": f"prismpath_session={_token()}"}).status_code == 403
     assert raw.get(API_V1 + "/status", headers={"Cookie": f"prismpath_session={_token()}"}).status_code == 403
 
 
@@ -340,7 +349,7 @@ def test_the_read_only_posture_refuses_every_write_route(proj, tmp_path, monkeyp
     monkeypatch.setattr(core.audit, "LOG", audit_log.AuditLog(str(tmp_path / "audit.log")))
     core.STATE.update({"proc": None, "proj": str(proj), "cfg": {}, "pinned": True})
     reader = TestClient(read_only, base_url=_origin(),
-                        headers={HEADER: read_only.state.session.token, "Origin": _origin()})
+                        headers={HEADER: read_only.state.session.token})
     for method, path in sorted(WRITE_ROUTES):
         response = reader.request(method, path, json={"proj": str(proj), "path": "flows/x.md", "content": "x",
                                                       "id": "x", "choose": "y", "flow_md": "flows/alpha.md",

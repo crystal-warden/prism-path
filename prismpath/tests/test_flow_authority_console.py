@@ -39,7 +39,7 @@ def console(tmp_path, monkeypatch):
     monkeypatch.setattr(core.audit, "LOG", log)
     core.STATE.update({"proc": None, "proj": str(proj), "cfg": {}, "pinned": True})
     client = TestClient(app, base_url=f"http://127.0.0.1:{core.SETTINGS.port}",
-                        headers={TOKEN_HEADER: app.state.session.token, "Origin": f"http://127.0.0.1:{core.SETTINGS.port}"})
+                        headers={TOKEN_HEADER: app.state.session.token})
     return {"client": client, "log": log, "proj": proj, "keys": keys, "tmp": tmp_path}
 
 

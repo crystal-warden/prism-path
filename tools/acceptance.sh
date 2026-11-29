@@ -240,7 +240,7 @@ def get(path, headers=None):
     with urllib.request.urlopen(request, timeout=5) as response:
         return response.status, response.read()
 def post(path, payload):
-    request = urllib.request.Request(f"http://127.0.0.1:9917{path}", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", "Origin": "http://127.0.0.1:9917", "X-PrismPath-Session": TOKEN.get("t", "")}, method="POST")
+    request = urllib.request.Request(f"http://127.0.0.1:9917{path}", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", "X-PrismPath-Session": TOKEN.get("t", "")}, method="POST")
     with urllib.request.urlopen(request, timeout=20) as response:
         return response.status, json.loads(response.read())
 def refused(path, headers):
@@ -310,7 +310,7 @@ try:
             second = token_of(9918)
             with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:9918/api/v1/status", headers={"X-PrismPath-Session": second}), timeout=5): break
         except Exception: time.sleep(0.2)
-    request = urllib.request.Request("http://127.0.0.1:9918/api/v1/sprint/start", data=json.dumps({"proj": str(project), "agent": "served", "seconds": 1, "max_iters": 1}).encode(), headers={"Content-Type": "application/json", "Origin": "http://127.0.0.1:9918", "X-PrismPath-Session": second}, method="POST")
+    request = urllib.request.Request("http://127.0.0.1:9918/api/v1/sprint/start", data=json.dumps({"proj": str(project), "agent": "served", "seconds": 1, "max_iters": 1}).encode(), headers={"Content-Type": "application/json", "X-PrismPath-Session": second}, method="POST")
     with urllib.request.urlopen(request, timeout=20) as response:
         assert response.status == 200
     time.sleep(2)

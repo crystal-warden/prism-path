@@ -236,8 +236,8 @@ it in the header. There is no cookie, because a cookie goes to every port on `12
 the tab's token. A new tab needs a new launch. A page opened without a code and without a kept token says
 to open the console from the printed URL.
 
-A script on the same machine reads the token from the owner only file and sends it in the header, with
-`Origin: http://127.0.0.1:<port>` on any request that writes.
+A script on the same machine reads the token from the owner only file and sends it in the header. It
+needs no `Origin`.
 
 ## Security posture
 
@@ -251,9 +251,10 @@ status 403, any request that fails one of these checks.
    or `[::1]:<port>`. A foreign `Host` is refused on every route, the page included, which is what
    defeats DNS rebinding. It also means a reverse proxy in front of the console is refused, on purpose.
 2. An `Origin` header, when the request has one, is that same origin. A form or a fetch from another
-   site is refused before it reaches a route, even when it carries the token. A request that changes
-   anything (any method but GET, HEAD and OPTIONS), and the code exchange, must carry the console's own
-   `Origin`. A browser sends one on every such request.
+   site is refused before it reaches a route, even when it carries the token. A request with no `Origin`
+   (a script) is allowed, since only the header authorises it and a page on another origin cannot send
+   that header without a CORS preflight, which the console never answers: it sends no
+   `Access-Control-Allow-*` header on any route. The code exchange must carry the console's own `Origin`.
 3. Every request under `/api/v1` carries `X-PrismPath-Session` equal to this launch's token or to a tab
    token the exchange issued, compared in constant time. The event stream is read with `fetch` so it can
    send the header. See "The session" for how the page gets its token.
