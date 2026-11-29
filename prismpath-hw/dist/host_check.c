@@ -42,6 +42,8 @@
  *   wfail <0|1>  every write from now on is answered as one that did not take, and keeps nothing (1), or takes (0)
  *   drop <part>  the part is gone from both copies, as a store that never held it
  *   state     the durable state as read back: active, previous and staged, each its seq or "-"
+ *   isets     what the machine holds staged of the floor, the fallback policy and the ceiling: whether a set is staged
+ *             and whether a change statement is, as "isets <s><c> <s><c> <s><c>"
  *   written   the bytes the durable writes took since the last "written": total, writes, the largest
  *   sizes     sizeof the durable state, a release and the machine
  *   done
@@ -451,6 +453,11 @@ static int machine(const char *args, pp_trust *anchor) {
         } else if (strcmp(word, "stop") == 0) {
             stop_after = strtol(rest, NULL, 10);
             printf("records\n");
+        } else if (strcmp(word, "isets") == 0) { /* IS4, IS15: what the machine holds staged of each install kind */
+            printf("isets");
+            for (int k = 0; k < PP_SETS; k++)
+                printf(" %d%d", pep.d.sets[k].has_staged ? 1 : 0, pep.d.sets[k].has_change ? 1 : 0);
+            printf("\n");
         } else if (strcmp(word, "state") == 0) {
             const pp_durable *d = reread();
             if (d == NULL) printf("state - - -\n");

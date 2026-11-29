@@ -1676,6 +1676,68 @@ def test_case_322_a_ceiling_is_lost_across_a_domain_change_and_comes_back_only_a
     assert _last(out[7])["event"] == "committed"
 
 
+def test_case_322_a_lost_ceiling_stays_lost_through_every_later_domain_change(host_check):
+    """case_322: P4, CL4, IS10, a ceiling already lost, the mesh half. A node holds a ceiling of two tables and a
+    release inside it. Through two domain changes, old then new then old again, each provisioned and restarted, and
+    through one domain change after the ceiling's set part is gone, the ceiling stays lost: a release of a third table
+    is dist:install-lost at every try and never commits, until a ceiling at a new seq is applied, under which it is
+    dist:above-ceiling."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    body = _ceiling(RELEASE, BODIES[1])
+    outside = _release_steps21(BODIES[2], 2, replaces=canon.sha256_hex(RELEASE))
+    for how in ("two_domain_changes", "part_lost_then_domain_change"):
+        script = [*_node(), *_anchor(bring=[_install("install.ceiling", body)]), f"provision {S} {N}",
+                  *_release_steps21(RELEASE, 1)]
+        tries = []
+        if how == "part_lost_then_domain_change":
+            script += ["drop set_ceiling", f"restart {N}"]
+            tries.append(len(script))
+            script += outside
+            domains = (other,)
+        else:
+            domains = (other, DOMAIN)
+        for domain in domains:
+            script += [f"domain {domain}", f"restart {N}"]
+            for step in ([*_anchor(domain=domain), f"provision {S} {N}"], [f"restart {N}"], []):
+                tries.append(len(script))
+                script += outside + step
+        script += [_stage(_install("install.ceiling", body, seq=2, widens=True))]
+        tries.append(len(script))
+        script += outside
+        out = _run21(host_check, script)
+        lines = [line for line in script if not line.startswith(("machine", "domain", "layout", "field", "anchor_clear",
+                                                                 "akey", "ikey", "iop", "install ", "bring", "drop"))]
+        assert len(lines) == len(out), (len(lines), len(out))
+        index = {position: k for k, position in enumerate(k for k, line in enumerate(script) if line in lines)}
+        for n, at in enumerate(tries):
+            staged, committed = out[index[at] + 1], out[index[at] + 2]
+            expected = "dist:above-ceiling" if n == len(tries) - 1 else "dist:install-lost"
+            assert _refused(staged)[0] == expected, (how, n, _recs(staged))
+            assert all(one["event"] != "committed" for one in _recs(committed)), (how, n)
+
+
+def test_case_322_a_cut_provisioning_after_a_domain_change_keeps_nothing_of_the_old_domain(host_check):
+    """case_322: P4, CL4, IS4, IS10, a cut provisioning, the mesh half. A node holds an action floor and has an install
+    change statement staged that carries a narrower floor, and restarts built with another domain. Its provisioning
+    with an anchor of that domain is cut by a power loss after each count of part writes in turn, and the node then
+    starts as the new build. Whatever the cut, no set part holds a statement staged in the old domain, no old floor is
+    held, and the narrower floor at seq 2 with widens false is never applied."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    floor = _install("install.floor", FLOOR)
+    narrow = _install("install.floor", NARROW_FLOOR, seq=2, widens=False, replaces=canon.sha256_hex(FLOOR))
+    built = [*_node(), *_anchor(), f"provision {S} {N}", _stage(floor),
+             _stage(_change("install.floor", NARROW_FLOOR, 2, canon.sha256_hex(FLOOR))), "isets"]
+    base = _run21(host_check, built)
+    assert base[-1] == "isets 01 00 00"                      # the change statement is staged with nothing else
+    for writes in range(0, 24):
+        out = _run21(host_check, built + [
+            f"domain {other}", f"restart {N}", f"stop {writes}", *_anchor(domain=other), f"provision {S} {N}",
+            f"restart {N}", "isets", "held", _stage(narrow)])
+        assert out[-3] == "isets 00 00 00", (writes, out[-3])
+        assert out[-2] == "held - - -", (writes, out[-2])
+        assert not any(one["event"].startswith("install-") for one in _recs(out[-1])), (writes, out[-1])
+
+
 def test_case_235_an_anchor_without_an_install_part_leaves_the_install_record(host_check):
     """case_235: P4, P2, K4, the mesh half. An anchor whose `keys` holds an entry in the role `install` is
     dist:bad-format. A PEP that holds an install record is provisioned with a `/1` anchor and with a `/2` anchor with no

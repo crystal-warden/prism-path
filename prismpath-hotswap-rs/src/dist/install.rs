@@ -1132,7 +1132,8 @@ impl Installed {
         if &record.domain == domain {
             return false;
         }
-        self.ceiling_lost = record.sets[SetKind::Ceiling.index()].is_some();
+        // a ceiling lost already (IS10) stays lost, and so does one held now; a withdrawal cleared the mark
+        self.ceiling_lost |= record.sets[SetKind::Ceiling.index()].is_some();
         for kind in SetKind::ALL {
             if record.sets[kind.index()].take().is_some() {
                 record.applied[kind.index()] = None;

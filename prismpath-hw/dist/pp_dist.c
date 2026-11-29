@@ -2152,8 +2152,12 @@ static void pp_open_install(pp_pep_machine *pep) {
     if (d->has_install && (!pep->config.has_domain || memcmp(d->install.domain, pep->config.domain_sha256, 32) != 0)) {
         /* P4, CL4: the record is kept in memory without its sets, so the next provisioning is held to IS6 and K4 */
         pep->record_lost = pep->domain_lost = 1;
-        pep->set_lost[PP_SET_CEILING] = d->install.sets[PP_SET_CEILING].held; /* a held ceiling is lost, never open */
+        /* a held ceiling is lost, never open, and so is one lost already: the mark says one was held and the record
+         * names none at a seq above 0 (IS10); a withdrawal cleared the mark */
+        const pp_install_slot *ceiling = &d->install.sets[PP_SET_CEILING];
+        pep->set_lost[PP_SET_CEILING] = ceiling->held || (d->ceiling_mark && ceiling->seq > 0);
         for (int k = 0; k < PP_SETS; k++) { /* a dropped set is forgotten, ids and all, and keeps only its seq (IS6) */
+            d->sets[k].has_staged = d->sets[k].has_change = 0; /* IS4: nothing staged in the old domain is staged */
             pp_install_slot *slot = &d->install.sets[k];
             if (!slot->held) continue;       /* a kind the empty set withdrew keeps that withdrawal */
             long long seq = slot->seq;
@@ -2567,6 +2571,7 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
     uint8_t cause = pp_check_anchor(pep, anchor, install);
     if (!cause) cause = pp_next_record(pep, install, &next, &has, &keeps);
     if (cause) return cause;
+    int over_another_domain = pep->domain_lost; /* P4: a provisioning over a record of another domain */
     cause = pp_precheck(pep, anchor, stream, &next, has, keeps, brought, n_brought, now);
     if (cause) return cause;
     if (n_brought) (void)pp_next_record(pep, install, &next, &has, &keeps); /* the precheck walked it: built again */
@@ -2627,7 +2632,11 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
     pep->epoch = 0;      /* H15, P3 */
     pep->time_taken = 0; /* H16: the kept statement went with the parts cleared above */
     pp_runtime(pep);
-    if (pp_persist(pep, PP_PARTS) != 0) {
+    /* P4, IS4: over a record of another domain the set parts, with nothing staged, are written before the install
+     * part, so no statement staged in the old domain is read beside the new record after a cut */
+    int sets_first = over_another_domain ? pp_persist(pep, PP_PART_SET_FLOOR | PP_PART_SET_FALLBACK | PP_PART_SET_CEILING)
+                                         : 0;
+    if (sets_first != 0 || pp_persist(pep, PP_PARTS) != 0) {
         /* AF8, OP3, P1: a provisioning whose state did not save is not acted on. What the store holds is not what
          * the PEP now holds, so it is locked, stages nothing it brought, and the cause says why */
         pep->locked = 1;

@@ -3022,9 +3022,9 @@ impl<A: Adapter> Pep<A> {
                 let still_lost = self.installed.named_lost(&record);
                 self.installed.ceiling_lost = self.installed.ceiling_lost && still_lost;
                 let held_ceiling = record.held(SetKind::Ceiling).is_some() || still_lost;
+                self.installed.clear_staged()?; // P4, IS4: no statement staged before is read beside the new record
                 self.installed.save(record)?;
                 self.installed.mark(false, false, Some(held_ceiling))?;
-                self.installed.clear_staged()?;
             }
         }
         let sent = self.outbox.len();

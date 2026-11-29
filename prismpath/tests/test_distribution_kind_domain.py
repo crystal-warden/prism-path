@@ -489,22 +489,65 @@ def test_case_322_a_ceiling_is_lost_across_a_domain_change_and_comes_back_only_a
     assert _read(withdrawn, withdrawn.stage(image(6), 1)).event == "staged"
 
 
-@pytest.mark.parametrize("cut", ["crash", "unwritable"])
+@pytest.mark.parametrize("make", [_dist.HostPep, _dist.MeshPep], ids=["host", "mesh"])
+@pytest.mark.parametrize("how", ["two_domain_changes", "blobs_lost_then_domain_change"])
+def test_case_322_a_lost_ceiling_stays_lost_through_every_later_domain_change(tmp_path, make, how):
+    """case_322: P4, CL4, IS10, a ceiling already lost. A `host` and a `mesh` PEP hold a ceiling listing two tables,
+    and a release of a third is `dist:above-ceiling`. Through two domain changes, each provisioned and restarted, and
+    through one domain change after the ceiling's blobs were lost, the ceiling stays lost and that release is
+    `dist:install-lost` every time, until a ceiling at a new `seq` arrives, under which it is `dist:above-ceiling`."""
+    point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
+    listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6)])}
+    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    assert _read(point, point.stage(image(8), 1)).cause == "dist:above-ceiling"
+    changes = 2
+    if how == "blobs_lost_then_domain_change":
+        import shutil
+        for name in ("install", "install-copy"):
+            shutil.rmtree(point.state_dir / "dist" / name / "blobs", ignore_errors=True)
+        point.pep = _reopen(point)
+        assert point.pep.installed.ceiling_lost
+        changes = 1
+    for n in range(1, changes + 1):
+        other = f"another domain, number {n}".encode()
+        point.pep = _reopen(point, other)
+        assert point.pep.installed.ceiling_lost
+        assert _read(point, point.stage(image(8), 1)).cause == "dist:install-lost"
+        point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
+        assert point.pep.installed.ceiling_lost
+        assert _read(point, point.stage(image(8), 1)).cause == "dist:install-lost"
+        point.pep = _reopen(point, other)
+        assert point.pep.installed.ceiling_lost
+        assert _read(point, point.stage(image(8), 1)).cause == "dist:install-lost"
+    assert point.send(point.install_set(CEILING, listed, 2, widens=True))[-1].event == "install-widened"
+    assert _read(point, point.stage(image(8), 1)).cause == "dist:above-ceiling"
+
+
+@pytest.mark.parametrize("cut", ["crash_before_the_record", "crash_after_the_record", "unwritable"])
 def test_case_322_a_provisioning_cut_after_a_domain_change_never_brings_an_old_set_back(tmp_path, monkeypatch, cut):
-    """case_322: P4, CL4, IS10, a cut provisioning. A `host` PEP holding a fallback policy restarts built with another
-    domain and is provisioned with an anchor of it. The provisioning is cut after the record is written and before
-    the old blobs are removed, by a crash there or by blob directories that cannot be written. At the next start of
-    the new build nothing of the old domain is held or decides."""
+    """case_322: P4, CL4, IS4, IS10, a cut provisioning. An `agent` PEP holds a fallback policy and has the first
+    statement of a ceiling staged, and restarts built with another domain. Its provisioning with an anchor of that
+    domain is cut by a crash before the new record is written, by a crash after it is written and before the old
+    blobs are removed, or by blob directories that cannot be written. At the next start of the new build nothing of
+    the old domain is held, staged or decides."""
     import os
-    point = _dist.HostPep(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
-    assert point.send(point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True))[-1].event \
-        == "install-widened"
+    point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
+    assert point.send(point.install_set(FALLBACK, {"policy.core": INSIDE, "egress.hosts": HOSTS}, 1,
+                                        widens=True))[-1].event == "install-widened"
+    first = point.install_set(CEILING, {"policy.core": INSIDE, "egress.hosts": HOSTS})[0]
+    assert point.send([first])[-1].event == "staged" and point.pep.installed.staged
     other = b"another domain this PEP is built with"
     point.pep = _reopen(point, other)
     blobs = [point.state_dir / "dist" / "install" / "blobs", point.state_dir / "dist" / "install-copy" / "blobs"]
-    if cut == "crash":
+    if cut.startswith("crash"):
+        calls = {"keep": 0}
+        real_keep = install.Installed.keep
+
         def crash(self):
-            raise RuntimeError("the power is lost before the old blobs are removed")
+            calls["keep"] += 1
+            if cut == "crash_before_the_record" or calls["keep"] > 1:
+                raise RuntimeError("the power is lost here")
+            real_keep(self)
         monkeypatch.setattr(install.Installed, "keep", crash)
         with pytest.raises(RuntimeError):
             point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
@@ -522,6 +565,7 @@ def test_case_322_a_provisioning_cut_after_a_domain_change_never_brings_an_old_s
     again = _reopen(point, other)
     events = _drained(point, again)
     assert again.installed.fallback is None and again.installed.held(FALLBACK) is None
+    assert again.installed.staged == {}
     assert not again.fallback_decides() and ("fallback", "dist:fallback") not in events
 
 

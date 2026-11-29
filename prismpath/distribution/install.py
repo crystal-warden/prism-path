@@ -797,7 +797,8 @@ class Installed:
         if domain is None or self.record is None or self.record.domain == domain:
             return False
         held = self.record.sets
-        self.ceiling_lost = held[CEILING] is not None and not held[CEILING].empty
+        # a ceiling lost already (IS10) stays lost, and so does one held now; only a withdrawn one is not
+        self.ceiling_lost = self.ceiling_lost or (held[CEILING] is not None and not held[CEILING].empty)
         self.record = replace(self.record, sets={kind: one if one is not None and one.empty else None
                                                  for kind, one in held.items()})
         self.record_lost, self.lost, self.staged = True, {}, {}

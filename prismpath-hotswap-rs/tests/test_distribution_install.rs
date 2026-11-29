@@ -933,6 +933,86 @@ fn case_322_a_ceiling_is_lost_across_a_domain_change_and_comes_back_only_as_a_wi
     assert_eq!(withdrawn.send(&[(sealed, image(6))]).event, "staged");
 }
 
+/// The qualification a host is built with when its domain is the `n`th other one (P4).
+fn other_qualification(n: i64) -> serde_json::Value {
+    let mut other = qualification();
+    other["fields"][format!("y{n}")] = json!("int");
+    other
+}
+
+/// Stage the release of `body` at `at_seq` with the widening statement that covers it, the record of the release.
+fn stage_release(point: &mut Installer, body: &[u8], at_seq: i64) -> state_record::StateRecord {
+    let sealed = ppt(body, &at(at_seq));
+    if let Some((statement_sealed, statement)) = covering_statement(&sealed) {
+        point.pep.stage(&statement_sealed, &statement).unwrap();
+    }
+    point.send(&[(sealed, body.to_vec())])
+}
+
+/// case_322: P4, CL4, IS10, a ceiling already lost, the `host` half. A host PEP holds a ceiling listing two tables, and
+/// a release of a third is `dist:above-ceiling`. Through two domain changes, each provisioned, and a restart after
+/// each, and through one domain change after the ceiling's blobs were lost, the ceiling stays lost and that release is
+/// `dist:install-lost` every time, until a ceiling at a new `seq` arrives, under which it is `dist:above-ceiling` again.
+#[test]
+fn case_322_a_lost_ceiling_stays_lost_through_every_later_domain_change() {
+    let outside = image(8);
+    let tables: [&[u8]; 2] = [&image(5), &image(6)];
+    for blobs_lost in [false, true] {
+        let mut point = Installer::new(if blobs_lost { "322l" } else { "322d" }, 2);
+        assert_eq!(point.send(&ceiling_set(&tables, &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
+        assert_eq!(stage_release(&mut point, &outside, 1).cause.as_deref(), Some("dist:above-ceiling"));
+        if blobs_lost {
+            std::fs::remove_dir_all(point.dist().join("install").join("blobs")).unwrap();
+            std::fs::remove_dir_all(point.dist().join("install-copy").join("blobs")).unwrap();
+            point.reopen();
+            assert!(point.pep.installed.ceiling_lost);
+        }
+        let changes = if blobs_lost { 1 } else { 2 };
+        for n in 1..=changes {
+            let other = other_qualification(n);
+            let domain = install::domain_sha256(Some(&other));
+            point.pep = open_built_with(&point, other.clone());
+            assert!(point.pep.installed.ceiling_lost);
+            assert_eq!(stage_release(&mut point, &outside, 1).cause.as_deref(), Some("dist:install-lost"));
+            provision(&mut point, &anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 0, domain))), &[]).unwrap();
+            assert!(point.pep.installed.ceiling_lost);
+            assert_eq!(stage_release(&mut point, &outside, 1).cause.as_deref(), Some("dist:install-lost"));
+            point.pep = open_built_with(&point, other);
+            assert!(point.pep.installed.ceiling_lost);
+            assert_eq!(stage_release(&mut point, &outside, 1).cause.as_deref(), Some("dist:install-lost"));
+        }
+        assert_eq!(point.send(&ceiling_set(&tables, &SetArgs { widens: true, ..seq(2) })).event, "install-widened");
+        assert_eq!(stage_release(&mut point, &outside, 1).cause.as_deref(), Some("dist:above-ceiling"));
+    }
+}
+
+/// case_322: P4, CL4, IS4, IS10, a cut provisioning, the `host` half. A host PEP holds a fallback policy and has an
+/// install change statement staged, and restarts built with another domain. Its provisioning with an anchor of that
+/// domain is cut where the second copy of the new record cannot be written. At the next start of the new build no
+/// statement staged in the old domain is staged, no old set is held, and the fallback policy does not decide.
+#[cfg(unix)]
+#[test]
+fn case_322_a_cut_provisioning_after_a_domain_change_keeps_nothing_of_the_old_domain() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut point = Installer::with("322cut", &anchor2(&INSTALL_KEYS, 2, &[], 2), &[], false);
+    assert_eq!(point.send(&fallback_set(&image(9), &seq(1))).event, "install-widened");
+    let old = h(&image(9));
+    assert_eq!(point.send(&[install_change(FALLBACK, &narrower_table(), &carried(2, &old), &old)]).event, "staged");
+    assert!(!point.pep.installed.staged.is_empty());
+    let other = other_qualification(1);
+    let domain = install::domain_sha256(Some(&other));
+    point.pep = open_built_with(&point, other.clone());
+    let copy = point.dist().join("install-copy");
+    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let cut = provision(&mut point, &anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 2, domain))), &[]);
+    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(cut.is_err(), "the second record copy could not be written");
+    point.pep = open_built_with(&point, other);
+    assert!(point.pep.installed.staged.is_empty());
+    assert!(point.held(FALLBACK).is_none() && point.pep.installed.held(SetKind::Fallback).is_none());
+    assert!(point.pep.drain().iter().all(|one| point.read(one).event != "fallback"));
+}
+
 /// case_227: IS13, IS6, P3. A PEP with an install threshold of 1, a floor of section 6 at 7, a time floor a day ahead
 /// of its clock and an action floor at `seq` 2 applies an install provisioning with an action floor at 3 with event
 /// `install-applied` and its floor of section 6, trust sequence and time floor unchanged; the same again changes

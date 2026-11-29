@@ -1844,8 +1844,8 @@ class Pep:
         else:
             self.installed.mark(install=True)                        # IS9: before the first statement is applied
             self.installed.staged = {}
+            self.installed.save_staged()       # P4, IS4: no statement staged before is read beside the new record
             self.installed.save(new_record)
-            self.installed.save_staged()
             # IS10: a provisioning that keeps the install sequences keeps a lost ceiling lost (P4, IS6)
             self.installed.ceiling_lost = self.installed.ceiling_lost and self.installed.named_lost(new_record)
         sent = len(self.outbox)
