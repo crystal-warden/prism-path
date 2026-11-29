@@ -229,9 +229,10 @@ assert flow.exists(), "the pack gate prepares the project"
 env = dict(os.environ, MC_PROJ=str(project), MC_PORT="9917", MC_SCAN=str(project / "status.json"), LLM_BASE="http://127.0.0.1:9/v1", LLM_MODEL="none")
 env.pop("MC_AUDIT", None)
 state_home = Path(os.environ["XDG_STATE_HOME"]); env["XDG_STATE_HOME"] = str(state_home)
-server = subprocess.Popen([sys.executable, "-m", "prismpath.mission_control"], env=env, cwd=str(out), stdout=open(out / "mc-server.log", "w"), stderr=subprocess.STDOUT)
+(out / "mc-server.log").unlink(missing_ok=True)   # a log left by an earlier run may be world readable
+server = subprocess.Popen([sys.executable, "-m", "prismpath.mission_control"], env=env, cwd=str(out), stdout=os.fdopen(os.open(out / "mc-server.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w"), stderr=subprocess.STDOUT)
 # The console writes its session token, owner only, into its state directory; a script on the same
-# machine reads it there and sends it in the session header, as the page does from its meta tag.
+# machine reads it there and sends it in the session header (the page trades the launch URL's one time code for a tab token).
 def token_of(port):
     return (state_home / "prismpath" / f"mission_control-{port}.session").read_text().strip()
 TOKEN = {}
@@ -256,7 +257,18 @@ try:
     else: raise SystemExit("mission control did not start; see mc-server.log")
     token_file = state_home / "prismpath" / "mission_control-9917.session"
     assert os.name == "nt" or token_file.stat().st_mode & 0o777 == 0o600, oct(token_file.stat().st_mode)
-    assert TOKEN["t"] not in (out / "mc-server.log").read_text(), "the launch printed the session token"
+    launch_log = out / "mc-server.log"
+    assert os.name == "nt" or launch_log.stat().st_mode & 0o777 == 0o600, "the console log holds the launch code and must be owner only"
+    assert TOKEN["t"] not in launch_log.read_text(), "the launch printed the session token"
+    code = launch_log.read_text().split("/#code=", 1)[1].split()[0]
+    def exchange(value):
+        request = urllib.request.Request("http://127.0.0.1:9917/session/exchange", data=json.dumps({"code": value}).encode(), headers={"Content-Type": "application/json", "Origin": "http://127.0.0.1:9917"}, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status
+        except urllib.error.HTTPError as error:
+            return error.code
+    assert exchange("wrong") == 403 and exchange(code) == 200 and exchange(code) == 403, "the launch code is not one time"
     assert refused("/api/v1/status", {}) == 403, "an API request without the session header was served"
     assert refused("/api/v1/status", {"X-PrismPath-Session": TOKEN["t"], "Host": "evil.example:9917"}) == 403, "a foreign Host was served"
     assert refused("/api/v1/status", {"X-PrismPath-Session": TOKEN["t"], "Origin": "http://evil.example"}) == 403, "a foreign Origin was served"
@@ -264,7 +276,7 @@ try:
     for asset in ("/", "/style.css", "/js/main.mjs", "/js/markup.mjs", "/js/verify.mjs", "/portable/canon2.mjs", "/portable/merkle.mjs", "/vendor/cytoscape.min.js"):
         status, body = get(asset); assert status == 200 and body, asset
     status, page = get("/")
-    assert f'<meta name="prismpath-session" content="{TOKEN["t"]}">'.encode() in page, "the page carries no session token"
+    assert TOKEN["t"].encode() not in page, "the page carries the session token"
     print("static assets served")
     status, validation = post("/api/v1/inspect/validate", {"flow_md": "flows/triage.md"}); print("validate:", status, str(validation)[:120])
     assert status == 200 and validation.get("ok") is True and validation.get("errors") == 0, validation
