@@ -700,6 +700,12 @@ class Staged:
                        dict(self.envelopes), dict(self.bodies))
 
 
+def copy_staged(staged: Staged) -> Staged:
+    """The same staged set with its own maps, to change before the change is written."""
+    return replace(staged, statements=dict(staged.statements), envelopes=dict(staged.envelopes),
+                   bodies=dict(staged.bodies))
+
+
 class Installed:
     """The install part of one PEP over its `dist/` directory, the second copies at `copy` (IS10). `load` reads it as a
     start does and answers the install kinds whose set was lost. `record` is None when the PEP holds no install
@@ -899,13 +905,16 @@ class Installed:
         self.record, self.record_lost = record, False
         self.keep()
 
-    def save_staged(self, *, keep: bool = True) -> None:
-        """The staged sets, then, unless `keep` is false, the removal of every blob nothing names (`keep`). A
-        provisioning writes its empty staged state with `keep` false before the new record, and leaves the removal to
+    def save_staged(self, staged: Optional[Dict[str, Staged]] = None, *, keep: bool = True) -> None:
+        """The staged sets `staged` (by default those held now), written and only then held in memory, so a write that
+        fails leaves the PEP as it was. Then, unless `keep` is false, the removal of every blob nothing names (`keep`).
+        A provisioning writes its empty staged state with `keep` false before the new record, and leaves the removal to
         the `save` that follows, so no cut before the new record removes a blob the record on disk still names."""
+        staged = dict(self.staged if staged is None else staged)
         _write(os.path.join(self.dir, "staged.json"), canon.canon2_bytes({
             canon.ENCODING_KEY: canon.CANON2, "format": STAGED_FORMAT,
-            "sets": {kind: staged.document() for kind, staged in sorted(self.staged.items())}}))
+            "sets": {kind: one.document() for kind, one in sorted(staged.items())}}))
+        self.staged = staged
         if keep:
             self.keep()
 

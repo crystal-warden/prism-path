@@ -1801,6 +1801,23 @@ static int pp_persist(pp_pep_machine *pep, int parts) {
     return pep->config.persist ? pep->config.persist(pep->config.context, &pep->d, parts) : 0;
 }
 
+static void pp_emit_about(pp_pep_machine *pep, uint8_t event, uint8_t cause, uint8_t subject);
+static const uint8_t *pp_statement_body(const pp_statement *st, size_t *len);
+
+/* RC4, IS12: the event of a set now in force whose apply did not make it, after its set part is durable: the applied
+ * hook, then install-widened for a set that stands out and install-applied otherwise. */
+static void pp_report_applied(pp_pep_machine *pep, int kind, int stands_out) {
+    const pp_statement *st = &pep->d.sets[kind].held;
+    if (pep->config.applied && pep->d.sets[kind].has_held) {
+        size_t body_len = 0;
+        const uint8_t *body = pp_statement_body(st, &body_len);
+        pep->config.applied(pep->config.context, st->sealed, st->sealed_len, body, body_len);
+    }
+    pep->stood_out |= stands_out;
+    pp_emit_about(pep, stands_out ? PP_EV_INSTALL_WIDENED : PP_EV_INSTALL_APPLIED,
+                  stands_out ? PP_CAUSE_INSTALL_WIDENED : 0, (uint8_t)(kind + 1));
+}
+
 /* IS10: the record names no ceiling at a seq above 0 and no withdrawal either: the slot of a ceiling dropped for
  * another domain keeps only its seq (P4, CL4), while the slot the empty set withdrew keeps its envelope id (IS6). With
  * the mark, that is a ceiling lost, whatever order the mark and the install part reached the store in. */
@@ -2111,6 +2128,16 @@ uint8_t pp_pep_legacy(const pp_pep_machine *pep, const char *stream) {
     return PP_CAUSE_NONE;
 }
 
+/* C4, and the one rule for a failed write: the machine acts on no state the store does not hold. A flip whose write
+ * does not take cannot be put back from a snapshot the node has no room for, so the node is locked (Q5) and refuses
+ * with dist:save-failed: it decides nothing until a start reads the store again, which finishes or abandons the flip
+ * by its intent record (C4). */
+static int pp_flip_failed(pp_pep_machine *pep) {
+    pep->locked = 1;
+    pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED);
+    return 1;
+}
+
 static void pp_flip(pp_pep_machine *pep, int rollback) {
     pp_durable *d = &pep->d;
     if (!rollback) pp_mark_legacy(pep);
@@ -2119,12 +2146,16 @@ static void pp_flip(pp_pep_machine *pep, int rollback) {
     d->pending_rollback = rollback;
     memcpy(d->pending_release, next->release, 32);
     d->pending_seq = next->seq;
-    pp_persist(pep, PP_PART_PENDING);
+    if (pp_persist(pep, PP_PART_PENDING) != 0) {
+        d->has_pending = 0; /* nothing of the flip was written: the machine is as it was */
+        pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED);
+        return;
+    }
     if (!rollback) {
         d->floor_seq = d->staged.seq;
         d->n_floor_ids = d->staged.n;
         for (size_t k = 0; k < d->staged.n; k++) memcpy(d->floor_ids[k], d->staged.held[k].envelope.envelope_id, 32);
-        pp_persist(pep, PP_PART_FLOOR);
+        if (pp_persist(pep, PP_PART_FLOOR) != 0 && pp_flip_failed(pep)) return;
         d->has_previous = d->has_active;
         if (d->has_active) d->previous = d->active;
         d->active = d->staged;
@@ -2135,9 +2166,9 @@ static void pp_flip(pp_pep_machine *pep, int rollback) {
     }
     d->has_active = 1;
     pep->held = 0;
-    pp_persist(pep, PP_PART_PREVIOUS);
-    pp_persist(pep, PP_PART_ACTIVE);
-    pp_persist(pep, PP_PART_STAGED);
+    if ((pp_persist(pep, PP_PART_PREVIOUS) != 0 || pp_persist(pep, PP_PART_ACTIVE) != 0 ||
+         pp_persist(pep, PP_PART_STAGED) != 0) && pp_flip_failed(pep))
+        return;
     pp_runtime(pep);
     d->has_pending = 0;
     pp_persist(pep, PP_PART_PENDING);
@@ -2183,8 +2214,15 @@ static void pp_open_install(pp_pep_machine *pep) {
             pep->set_lost[k] = 1; /* IS10: the mark says a ceiling was held and the record names none */
         if (!slot->held) {
             if (set->has_held) { /* a withdrawal cut off after its record */
+                int owed = set->has_staged && memcmp(set->staged.envelope.envelope_id, slot->envelope_id, 32) == 0;
+                int widens = owed && set->staged.envelope.widens;
                 set->has_held = 0;
-                pp_persist(pep, pp_set_part(k));
+                if (owed) set->has_staged = 0;
+                if (pp_persist(pep, pp_set_part(k)) == 0) {
+                    if (owed) pp_report_applied(pep, k, widens); /* its event, owed (RC4) */
+                } else if (owed) {
+                    pep->unreported[k] = (uint8_t)(widens ? 2 : 1);
+                }
             }
             continue;
         }
@@ -2193,7 +2231,9 @@ static void pp_open_install(pp_pep_machine *pep) {
             set->held = set->staged; /* an apply cut off between the record and the set part */
             set->has_held = 1;
             set->has_staged = 0;
-            pp_persist(pep, pp_set_part(k));
+            int widens = set->held.envelope.widens;
+            if (pp_persist(pep, pp_set_part(k)) == 0) pp_report_applied(pep, k, widens); /* its event, owed (RC4) */
+            else pep->unreported[k] = (uint8_t)(widens ? 2 : 1);
             continue;
         }
         pep->set_lost[k] = 1;
@@ -2714,7 +2754,10 @@ static uint8_t pp_apply_revocation(pp_pep_machine *pep, const pp_envelope *e, co
     t->trust_seq = e->seq;
     memcpy(t->trust_id, e->envelope_id, 32);
     t->has_trust_id = 1;
-    pp_persist(pep, PP_PART_TRUST);
+    if (pp_persist(pep, PP_PART_TRUST) != 0) {
+        pep->locked = 1; /* the store in memory is not the one written, and too large to put back (B2, R3) */
+        return PP_CAUSE_SAVE_FAILED;
+    }
     return 0;
 }
 
@@ -2751,7 +2794,7 @@ static void pp_apply_rotation(pp_pep_machine *pep, const pp_envelope *e, const u
     t->trust_seq = e->seq;
     memcpy(t->trust_id, e->envelope_id, 32);
     t->has_trust_id = 1;
-    pp_persist(pep, PP_PART_TRUST);
+    if (pp_persist(pep, PP_PART_TRUST) != 0) pep->locked = 1; /* as a revocation that did not save (B2, R3) */
 }
 
 /* trust.apply_controller: the store after a verified `trust.controller` at the next trust sequence (K7). The key
@@ -2790,7 +2833,7 @@ static void pp_apply_controller(pp_pep_machine *pep, const pp_envelope *e, const
     t->trust_seq = e->seq;
     memcpy(t->trust_id, e->envelope_id, 32);
     t->has_trust_id = 1;
-    pp_persist(pep, PP_PART_TRUST);
+    if (pp_persist(pep, PP_PART_TRUST) != 0) pep->locked = 1; /* as a revocation that did not save (B2, R3) */
     pep->epoch = 0;
 }
 
@@ -3076,7 +3119,9 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
         (void)pp_persist(pep, PP_PART_ANCHOR); /* a mark left set beside the withdrawn slot reads as no lost ceiling */
     }
     pep->set_lost[kind] = 0;
+    pep->unreported[kind] = 0;
     if (part_failed) {
+        pep->unreported[kind] = (uint8_t)(stands_out ? 2 : 1); /* its event is made once the set part is written */
         pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, subject);
     } else {
         if (pep->config.applied) { /* RC4: durable, and before its event */
@@ -3140,19 +3185,32 @@ static void pp_install_take_trust(pp_install *r, const pp_envelope *e, const uin
     memcpy(r->trust_id, e->envelope_id, 32);
 }
 
-static void pp_apply_install_trust(pp_pep_machine *pep, const pp_envelope *e, const uint8_t *sealed,
-                                   size_t sealed_len, const uint8_t *body, size_t len, int widened) {
-    pp_install_take_trust(&pep->d.install, e, body, len);
+static uint8_t pp_apply_install_trust(pp_pep_machine *pep, const pp_envelope *e, const uint8_t *sealed,
+                                      size_t sealed_len, const uint8_t *body, size_t len, int widened) {
+    int failed = 0;
     if (!pep->d.install_mark) {
         pep->d.install_mark = 1;
-        pp_persist(pep, PP_PART_ANCHOR);
+        failed = pp_persist(pep, PP_PART_ANCHOR) != 0;
     }
-    pp_persist(pep, PP_PART_INSTALL);
+    if (failed) {
+        pep->d.install_mark = 0; /* nothing of the statement was written: the machine is as it was */
+        pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, PP_SUBJECT_TRUST);
+        return PP_CAUSE_SAVE_FAILED;
+    }
+    pp_install_take_trust(&pep->d.install, e, body, len);
+    if (pp_persist(pep, PP_PART_INSTALL) != 0) {
+        /* the keys in memory are the statement's and the store's may not be, and the record is too large to put
+         * back: the install record reads as lost (IS10) until a start reads the store again */
+        pep->record_lost = 1;
+        pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, PP_SUBJECT_TRUST);
+        return PP_CAUSE_SAVE_FAILED;
+    }
     if (pep->config.applied) pep->config.applied(pep->config.context, sealed, sealed_len, body, len); /* RC4 */
     widened |= e->widens;
     pep->stood_out |= widened;
     pp_emit_about(pep, widened ? PP_EV_INSTALL_WIDENED : PP_EV_INSTALL_APPLIED, widened ? PP_CAUSE_INSTALL_WIDENED : 0,
                   PP_SUBJECT_TRUST);
+    return PP_CAUSE_NONE;
 }
 
 /* IS15: an install change statement is staged before the set it carries, durably, with event staged whose subject is
@@ -3175,7 +3233,11 @@ static uint8_t pp_stage_change(pp_pep_machine *pep, const pp_verdict *v) {
     memcpy(set->change.release, e->release, 32);
     memcpy(set->change.from, v->change_from, 32);
     memcpy(set->change.envelope_id, e->envelope_id, 32);
-    pp_persist(pep, pp_set_part(kind));
+    if (pp_persist(pep, pp_set_part(kind)) != 0) { /* not staged in memory unless it is on the store */
+        set->has_change = 0;
+        pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, subject);
+        return PP_CAUSE_SAVE_FAILED;
+    }
     pp_emit_about(pep, PP_EV_STAGED, 0, subject);
     return PP_CAUSE_NONE;
 }
@@ -3186,10 +3248,8 @@ static uint8_t pp_stage_change(pp_pep_machine *pep, const pp_verdict *v) {
 static uint8_t pp_stage_install(pp_pep_machine *pep, const pp_verdict *v, const uint8_t *sealed, size_t sealed_len,
                                 const uint8_t *body, size_t body_len) {
     const pp_envelope *e = &v->envelope;
-    if (e->artifact == PP_ART_INSTALL_TRUST) {
-        pp_apply_install_trust(pep, e, sealed, sealed_len, body, body_len, v->install_widens);
-        return PP_CAUSE_NONE;
-    }
+    if (e->artifact == PP_ART_INSTALL_TRUST)
+        return pp_apply_install_trust(pep, e, sealed, sealed_len, body, body_len, v->install_widens);
     if (e->artifact == PP_ART_INSTALL_CHANGE) return pp_stage_change(pep, v);
     int kind = pp_set_of(e->artifact);
     pp_install_set *set = &pep->d.sets[kind];
@@ -3208,7 +3268,11 @@ static uint8_t pp_stage_install(pp_pep_machine *pep, const pp_verdict *v, const 
         memcpy(st->body, body, body_len); /* V5 held it to the table bound */
     }
     set->has_staged = 1;
-    pp_persist(pep, pp_set_part(kind));
+    if (pp_persist(pep, pp_set_part(kind)) != 0) { /* not staged in memory unless it is on the store */
+        set->has_staged = 0;
+        pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, (uint8_t)(kind + 1));
+        return PP_CAUSE_SAVE_FAILED;
+    }
     pp_emit_about(pep, PP_EV_STAGED, 0, (uint8_t)(kind + 1));
     uint8_t release[32];
     pp_release_of_one(pp_as_name(e->as), e->body_sha256, release);
@@ -3352,13 +3416,23 @@ static uint8_t pp_stage_one(pp_pep_machine *pep, const uint8_t *sealed, size_t s
              e->artifact != PP_ART_INSTALL_TRUST && e->artifact != PP_ART_OPERATOR_ANSWER)
         cause = PP_CAUSE_INSTALL_LOST; /* IS10: frozen until a ceiling is held again */
     else if (verdict->has_time_floor && d->trust_reads && verdict->time_floor > d->trust.time_floor) {
-        d->trust.time_floor = verdict->time_floor; /* V13, T1 */
-        pp_persist(pep, PP_PART_TRUST);
+        long long before = d->trust.time_floor;
+        d->trust.time_floor = verdict->time_floor; /* V13, T1, held once it is written */
+        if (pp_persist(pep, PP_PART_TRUST) != 0) {
+            d->trust.time_floor = before;
+            cause = PP_CAUSE_SAVE_FAILED;
+        }
     }
     if (cause) { pp_emit_about(pep, PP_EV_REFUSED, cause, subject); return cause; }
     if (verdict->unchanged) { /* Q3, R1, IS6; the held set's part is written again, in case its last write failed */
-        if (installing && pp_set_of(e->artifact) >= 0 && pp_held_set(pep, pp_set_of(e->artifact)))
-            (void)pp_persist(pep, pp_set_part(pp_set_of(e->artifact)));
+        int k = installing ? pp_set_of(e->artifact) : -1;
+        if (k >= 0 && (pp_held_set(pep, k) || pep->unreported[k]) && pp_persist(pep, pp_set_part(k)) == 0 &&
+            pep->unreported[k]) {
+            int stands_out = pep->unreported[k] == 2;
+            pep->unreported[k] = 0;
+            pp_report_applied(pep, k, stands_out); /* the event its apply owed, now that the set is durable */
+            return PP_CAUSE_NONE;
+        }
         pp_emit(pep, PP_EV_BEAT, 0);
         return PP_CAUSE_NONE;
     }
@@ -3374,12 +3448,14 @@ static uint8_t pp_stage_one(pp_pep_machine *pep, const uint8_t *sealed, size_t s
     }
     if (e->artifact == PP_ART_TRUST_ROTATION) {
         pp_apply_rotation(pep, e, body, body_len); /* B2, O3: applied when it verifies, durable before reported */
+        if (pep->locked) { pp_refuse(pep, PP_CAUSE_SAVE_FAILED); return PP_CAUSE_SAVE_FAILED; }
         pp_drop_fallen_staged(pep);                /* S5: a staged release needs a counting signature */
         pp_emit(pep, PP_EV_TRUST_APPLIED, 0);
         return PP_CAUSE_NONE;
     }
     if (e->artifact == PP_ART_TRUST_CONTROLLER) {
         pp_apply_controller(pep, e, body, body_len); /* B2, K7: applied when it verifies, durable before reported */
+        if (pep->locked) { pp_refuse(pep, PP_CAUSE_SAVE_FAILED); return PP_CAUSE_SAVE_FAILED; }
         pp_check_expiry(pep);
         pp_emit(pep, PP_EV_TRUST_APPLIED, 0);
         return PP_CAUSE_NONE;
@@ -3575,7 +3651,11 @@ void pp_pep_abort(pp_pep_machine *pep, const char *stream, long long seq, const 
         return;
     }
     pep->d.has_staged = 0;
-    pp_persist(pep, PP_PART_STAGED);
+    if (pp_persist(pep, PP_PART_STAGED) != 0) { /* still staged on the store, so still staged here */
+        pep->d.has_staged = 1;
+        pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED);
+        return;
+    }
     pp_emit(pep, PP_EV_ABORTED, 0);
 }
 

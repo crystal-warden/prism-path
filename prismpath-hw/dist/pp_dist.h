@@ -684,6 +684,8 @@ typedef struct {
     int record_lost;          /* IS10: no copy of the install record reads */
     int domain_lost;          /* P4, CL4: the record read is of another domain, held without its sets */
     int set_lost[PP_SETS];    /* IS10: a set the record names that no copy holds */
+    uint8_t unreported[PP_SETS]; /* RC4, IS12: a set in force whose set part did not save and whose event is owed, 1
+                                  * install-applied, 2 install-widened, made when its set part is written */
     pp_answer answer;         /* OP3: the answer the last call applied, `applied` 0 for none */
     int escalating;           /* OP3: the last ask was a floor escalation, which pp_pep_escalated may open */
     uint8_t escalating_policy[32];

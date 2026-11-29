@@ -293,6 +293,11 @@ class Release:
     paths: Dict[str, str] = field(default_factory=dict)
     basis: str = "release"                         # RC1: `fallback` for a fallback set read in its place (FB1)
 
+    def copy(self) -> "Release":
+        """The same release with its own maps, to change before the change is written."""
+        return replace(self, held=dict(self.held), envelopes=dict(self.envelopes), bodies=dict(self.bodies),
+                       paths=dict(self.paths))
+
     def document(self) -> dict:
         return {"stream": self.stream, "seq": self.seq, "policy_sha256": self.policy_sha256, "release": self.release,
                 "replaces": self.replaces, "widens": self.widens,
@@ -766,17 +771,18 @@ class Pep:
         if kept is not None and read.expires <= kept["expires"]:
             return
         if not self.has_clock and not self.time_taken:
-            self.time_taken = True                                    # once per start, from no other statement
             floor = read.expires - self.fresh
             if floor > self.trust.time_floor:
                 self.trust = save_trust(self.store, replace(self.trust, time_floor=floor))
+            self.time_taken = True                                    # once per start, and only once it is written
         time = self.time()
         if read.expires - time > self.fresh + SKEW:
             return
         if kept is not None and time - kept["at"] < (kept["expires"] - kept["at"]) / 2:
             return                                                    # the kept one has not used half its life
-        self.kept = {"statement": data.hex(), "expires": read.expires, "at": time}
-        self.store.write("fresh.json", _FRESH, dict(self.kept))
+        kept = {"statement": data.hex(), "expires": read.expires, "at": time}
+        self.store.write("fresh.json", _FRESH, dict(kept))
+        self.kept = kept                                              # held once it is written
 
     def _read_fresh(self) -> Optional[dict]:
         """The kept fresh statement (H16), or None. One that does not read is none, so the PEP lapses at its next
@@ -878,6 +884,8 @@ class Pep:
         if staged is None or staged.seq != envelope.seq:
             staged = Release(envelope.stream, envelope.seq, envelope.policy_sha256, envelope.release,
                              envelope.replaces, envelope.widens)
+        else:
+            staged = staged.copy()                # changed in memory only once staged.json is written
         names = Held(envelope_id, self.store.put(bytes(sealed)), self.store.put(bytes(body)))
         staged.held[envelope.artifact] = names
         staged.envelopes[envelope.artifact], staged.bodies[envelope.artifact] = envelope, bytes(body)
@@ -929,11 +937,12 @@ class Pep:
         if staged is None or staged.seq != envelope.seq:
             staged = install.Staged(kind, envelope.seq, envelope.policy_sha256, envelope.release, envelope.replaces,
                                     envelope.widens)
+        else:
+            staged = install.copy_staged(staged)  # changed in memory only once staged.json is written
         names = self.installed.put(sealed, body, both=False)
         staged.statements[named] = (envelope.envelope_id, *names)
         staged.envelopes[named], staged.bodies[named] = envelope, bytes(body)
-        self.installed.staged[kind] = staged
-        self.installed.save_staged()
+        self.installed.save_staged({**self.installed.staged, kind: staged})
         self.audit.append("distribution", "staged", {"envelope_id": envelope.envelope_id, "artifact": kind,
                                                      "as": named, "seq": envelope.seq, "release": envelope.release,
                                                      "result": "staged"})
@@ -954,17 +963,17 @@ class Pep:
         if staged is None or staged.seq != envelope.seq:
             staged = install.Staged(kind, envelope.seq, envelope.policy_sha256, envelope.release, envelope.replaces,
                                     envelope.widens)
+        else:
+            staged = install.copy_staged(staged)  # changed in memory only once staged.json is written
         staged.change, staged.change_body = (envelope.envelope_id, *self.installed.put(sealed, body, both=False)), body
-        self.installed.staged[kind] = staged
-        self.installed.save_staged()
+        self.installed.save_staged({**self.installed.staged, kind: staged})
         self.audit.append("distribution", "staged", {"envelope_id": envelope.envelope_id, "artifact": install.CHANGE,
                                                      "set": kind, "seq": envelope.seq, "release": envelope.release,
                                                      "result": "staged"})
         return self._record("staged", subject=kind)
 
     def _drop_install_staged(self, kind: str) -> None:
-        self.installed.staged.pop(kind, None)
-        self.installed.save_staged()
+        self.installed.save_staged({one: staged for one, staged in self.installed.staged.items() if one != kind})
 
     def _apply_set(self, staged: "install.Staged") -> bytes:
         """IS4, IS6, IS12, CL3: apply a whole set. It is held to its `seq` again, to the kind's own checks over the whole
@@ -992,9 +1001,8 @@ class Pep:
             self.installed.put(sealed, staged.bodies[name], both=True)
         sets, seqs = dict(record.sets), dict(record.seqs)
         sets[kind], seqs[kind] = new, staged.seq
-        self.installed.staged.pop(kind, None)
         self.installed.save(replace(record, sets=sets, seqs=seqs))
-        self.installed.save_staged()
+        self.installed.save_staged({one: held for one, held in self.installed.staged.items() if one != kind})
         if kind == install.CEILING:
             self.installed.ceiling_lost = False
         event = "install-widened" if stands_out else "install-applied"
@@ -1151,8 +1159,8 @@ class Pep:
 
     # ------------------------------------------------------------------ C1 to C5: commit
     def _drop_staged(self) -> None:
+        self.store.remove("staged.json")          # the file first, so a removal that fails leaves the PEP as it was
         self.staged = None
-        self.store.remove("staged.json")
         self._keep_blobs()
 
     def _keep_blobs(self) -> None:
@@ -1694,9 +1702,9 @@ class Pep:
         if cause is None and kept.seq < self.trust.floors.get(kept.stream, 0):
             cause = "dist:seq-replay"                                 # R4: below a floor a revocation raised
         if cause is None and not install.inside(self.adapter.kind, self.installed.ceiling, kept.bodies):
-            self.previous = None                                      # CL2: the kept release is dropped
             self.store.write("active.json", _ACTIVE, {"release": self.active.document() if self.active else None,
                                                      "previous": None})
+            self.previous = None                                      # CL2: the kept release is dropped, once written
             self._keep_blobs()
             return self._refuse(install.ABOVE_CEILING, seq=kept.seq)
         if cause is not None:
@@ -1843,8 +1851,7 @@ class Pep:
             self.installed.clear()
         else:
             self.installed.mark(install=True)                        # IS9: before the first statement is applied
-            self.installed.staged = {}
-            self.installed.save_staged(keep=False)   # P4, IS4: no statement staged before is read beside the new record
+            self.installed.save_staged({}, keep=False)  # P4, IS4: no statement staged before is read beside the new record
             self.installed.save(new_record)
             # IS10: a provisioning that keeps the install sequences keeps a lost ceiling lost (P4, IS6)
             self.installed.ceiling_lost = self.installed.ceiling_lost and self.installed.named_lost(new_record)

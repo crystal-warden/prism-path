@@ -1529,12 +1529,14 @@ impl<A: Adapter> Pep<A> {
             return Ok(());
         }
         if !self.has_clock && !self.time_taken {
-            self.time_taken = true; // once per start, from no other statement
             let floor = expires - self.fresh;
             if floor > self.trust.time_floor {
-                self.trust.time_floor = floor; // T1
-                self.trust.save(&self.trust_path())?;
+                let mut trust = self.trust.clone();
+                trust.time_floor = floor; // T1, held once it is written
+                trust.save(&self.trust_path())?;
+                self.trust = trust;
             }
+            self.time_taken = true; // once per start, and only once it is written
         }
         let time = self.time();
         if i128::from(expires) - i128::from(time) > i128::from(self.fresh) + i128::from(SKEW) {
@@ -1645,8 +1647,10 @@ impl<A: Adapter> Pep<A> {
         }
         if let Some(time_floor) = verdict.time_floor {
             if self.trust.is_readable() && time_floor > self.trust.time_floor {
-                self.trust.time_floor = time_floor; // V13, T1
-                self.trust.save(&self.trust_path())?;
+                let mut trust = self.trust.clone();
+                trust.time_floor = time_floor; // V13, T1, held once it is written
+                trust.save(&self.trust_path())?;
+                self.trust = trust;
             }
         }
         let envelope_id = id_of(&verdict);
@@ -1843,7 +1847,10 @@ impl<A: Adapter> Pep<A> {
         let mut staged = staged;
         (staged.doc.change, staged.change_body) = (None, None); // the change statement is no member of the set held
         let before = self.fallback_decides();
-        let ceiling_mark = (kind == SetKind::Ceiling).then_some(!empty);
+        // IS9, IS10: the install mark and the mark of a ceiling held go to disk before the set, and the empty ceiling
+        // clears the mark only once its record is written, so a write that fails never leaves a ceiling held in
+        // memory and on disk with no mark beside it
+        let ceiling_mark = (kind == SetKind::Ceiling && !empty).then_some(true);
         self.installed.mark(true, false, ceiling_mark)?; // IS9: before the first install statement is applied
         self.installed.keep_both(&staged)?;
         let mut next = record.clone();
@@ -1851,6 +1858,10 @@ impl<A: Adapter> Pep<A> {
         next.seqs[kind as usize] = seq;
         next.applied[kind as usize] = Some(staged.set_id());
         self.installed.save(next)?;
+        if kind == SetKind::Ceiling && empty {
+            // the withdrawal is on disk and held; a mark this write leaves set beside it reads as no lost ceiling
+            self.installed.mark(false, false, Some(false)).ok();
+        }
         self.installed.drop_staged(kind)?;
         if kind == SetKind::Ceiling {
             self.installed.ceiling_lost = false;
@@ -2032,8 +2043,8 @@ impl<A: Adapter> Pep<A> {
 
     // ------------------------------------------------------------------ C1 to C5: commit
     fn drop_staged(&mut self) -> Result<(), PepError> {
+        self.store.remove("staged.json")?; // the file first, so a removal that fails leaves the PEP as it was
         self.staged = None;
-        self.store.remove("staged.json")?;
         self.keep_blobs();
         Ok(())
     }
@@ -3020,10 +3031,11 @@ impl<A: Adapter> Pep<A> {
                 // empty ceiling, which cleared the mark, and a key set that shares no key, which starts them again,
                 // leave no ceiling to hold
                 let still_lost = self.installed.named_lost(&record);
-                self.installed.ceiling_lost = self.installed.ceiling_lost && still_lost;
+                let ceiling_lost = self.installed.ceiling_lost && still_lost;
                 let held_ceiling = record.held(SetKind::Ceiling).is_some() || still_lost;
                 self.installed.clear_staged_only()?; // P4, IS4: no statement staged before is read beside the new record
                 self.installed.save(record)?;
+                self.installed.ceiling_lost = ceiling_lost; // only once the record is written
                 self.installed.mark(false, false, Some(held_ceiling))?;
             }
         }

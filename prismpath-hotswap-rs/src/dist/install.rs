@@ -1213,8 +1213,9 @@ impl Installed {
         set.doc.statements.insert(name, HeldDoc { body: body_name, envelope_id: envelope.envelope_id(), sealed: sealed_name });
         set.envelopes.insert(name, envelope.clone());
         set.bodies.insert(name, body.to_vec());
-        self.staged.insert(kind, set);
-        self.save_staged()?;
+        let mut staged = self.staged.clone();
+        staged.insert(kind, set);
+        self.save_staged_as(staged)?;
         Ok(&self.staged[&kind])
     }
 
@@ -1228,27 +1229,30 @@ impl Installed {
         let (sealed_name, body_name) = self.put(sealed, body, false)?;
         set.doc.change = Some(HeldDoc { body: body_name, envelope_id: envelope.envelope_id(), sealed: sealed_name });
         set.change_body = Some(body.to_vec());
-        self.staged.insert(kind, set);
-        self.save_staged()
+        let mut staged = self.staged.clone();
+        staged.insert(kind, set);
+        self.save_staged_as(staged)
     }
 
     /// Drop every staged set, as a provisioning does.
     pub fn clear_staged(&mut self) -> Result<(), HostError> {
-        self.staged.clear();
-        self.save_staged()
+        self.save_staged_as(BTreeMap::new())
     }
 
     /// The empty staged state written with no removal of blobs: a provisioning writes it before the new record and
     /// leaves the removal to the `save` that follows, so no cut before the new record removes a blob the record on
     /// disk still names (P4, IS4).
     pub fn clear_staged_only(&mut self) -> Result<(), HostError> {
+        Self::write_staged(&self.dir, &BTreeMap::new())?;
         self.staged.clear();
-        self.write_staged()
+        Ok(())
     }
 
     pub fn drop_staged(&mut self, kind: SetKind) -> Result<(), HostError> {
-        if self.staged.remove(&kind).is_some() {
-            self.save_staged()?;
+        if self.staged.contains_key(&kind) {
+            let mut staged = self.staged.clone();
+            staged.remove(&kind);
+            self.save_staged_as(staged)?;
         }
         Ok(())
     }
@@ -1277,42 +1281,48 @@ impl Installed {
 
     pub fn save(&mut self, record: Record) -> Result<(), HostError> {
         let mut doc = record.document();
+        // IS10: a lost set stays named, and lost at the next start, until a set replaces it. What stays named is worked
+        // out here and kept only once both copies are written, so a write that fails leaves the PEP as it was
+        let mut named = self.lost_named.clone();
         for kind in SetKind::ALL {
-            match &self.lost_named[kind.index()] {
-                // IS10: still named, and still lost at the next start, until a set replaces it
+            match &named[kind.index()] {
                 Some(lost) if record.held(kind).is_none() && record.seq(kind) == lost.seq => {
                     doc.sets.insert(kind.name().to_string(), Some(lost.clone()));
                 }
-                _ => self.lost_named[kind.index()] = None,
+                _ => named[kind.index()] = None,
             }
-        }
-        if self.lost_named[SetKind::Ceiling.index()].is_none() {
-            self.lost_ceiling = None;
         }
         let raw = codec::to_bytes(&doc).map_err(|error| HostError::Canonical(format!("install record: {error}")))?;
         for path in self.record_paths() {
             write(&path, &raw)?;
         }
+        if named[SetKind::Ceiling.index()].is_none() {
+            self.lost_ceiling = None;
+        }
+        self.lost_named = named;
         self.record = Some(record);
         self.record_lost = false;
         self.keep();
         Ok(())
     }
 
-    fn save_staged(&self) -> Result<(), HostError> {
-        self.write_staged()?;
+    /// The staged sets `staged`, written and only then held in memory, so a write that fails leaves the PEP as it was,
+    /// then the removal of every blob nothing names.
+    fn save_staged_as(&mut self, staged: BTreeMap<SetKind, InstallSet>) -> Result<(), HostError> {
+        Self::write_staged(&self.dir, &staged)?;
+        self.staged = staged;
         self.keep();
         Ok(())
     }
 
-    fn write_staged(&self) -> Result<(), HostError> {
+    fn write_staged(dir: &str, staged: &BTreeMap<SetKind, InstallSet>) -> Result<(), HostError> {
         let doc = StagedSetsDoc {
             encoding: Canon2Tag,
             format: StagedSetsFormat,
-            sets: self.staged.iter().map(|(kind, set)| (kind.name().to_string(), set.doc.clone())).collect(),
+            sets: staged.iter().map(|(kind, set)| (kind.name().to_string(), set.doc.clone())).collect(),
         };
         let raw = codec::to_bytes(&doc).map_err(|error| HostError::Canonical(format!("staged install sets: {error}")))?;
-        write(&format!("{}/staged.json", self.dir), &raw)
+        write(&format!("{dir}/staged.json"), &raw)
     }
 
     /// Remove every blob neither a held nor a staged statement names. A removal that fails leaves a file nothing

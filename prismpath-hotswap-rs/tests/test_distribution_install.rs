@@ -1104,6 +1104,150 @@ fn case_322_a_set_lost_at_an_earlier_start_is_forgotten_at_a_domain_change() {
     assert_eq!((again.event, again.cause.as_deref()), ("refused", Some("dist:seq-replay")));
 }
 
+/// Make the first copy of the install record unwritable for one call, `f`, and put it back.
+fn with_first_record_copy_unwritable<T>(point: &mut Installer, f: impl FnOnce(&mut Installer) -> T) -> T {
+    let first = point.dist().join("install").join("record.json");
+    let kept = std::fs::read(&first).ok();
+    let _ = std::fs::remove_file(&first);
+    std::fs::create_dir(&first).unwrap();
+    let out = f(point);
+    std::fs::remove_dir(&first).unwrap();
+    if let Some(raw) = kept {
+        std::fs::write(&first, raw).unwrap();
+    }
+    out
+}
+
+/// case_322: IS10, CL1, a failed record write while a ceiling is lost, the `host` half (round 6 B1). A host PEP whose
+/// ceiling is lost with its blobs is sent a ceiling at a new seq whose record write fails, and is then provisioned
+/// again with its own anchor. The ceiling is still lost, a release outside it is `dist:install-lost`, and after a
+/// restart the ceiling is still lost and marked.
+#[test]
+fn case_322_a_lost_ceiling_stays_lost_after_a_failed_record_write_and_a_provisioning() {
+    let mut point = Installer::new("322f", 2);
+    let tables: [&[u8]; 2] = [&image(5), &image(6)];
+    assert_eq!(point.send(&ceiling_set(&tables, &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
+    std::fs::remove_dir_all(point.dist().join("install").join("blobs")).unwrap();
+    std::fs::remove_dir_all(point.dist().join("install-copy").join("blobs")).unwrap();
+    point.reopen();
+    assert!(point.pep.installed.ceiling_lost);
+    let ceiling = ceiling_set(&tables, &SetArgs { widens: true, ..seq(2) });
+    let failed = with_first_record_copy_unwritable(&mut point, |point| point.pep.stage(&ceiling[0].0, &ceiling[0].1).is_err());
+    assert!(failed);
+    assert!(point.pep.installed.ceiling_lost);
+    provision(&mut point, &anchor2(&INSTALL_KEYS, 2, &[], 0), &[]).unwrap();
+    assert!(point.pep.installed.ceiling_lost);
+    assert_eq!(stage_release(&mut point, &image(8), 1).cause.as_deref(), Some("dist:install-lost"));
+    point.reopen();
+    assert!(point.pep.installed.ceiling_lost && point.pep.installed.marks.ceiling);
+    assert_eq!(stage_release(&mut point, &image(8), 1).cause.as_deref(), Some("dist:install-lost"));
+}
+
+/// case_322: P4, CL4, IS10, a withdrawal answered as failed, the `host` half (round 6 S2). A host PEP holding a ceiling
+/// is sent its withdrawal and the record write fails, so it keeps the ceiling. It restarts built with another domain
+/// and is provisioned. The ceiling is lost, since the mark stayed set, and a release outside it is `dist:install-lost`.
+#[test]
+fn case_322_a_withdrawal_whose_record_did_not_save_leaves_the_ceiling_marked() {
+    let mut point = Installer::new("322w2", 2);
+    let tables: [&[u8]; 2] = [&image(5), &image(6)];
+    assert_eq!(point.send(&ceiling_set(&tables, &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
+    let held = h(&install::ceiling_body(&tables).unwrap());
+    let empty = empty_set(CEILING, &SetArgs { widens: true, replaces: Some(held), ..seq(2) });
+    let failed = with_first_record_copy_unwritable(&mut point, |point| point.pep.stage(&empty[0].0, &empty[0].1).is_err());
+    assert!(failed && point.pep.installed.marks.ceiling && point.held(CEILING).is_some());
+    let other = other_qualification(1);
+    let domain = install::domain_sha256(Some(&other));
+    point.pep = open_built_with(&point, other);
+    provision(&mut point, &anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 0, domain))), &[]).unwrap();
+    assert!(point.pep.installed.ceiling_lost);
+    assert_eq!(stage_release(&mut point, &image(8), 1).cause.as_deref(), Some("dist:install-lost"));
+}
+
+/// Make `path` a directory that holds a file for one call, `f`, so a write or a removal of it fails, and put it back.
+fn with_unwritable<T>(point: &mut Installer, path: std::path::PathBuf, f: impl FnOnce(&mut Installer) -> T) -> T {
+    let kept = std::fs::read(&path).ok();
+    let _ = std::fs::remove_file(&path);
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("in-the-way"), b"x").unwrap();
+    let out = f(point);
+    std::fs::remove_dir_all(&path).unwrap();
+    if let Some(raw) = kept {
+        std::fs::write(&path, raw).unwrap();
+    }
+    out
+}
+
+/// case_322: IS4, the one rule for a failed write, the `host` half: an install statement whose staged.json write
+/// fails is not staged in memory, and sent again it is applied.
+#[test]
+fn case_322_an_install_statement_whose_staged_write_fails_is_not_staged() {
+    let mut point = Installer::new("322wa", 2);
+    let pairs = fallback_set(&image(9), &seq(1));
+    let staged = point.dist().join("install").join("staged.json");
+    let failed = with_unwritable(&mut point, staged, |point| point.pep.stage(&pairs[0].0, &pairs[0].1).is_err());
+    assert!(failed && point.pep.installed.staged.is_empty() && point.held(FALLBACK).is_none());
+    assert_eq!(point.send(&pairs).event, "install-widened");
+}
+
+/// case_322: IS15, the one rule for a failed write, the `host` half: an install change statement whose staged.json
+/// write fails is not staged in memory.
+#[test]
+fn case_322_an_install_change_statement_whose_staged_write_fails_is_not_staged() {
+    let mut point = Installer::with("322wb", &anchor2(&INSTALL_KEYS, 2, &[], 2), &[], false);
+    assert_eq!(point.send(&fallback_set(&image(9), &seq(1))).event, "install-widened");
+    let old = h(&image(9));
+    let change = install_change(FALLBACK, &narrower_table(), &carried(2, &old), &old);
+    let staged = point.dist().join("install").join("staged.json");
+    let failed = with_unwritable(&mut point, staged, |point| point.pep.stage(&change.0, &change.1).is_err());
+    assert!(failed && point.pep.installed.staged.is_empty());
+}
+
+/// case_322: A1, the one rule for a failed write, the `host` half: an abort whose removal of staged.json fails leaves
+/// the release staged in memory, as on disk.
+#[test]
+fn case_322_an_abort_whose_removal_fails_leaves_the_release_staged() {
+    let mut point = Installer::new("322wc", 2);
+    let sealed = ppt(&image(6), &at(1));
+    if let Some((statement_sealed, statement)) = covering_statement(&sealed) {
+        point.pep.stage(&statement_sealed, &statement).unwrap();
+    }
+    assert_eq!(point.send(&[(sealed, image(6))]).event, "staged");
+    let staged = point.state_dir().join("dist").join("staged.json");
+    let failed = with_unwritable(&mut point, staged, |point| point.pep.abort(STREAM, 1, &h(&image(6))).is_err());
+    assert!(failed && point.pep.staged().is_some());
+}
+
+/// case_322: T1, V13, the one rule for a failed write, the `host` half: a time floor raised by an envelope whose trust
+/// store write fails is not raised in memory.
+#[test]
+fn case_322_a_time_floor_whose_write_fails_is_not_raised() {
+    let mut point = Installer::new("322wd", 2);
+    let before = point.pep.trust().time_floor;
+    let sealed = ppt(&image(6), &Args { not_before: NOW - 60, ..at(1) });
+    let trust = point.state_dir().join("dist").join("trust.json");
+    let failed = with_unwritable(&mut point, trust, |point| point.pep.stage(&sealed, &image(6)).is_err());
+    assert!(failed);
+    assert_eq!(point.pep.trust().time_floor, before);
+}
+
+/// case_322: IS6, IS10, the one rule for a failed write, the `host` half: a PEP whose ceiling is lost is provisioned
+/// with a key set that shares no key, and the record write fails. The ceiling is still lost in memory, as on disk,
+/// and a release outside it is `dist:install-lost`.
+#[test]
+fn case_322_a_provisioning_whose_record_write_fails_keeps_the_ceiling_lost() {
+    let mut point = Installer::new("322we", 2);
+    let tables: [&[u8]; 2] = [&image(5), &image(6)];
+    assert_eq!(point.send(&ceiling_set(&tables, &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
+    std::fs::remove_dir_all(point.dist().join("install").join("blobs")).unwrap();
+    std::fs::remove_dir_all(point.dist().join("install-copy").join("blobs")).unwrap();
+    point.reopen();
+    assert!(point.pep.installed.ceiling_lost);
+    let disjoint = anchor2_checked(&["A"], "C", Some((&["N4", "N5"], 2, &[], 1, domain())));
+    let failed = with_first_record_copy_unwritable(&mut point, |point| provision(point, &disjoint, &[]).is_err());
+    assert!(failed && point.pep.installed.ceiling_lost);
+    assert_eq!(stage_release(&mut point, &image(8), 1).cause.as_deref(), Some("dist:install-lost"));
+}
+
 /// case_227: IS13, IS6, P3. A PEP with an install threshold of 1, a floor of section 6 at 7, a time floor a day ahead
 /// of its clock and an action floor at `seq` 2 applies an install provisioning with an action floor at 3 with event
 /// `install-applied` and its floor of section 6, trust sequence and time floor unchanged; the same again changes

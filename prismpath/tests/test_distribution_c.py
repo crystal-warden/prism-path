@@ -1825,6 +1825,89 @@ def test_case_322_a_set_part_that_did_not_save_is_held_as_a_start_holds_it(host_
         assert out[-1].split()[3] != "-", (call, out[-1])
 
 
+def test_case_322_a_set_in_force_after_a_failed_write_always_has_its_install_event(host_check):
+    """case_322: RC4, IS12, a failed write and the record of what is in force, the mesh half (round 6 S1). A node
+    holding a release and a ceiling is sent a withdrawal, and then a wider ceiling, with each write call of the apply in
+    turn failing once. The statement is sent again, a release outside the old ceiling is tried, and the node restarts
+    and is sent the statement once more. Whenever the set is in force, so the release commits, an install-applied or
+    install-widened record has been made for it by the end."""
+    body = _ceiling(RELEASE, BODIES[1])
+    held = canon.sha256_hex(body)
+    withdrawal = _install("install.ceiling", seq=2, widens=True, replaces=held)
+    wider = _install("install.ceiling", _ceiling(RELEASE, BODIES[1], BODIES[2]), seq=2, widens=True)
+    outside = _release_steps21(BODIES[2], 2, replaces=canon.sha256_hex(RELEASE))
+    head = [*_node(), *_anchor(bring=[_install("install.ceiling", body)]), f"provision {S} {N}",
+            *_release_steps21(RELEASE, 1)]
+    for name, statement in (("withdrawal", withdrawal), ("wider ceiling", wider)):
+        for call in range(1, 9):
+            out = _run21(host_check, [*head, f"wfailat {call}", _stage(statement), _stage(statement), *outside,
+                                      f"restart {N}", _stage(statement)])
+            steps = [out[4], out[5], out[-2], out[-1]]
+            events = [one["event"] for line in steps if line.startswith("records") for one in _recs(line)]
+            in_force = any(one["event"] == "committed" for one in _recs(out[8]))
+            assert not in_force or any(event.startswith("install-") for event in events), (name, call, events)
+
+
+def _causes(line: str) -> list:
+    return [one["cause"] for one in _recs(line)] if line.startswith("records") else []
+
+
+def test_case_322_a_rotation_or_an_install_trust_that_did_not_save_is_not_acted_on(host_check):
+    """case_322: B2, R3, IS11, the one rule for a failed write, the mesh half. A rotation that adds the key B, and an
+    install trust statement that lowers the install threshold to 1, are each sent while one write call in turn fails.
+    Where the statement is refused with dist:save-failed, the node acts on nothing it brought: a release signed by B
+    alone is not taken on B's signature, a floor signed by one install key is not applied, and after a restart the store
+    holds neither statement."""
+    rotation = _dist.trust_statement("trust.rotation", _dist.rotation(_pub("B").hex()), seq=1, signers=("A", "B"),
+                                     targets=("mesh",))
+    by_b = _dist.seal("policy.ppt", BODIES[1], seq=1, targets=("mesh",), widens=True, signer="B")
+    lower = _install("install.trust", _trust_body(("J", "K"), 1), seq=1, signers=("J", "K"), widens=True)
+    one_key = _install("install.floor", FLOOR, signers=("J",))
+    seen = set()
+    for call in range(1, 5):
+        out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", f"wfailat {call}",
+                                  f"stage {rotation.hex()} {_dist.rotation(_pub('B').hex()).hex()} {N}",
+                                  f"stage {by_b.hex()} {BODIES[1].hex()} {N}", f"restart {N}",
+                                  f"stage {by_b.hex()} {BODIES[1].hex()} {N}"])
+        if "dist:save-failed" in _causes(out[1]):
+            seen.add("rotation")
+            assert _causes(out[2])[-1] in ("dist:floor-lost", "dist:unknown-key"), (call, _causes(out[2]))
+            assert _causes(out[-1])[-1] == "dist:unknown-key", (call, _causes(out[-1]))
+        out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", f"wfailat {call}", _stage(lower),
+                                  _stage(one_key), f"restart {N}", _stage(one_key)])
+        if "dist:save-failed" in _causes(out[1]):
+            seen.add("install trust")
+            assert all(not one["event"].startswith("install-") for one in _recs(out[2])), (call, _recs(out[2]))
+            assert all(not one["event"].startswith("install-") for one in _recs(out[-1])), (call, _recs(out[-1]))
+    assert seen == {"rotation", "install trust"}, seen
+
+
+def test_case_322_a_staging_an_abort_or_a_commit_that_did_not_save_leaves_the_node_as_the_store_is(host_check):
+    """case_322: G1, A1, C4, the one rule for a failed write, the mesh half. A release is staged, aborted and committed
+    while one write call in turn fails. A staging refused with dist:save-failed stages nothing, an abort refused that
+    way leaves the release staged, and a commit refused that way locks the node, which decides nothing until a
+    restart reads the store and finds the release active or still staged."""
+    staged = _release_steps21(BODIES[1], 1)[:2]
+    policy = canon.sha256_hex(BODIES[1])
+    seen = set()
+    for call in range(1, 4):
+        out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", f"wfailat {call}", *staged, "state"])
+        if any("dist:save-failed" in _causes(line) for line in out[1:3]):
+            assert out[-1].split()[3] == "-" or "dist:save-failed" not in _causes(out[2]), (call, out)
+        out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", *staged, f"wfailat {call}",
+                                  f"abort {S} 1 {policy} {N}", "state"])
+        if "dist:save-failed" in _causes(out[3]):
+            seen.add("abort")
+            assert out[-1].split()[3] == "1", (call, out[-1])
+        out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", *staged, f"wfailat {call}",
+                                  f"commit {S} 1 {policy} 0 0 {N}", f"decide {N}", f"restart {N}", "state"])
+        if "dist:save-failed" in _causes(out[3]):
+            seen.add("commit")
+            assert out[4].split()[1] != "0", (call, out[4])
+            assert out[-1].split()[1] in ("1", "-") and out[-1].split()[3] in ("1", "-"), (call, out[-1])
+    assert seen == {"abort", "commit"}, seen
+
+
 def test_case_235_an_anchor_without_an_install_part_leaves_the_install_record(host_check):
     """case_235: P4, P2, K4, the mesh half. An anchor whose `keys` holds an entry in the role `install` is
     dist:bad-format. A PEP that holds an install record is provisioned with a `/1` anchor and with a `/2` anchor with no
