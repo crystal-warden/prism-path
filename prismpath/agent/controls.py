@@ -183,13 +183,13 @@ def discover(workspace: Path, extra: Sequence[str] = ()) -> Found:
         if not path.is_symlink():
             found.binds.append(str(path))
 
-    existing = {classifier._fold(n): n for n in os.listdir(workspace)}
+    existing = {classifier.fold(n): n for n in os.listdir(workspace)}
     for name in (".claude", ".mcp.json") + ROOT_CONTROL_NAMES:
-        if classifier._fold(name) not in existing:
+        if classifier.fold(name) not in existing:
             path = workspace / name
             (found.create_dirs if name == ".claude" else found.create_files).append(path)
-            existing[classifier._fold(name)] = name
-        bind(workspace / existing[classifier._fold(name)])
+            existing[classifier.fold(name)] = name
+        bind(workspace / existing[classifier.fold(name)])
     git = workspace / ".git"
     if git.is_dir() and not git.is_symlink():
         for name, files in (("config", found.create_files), ("hooks", found.create_dirs)):
@@ -206,7 +206,7 @@ def discover(workspace: Path, extra: Sequence[str] = ()) -> Found:
                 continue
             (found.create_dirs if named.endswith("/") else found.create_files).append(path)
         bind(path)
-    for hit in classifier._walk_names(str(workspace)):
+    for hit in classifier.walk_names(str(workspace)):
         path = Path(hit)
         if path.parent != workspace:        # the root ones are bound above
             bind(path)

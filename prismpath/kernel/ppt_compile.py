@@ -31,8 +31,8 @@ _REPO = str(Path(__file__).resolve().parent.parent)
 _ROOT = str(Path(_REPO).parent)
 
 from prismpath.kernel import predicates
-from prismpath.kernel.analysis import _reachable
-from prismpath.kernel.model_check import _classify, _desugar_chains
+from prismpath.kernel.analysis import reachable
+from prismpath.kernel.model_check import classify, desugar_chains
 
 TY_NONE, TY_BOOL, TY_INT, TY_STR = 0, 1, 2, 3
 OP_EQ, OP_NE, OP_LT, OP_LE, OP_GT, OP_GE, OP_TRUTHY = range(7)
@@ -200,7 +200,7 @@ class TableImage:
     def compile_condition(self, cond: str) -> list:
         if not predicates.is_deterministic(cond):
             raise SubsetError("non-deterministic-edge", cond)
-        expr = predicates._expr_of(cond)
+        expr = predicates.expr_of(cond)
         if expr.lower() in predicates.ALWAYS:
             return [OPC_TRUE]
         if expr.lower() in predicates.NEVER:
@@ -209,10 +209,10 @@ class TableImage:
         # the corpus records as "ERROR"), so check/eval/compile accept the same language
         if predicates.check_predicate(cond):
             raise SubsetError("not-level-m:disallowed-or-unparseable")
-        tree = _desugar_chains(predicates.fold_unary_signs(ast.parse(expr, mode="eval").body))
+        tree = desugar_chains(predicates.fold_unary_signs(ast.parse(expr, mode="eval").body))
         # fragment membership judged by the repo classifier — applied AFTER the mechanical
         # chain desugar the SPEC says tooling SHOULD perform (§4.3)
-        reason = _classify(tree)
+        reason = classify(tree)
         if reason is not None:
             raise SubsetError(f"not-level-m:{reason}")
         return self._prog_expr(tree)
@@ -312,7 +312,7 @@ def compile_flow(graph, max_steps: int = 25) -> TableImage:
     edge is outside v0 entirely (the engine would release the semantic tier where the table
     says stuck)."""
     img = TableImage(max_steps)
-    reach = _reachable(graph)
+    reach = reachable(graph)
     names = [name for name in graph.nodes if name in reach]      # document order, reachable only
     idx = {name: index for index, name in enumerate(names)}
     if graph.start not in idx:

@@ -24,14 +24,14 @@
   "ratchet": {
     "PASS": true,
     "counts": {
-      "import_direction": 6,
-      "private_use": 133,
-      "decides_outside_onion": 4
+      "import_direction": 5,
+      "private_use": 5,
+      "decides_outside_onion": 0
     },
     "baseline_counts": {
-      "import_direction": 6,
-      "private_use": 133,
-      "decides_outside_onion": 4
+      "import_direction": 5,
+      "private_use": 5,
+      "decides_outside_onion": 0
     },
     "new": {
       "import_direction": [],
@@ -48,11 +48,11 @@
   "frozen_paths": {
     "PASS": true,
     "changed": [],
-    "note": "merge base b8ef2408ff",
+    "note": "merge base f18dc60ad7",
     "fix": "a refactor branch may add to a frozen path and may not modify, delete or rename one (G8, tools/frozen_paths.txt)"
   },
   "signal_3_core_churn": {
-    "core_total_loc": 9605,
+    "core_total_loc": 9644,
     "churn_since_baseline": null,
     "note": "track per adapter; must decay. flat or rising means rebuilding, not generalizing."
   },

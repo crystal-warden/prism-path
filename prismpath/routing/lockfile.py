@@ -53,7 +53,7 @@ def _encode_vec(vector) -> str:
     return base64.b64encode(raw_bytes).decode("ascii")
 
 
-def _decode_vec(encoded: str):
+def decode_vec(encoded: str):
     import numpy as np
     return np.frombuffer(base64.b64decode(encoded), dtype="<f4").astype("float32")
 
@@ -233,7 +233,7 @@ def probe_cosine(lock: dict) -> float:
         return 1.0
     try:
         from prismpath.routing import embedder
-        locked = _decode_vec(lock["embedder"]["probe_vec"])
+        locked = decode_vec(lock["embedder"]["probe_vec"])
         local = embedder.embed([lock["embedder"].get("probe", _PROBE)], is_query=False)[0]
         denom = (np.linalg.norm(locked) * np.linalg.norm(local)) or 1.0
         return float(np.dot(locked, local) / denom)
@@ -373,10 +373,10 @@ def locked_conditions(lock: dict, prefer_centroids: bool = True) -> dict:
     """{condition_text -> committed unit vector} for LockedEmbeddingRouter. When the lock pins
     centroids (learned routing) they take precedence over the zero-shot condition vectors — that IS
     the point of pinning them; pass prefer_centroids=False to route zero-shot regardless."""
-    out = {text: _decode_vec(b64) for text, b64 in lock["conditions"].items()}
+    out = {text: decode_vec(b64) for text, b64 in lock["conditions"].items()}
     if prefer_centroids:
         for text, pin in (lock.get("centroids") or {}).items():
-            out[text] = _decode_vec(pin["vec"])
+            out[text] = decode_vec(pin["vec"])
     return out
 
 
@@ -398,3 +398,6 @@ def locked_router(lock: dict, llm_router=None, verify: bool = True, policy: Opti
         return ler
     thresh = margin if margin is not None else lock.get("delta", DEFAULT_DELTA)
     return HybridRouter(llm_router, margin=thresh, embed=ler)
+
+# The old private names stay importable for callers that patch or import them.
+_decode_vec = decode_vec

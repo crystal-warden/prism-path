@@ -379,7 +379,7 @@ _GIT_WRITE_WORDS = frozenset(classifier.GIT_LOCAL_WRITE | classifier.GIT_MUTATIN
 def _writer_at(token: str, rest: List[str]) -> bool:
     base = os.path.basename(token)
     return (base in SCAN_WRITERS
-            or (base == "find" and any(arg in classifier._FIND_EFFECTS for arg in rest))
+            or (base == "find" and any(arg in classifier.FIND_EFFECTS for arg in rest))
             or (base == "git" and any(arg in _GIT_WRITE_WORDS for arg in rest)))
 
 
@@ -452,7 +452,7 @@ def hazard_scan(command: str, workspace: str, cwd: Optional[str] = None,
     installer = any(os.path.basename(token) in SCAN_INSTALLERS and
                     any(arg in SCAN_INSTALLERS[os.path.basename(token)] for arg in tokens[at + 1:])
                     for at, token in enumerate(tokens))
-    network = network_word or classifier._URL.search(text) is not None or installer
+    network = network_word or classifier.URL.search(text) is not None or installer
     outside = any(token.startswith("~") or (token.startswith("/") and not (token == workspace or
                                                                            token.startswith(workspace + "/")))
                   for token in tokens)

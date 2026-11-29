@@ -61,7 +61,7 @@ def _done_keys(out_path: str) -> set:
             if raw_line.strip()}
 
 
-def _resolve(raw: str, targets: List[str]) -> Optional[str]:
+def resolve(raw: str, targets: List[str]) -> Optional[str]:
     """Map a raw entry (edge number 1..N, or an exact target name) to a target, or None to skip."""
     raw = raw.strip()
     if raw.isdigit() and 1 <= int(raw) <= len(targets):
@@ -102,7 +102,7 @@ def annotate_loop(benchmark_path: str, out_path: str, flows_dir: Optional[str] =
                 break
             if raw.strip().lower() in ("q", "quit"):
                 break
-            pick = _resolve(raw, case["targets"])
+            pick = resolve(raw, case["targets"])
             if pick is None:
                 print_fn("  (skipped)")
                 continue
@@ -113,3 +113,6 @@ def annotate_loop(benchmark_path: str, out_path: str, flows_dir: Optional[str] =
             labeled_count += 1
     print_fn(f"\nlabeled {labeled_count} case(s) this session -> {out_path}")
     return labeled_count
+
+# The old private names stay importable for callers that patch or import them.
+_resolve = resolve

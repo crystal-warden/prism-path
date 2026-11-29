@@ -105,13 +105,13 @@ class Decider:
             try:
                 raw = self._read(conn)
             except Exception as exc:    # noqa: BLE001
-                answer = commands.deny_answer(commands._detail(exc))
+                answer = commands.deny_answer(commands.home_detail(exc))
             else:
                 try:
                     with self._decide:
                         answer = self._handler(raw)
                 except BaseException as exc:    # noqa: BLE001 - one bad request never stops the decider
-                    answer = commands.deny_answer(commands._detail(exc))
+                    answer = commands.deny_answer(commands.home_detail(exc))
             self._finish(conn, answer)
         finally:
             self._slots.release()

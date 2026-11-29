@@ -231,12 +231,12 @@ def sign(home: Path, doc: Dict[str, Any]) -> None:
     from prismpath.agent import commands
     from prismpath.onion import keys as onion_keys
     from prismpath.kernel import canon2
-    key_path = commands._key_paths(home, "authority")[0]
+    key_path = commands.key_paths(home, "authority")[0]
     if not key_path.is_file():
         raise ZoneError(f"no authority key at {key_path}; run `prismpath agent init`")
     data = canon2.dumps(doc) + b"\n"
     signer = onion_keys.load_signer(str(key_path))
-    statement = canon2.dumps({"format": ATTESTATION_FORMAT, "key_id": commands._key_id(home, "authority"),
+    statement = canon2.dumps({"format": ATTESTATION_FORMAT, "key_id": commands.key_id(home, "authority"),
                               "sig": signer.sign(ZONE_DOMAIN + data).hex(), "zones_sha256": _sha256(data)}) + b"\n"
     for name, content in ((ZONES_FILE, data), (ATTESTATION_FILE, statement)):
         target = home / name
@@ -263,7 +263,7 @@ def load(home: Path, policy_image: bytes, workspace: Optional[Path] = None) -> O
     try:
         data = path.read_bytes()
         statement = canon2.loads(attestation.read_bytes().rstrip(b"\n"))
-        authority, authority_id = policy_pack.load_public(str(commands._key_paths(home, "authority")[1]))
+        authority, authority_id = policy_pack.load_public(str(commands.key_paths(home, "authority")[1]))
         if (not isinstance(statement, dict) or statement.get("format") != ATTESTATION_FORMAT
                 or statement.get("key_id") != authority_id or statement.get("zones_sha256") != _sha256(data)):
             raise ZoneError("the zone file's attestation does not name this file and the authority key")
@@ -457,3 +457,6 @@ def status(home: Path, policy_image: bytes, workspace: Path, env: Optional[Mappi
     if point.why:
         out.update(point="unknown", detail=point.why)
     return out
+
+# Public names for what other modules use. The private names stay for callers that patch or import them.
+write_host_policy = _host_write

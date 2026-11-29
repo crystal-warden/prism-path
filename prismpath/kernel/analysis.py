@@ -56,22 +56,22 @@ class Finding:
 # string; they return conservative answers - "unknown" collapses to "no finding".
 # --------------------------------------------------------------------------------------
 
-_parse = predicates.expr_ast          # shared with level_m and model_check (predicates.expr_ast)
+parse = predicates.expr_ast          # shared with level_m and model_check (predicates.expr_ast)
 
 
 def _is_always_true(cond: str) -> bool:
     """True only when the condition ALWAYS matches: a catch-all keyword, or a truthy constant."""
     if not predicates.is_deterministic(cond):
         return False
-    expr = predicates._expr_of(cond).lower()
+    expr = predicates.expr_of(cond).lower()
     if expr in predicates.ALWAYS:
         return True
-    node = _parse(cond)
+    node = parse(cond)
     return isinstance(node, ast.Constant) and bool(node.value)
 
 
 def _references_visits(cond: str) -> bool:
-    node = _parse(cond)
+    node = parse(cond)
     if node is None:
         return False
     return any(isinstance(descendant, ast.Name) and descendant.id == "visits"
@@ -81,7 +81,7 @@ def _references_visits(cond: str) -> bool:
 def _negates(first_condition: str, second_condition: str) -> bool:
     """True if deterministic conditions `a` and `b` are exact logical negations: the common
     `X` / `not X` (and comparison-operator) pairs that make a two-way branch exhaustive."""
-    na, nb = _parse(first_condition), _parse(second_condition)
+    na, nb = parse(first_condition), parse(second_condition)
     if na is None or nb is None:
         return False
 
@@ -140,7 +140,7 @@ def _is_always_false(cond: str) -> bool:
     """True when the condition can NEVER match: a falsy constant, or a conjunction with a
     single-variable interval contradiction (e.g. `visits < 4 and visits > 10`). The literal
     `false`/`never` keyword is a deliberate edge-disable and is NOT reported here."""
-    node = _parse(cond)
+    node = parse(cond)
     if node is None:
         return False
     if isinstance(node, ast.Constant):
@@ -186,7 +186,7 @@ def _is_always_false(cond: str) -> bool:
 # Graph helpers
 # --------------------------------------------------------------------------------------
 
-_reachable = parser_mod.reachable     # graph traversal lives in the parser
+reachable = parser_mod.reachable     # graph traversal lives in the parser
 
 
 def _upstream_nodes(graph, node_name: str) -> set:
@@ -204,7 +204,7 @@ def _upstream_nodes(graph, node_name: str) -> set:
             if parent not in seen:
                 seen.add(parent)
                 stack.append(parent)
-    reach = _reachable(graph)
+    reach = reachable(graph)
     return seen & reach
 
 
@@ -294,7 +294,7 @@ def _check_structure(graph) -> List[Finding]:
 def _check_reachability(graph) -> List[Finding]:
     if graph.start not in graph.nodes:
         return []
-    reach = _reachable(graph)
+    reach = reachable(graph)
     out = [Finding("warning", "unreachable-node", name,
                    "node is unreachable from the start node")
            for name in graph.nodes if name not in reach]
@@ -762,7 +762,7 @@ def analyze(graph) -> List[Finding]:
 
 
 def _has_reachable_terminal(graph) -> bool:
-    reach = _reachable(graph)
+    reach = reachable(graph)
     return any(graph.nodes[node_name].terminal for node_name in reach if node_name in graph.nodes)
 
 
@@ -862,7 +862,7 @@ def portability(graph) -> List[Finding]:
     "warning" - a semantic edge is perfectly legal in the full engine; it only excludes the
     flow from the ML-free subset). Empty list == the flow is portable."""
     out: List[Finding] = []
-    reach = _reachable(graph)
+    reach = reachable(graph)
     for name in sorted(reach):
         node_obj = graph.nodes.get(name)
         if node_obj is None:
@@ -925,7 +925,7 @@ def portability_tier(graph, flow_path, files=None) -> dict:
     from the document + its sidecar lock - no model, no execution."""
     if files is None:
         raise TypeError("portability_tier requires a file reader; call prismpath.flow_files or pass files=")
-    reach = _reachable(graph)
+    reach = reachable(graph)
     semantic = []
     for name in sorted(reach):
         node_obj = graph.nodes.get(name)
@@ -1021,3 +1021,7 @@ def analyze_authoring(graph) -> List[Finding]:
                                    f"`{line.strip()}` starts like an edge but is not one, so it is prose. An edge "
                                    f"is `-> target: condition` with a colon after the target."))
     return out
+
+# The old private names stay importable for callers that patch or import them.
+_parse = parse
+_reachable = reachable

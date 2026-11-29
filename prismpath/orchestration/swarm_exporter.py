@@ -101,7 +101,7 @@ _BOILER = re.compile(r"(PROJECT GOAL|APPROVED BLUEPRINT|architecture contract|"
                      r"You are building a single-page)", re.I)
 
 
-def _fold(text, head=220, tail=1100):
+def fold(text, head=220, tail=1100):
     """Collapse a long, boilerplate-heavy prompt: keep a short head + the task-bearing tail."""
     text = text or ""
     text_len = len(text)
@@ -130,7 +130,7 @@ def read_interactions(limit=MAX_EVENTS):
                 event = json.loads(ln)
             except Exception:
                 continue
-            folded_prompt, folded_output = _fold(event.get("prompt", "")), _fold(event.get("output", ""), head=0, tail=2200)
+            folded_prompt, folded_output = fold(event.get("prompt", "")), fold(event.get("output", ""), head=0, tail=2200)
             events.append({
                 "ts": event.get("ts"), "kind": event.get("kind", "?"), "role": event.get("role", ""),
                 "phase": event.get("phase", ""), "dur_ms": event.get("dur_ms", 0),
@@ -304,3 +304,6 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     print(f"swarm exporter on 0.0.0.0:{PORT} watching {PROJ}  (lens: http://127.0.0.1:{PORT}/)", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+
+# The old private names stay importable for callers that patch or import them.
+_fold = fold

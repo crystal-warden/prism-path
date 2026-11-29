@@ -56,7 +56,7 @@ def _names(node) -> set:
 
 
 def _edge_tree(cond: str):
-    expr = predicates._expr_of(cond).strip()
+    expr = predicates.expr_of(cond).strip()
     if expr.lower() in predicates.ALWAYS:
         return True
     if expr.lower() in predicates.NEVER:
@@ -124,11 +124,11 @@ class _Residuals:
             return _FALSE if kid == _TRUE else _TRUE if kid == _FALSE else ("not", kid)
         used = self.names(node)
         if used and used <= self.group:
-            return _TRUE if predicates._ev(node, ctx, 0) else _FALSE
+            return _TRUE if predicates.ev(node, ctx, 0) else _FALSE
         if used & self.group:
             raise ValueError(f"an atom reads fields of two groups: {ast.dump(node)}")
         if not used:
-            return _TRUE if predicates._ev(node, {}, 0) else _FALSE
+            return _TRUE if predicates.ev(node, {}, 0) else _FALSE
         return ("atom", ast.dump(node))
 
 
@@ -195,7 +195,7 @@ def populations(parts, seed, count):
 def joint_cells(graph, node: str, parts: Optional[Dict[str, Any]] = None) -> int:
     """The size of the node's joint grid (what `SpiralLayout` would have to list)."""
     parts = parts if parts is not None else quantizer.build_partitions(graph)
-    return math.prod(parts[field].n for field in spiral._node_fields(graph, node, parts))
+    return math.prod(parts[field].n for field in spiral.node_fields(graph, node, parts))
 
 
 def route_order(graph, node: str) -> List[Optional[str]]:
@@ -303,7 +303,7 @@ class GroupedLayout:
         self.graph = graph
         self.node = node
         self.parts = parts if parts is not None else quantizer.build_partitions(graph)
-        self.fields = spiral._node_fields(graph, node, self.parts)
+        self.fields = spiral.node_fields(graph, node, self.parts)
         if not self.fields:
             raise ValueError(f"node {node!r} routes on no decision-relevant fields  -  nothing to pack")
         self.routes = route_order(graph, node)
@@ -385,10 +385,10 @@ class GroupedFacet:
     def __init__(self, graph, policy_text: str, limit: int = ENUMERATION_LIMIT, group_limit: int = GROUP_LIMIT):
         self.graph = graph
         self.parts = quantizer.build_partitions(graph)
-        self.order = wire._order(self.parts)
+        self.order = wire.field_order(self.parts)
         self.policy_hash = policy_hash(policy_text)
         self.nodes = [name for name in wire.decision_nodes(graph)
-                      if spiral._node_fields(graph, name, self.parts)]
+                      if spiral.node_fields(graph, name, self.parts)]
         self.layouts = {name: layout_for(graph, name, self.parts, limit, group_limit) for name in self.nodes}
         self.layout_hash = hashlib.sha256("\n".join(
             lay.describe() if isinstance(lay, GroupedLayout) else f"joint {lay.node} {lay.size}"

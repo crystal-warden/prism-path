@@ -356,11 +356,11 @@ def make_root_statement(instance, root: str, leaves: int, manifest_bytes: bytes,
     return statement
 
 
-def _hex_of(value, size: int) -> bool:
+def hex_of(value, size: int) -> bool:
     return isinstance(value, str) and len(value) == 2 * size and all(char in "0123456789abcdef" for char in value)
 
 
-def _public_key(raw: bytes, what: str):
+def public_key(raw: bytes, what: str):
     """An Ed25519 public key from a run's raw 32 bytes, or Bad naming which key does not read."""
     try:
         return onion_keys.public_key(raw)
@@ -393,12 +393,12 @@ def verify_root_statement(data: bytes, leaves, manifest_bytes: bytes, instance_r
     for key in ("leaves", "time_us"):
         if type(statement[key]) is not int or statement[key] < 0:
             raise Bad(f"the root statement's {key} is not a nonnegative integer")
-    if not isinstance(statement["root"], str) or not _hex_of(statement["key_id"], 32) \
-            or not _hex_of(statement["public_key"], 32) or not _hex_of(statement["sig"], 64):
+    if not isinstance(statement["root"], str) or not hex_of(statement["key_id"], 32) \
+            or not hex_of(statement["public_key"], 32) or not hex_of(statement["sig"], 64):
         raise Bad("the root statement's root, key or signature is malformed")
     if statement["public_key"] != instance_raw.hex() or statement["key_id"] != sha256_hex(instance_raw):
         raise Bad("the root statement is not signed with the run's instance key")
-    _public_key(instance_raw, "instance")
+    public_key(instance_raw, "instance")
     public = bytes(instance_raw)
     try:
         signature, message = bytes.fromhex(statement["sig"]), root_signed_bytes(statement)
@@ -434,7 +434,7 @@ def verify(run: Path, *, sample=200, seed=0, pin_authority=None, pin_instance=No
     refused like any other failed check. `pin_install` names the reader's copy of the install key set the run's PEP
     started from, the `install` part of its anchor, which a run with a `floor` or `fallback` case needs (RC4)."""
     try:
-        summary, receipts = _check(Path(run), pin_authority, pin_instance, pin_install)
+        summary, receipts = check(Path(run), pin_authority, pin_instance, pin_install)
     except (KeyError, TypeError, ValueError, AttributeError, IndexError) as error:   # a malformed part of the run
         raise Bad(f"the run does not read as a core run ({type(error).__name__}: {error})") from None
     # every decision, or a sample, decided again; an operator's answer was checked against the answer itself (OP3)
@@ -456,7 +456,7 @@ def verify(run: Path, *, sample=200, seed=0, pin_authority=None, pin_instance=No
     return {**summary, **counts}
 
 
-def _check(run: Path, pin_authority, pin_instance, pin_install=None):
+def check(run: Path, pin_authority, pin_instance, pin_install=None):
     """Every check of a run but the replay: the summary so far and the receipts, each with its case and
     reading index, or Bad."""
     for name in FILES:
@@ -506,7 +506,7 @@ def _check(run: Path, pin_authority, pin_instance, pin_install=None):
         if problem is not None:
             raise Bad(problem)
     onion_keys.require()
-    _public_key(authority_raw, "authority")
+    public_key(authority_raw, "authority")
     authority = bytes(authority_raw)
     image_lines = _lines(run / "images.jsonl")
     if len(image_lines) != len(cases):
@@ -793,3 +793,13 @@ def replay_through_reference(chosen) -> dict:
                 counts["disagree"] += 1
                 counts["first"] = counts["first"] or {"case": sub["id"], "receipt": receipt, "reference": reference}
     return counts
+
+# The old private names stay importable for callers that patch or import them.
+_hex_of = hex_of
+
+# The old private names stay importable for callers that patch or import them.
+_check = check
+_public_key = public_key
+
+# Public names for what other modules use. The private names stay for callers that patch or import them.
+evidence_lines = _lines

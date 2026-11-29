@@ -30,7 +30,7 @@ import time
 from prismpath.comparisons.gemma import BASE, KEY, MODEL, Gemma, routing_prompt
 
 
-def _parse_choice(raw: str, choice_count: int) -> int:
+def parse_choice(raw: str, choice_count: int) -> int:
     digits_match = re.search(r"\d+", raw or "")
     idx = (int(digits_match.group()) - 1) if digits_match else 0
     return max(0, min(idx, choice_count - 1))
@@ -117,7 +117,7 @@ class LangGraphBaseline:
         def route_fn(state):                          # the conditional edge: an LLM call in code
             raw = self._llm.invoke(prompt).content
             self._calls += 1
-            self._last_target = targets[_parse_choice(raw, len(targets))]
+            self._last_target = targets[parse_choice(raw, len(targets))]
             return self._last_target
 
         graph = StateGraph(dict)
@@ -168,7 +168,7 @@ def _make_crew_flow():
             raw = ctx["llm"].call(prompt)                 # the LLM call inside the @router method
             ctx["calls"] += 1
             targets = [target for target, _ in ctx["edges"]]
-            ctx["target"] = targets[_parse_choice(raw, len(targets))]
+            ctx["target"] = targets[parse_choice(raw, len(targets))]
             return ctx["target"]
 
     return RouteFlow
@@ -214,3 +214,6 @@ def all_baselines(margin: float = 0.05, temperature: float = 0.0):
         LangGraphBaseline(temperature=temperature),
         CrewAIBaseline(temperature=temperature),
     ]
+
+# The old private names stay importable for callers that patch or import them.
+_parse_choice = parse_choice

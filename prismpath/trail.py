@@ -43,7 +43,7 @@ from prismpath.ledgers import audit_log
 from prismpath.ledgers import root_statement
 from prismpath.kernel import causes
 
-def _parse_since(text: Optional[str]) -> Optional[float]:
+def parse_since(text: Optional[str]) -> Optional[float]:
     if not text:
         return None
     normalized = text.replace("Z", "+00:00")
@@ -98,7 +98,7 @@ def run(path: str, since: Optional[str] = None, last: Optional[int] = None,
     evidence readers build it from a bounded snapshot), and `path` only names it."""
     log = log if log is not None else audit_log.AuditLog(path, statements_path=statements_path)
     events = list(log.events)
-    t0 = _parse_since(since)
+    t0 = parse_since(since)
     if t0 is not None:
         events = [ev for ev in events if audit_log.event_seconds(ev) >= t0]
     if last:
@@ -356,3 +356,6 @@ def add_parser(subparsers) -> None:
                              "--statements --out DIR` stamped, and that its OpenTimestamps proof verifies")
     parser.add_argument("--label", default="v1", help="the anchor label (default v1), with --anchor-dir")
     parser.set_defaults(func=trail_cmd)
+
+# The old private names stay importable for callers that patch or import them.
+_parse_since = parse_since

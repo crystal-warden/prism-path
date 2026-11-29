@@ -20,7 +20,7 @@ import os
 import re
 import sys
 
-from prismpath.evals.annotate import blind_cases, _resolve
+from prismpath.evals.annotate import blind_cases, resolve
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BENCH = os.path.join(HERE, "routing_bench.jsonl")
@@ -64,7 +64,7 @@ def main() -> int:
         if (flow, node) != (case["flow"], case["node"]):
             mism.append(f"case {case_index}: transcript [{flow}/{node}] vs benchmark [{case['flow']}/{case['node']}]")
             continue
-        target = _resolve(raw, case["targets"])
+        target = resolve(raw, case["targets"])
         if target is None:
             mism.append(f"case {case_index} [{flow}/{node}]: pick {raw!r} is not a valid edge "
                         f"(targets: {case['targets']})")

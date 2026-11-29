@@ -82,7 +82,7 @@ META_VERSION = "io.modelcontextprotocol/protocolVersion"
 PARSE_ERROR, INVALID_REQUEST = -32700, -32600
 
 
-class _Repeated(ValueError):
+class Repeated(ValueError):
     pass
 
 
@@ -90,7 +90,7 @@ def _pairs(pairs):
     out = {}
     for key, value in pairs:
         if key in out:
-            raise _Repeated(key)
+            raise Repeated(key)
         out[key] = value
     return out
 
@@ -246,7 +246,7 @@ class Proxy:
         body = line.rstrip(b"\r\n")
         try:
             message = parse_message(body)
-        except _Repeated:
+        except Repeated:
             self.to_client(_encode(rpc_error(INVALID_REQUEST, "a message with a repeated key is not forwarded")))
             return
         except ValueError:
@@ -362,3 +362,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+# The old private names stay importable for callers that patch or import them.
+_Repeated = Repeated
+
+# Public names for what other modules use. The private names stay for callers that patch or import them.
+encode_message = _encode

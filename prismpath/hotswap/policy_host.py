@@ -40,7 +40,7 @@ from prismpath.onion import keys
 from prismpath import canon
 
 LEGACY_IMAGE = "active.ppt"
-_IMAGE_FILE = re.compile(r"^active-[0-9a-f]{64}\.ppt$")
+IMAGE_FILE = re.compile(r"^active-[0-9a-f]{64}\.ppt$")
 _IMAGE_LEAVINGS = re.compile(r"^active(-[0-9a-f]{64})?\.ppt(\.tmp)?$")
 
 
@@ -51,7 +51,7 @@ def image_file_name(sha256: str) -> str:
     return f"active-{sha256}.ppt"
 
 
-def _authority_key_ids(pubkey_paths: List[str]) -> List[str]:
+def authority_key_ids(pubkey_paths: List[str]) -> List[str]:
     """The key id of each authority public key file (sha256 of its raw bytes), unreadable ones skipped:
     the host itself reports those when it verifies."""
     ids = []
@@ -90,7 +90,7 @@ class PolicyHost:
         # $PRISMPATH_INSTANCE_KEY and must not be one of the authority keys this host trusts.
         if instance_key is None:
             instance_key = root_statement.key_from_env()
-        root_statement.check_separation(instance_key, _authority_key_ids(self.pubkey_paths))
+        root_statement.check_separation(instance_key, authority_key_ids(self.pubkey_paths))
         self.audit = AuditLog(audit_path or os.path.join(state_dir, "swaps.log"), instance_key=instance_key,
                               sign_appends=True, policy_of=self._policy_identity)
         self._lock = threading.RLock()
@@ -251,7 +251,7 @@ class PolicyHost:
         record.pop(canon.ENCODING_KEY, None)     # the tag says how the record was read, not what is active
         # A record without `image_file` is the old layout, whose image is `active.ppt`.
         name = record.get("image_file", LEGACY_IMAGE)
-        if name != LEGACY_IMAGE and not (isinstance(name, str) and _IMAGE_FILE.fullmatch(name)):
+        if name != LEGACY_IMAGE and not (isinstance(name, str) and IMAGE_FILE.fullmatch(name)):
             self.audit.append("policy_host", "active_unreadable", {"to_hash": record.get("sha256"), "reason": "record:image-file-invalid", "result": "not_restored"})
             return
         try:
@@ -465,3 +465,10 @@ class PolicyHost:
     def history(self) -> List[dict]:
         """The swap/attestation timeline, oldest first — reconstructs 'policy X live [T1,T2]'."""
         return list(self.audit.events)
+
+# The old private names stay importable for callers that patch or import them.
+_IMAGE_FILE = IMAGE_FILE
+_authority_key_ids = authority_key_ids
+
+# Public names for what other modules use. The private names stay for callers that patch or import them.
+host_now = _now

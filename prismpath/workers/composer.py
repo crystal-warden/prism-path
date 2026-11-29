@@ -175,7 +175,7 @@ def _child_done(child_cp: dict, gate: Optional[str]) -> bool:
 import math
 
 
-def _quorum_threshold(join: str, child_count: int) -> int:
+def quorum_threshold(join: str, child_count: int) -> int:
     """The number of done children a `quorum:X` join requires. X is an integer count (`quorum:2`) or a
     fraction of N (`quorum:0.6` -> ceil(0.6*N)). Clamped to [1, child_count]; a malformed X falls back to N (i.e.
     behaves like all_done rather than firing early on a typo)."""
@@ -189,7 +189,7 @@ def _quorum_threshold(join: str, child_count: int) -> int:
     return max(1, min(child_count, threshold))
 
 
-def _join_event(spec: dict, done_flags: List[bool]) -> Optional[str]:
+def join_event(spec: dict, done_flags: List[bool]) -> Optional[str]:
     """Given each child's done-ness, return the join EVENT NAME to deliver, or None (not ready yet).
     The event name matches the join family so the parent's `on event <name>` edge is unambiguous:
       * `all_done` (default) -> every child done             -> 'all_done'
@@ -205,7 +205,7 @@ def _join_event(spec: dict, done_flags: List[bool]) -> Optional[str]:
     if name == "any":
         return name if n_done >= 1 else None
     if name == "quorum":
-        return name if n_done >= _quorum_threshold(join, child_count) else None
+        return name if n_done >= quorum_threshold(join, child_count) else None
     return name if all(done_flags) else None             # all_done (and any unrecognized policy)
 
 
@@ -315,7 +315,7 @@ def advance_fanout(parent_ckpt_path: str, agent, router=None,
 
     rec = {"path": parent_ckpt_path, "node": node, "spawned": len(children),
            "done": sum(done_flags), "joined": False, "event": None}
-    event = _join_event(spec, done_flags)
+    event = join_event(spec, done_flags)
     if event is not None:
         # The join event MUST have a matching edge, or resume() would raise and we'd strand a partial
         # aggregation on a deadlocked run. Guard here and record a clean error instead (analysis.py
@@ -444,3 +444,9 @@ def advance_fanouts(agent, qdir: Optional[str] = None, router=None,
             # scan; record it and move on, like scheduler.fire_due_timeouts skips bad checkpoints.
             out.append({"path": path, "error": repr(exc), "joined": False})
     return out
+
+# The old private names stay importable for callers that patch or import them.
+_quorum_threshold = quorum_threshold
+
+# The old private names stay importable for callers that patch or import them.
+_join_event = join_event

@@ -124,8 +124,8 @@ PRIVILEGE = frozenset({"sudo", "su", "doas", "pkexec", "chroot", "nsenter", "uns
 INSTALLERS = {"pip": ("install", "download", "wheel"), "pip3": ("install", "download", "wheel"),
               "npm": ("install", "i", "add", "ci", "update"), "yarn": ("add", "install"), "pnpm": ("add", "install", "i"),
               "cargo": ("install", "fetch", "update", "search", "publish"), "gem": ("install",), "go": ("get", "install")}
-_FIND_EFFECTS = ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls")
-_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+FIND_EFFECTS = ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls")
+URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 WRAPPERS = frozenset({"sh", "bash", "zsh", "dash", "env", "timeout", "nohup", "nice", "xargs", "python", "python3",
                       "perl", "ruby", "node", "sudo", "doas", "su", "watch", "setsid", "stdbuf", "chroot"})
 # ASCII word boundaries: every boundary Unicode \b finds, ASCII \b finds too, so this flags at least as much
@@ -343,12 +343,12 @@ def hook_programs(config: Config) -> List[str]:
     return out
 
 
-def _fold(path: str) -> str:
+def fold(path: str) -> str:
     import unicodedata
     return unicodedata.normalize("NFC", path).casefold()
 
 
-def _walk_names(top: str) -> List[str]:
+def walk_names(top: str) -> List[str]:
     """Every file or directory below `top` whose name is one of CONTROL_NAMES, examining at most WALK_LIMIT
     entries and not entering WALK_SKIP directories met on the way. Past the limit it stops."""
     found: List[str] = []
@@ -358,7 +358,7 @@ def _walk_names(top: str) -> List[str]:
             dirs[:] = [d for d in dirs if d not in WALK_SKIP]
             for name in dirs + files:
                 seen += 1
-                if _fold(name) in CONTROL_NAMES:
+                if fold(name) in CONTROL_NAMES:
                     found.append(os.path.join(here, name))
             if seen > WALK_LIMIT:
                 break
@@ -379,12 +379,12 @@ def zone_control_paths(config: Config) -> List[str]:
 def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] = ()):
     """(control test, holder test) on a path: the path-name part of what is control, and of what holds control.
     `extra` are the zone index paths, which are control paths wherever they are, with what is below them."""
-    ws = _fold(str(workspace))
-    hooks = [_fold(os.path.normpath(p)) for p in programs]
-    zone = [_fold(p) for p in extra]
+    ws = fold(str(workspace))
+    hooks = [fold(os.path.normpath(p)) for p in programs]
+    zone = [fold(p) for p in extra]
 
     def parts_of(path: str):
-        folded = _fold(path)
+        folded = fold(path)
         if folded == ws:
             return folded, []
         if not folded.startswith(ws.rstrip("/") + "/"):
@@ -426,7 +426,7 @@ def _control_inodes(config: Config, programs: List[str]) -> set:
     for tree in [str(config.workspace / t) for t in CONTROL_TREES] + zone_control_paths(config):
         for here, _dirs, names in os.walk(tree):
             files.extend(os.path.join(here, name) for name in names)
-    files.extend(_walk_names(str(config.workspace)))
+    files.extend(walk_names(str(config.workspace)))
     out = set()
     for name in files:
         try:
@@ -453,7 +453,7 @@ def _control_facts(resolved: str, normal: str, config: Config) -> Tuple[bool, bo
         return is_control, is_holder
     import stat as _stat
     if _stat.S_ISDIR(st.st_mode):
-        if not is_holder and _under(resolved, config.workspace) and _walk_names(resolved):
+        if not is_holder and _under(resolved, config.workspace) and walk_names(resolved):
             is_holder = True
     elif not is_control and st.st_nlink > 1 and (st.st_dev, st.st_ino) in _control_inodes(config, programs):
         is_control = True
@@ -537,13 +537,13 @@ def command_class(argv: List[str]) -> str:
         return "unknown"
     if base == "git":
         return "git"               # git_facts reads what it does, a URL included
-    if base in NETWORK or any(_URL.search(arg) for arg in argv[1:]):
+    if base in NETWORK or any(URL.search(arg) for arg in argv[1:]):
         return "network"
     if base in INSTALLERS and any(arg in INSTALLERS[base] for arg in argv[1:2]):
         return "network"
     if base in ("python", "python3") and argv[1:3] == ["-m", "pip"]:
         return "network"
-    if base == "find" and any(arg in _FIND_EFFECTS for arg in argv[1:]):
+    if base == "find" and any(arg in FIND_EFFECTS for arg in argv[1:]):
         return "mutating"
     if base in READ_ONLY:
         return "read_only"
@@ -614,7 +614,7 @@ def git_facts(subcommand: Any, args: Any, config: Config) -> Tuple[str, str, Lis
         words = [arg for arg in args if not arg.startswith("-")]
         remote = words[0] if words else "origin"
         return "push", ("allowed" if remote in config.allowed_remotes else "other"), []
-    if any(_URL.search(arg) for arg in args) or subcommand in GIT_NETWORK:
+    if any(URL.search(arg) for arg in args) or subcommand in GIT_NETWORK:
         return "network", "none", []
     if subcommand == "remote":
         return ("local_read" if all(arg in ("-v", "--verbose") for arg in args) else "unknown"), "none", []
@@ -860,3 +860,11 @@ def _classify_base(call: Any, config: Config) -> Dict[str, Any]:
     else:
         _merge_paths(reading, [path_facts(arg, config) for arg in _path_like_args(argv[1:])])
     return reading
+
+# The old private names stay importable for callers that patch or import them.
+_FIND_EFFECTS = FIND_EFFECTS
+_fold = fold
+_walk_names = walk_names
+
+# The old private names stay importable for callers that patch or import them.
+_URL = URL

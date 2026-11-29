@@ -553,9 +553,9 @@ def run_case(case, doc, work):
             Path(base + ".manifest.sig").write_bytes(bytes.fromhex(pack["sig_hex"]))
     envelope = doc["envelopes"][case.get("envelope", "default")]
     clock = Clock()
-    saved_time, saved_now = al.time, ph._now
+    saved_time, saved_now = al.time, ph.host_now
     al.time = types.SimpleNamespace(time_ns=clock.epoch_ns)
-    ph._now = clock.iso
+    ph.host_now = clock.iso
     host = None
     results = []
     try:
@@ -608,7 +608,7 @@ def run_case(case, doc, work):
             final = {"events": final_log.events, "leaves": final_log.leaves, **_verify_report(final_log)}
         return {"results": results, "final": final, "files": _snapshot(state, work)}
     finally:
-        al.time, ph._now = saved_time, saved_now
+        al.time, ph.host_now = saved_time, saved_now
 
 
 def build():

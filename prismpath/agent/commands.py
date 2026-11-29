@@ -79,16 +79,16 @@ def hook_command() -> str:
     return " ".join(shlex.quote(word) for word in argv) + " || exit 2"
 
 
-_sha256_hex = onion_home.sha256_hex
-_key_paths = onion_home.key_paths
-_key_id = onion_home.key_id
+sha256_hex = onion_home.sha256_hex
+key_paths = onion_home.key_paths
+key_id = onion_home.key_id
 _make_dir = onion_home.make_dir
 _ensure_key = onion_home.ensure_key
 _attestation = onion_home.attestation
 _is_sealed = onion_home.is_sealed
 _check_sealed = onion_home.check_sealed
 _detail = onion_home.detail
-_require_keys = onion_home.require_keys
+require_keys = onion_home.require_keys
 
 
 def hosts_of(home: Path):
@@ -112,7 +112,7 @@ def load_checked(home: Path):
 
 
 # --------------------------------------------------------------------------------------------- settings
-def _is_ours(command: Any) -> bool:
+def is_ours(command: Any) -> bool:
     if not isinstance(command, str):
         return False
     words = command.replace('"', " ").replace("'", " ").split()
@@ -136,7 +136,7 @@ def merged_settings(settings: Dict[str, Any], command: str) -> Dict[str, Any]:
         found = False
         for group in groups:
             for hook in (group.get("hooks") if isinstance(group, dict) and isinstance(group.get("hooks"), list) else []):
-                if isinstance(hook, dict) and _is_ours(hook.get("command")):
+                if isinstance(hook, dict) and is_ours(hook.get("command")):
                     hook["command"], hook["type"], found = command, "command", True
         if not found:
             entry: Dict[str, Any] = {"hooks": [{"type": "command", "command": command}]}
@@ -146,7 +146,7 @@ def merged_settings(settings: Dict[str, Any], command: str) -> Dict[str, Any]:
     return out
 
 
-def _settings_text(settings: Dict[str, Any]) -> str:
+def settings_text(settings: Dict[str, Any]) -> str:
     return json.dumps(settings, indent=2) + "\n"
 
 
@@ -164,7 +164,7 @@ def _write_hook_entries(project, yes: bool, as_json: bool, confirm, out):
     if not isinstance(before, dict):
         raise AgentError(f"{path} does not hold a JSON object; it is left as it is")
     after = merged_settings(before, hook_command())
-    after_text = _settings_text(after)
+    after_text = settings_text(after)
     diff = "" if after == before else "".join(difflib.unified_diff(
         before_text.splitlines(True) if before_text else [], after_text.splitlines(True),
         fromfile=str(path) if before_text else "/dev/null", tofile=str(path)))
@@ -206,10 +206,10 @@ def follow(project: Path, stream: str, anchor: Optional[Path], fingerprint: Opti
     out = out or sys.stdout
     home = config_dir()
     _make_dir(home)
-    if any(path.exists() for path in _key_paths(home, "authority")):
+    if any(path.exists() for path in key_paths(home, "authority")):
         raise AgentError(f"{home} holds an authority key; a home that follows a stream holds none, so move it aside")
     _ensure_key(home, "instance")
-    instance = root_statement.InstanceKey.load(str(_key_paths(home, "instance")[0]))
+    instance = root_statement.InstanceKey.load(str(key_paths(home, "instance")[0]))
     try:
         pep = Pep(str(home), AgentHomeAdapter(home), instance, lambda: int(_time.time()))
         if fingerprint is None:
@@ -318,7 +318,7 @@ def record_manifest(home: Path, source: Path, witness=None):
     from prismpath.distribution import manifest_cli
     from prismpath.hotswap import flow_authority
     from prismpath.kernel import policy_manifest
-    priv, pub = (str(path) for path in _key_paths(home, "authority"))
+    priv, pub = (str(path) for path in key_paths(home, "authority"))
     staging = Path(tempfile.mkdtemp(prefix=manifest_home.MANIFEST_DIR + ".", dir=home))
     try:
         os.chmod(staging, 0o700)
@@ -421,8 +421,8 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
     _make_dir(home)
     keys = {role: _ensure_key(home, role) for role in KEY_ROLES}
     from prismpath.ledgers import root_statement
-    root_statement.check_separation(root_statement.InstanceKey.load(str(_key_paths(home, "instance")[0])),
-                                    [_key_id(home, "authority")])
+    root_statement.check_separation(root_statement.InstanceKey.load(str(key_paths(home, "instance")[0])),
+                                    [key_id(home, "authority")])
     from prismpath.agent import manifest_home
     try:
         witness = manifest_home.read_floor(home)      # read before anything is written, so a refusal changes nothing
@@ -536,8 +536,8 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
 
     path, settings_state, diff = _write_hook_entries(project, yes, as_json, confirm, out)
     report = {"config_dir": str(home),
-              "keys": {role: {"id": _key_id(home, role), "state": keys[role]} for role in KEY_ROLES},
-              "policy": {"name": starter, "image": label, "sha256": _sha256_hex(image),
+              "keys": {role: {"id": key_id(home, role), "state": keys[role]} for role in KEY_ROLES},
+              "policy": {"name": starter, "image": label, "sha256": sha256_hex(image),
                          "state": policy_state, "warnings": warnings,
                          **({"loosened": loosened} if loosened else {})},
               **({"manifest": {"path": terms.path, "sha256": terms.manifest_sha256, "points": list(terms.points),
@@ -910,7 +910,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
     from prismpath.agent.run import RunError
     out = out or sys.stdout
     home = config_dir()
-    _require_keys(home)
+    require_keys(home)
     store = session_state.store(home / RUNS_DIR)
     results: List[Dict[str, Any]] = []
     for run in store.runs():
@@ -1101,7 +1101,7 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
                                       "and `zones set` records where it is")
             program = zones.find_program(exe, home)
             from prismpath.agent import sandbox_hook
-            confined = sandbox_hook.supported() and not zones._host_write(home, image)
+            confined = sandbox_hook.supported() and not zones.write_host_policy(home, image)
             problem = zones.package_tree_problem(program["package"], project, confined)
             if problem:
                 raise zones.ZoneError(problem)
@@ -1117,7 +1117,7 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
                                       "and `zones set` records where it is")
             program = zones.find_program(exe, home)
             from prismpath.agent import sandbox_hook
-            confined = sandbox_hook.supported() and not zones._host_write(home, image)
+            confined = sandbox_hook.supported() and not zones.write_host_policy(home, image)
             problem = zones.package_tree_problem(program["package"], project, confined)
             if problem:
                 raise zones.ZoneError(problem)
@@ -1173,11 +1173,11 @@ def status(project: Path, as_json: bool, out=None) -> int:
     from prismpath.agent import session_state
     out = out or sys.stdout
     home = config_dir()
-    keys = {role: {"present": all(p.is_file() for p in _key_paths(home, role)), "id": _key_id(home, role)}
+    keys = {role: {"present": all(p.is_file() for p in key_paths(home, role)), "id": key_id(home, role)}
             for role in KEY_ROLES}
     policy: Dict[str, Any] = {"path": str(home / POLICY_FILE)}
     if (home / POLICY_FILE).is_file():
-        policy["sha256"] = _sha256_hex((home / POLICY_FILE).read_bytes())
+        policy["sha256"] = sha256_hex((home / POLICY_FILE).read_bytes())
         image = (home / POLICY_FILE).read_bytes()
         older = older_starter_of(image)
         policy["name"] = starter_of(image) or (f"{older[0]} (before {older_date(image)})" if older else "custom")
@@ -1204,7 +1204,7 @@ def status(project: Path, as_json: bool, out=None) -> int:
     try:
         settings = json.loads(settings_path.read_text(encoding="utf-8"))
         hooks = settings.get("hooks", {}) if isinstance(settings, dict) else {}
-        installed = {event: any(_is_ours(h.get("command")) for g in hooks.get(event, []) if isinstance(g, dict)
+        installed = {event: any(is_ours(h.get("command")) for g in hooks.get(event, []) if isinstance(g, dict)
                                 for h in g.get("hooks", []) if isinstance(h, dict))
                      for event, _matcher in HOOK_EVENTS}
     except Exception:  # noqa: BLE001
@@ -1250,3 +1250,16 @@ def status(project: Path, as_json: bool, out=None) -> int:
             print("outcomes are records of what became of a call (PostToolUse, the sandbox runner, the end of the "
                   "session); outside the signed root, they decide nothing", file=out)
     return 0 if ready else 1
+
+# The old private names stay importable for callers that patch or import them.
+_is_ours = is_ours
+_settings_text = settings_text
+
+# The old private names stay importable for callers that patch or import them.
+_key_id = key_id
+_key_paths = key_paths
+_require_keys = require_keys
+_sha256_hex = sha256_hex
+
+# Public names for what other modules use. The private names stay for callers that patch or import them.
+home_detail = _detail

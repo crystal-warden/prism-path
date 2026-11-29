@@ -75,7 +75,7 @@ def extract_reading(event: dict, fields: List[str], field_paths: Dict[str, str]
     return reading, missing
 
 
-def _codec_view(parts: Dict[str, quantizer.FieldPartition], reading: Dict[str, Any]) -> Dict[str, Any]:
+def codec_view(parts: Dict[str, quantizer.FieldPartition], reading: Dict[str, Any]) -> Dict[str, Any]:
     """The reading as the codec compares it, which is the reading itself. Since October 2026 the
     encoder converts nothing a policy could tell apart, so the route of the reading as it arrives is
     the route the codec must preserve, and a value acceptance refuses is reported, never reshaped."""
@@ -266,7 +266,7 @@ def scan_sample(
             missing_counts.update(missing)
             continue
 
-        seen = _codec_view(parts, reading)
+        seen = codec_view(parts, reading)
         try:
             bits = wire.encode_reading(parts, seen)
         except ValueError:
@@ -598,3 +598,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+# The old private names stay importable for callers that patch or import them.
+_codec_view = codec_view

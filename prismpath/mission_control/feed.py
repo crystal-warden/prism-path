@@ -796,7 +796,7 @@ def feed_report(path: Any, segment: Optional[int] = None, roots=None) -> Dict[st
     from . import evidence
     from .config import SETTINGS
 
-    real, root = evidence._confine(path, roots)
+    real, root = evidence.confine(path, roots)
     if not os.path.isdir(real):
         raise evidence.EvidenceRefused("not-found", "no kept feed session there")
     listing = os.listdir(real)
@@ -814,16 +814,16 @@ def feed_report(path: Any, segment: Optional[int] = None, roots=None) -> Dict[st
     for number in sorted(numbers + removed):
         if number in removed:
             # A segment the retention bounds removed: its note says what it held and why it went.
-            note_real, _root = evidence._confine(os.path.join(real, removed_name(number)), roots)
+            note_real, _root = evidence.confine(os.path.join(real, removed_name(number)), roots)
             try:
-                note = canon2.loads(evidence._read_bounded(note_real, 4096, "a removal note").rstrip(b"\n"))
+                note = canon2.loads(evidence.read_bounded(note_real, 4096, "a removal note").rstrip(b"\n"))
             except (canon2.Canon2Error, RecursionError):
                 note = None
             check.segment_removed(number, note if isinstance(note, dict) else {"removed": "unreadable"})
             continue
-        full, _root = evidence._confine(os.path.join(real, segment_name(number)), roots)
+        full, _root = evidence.confine(os.path.join(real, segment_name(number)), roots)
         try:
-            data = evidence._read_bounded(full, SETTINGS.max_evidence_bytes - total, f"segment {number}")
+            data = evidence.read_bounded(full, SETTINGS.max_evidence_bytes - total, f"segment {number}")
         except evidence.EvidenceRefused as refused:
             if refused.reason == "too-large":
                 raise evidence.EvidenceRefused("too-large", f"the session's segments together are over the "
@@ -834,9 +834,9 @@ def feed_report(path: Any, segment: Optional[int] = None, roots=None) -> Dict[st
         ended = None
         note_path = os.path.join(real, end_name(number))
         if os.path.lexists(note_path):
-            note_real, _root = evidence._confine(note_path, roots)
+            note_real, _root = evidence.confine(note_path, roots)
             try:
-                note = canon2.loads(evidence._read_bounded(note_real, 4096, "an end note").rstrip(b"\n"))
+                note = canon2.loads(evidence.read_bounded(note_real, 4096, "an end note").rstrip(b"\n"))
             except (canon2.Canon2Error, RecursionError):
                 note = None
             ended = note.get("ended") if isinstance(note, dict) and isinstance(note.get("ended"), str) else "unreadable"

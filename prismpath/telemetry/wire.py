@@ -68,3 +68,6 @@ def decision_nodes(graph) -> List[str]:
     """Nodes with at least one deterministic (field-routing) edge."""
     return [name for name, node in graph.nodes.items()
             if any(predicates.is_deterministic(cond) for _t, cond in node.edges)]
+
+# Public names for what other modules use. The private names stay for callers that patch or import them.
+field_order = _order

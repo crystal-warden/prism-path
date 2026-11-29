@@ -82,7 +82,7 @@ def run_prismpath(policy, steps) -> None:
     ok_proof = audit_log.verify(log.leaves[3], proof, root)
     # bind the root to the policy authority key with the product's own signing primitive
     keys = policy_pack.keygen(str(ev / "keys"), "authority")
-    priv = policy_pack._load_private(keys["private"])
+    priv = policy_pack.load_private(keys["private"])
     payload = policy_pack.canonical_bytes({"receipt_root": root, "policy_hash": phash, "count": len(steps)})
     sig = priv.sign(payload)
     pub, key_id = policy_pack.load_public(keys["public"])

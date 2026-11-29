@@ -10,9 +10,9 @@ import json
 import os
 
 try:
-    from prismpath.orchestration.swarm_exporter import _fold                # reuse the prompt/output folder
+    from prismpath.orchestration.swarm_exporter import fold                # reuse the prompt/output folder
 except Exception:                                             # pragma: no cover
-    from swarm_exporter import _fold
+    from swarm_exporter import fold
 
 from .status import status
 
@@ -57,7 +57,7 @@ def interactions(state, limit=300):
                 event = json.loads(ln)
             except Exception:
                 continue
-            folded_prompt, folded_output = _fold(event.get("prompt", "")), _fold(event.get("output", ""),
+            folded_prompt, folded_output = fold(event.get("prompt", "")), fold(event.get("output", ""),
                                                                     head=0, tail=2200)
             sender, receiver, sub = _dialogue(event)
             events.append({"ts": event.get("ts"), "kind": event.get("kind", "?"),
