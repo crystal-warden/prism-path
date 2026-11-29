@@ -202,6 +202,30 @@ def read_set_dir(directory: str):
                            bodies)
 
 
+def check_scope(target: str, artifact: str, body: bytes, ceiling) -> None:
+    """CL4 before the sealing tool signs: a `policy.core` that is a ceiling's (`artifact` `install.ceiling`) states only
+    grammar in the domain a PEP of `target` is built with, and one of a release or an install set under the held
+    ceiling `ceiling` (a held set, or None) uses only the grammar that ceiling states, as the PEP checks it at V11
+    (`install.out_of_scope`). Any other body is not checked here. `Refused` with `policy:out-of-domain`."""
+    from prismpath.distribution import install
+    from prismpath.kernel.decision import OutsideDomain
+    if artifact == install.CEILING:
+        try:
+            domain = kinds.kind_policy(target, bytes(body)).domain
+        except OutsideDomain:
+            raise Refused(install.OUT_OF_DOMAIN, f"the ceiling's policy.core names a value outside the {target} "
+                                                 f"domain (9.4)") from None
+        except ValueError:
+            raise Refused("policy:unreadable", f"the ceiling's policy.core is not a {target} policy") from None
+    else:
+        domain = None
+    cause = install.out_of_scope(target, artifact, bytes(body), ceiling, domain=domain)
+    if cause is not None:
+        raise Refused(cause, "the ceiling's policy.core states grammar a PEP of this kind was not built with (CL4)"
+                      if artifact == install.CEILING else
+                      "the policy.core uses grammar outside the scope the held ceiling states (CL4)")
+
+
 @dataclass(frozen=True)
 class SealedRelease:
     """What `seal_release` returns. `change` is the (sealed, body) change statement, or None."""
@@ -221,7 +245,8 @@ def seal_release(artifact: str, body: bytes, *, stream: str, seq: int, targets: 
                  confirm: Optional[Callable[[object, str], bool]] = None) -> SealedRelease:
     """The sealed envelope for `body`, and the change statement when the release allows nothing more than the one it
     replaces. `meta` is the meta object; for a `policy.ppt` with none, `qualification` (the qualification envelope's
-    fields) gives it. `ceiling` is an install set directory the release must stay inside (CL2). `held` is a controller
+    fields) gives it. `ceiling` is an install set directory the release must stay inside (CL2), its `policy.core` using
+    only the grammar that ceiling states (CL4). `held` is a controller
     directory, for the release this one replaces, and for R8. `replaces` names the policy hash to replace (default the
     latest one held below `seq`). `confirm(comparison, replaces)` is asked before a change statement is signed, and
     None is a no. `not_before` defaults to now. A refusal raises `Refused`."""
@@ -231,7 +256,10 @@ def seal_release(artifact: str, body: bytes, *, stream: str, seq: int, targets: 
         meta = policy_meta(body, qualification)
     if ceiling:
         from prismpath.distribution import install
-        inside = install.inside(targets[0], read_set_dir(ceiling), {artifact: body}, whole=False)
+        held_ceiling = read_set_dir(ceiling)
+        if artifact == "policy.core":
+            check_scope(targets[0], artifact, body, held_ceiling)          # CL4 comes before CL1
+        inside = install.inside(targets[0], held_ceiling, {artifact: body}, whole=False)
         if not inside:
             raise Refused(install.ABOVE_CEILING, "the release is above the ceiling (CL2)")
     previous_hash, previous = replaced(held, artifact, stream, seq, replaces)

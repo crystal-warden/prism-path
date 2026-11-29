@@ -6,9 +6,10 @@ and its `gateway.routes`, and any change of the route table is larger (9.4), so 
 
 Importing this module registers the kind (`kinds.register`): its row, the readers and comparators of
 `gateway.routes`, `identity.bundle` and `identity.map`, the domain it is built with (CL4, P4) and the checks of
-`prismpath policy compile --target gateway` (`prismpath.gateway.target`). It registers no
-reading domain of its own, so its `policy.core` is checked against the agent kind's, as it always has been (owner
-answer Q4), and its policy is the kernel's under that domain (`onion.home.policy_of`).
+`prismpath policy compile --target gateway` (`prismpath.gateway.target`). It registers its own reading domain, the
+classes its reading gives (`gateway.target.domain`, the categories `domain_document` names), so its `policy.core` is
+checked at V11 against the domain a gateway decides in, and its policy is the kernel's under that domain
+(`onion.home.policy_of`).
 
 A gateway home has the layout of an agent home. In one that follows a stream the PEP's store is `<home>/dist/`, the
 home holds its instance key and no authority key, and the committed release is read from the store on every load
@@ -256,6 +257,12 @@ def domain_document() -> dict:
                            "grant": list(reading.GRANT_STATES)}}
 
 
+def reading_domain():
+    """The gateway's reading domain (9.4): the classes of each category its reading gives (`gateway.target.domain`)."""
+    from prismpath.gateway import target
+    return target.domain()
+
+
 def categories() -> frozenset:
     """CL4: the category fields of the domain a gateway PEP is built with, the fields its reading gives."""
     from prismpath.gateway import reading
@@ -306,6 +313,7 @@ KIND = TargetKind(name="gateway", row=ROW,
                            "identity.map": read_identity_map},
                   comparators={"gateway.routes": compare_routes, "identity.bundle": compare_bundles,
                                "identity.map": compare_maps},
-                  domain_document=domain_document, categories=categories, compile_checks=compile_checks,
+                  domain=reading_domain, domain_document=domain_document, categories=categories,
+                  compile_checks=compile_checks,
                   derive=derive, manifest_inputs=MANIFEST_INPUTS)
 kinds.register(KIND)

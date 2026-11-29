@@ -633,7 +633,11 @@ The reading domain is set by the engineer who installs PrismPath. For a category
 classifier produces, for a bool true and false, and for an int its declared min to max. A tool or any
 other value outside that domain is a resource nobody accounted for, so it is never allowed. A policy
 whose rule names a value outside its domain is refused when it is loaded and when it is checked (V11),
-with `policy:out-of-domain`. A reading whose category value is outside the domain is refused with the
+with `policy:out-of-domain`. The domain V11 checks is the one the PEP's own kind decides in, the policy its
+kind builds from the image. On `agent` it is the classifier's values with those of the information points
+whose evidence fields the image declares, so an image that declares `cc_certainty` is checked against the
+values the Context Cloud point gives. On `gateway` it is the classes its reading gives. A kind with no
+reading of its own in this version, `xdp`, is checked against the `agent` domain. A reading whose category value is outside the domain is refused with the
 same cause before the policy decides it, and an int or a bool outside its range or kind is refused by the
 core as before. Some combinations of values in the domain are ones the classifier never
 gives, such as a `net_dest` for a tool that is not `connect`. The walk covers them as well, so a release
@@ -2547,7 +2551,11 @@ and not by the release, because it has to stand when there is no release, and be
 release is not what bounds the engineer.
 
 **CL4.** The ceiling carries the reading domain. Section 9.4 gives every PEP the domain it was built
-with, and the anchor holds the hash of that domain, which the PEP checks at provisioning (P4). So the
+with, and the anchor holds the hash of that domain, which the PEP checks at provisioning (P4) and at every
+start. An install record whose `domain` is not the hash of the domain the PEP is built with at that start
+does not read for that PEP, since what it holds was checked in another domain. The PEP treats it as a
+record no copy of which reads (IS10), with `dist:install-lost`, and a provisioning with an anchor of its own
+domain replaces it. So the
 domain a PEP decides in is the one the engineer installed it with. On a kind that can decide, the
 engineer writes the ceiling's `policy.core` with the grammar the PEP may be sent, and the owner decided
 on 2026-11-25 that it states that grammar explicitly. Its `fields` define every field a release or an
@@ -2558,10 +2566,16 @@ uses a field the ceiling does not define, or defines one in another way, is refu
 `policy:out-of-domain`, the cause of section 9.4. The one other way that is allowed is an int or a fixed
 field whose `min` and `max` lie inside the ceiling's. A ceiling with a category the PEP was not built
 with, or with an int or a fixed field that does not state both bounds, is refused with the same cause.
+The
+sealing tool holds a ceiling and a set or a release it seals under a held ceiling to this rule before it
+signs, and the controller holds every `policy.core` it is handed to the ceiling it holds for the stream,
+each with the same cause.
 This check comes before CL1, so a set that uses grammar outside the ceiling is out of domain and not
 above it. A set inside that grammar is then held to CL1, under which a policy whose fields are not the
-ceiling's is larger (9.4). On `agent` and `xdp` the categories the PEP reads are the ones the classifier
-produces and `zone_name` (AF1), and on `gateway` the fields its reading gives. On a kind that cannot
+ceiling's is larger (9.4). On `agent` the categories the PEP reads are the ones the classifier
+produces, those of the information points whose evidence fields the ceiling's image declares (9.4), and
+`zone_name` (AF1), on `xdp` the ones the classifier produces and `zone_name`, and on `gateway` the fields
+its reading gives. On a kind that cannot
 decide, the domain is the layout the PEP was built for, and the list names the tables qualified for it.
 A PEP with no ceiling keeps the domain it was built with.
 

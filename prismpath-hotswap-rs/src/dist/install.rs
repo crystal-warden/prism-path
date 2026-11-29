@@ -1119,6 +1119,20 @@ impl Installed {
         lost
     }
 
+    /// P4, CL4, IS10 at a start: an install record whose `domain` is not `domain`, the hash of the domain the PEP is
+    /// built with now, does not read for this PEP, since what it holds was checked in another domain. It is then lost
+    /// as a record no copy of which reads: the PEP holds no set, and the ceiling is lost when the mark says one was
+    /// held. Nothing is removed, so a provisioning of the PEP's own domain replaces it. True when it was lost here.
+    pub fn hold_domain(&mut self, domain: &Hex64) -> bool {
+        if self.record.as_ref().is_none_or(|record| &record.domain == domain) {
+            return false;
+        }
+        (self.record, self.record_lost, self.lost_ceiling) = (None, true, None);
+        self.ceiling_lost = self.marks.ceiling;
+        self.staged.clear();
+        true
+    }
+
     /// One statement from the first copy whose sealed envelope is the one named, with the signed body hash. The
     /// signatures are not checked again, since a key retired later does not remove what it signed (AF3).
     fn read_statement(&self, held: &HeldDoc, both: bool) -> Option<(Envelope, Vec<u8>)> {

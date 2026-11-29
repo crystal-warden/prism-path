@@ -354,16 +354,17 @@ OUT_OF_DOMAIN = "policy:out-of-domain"
 BOUNDED = ("int", "fixed")                         # the field kinds whose floor and ceiling are `min` and `max`
 
 
-def built_categories(kind: str) -> FrozenSet[str]:
+def built_categories(kind: str, domain=None) -> FrozenSet[str]:
     """CL4, P4: the category fields of the domain a PEP of `kind` was built with, as `domain_document` names them. A
     kind that registered its own names them (`TargetKind.categories`): on `gateway` the fields its reading gives. On
     every other kind, `agent` and `xdp` among them, they are the categories of the reading domain its policy is checked
-    against (`kinds.reading_domain`), the ones the classifier produces, and its name field `zone_name`, the one
-    category of the reading whose values are the names of the zones (AF1)."""
+    against, `domain` when the caller built the policy (`kinds.kind_policy`) and else `kinds.reading_domain`: the ones
+    the classifier produces, on `agent` with those of the information points the policy reads, and its name field
+    `zone_name`, the one category of the reading whose values are the names of the zones (AF1)."""
     registered = kinds.KINDS.get(kind)
     if registered is not None and registered.categories is not None:
         return frozenset(registered.categories())
-    domain = kinds.reading_domain(kind)
+    domain = kinds.reading_domain(kind) if domain is None else domain
     return frozenset(domain.categories) | ({domain.name_field} if domain.name_field else frozenset())
 
 
@@ -391,16 +392,17 @@ def _within(stated: Tuple[dict, Dict[str, str]], used: Tuple[dict, Dict[str, str
     return True
 
 
-def out_of_scope(kind: str, artifact: str, body: bytes, ceiling: Optional[HeldSet]) -> Optional[str]:
+def out_of_scope(kind: str, artifact: str, body: bytes, ceiling: Optional[HeldSet], *, domain=None) -> Optional[str]:
     """CL4: `policy:out-of-domain` when the `policy.core` `body` of `artifact` uses grammar outside its scope, or None.
     A ceiling states the grammar its PEP may be sent. Each of its fields is in the domain the PEP was built with, a
     category the PEP reads, and an int or a fixed field states its `min` and `max`. A release or an install set under a
     held ceiling uses only fields the ceiling's `policy.core` defines, each defined as the ceiling defines it, and an
     int or a fixed field within the ceiling's bounds. A category's values are the built ones, and no ceiling narrows
-    them. With no ceiling, or a ceiling in another form, the built domain alone is the scope (9.4)."""
+    them. With no ceiling, or a ceiling in another form, the built domain alone is the scope (9.4). `domain` is the
+    reading domain of the policy the PEP's kind builds from `body` (`kinds.kind_policy`), when the caller built it."""
     used = _definitions(body)
     if artifact == CEILING:
-        categories = built_categories(kind)
+        categories = built_categories(kind, domain)
         for name, (definition, options) in sorted(used.items()):
             if definition["kind"] == "category" and name not in categories:
                 return OUT_OF_DOMAIN
@@ -755,6 +757,17 @@ class Installed:
         self._read_staged()
         self._read_zones()
         return lost
+
+    def hold_domain(self, domain: str) -> bool:
+        """P4, CL4, IS10 at a start: an install record whose `domain` is not `domain`, the hash of the domain the PEP is
+        built with now, does not read for this PEP, since what it holds was checked in another domain. It is then lost
+        as a record no copy of which reads: the PEP holds no set, and the ceiling is lost when the mark says one was
+        held. Nothing is removed, so a provisioning of the PEP's own domain replaces it. True when it was lost here."""
+        if self.record is None or self.record.domain == domain:
+            return False
+        self.record, self.record_lost, self.lost, self.staged = None, True, {}, {}
+        self.ceiling_lost = self.marks["ceiling"]
+        return True
 
     def named_lost(self, record: Record) -> bool:
         """IS10: `record` holds no ceiling while the mark says one was held and its ceiling sequence is not 0. A

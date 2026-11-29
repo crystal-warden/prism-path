@@ -2135,13 +2135,16 @@ static void pp_flip(pp_pep_machine *pep, int rollback) {
     pp_emit(pep, rollback ? PP_EV_ROLLED_BACK : PP_EV_COMMITTED, 0);
 }
 
-/* IS10 at a start: an install record no copy of which reads is lost, and the PEP holds no set; each set the record
+/* IS10 at a start: an install record no copy of which reads is lost, and the PEP holds no set; so is one whose domain
+ * is not the hash of the domain the PEP is built with now (P4, CL4), since what it holds was checked in another
+ * domain, and a provisioning of the PEP's own domain replaces it. Each set the record
  * names is the statement of the set part whose envelope id it names, held or, after a power loss between the record
  * and the set part, still staged, and its body has the signed hash (pp_durable_unpack held it to that). A set
  * no copy holds is lost: event refused with dist:install-lost, and it leaves the install id. */
 static void pp_open_install(pp_pep_machine *pep) {
     pp_durable *d = &pep->d;
-    if (d->install_mark && !d->install_reads) {
+    if ((d->install_mark && !d->install_reads) ||
+        (d->has_install && (!pep->config.has_domain || memcmp(d->install.domain, pep->config.domain_sha256, 32) != 0))) {
         pep->record_lost = 1;
         d->has_install = 0;
         pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_INSTALL_LOST);

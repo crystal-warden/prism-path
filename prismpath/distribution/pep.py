@@ -201,6 +201,9 @@ def read_fallback(state_dir: str, kind: str) -> Optional["Release"]:
     their default place, where a home keeps them."""
     installed = install.Installed(os.path.join(state_dir, "dist"), reads_meta=kinds.TARGETS[kind].reads_meta)
     installed.load()
+    registered = kinds.KINDS.get(kind)
+    if registered is not None and registered.domain_document is not None:     # P4, CL4: as the PEP's own start does
+        installed.hold_domain(canon.sha256_hex(canon.canon2_bytes(registered.domain_document())))
     held = installed.fallback if not installed.record_lost else None
     if held is None:
         return None
@@ -382,6 +385,8 @@ class Pep:
         if not self.provisioned:
             return                                                  # P1: nothing to believe yet
         self.lost = self.installed.load()                           # apart from the store Q5 can lose (IS10)
+        if self.installed.hold_domain(install.domain_sha256(self.adapter)):
+            self.lost = []                                           # P4, CL4: a record of another domain is lost
         self.trust = load_trust(self.store, os.path.join(self.dir, TRUST_FILE))
         try:                                                         # H3: the counter is kept apart from the floor
             counter = self.store.read("counter.json", _COUNTER)["counter"]
