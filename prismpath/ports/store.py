@@ -4,10 +4,8 @@
 
 A store holds whole named documents (canon/2 documents of a stated format, or raw bytes) and content addressed
 blobs, and it hands out the one lock that serialises the processes sharing it. A write is atomic: a reader sees
-the old document or the new one, never a torn one. The contents of a write are synced before it returns. Its
-rename is synced too, with one exception carried over from main unchanged: `write_bytes(..., sync_dir=False)`,
-which the trust store's save uses, leaves the rename to the next directory sync. That is a known gap, a crash
-before that sync can bring back the older file, and it is closed by a separate change that drops the flag.
+the old document or the new one, never a torn one. The contents of a write and its rename are both synced before it
+returns, so a crash after a write returns can never bring back the older document.
 
 The adapters are in `prismpath.onion.dir_store` (a directory, each write synced) and
 `prismpath.onion.memory_store` (a dictionary, for tests and for a restart simulated by handing one store to two
@@ -38,9 +36,8 @@ class StateStore(Protocol):
         """Replace `name` with `doc` as a canon/2 document of format `form`, atomically and synced."""
         ...
 
-    def write_bytes(self, name: str, data: bytes, *, sync_dir: bool = True) -> None:
-        """Replace `name` with `data`, atomically, with the contents synced. `sync_dir` False skips the sync that
-        makes the rename itself durable, as the trust store's save always did (a known gap, see the module text)."""
+    def write_bytes(self, name: str, data: bytes) -> None:
+        """Replace `name` with `data`, atomically, with the contents and the rename synced."""
         ...
 
     def remove(self, name: str) -> None:

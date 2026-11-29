@@ -13,6 +13,7 @@ Nothing here verifies any other part of an envelope.
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, FrozenSet, Iterable, Mapping, Optional, Sequence, Tuple
@@ -219,6 +220,7 @@ class TrustStore:
         if target is None:
             raise ValueError("a trust store needs a path to be saved")
         canon.atomic_write_bytes(target, self.to_bytes())
+        canon.fsync_dir(os.path.dirname(os.path.abspath(target)))   # the rename too, so a crash keeps the new time floor
         return replace(self, path=target)
 
     @classmethod
