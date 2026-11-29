@@ -18,7 +18,7 @@ leaves, Merkle root, skipped line numbers, both verifications) and the state dir
 Determinism. The authority key is derived from a fixed seed, so every signature is reproducible. The
 clock is a counter: the Nth `time.time_ns()` the audit log reads is `BASE_EPOCH_US + 250000 * N`
 microseconds (in nanoseconds) and the Nth
-`_now()` of the host is `BASE_ISO + N` seconds, so the timestamps in events, leaves and the
+`host_now()` of the host is `BASE_ISO + N` seconds, so the timestamps in events, leaves and the
 `active_policy.json` record are part of the expected bytes. The one thing that cannot be frozen is the
 absolute path of the work directory: `ppt_path` in `active_policy.json` is `abspath` of the pack, so
 the work directory is written as `@ROOT@` in every recorded file.

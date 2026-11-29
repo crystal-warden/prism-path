@@ -72,7 +72,7 @@ class SwapRejected(Exception):
         self.reasons = reasons
 
 
-def _now() -> str:
+def host_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
@@ -367,7 +367,7 @@ class PolicyHost:
                       "envelope_id": manifest.get("envelope_id"),
                       "unsigned": bool(manifest.get("unsigned")),
                       "overlay_of": manifest.get("overlay_of"),
-                      "counts": staged, "since": _now(),
+                      "counts": staged, "since": host_now(),
                       "ppt_path": os.path.abspath(ppt_path)}
             return self.install_verified(image, record)
 
@@ -454,7 +454,7 @@ class PolicyHost:
         active_policy = self.active()
         self.audit.append("policy_host", "attestation",
                           {"active": active_policy.get("active"), "version": active_policy.get("version"),
-                           "overlay_of": active_policy.get("overlay_of"), "ts": _now()})
+                           "overlay_of": active_policy.get("overlay_of"), "ts": host_now()})
         return active_policy
 
     def anchor_attestations(self, out_dir: str, label: str) -> dict:
@@ -471,4 +471,4 @@ _IMAGE_FILE = IMAGE_FILE
 _authority_key_ids = authority_key_ids
 
 # Public names for what other modules use. The private names stay for callers that patch or import them.
-host_now = _now
+_now = host_now
