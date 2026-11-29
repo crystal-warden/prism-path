@@ -229,6 +229,7 @@ assert flow.exists(), "the pack gate prepares the project"
 env = dict(os.environ, MC_PROJ=str(project), MC_PORT="9917", MC_SCAN=str(project / "status.json"), LLM_BASE="http://127.0.0.1:9/v1", LLM_MODEL="none")
 env.pop("MC_AUDIT", None)
 state_home = Path(os.environ["XDG_STATE_HOME"]); env["XDG_STATE_HOME"] = str(state_home)
+(out / "mc-server.log").unlink(missing_ok=True)   # a log left by an earlier run may be world readable
 server = subprocess.Popen([sys.executable, "-m", "prismpath.mission_control"], env=env, cwd=str(out), stdout=os.fdopen(os.open(out / "mc-server.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w"), stderr=subprocess.STDOUT)
 # The console writes its session token, owner only, into its state directory; a script on the same
 # machine reads it there and sends it in the session header (the page trades the launch URL's one time code for a tab token).

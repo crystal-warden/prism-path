@@ -135,7 +135,7 @@ function wireTabs() {
 async function start() {
   const token = await openSession({ location: window.location, history: window.history, storage: window.sessionStorage });
   if (!token) {
-    document.body.textContent = "Open the console from the URL it printed when it started. That address carries a one time code, good for two minutes.";
+    document.body.textContent = "Open the console from the URL it printed when it started. That address carries a one time code, good for two minutes and once. If you did not open the console just now, stop it and start it again.";
     return;
   }
   // Anything but the server's explicit "full" is treated as read only, so a page that lost its

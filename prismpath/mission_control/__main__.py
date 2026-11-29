@@ -4,8 +4,10 @@
 
 The console binds loopback. MC_HOST naming any other address is refused unless MC_ALLOW_NON_LOOPBACK=1
 is set as well, which prints a warning; even then the session guard serves only a loopback `Host`.
-The launch writes this session's token to a file only its user can read, prints a URL that carries the
-token (opening it gives the browser the session cookie) and removes the file when the console stops.
+The launch writes this session's token to a file only its user can read. It prints a one time code in a
+URL fragment and also writes an owner only HTML file that redirects to it, whose path it prints to open
+(a URL passed to a browser as an argument is readable by every account). It prints a line when the code
+is used and a warning when it is presented again, and removes both files when the console stops.
 """
 import argparse
 import os
@@ -44,9 +46,28 @@ def main(argv=None):
     application = create_app(read_only=settings.read_only, session=session)
     core.follow_active_sprint(core.STATE)                # the event stream keeps following from here
     token_path = session.write_token_file(settings.state_dir, settings.port)
-    for line in session_module.startup_lines(settings, session, token_path, core.audit.LOG):
+    launch_file = session_module.write_launch_file(settings.state_dir, settings.port, session.code)
+
+    def remove_launch_file():
+        try:
+            os.remove(launch_file)
+        except OSError:
+            pass
+
+    def say(kind, **data):
+        if kind == "exchanged":
+            print(f"launch code used: session {data['tab']} opened. If you did not just open the console, stop it.",
+                  flush=True)
+            remove_launch_file()
+        else:
+            print("WARNING: the launch code was presented a second time, so someone else held it. Every tab "
+                  "session was dropped. Stop the console and start it again.", file=sys.stderr, flush=True)
+    session.add_observer(say)
+    for line in session_module.startup_lines(settings, session, token_path, core.audit.LOG, launch_file):
         print(line, flush=True)
+
     def remove_token_file():
+        remove_launch_file()
         try:
             if session_module.read_token_file(settings.state_dir, settings.port) == session.token:
                 os.remove(token_path)

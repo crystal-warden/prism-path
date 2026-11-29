@@ -265,6 +265,71 @@ def test_a_write_with_neither_token_is_refused_and_a_cookie_is_not_a_token(raw):
     assert raw.get(API_V1 + "/status", headers={"Cookie": f"prismpath_session={_token()}"}).status_code == 403
 
 
+def test_a_code_taken_is_loud_and_a_replay_drops_every_tab_session(monkeypatch):
+    recorded = []
+    monkeypatch.setattr(core.audit, "record", lambda action, data, actor: recorded.append((action, data, actor)))
+    application, live = _fresh()
+    seen = []
+    live.add_observer(lambda kind, **data: seen.append((kind, data)))
+    client = _own(application)
+    code = live.code
+    tab = client.post(EXCHANGE, json={"code": code}).json()["token"]
+    assert seen[0][0] == "exchanged" and seen[0][1]["tab"] == session.fingerprint_of(tab)
+    assert recorded[0][0] == "session.code.exchanged" and tab not in str(recorded) and code not in str(recorded)
+    assert client.get(API_V1 + "/status", headers={HEADER: tab}).status_code == 200
+    replay = client.post(EXCHANGE, json={"code": code})
+    assert replay.status_code == 403
+    assert [kind for kind, _ in seen] == ["exchanged", "replayed"] and recorded[1][0] == "session.code.replayed"
+    assert client.get(API_V1 + "/status", headers={HEADER: tab}).status_code == 403    # the tab session is gone
+    assert client.get(API_V1 + "/status", headers={HEADER: live.token}).status_code == 200  # the token file still works
+    client.post(EXCHANGE, json={"code": "wrong"})
+    assert len(seen) == 2, "a wrong code is not a replay"
+
+
+def test_each_tab_token_has_its_own_audit_actor():
+    from prismpath.mission_control import audit
+    application, live = _fresh()
+    tab = _own(application).post(EXCHANGE, json={"code": live.code}).json()["token"]
+    script = audit.actor_for(live, "operating", live.token)
+    page = audit.actor_for(live, "operating", tab)
+    assert script == f"console/operating/{live.fingerprint}" and page != script
+    assert page == f"console/operating/{session.fingerprint_of(tab)}" and tab not in page
+    assert audit.actor_for(live, "operating", "unknown") == script
+
+
+def test_the_exchange_refuses_an_oversized_or_deeply_nested_body_with_a_400():
+    application, live = _fresh()
+    client = _own(application)
+    assert client.post(EXCHANGE, content=b"[" * 100000, headers={"content-type": "application/json"}).status_code == 400
+    assert client.post(EXCHANGE, content=b'{"code": "' + b"a" * 100000 + b'"}').status_code == 400
+    chunked = client.post(EXCHANGE, content=iter([b'{"code": "', b"a" * 100000, b'"}']))
+    assert chunked.status_code == 400
+    assert client.post(EXCHANGE, json={"code": live.code}).status_code == 200
+
+
+def test_the_launch_file_is_owner_only_redirects_and_is_what_the_launch_prints(tmp_path):
+    live = session.Session.mint()
+    path = session.write_launch_file(str(tmp_path / "state"), 9123, live.code)
+    assert os.name == "nt" or oct(os.stat(path).st_mode & 0o777) == "0o600"
+    assert os.name == "nt" or oct(os.stat(os.path.dirname(path)).st_mode & 0o777) == "0o700"
+    text = Path(path).read_text(encoding="utf-8")
+    assert f"http://127.0.0.1:9123/#code={live.code}" in text and "http-equiv=\"refresh\"" in text
+    assert live.token not in text
+    lines = "\n".join(session.startup_lines(core.SETTINGS, live, "t", core.audit.LOG, launch_file=path))
+    assert Path(path).as_uri() in lines and "already open" in lines and "as an argument" in lines
+    assert live.token not in lines
+
+
+def test_no_tool_leaves_a_launch_code_in_a_default_mode_log():
+    root = Path(__file__).resolve().parents[2] / "tools"
+    for name, log in (("end_to_end.py", "console.log"), ("acceptance.sh", "mc-server.log")):
+        if not (root / name).exists():
+            pytest.skip("tools/ is not in an installed package")
+        source = (root / name).read_text(encoding="utf-8")
+        assert log in source and "0o600" in source and "unlink(missing_ok=True)" in source, name
+        assert f'open(work / "{log}", "w")' not in source and f'open(out / "{log}", "w")' not in source, name
+
+
 def test_the_event_stream_works_only_with_a_token():
     application, live = _fresh()
     client = _own(application)

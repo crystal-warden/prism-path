@@ -8,6 +8,7 @@ format requires it. Needs the `control-plane` optional extra (fastapi/uvicorn/py
 `create_app` builds the app in one posture (full, or read only) around one session; `app` is the one
 built from the settings at import. The session guard (`session.SessionGuard`) wraps everything.
 """
+import json
 import logging
 import mimetypes
 import os
@@ -27,6 +28,7 @@ from .posture import capability
 from .session import EXCHANGE_PATH, Session, SessionGuard
 
 API_PREFIX = "/api/v1"
+EXCHANGE_BODY_LIMIT = 512
 STATIC_DIR = os.path.join(core.SETTINGS.package_dir, "static")
 # The page's own verifier (static/js/verify.mjs) imports canon/2 and the RFC 6962 tree from the portable
 # modules beside the kernel's corpora, so these two files, and nothing else there, are served at /portable/.
@@ -89,6 +91,18 @@ def _page_text(read_only: bool) -> str:
     return text.replace(POSTURE_META_EMPTY, f'<meta name="{POSTURE_META_NAME}" content="{posture}">', 1)
 
 
+def _audit_session_event(session: Session):
+    """The observer that writes the code's use, and its replay, to the audit log. The actor is the launch
+    session, since no tab token exists yet when the code is used."""
+    def observer(kind: str, **data):
+        action = {"exchanged": "session.code.exchanged", "replayed": "session.code.replayed"}[kind]
+        try:
+            core.audit.record(action, data, f"console/session/{session.fingerprint}")
+        except Exception:
+            logging.getLogger(__name__).exception("the audit log could not record %s", action)
+    return observer
+
+
 def _in_posture(router: APIRouter, read_only: bool) -> APIRouter:
     """The router itself in the full posture; in the read only posture, a router holding only its
     routes whose capability is not `write`. The routes keep their own tags and paths."""
@@ -129,6 +143,7 @@ def create_app(read_only=None, session=None) -> FastAPI:
     for router in ROUTERS:
         application.include_router(_in_posture(router, read_only), prefix=API_PREFIX)
     application.state.session = session
+    session.add_observer(_audit_session_event(session))
     application.state.read_only = read_only
     application.state.write_routes = write_routes
     feed_routes.attach(application, core.SETTINGS, read_only)
@@ -158,8 +173,17 @@ def create_app(read_only=None, session=None) -> FastAPI:
     # a loopback Host and the console's own Origin. A wrong, used and expired code get the same answer.
     @application.post(EXCHANGE_PATH, include_in_schema=False)
     async def _exchange(request: Request):
+        # A real body is under a hundred bytes. Read at most a few hundred, so an oversized body (chunked
+        # or not) and a deeply nested one are refused with a 400 before anything is parsed.
+        raw = b""
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > EXCHANGE_BODY_LIMIT:
+                return _envelope(400, "the exchange body is too large")
         try:
-            body = await request.json()
+            body = json.loads(raw)
+        except RecursionError:
+            return _envelope(400, "the exchange body is nested too deeply")
         except ValueError:
             body = None
         tab = session.exchange(body.get("code") if isinstance(body, dict) else None)

@@ -14,7 +14,11 @@ There is no cookie. A cookie ignores the port, so the browser would send it to e
 127.0.0.1. The launch prints a URL with a one time code in its fragment (`/#code=...`), which a browser
 never sends to a server or in a `Referer`. The page reads the code, removes it from the address bar, and
 posts it to `/session/exchange`, which answers once, within `CODE_TTL_SECONDS` of the launch, with a
-session token for that tab. The page keeps the token in sessionStorage, which is scoped to scheme, host
+session token for that tab. Each tab token has its own fingerprint, which the audit log names as the actor.
+The right code presented a second time means two parties held it: every tab token is dropped, observers
+(the launch prints a warning, the audit log records it) are told, and the caller sees the usual refusal.
+A browser started with the URL as an argument exposes it to every account through /proc, so the launch
+also writes an owner only HTML file that redirects to it, and prints that file's path to open. The page keeps the token in sessionStorage, which is scoped to scheme, host
 and port, and sends it in the header. A code that is wrong, used or expired is refused the same way.
 
 What remains. A script on the page can read the session token, so the content security policy, which
@@ -38,6 +42,7 @@ import secrets
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 TOKEN_HEADER = "X-PrismPath-Session"
 EXCHANGE_PATH = "/session/exchange"
@@ -56,6 +61,10 @@ SECURITY_HEADERS = (
 )
 
 
+def fingerprint_of(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii")).hexdigest()[:16]
+
+
 class Session:
     """This launch's token and its one time code. Minted in memory; the token is written to disk only
     by `write_token_file`. Tab tokens, one per successful exchange, are accepted beside the launch token."""
@@ -66,6 +75,8 @@ class Session:
         self._clock = clock
         self._expires = clock() + ttl
         self._tab_tokens = []
+        self._spent = ""                      # sha256 of the code once it is used, to tell a replay
+        self._observers = []
         self._lock = threading.Lock()
 
     @classmethod
@@ -77,23 +88,59 @@ class Session:
         """The code the launch prints. Empty once it is used."""
         return self._code
 
+    def add_observer(self, observer) -> None:
+        """Call `observer(kind, **data)` on `exchanged` (data: tab, the new tab token's fingerprint) and on
+        `replayed` (the right code presented again, after every tab token was dropped). Once per function."""
+        if observer not in self._observers:
+            self._observers.append(observer)
+
+    def _notify(self, kind: str, **data) -> None:
+        for observer in list(self._observers):
+            try:
+                observer(kind, **data)
+            except Exception:                  # an observer that fails must not decide the exchange
+                pass
+
     def exchange(self, candidate):
         """A new tab token for the right, unused, unexpired code, once. None for anything else, a wrong,
-        used and expired code alike. A wrong guess does not spend the code."""
+        used and expired code alike. A wrong guess does not spend the code. The right code presented
+        again after it was used means two parties held it, so every tab token is dropped and observers
+        are told; the caller sees the same refusal as for any other bad code."""
+        if not candidate or not isinstance(candidate, str):
+            return None
+        encoded = candidate.encode("utf-8", "replace")
+        kind = None
         with self._lock:
-            if (not self._code or self._clock() > self._expires or not candidate
-                    or not isinstance(candidate, str)
-                    or not hmac.compare_digest(candidate.encode("utf-8", "replace"), self._code.encode("ascii"))):
-                return None
-            self._code = ""
-            tab = secrets.token_urlsafe(32)
-            self._tab_tokens.append(tab)
-            return tab
+            if (self._code and self._clock() <= self._expires
+                    and hmac.compare_digest(encoded, self._code.encode("ascii"))):
+                self._spent = hashlib.sha256(self._code.encode("ascii")).hexdigest()
+                self._code = ""
+                tab = secrets.token_urlsafe(32)
+                self._tab_tokens.append(tab)
+                kind, result, data = "exchanged", tab, {"tab": fingerprint_of(tab)}
+            elif self._spent and hmac.compare_digest(hashlib.sha256(encoded).hexdigest().encode(), self._spent.encode()):
+                dropped = len(self._tab_tokens)
+                self._tab_tokens = []
+                kind, result, data = "replayed", None, {"dropped": dropped}
+        if kind is None:
+            return None
+        self._notify(kind, **data)
+        return result
+
+    def fingerprint_for(self, presented) -> str:
+        """The fingerprint of the token a request presented: its own for a tab token, the launch's for the
+        launch token (a script) or for anything else."""
+        if presented and isinstance(presented, str):
+            encoded = presented.encode("utf-8", "replace")
+            for tab in list(self._tab_tokens):
+                if hmac.compare_digest(encoded, tab.encode("ascii")):
+                    return fingerprint_of(tab)
+        return self.fingerprint
 
     @property
     def fingerprint(self) -> str:
         """A short name for the session that audit events and logs can carry without the secret."""
-        return hashlib.sha256(self.token.encode("ascii")).hexdigest()[:16]
+        return fingerprint_of(self.token)
 
     def matches(self, candidate) -> bool:
         """Constant time comparison against the launch token and every tab token; a missing or empty
@@ -131,6 +178,34 @@ class Session:
 def launch_url(port: int, code: str, host: str = "127.0.0.1") -> str:
     """The URL the launch prints. The code is in the fragment, which no request carries."""
     return f"http://{host}:{port}/#code={code}"
+
+
+def launch_file_path(state_dir: str, port: int) -> str:
+    return os.path.join(state_dir, f"mission-control-{port}.html")
+
+
+def write_launch_file(state_dir: str, port: int, code: str) -> str:
+    """An HTML page, readable by the console's user only, that sends the browser to the launch URL. Open
+    this file instead of passing the URL to a browser: the URL as an argument is readable by every
+    account through /proc, and the file's path is not a credential."""
+    import html
+    url = html.escape(launch_url(port, code), quote=True)
+    page = (f'<!doctype html>\n<meta charset="utf-8"><meta http-equiv="refresh" content="0; url={url}">\n'
+            f'<title>PrismPath Mission Control</title><p>Opening the console. <a href="{url}">Continue</a>.</p>\n')
+    os.makedirs(state_dir, mode=0o700, exist_ok=True)
+    path = launch_file_path(state_dir, port)
+    handle_fd, tmp_path = tempfile.mkstemp(dir=state_dir, prefix=".mission-control-", suffix=".tmp")
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(handle_fd, 0o600)
+        with os.fdopen(handle_fd, "w", encoding="utf-8") as handle:
+            handle.write(page)
+        os.replace(tmp_path, path)
+    except BaseException:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
+    return path
 
 
 def token_file_path(state_dir: str, port: int) -> str:
@@ -254,12 +329,15 @@ def check_bind_host(host: str, environ=None):
             f"session guard still serves only a loopback Host header.")
 
 
-def startup_lines(settings, session, token_path, log):
+def startup_lines(settings, session, token_path, log, launch_file=None):
     """What the launch prints. The URL carries a one time code in its fragment, never the token."""
     return [
         f"mission control ({'read-only' if settings.read_only else 'full'} posture)  proj={settings.proj}  "
         f"audit_root={log.current_root()[:16]}",
-        f"open {launch_url(settings.port, session.code)}  (one time code, good for {CODE_TTL_SECONDS} seconds)",
+        *([f"open {Path(launch_file).as_uri()}  (owner only; the code is good once, for {CODE_TTL_SECONDS} seconds)"]
+          if launch_file else []),
+        f"or paste into a browser that is already open: {launch_url(settings.port, session.code)}",
+        "never pass that URL to a browser as an argument: every account can read a command line",
         f"session {session.fingerprint}: token in {token_path} (owner only), sent as {TOKEN_HEADER}",
         (f"audit log signed by instance key {log.instance_key.fingerprint}, statements in {log.statements_path}"
          if log.signing else
