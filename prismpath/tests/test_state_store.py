@@ -139,7 +139,6 @@ def test_each_directory_store_write_is_synced_as_it_always_was(tmp_path, syncs):
     expect = [
         ("write", lambda: held.write("a.json", FORM, {"x": 1}), (1, 1)),
         ("write_bytes", lambda: held.write_bytes("b", b"x"), (1, 1)),
-        ("write_bytes without the directory", lambda: held.write_bytes("c", b"x", sync_dir=False), (1, 0)),
         ("remove", lambda: held.remove("b"), (0, 1)),
         ("remove of nothing", lambda: held.remove("nothing"), (0, 0)),
         ("put of a new blob", lambda: held.put(b"blob one"), (1, 1)),
@@ -162,8 +161,6 @@ def test_each_directory_store_write_syncs_in_order_and_on_the_right_directory(tm
          [("fsync", "dist/a.json.tmp"), ("replace", "dist/a.json.tmp", "dist/a.json"), ("fsync", "tmp0/dist")]),
         ("write_bytes", lambda: held.write_bytes("b", b"x"),
          [("fsync", "dist/b.tmp"), ("replace", "dist/b.tmp", "dist/b"), ("fsync", "tmp0/dist")]),
-        ("write_bytes without the directory", lambda: held.write_bytes("c", b"x", sync_dir=False),
-         [("fsync", "dist/c.tmp"), ("replace", "dist/c.tmp", "dist/c")]),
         ("remove", lambda: held.remove("b"), [("fsync", "tmp0/dist")]),
     ]
     name = canon.sha256_hex(b"blob")
@@ -217,6 +214,24 @@ def test_a_whole_life_of_a_pep_syncs_as_it_always_did(tmp_path, syncs):
     """Provisioning and two commits on a host PEP, every write of the PEP counted together (documents, blobs,
     the trust store, the audit log, the host's own files)."""
     counts, point = _measure(syncs, lambda: _dist.HostPep(tmp_path))
-    assert counts == (12, 9), "provisioning"
-    assert _measure(syncs, lambda: point.commit(_dist.image(5), seq=1))[0] == (26, 20), "first commit"
+    assert counts == (12, 10), "provisioning"
+    assert _measure(syncs, lambda: point.commit(_dist.image(5), seq=1))[0] == (26, 21), "first commit"
     assert _measure(syncs, lambda: point.commit(_dist.image(7), seq=2))[0] == (23, 19), "second commit"
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="the order is read from /proc")
+def test_a_trust_store_save_syncs_its_rename_so_a_crash_keeps_the_new_time_floor(tmp_path, ops):
+    """T1: the time floor only rises. Both ways the trust store is written sync the directory after the rename, so a
+    crash after the save returns cannot bring back an older trust.json with a lower floor."""
+    from prismpath.distribution.pep import save_trust
+    from prismpath.distribution.trust import TrustStore
+    held = DirStore(str(tmp_path / "dist"))
+    trust = TrustStore.with_keys([bytes(32)])
+    ops.clear()
+    save_trust(held, trust)
+    assert ops == [("fsync", "dist/trust.json.tmp"), ("replace", "dist/trust.json.tmp", "dist/trust.json"),
+                   ("fsync", f"{tmp_path.name}/dist")]
+    ops.clear()
+    trust.save(str(tmp_path / "dist" / "trust.json"))
+    assert ops == [("fsync", "dist/trust.json.tmp"), ("replace", "dist/trust.json.tmp", "dist/trust.json"),
+                   ("fsync", f"{tmp_path.name}/dist")]
