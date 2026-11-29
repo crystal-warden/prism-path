@@ -223,6 +223,7 @@ impl Python {
         let out = std::process::Command::new(&self.python)
             .arg("-c")
             .arg(script)
+            .env("PYTHONPATH", common::python_path_for_cross_language(&self.repo))
             .env("PP_REPO", &self.repo)
             .env("PP_IN", &input)
             .output()

@@ -222,6 +222,7 @@ prismpath/agent/hook_client.py
 prismpath/agent/landlock.py
 prismpath/agent/launcher.py
 prismpath/agent/local_route.py
+prismpath/agent/manifest_home.py
 prismpath/agent/mcp_map.py
 prismpath/agent/mcp_proxy.py
 prismpath/agent/observe.py
@@ -230,10 +231,13 @@ prismpath/agent/policy/agent_default.core.json
 prismpath/agent/policy/agent_default.policy.md
 prismpath/agent/policy/agent_default.rules.md
 prismpath/agent/policy/agent_review.core.json
+prismpath/agent/policy/agent_review.policy.md
 prismpath/agent/policy/agent_review.rules.md
 prismpath/agent/policy/agent_rules.core.json
+prismpath/agent/policy/agent_rules.policy.md
 prismpath/agent/policy/agent_rules.rules.md
 prismpath/agent/policy/agent_session.core.json
+prismpath/agent/policy/agent_session.policy.md
 prismpath/agent/policy/agent_session.rules.md
 prismpath/agent/profile.py
 prismpath/agent/rules.py
@@ -373,6 +377,7 @@ prismpath/gateway/policy/demo.routes.json
 prismpath/gateway/policy/demo.rules.md
 prismpath/gateway/proxy.py
 prismpath/gateway/reading.py
+prismpath/gateway/target.py
 prismpath/graph_export.py
 prismpath/guard.py
 prismpath/guard_ledger.py
@@ -510,8 +515,10 @@ prismpath/mission_control/status.py
 prismpath/model_check.py
 prismpath/nudges/APP_ARCHITECTURE.md
 prismpath/onion/__init__.py
+prismpath/onion/dir_store.py
 prismpath/onion/home.py
 prismpath/onion/keys.py
+prismpath/onion/memory_store.py
 prismpath/orchestration/__init__.py
 prismpath/orchestration/gates.py
 prismpath/orchestration/hermes_swarm.py
@@ -592,6 +599,7 @@ prismpath/portable/transparency_dev_consistency.json
 prismpath/ports/__init__.py
 prismpath/ports/information.py
 prismpath/ports/keys.py
+prismpath/ports/store.py
 prismpath/ports/target.py
 prismpath/predicates.py
 prismpath/prefilter.py
@@ -897,6 +905,7 @@ prismpath/tests/test_gates_infra_error.py
 prismpath/tests/test_gateway.py
 prismpath/tests/test_gateway_any_worker.py
 prismpath/tests/test_gateway_grants.py
+prismpath/tests/test_gateway_target.py
 prismpath/tests/test_gotchas_py_kernel.py
 prismpath/tests/test_governed_agent_guide.py
 prismpath/tests/test_grant_narrowing.py
@@ -929,6 +938,7 @@ prismpath/tests/test_llm_local.py
 prismpath/tests/test_lockfile.py
 prismpath/tests/test_lockfile_tree.py
 prismpath/tests/test_lsp.py
+prismpath/tests/test_manifest_migration.py
 prismpath/tests/test_manifest_seal.py
 prismpath/tests/test_merkle_consistency.py
 prismpath/tests/test_merkle_rfc6962.py
@@ -999,6 +1009,7 @@ prismpath/tests/test_signer_daemon.py
 prismpath/tests/test_sprint_config.py
 prismpath/tests/test_sprint_flow.py
 prismpath/tests/test_state_bound.py
+prismpath/tests/test_state_store.py
 prismpath/tests/test_swarm_exporter.py
 prismpath/tests/test_swarm_runner.py
 prismpath/tests/test_trail.py

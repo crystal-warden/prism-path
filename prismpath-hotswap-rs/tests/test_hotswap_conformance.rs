@@ -288,6 +288,7 @@ fn rust_signed_pack_verifies_in_python() {
         pubkey = pub_path,
     );
     let out = std::process::Command::new(&python)
+        .env("PYTHONPATH", common::python_path_for_cross_language(&repo))
         .arg("-c")
         .arg(&script)
         .output()

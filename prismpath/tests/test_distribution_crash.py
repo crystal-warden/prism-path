@@ -9,6 +9,7 @@ pytest.importorskip("cryptography")
 
 from prismpath import canon  # noqa: E402
 from prismpath.distribution import state_record  # noqa: E402
+from prismpath.onion.memory_store import MemoryStore  # noqa: E402
 from prismpath.tests import _dist  # noqa: E402
 
 STEPS = ("intent", "floor", "evidence", "active_record", "runtime", "cleanup")
@@ -63,12 +64,13 @@ def _one_policy(point, expect_seq):
     return pep
 
 
+@pytest.mark.parametrize("store", ("directory", "memory"))
 @pytest.mark.parametrize("step", STEPS + HOST_STEPS)
-def test_case_051_a_commit_killed_at_each_step_leaves_one_policy(tmp_path, monkeypatch, step):
+def test_case_051_a_commit_killed_at_each_step_leaves_one_policy(tmp_path, monkeypatch, step, store):
     """case_051: C4. Killed before the active record flips, the old release is active after a restart and the
     commit can be made again. Killed after, the new release is active, and the host's own record follows
     the PEP's, whatever step of its own install died."""
-    point = _dist.HostPep(tmp_path)
+    point = _dist.HostPep(tmp_path, store=MemoryStore() if store == "memory" else None)
     old, new = _dist.image(5), _dist.image(7)
     point.commit(old, seq=1)
     point.stage(new, 2)

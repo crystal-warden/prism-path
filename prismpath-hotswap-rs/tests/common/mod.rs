@@ -120,6 +120,12 @@ pub fn pack_path(dir: &Path, name: &str) -> String {
     dir.join("packs").join(format!("{name}.ppt")).to_str().unwrap().to_string()
 }
 
+/// The `PYTHONPATH` for a cross language leg: the caller's when set, else this checkout's root. The `.venv`'s
+/// editable install can point at another checkout, so without this the legs would run that tree's Python.
+pub fn python_path_for_cross_language(repo: &str) -> String {
+    std::env::var("PYTHONPATH").ok().filter(|value| !value.is_empty()).unwrap_or_else(|| repo.to_string())
+}
+
 /// The interpreter for the cross language legs: `PRISMPATH_PYTHON` when set, else the repository's
 /// `.venv`. `PRISMPATH_REQUIRE_CROSS_LANGUAGE` (any non empty value) is what CI sets: with it, a
 /// missing interpreter fails the test, because a leg that cannot run proves nothing. Without it a
@@ -141,7 +147,7 @@ pub fn python_for_cross_language(repo: &str, what: &str) -> Option<String> {
         "PRISMPATH_REQUIRE_CROSS_LANGUAGE is set but no Python was found ({python}); set PRISMPATH_PYTHON to an interpreter that can import prismpath and cryptography"
     );
     eprintln!(
-        "SKIPPED (not run): {what} needs Python; set PRISMPATH_PYTHON (or make {repo}/.venv) to run it. CI sets PRISMPATH_REQUIRE_CROSS_LANGUAGE so it cannot skip there."
+        "SKIPPED (not run): {what} needs Python; no Python that runs was found in PRISMPATH_PYTHON or at {repo}/.venv/bin/python. Set PRISMPATH_PYTHON to run it, and PRISMPATH_REQUIRE_CROSS_LANGUAGE=1 to make this a failure (CI does)."
     );
     None
 }

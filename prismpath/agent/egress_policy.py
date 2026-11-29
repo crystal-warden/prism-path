@@ -111,6 +111,14 @@ class PolicyGate:
                 refused = self._follow()
                 if refused is not None:
                     return False, refused
+            elif self.home is not None:
+                # a home that holds its key: the check the hook runs on every call (keys, attestation, the policy
+                # still the one this run decides with, the manifest's terms), at every connection
+                from prismpath.agent import manifest_home
+                try:
+                    manifest_home.check_home(self.home, self.policy.image)
+                except Exception:  # noqa: BLE001
+                    return False, "policy-lapsed"
             reading = self.reading(authority)
             raw = self.policy.reading_bytes(reading)
             decision = self.policy.decide(raw)

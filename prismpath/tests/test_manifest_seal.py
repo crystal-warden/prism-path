@@ -39,6 +39,14 @@ STREAM = "agent/demo"
 SIGNERS = [_dist.GEN.test_key("A")]
 
 
+@pytest.fixture
+def without_gateway_checks(monkeypatch):
+    """A manifest has one rules source, and no source passes both the agent's checks and the gateway's, since the
+    agent reads its classifier's fields and the gateway the HTTP reading's. These tests seal one source to both kinds
+    to exercise the sealing, so the gateway's compile checks (prismpath/gateway/target.py) are set aside for them."""
+    monkeypatch.delitem(policy_source.COMPILE_CHECKS, "gateway")
+
+
 def zones(*names) -> bytes:
     return canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-zones/1",
                                "protected": sorted(names)})
@@ -198,28 +206,57 @@ def test_a_side_file_no_target_reads_is_refused(owner):
 @pytest.mark.parametrize("key,value", [
     ("max_processes", "64"), ("timeout_s", "30"), ("shell_many", "20"), ("allowed_remotes", ""), ("ro_mounts", ""),
     ("toolchain_dirs", "workspace:.toolchain | /usr"), ("max_processes", "8"), ("local_model", "m"),
-    ("cc_freshness_s", "60"), ("grant_classes", "read"), ("cc_protected", "a"), ("cc_required_certainty", "certain"),
-    ("cc_engine_agreement", "2"), ("points", "tests"),
+    ("cc_freshness_s", "60"), ("grant_classes", "read"),
 ])
 def test_every_value_key_is_refused_until_a_pep_holds_it(owner, key, value):
     """The review's F1: the launcher runs 512 processes and calls of 120 to 600 seconds whatever a manifest says, and no
-    artifact carries any value key, so each is refused, today's defaults included."""
+    artifact carries these value keys, so each is refused, today's defaults included. `policy.points`,
+    `policy.cc_protected` and the Context Cloud requirements are carried (test_manifest_migration.py)."""
     with pytest.raises(Refused) as raised:
         seal.seal_manifest(owner.release(**{key: value}), SIGNERS)
     assert f"policy.{key}" in str(raised.value) and "no PEP holds this yet" in str(raised.value)
 
 
-def test_no_target_carries_a_value_key_and_the_shipped_manifest_writes_none():
-    assert all(not kind.manifest_values for kind in kinds.KINDS.values())
+def test_only_the_agent_carries_value_keys_and_the_shipped_manifest_writes_only_those():
+    assert {name for name, kind in kinds.KINDS.items() if kind.manifest_values} == {"agent"}
+    carried = set(kinds.KINDS["agent"].manifest_values)
+    assert carried == {"points", "cc_protected", "cc_required_certainty", "cc_engine_agreement"}
     shipped = pm.parse((POLICY / "agent_default.policy.md").read_text(encoding="utf-8"))
-    assert not set(shipped.values) & set(pm.VALUE_KEYS)
+    assert set(shipped.values) & set(pm.VALUE_KEYS) <= carried
 
 
-def test_a_gateway_release_needs_its_routes(owner):
+GATEWAY_POLICY = Path(__file__).resolve().parents[1] / "gateway" / "policy"
+GATEWAY_RULES = (GATEWAY_POLICY / "demo.rules.md").read_bytes()
+GATEWAY_IMAGE = (GATEWAY_POLICY / "demo.core.json").read_bytes()
+
+
+def test_a_gateway_release_is_sealed_from_the_gateway_source_with_its_checks_on(owner):
     from prismpath.gateway.reading import Routes
+    assert "gateway" in policy_source.COMPILE_CHECKS
+    gateway = dict(rules=GATEWAY_RULES, image=GATEWAY_IMAGE)
     with pytest.raises(Refused) as raised:
-        seal.seal_manifest(owner.release(targets="gateway"), SIGNERS)
+        seal.seal_manifest(owner.release(targets="gateway", **gateway), SIGNERS)
     assert "route table" in str(raised.value)
+    routes = Routes.from_doc({"routes": [{"match": "/api/*", "class": "api"}]}).canonical()
+    release = owner.release(2, targets="gateway", side={"routes": routes}, **gateway)
+    result = seal.seal_manifest(release, SIGNERS)
+    assert sorted(by_artifact(result, "gateway")) == ["gateway.routes", "policy.core"]
+    assert set(result.releases) == {"gateway"}
+
+
+def test_a_manifest_naming_agent_and_gateway_is_refused_with_the_target_check(owner):
+    """One rules source cannot satisfy the agent's fields and the gateway's, so the check refuses the pair."""
+    routes = canon.canon2_bytes({"routes": [{"match": "/api/*", "class": "api"}]})
+    for kwargs in ({}, dict(rules=GATEWAY_RULES, image=GATEWAY_IMAGE)):
+        done = manifest_cli.examine(str(owner.write(3, targets="agent | gateway", side={"routes": routes,
+                                    "egress_hosts": HOSTS}, **kwargs)), [owner.pub])
+        assert done.release is None and "target-check" in {f.code for f in done.findings}
+    done = manifest_cli.examine(str(owner.write(4, targets="gateway", side={"routes": routes})), [owner.pub])
+    assert [f.code for f in done.findings].count("target-check") > 0 and "gateway:" in done.findings[0].message
+
+
+def test_a_mixed_release_is_sealed_when_the_gateway_checks_are_set_aside(owner, without_gateway_checks):
+    from prismpath.gateway.reading import Routes
     routes = Routes.from_doc({"routes": [{"match": "/api/*", "class": "api"}]}).canonical()
     release = owner.release(2, targets="gateway | agent", side={"routes": routes, "egress_hosts": HOSTS})
     result = seal.seal_manifest(release, SIGNERS)
@@ -317,7 +354,7 @@ def test_a_target_that_cannot_decide_is_not_sealed_from_a_manifest(owner, monkey
     assert "cannot decide larger" in str(raised.value)
 
 
-def test_mixed_targets_that_replace_different_policies_are_refused(owner, tmp_path):
+def test_mixed_targets_that_replace_different_policies_are_refused(owner, tmp_path, without_gateway_checks):
     first = owner.release(side={"egress_hosts": HOSTS})
     held = _held(tmp_path, first)
     from prismpath.gateway.reading import Routes
@@ -471,7 +508,7 @@ def test_the_flag_form_still_seals_and_says_it_is_deprecated(tmp_path):
     assert code == 2 and "--body" in err and "--seq" in err
 
 
-def test_a_controller_stores_both_releases_of_a_mixed_manifest_at_one_seq(owner, tmp_path):
+def test_a_controller_stores_both_releases_of_a_mixed_manifest_at_one_seq(owner, tmp_path, without_gateway_checks):
     from prismpath.distribution import trust
     from prismpath.distribution.controller import Controller
     from prismpath.gateway.reading import Routes

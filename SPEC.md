@@ -566,6 +566,13 @@ written `refuse_<code>`) is a flow and parses as one.
 declared field is one the agent's classifier reads with the kind it gives it, the required fields are
 declared, every change to a control file and every connection but the model's API is refused, and a
 sandbox profile can be built. docs/guides/writing-agent-rules.md lists the fields and their values.
+`--target gateway` runs the gateway's checks (`prismpath/gateway/target.py`): the declared fields are the seven fields
+of the HTTP reading, with `workload` when the policy reads it, each of the kind the reading gives it, every value a rule
+names is one of the reading's classes, and a category that lists values lists the reading's own. `--target cfs` runs the
+cFS app's checks (`integrations/cfs/target.py`): every declared field is a field of the app's reading layout with its
+kind and bounds, every layout field is declared, no rule acts as a route, and a table can be built within its bounds.
+Each kind registers its checks with the target registry, and the kernel imports none of them. The cFS kind is loaded
+from a source tree only when `--target cfs` is asked for.
 
 ## 10. Policy manifests
 
@@ -628,8 +635,9 @@ Normatively, as follows.
   `policy.ro_mounts` (lists of host path: absolute, `~/` under the home, or `workspace:` under the workspace, no `..`),
   `policy.grant_classes` (list of `[a-z][a-z0-9_]{0,31}`) and `policy.local_model` (word). A key
   that is absent has no value here. The grammar applies no default, a default belongs to the target that reads the
-  key. The grammar reads every value key, and the sealing tool refuses each one no target carries yet (below), which in
-  this version is all of them, so a manifest to be sealed writes none.
+  key. The grammar reads every value key, and the sealing tool refuses each one no target carries yet (below). An agent
+  home that records a manifest (below) holds `policy.max_processes` and `policy.local_model` as the process limit and
+  the local model route of `prismpath agent run`, and refuses the other values.
 - **Context Cloud.** `policy.cc_protected` (list of names as `agent.zones` holds them: 1 to 512 characters of `[A-Za-z0-9_.:@-]`, no `/`, at most 10,000), `policy.cc_index` with `policy.cc_index_sha256`,
   `policy.cc_freshness_s` (1 and up, the oldest index a reading may use), `policy.cc_required_certainty` (`certain`
   or `likely`) and `policy.cc_engine_agreement` (1 to 64, the engines that must agree, Context Cloud's own answer counting as one). The grammar reads them. What
@@ -644,9 +652,10 @@ Normatively, as follows.
   and `prismpath policy compile --target agent` refuses it, on the line of the field, unless it is given `--point`. A policy
   that allows a reading with `tests_pass` at `not_run` that it refuses at `false` is refused too. `tests_pass` true is never enough
   alone, and the five facts were proven together with `reaches_protected` and `unknown_reason`, so a policy that reads them should also
-  require `zone_reach == "none"`. The sealing tool refuses `policy.points` with "no PEP holds this yet": no artifact of a
-  release carries the points and no PEP builds its policy with them, so a release sealed from it would be read without
-  the points it names.
+  require `zone_reach == "none"`. `policy.points` names exactly the points whose fields the rules declare: the agent
+  kind builds every policy with the points its image's evidence fields name, so the `policy.core` itself carries them,
+  and the sealing tool and an agent home refuse a manifest whose `policy.points` names more or fewer. A policy built so
+  from its image alone is held to the same check of its rules over evidence fields (below) as the compile holds it.
 - **Context Cloud certainty.** The `contextcloud` point supplies two fields besides `zone_reach`. `cc_certainty` is
   `none`, `likely`, `certain` or `unknown`: Context Cloud's strongest answer over the file's functions (`certain` for a
   file that defines protected code). It reads `unknown` on every error, a missing or stale index, an untrusted program
@@ -666,10 +675,14 @@ Normatively, as follows.
   every `certain` and `likely` answer reads `unknown` until Context Cloud reports that many engines). That narrows
   the decision only for a policy that treats `zone_reach` `unknown` at least as strictly as `protected`; a policy that
   refuses `protected` and escalates `unknown` is loosened by a stricter requirement, so a release that carries a
-  requirement must hold that condition (the dominance check applied to `zone_reach`), which the wiring has to enforce.
-  The defaults, `likely` and 1, are what the point always read. The point reads the requirements as constructor
-  arguments, read only afterwards; no manifest carries them to a running agent yet, and the sealing tool still
-  refuses the keys.
+  requirement must hold that condition (the dominance check applied to `zone_reach`), and an agent home refuses a
+  manifest with a stricter requirement whose policy does not. The defaults, `likely` and 1, are what the point always
+  read. The point reads the requirements as constructor arguments, read only afterwards, and every caller builds it
+  from the terms of the policy in force, the action floor's point included. The classifier reads `cc_certainty` and
+  `cc_engine_agreement` off the point for a policy that declares them, with `zone_reach` from the same answer for each
+  path: over several paths each of the two is the paths' common answer, and its restrictive value (`unknown`, 0) when
+  the paths disagree, since the dominance check orders only the restrictive value below the others. No artifact of a release carries a requirement, so the sealing tool carries them only at the
+  defaults every agent PEP runs, and a release can never loosen one.
 - **Domain.** `policy.domain` is reserved, and written it is an error. The domain of a release is the rules
   source's own typed `field.<name>:` lines, which `policy.rules_sha256` already signs, so a second statement of it
   could only repeat them or contradict them. The floor and ceiling per field it was meant to carry bound what a later
@@ -709,16 +722,22 @@ image sealed is the compiled image, never the image file's bytes.
   (`policy.image_sha256`), `replaces` and `widens`. `agent` is its `policy.core` and its `egress.hosts`, and
   `agent.zones` when the manifest names zones. `gateway` is its `policy.core` and its `gateway.routes`, and
   `identity.bundle` and `identity.map` when the policy reads `workload` (ID3). A side file is its artifact's body byte
-  for byte and is read as that artifact reads it.
+  for byte and is read as that artifact reads it. The targets of one manifest share one rules source, and the source
+  must pass the checks of each target's kind (`prismpath policy compile --target`). The agent reads its classifier's
+  fields and the gateway the HTTP reading's, which no one source declares both of, so a manifest that names `agent` and
+  `gateway` is refused at `check` and at `seal` with `target-check` findings.
 - **An absent key.** No `policy.egress_hosts` seals the empty host list, the least a release can reach. No
   `policy.zones` seals no `agent.zones`: the release declares no zone and its release id signs that absence (section 3
   of the distribution spec). That protects nothing, so it is larger than any release that had zones, and the tool
   finds it so (W7) and prints it. A gateway with no `policy.routes` is refused, since it has no route table to fall back
   on. A side file no target reads is refused, and so is every value key no target carries: a signed key no PEP holds
-  would read as enforced. In this version no target carries a value key. `policy.max_processes`, `policy.timeout_s`,
-  `policy.shell_many`, `policy.toolchain_dirs`, `policy.ro_mounts`, `policy.allowed_remotes`, `policy.local_model`,
-  `policy.grant_classes` and every `policy.cc_*` key are refused with "no PEP holds this yet", because no artifact of a
-  release holds them and the launcher runs values of its own. They are wired into what a PEP holds in a later version.
+  would read as enforced. The agent carries `policy.points` in its `policy.core` (exactly the points the image reads),
+  `policy.cc_protected` in its `agent.zones` (every name must be in the `policy.zones` file, since the release holds
+  the union only there), and `policy.cc_required_certainty` and `policy.cc_engine_agreement` only at `likely` and 1.
+  `policy.max_processes`, `policy.timeout_s`, `policy.shell_many`, `policy.toolchain_dirs`, `policy.ro_mounts`,
+  `policy.allowed_remotes`, `policy.local_model`, `policy.grant_classes`, `policy.cc_index` and
+  `policy.cc_freshness_s` are refused with "no PEP holds this yet", because no artifact of a release holds them and the
+  launcher of a home that follows a stream runs values of its own.
 - **Times.** `not_before` is `policy.not_before`, else the signing time, and `expires` is the end `policy.expires`
   or `policy.valid_days` gives. So the same manifest and the same held state seal to the same envelopes. (With
   `widens: yes` and no `policy.replaces`, `replaces` comes from the held state, so another held state gives another
@@ -753,6 +772,56 @@ image sealed is the compiled image, never the image file's bytes.
   and prints a note that it is deprecated in favour of `--manifest`. With `--manifest` no release flag is given:
   `--artifact`, `--body`, `--stream`, `--seq`, `--target`, `--not-before`, `--expires`, `--release`, `--policy`,
   `--replaces`, `--widens`, `--yes`, `--meta`, `--qualification` and `--ceiling` each exit 2.
+
+**An agent home recorded from a manifest.** `prismpath agent init --policy NAME.policy.md` records a manifest in a home
+that holds its own authority key. The manifest and every file it names are copied into the home's `manifest/`
+directory, the copy is signed there with the home's authority key at the version `policy.seq` (the owner of such a home
+is its authority, as `init` already attests the image it records), and the copy is held to the release check with the
+agent as its only target before the image it names is recorded. Every load of the home (the hook, `agent run`, the
+action floor, `agent zones`) verifies the copy again: its signature under the home's authority key, the image it names
+is the one recorded, every side file is the one its hash says, and the release is in force. A copy that does not hold
+refuses every call. The home runs under the manifest's terms: `policy.points` (exactly the points the image reads), the
+Context Cloud requirements, the union of `policy.cc_protected`, the `policy.zones` file and the zone file `agent zones
+set` signs, `policy.egress_hosts` as the hosts `agent run` allows, and `policy.max_processes` and `policy.local_model`
+for `agent run`. Every other value key, `policy.cc_index` and `policy.cc_freshness_s` are refused, since nothing in
+the home holds them. A policy that declares an evidence field is recorded only from a manifest. `agent zones set` in
+such a home also writes the protected names as the manifest's zone file and signs the copy again. Recording a starter or
+a rules file afterwards removes the manifest. `init` names the keys the new policy loosens against the recorded
+terms (a manifest's, or the defaults a starter or rules file runs under), and records it all the same: the list is
+information only, and refusing a looser manifest is left to the owner. The copy is bound to the home: the attestation of
+the image names the copy's sha256 (`meta.manifest_sha256` of its `policy.core` envelope), so a copy that is missing,
+put back from before or half written, and a copy no attestation names, each refuse every call and never read as the
+default terms. The home also keeps a floor, `manifest.floor.json`, signed with its authority key: the highest seq it
+recorded for each stream, a generation, and the manifest in force ("" once the home records a starter or rules file
+over its manifest). Every write of the floor is a new generation, and the attestation written with it carries the same
+generation (its envelope's `seq`; 1 for a home that never held a manifest). Once the floor exists the home has held a
+manifest, and an attestation that is missing, does not verify, is of another generation or names another manifest
+than the floor's, a copy that is missing or whose seq is not the floor's, and a changed policy file each refuse every
+call; an attestation of a generation above 1 with no signed floor refuses too, whether it names a manifest or the home
+left its manifest on purpose. `init` refuses a manifest whose seq is below the floor's for its stream and takes one at
+the same seq (as the sealing tool's floor does), and `agent zones set` writes a new generation, so the copy from before
+it is refused at the same seq. `init` checks all of this before it writes anything, so a refused `init` changes
+nothing. A floor that does not verify (damaged, or signed by an authority key that is gone) refuses every command but
+one: `prismpath agent init --policy FILE --reset-floor`, which refuses unless the floor fails to verify, keeps the
+discarded floor beside a notice `agent status` shows until it is removed, and records the policy with a new floor.
+What the home cannot tell from inside: a whole set of files it signed earlier (floor, attestation, copy and policy file
+of one earlier time) put back together, and a home emptied of its floor, attestation and copy and initialised again.
+Neither needs the authority key, only write access to the home and its own older files. Closing them needs a witness
+held outside the home, for example the last generation reported to the distribution controller and checked against
+it, which this version does not build. A plain `agent init` in a
+home that holds or has held a manifest whose terms no longer verify (its release ended, a file changed, a file is
+missing) changes nothing and says to run `agent init --policy` again; a policy recorded over such a manifest reports
+`unverified` and what it loosens against the copy's terms as they read. The MCP proxy and the egress gate of `agent
+run` run the hook's check for every call (the keys, the attestation, the recorded policy is still the one the run
+decides with, and the manifest's terms), and the MCP proxy reads the same zone point. What `agent run` fixes at launch
+is not read again: the agent sandbox's process limit, the hosts the egress gate allows, the local model route, the
+sandbox profile and the zone control paths the launcher binds. The four
+starters ship a manifest each (`agent_default.policy.md`, `agent_rules.policy.md`, `agent_review.policy.md`,
+`agent_session.policy.md`) with today's defaults. `prismpath agent run --allow-host`, `--local-model`,
+`--max-processes` and `--ro` change what a run allows by a value no signature names: each one given is said on stderr
+and marks every receipt the run's hook writes (`uncovered`, the sorted flags, beside the reading on the journal line
+and outside the sealed root). `agent verify` and `agent status` report the marked receipts of each run. A line without
+the mark is byte for byte what it was before the mark existed.
 
 ---
 
