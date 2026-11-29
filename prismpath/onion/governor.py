@@ -89,7 +89,7 @@ class Governor:
         the decision after it is made and before the receipt is written. A reading the policy cannot decide is a
         refusal whose failure says the `subject` could not be decided."""
         try:
-            raw = self.policy.reading_bytes(dict(reading))
+            raw = self.policy.reading_bytes(reading)
             decision = self.policy.decide(raw)
         except Exception as exc:   # noqa: BLE001 - what cannot be decided is refused
             return refused(f"the {subject} could not be decided ({type(exc).__name__}: {exc})", exc)

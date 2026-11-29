@@ -262,3 +262,36 @@ def test_the_gateway_forwards_nothing_whose_receipt_cannot_be_written(tmp_path, 
     finally:
         server.shutdown()
         server.server_close()
+
+
+# ------------------------------------------------------------------- what main recorded, byte for byte
+def test_a_reading_that_is_not_an_object_is_decided_and_receipted_as_main_did(tmp_path):
+    """The governor hands the reading to the policy as it was given. At the gateway a list reading is the core's
+    refusal `reading:not-object` (100) with a receipt over the bytes `[]`, the journal line main wrote."""
+    import hashlib
+    from prismpath.agent import dist_kind  # noqa: F401 - registers the agent kind, whose domain the gateway's policy is checked against
+    from prismpath.gateway import cli as gateway_cli, proxy as gateway_proxy, reading as gateway_reading
+    home = tmp_path / "gw"
+    assert gateway_cli.init(home, None, out=io.StringIO()) == 0
+    gateway = gateway_proxy.Gateway("http://127.0.0.1:9", gateway_reading.Routes.load(gateway_cli.DEMO_ROUTES), home,
+                                    session="list")
+    outcome = gateway.decide([])
+    assert (outcome.kind, outcome.cause, outcome.code, outcome.receipt, outcome.failure) == \
+        ("refuse", "reading:not-object", 100, 0, None)
+    line = (gateway.run.dir / run_store.JOURNAL).read_bytes()
+    assert canon2.loads(line.rstrip(b"\n"))["reading"] == "5b5d"
+    assert hashlib.sha256(line).hexdigest() == "c9de63cf0b42ab7403bfd4a7c8adf8f72c6070275cea8865609f4107a72cf9be"
+
+
+def test_a_store_built_with_no_fold_reads_the_session_state_as_main_did(tmp_path):
+    """`session_state.read` opens each run with the agent fold itself, so a store built as `RunStore(root)` gives the
+    session's real state and the count to expect, not the most restrictive state."""
+    policy = policymod.Policy.load(policymod.starter_path("session"))
+    store = run_store.RunStore(tmp_path)
+    raw = policy.reading_bytes({**READ, "tool": "run_command", "command_class": "read_only",
+                                **session_state.FRESH})
+    run = store.open("s", policy.image)
+    run.append(raw, policy.decide(raw).verdict)
+    fields, held = session_state.read(store, "s")
+    assert held == 1 and fields == session_state.derive(run.snapshot()[1]) == session_state.FRESH
+    assert session_state.read(store, "s") == session_state.read(session_state.store(tmp_path), "s")

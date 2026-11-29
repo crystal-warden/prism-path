@@ -142,7 +142,7 @@ def read(store, session: str, launch: Sequence[str] = ()) -> Tuple[Dict[str, str
         for name in [*(other for other in launch if other != session), session]:
             if not (store.root / run_module.run_dir_name(name)).exists():
                 continue            # a session with no run directory has not begun
-            run = store.get(name)
+            run = run_module.Run.existing(store.root, name, FOLD)     # with the agent fold, however the store was built
             count, more = run.session_counts()
             if (run.dir / run_module.TORN).exists():
                 # a writer was killed inside an append: its call may have run with no receipt, so the history is incomplete
