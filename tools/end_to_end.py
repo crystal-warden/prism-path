@@ -273,7 +273,7 @@ def mission_control_chain(work: Path, report: dict) -> None:
 
     def post(path, payload):
         # the console's session token, read from the owner only file it writes in its state directory
-        request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", "X-PrismPath-Session": session.get("token", "")}, method="POST")
+        request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}", "X-PrismPath-Session": session.get("token", "")}, method="POST")
         with urllib.request.urlopen(request, timeout=20) as response:
             return json.loads(response.read())
     try:

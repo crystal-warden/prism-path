@@ -16,7 +16,7 @@ import { policyRequest, qualityRequest, renderFanouts, renderQueueItems, startRe
 import { proofRequest, renderAuditView } from "../auditing.mjs";
 import { formatToolResult, renderPickerOptions } from "../panels.mjs";
 import { parseEvent, splitFrames } from "../events.mjs";
-import { apiUrl, configureTransport, getJson, postJson, SESSION_HEADER } from "../transport.mjs";
+import { apiUrl, configureTransport, EXCHANGE_PATH, getJson, openSession, postJson, SESSION_HEADER } from "../transport.mjs";
 
 const text = markup => markupOf(markup);
 
@@ -207,4 +207,33 @@ test("every request carries the session token and a body that is not JSON comes 
   assert.equal(seen[1].init.headers[SESSION_HEADER], "tok");
   assert.equal(seen[1].init.body, '{"reach":["x"]}');
   assert.equal(apiUrl(PATHS.status), "/api/v1/status");
+});
+
+function fakeStorage() {
+  const map = new Map();
+  return { getItem: key => (map.has(key) ? map.get(key) : null), setItem: (key, value) => map.set(key, value) };
+}
+
+test("the launch code is read from the fragment, stripped from the address, traded once and the token kept per tab", async () => {
+  const storage = fakeStorage();
+  const stripped = [];
+  const calls = [];
+  const history = { replaceState: (...args) => stripped.push(args) };
+  const fetch = async (url, init) => {
+    calls.push({ url, init });
+    return { ok: true, json: async () => ({ token: "tab-token" }) };
+  };
+  const token = await openSession({ location: { hash: "#code=abc%2B1", pathname: "/", search: "" }, history, storage, fetch });
+  assert.equal(token, "tab-token");
+  assert.deepEqual(stripped, [[null, "", "/"]]);
+  assert.equal(calls[0].url, EXCHANGE_PATH);
+  assert.equal(calls[0].init.body, '{"code":"abc+1"}');
+  // a reload has no fragment and takes the token kept for this tab, with no exchange
+  const again = await openSession({ location: { hash: "", pathname: "/", search: "" }, history, storage, fetch });
+  assert.equal(again, "tab-token");
+  assert.equal(calls.length, 1);
+  // a refused code leaves a tab with nothing
+  const none = await openSession({ location: { hash: "#code=x", pathname: "/", search: "" }, history, storage: fakeStorage(),
+    fetch: async () => ({ ok: false, json: async () => ({}) }) });
+  assert.equal(none, "");
 });

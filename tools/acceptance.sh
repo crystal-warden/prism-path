@@ -229,9 +229,9 @@ assert flow.exists(), "the pack gate prepares the project"
 env = dict(os.environ, MC_PROJ=str(project), MC_PORT="9917", MC_SCAN=str(project / "status.json"), LLM_BASE="http://127.0.0.1:9/v1", LLM_MODEL="none")
 env.pop("MC_AUDIT", None)
 state_home = Path(os.environ["XDG_STATE_HOME"]); env["XDG_STATE_HOME"] = str(state_home)
-server = subprocess.Popen([sys.executable, "-m", "prismpath.mission_control"], env=env, cwd=str(out), stdout=open(out / "mc-server.log", "w"), stderr=subprocess.STDOUT)
+server = subprocess.Popen([sys.executable, "-m", "prismpath.mission_control"], env=env, cwd=str(out), stdout=os.fdopen(os.open(out / "mc-server.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w"), stderr=subprocess.STDOUT)
 # The console writes its session token, owner only, into its state directory; a script on the same
-# machine reads it there and sends it in the session header (the page gets it as a cookie from the launch URL).
+# machine reads it there and sends it in the session header (the page trades the launch URL's one time code for a tab token).
 def token_of(port):
     return (state_home / "prismpath" / f"mission_control-{port}.session").read_text().strip()
 TOKEN = {}
@@ -240,7 +240,7 @@ def get(path, headers=None):
     with urllib.request.urlopen(request, timeout=5) as response:
         return response.status, response.read()
 def post(path, payload):
-    request = urllib.request.Request(f"http://127.0.0.1:9917{path}", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", "X-PrismPath-Session": TOKEN.get("t", "")}, method="POST")
+    request = urllib.request.Request(f"http://127.0.0.1:9917{path}", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", "Origin": "http://127.0.0.1:9917", "X-PrismPath-Session": TOKEN.get("t", "")}, method="POST")
     with urllib.request.urlopen(request, timeout=20) as response:
         return response.status, json.loads(response.read())
 def refused(path, headers):
@@ -256,7 +256,18 @@ try:
     else: raise SystemExit("mission control did not start; see mc-server.log")
     token_file = state_home / "prismpath" / "mission_control-9917.session"
     assert os.name == "nt" or token_file.stat().st_mode & 0o777 == 0o600, oct(token_file.stat().st_mode)
-    assert f"/?token={TOKEN['t']}" in (out / "mc-server.log").read_text(), "the launch did not print the launch URL"
+    launch_log = out / "mc-server.log"
+    assert os.name == "nt" or launch_log.stat().st_mode & 0o777 == 0o600, "the console log holds the launch code and must be owner only"
+    assert TOKEN["t"] not in launch_log.read_text(), "the launch printed the session token"
+    code = launch_log.read_text().split("/#code=", 1)[1].split()[0]
+    def exchange(value):
+        request = urllib.request.Request("http://127.0.0.1:9917/session/exchange", data=json.dumps({"code": value}).encode(), headers={"Content-Type": "application/json", "Origin": "http://127.0.0.1:9917"}, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status
+        except urllib.error.HTTPError as error:
+            return error.code
+    assert exchange("wrong") == 403 and exchange(code) == 200 and exchange(code) == 403, "the launch code is not one time"
     assert refused("/api/v1/status", {}) == 403, "an API request without the session header was served"
     assert refused("/api/v1/status", {"X-PrismPath-Session": TOKEN["t"], "Host": "evil.example:9917"}) == 403, "a foreign Host was served"
     assert refused("/api/v1/status", {"X-PrismPath-Session": TOKEN["t"], "Origin": "http://evil.example"}) == 403, "a foreign Origin was served"
@@ -299,7 +310,7 @@ try:
             second = token_of(9918)
             with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:9918/api/v1/status", headers={"X-PrismPath-Session": second}), timeout=5): break
         except Exception: time.sleep(0.2)
-    request = urllib.request.Request("http://127.0.0.1:9918/api/v1/sprint/start", data=json.dumps({"proj": str(project), "agent": "served", "seconds": 1, "max_iters": 1}).encode(), headers={"Content-Type": "application/json", "X-PrismPath-Session": second}, method="POST")
+    request = urllib.request.Request("http://127.0.0.1:9918/api/v1/sprint/start", data=json.dumps({"proj": str(project), "agent": "served", "seconds": 1, "max_iters": 1}).encode(), headers={"Content-Type": "application/json", "Origin": "http://127.0.0.1:9918", "X-PrismPath-Session": second}, method="POST")
     with urllib.request.urlopen(request, timeout=20) as response:
         assert response.status == 200
     time.sleep(2)

@@ -72,6 +72,7 @@ def raw(proj, tmp_path, monkeypatch):
 @pytest.fixture
 def client(raw):
     raw.headers[HEADER] = _token()
+    raw.headers["Origin"] = _origin()
     return raw
 
 
@@ -122,7 +123,8 @@ def test_a_foreign_host_is_refused_on_every_route(client, host):
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "[::1]"])
 def test_each_loopback_spelling_of_the_bound_port_is_served(client, host):
-    response = client.get(API_V1 + "/status", headers={"Host": f"{host}:{core.SETTINGS.port}"})
+    response = client.get(API_V1 + "/status", headers={"Host": f"{host}:{core.SETTINGS.port}",
+                                                                "Origin": f"http://{host}:{core.SETTINGS.port}"})
     assert response.status_code == 200, response.text
 
 
@@ -168,52 +170,116 @@ def test_the_token_compare_is_exact(tmp_path):
 
 
 # ── the page carries the token, the response headers carry the policy ─────────────────────────
-def _no_token_anywhere(response):
-    assert _token() not in response.text
-    assert all(_token() not in f"{name}: {value}" for name, value in response.headers.items())
+EXCHANGE = "/session/exchange"
 
 
-def test_the_page_without_the_token_holds_no_token_and_no_session_meta(raw):
-    for path in ("/", "/index.html"):
+def _fresh(**kwargs):
+    """A console of its own, with a session whose clock the test controls."""
+    live = session.Session.mint(**kwargs)
+    return app_module.create_app(read_only=False, session=live), live
+
+
+def _own(application):
+    return TestClient(application, base_url=_origin(), headers={"Origin": _origin()})
+
+
+def test_the_page_holds_no_token_and_no_code_and_sets_no_cookie(raw):
+    live = app_module.app.state.session
+    for path in ("/", "/index.html", "/?code=" + live.code, "/?token=" + live.token):
         page = raw.get(path)
-        assert page.status_code == 200 and "Open the console from the URL it printed" in page.text
-        _no_token_anywhere(page)
+        assert page.status_code == 200
+        everything = page.text + "".join(f"{k}: {v}" for k, v in page.headers.items())
+        assert live.token not in everything and live.code not in everything
         assert "prismpath-session" not in page.text and "set-cookie" not in page.headers
-    for wrong in ("", "nope", _token()[:-1], _token() + "x"):
-        refused = raw.get("/", params={"token": wrong}, follow_redirects=False)
-        assert refused.status_code == 200 and "Open the console" in refused.text and "set-cookie" not in refused.headers
-        _no_token_anywhere(refused)
     with open(os.path.join(core.SETTINGS.package_dir, "static", "index.html"), encoding="utf-8") as shipped:
         assert "prismpath-session" not in shipped.read()
 
 
-def test_the_right_token_redirects_to_the_bare_path_and_sets_the_cookie(raw):
-    sent = raw.get("/", params={"token": _token()}, follow_redirects=False)
-    assert sent.status_code in (302, 303, 307) and sent.headers["location"] == "/"
-    cookie = sent.headers["set-cookie"]
-    assert cookie.startswith(f"{session.COOKIE_NAME}={_token()}")
-    lowered = cookie.lower()
-    assert "httponly" in lowered and "samesite=strict" in lowered and "path=/" in lowered
-    assert "secure" not in lowered.replace("samesite", "")
-    assert sent.headers["cache-control"] == "no-store"
-    # with the cookie the page is the console, and still holds no token
-    page = raw.get("/", headers={"Cookie": f"{session.COOKIE_NAME}={_token()}"})
-    assert 'name="prismpath-posture"' in page.text and "Open the console" not in page.text
-    _no_token_anywhere(page)
+def test_the_code_works_once_and_never_again():
+    application, live = _fresh()
+    code, client = live.code, _own(application)
+    first = client.post(EXCHANGE, json={"code": code})
+    assert first.status_code == 200 and first.headers["cache-control"] == "no-store"
+    tab = first.json()["token"]
+    assert tab != live.token and tab != code
+    assert "set-cookie" not in first.headers
+    assert client.get(API_V1 + "/status", headers={HEADER: tab}).status_code == 200
+    again = client.post(EXCHANGE, json={"code": code})
+    assert again.status_code == 403 and tab not in again.text
+    assert live.code == ""
 
 
-def test_a_write_with_the_cookie_works_with_the_header_works_and_with_neither_is_refused(raw, proj):
+def test_a_wrong_used_and_expired_code_are_refused_alike():
+    now = [1000.0]
+    application, live = _fresh(ttl=120, clock=lambda: now[0])
+    client = _own(application)
+    wrong = client.post(EXCHANGE, json={"code": "nope"})
+    assert wrong.status_code == 403
+    assert client.post(EXCHANGE, json={}).status_code == 403 and client.post(EXCHANGE, content=b"x").status_code == 403
+    assert client.post(EXCHANGE, json={"code": live.token}).status_code == 403      # the API token is not the code
+    now[0] += 119
+    assert client.post(EXCHANGE, json={"code": live.code}).status_code == 200       # a wrong guess did not spend it
+    used = client.post(EXCHANGE, json={"code": "x"})
+    other, other_live = _fresh(ttl=120, clock=lambda: now[0])
+    now[0] += 121
+    expired = _own(other).post(EXCHANGE, json={"code": other_live.code})
+    assert wrong.content == used.content == expired.content and expired.status_code == 403
+
+
+def test_the_exchange_needs_the_host_and_the_origin():
+    application, live = _fresh()
+    body = {"code": live.code}
+    bare = TestClient(application, base_url=_origin())
+    assert bare.post(EXCHANGE, json=body).status_code == 403                          # no Origin
+    for origin in ("http://evil.example", "null", "http://127.0.0.1:1", "http://localhost:" + _origin().split(":")[-1]):
+        assert bare.post(EXCHANGE, json=body, headers={"Origin": origin}).status_code == 403, origin
+    assert bare.post(EXCHANGE, json=body, headers={"Origin": _origin(), "Host": "evil.example"}).status_code == 403
+    assert live.code, "none of the refused requests spent the code"
+    assert _own(application).post(EXCHANGE, json=body).status_code == 200
+
+
+def test_a_token_with_a_foreign_host_or_a_missing_or_foreign_origin_is_refused(raw):
     stop = API_V1 + "/sprint/stop"
-    assert raw.post(stop).status_code == 403
-    assert raw.post(stop, headers={"Cookie": f"{session.COOKIE_NAME}=wrong"}).status_code == 403
-    assert raw.post(stop, headers={"Cookie": f"{session.COOKIE_NAME}={_token()}"}).status_code == 200
-    assert raw.post(stop, headers={HEADER: _token()}).status_code == 200
+    ok = {HEADER: _token(), "Origin": _origin()}
+    assert raw.post(stop, headers={HEADER: _token()}).status_code == 403              # a write without an Origin
+    assert raw.post(stop, headers={HEADER: _token(), "Origin": "http://evil.example"}).status_code == 403
+    assert raw.post(stop, headers={**ok, "Host": "evil.example"}).status_code == 403
+    assert raw.post(stop, headers=ok).status_code == 200
+    assert raw.get(API_V1 + "/status", headers={HEADER: _token()}).status_code == 200  # a read needs no Origin
+    assert raw.get(API_V1 + "/status", headers={HEADER: _token(), "Origin": "http://evil.example"}).status_code == 403
 
 
-def test_host_and_origin_are_still_refused_with_the_cookie(raw):
-    cookie = {"Cookie": f"{session.COOKIE_NAME}={_token()}"}
-    assert raw.post(API_V1 + "/sprint/stop", headers={**cookie, "Host": "evil.example"}).status_code == 403
-    assert raw.post(API_V1 + "/sprint/stop", headers={**cookie, "Origin": "http://evil.example"}).status_code == 403
+def test_a_write_with_neither_token_is_refused_and_a_cookie_is_not_a_token(raw):
+    stop = API_V1 + "/sprint/stop"
+    assert raw.post(stop, headers={"Origin": _origin()}).status_code == 403
+    assert raw.post(stop, headers={"Origin": _origin(), "Cookie": f"prismpath_session={_token()}"}).status_code == 403
+    assert raw.get(API_V1 + "/status", headers={"Cookie": f"prismpath_session={_token()}"}).status_code == 403
+
+
+def test_the_event_stream_works_only_with_a_token():
+    application, live = _fresh()
+    client = _own(application)
+    tab = client.post(EXCHANGE, json={"code": live.code}).json()["token"]
+    assert client.get(API_V1 + "/events").status_code == 403
+    assert client.get(API_V1 + "/events", headers={HEADER: "wrong"}).status_code == 403
+    # the stream itself never ends, so the guard is asked directly; the page's fetch carries the header
+    guard = session.SessionGuard(None, live, core.SETTINGS.port, API_V1)
+    host = {"host": f"127.0.0.1:{core.SETTINGS.port}"}
+    assert guard.check("GET", API_V1 + "/events", {**host, HEADER.lower(): tab}) is None
+    assert guard.check("GET", API_V1 + "/events", host)[0] == 403
+
+
+def test_two_consoles_side_by_side_each_keep_working():
+    one, first = _fresh()
+    two, second = _fresh()
+    a, b = _own(one), _own(two)
+    tab_a = a.post(EXCHANGE, json={"code": first.code}).json()["token"]
+    tab_b = b.post(EXCHANGE, json={"code": second.code}).json()["token"]
+    assert a.get(API_V1 + "/status", headers={HEADER: tab_a}).status_code == 200
+    assert b.get(API_V1 + "/status", headers={HEADER: tab_b}).status_code == 200
+    assert a.get(API_V1 + "/status", headers={HEADER: tab_b}).status_code == 403     # no token crosses over
+    assert b.get(API_V1 + "/status", headers={HEADER: tab_a}).status_code == 403
+    assert b.post(EXCHANGE, json={"code": first.code}).status_code == 403
 
 
 def test_the_csp_header_is_on_the_page_and_the_api(client):
@@ -231,12 +297,13 @@ def test_the_csp_header_is_on_the_page_and_the_api(client):
     assert refused.headers.get("content-security-policy", "").startswith("default-src 'self'")
 
 
-def test_the_startup_lines_print_the_launch_url_with_the_token(tmp_path):
+def test_the_startup_lines_print_a_fragment_code_and_never_the_token(tmp_path):
     assert session is not None, "no session module"
     live = session.Session.mint()
     lines = session.startup_lines(core.SETTINGS, live, str(tmp_path / "token"), core.audit.LOG)
     text = "\n".join(lines)
-    assert f"http://127.0.0.1:{core.SETTINGS.port}/?token={live.token}" in text
+    assert f"http://127.0.0.1:{core.SETTINGS.port}/#code={live.code}" in text
+    assert live.token not in text and "?token" not in text
 
 
 # ── the bind host ──────────────────────────────────────────────────────────────────────────────
@@ -272,7 +339,8 @@ def test_the_read_only_posture_refuses_every_write_route(proj, tmp_path, monkeyp
                    for method, path in WRITE_ROUTES)
     monkeypatch.setattr(core.audit, "LOG", audit_log.AuditLog(str(tmp_path / "audit.log")))
     core.STATE.update({"proc": None, "proj": str(proj), "cfg": {}, "pinned": True})
-    reader = TestClient(read_only, base_url=_origin(), headers={HEADER: read_only.state.session.token})
+    reader = TestClient(read_only, base_url=_origin(),
+                        headers={HEADER: read_only.state.session.token, "Origin": _origin()})
     for method, path in sorted(WRITE_ROUTES):
         response = reader.request(method, path, json={"proj": str(proj), "path": "flows/x.md", "content": "x",
                                                       "id": "x", "choose": "y", "flow_md": "flows/alpha.md",

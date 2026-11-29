@@ -3,13 +3,13 @@
 //
 // Mission Control, the browser half. It reads the console's API under /api/v1, follows the live event
 // stream, and lays the screens out under three interfaces: authoring (the process owner), operating
-// (the operator and the engineer) and auditing (the assessor). The page carries two facts from the
-// server in its meta tag, the console's posture. The session is a cookie the browser sends and the page cannot read.
+// (the operator and the engineer) and auditing (the assessor). The page carries a fact from the
+// server in its meta tag, the console's posture. The session token comes from openSession (transport.mjs).
 import { IDS } from "./ids.mjs";
 import { PATHS, POSTURE_FULL, POSTURE_READ_ONLY } from "./paths.mjs";
 import { state } from "./state.mjs";
 import { byId } from "./dom.mjs";
-import { configureTransport, getJson } from "./transport.mjs";
+import { getJson, openSession } from "./transport.mjs";
 import { followEventStream } from "./events.mjs";
 import { loadGraphScreen, refreshActiveNode, wireGraph } from "./graph.mjs";
 import { loadFilesScreen, loadNewScreen, loadProveScreen, loadStatusScreen, wireAuthoring } from "./authoring.mjs";
@@ -132,7 +132,12 @@ function wireTabs() {
   });
 }
 
-function start() {
+async function start() {
+  const token = await openSession({ location: window.location, history: window.history, storage: window.sessionStorage });
+  if (!token) {
+    document.body.textContent = "Open the console from the URL it printed when it started. That address carries a one time code, good for two minutes.";
+    return;
+  }
   // Anything but the server's explicit "full" is treated as read only, so a page that lost its
   // posture never offers a write.
   state.posture = metaContent("prismpath-posture") === POSTURE_FULL ? POSTURE_FULL : POSTURE_READ_ONLY;

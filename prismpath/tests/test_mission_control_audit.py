@@ -34,7 +34,7 @@ def _sha(data: bytes) -> str:
 
 def _client(application):
     return TestClient(application, base_url=f"http://127.0.0.1:{core.SETTINGS.port}",
-                      headers={TOKEN_HEADER: application.state.session.token})
+                      headers={TOKEN_HEADER: application.state.session.token, "Origin": f"http://127.0.0.1:{core.SETTINGS.port}"})
 
 
 @pytest.fixture

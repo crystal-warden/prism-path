@@ -14,7 +14,7 @@ import os
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -24,7 +24,7 @@ from prismpath.ledgers.audit_log import AuditWriteError
 from . import (attest, auditing, authoring, control, core, edit, events, feed_routes, inspect, observe,
                picker, policy, prove, quality)
 from .posture import capability
-from .session import COOKIE_NAME, TOKEN_QUERY, Session, SessionGuard, cookie_value
+from .session import EXCHANGE_PATH, Session, SessionGuard
 
 API_PREFIX = "/api/v1"
 STATIC_DIR = os.path.join(core.SETTINGS.package_dir, "static")
@@ -77,14 +77,6 @@ async def _unhandled(request: Request, exc: Exception):
     # The exception text carries internal paths and library detail; the operator reads it in the
     # server log (the traceback is already there), the HTTP body says only that it failed.
     return _envelope(500, "internal error")
-
-
-SHELL_PAGE = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>PrismPath Mission Control</title></head>
-<body><h1>Mission Control</h1>
-<p>Open the console from the URL it printed when it started. That address carries this launch's session.</p>
-</body></html>
-"""
 
 
 def _page_text(read_only: bool) -> str:
@@ -161,21 +153,24 @@ def create_app(read_only=None, session=None) -> FastAPI:
     application.add_middleware(SessionGuard, session=session, port=lambda: core.SETTINGS.port,
                                api_prefix=API_PREFIX, write_routes=write_routes, read_only=read_only)
 
-    # The command center. The page itself is served by a route: the launch URL's token is exchanged for
-    # the session cookie, a request holding the cookie gets the page, and any other gets a shell. The
-    # rest of the static files are mounted last so the /api/v1 routes win over the catch-all.
+    # The command center. The page holds nothing secret (no token, no code): it reads the launch code
+    # from its address fragment and trades it here for a session token. The guard has already required
+    # a loopback Host and the console's own Origin. A wrong, used and expired code get the same answer.
+    @application.post(EXCHANGE_PATH, include_in_schema=False)
+    async def _exchange(request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        tab = session.exchange(body.get("code") if isinstance(body, dict) else None)
+        if tab is None:
+            return _envelope(403, "refused: the launch code is wrong, used or expired")
+        return JSONResponse({"token": tab})
+
     @application.get("/", include_in_schema=False)
     @application.get("/index.html", include_in_schema=False)
-    def _index(request: Request):
-        presented = request.query_params.get(TOKEN_QUERY)
-        if presented is not None and session.matches(presented):
-            reply = RedirectResponse(request.url.path, status_code=303)
-            # No Secure flag: the console is plain loopback HTTP, which a browser would not send it over.
-            reply.set_cookie(COOKIE_NAME, session.token, httponly=True, samesite="strict", path="/")
-            return reply
-        if session.matches(cookie_value(request.headers.get("cookie"))):
-            return HTMLResponse(_page_text(read_only))
-        return HTMLResponse(SHELL_PAGE)
+    def _index():
+        return HTMLResponse(_page_text(read_only))
 
     @application.get("/portable/{name}", include_in_schema=False)
     def _portable(name: str):

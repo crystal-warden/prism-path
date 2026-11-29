@@ -216,15 +216,28 @@ deployment's own log, so it is the operator's `prismpath swap attest`, not a con
 
 ## The session
 
-A launch mints one random token, its **session**. The server writes it 0600 to
-`mission_control-<port>.session` in the state directory, prints a launch URL that carries it, and removes
-the file when it stops. Every request under `/api/v1` carries it in `X-PrismPath-Session` or in the session cookie, compared in
-constant time, and a request with neither is a 403. The URL a launch prints, `http://127.0.0.1:<port>/?token=<token>`,
-carries the token, as Jupyter's does, so the log of a terminal that shows it should be treated as secret. The token
-is never written to the audit log. What the log names is the session's fingerprint, the first sixteen hex
-digits of the sha256 of the token, inside the actor `console/<interface>/<fingerprint>`, so two launches
-can be told apart and a token cannot be recovered from the log. A new launch is a new session, and the
-old token stops working.
+A launch mints one random token, its **session**, and one random **launch code**. The server writes the
+token 0600 to `mission_control-<port>.session` in the state directory and removes the file when it stops.
+The launch prints `http://127.0.0.1:<port>/#code=<code>`. The code is not the token. It is good once and
+for 120 seconds after the launch. Every request under `/api/v1` carries a session token in
+`X-PrismPath-Session`, compared in constant time, and a request without one is a 403. The token is never
+written to the audit log. What the log names is the session's fingerprint, the first sixteen hex digits of
+the sha256 of the token, inside the actor `console/<interface>/<fingerprint>`, so two launches can be told
+apart and a token cannot be recovered from the log. A new launch is a new session, and the old token
+stops working.
+
+How a browser gets a token. The code sits in the URL fragment, which a browser never sends to a server or
+in a `Referer`. The page reads it, removes it from the address bar with `history.replaceState`, and posts
+it to `POST /session/exchange` with `{"code": "..."}`. The first correct use answers
+`{"token": "<token for this tab>"}`. A wrong code, a used code and an expired code are refused alike with a
+403. A refused guess does not spend the code. The page keeps the token in `sessionStorage`, which belongs
+to one scheme, host and port, so a second console on another port never shares or replaces it, and sends
+it in the header. There is no cookie, because a cookie goes to every port on `127.0.0.1`. A reload keeps
+the tab's token. A new tab needs a new launch. A page opened without a code and without a kept token says
+to open the console from the printed URL.
+
+A script on the same machine reads the token from the owner only file and sends it in the header, with
+`Origin: http://127.0.0.1:<port>` on any request that writes.
 
 ## Security posture
 
@@ -238,23 +251,26 @@ status 403, any request that fails one of these checks.
    or `[::1]:<port>`. A foreign `Host` is refused on every route, the page included, which is what
    defeats DNS rebinding. It also means a reverse proxy in front of the console is refused, on purpose.
 2. An `Origin` header, when the request has one, is that same origin. A form or a fetch from another
-   site is refused before it reaches a route, even when it carries the token.
-3. Every request under `/api/v1` carries `X-PrismPath-Session` equal to this launch's session token,
-   compared in constant time, or the `prismpath_session` cookie holding it. The token is minted at random
-   on every launch. The page never holds it. Opening the launch URL (`/?token=...`) is answered with a
-   redirect to `/` that sets the cookie, `HttpOnly; SameSite=Strict; Path=/` and no `Secure` flag, since
-   the console is plain loopback HTTP, so a script on the page cannot read it. A request for the page
-   without the cookie, or with a wrong token in the query, gets a shell that says to open the console from the
-   printed URL and grants nothing. A script on the same machine reads the token from
-   `mission_control-<port>.session` in the state directory, a file only the console's user can read,
-   which the console removes when it stops, and sends the header.
+   site is refused before it reaches a route, even when it carries the token. A request that changes
+   anything (any method but GET, HEAD and OPTIONS), and the code exchange, must carry the console's own
+   `Origin`. A browser sends one on every such request.
+3. Every request under `/api/v1` carries `X-PrismPath-Session` equal to this launch's token or to a tab
+   token the exchange issued, compared in constant time. The event stream is read with `fetch` so it can
+   send the header. See "The session" for how the page gets its token.
 
 Every response carries `Content-Security-Policy: default-src 'self'; img-src 'self' data:;
 connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
 `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`, and
-the page and the API answer with `Cache-Control: no-store`, so a cached page or redirect never outlives a launch. The token
-is not in any page the console serves, so another process that can reach the port and fetch the page
-learns nothing. It can still read the token file only if it runs as the console's user.
+the page, the exchange and the API answer with `Cache-Control: no-store`.
+
+What is left. A script on the page can read the tab token from `sessionStorage`, so the content security
+policy, which runs only the console's own scripts, is the defence. The printed code is visible in terminal
+scrollback and in a browser's history if it is opened by pasting the full URL, but it is useless once it
+is used or 120 seconds after the launch. Another process on the machine that fetches the page or any
+other route learns neither the code nor a token. A process that runs as the console's user can read the
+token file. Another account that can read the console's terminal output within the first two minutes can
+race the owner for the code, and the owner would see the page refused. If that is a concern, start the
+console with its output going to a file only the owner can read.
 
 The console has two postures. The full posture is the default on loopback. `--read-only` (or
 `MC_READ_ONLY=1`) mounts no route marked `write`, the sprint controls, the queue decision, the file

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
 //
-// Transport. The console refuses any /api/v1 request that does not carry this launch's session token.
-// The page never sees it: the browser sends it as an HttpOnly cookie on every same origin request. A
-// token handed to configureTransport (a test, or a script) goes in SESSION_HEADER as well. Every
+// Transport. The console refuses any /api/v1 request that does not carry a session token in
+// SESSION_HEADER. The token comes from openSession: the launch URL holds a one time code in its fragment,
+// which is removed from the address bar and traded once at EXCHANGE_PATH for this tab's token, kept in
+// sessionStorage (scoped to scheme, host and port, so a second console does not disturb this one). Every
 // call answers with the parsed body, and a body that is not JSON comes back in the console's own
 // error envelope, so a screen has one shape to check.
 import { API_PREFIX } from "./paths.mjs";
@@ -19,6 +20,49 @@ export function configureTransport({ token, fetch } = {}) {
   if (fetch) {
     settings.fetch = fetch;
   }
+}
+
+export const EXCHANGE_PATH = "/session/exchange";
+export const SESSION_STORAGE_KEY = "prismpath.session";
+
+function stored(storage, key, value) {
+  try {
+    if (value === undefined) {
+      return storage.getItem(key) || "";
+    }
+    storage.setItem(key, value);
+  } catch {
+    // storage unavailable: the session lasts as long as this page does
+  }
+  return value || "";
+}
+
+// This tab's session token, or "" when the page was not opened from a launch URL. Takes the one time
+// code from the fragment when there is one, otherwise the token kept for this tab.
+export async function openSession({ location, history, storage, fetch = settings.fetch } = {}) {
+  const match = /^#code=([^&]+)/.exec(location.hash || "");
+  if (match) {
+    history.replaceState(null, "", location.pathname + location.search);
+    try {
+      const reply = await fetch(EXCHANGE_PATH, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: decodeURIComponent(match[1]) }),
+        cache: "no-store",
+      });
+      const body = reply.ok ? await reply.json() : {};
+      if (body.token) {
+        stored(storage, SESSION_STORAGE_KEY, body.token);
+        configureTransport({ token: body.token });
+        return body.token;
+      }
+    } catch {
+      // fall through to a token kept from before
+    }
+  }
+  const kept = stored(storage, SESSION_STORAGE_KEY);
+  configureTransport({ token: kept });
+  return kept;
 }
 
 export function requestHeaders(extra = {}) {

@@ -26,7 +26,7 @@ API_V1 = "/api/v1"
 def console_client(**kwargs):
     """A test client the session guard serves: the bound loopback origin and this launch's token."""
     return TestClient(app, base_url=f"http://127.0.0.1:{core.SETTINGS.port}",
-                      headers={TOKEN_HEADER: app.state.session.token}, **kwargs)
+                      headers={TOKEN_HEADER: app.state.session.token, "Origin": f"http://127.0.0.1:{core.SETTINGS.port}"}, **kwargs)
 
 # A fully Level-M flow (every deterministic edge is field-OP-constant) -> level_m True, 0 bad.
 LM_OK = "---\nname: lm_ok\nstart: a\n---\n## a\n-> b: when score > 5\n-> c: else\n## b\nDone.\n## c\nDone.\n"

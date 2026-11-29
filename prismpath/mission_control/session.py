@@ -4,20 +4,27 @@
 
 Loopback is not access control. A web page open in the same browser can POST a form to the console
 without a preflight, and a page under a hostname that rebinds to 127.0.0.1 is served unless the server
-checks `Host`. So nothing reaches a route unless all three hold:
+checks `Host`. So nothing reaches a route unless all of these hold:
 
     the `Host` header names the bound port on a loopback spelling (`127.0.0.1`, `localhost`, `[::1]`)
-    an `Origin` header, when the browser sends one, is that same origin
-    a request under /api/v1 carries this launch's token, in the `X-PrismPath-Session` header or in the
-    session cookie
+    an `Origin` header, when the browser sends one, is that same origin, and a request that changes
+    anything (any method but GET, HEAD and OPTIONS) and the code exchange must carry one
+    a request under /api/v1 carries a session token in `X-PrismPath-Session`
 
-The page never holds the token. The launch prints a URL that carries it (`/?token=...`), as Jupyter
-does. The page route answers a request that presents the right token there with a redirect to the bare
-path that sets the session cookie (HttpOnly, SameSite=Strict, Path=/), so a script on the page cannot
-read it, and answers any other request for the page with a shell that holds nothing that grants access.
-A script on the same machine that drives the API reads the token from a file only the console's user can
-read and sends the header. A refusal is the console's error envelope with status 403 and nothing else runs. Every response also carries the
-content security policy and the headers that keep the page from being framed, sniffed or cached.
+There is no cookie. A cookie ignores the port, so the browser would send it to every other service on
+127.0.0.1. The launch prints a URL with a one time code in its fragment (`/#code=...`), which a browser
+never sends to a server or in a `Referer`. The page reads the code, removes it from the address bar, and
+posts it to `/session/exchange`, which answers once, within `CODE_TTL_SECONDS` of the launch, with a
+session token for that tab. The page keeps the token in sessionStorage, which is scoped to scheme, host
+and port, and sends it in the header. A code that is wrong, used or expired is refused the same way.
+
+What remains. A script on the page can read the session token, so the content security policy, which
+runs only the console's own scripts, is what defends it. The printed code is visible in terminal
+scrollback, but it is useless once used or after it expires. A script on the same machine that drives the
+API reads the launch token from a file only the console's user can read and sends it in the header, with
+an `Origin` for a request that writes. A refusal is the console's error envelope with status 403 and
+nothing else runs. Every response also carries the content security policy and the headers that keep the
+page from being framed, sniffed or cached.
 
 The guard is pure ASGI, so it sees the event stream's request before the stream starts and adds its
 headers to every response, the stream's included, without buffering a body.
@@ -29,10 +36,12 @@ import json
 import os
 import secrets
 import tempfile
+import threading
+import time
 
 TOKEN_HEADER = "X-PrismPath-Session"
-COOKIE_NAME = "prismpath_session"
-TOKEN_QUERY = "token"
+EXCHANGE_PATH = "/session/exchange"
+CODE_TTL_SECONDS = 120
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 
 # The plan's policy, then the three directives `default-src` does not cover: no framing (a page that
@@ -48,14 +57,38 @@ SECURITY_HEADERS = (
 
 
 class Session:
-    """This launch's token. Minted in memory; written to disk only by `write_token_file`."""
+    """This launch's token and its one time code. Minted in memory; the token is written to disk only
+    by `write_token_file`. Tab tokens, one per successful exchange, are accepted beside the launch token."""
 
-    def __init__(self, token: str):
+    def __init__(self, token: str, code: str = "", ttl: float = CODE_TTL_SECONDS, clock=time.monotonic):
         self.token = token
+        self._code = code
+        self._clock = clock
+        self._expires = clock() + ttl
+        self._tab_tokens = []
+        self._lock = threading.Lock()
 
     @classmethod
-    def mint(cls) -> "Session":
-        return cls(secrets.token_urlsafe(32))
+    def mint(cls, ttl: float = CODE_TTL_SECONDS, clock=time.monotonic) -> "Session":
+        return cls(secrets.token_urlsafe(32), secrets.token_urlsafe(32), ttl, clock)
+
+    @property
+    def code(self) -> str:
+        """The code the launch prints. Empty once it is used."""
+        return self._code
+
+    def exchange(self, candidate):
+        """A new tab token for the right, unused, unexpired code, once. None for anything else, a wrong,
+        used and expired code alike. A wrong guess does not spend the code."""
+        with self._lock:
+            if (not self._code or self._clock() > self._expires or not candidate
+                    or not isinstance(candidate, str)
+                    or not hmac.compare_digest(candidate.encode("utf-8", "replace"), self._code.encode("ascii"))):
+                return None
+            self._code = ""
+            tab = secrets.token_urlsafe(32)
+            self._tab_tokens.append(tab)
+            return tab
 
     @property
     def fingerprint(self) -> str:
@@ -63,10 +96,15 @@ class Session:
         return hashlib.sha256(self.token.encode("ascii")).hexdigest()[:16]
 
     def matches(self, candidate) -> bool:
-        """Constant time comparison; a missing or empty header never matches."""
+        """Constant time comparison against the launch token and every tab token; a missing or empty
+        value never matches."""
         if not candidate or not isinstance(candidate, str):
             return False
-        return hmac.compare_digest(candidate.encode("utf-8", "replace"), self.token.encode("ascii"))
+        encoded = candidate.encode("utf-8", "replace")
+        matched = hmac.compare_digest(encoded, self.token.encode("ascii"))
+        for tab in list(self._tab_tokens):
+            matched |= hmac.compare_digest(encoded, tab.encode("ascii"))
+        return matched
 
     def write_token_file(self, state_dir: str, port: int) -> str:
         """Write the token to `<state_dir>/mission_control-<port>.session`, readable by its owner only.
@@ -90,18 +128,9 @@ class Session:
         return path
 
 
-def cookie_value(cookie_header, name: str = COOKIE_NAME):
-    """The value of one cookie in a `Cookie` header, or None. A name sent twice reads as absent."""
-    if not cookie_header or cookie_header == _REPEATED:
-        return None
-    found = [part.split("=", 1)[1].strip() for part in cookie_header.split(";")
-             if "=" in part and part.split("=", 1)[0].strip() == name]
-    return found[0] if len(found) == 1 else None
-
-
-def launch_url(port: int, token: str, host: str = "127.0.0.1") -> str:
-    """The one URL that hands a browser the session: opening it sets the cookie and drops the token."""
-    return f"http://{host}:{port}/?{TOKEN_QUERY}={token}"
+def launch_url(port: int, code: str, host: str = "127.0.0.1") -> str:
+    """The URL the launch prints. The code is in the fragment, which no request carries."""
+    return f"http://{host}:{port}/#code={code}"
 
 
 def token_file_path(state_dir: str, port: int) -> str:
@@ -155,10 +184,11 @@ class SessionGuard:
         origin = headers.get("origin")
         if origin is not None and origin != f"http://{host}":
             return 403, "refused: the request comes from another origin"
+        if origin is None and (path == EXCHANGE_PATH or method not in ("GET", "HEAD", "OPTIONS")):
+            return 403, "refused: a request that writes carries the console's Origin"
         api = path == self.api_prefix or path.startswith(self.api_prefix + "/")
-        if api and not (self.session.matches(headers.get(TOKEN_HEADER.lower()))
-                        or self.session.matches(cookie_value(headers.get("cookie")))):
-            return 403, f"refused: missing or wrong {TOKEN_HEADER} header or session cookie"
+        if api and not self.session.matches(headers.get(TOKEN_HEADER.lower())):
+            return 403, f"refused: missing or wrong {TOKEN_HEADER} header"
         if self.read_only and (method, path) in self.write_routes:
             return 403, "refused: the console runs read-only and mounts no write routes"
         return None
@@ -181,7 +211,7 @@ class SessionGuard:
             await send({"type": "http.response.body", "body": body})
             return
         path = scope.get("path", "")
-        no_store = path == "/" or path == "/index.html" or path.startswith(self.api_prefix + "/")
+        no_store = path in ("/", "/index.html", EXCHANGE_PATH) or path.startswith(self.api_prefix + "/")
 
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
@@ -225,12 +255,11 @@ def check_bind_host(host: str, environ=None):
 
 
 def startup_lines(settings, session, token_path, log):
-    """What the launch prints. The first line's URL carries the token: opening it is how a browser gets
-    the session. The token is also in the owner only file, for scripts."""
+    """What the launch prints. The URL carries a one time code in its fragment, never the token."""
     return [
         f"mission control ({'read-only' if settings.read_only else 'full'} posture)  proj={settings.proj}  "
         f"audit_root={log.current_root()[:16]}",
-        f"open {launch_url(settings.port, session.token)}",
+        f"open {launch_url(settings.port, session.code)}  (one time code, good for {CODE_TTL_SECONDS} seconds)",
         f"session {session.fingerprint}: token in {token_path} (owner only), sent as {TOKEN_HEADER}",
         (f"audit log signed by instance key {log.instance_key.fingerprint}, statements in {log.statements_path}"
          if log.signing else

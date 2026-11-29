@@ -120,8 +120,9 @@ def console(tmp_path):
         else:
             pytest.fail("the console did not start: " + (tmp_path / "console.log").read_text())
         public = Path(made["public"]).read_bytes()
-        token = (state / f"mission_control-{port}.session").read_text().strip()
-        yield {"url": f"{url}?token={token}", "pin": {"label": "instance", "hex": public.hex(),
+        printed = (tmp_path / "console.log").read_text()
+        code = printed.split("/#code=", 1)[1].split()[0]
+        yield {"url": f"{url}#code={code}", "pin": {"label": "instance", "hex": public.hex(),
                                    "keyId": root_statement.key_id_of(public)}}
     finally:
         server.terminate()
