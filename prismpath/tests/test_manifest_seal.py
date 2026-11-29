@@ -39,6 +39,14 @@ STREAM = "agent/demo"
 SIGNERS = [_dist.GEN.test_key("A")]
 
 
+@pytest.fixture
+def without_gateway_checks(monkeypatch):
+    """A manifest has one rules source, and no source passes both the agent's checks and the gateway's, since the
+    agent reads its classifier's fields and the gateway the HTTP reading's. These tests seal one source to both kinds
+    to exercise the sealing, so the gateway's compile checks (prismpath/gateway/target.py) are set aside for them."""
+    monkeypatch.delitem(policy_source.COMPILE_CHECKS, "gateway")
+
+
 def zones(*names) -> bytes:
     return canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-zones/1",
                                "protected": sorted(names)})
@@ -215,11 +223,38 @@ def test_no_target_carries_a_value_key_and_the_shipped_manifest_writes_none():
     assert not set(shipped.values) & set(pm.VALUE_KEYS)
 
 
-def test_a_gateway_release_needs_its_routes(owner):
+GATEWAY_POLICY = Path(__file__).resolve().parents[1] / "gateway" / "policy"
+GATEWAY_RULES = (GATEWAY_POLICY / "demo.rules.md").read_bytes()
+GATEWAY_IMAGE = (GATEWAY_POLICY / "demo.core.json").read_bytes()
+
+
+def test_a_gateway_release_is_sealed_from_the_gateway_source_with_its_checks_on(owner):
     from prismpath.gateway.reading import Routes
+    assert "gateway" in policy_source.COMPILE_CHECKS
+    gateway = dict(rules=GATEWAY_RULES, image=GATEWAY_IMAGE)
     with pytest.raises(Refused) as raised:
-        seal.seal_manifest(owner.release(targets="gateway"), SIGNERS)
+        seal.seal_manifest(owner.release(targets="gateway", **gateway), SIGNERS)
     assert "route table" in str(raised.value)
+    routes = Routes.from_doc({"routes": [{"match": "/api/*", "class": "api"}]}).canonical()
+    release = owner.release(2, targets="gateway", side={"routes": routes}, **gateway)
+    result = seal.seal_manifest(release, SIGNERS)
+    assert sorted(by_artifact(result, "gateway")) == ["gateway.routes", "policy.core"]
+    assert set(result.releases) == {"gateway"}
+
+
+def test_a_manifest_naming_agent_and_gateway_is_refused_with_the_target_check(owner):
+    """One rules source cannot satisfy the agent's fields and the gateway's, so the check refuses the pair."""
+    routes = canon.canon2_bytes({"routes": [{"match": "/api/*", "class": "api"}]})
+    for kwargs in ({}, dict(rules=GATEWAY_RULES, image=GATEWAY_IMAGE)):
+        done = manifest_cli.examine(str(owner.write(3, targets="agent | gateway", side={"routes": routes,
+                                    "egress_hosts": HOSTS}, **kwargs)), [owner.pub])
+        assert done.release is None and "target-check" in {f.code for f in done.findings}
+    done = manifest_cli.examine(str(owner.write(4, targets="gateway", side={"routes": routes})), [owner.pub])
+    assert [f.code for f in done.findings].count("target-check") > 0 and "gateway:" in done.findings[0].message
+
+
+def test_a_mixed_release_is_sealed_when_the_gateway_checks_are_set_aside(owner, without_gateway_checks):
+    from prismpath.gateway.reading import Routes
     routes = Routes.from_doc({"routes": [{"match": "/api/*", "class": "api"}]}).canonical()
     release = owner.release(2, targets="gateway | agent", side={"routes": routes, "egress_hosts": HOSTS})
     result = seal.seal_manifest(release, SIGNERS)
@@ -317,7 +352,7 @@ def test_a_target_that_cannot_decide_is_not_sealed_from_a_manifest(owner, monkey
     assert "cannot decide larger" in str(raised.value)
 
 
-def test_mixed_targets_that_replace_different_policies_are_refused(owner, tmp_path):
+def test_mixed_targets_that_replace_different_policies_are_refused(owner, tmp_path, without_gateway_checks):
     first = owner.release(side={"egress_hosts": HOSTS})
     held = _held(tmp_path, first)
     from prismpath.gateway.reading import Routes
@@ -471,7 +506,7 @@ def test_the_flag_form_still_seals_and_says_it_is_deprecated(tmp_path):
     assert code == 2 and "--body" in err and "--seq" in err
 
 
-def test_a_controller_stores_both_releases_of_a_mixed_manifest_at_one_seq(owner, tmp_path):
+def test_a_controller_stores_both_releases_of_a_mixed_manifest_at_one_seq(owner, tmp_path, without_gateway_checks):
     from prismpath.distribution import trust
     from prismpath.distribution.controller import Controller
     from prismpath.gateway.reading import Routes

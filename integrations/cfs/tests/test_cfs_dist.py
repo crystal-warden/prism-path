@@ -48,7 +48,7 @@ def _cfs(tmp_path):
 def test_the_cfs_row_is_registered_once_with_hold_and_the_table_bound():
     target = kinds.TARGETS["cfs"]
     assert target.expiry_hold and target.needs == {"cfs.table"} and target.body_bound == table.OFF["ImageSig"]
-    kinds.register_target("cfs", dist_kind.TARGET)                   # the same row again changes nothing
+    kinds.register(dist_kind.KIND)                                   # the same registration again changes nothing
     with pytest.raises(ValueError):
         kinds.register_target("cfs", kinds.Target(needs=frozenset({"cfs.table"}), decides=True,
                                                   checks={"cfs.table": dist_kind.check_cfs_table}))

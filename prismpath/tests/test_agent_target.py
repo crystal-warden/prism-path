@@ -111,3 +111,9 @@ def test_a_listed_category_that_is_not_the_classifiers_is_named(tmp_path):
                           "-o", str(tmp_path / "out.json")], capture_output=True, text=True, cwd=ROOT)
     assert run.returncode == 2
     assert f"{source}:2: tool lists read_file|connect, but the agent's classifier gives list_dir|read_file" in run.stderr
+
+
+def test_a_field_that_allows_absence_is_checked_without_a_crash():
+    text = FIELDS.replace("field.path_control: bool", "field.path_control: bool absent=allowed") + SAFE + \
+        '-> allow: when path_control == None\n'
+    assert _found(text) == []
