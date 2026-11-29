@@ -938,7 +938,7 @@ impl<A: Adapter> Pep<A> {
             return Ok(()); // P1: nothing to believe yet
         }
         self.lost = self.installed.load(); // apart from the store Q5 can lose (IS10)
-        if self.installed.hold_domain(&install::domain_sha256(self.adapter.qualification().as_ref())) {
+        if self.installed.hold_domain(&install::domain_sha256(self.adapter.qualification().as_ref()), &self.lost) {
             self.lost.clear(); // P4, CL4: a record of another domain holds no set
         }
         self.trust = TrustStore::load(&self.trust_path());
@@ -3022,7 +3022,7 @@ impl<A: Adapter> Pep<A> {
                 let still_lost = self.installed.named_lost(&record);
                 self.installed.ceiling_lost = self.installed.ceiling_lost && still_lost;
                 let held_ceiling = record.held(SetKind::Ceiling).is_some() || still_lost;
-                self.installed.clear_staged()?; // P4, IS4: no statement staged before is read beside the new record
+                self.installed.clear_staged_only()?; // P4, IS4: no statement staged before is read beside the new record
                 self.installed.save(record)?;
                 self.installed.mark(false, false, Some(held_ceiling))?;
             }

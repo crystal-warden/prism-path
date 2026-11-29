@@ -2474,8 +2474,10 @@ static uint8_t pp_precheck(const pp_pep_machine *pep, const pp_trust *anchor, co
         held_sets[k] = held ? &sets[k] : NULL;
         has_pending[k] = has_change[k] = 0;
     }
-    /* IS10: the provisioning keeps a lost ceiling lost while the record it leaves still names it */
-    int ceiling_lost = keeps && pep->set_lost[PP_SET_CEILING] && record->sets[PP_SET_CEILING].held;
+    /* IS10: the provisioning keeps a lost ceiling lost while the record it leaves still names it: a ceiling lost with its part, or one dropped for another domain, which the record names by its seq alone
+     * (P4, CL4), as the provisioning itself reads it (ceiling_dropped) */
+    int ceiling_lost = keeps && pep->set_lost[PP_SET_CEILING] &&
+                       (record->sets[PP_SET_CEILING].held || record->sets[PP_SET_CEILING].seq > 0);
     for (size_t k = 0; k < n_brought; k++) {
         memset(view, 0, sizeof *view);
         memset(iview, 0, sizeof *iview);
@@ -3024,9 +3026,19 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
     int lapses = kind == PP_SET_CEILING && !empty && pp_active_hash(pep, active_hash) && !pp_on_list(st, active_hash);
     int stands_out = e->widens || larger; /* IS12: only a set that extends or enlarges scope */
     int before = pp_fallback_decides(pep);
+    /* RC4, IS4: the set is durable before its event. Every write is checked, and one that does not take refuses the
+     * apply with dist:save-failed and no install event, as the Python machine raises and the Rust one returns its
+     * error. Before the install part is written the machine is left as it was. After it, the record names the set and
+     * its set part may not hold it, which is the set lost of IS10, so the machine holds it lost, as a start would. */
+    pp_install_slot saved_slot = r->sets[kind];
+    int saved_install_mark = d->install_mark, saved_ceiling_mark = d->ceiling_mark, failed = 0;
     if (!d->install_mark) { /* IS9: before the first install statement is applied */
         d->install_mark = 1;
-        pp_persist(pep, PP_PART_ANCHOR);
+        failed = pp_persist(pep, PP_PART_ANCHOR) != 0;
+    }
+    if (!failed && kind == PP_SET_CEILING && !empty && !d->ceiling_mark) { /* IS10: marked before the ceiling is held */
+        d->ceiling_mark = 1;
+        failed = pp_persist(pep, PP_PART_ANCHOR) != 0;
     }
     pp_install_slot *slot = &r->sets[kind];
     slot->seq = e->seq;
@@ -3035,20 +3047,32 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
     pp_sha256(e->envelope_id, 32, slot->set_id); /* IS1: the set id over its one envelope id */
     memcpy(slot->policy_sha256, e->policy_sha256, 32);
     memcpy(slot->body_sha256, e->body_sha256, 32);
-    pp_persist(pep, PP_PART_INSTALL);
+    if (!failed) failed = pp_persist(pep, PP_PART_INSTALL) != 0;
+    if (failed) {
+        r->sets[kind] = saved_slot;
+        d->install_mark = saved_install_mark;
+        d->ceiling_mark = saved_ceiling_mark;
+        pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, subject);
+        return PP_CAUSE_SAVE_FAILED;
+    }
     if (!empty) set->held = *st;
     set->has_held = !empty;
     set->has_staged = set->has_change = 0;
-    pp_persist(pep, pp_set_part(kind));
+    if (pp_persist(pep, pp_set_part(kind)) != 0) {
+        pep->set_lost[kind] = !empty; /* IS10: the record names a set its part may not hold */
+        pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, subject);
+        return PP_CAUSE_SAVE_FAILED;
+    }
+    if (kind == PP_SET_CEILING && empty && d->ceiling_mark) { /* the empty ceiling clears the mark once it is held */
+        d->ceiling_mark = 0;
+        (void)pp_persist(pep, PP_PART_ANCHOR); /* a mark the write left set reads as a lost ceiling at the next start,
+                                                * which freezes and so fails closed */
+    }
     pep->set_lost[kind] = 0;
     if (pep->config.applied) { /* RC4: durable, and before its event */
         size_t body_len = 0;
         const uint8_t *body = pp_statement_body(st, &body_len);
         pep->config.applied(pep->config.context, st->sealed, st->sealed_len, body, body_len);
-    }
-    if (kind == PP_SET_CEILING && d->ceiling_mark != !empty) { /* IS10: the mark of a ceiling held */
-        d->ceiling_mark = !empty;
-        pp_persist(pep, PP_PART_ANCHOR);
     }
     pep->stood_out |= stands_out;
     pp_emit_about(pep, stands_out ? PP_EV_INSTALL_WIDENED : PP_EV_INSTALL_APPLIED,

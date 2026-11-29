@@ -1013,6 +1013,49 @@ fn case_322_a_cut_provisioning_after_a_domain_change_keeps_nothing_of_the_old_do
     assert!(point.pep.drain().iter().all(|one| point.read(one).event != "fallback"));
 }
 
+/// case_322: P4, CL4, IS6, IS10, a ceiling lost before the domain change, the `host` half. A host PEP holds a ceiling at
+/// seq 1, loses both copies of its blobs, restarts built with another domain and is provisioned. The old ceiling at its
+/// old seq is then `dist:seq-replay`, as in Python and C, since a set lost at that start is forgotten with its set id.
+#[test]
+fn case_322_a_ceiling_lost_before_the_domain_change_is_forgotten_with_its_set_id() {
+    let mut point = Installer::new("322s", 2);
+    let tables: [&[u8]; 2] = [&image(5), &image(6)];
+    assert_eq!(point.send(&ceiling_set(&tables, &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
+    std::fs::remove_dir_all(point.dist().join("install").join("blobs")).unwrap();
+    std::fs::remove_dir_all(point.dist().join("install-copy").join("blobs")).unwrap();
+    let other = other_qualification(1);
+    let domain = install::domain_sha256(Some(&other));
+    point.pep = open_built_with(&point, other);
+    assert!(point.pep.installed.ceiling_lost);
+    provision(&mut point, &anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 0, domain))), &[]).unwrap();
+    let again = point.send(&ceiling_set(&tables, &SetArgs { widens: false, ..seq(1) }));
+    assert_eq!((again.event, again.cause.as_deref()), ("refused", Some("dist:seq-replay")));
+}
+
+/// case_322: P4, IS4, IS10, a cut provisioning seen by the old build, the `host` half. A host PEP holds a ceiling and a
+/// fallback policy, restarts built with another domain, and its provisioning is cut before the new record is written
+/// (the first copy's path cannot be replaced). The old build then starts and finds its whole record from the second
+/// copy, both sets held and nothing lost, since no blob is removed before the new record exists.
+#[test]
+fn case_322_a_cut_before_the_new_record_leaves_the_old_build_its_whole_record() {
+    let mut point = Installer::new("322o", 2);
+    let tables: [&[u8]; 2] = [&image(5), &image(9)];
+    assert_eq!(point.send(&ceiling_set(&tables, &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
+    assert_eq!(point.send(&fallback_set(&image(9), &seq(1))).event, "install-widened");
+    let other = other_qualification(1);
+    let domain = install::domain_sha256(Some(&other));
+    point.pep = open_built_with(&point, other);
+    let first = point.dist().join("install").join("record.json");
+    std::fs::remove_file(&first).unwrap();
+    std::fs::create_dir(&first).unwrap(); // the first copy of the new record cannot be written
+    assert!(provision(&mut point, &anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 0, domain))), &[]).is_err());
+    std::fs::remove_dir(&first).unwrap();
+    point.reopen();
+    assert!(!point.pep.installed.record_lost && !point.pep.installed.ceiling_lost);
+    assert!(point.held(CEILING).is_some() && point.held(FALLBACK).is_some());
+    assert!(point.pep.drain().iter().all(|one| point.read(one).event != "refused"));
+}
+
 /// case_227: IS13, IS6, P3. A PEP with an install threshold of 1, a floor of section 6 at 7, a time floor a day ahead
 /// of its clock and an action floor at `seq` 2 applies an install provisioning with an action floor at 3 with event
 /// `install-applied` and its floor of section 6, trust sequence and time floor unchanged; the same again changes

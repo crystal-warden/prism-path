@@ -1738,6 +1738,46 @@ def test_case_322_a_cut_provisioning_after_a_domain_change_keeps_nothing_of_the_
         assert not any(one["event"].startswith("install-") for one in _recs(out[-1])), (writes, out[-1])
 
 
+def test_case_322_a_ceiling_that_did_not_save_is_not_applied(host_check):
+    """case_322: IS4, RC4, IS10, a failed write of the set apply, the mesh half. A node holding a release is sent a
+    ceiling while no write takes. The apply is refused with dist:save-failed, no install event is sent and no ceiling
+    is held. Once writes take again the ceiling is applied, a release outside it is dist:above-ceiling, and after a
+    restart, and after a domain change and its provisioning, the release outside it never commits."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    body = _ceiling(RELEASE, BODIES[1])
+    ceiling = _install("install.ceiling", body)
+    outside = _release_steps21(BODIES[2], 2, replaces=canon.sha256_hex(RELEASE))
+    for tail in ([f"restart {N}"], [f"domain {other}", f"restart {N}", *_anchor(domain=other), f"provision {S} {N}"]):
+        out = _run21(host_check, [
+            *_node(), *_anchor(), f"provision {S} {N}", *_release_steps21(RELEASE, 1),
+            "wfail 1", _stage(ceiling), "wfail 0", "held", _stage(ceiling), *outside, *tail, *outside])
+        records = _recs(out[4])
+        assert all(not one["event"].startswith("install-") for one in records), records
+        assert records[-1]["event"] == "refused" and records[-1]["cause"] == "dist:save-failed"
+        assert out[5] == "held - - -"
+        assert _last(out[6])["event"] == "install-applied"
+        assert _refused(out[8])[0] == "dist:above-ceiling"
+        assert all(one["event"] != "committed" for line in out[-3:] if line.startswith("records")
+                   for one in _recs(line)), tail
+        assert _refused(out[-2])[0] in ("dist:above-ceiling", "dist:install-lost"), tail
+
+
+def test_case_322_a_provisioning_that_brings_a_dropped_ceiling_unsigned_is_refused_whole(host_check):
+    """case_322: P4, CL4, IS10, IS12, the precheck, the mesh half. A node holding a ceiling restarts built with another
+    domain and is provisioned with an anchor of that domain that brings the old ceiling at a new seq with widens false.
+    The provisioning is refused whole with dist:widening-unsigned, as in Python and Rust, the record stays lost, and a
+    restart reports dist:install-lost again."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    body = _ceiling(RELEASE, BODIES[1])
+    unsigned = _install("install.ceiling", body, seq=2, widens=False, replaces="")
+    out = _run21(host_check, [
+        *_node(), *_anchor(bring=[_install("install.ceiling", body)]), f"provision {S} {N}",
+        f"domain {other}", f"restart {N}", *_anchor(domain=other, bring=[unsigned]), f"provision {S} {N}",
+        f"restart {N}"])
+    assert out[2] == f"provision-refused {causes.NAMES['dist:widening-unsigned']}", out[2]
+    assert _recs(out[3])[-1]["cause"] == "dist:install-lost"
+
+
 def test_case_235_an_anchor_without_an_install_part_leaves_the_install_record(host_check):
     """case_235: P4, P2, K4, the mesh half. An anchor whose `keys` holds an entry in the role `install` is
     dist:bad-format. A PEP that holds an install record is provisioned with a `/1` anchor and with a `/2` anchor with no

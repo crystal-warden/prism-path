@@ -724,25 +724,27 @@ class Installed:
         self.marks, self.streams, _readable = read_marks(self.dist)
 
     def mark(self, **marks: bool) -> None:
-        """Set marks of the anchor part. A mark is never cleared (IS9)."""
-        changed = {name: self.marks[name] or value for name, value in marks.items()}
-        if all(self.marks[name] == changed[name] for name in changed):
+        """Set marks of the anchor part. A mark is never cleared (IS9). The marks are written before they are kept in
+        memory, so a write that fails leaves memory as the disk is and the next call writes them again."""
+        changed = {**self.marks, **{name: self.marks[name] or value for name, value in marks.items()}}
+        if changed == self.marks:
             return
-        self.marks.update(changed)
-        self._write_marks()
+        self._write_marks(changed, self.streams)
+        self.marks = changed
 
     def mark_stream(self, stream: str) -> None:
         """L2: a release was committed on `stream`, so the older forms stay refused on it whatever provisioning
-        follows. Set before the commit's floor is written, and never cleared."""
+        follows. Set before the commit's floor is written, and never cleared. Written before it is kept in memory."""
         if stream in self.streams:
             return
-        self.streams = self.streams | {stream}
-        self._write_marks()
+        streams = self.streams | {stream}
+        self._write_marks(self.marks, streams)
+        self.streams = streams
 
-    def _write_marks(self) -> None:
+    def _write_marks(self, marks: Dict[str, bool], streams: FrozenSet[str]) -> None:
         _write(os.path.join(self.dist, "marks.json"),
-               canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": MARKS_FORMAT, **self.marks,
-                                   "streams": sorted(self.streams)}))
+               canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": MARKS_FORMAT, **marks,
+                                   "streams": sorted(streams)}))
 
     # ------------------------------------------------------------------ load
     def _paths(self) -> Tuple[str, str]:
@@ -897,11 +899,15 @@ class Installed:
         self.record, self.record_lost = record, False
         self.keep()
 
-    def save_staged(self) -> None:
+    def save_staged(self, *, keep: bool = True) -> None:
+        """The staged sets, then, unless `keep` is false, the removal of every blob nothing names (`keep`). A
+        provisioning writes its empty staged state with `keep` false before the new record, and leaves the removal to
+        the `save` that follows, so no cut before the new record removes a blob the record on disk still names."""
         _write(os.path.join(self.dir, "staged.json"), canon.canon2_bytes({
             canon.ENCODING_KEY: canon.CANON2, "format": STAGED_FORMAT,
             "sets": {kind: staged.document() for kind, staged in sorted(self.staged.items())}}))
-        self.keep()
+        if keep:
+            self.keep()
 
     def keep(self) -> None:
         """Remove every blob neither a held nor a staged statement names."""

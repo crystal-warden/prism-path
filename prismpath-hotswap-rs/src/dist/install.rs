@@ -1125,9 +1125,9 @@ impl Installed {
     /// The record stays in memory without the sets it held: its install keys, operator keys, retired ids, install
     /// trust sequence, set sequences and counts, so the provisioning that follows is held to IS6 and K4 as any
     /// provisioning over a held record is. A dropped set is forgotten, its set id too (`applied`), so it comes back
-    /// only at a new `seq`. A kind the empty set withdrew keeps that withdrawal. Nothing is removed from disk. True
-    /// when the record was dropped here.
-    pub fn hold_domain(&mut self, domain: &Hex64) -> bool {
+    /// only at a new `seq`, and so is a set `load` found lost (`lost`). A kind the empty set withdrew keeps that
+    /// withdrawal. Nothing is removed from disk. True when the record was dropped here.
+    pub fn hold_domain(&mut self, domain: &Hex64, lost: &[SetKind]) -> bool {
         let Some(record) = self.record.as_mut() else { return false };
         if &record.domain == domain {
             return false;
@@ -1135,7 +1135,8 @@ impl Installed {
         // a ceiling lost already (IS10) stays lost, and so does one held now; a withdrawal cleared the mark
         self.ceiling_lost |= record.sets[SetKind::Ceiling.index()].is_some();
         for kind in SetKind::ALL {
-            if record.sets[kind.index()].take().is_some() {
+            // a set held, or lost at this start (`lost`, IS10), is forgotten with its set id; a withdrawal is kept
+            if record.sets[kind.index()].take().is_some() || lost.contains(&kind) {
                 record.applied[kind.index()] = None;
             }
         }
@@ -1229,6 +1230,14 @@ impl Installed {
         self.save_staged()
     }
 
+    /// The empty staged state written with no removal of blobs: a provisioning writes it before the new record and
+    /// leaves the removal to the `save` that follows, so no cut before the new record removes a blob the record on
+    /// disk still names (P4, IS4).
+    pub fn clear_staged_only(&mut self) -> Result<(), HostError> {
+        self.staged.clear();
+        self.write_staged()
+    }
+
     pub fn drop_staged(&mut self, kind: SetKind) -> Result<(), HostError> {
         if self.staged.remove(&kind).is_some() {
             self.save_staged()?;
@@ -1275,15 +1284,19 @@ impl Installed {
     }
 
     fn save_staged(&self) -> Result<(), HostError> {
+        self.write_staged()?;
+        self.keep();
+        Ok(())
+    }
+
+    fn write_staged(&self) -> Result<(), HostError> {
         let doc = StagedSetsDoc {
             encoding: Canon2Tag,
             format: StagedSetsFormat,
             sets: self.staged.iter().map(|(kind, set)| (kind.name().to_string(), set.doc.clone())).collect(),
         };
         let raw = codec::to_bytes(&doc).map_err(|error| HostError::Canonical(format!("staged install sets: {error}")))?;
-        write(&format!("{}/staged.json", self.dir), &raw)?;
-        self.keep();
-        Ok(())
+        write(&format!("{}/staged.json", self.dir), &raw)
     }
 
     /// Remove every blob neither a held nor a staged statement names. A removal that fails leaves a file nothing

@@ -540,18 +540,13 @@ def test_case_322_a_provisioning_cut_after_a_domain_change_never_brings_an_old_s
     point.pep = _reopen(point, other)
     blobs = [point.state_dir / "dist" / "install" / "blobs", point.state_dir / "dist" / "install-copy" / "blobs"]
     if cut.startswith("crash"):
-        calls = {"keep": 0}
-        real_keep = install.Installed.keep
-
-        def crash(self):
-            calls["keep"] += 1
-            if cut == "crash_before_the_record" or calls["keep"] > 1:
-                raise RuntimeError("the power is lost here")
-            real_keep(self)
-        monkeypatch.setattr(install.Installed, "keep", crash)
-        with pytest.raises(RuntimeError):
-            point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
-        monkeypatch.undo()
+        def crash(self, *args, **kwargs):
+            raise RuntimeError("the power is lost here")
+        # before the record: its first write; after it: the removal of the old blobs, which only follows the record
+        with monkeypatch.context() as patched:
+            patched.setattr(install.Installed, "save" if cut == "crash_before_the_record" else "keep", crash)
+            with pytest.raises(RuntimeError):
+                point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
     else:
         for one in blobs:
             if one.is_dir():
@@ -591,3 +586,62 @@ def test_case_324_a_manifest_release_is_held_whole_to_the_ceiling_it_is_sealed_u
                                  [owner[1]])
     sealed = sealing.seal_manifest(zoned.release, migration.SIGNERS, ceiling=str(ceiling))
     assert {one.artifact for one in sealed.envelopes} == {"policy.core", "egress.hosts", "agent.zones"}
+
+
+
+def test_case_322_a_cut_before_the_new_record_leaves_the_old_build_its_whole_record(tmp_path, monkeypatch):
+    """case_322: P4, IS4, IS10, a cut provisioning seen by the old build. A `host` PEP holds a ceiling and a fallback
+    policy, restarts built with another domain, and its provisioning is cut before the new record is written. The old
+    build then starts and finds its whole record: both sets held, nothing lost, since no blob is removed before the new
+    record exists."""
+    point = _dist.HostPep(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
+    listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(9)])}
+    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    assert point.send(point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True))[-1].event \
+        == "install-widened"
+    other = b"another domain this PEP is built with"
+    point.pep = _reopen(point, other)
+
+    def crash(self, *args, **kwargs):
+        raise RuntimeError("the power is lost before the new record is written")
+    with monkeypatch.context() as patched:
+        patched.setattr(install.Installed, "save", crash)
+        with pytest.raises(RuntimeError):
+            point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
+    old = _reopen(point)
+    assert all(event != "refused" for event, _cause in _drained(point, old))
+    assert old.installed.held(CEILING) is not None and old.installed.held(FALLBACK) is not None
+    assert not old.installed.record_lost and not old.installed.ceiling_lost
+
+
+@pytest.mark.parametrize("make", [_dist.HostPep, _dist.MeshPep], ids=["host", "mesh"])
+def test_case_322_a_ceiling_mark_that_failed_to_write_is_written_again(tmp_path, monkeypatch, make):
+    """case_322: P4, CL4, IS9, IS10, a failed write of the marks. A PEP's first ceiling is sent while the write of
+    marks.json fails once, and the apply raises. The ceiling sent again is applied, and the mark is on disk. Built with
+    another domain and provisioned, the PEP keeps the ceiling lost, and a release outside it is `dist:install-lost`."""
+    import os
+    point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2, install_seq=2)
+    listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(7)])}
+    real = os.replace
+    failed = []
+
+    def once(src, dst, *args, **kwargs):
+        if str(dst).endswith("marks.json") and not failed:
+            failed.append(dst)
+            raise OSError(5, "the write of marks.json fails once")
+        return real(src, dst, *args, **kwargs)
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "replace", once)
+        with pytest.raises(OSError):
+            point.send(point.install_set(CEILING, listed, 1))
+    assert failed
+    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    assert install.read_marks(point.pep.installed.dist)[0]["ceiling"]
+    assert _read(point, point.stage(image(6), 1)).cause == "dist:above-ceiling"
+    other = b"another domain"
+    point.pep = _reopen(point, other)
+    point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
+    assert point.pep.installed.ceiling_lost
+    assert _read(point, point.stage(image(6), 1)).cause == "dist:install-lost"
+    point.pep = _reopen(point, other)
+    assert point.pep.installed.ceiling_lost

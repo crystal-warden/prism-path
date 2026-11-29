@@ -2571,8 +2571,9 @@ provisioning that follows is held to IS6 and K4 as any provisioning over a held 
 is forgotten, its set id and envelope ids too, so no write of the record names it again and it comes back
 only at a new `seq`. The same set at its old `seq` is `dist:seq-replay`. A kind the empty set withdrew stays
 withdrawn. A ceiling it held, or had lost already (IS10), stays lost through any number of later domain
-changes and starts until a ceiling at a new `seq` is applied, and that ceiling widens, since nothing of the
-dropped one is known. Nothing staged in the old domain is staged after the change, and the provisioning
+changes and starts until a ceiling at a new `seq` is applied, or a provisioning whose key set shares no key
+with the held one starts the install sequences again (IS6). The ceiling that comes back widens, since nothing
+of the dropped one is known. Nothing staged in the old domain is staged after the change, and the provisioning
 writes that nothing is staged before it writes the new record, so no cut between the two brings a staged
 statement back. Only a provisioning with an anchor whose install part names the
 PEP's own domain replaces the record, and one with no install part is refused while the record is of another
