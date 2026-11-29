@@ -56,10 +56,9 @@ class DirStore:
     def write(self, name: str, form: str, doc: dict) -> None:
         self.write_bytes(name, canon.canon2_bytes({**doc, "format": form, canon.ENCODING_KEY: canon.CANON2}))
 
-    def write_bytes(self, name: str, data: bytes, *, sync_dir: bool = True) -> None:
+    def write_bytes(self, name: str, data: bytes) -> None:
         canon.atomic_write_bytes(self.path(name), data)
-        if sync_dir:
-            canon.fsync_dir(self.dir)
+        canon.fsync_dir(self.dir)
 
     def remove(self, name: str) -> None:
         try:

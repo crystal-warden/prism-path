@@ -136,7 +136,7 @@ fn python_for_cross_language(repo: &str, what: &str) -> Option<String> {
         "PRISMPATH_REQUIRE_CROSS_LANGUAGE is set but no Python was found ({python}); set PRISMPATH_PYTHON to an interpreter that can import prismpath"
     );
     eprintln!(
-        "SKIPPED (not run): {what} needs Python; set PRISMPATH_PYTHON (or make {repo}/.venv) to run it. CI sets PRISMPATH_REQUIRE_CROSS_LANGUAGE so it cannot skip there."
+        "SKIPPED (not run): {what} needs Python; no Python that runs was found in PRISMPATH_PYTHON or at {repo}/.venv/bin/python. Set PRISMPATH_PYTHON to run it, and PRISMPATH_REQUIRE_CROSS_LANGUAGE=1 to make this a failure (CI does)."
     );
     None
 }
@@ -151,7 +151,12 @@ fn file_deferral_store_is_cross_runtime() {
     let dir = Scratch::new("defer");
     let store = FileDeferralStore::new(dir.to_path_buf()).unwrap();
     let run_python = |code: &str| {
-        let out = std::process::Command::new(&python).arg("-c").arg(code).output().unwrap();
+        let out = std::process::Command::new(&python)
+            .env("PYTHONPATH", std::env::var("PYTHONPATH").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| repo.clone()))
+            .arg("-c")
+            .arg(code)
+            .output()
+            .unwrap();
         assert!(out.status.success(), "python failed: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     };

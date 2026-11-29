@@ -105,7 +105,7 @@ fn python() -> Option<String> {
         return Some(candidate);
     }
     assert!(!required, "PRISMPATH_REQUIRE_CROSS_LANGUAGE is set but no Python was found ({candidate})");
-    eprintln!("SKIPPED (not run): the telemetry cross language test needs Python; set PRISMPATH_PYTHON. CI sets PRISMPATH_REQUIRE_CROSS_LANGUAGE.");
+    eprintln!("SKIPPED (not run): the telemetry cross language test needs Python; no Python that runs was found in PRISMPATH_PYTHON or at {candidate}. Set PRISMPATH_PYTHON to run it, and PRISMPATH_REQUIRE_CROSS_LANGUAGE=1 to make this a failure (CI does).");
     None
 }
 
@@ -113,6 +113,7 @@ fn ask_python(python: &str, request: &Value) -> Value {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut child = Command::new(python)
         .args(["-c", PYTHON_SIDE])
+        .env("PYTHONPATH", std::env::var("PYTHONPATH").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| repo.to_str().unwrap().to_string()))
         .env("PP_REPO", repo)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

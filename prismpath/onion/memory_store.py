@@ -43,7 +43,7 @@ class MemoryStore:
     def write(self, name: str, form: str, doc: dict) -> None:
         self.write_bytes(name, canon.canon2_bytes({**doc, "format": form, canon.ENCODING_KEY: canon.CANON2}))
 
-    def write_bytes(self, name: str, data: bytes, *, sync_dir: bool = True) -> None:
+    def write_bytes(self, name: str, data: bytes) -> None:
         self.documents[name] = bytes(data)
 
     def remove(self, name: str) -> None:
