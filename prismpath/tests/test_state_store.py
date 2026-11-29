@@ -36,6 +36,30 @@ def syncs(monkeypatch):
     return counts
 
 
+@pytest.fixture
+def ops(monkeypatch):
+    """The ordered fsync (by the path behind the descriptor) and replace calls, as ("fsync", "dir/name") and
+    ("replace", "dir/from", "dir/to") with the last directory and the file name only."""
+    seq = []
+    real_sync, real_replace = os.fsync, os.replace
+
+    def short(path):
+        parts = os.fspath(path).split(os.sep)
+        return "/".join(parts[-2:])
+
+    def fsync(descriptor):
+        seq.append(("fsync", short(os.readlink(f"/proc/self/fd/{descriptor}"))))
+        return real_sync(descriptor)
+
+    def replace(source, target, *rest, **more):
+        seq.append(("replace", short(source), short(target)))
+        return real_replace(source, target, *rest, **more)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    return seq
+
+
 def _measure(counts, action):
     counts["file"] = counts["dir"] = 0
     result = action()
@@ -92,16 +116,17 @@ def test_a_blob_whose_bytes_are_not_its_name_is_missing(tmp_path):
 
 
 def test_the_lock_is_exclusive(store):
-    inside, order = threading.Event(), []
+    asking, order = threading.Event(), []
 
     def other():
+        asking.set()
         with store.locked():
             order.append("other")
 
     with store.locked():
         thread = threading.Thread(target=other)
         thread.start()
-        inside.wait(0.2)
+        assert asking.wait(5)
         order.append("first")
     thread.join(5)
     assert order == ["first", "other"]
@@ -126,6 +151,47 @@ def test_each_directory_store_write_is_synced_as_it_always_was(tmp_path, syncs):
     held.put(b"blob two")
     assert _measure(syncs, lambda: held.keep_only([keep]))[0] == (0, 1), "keep_only that removes"
     assert _measure(syncs, lambda: held.keep_only([keep]))[0] == (0, 0), "keep_only that removes nothing"
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="the order is read from /proc")
+def test_each_directory_store_write_syncs_in_order_and_on_the_right_directory(tmp_path, ops):
+    """The file is synced before the rename, and the directory that holds the name after it."""
+    held = DirStore(str(tmp_path / "dist"))
+    cases = [
+        ("write", lambda: held.write("a.json", FORM, {"x": 1}),
+         [("fsync", "dist/a.json.tmp"), ("replace", "dist/a.json.tmp", "dist/a.json"), ("fsync", "tmp0/dist")]),
+        ("write_bytes", lambda: held.write_bytes("b", b"x"),
+         [("fsync", "dist/b.tmp"), ("replace", "dist/b.tmp", "dist/b"), ("fsync", "tmp0/dist")]),
+        ("write_bytes without the directory", lambda: held.write_bytes("c", b"x", sync_dir=False),
+         [("fsync", "dist/c.tmp"), ("replace", "dist/c.tmp", "dist/c")]),
+        ("remove", lambda: held.remove("b"), [("fsync", "tmp0/dist")]),
+    ]
+    name = canon.sha256_hex(b"blob")
+    cases.append(("put", lambda: held.put(b"blob"),
+                  [("fsync", f"blobs/{name}.tmp"), ("replace", f"blobs/{name}.tmp", f"blobs/{name}"),
+                   ("fsync", "dist/blobs")]))
+    for label, action, expect in cases:
+        ops.clear()
+        action()
+        # the directory's own name is the pytest temp directory's, so compare the last part only
+        got = [tuple(part.replace(os.path.basename(str(tmp_path)), "tmp0") for part in one) for one in ops]
+        assert got == expect, label
+
+
+def test_the_directory_lock_refuses_where_there_is_no_fcntl(tmp_path, monkeypatch):
+    from prismpath.onion import dir_store
+    monkeypatch.setattr(dir_store, "fcntl", None)
+    with pytest.raises(RuntimeError):
+        with DirStore(str(tmp_path / "dist")).locked():
+            pytest.fail("ran unlocked")
+
+
+def test_a_nested_lock_is_not_granted_on_either_store(store):
+    with store.locked():
+        other = threading.Thread(target=lambda: store.locked().__enter__(), daemon=True)
+        other.start()
+        other.join(0.3)
+        assert other.is_alive(), "a second hold of the lock must wait"
 
 
 def test_the_memory_store_syncs_nothing(syncs):

@@ -104,12 +104,14 @@ class DirStore:
 
     @contextmanager
     def locked(self) -> Iterator[None]:
-        """The directory's exclusive lock (`lock` in the directory), shared by every process over it."""
+        """The directory's exclusive lock (`lock` in the directory), shared by every process over it. It is not
+        reentrant. Where there is no `fcntl` it raises, as the run journal does, and never runs unlocked."""
+        if fcntl is None:
+            raise RuntimeError("this platform has no fcntl, so the state directory's lock cannot be taken and a "
+                               "second process could overwrite what this one saves")
         with open(self.path("lock"), "a+b") as handle:
-            if fcntl is not None:
-                fcntl.flock(handle, fcntl.LOCK_EX)
+            fcntl.flock(handle, fcntl.LOCK_EX)
             try:
                 yield
             finally:
-                if fcntl is not None:
-                    fcntl.flock(handle, fcntl.LOCK_UN)
+                fcntl.flock(handle, fcntl.LOCK_UN)

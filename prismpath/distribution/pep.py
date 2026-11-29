@@ -110,8 +110,9 @@ def load_trust(store: StateStore, path: Optional[str] = None) -> TrustStore:
 
 
 def save_trust(store: StateStore, trust: TrustStore) -> TrustStore:
-    """`TrustStore.save` through the state store: the old file or the new one, never a torn one. The rename is
-    left to the directory syncs that follow, as `TrustStore.save` always did."""
+    """`TrustStore.save` through the state store: the old file or the new one, never a torn one, with the contents
+    synced. As `TrustStore.save` always did, it does not sync the directory after the rename, so a crash before
+    some later directory sync can bring back the older trust.json. That gap is on main and is kept unchanged here."""
     if not trust.readable:
         raise ValueError("an unreadable trust store is not saved; provision the enforcement point again")
     store.write_bytes(TRUST_FILE, trust.to_bytes(), sync_dir=False)

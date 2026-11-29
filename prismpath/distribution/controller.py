@@ -279,11 +279,11 @@ class Controller(InstallDesk):
 
     def __init__(self, directory: str, instance_key, *, clock: Callable[[], float] = _time.time,
                  interval: float = INTERVAL, stage_window: Optional[float] = None,
-                 commit_window: Optional[float] = None, store: Optional[StateStore] = None):
+                 commit_window: Optional[float] = None):
         if instance_key is None:
             raise ValueError("a controller needs its own instance key to sign its audit log (F5)")
         self.dir, self.instance_key, self.clock = directory, instance_key, clock
-        self._store = store
+        self._store: Optional[StateStore] = None
         self._receiving: Optional[bytes] = None
         self.interval, self.stage_window, self.commit_window = interval, stage_window, commit_window
         for name in ("anchors", "blobs"):
@@ -308,8 +308,12 @@ class Controller(InstallDesk):
 
     # ------------------------------------------------------------------ the durable state
     @property
+    def _state_path(self) -> str:
+        return os.path.join(self.dir, "controller.json")
+
+    @property
     def store(self) -> StateStore:
-        """Where the state document and the lock are kept: the controller's directory unless a store was given."""
+        """Where the state document is saved and the lock is kept: the controller's directory."""
         if self._store is None:
             self._store = DirStore(self.dir)
         return self._store
@@ -325,10 +329,10 @@ class Controller(InstallDesk):
         self.epoch_at = self.clock()
         self.anchors: Dict[str, dict] = {}           # fingerprint -> {target, stream, qualification}
         self._load_install(None)                     # section 21: the install sets, statements and acknowledgements
-        raw = self.store.read_bytes("controller.json")
-        if raw is None:
+        if not os.path.exists(self._state_path):
             return
-        doc = json.loads(raw.decode("utf-8"))
+        with open(self._state_path, "rb") as handle:
+            doc = json.loads(handle.read().decode("utf-8"))
         if not isinstance(doc, dict) or doc.get("format") != FORMAT:
             raise Refused(kinds.BAD_FORMAT, "controller.json is not a controller's state")
         self.members = {pep: Member.from_document(one) for pep, one in doc["members"].items()}
@@ -357,7 +361,7 @@ class Controller(InstallDesk):
         """Hold the directory's lock, with the state and the audit log as the last writer left them, which may
         be another process (a command beside `serve`), and save the state after."""
         with self.store.locked():
-            if self.store.exists("controller.json"):
+            if os.path.exists(self._state_path):
                 self._load()
             if self._audit_size() != self._audit_seen:
                 self.audit = AuditLog(self.audit.path, instance_key=self.instance_key, sign_appends=True)

@@ -2,7 +2,9 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """The memory adapter of the `StateStore` port: documents and blobs in dictionaries, for tests. Handing one
 `MemoryStore` to a second enforcement point stands for a restart over the same state. It keeps nothing past the
-process, so it is never a production store."""
+process, so it is never a production store. A dictionary cannot tear, so a memory case shows only that the code's
+ordering does not depend on a directory. Every crash case run on a memory store needs a directory twin. The lock is
+not reentrant, as the directory's is not, so a nested `locked()` hangs here as it would on disk."""
 from __future__ import annotations
 
 import os
@@ -20,7 +22,7 @@ class MemoryStore:
     def __init__(self):
         self.documents: Dict[str, bytes] = {}
         self.blobs: Dict[str, bytes] = {}
-        self._lock = threading.RLock()
+        self._lock = threading.Lock()
         self._files: Optional[tempfile.TemporaryDirectory] = None
 
     def exists(self, name: str) -> bool:
@@ -72,6 +74,11 @@ class MemoryStore:
         keep = set(names)
         for name in [one for one in self.blobs if one not in keep]:
             del self.blobs[name]
+            if self._files is not None:
+                try:
+                    os.remove(os.path.join(self._files.name, name))
+                except OSError:
+                    pass
 
     @contextmanager
     def locked(self) -> Iterator[None]:
