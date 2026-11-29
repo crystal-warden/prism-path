@@ -147,7 +147,7 @@ pub fn python_for_cross_language(repo: &str, what: &str) -> Option<String> {
         "PRISMPATH_REQUIRE_CROSS_LANGUAGE is set but no Python was found ({python}); set PRISMPATH_PYTHON to an interpreter that can import prismpath and cryptography"
     );
     eprintln!(
-        "SKIPPED (not run): {what} needs Python; PRISMPATH_PYTHON is not set and {repo}/.venv/bin/python does not exist. Set PRISMPATH_PYTHON to run it, and PRISMPATH_REQUIRE_CROSS_LANGUAGE=1 to make this a failure (CI does)."
+        "SKIPPED (not run): {what} needs Python; no Python that runs was found in PRISMPATH_PYTHON or at {repo}/.venv/bin/python. Set PRISMPATH_PYTHON to run it, and PRISMPATH_REQUIRE_CROSS_LANGUAGE=1 to make this a failure (CI does)."
     );
     None
 }

@@ -9,7 +9,7 @@ browser). And in a real headless browser on loopback, the receipt card shows two
 lean on each other: a log whose receipt was edited is `console: invalid` and `page: invalid`, and a
 console that lies about a receipt (the fixture below rewrites its answer in flight) still says
 `console: signed-unpinned` while the page, from the bytes and the key pinned in the page, says
-`page: invalid`. The browser check skips without Playwright and its Chromium, which CI does not install."""
+`page: invalid`. The browser check skips without Playwright and its Chromium. CI's mission_control_browser job installs both and fails on a skip."""
 import base64
 import json
 import os

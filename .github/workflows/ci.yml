@@ -546,7 +546,7 @@ jobs:
         run: |
           make -C prismpath-ebpf dev
           set -o pipefail
-          python -m pytest -q -rs prismpath/tests/test_distribution_hatches.py -k "the_production_loader_refuses_the_unverified_bypass or the_dev_loader_takes_the_unverified_bypass" | tee /tmp/hatch-loaders.txt
+          python -m pytest -q -rs "prismpath/tests/test_distribution_hatches.py::test_case_097_the_production_loader_refuses_the_unverified_bypass" "prismpath/tests/test_distribution_hatches.py::test_case_098_the_dev_loader_takes_the_unverified_bypass" | tee /tmp/hatch-loaders.txt
           ! grep -q "SKIPPED" /tmp/hatch-loaders.txt
       - name: eBPF evaluator at its bounds (stack 64, 4,000 word programs, 200 edge nodes) and every object within the modelled verifier limits, no kernel needed
         run: |

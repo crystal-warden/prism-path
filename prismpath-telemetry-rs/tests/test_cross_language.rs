@@ -105,7 +105,7 @@ fn python() -> Option<String> {
         return Some(candidate);
     }
     assert!(!required, "PRISMPATH_REQUIRE_CROSS_LANGUAGE is set but no Python was found ({candidate})");
-    eprintln!("SKIPPED (not run): the telemetry cross language test needs Python; PRISMPATH_PYTHON is not set and {candidate} does not exist. Set PRISMPATH_PYTHON to run it, and PRISMPATH_REQUIRE_CROSS_LANGUAGE=1 to make this a failure (CI does).");
+    eprintln!("SKIPPED (not run): the telemetry cross language test needs Python; no Python that runs was found in PRISMPATH_PYTHON or at {candidate}. Set PRISMPATH_PYTHON to run it, and PRISMPATH_REQUIRE_CROSS_LANGUAGE=1 to make this a failure (CI does).");
     None
 }
 

@@ -6,8 +6,8 @@ reading a fake collector on a Unix socket, and headless Chromium opening the pag
 The live feed screen shows the decisions and the console's verdict over the collector's unsigned seals,
 the cause monitor reads the live source, and the auditing card checks the kept session again. Every
 request the page makes goes to the console's own loopback origin, and the page logs no error. The test
-binds 127.0.0.1 only and skips when Playwright, its Chromium or uvicorn is not installed (CI's jobs install
-none of them; it runs where a developer has them, with PRISMPATH_CHROMIUM naming a Chromium binary when
+binds 127.0.0.1 only and skips when Playwright, its Chromium or uvicorn is not installed (CI's mission_control_browser
+job installs all three and fails on a skip; elsewhere PRISMPATH_CHROMIUM can name a Chromium binary when
 Playwright's own is not downloaded)."""
 import os
 import socket
