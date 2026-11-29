@@ -812,6 +812,7 @@ prismpath/tests/test_analysis.py
 prismpath/tests/test_analysis_spawn.py
 prismpath/tests/test_audit_log.py
 prismpath/tests/test_audit_log_skipped_lines.py
+prismpath/tests/test_bwrap_argv_pinned.py
 prismpath/tests/test_calibrate.py
 prismpath/tests/test_canon.py
 prismpath/tests/test_canon2.py
@@ -1010,6 +1011,7 @@ prismpath/tests/test_sandbox_adversary.py
 prismpath/tests/test_sandbox_exec.py
 prismpath/tests/test_sandbox_hook.py
 prismpath/tests/test_sandbox_net.py
+prismpath/tests/test_sandbox_port.py
 prismpath/tests/test_scheduler.py
 prismpath/tests/test_session_state.py
 prismpath/tests/test_signer_daemon.py
