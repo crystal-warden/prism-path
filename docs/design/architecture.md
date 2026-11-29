@@ -1,9 +1,9 @@
 # Architecture
 
-PrismPath is layered so the **engine stays platform agnostic** and everything target specific lives behind a port.
+PrismPath is layered so the **engine stays platform agnostic** and each target kind plugs in through a port.
 Sections 1 to 3 describe the flow kernel, the orchestration fallback and the gate plugin seam. Sections 4 to 6
-describe the six layers the code is checked against, the ports between them, and the governor that every
-enforcement point decides through.
+describe the six layers the Python code is checked against, the ports between them, and the governor that the
+Python decision points decide through.
 
 ## 1. The flow kernel
 
@@ -127,18 +127,21 @@ Every production file under `prismpath/` is in exactly one of six layers. The la
 
 | rank | layer | what it holds |
 |---|---|---|
-| 0 | `kernel` | The engine core. The parser, predicates, engine, static analysis, Level M, the cause registry, canonical bytes (`canon.py`, `kernel/canon2.py`), the decision core (`kernel/decision.py`), the reading domain (`kernel/domain.py`) and the policy manifest grammar (`kernel/policy_manifest.py`). It knows no target and no product |
-| 1 | `ports` | Interfaces only, `typing.Protocol` classes and plain dataclasses. `ports/` and `distribution/adapters/__init__.py` |
+| 0 | `kernel` | The engine core. The parser, predicates, engine, static analysis, Level M, the cause registry, canonical bytes (`canon.py`, `kernel/canon2.py`), the decision core (`kernel/decision.py`), the reading domain (`kernel/domain.py`) and the policy manifest grammar (`kernel/policy_manifest.py`). It imports no other layer, apart from the import of the router that the baseline lists. Its cause registry and manifest grammar name the agent and gateway kinds and Context Cloud |
+| 1 | `ports` | Interfaces. `typing.Protocol` classes, plain dataclasses, the `Adapter` base class and one exception class. `ports/` and `distribution/adapters/__init__.py` |
 | 2 | `onion` | Keys, the envelope, trust, verify, the enforcement point machine, the receipt journal, roots, the governor and the guard. `onion/`, `hotswap/`, `ledgers/`, the trust path and `pep.py` of `distribution/`, `safety/guard*.py`, the Facet codec in `telemetry/`, and `agent/run.py` and `agent/evidence.py` |
-| 3 | `adapter` | Everything behind a port. The target kinds `agent/` and `gateway/`, the information points in `information/`, the sandboxes, the routers in `routing/`, `workers/`, and the transports of `distribution/` (`http.py`, `export.py`, `adapters/host.py`, `adapters/mesh.py`) |
+| 3 | `adapter` | What plugs in behind the target, sandbox and information ports, with the routers and workers. The target kinds `agent/` and `gateway/`, the information points in `information/`, the sandbox backends in `agent/`, the routers in `routing/`, `workers/`, and from `distribution/` the transport `http.py`, the export writer `export.py` and the runtime adapters `distribution/adapters/host.py` and `distribution/adapters/mesh.py`. The adapters of the key, store and journal ports are onion files (section 5) |
 | 4 | `surface` | What a person or a process starts. The CLI (`cli/`), the agent's hook and commands (`agent/commands.py`), the console (`mission_control/`), `lsp.py`, the controller (`distribution/controller.py`), the gateway CLI, `orchestration/` and `plugins/` |
 | 5 | `tooling` | Generators, evals, comparisons, benchmarks, examples and the safety fuzzers. May import anything. Nothing imports it |
 
-A layer imports its own rank and the ranks below it, and nothing above. An adapter imports its own package and no
-other adapter package. The one pair allowed is `agent` importing `information`, listed in `adapter_allowed_pairs`.
-A file outside the onion may not both call a policy's `decide` and append to a run, which is the governor's
-sequence (section 6). `tools/arch_baseline.json` holds the wrong way imports and private name uses that are left,
-one line each. The guard fails a line that is missing and a line that is gone, so the file only shrinks.
+A layer imports its own rank and the ranks below it, and nothing above. An import under `TYPE_CHECKING` or inside
+`if __name__ == "__main__":` is not counted. An adapter imports its own package and no other adapter package. The
+one pair allowed is `agent` importing `information`, listed in `adapter_allowed_pairs`. A file of the kernel,
+ports, adapter or surface layer may not both call `decide` and call `append` with two or more arguments, which is
+the governor's sequence (section 6). `tools/arch_baseline.json` holds the wrong way imports and private name uses
+that are left, one line each. The wrong way imports left are four files of `agent/` that import
+`agent/commands.py` and the kernel's import of the router. The guard fails a finding that has no line and a line
+that has no finding, and `--shrink-baseline` only deletes lines.
 
 The distribution package is split across the layers on purpose. The trust path and the one enforcement point
 machine are onion, the target kind port is a port, the transports are adapters, and the controller and its CLI are
@@ -148,39 +151,60 @@ kernel's, with `agent.policy.Policy` bound to the agent's reading domain.
 
 ## 5. The ports
 
-Each file of `prismpath/ports/` names one port. A port imports kernel types and nothing else, so the onion and the
-surfaces depend on the names and the adapters are chosen where a process starts. (These are the engine's ports.
-The six ports a domain adapter implements are in [`adapters/ADAPTER_GUIDE.md`](../../adapters/ADAPTER_GUIDE.md).)
+Each file of `prismpath/ports/` names one port. A port file imports kernel types and nothing else from the package
+at run time. `ports/receipts.py` also names the journal's `Extras` type under `TYPE_CHECKING`. The onion and the
+surfaces depend on these names. (These are the engine's ports. The six ports a domain adapter implements are in
+[`adapters/ADAPTER_GUIDE.md`](../../adapters/ADAPTER_GUIDE.md).)
 
 | port | file | what it is | adapters |
 |---|---|---|---|
 | `Signer`, `ChainSigner` | `ports/keys.py` | What holds a private Ed25519 key and signs with it, named by its public half | `onion/keys.py` (a key file, a key from a seed) and the signer daemon in `ledgers/signer_daemon.py` |
 | `StateStore` | `ports/store.py` | Where an enforcement point keeps whole documents and blobs so they survive a restart. A write is atomic and synced | `onion/dir_store.py`, `onion/memory_store.py` |
 | `ReceiptJournal`, `ReceiptStore`, `SessionFold` | `ports/receipts.py` | Where a decision's receipt is written before the point acts, and the counts a kind keeps over its own journal lines | `Run` and `RunStore` in `ledgers/run_store.py`. The agent's fold is `agent/session_state.py` |
-| `TargetKind`, `Adapter` | `ports/target.py` | The row a kind registers with the kind registry, and the runtime interface the one PEP machine drives | `agent/dist_kind.py`, `gateway/dist_kind.py`, `distribution/adapters/host.py` and `mesh.py`. `kinds_builtin.py` imports the built in kinds, and a kind that never registered has no row, so the registry fails closed |
-| `Sandbox` | `ports/sandbox.py` | Runs one shell command so that a profile and not the command sets what it can reach. A backend confines it or raises `SandboxUnavailable` | `BwrapSandbox` in `agent/sandbox_exec.py` and `LandlockSandbox` in `agent/landlock.py` |
-| `InformationPoint` | `ports/information.py` | Evidence about a change from a source the policy does not trust to decide. It supplies reading fields, never a verdict, and reads each field at its restrictive value when it cannot answer | `information/contextcloud.py` |
+| `TargetKind`, `Adapter` | `ports/target.py` | The row a kind registers with the kind registry, and the runtime interface the one PEP machine drives | `agent/dist_kind.py` and `gateway/dist_kind.py` each register a `TargetKind` and hold the kind's `Adapter`. `distribution/adapters/host.py` and `mesh.py` are `Adapter` classes, and their rows and the `xdp` row are fixed in `distribution/kinds.py`. `kinds_builtin.py` imports the agent and gateway kinds. Outside the package, the cFS kind registers from `integrations/cfs/dist_kind.py` and the XDP edge's adapter is in `prismpath-ebpf/net_dist.py`. A kind with no row cannot be built, so the registry fails closed |
+| `Sandbox` | `ports/sandbox.py` | Runs one shell command so that a profile and not the command sets what it can reach. A backend confines it or raises `SandboxUnavailable` | `BwrapSandbox` in `agent/sandbox_exec.py` and `LandlockSandbox` in `agent/landlock.py`. Both are Linux backends. On macOS and Windows the hook decides a shell command and nothing confines it. The code node sandbox in `workers/sandbox.py` is not on this port |
+| `InformationPoint` | `ports/information.py` | Evidence about a change from a source the policy does not trust to decide. It supplies reading fields, never a verdict, and reads each field at its restrictive value when it cannot answer | `ContextCloudZones` in `information/contextcloud.py`, and `ParseFacts`, `ProjectTests` and `ProtectedFacts` beside it. `information/catalog.py` lists the four. The fixed points `NO_ZONES` and `UNKNOWN_ZONES` are in `agent/zones.py` |
 
 ## 6. The governor
 
-`onion/governor.py` is the one front door. Every enforcement point runs the same sequence. The reading becomes
-its canonical bytes, the policy decides them, and the receipt of that decision is appended to the session's journal.
-Only then does the caller learn the outcome. The agent's hook and floor (`agent/commands.py`), the MCP proxy
-(`agent/mcp_proxy.py`), the egress proxy (`agent/egress_policy.py`) and the gateway (`gateway/proxy.py`) each build a
-`Governor` and call it.
+`onion/governor.py` is the front door of the Python decision points. The reading becomes its canonical bytes, the
+policy decides them, and the receipt of that decision is appended to the session's journal. The outcome is
+returned only after the receipt is durable. The agent's hook and floor (`agent/commands.py`), the MCP proxy
+(`agent/mcp_proxy.py`), the egress proxy (`agent/egress_policy.py`) and the gateway (`gateway/proxy.py`) each build
+a `Governor` and call it. `prismpath/tests/test_governor.py` holds a test for each that nothing is forwarded when
+the receipt cannot be written.
+
+Not every enforcement point goes through it.
+
+- The action floor of a home that follows a stream is asked first (`agent/dist_kind.ask_floor`). It decides in
+  `distribution/floor.py` and writes a receipt file of its own. When it allows a host, the egress proxy opens the
+  tunnel on the floor's receipt and does not call the governor. When it escalates past its signed rate, the hook
+  answers on the floor's receipt and does not call the governor.
+- The per call sandbox and the launcher confine and do not decide a call. The hook's receipt names the sandbox
+  profile.
+- The kernel network edge (`prismpath-ebpf/`) and the cFS application (`integrations/cfs/`) are C and do not call
+  it.
+- The harnesses under `integrations/` (`governed_harness`, `governed_net`, `governed_population`,
+  `governed_intent`) decide and write receipts in their own code.
+
+How it is called.
 
 - `Governor(policy, journal)` takes a policy and a `ReceiptJournal`, or a function that opens one when the first
   receipt is written, so a session that decides nothing leaves no run behind.
-- `decide(reading)` is the whole sequence for a reading. `govern(propose, state=...)` is the same sequence for a
-  caller whose decision is more than one policy call, and the caller returns a `Proposal` of the reading bytes, the
-  decision and the extras the journal line keeps.
+- `decide(reading)` is the whole sequence for a reading. In `govern(propose, state=...)` the caller makes the
+  decision, which may be more than one policy call, and returns a `Proposal` of the reading bytes, the decision and
+  the extras the journal line keeps. The governor appends the receipt and retries. It does not check that the
+  decision was made on those bytes.
 - The answer is an `Outcome` of `allow`, `refuse` or `escalate`, with the cause and the receipt's index. When the
-  receipt cannot be written, or the reading cannot be decided, the outcome is a refusal with `failure` set and no
-  receipt, so a caller never forwards what it has no receipt for.
+  receipt cannot be written the outcome is a refusal with `failure` set and no receipt. `decide` answers the same
+  way when the reading cannot be decided. In `govern` an exception from the caller's own `propose` or `state`
+  passes through, and the hook answers it with a deny.
 - A decision that reads the session's history is made against the number of receipts the journal held when the
   history was read, and the append names that number. When a parallel call appended first, the journal raises
   `RunStale`, nothing is written, and the decision is made again from a fresh read, at most `STATE_ATTEMPTS` (8)
   times. After that the outcome is a refusal.
 
-The guard holds the door shut from outside. `tools/arch_guard.py` fails any file outside the onion that both calls
-`decide` and calls `append` with two or more arguments, and the baseline has no line for it.
+The guard keeps the old sequence from being written out again in the package. `tools/arch_guard.py` fails a file of
+the kernel, ports, adapter or surface layer that both calls `decide` and calls `append` with two or more arguments,
+and the baseline has no line for it. The rule reads names in one file. It does not see a decision with no receipt,
+a receipt written another way, or code outside `prismpath/`.
