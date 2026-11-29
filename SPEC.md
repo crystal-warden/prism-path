@@ -781,10 +781,22 @@ terms (a manifest's, or the defaults a starter or rules file runs under), and re
 information only, and refusing a looser manifest is left to the owner. The copy is bound to the home: the attestation of
 the image names the copy's sha256 (`meta.manifest_sha256` of its `policy.core` envelope), so a copy that is missing,
 put back from before or half written, and a copy no attestation names, each refuse every call and never read as the
-default terms. The home also keeps the highest seq it recorded for each stream, and a copy, or a manifest given to
-`init`, below it is refused. A plain `agent init` in a home whose manifest no longer verifies (its release ended, a
-file changed) changes nothing and says to run `agent init --policy` again. The MCP proxy and the egress gate of
-`agent run` verify the copy for every call, as the hook does, and the MCP proxy reads the same zone point. The four
+default terms. The home also keeps a floor, `manifest.floor.json`, signed with its authority key: the highest seq it
+recorded for each stream, a generation every write raises, and the manifest in force ("" once the home records a
+starter or rules file over its manifest). Once the floor exists the home has held a manifest, and an attestation that
+is missing, does not verify or is not the one the floor names, a copy that is missing or whose seq is not the floor's,
+and a changed policy file each refuse every call; an attestation that names a manifest with no signed floor refuses
+too. `init` refuses a manifest whose seq is below the floor's for its stream and takes one at the same seq (as the
+sealing tool's floor does), and `agent zones set` writes a new generation, so the copy from before it is refused at the
+same seq. What stays possible is only for someone who holds the home's authority key: putting back an older floor,
+attestation and copy together (a whole home restored from a backup), or signing new ones. A plain `agent init` in a
+home that holds or has held a manifest whose terms no longer verify (its release ended, a file changed, a file is
+missing) changes nothing and says to run `agent init --policy` again; a policy recorded over such a manifest reports
+`unverified` and what it loosens against the copy's terms as they read. The MCP proxy and the egress gate of `agent
+run` run the hook's check for every call (the keys, the attestation, the recorded policy is still the one the run
+decides with, and the manifest's terms), and the MCP proxy reads the same zone point. What `agent run` fixes at launch
+is not read again: the agent sandbox's process limit, the hosts the egress gate allows, the local model route, the
+sandbox profile and the zone control paths the launcher binds. The four
 starters ship a manifest each (`agent_default.policy.md`, `agent_rules.policy.md`, `agent_review.policy.md`,
 `agent_session.policy.md`) with today's defaults. `prismpath agent run --allow-host`, `--local-model`,
 `--max-processes` and `--ro` change what a run allows by a value no signature names: each one given is said on stderr

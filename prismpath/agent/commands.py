@@ -356,14 +356,9 @@ def record_manifest(home: Path, source: Path):
 
 
 def _holds_manifest(home: Path) -> bool:
-    """Whether the home recorded a policy manifest: a copy is there, or its attestation names one."""
+    """Whether the home recorded a policy manifest and has not left it on purpose (`manifest_home.held_manifest`)."""
     from prismpath.agent import manifest_home
-    if (home / manifest_home.MANIFEST_DIR).exists():
-        return True
-    try:
-        return bool(onion_home.attested_manifest(home))
-    except Exception:  # noqa: BLE001 - an attestation that does not read names nothing that can be told
-        return False
+    return manifest_home.held_manifest(home)
 
 
 def _stream_seq(terms) -> Tuple[str, int]:
@@ -415,9 +410,15 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
             raise AgentError(f"the home's policy manifest does not verify ({_detail(exc)}); nothing was changed. Record "
                              f"it again with `prismpath agent init --policy NAME.policy.md`, or record a starter or "
                              f"rules file with `--policy`") from None
+        from dataclasses import replace
         recorded, recorded_terms = None, manifest_home.DEFAULT
-        if _holds_manifest(home):
-            recorded_terms = manifest_home.Terms(manifest_sha256="unverified")   # so what the new policy loosens is said
+        unverified = _holds_manifest(home)
+        if unverified:
+            # the copy's own terms, read without verifying it, when it still reads; else no terms can be compared and
+            # the report says the recorded manifest did not verify (`unverified` heads the loosened list)
+            stated = manifest_home.unverified_terms(home)
+            recorded_terms = replace(stated if stated is not None else manifest_home.DEFAULT,
+                                     manifest_sha256="unverified")
     terms = None
     staging = None
     if policy is not None and policy.endswith(".policy.md"):
@@ -446,6 +447,8 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
     # under; reported, not refused (whether a home refuses a looser manifest is the owner's call)
     loosened = manifest_home.loosened(recorded_terms, terms or manifest_home.DEFAULT) \
         if recorded_terms.manifest_sha256 or terms is not None else []
+    if recorded_terms.manifest_sha256 == "unverified":
+        loosened = ["unverified", *loosened]      # compared with the copy's terms as it states them, unverified
     named = terms.manifest_sha256 if terms is not None else ""
     # a home recorded before 0.3.0 keeps its policy and has its older attestation sealed again as an envelope (L1)
     older = (home / ATTESTATION_FILE).is_file() and not _is_sealed((home / ATTESTATION_FILE).read_bytes())
@@ -465,11 +468,14 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
                 with os.fdopen(fd, "wb") as handle:
                     handle.write(data)
                 os.replace(tmp, home / name)
+        # then the signed floor names what is in force: a crash before it leaves a floor that names something else
         if staging is not None:
             manifest_home.install(home, staging)
-            manifest_home.raise_floor(home, *_stream_seq(terms))
+            manifest_home.write_floor(home, named, *_stream_seq(terms))
         elif terms is None:
             manifest_home.forget(home)            # the policy recorded now is no manifest's
+            if (home / manifest_home.FLOOR_FILE).exists():
+                manifest_home.write_floor(home, "")   # the home left its manifest on purpose
     finally:
         if staging is not None and staging.exists():
             import shutil

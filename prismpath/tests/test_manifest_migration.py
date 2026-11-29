@@ -522,7 +522,7 @@ def test_an_older_copy_put_back_is_refused(home):
     shutil.copy2(saved / "attestation", agent / commands.ATTESTATION_FILE)      # the old pair, both signed
     with pytest.raises(commands.AgentError) as raised:
         commands.load_checked(agent)
-    assert "below the seq 2" in str(raised.value)
+    assert "signed floor" in str(raised.value)                               # the floor names the newer one
     assert _denied(home)
     with pytest.raises(commands.AgentError) as raised:                        # init refuses the lower seq too
         commands.init(home / "ws", yes=True, as_json=True, policy=str(home / "a" / "m.policy.md"))
@@ -675,3 +675,162 @@ def test_the_floor_names_no_zone_when_another_path_reads_unknown(tmp_path):
     assert classifier.zone_of(call, reading, config) == ("unknown", "")
     one = {"tool": "run_command", "args": {"argv": ["rm", "prot.py"]}}
     assert classifier.zone_of(one, reading, config) == ("protected", "keys")
+
+
+# ------------------------------------------------------------------------------------------- after the second review
+def _governor_and_gate(home, agent):
+    from prismpath.agent import egress_policy, mcp_proxy
+    from prismpath.agent.profile import Profile
+    governor = mcp_proxy.Governor(agent, None, "m", home / "ws", str(home / "ws"))
+    policy, store = commands.load_checked(agent)
+    return governor, egress_policy.PolicyGate(policy, store, "e", home / "ws", Profile(), home=agent)
+
+
+WRITE = {"name": "write_file", "arguments": {"path": "a.py", "content": "x"}}
+
+
+def test_the_proxy_and_the_gate_refuse_when_the_copy_and_the_attestation_are_both_gone(home):
+    """NB1: the proxy and the gate run the hook's own check, so removing both files refuses there too."""
+    import shutil
+    init(home, write_manifest(home / "src", cc_protected="keys"))
+    agent = commands.config_dir()
+    governor, gate = _governor_and_gate(home, agent)
+    shutil.rmtree(agent / manifest_home.MANIFEST_DIR)
+    (agent / commands.ATTESTATION_FILE).unlink()
+    assert governor.decide(WRITE).kind == "refuse"
+    assert gate("api.example.com:443") == (False, "policy-lapsed")
+    (agent / commands.POLICY_FILE).unlink()
+    assert governor.decide(WRITE).kind == "refuse" and _denied(home)
+
+
+def test_a_starter_recorded_during_a_run_stops_the_proxy_and_the_gate(home):
+    """NS5: one run is decided by one policy, as for a home that follows a stream."""
+    init(home, write_manifest(home / "src", cc_protected="keys"))
+    agent = commands.config_dir()
+    governor, gate = _governor_and_gate(home, agent)
+    init(home, "strict")
+    outcome = governor.decide(WRITE)
+    assert outcome.kind == "refuse" and "another policy" in outcome.failure
+    assert gate("api.example.com:443") == (False, "policy-lapsed")
+
+
+def test_the_floor_is_a_signed_witness(home):
+    """NS1: once the home held a manifest, a floor that is missing or not signed refuses, an attestation from when the
+    image ran as a starter refuses, and the copy from before a zones set refuses at the same seq."""
+    import shutil
+    init(home)                                                              # the default starter, no manifest
+    agent = commands.config_dir()
+    starter_attestation = (agent / commands.ATTESTATION_FILE).read_bytes()
+    starter = home / "starter"
+    starter.mkdir()
+    for name in ("agent_default.policy.md", "agent_default.rules.md", "agent_default.core.json"):
+        (starter / name).write_bytes((POLICY / name).read_bytes())
+    init(home, starter / "agent_default.policy.md")                          # the same image, from its manifest
+    image = commands.load_checked(agent)[0].image
+    assert manifest_home.read_floor(agent).current == manifest_home.terms(agent, image).manifest_sha256
+    # the floor removed, or edited so its signature no longer holds
+    floor_bytes = (agent / manifest_home.FLOOR_FILE).read_bytes()
+    (agent / manifest_home.FLOOR_FILE).unlink()
+    assert _denied(home)
+    (agent / manifest_home.FLOOR_FILE).write_bytes(floor_bytes.replace(b'"generation":', b'"generation": '))
+    assert _denied(home)
+    (agent / manifest_home.FLOOR_FILE).write_bytes(floor_bytes)
+    assert not _denied(home)
+    # B1e: the starter's own attestation put back and the copy removed
+    saved = agent.parent / "saved-copy"
+    shutil.copytree(agent / manifest_home.MANIFEST_DIR, saved)
+    (agent / commands.ATTESTATION_FILE).write_bytes(starter_attestation)
+    shutil.rmtree(agent / manifest_home.MANIFEST_DIR)
+    with pytest.raises(commands.AgentError) as raised:
+        commands.load_checked(agent)
+    assert "signed floor" in str(raised.value) and _denied(home)
+    init(home, starter / "agent_default.policy.md")                          # mended
+    # B1f: the copy and attestation from before a zones set, at the same seq
+    before = agent.parent / "before-zones"
+    shutil.copytree(agent / manifest_home.MANIFEST_DIR, before / "manifest")
+    shutil.copy2(agent / commands.ATTESTATION_FILE, before / "attestation")
+    manifest_home.write_zones(agent, image, ["keys"])
+    assert manifest_home.terms(agent, image).protected == ("keys",)
+    shutil.rmtree(agent / manifest_home.MANIFEST_DIR)
+    shutil.copytree(before / "manifest", agent / manifest_home.MANIFEST_DIR)
+    shutil.copy2(before / "attestation", agent / commands.ATTESTATION_FILE)
+    with pytest.raises(commands.AgentError):
+        commands.load_checked(agent)
+    assert _denied(home)
+
+
+def test_a_home_that_left_its_manifest_on_purpose_runs_its_starter(home):
+    init(home, write_manifest(home / "src", cc_engine_agreement="2"))
+    init(home, "strict")
+    agent = commands.config_dir()
+    assert manifest_home.read_floor(agent).current == ""
+    assert manifest_home.terms(agent, commands.load_checked(agent)[0].image) == manifest_home.DEFAULT
+    assert not _denied(home)
+    init(home)                                                              # a plain init keeps the starter
+    assert manifest_home.recorded_path(agent) is None
+
+
+@pytest.mark.parametrize("damage", ["copy and attestation", "copy and an unreadable attestation",
+                                    "copy and the policy file"])
+def test_plain_init_never_records_the_default_starter_over_a_damaged_manifest_home(home, damage):
+    """NS6: the floor says the home holds a manifest, so plain init refuses whatever else is gone."""
+    import shutil
+    init(home, write_manifest(home / "src", cc_engine_agreement="2"))
+    agent = commands.config_dir()
+    shutil.rmtree(agent / manifest_home.MANIFEST_DIR)
+    if damage == "copy and attestation":
+        (agent / commands.ATTESTATION_FILE).unlink()
+    elif damage == "copy and an unreadable attestation":
+        (agent / commands.ATTESTATION_FILE).write_bytes(b"not an attestation")
+    else:
+        (agent / commands.POLICY_FILE).write_bytes((POLICY / "agent_rules.core.json").read_bytes())
+    before = {p.name: p.read_bytes() for p in agent.iterdir() if p.is_file()}
+    with pytest.raises(commands.AgentError) as raised:
+        commands.init(home / "ws", yes=True, as_json=True)
+    assert "agent init --policy" in str(raised.value)
+    assert {p.name: p.read_bytes() for p in agent.iterdir() if p.is_file()} == before
+    assert _denied(home)
+
+
+NOT_IN = ('-> refuse agent:network: when tool not in ["list_dir", "read_file", "write_file", "delete_path", '
+          '"run_command", "git", "connect", "unknown"]')
+UNPRODUCED = '-> refuse agent:zone-asked: when tool == "read_file" and net_dest == "other" and cc_certainty == "certain"'
+
+
+@pytest.mark.parametrize("label,rules", [
+    ("not in", variant(CC_FIELDS, 'cc_certainty == "none"', NOT_IN)),
+    ("allowed when not in", variant(CC_FIELDS, 'cc_certainty not in ["likely", "certain", "unknown"]')),
+    ("a rule over an unproduced reading, and not in", variant(CC_FIELDS, 'cc_certainty == "none"',
+                                                              UNPRODUCED + "\n" + NOT_IN)),
+])
+def test_each_shape_of_the_reviews_loads_within_a_second(label, rules):
+    """NS2: `not in` is read by the domain classes too, and a branch the classifier never produces is cut."""
+    import time as clock
+    image = policy_source.compile_full(rules).image
+    started = clock.monotonic()
+    manifest_home.policy(image)
+    assert clock.monotonic() - started < 1.0, label
+
+
+def test_a_field_with_no_finite_domain_is_refused_at_compile_and_at_load():
+    """NS3: a check that cannot walk a field never passes it."""
+    from prismpath.agent import target
+    from prismpath.information import catalog
+    rules = variant(CC_FIELDS, 'cc_certainty == "none"', '-> refuse agent:zone-asked: when cc_certainty == "certain"')
+    wide = rules.replace("field.classifier_version: int min=3 max=3", "field.classifier_version: int min=0 max=1000")
+    image = policy_source.compile_full(wide).image
+    with pytest.raises(ValueError) as raised:
+        manifest_home.policy(image)
+    assert "no finite domain" in str(raised.value)
+    loaded = Policy(image, ("contextcloud",))
+    bound = {n: e for n, e in catalog.evidence_fields().items() if n in loaded.doc["fields"]}
+    assert any("no finite domain" in message for _where, message in target.dominance(loaded, bound))
+
+
+def test_replacing_a_manifest_that_ended_says_what_it_loosens(home, monkeypatch):
+    """NS4."""
+    init(home, write_manifest(home / "src", valid_days="1", cc_engine_agreement="2", max_processes="4"))
+    later = __import__("time").time() + 3 * 86400
+    monkeypatch.setattr(manifest_home.time, "time", lambda: later)
+    report = init(home, "default")
+    assert report["policy"]["loosened"] == ["unverified", "cc_engine_agreement", "max_processes"]

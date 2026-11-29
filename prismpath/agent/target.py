@@ -83,7 +83,8 @@ def monotone(loaded, bound) -> List[Tuple[Where, str]]:
             continue
         try:
             kdomain.domain_classes([doc], domain, (name,))
-        except kdomain.DomainError:
+        except kdomain.DomainError as error:
+            found.append((name, UNBOUNDED.format(name=name, error=error)))
             continue
         fast = [counterexample(loaded, name, value, have.restrictive,
                                 lambda at_value, at_other: at_value == "allow" and at_other != "allow")
@@ -101,6 +102,8 @@ def monotone(loaded, bound) -> List[Tuple[Where, str]]:
 
 ORDER = {"refuse": 0, "escalate": 1, "allow": 2}
 _UNKNOWN = object()
+UNBOUNDED = ("the rules over {name} cannot be checked because a field of this policy has no finite domain to check them "
+             "over ({error}); declare each field with the values the classifier gives (an int with a range of at most 64)")
 UNREADABLE = ("a rule of this policy has a condition form the check of the rules over {name} cannot read, so it is "
               "refused rather than walked over every reading; write the condition with ==, !=, in, not in, the order "
               "operators on numbers, and, or and not")
@@ -172,12 +175,18 @@ def counterexample(loaded, name, value, other, worse):
             return NotImplemented
         rules.append((rule["when"], decided[0]))
 
+    gated = {f for row in domain.unproduced for f in (row[0], row[2])}    # the fields `unproduced` reads
+
     def complete(assign):
-        """A produced completion of `assign` (field -> class) whose kinds `Policy.decide` confirms, or None."""
+        """A produced completion of `assign` (field -> class) whose kinds `Policy.decide` confirms, or None. The kinds
+        are already fixed by `assign`, so only the fields `unproduced` reads are enumerated, and every other field takes
+        its first class."""
         import itertools
         rest = [n for n in classes if n not in assign]
-        for combo in itertools.product(*(classes[n] for n in rest)):
-            chosen = {**assign, **dict(zip(rest, combo))}
+        varied = [n for n in rest if n in gated]
+        fixed = {n: classes[n][0] for n in rest if n not in gated}
+        for combo in itertools.product(*(classes[n] for n in varied)):
+            chosen = {**assign, **fixed, **dict(zip(varied, combo))}
             full = {n: members[0] for n, members in chosen.items()}
             if profile_unproduced(list(chosen) + [name], tuple(list(chosen.values()) + [[value]])):
                 continue
@@ -189,6 +198,8 @@ def counterexample(loaded, name, value, other, worse):
         return None
 
     def search(assign):
+        if profile_unproduced(list(assign) + [name], tuple(list(assign.values()) + [[value]])):
+            return None                     # no reading the classifier gives lies below this branch
         at = {n: members[0] for n, members in assign.items()}
         kind_value, need_value = _first(rules, {**at, name: value})
         kind_other, need_other = _first(rules, {**at, name: other})
@@ -224,7 +235,8 @@ def dominance(loaded, bound) -> List[Tuple[Where, str]]:
         have = bound[name]
         try:
             names, _constant, groups = kdomain.domain_classes([doc], domain, (name,))
-        except kdomain.DomainError:
+        except kdomain.DomainError as error:
+            found.append((name, UNBOUNDED.format(name=name, error=error)))
             continue
         if name not in names:
             continue

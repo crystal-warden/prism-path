@@ -250,32 +250,86 @@ def recorded_path(home: Path) -> Optional[Path]:
     return found[0]
 
 
-FLOOR_FILE = "manifest.floor.json"     # the highest `policy.seq` recorded for each stream, so an older copy is refused
+FLOOR_FILE = "manifest.floor.json"
+FLOOR_FORMAT = "prismpath.manifest-floor/1"
+FLOOR_DOMAIN = b"prismpath.manifest-floor/1\x00"
+
+
+@dataclass(frozen=True)
+class Floor:
+    """The home's witness of its manifests, signed with its authority key (`FLOOR_FILE`): the highest seq recorded for
+    each stream, a generation every write raises, and the `manifest_sha256` in force, "" once the home moved on to a
+    policy that is no manifest's. A home that holds one has held a manifest."""
+    streams: Dict[str, int]
+    generation: int
+    current: str
+
+
+def read_floor(home: Path) -> Optional[Floor]:
+    """The home's floor, verified under its authority key; None when the home never held a manifest (no file).
+    ManifestHomeError when the file is there and does not read or does not verify."""
+    from prismpath.hotswap import policy_pack
+    from prismpath.kernel import canon2
+    path = Path(home) / FLOOR_FILE
+    if not path.exists():
+        return None
+    try:
+        doc = canon2.loads(path.read_bytes().rstrip(b"\n"))
+        body = {k: v for k, v in doc.items() if k != "sig"}
+        if doc.get("format") != FLOOR_FORMAT or set(doc) != {"format", "streams", "generation", "current", "sig"}:
+            raise ValueError("not a manifest floor")
+        authority, _key_id = policy_pack.load_public(_authority(home)[1])
+        authority.verify(bytes.fromhex(doc["sig"]), FLOOR_DOMAIN + canon2.dumps(body))
+        streams, generation, current = doc["streams"], doc["generation"], doc["current"]
+        if not (isinstance(streams, dict) and all(isinstance(k, str) and type(v) is int for k, v in streams.items())
+                and type(generation) is int and isinstance(current, str)):
+            raise ValueError("a member of the wrong form")
+    except ManifestHomeError:
+        raise
+    except Exception as error:   # noqa: BLE001 - a floor that does not read or verify is never no floor
+        raise ManifestHomeError(f"the home's manifest floor {path} does not verify ({type(error).__name__}); run "
+                                f"`prismpath agent init --policy NAME.policy.md` again") from None
+    return Floor(dict(streams), generation, current)
 
 
 def floor(home: Path) -> Dict[str, int]:
-    """{stream: the highest seq the home recorded}; {} when it recorded none. A floor that does not read is an error."""
-    import json
-    path = Path(home) / FLOOR_FILE
-    if not path.exists():
-        return {}
+    """{stream: the highest seq the home recorded}; {} when it never held a manifest."""
+    held = read_floor(home)
+    return {} if held is None else dict(held.streams)
+
+
+def write_floor(home: Path, current: str, stream: Optional[str] = None, seq: Optional[int] = None) -> Floor:
+    """Write the floor again, signed with the home's authority key: `current` in force, the stream's seq raised to
+    `seq` (it never falls), the generation one more than before."""
+    from prismpath.kernel import canon2
+    from prismpath.onion import keys as onion_keys
+    held = read_floor(home) or Floor({}, 0, "")
+    streams = dict(held.streams)
+    if stream is not None and seq is not None and streams.get(stream, 0) < seq:
+        streams[stream] = seq
+    body = {"current": current, "format": FLOOR_FORMAT, "generation": held.generation + 1, "streams": streams}
+    signer = onion_keys.load_signer(_authority(home)[0])
+    doc = {**body, "sig": signer.sign(FLOOR_DOMAIN + canon2.dumps(body)).hex()}
+    _atomic(Path(home) / FLOOR_FILE, canon2.dumps(doc) + b"\n")
+    return Floor(streams, held.generation + 1, current)
+
+
+def held_manifest(home: Path) -> bool:
+    """Whether the home holds, or has held and not left on purpose, a policy manifest: a copy is there, its attestation
+    names one, or its floor says one is in force or does not verify."""
+    from prismpath.onion import home as onion_home
+    if (Path(home) / MANIFEST_DIR).exists():
+        return True
     try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise ManifestHomeError(f"{path} does not read ({type(error).__name__})") from None
-    if not isinstance(loaded, dict) or not all(isinstance(k, str) and type(v) is int for k, v in loaded.items()):
-        raise ManifestHomeError(f"{path} is not a map of stream to seq")
-    return loaded
-
-
-def raise_floor(home: Path, stream: str, seq: int) -> None:
-    """Raise the home's floor for `stream` to `seq`, durably; it never falls."""
-    import json
-    held = floor(home)
-    if held.get(stream, 0) >= seq:
-        return
-    held[stream] = seq
-    _atomic(Path(home) / FLOOR_FILE, (json.dumps(held, indent=1, sort_keys=True) + "\n").encode("utf-8"))
+        held = read_floor(home)
+    except ManifestHomeError:
+        return True
+    if held is not None and held.current:
+        return True
+    try:
+        return bool(onion_home.attested_manifest(home))
+    except Exception:  # noqa: BLE001 - an attestation that does not read names nothing that can be told
+        return held is not None
 
 
 def _atomic(path: Path, data: bytes) -> None:
@@ -325,10 +379,21 @@ def recorded(home: Path, image: bytes, now: Optional[int] = None) -> Terms:
     named by the attestation never reads as the default terms. An image that reads an evidence field with no manifest
     is refused too, since only a manifest may bind its point (Q9)."""
     from prismpath.onion import home as onion_home
+    witness = read_floor(home)                     # ManifestHomeError when it is there and does not verify
+    if witness is not None and not (Path(home) / onion_home.ATTESTATION_FILE).is_file():
+        raise ManifestHomeError("the home has held a policy manifest and holds no attestation of its policy; run "
+                                "`prismpath agent init --policy NAME.policy.md` again")
     try:
         attested = onion_home.attested_manifest(home)
     except (onion_home.AgentError, OSError) as error:
         raise ManifestHomeError(f"the home's attestation does not verify ({error})") from None
+    if witness is None and attested:
+        raise ManifestHomeError("the home's attestation names a policy manifest and the home holds no signed floor of "
+                                "its manifests; run `prismpath agent init --policy NAME.policy.md` again")
+    if witness is not None and attested != witness.current:
+        raise ManifestHomeError("the home's attestation is not the one its signed floor says is in force (an "
+                                "attestation from before, or one half written); run `prismpath agent init --policy "
+                                "NAME.policy.md` again")
     path = recorded_path(home)
     if path is None:
         if attested:
@@ -356,9 +421,10 @@ def recorded(home: Path, image: bytes, now: Optional[int] = None) -> Terms:
     if manifest.sha256 != attested:
         raise ManifestHomeError("the recorded manifest is not the one the home's attestation names (a copy from before, "
                                 "or one half written); run `prismpath agent init --policy NAME.policy.md` again")
-    if floor(home).get(manifest.stream, 0) > manifest.seq:
-        raise ManifestHomeError(f"the recorded manifest is seq {manifest.seq} of {manifest.stream}, below the seq "
-                                f"{floor(home)[manifest.stream]} the home recorded, so it is a copy from before")
+    if witness.streams.get(manifest.stream, 0) != manifest.seq:
+        raise ManifestHomeError(f"the recorded manifest is seq {manifest.seq} of {manifest.stream}, and the home's signed "
+                                f"floor records seq {witness.streams.get(manifest.stream, 0)} for it, so it is a copy from "
+                                f"before or one half written")
     if manifest.image_sha256 != _sha256(_bare(image)):
         raise ManifestHomeError("the recorded manifest names another image than the recorded policy; run "
                                 "`prismpath agent init --policy` again")
@@ -409,6 +475,35 @@ def read_beside(directory: Path, name: str, limit: int = 16 * 1024 * 1024) -> Op
         if not stat.S_ISREG(opened.st_mode) or opened.st_size > limit:
             return None
         return handle.read(limit + 1)
+
+
+def check_home(home: Path, image: bytes) -> Terms:
+    """The check the hook runs on every call, for a decider that loaded its policy once (the MCP proxy, the egress gate
+    of `agent run`): the home's keys and attestation (`onion.home.load_checked`), the recorded policy is still `image`,
+    and its terms (`terms`). ManifestHomeError or AgentError otherwise, which the decider answers with a refusal."""
+    from prismpath.onion import home as onion_home
+    policy = onion_home.load_checked(home)
+    if policy.image != _bare(image):
+        raise ManifestHomeError("the home recorded another policy since this run began, and one run is decided by one "
+                                "policy")
+    return terms(home, policy.image)
+
+
+def unverified_terms(home: Path) -> Optional[Terms]:
+    """The terms the recorded copy states, read without verifying it, for `init` to say what a new policy loosens
+    against a manifest that no longer verifies; None when the copy does not read at all."""
+    from prismpath.kernel import policy_manifest
+    from prismpath.onion import home as onion_home
+    try:
+        path = recorded_path(home)
+        if path is None:
+            return None
+        manifest = policy_manifest.parse(path.read_text(encoding="utf-8"), path.name)
+        files = {key: read_beside(path.parent, ref.path) for key, ref in manifest.files.items()}
+        image = (Path(home) / onion_home.POLICY_FILE).read_bytes()
+        return terms_of(manifest, {k: v for k, v in files.items() if v is not None}, image)
+    except Exception:   # noqa: BLE001 - a copy that does not read states nothing that can be compared
+        return None
 
 
 def terms(home: Path, image: bytes) -> Terms:
@@ -482,6 +577,7 @@ def write_zones(home: Path, image: bytes, names: List[str]) -> Path:
         flow_authority.sign_flow(str(staging / path.name), manifest.seq, priv, pub)
         attest(home, image, new.sha256)
         final = install(home, staging)
+        write_floor(home, new.sha256, new.stream, new.seq)      # a new generation: the copy from before is refused
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)

@@ -172,12 +172,13 @@ class Governor:
                 return Outcome("refuse", failure="the home committed another policy since this run began, and one "
                                                  "run is decided by one policy")
         else:
-            # a home that holds its key: its policy manifest is verified again for every call, as the hook does
+            # a home that holds its key: the check the hook runs on every call (keys, attestation, the policy still
+            # the one this run decides with, the manifest's terms)
             from prismpath.agent import manifest_home
             try:
-                manifest_home.terms(self.home, self.policy.image)
+                manifest_home.check_home(self.home, self.policy.image)
             except Exception as exc:   # noqa: BLE001
-                return Outcome("refuse", failure=f"the home's policy manifest no longer verifies ({exc})")
+                return Outcome("refuse", failure=f"the home's policy no longer verifies ({exc})")
         try:
             from prismpath.agent import zones as zone_module
             # the zone point the hook reads, with the manifest's protected names and Context Cloud requirements
