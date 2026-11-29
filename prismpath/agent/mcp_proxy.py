@@ -69,6 +69,7 @@ import sys
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Sequence
 
@@ -98,6 +99,13 @@ def _pairs(pairs):
 def parse_message(line: bytes) -> Any:
     """The JSON value of one line, strict: UTF-8, one value, no repeated key in any object. Raises ValueError."""
     return json.loads(line.decode("utf-8"), object_pairs_hook=_pairs)
+
+
+@dataclass(frozen=True)
+class FloorOutcome(Outcome):
+    """An answer of the action floor whose only receipt is the floor's own (`dist_kind.ask_floor`), named by its
+    SHA-256: an escalation past the floor's signed rate (AF8), which no line of the floor run records."""
+    floor_receipt: Optional[str] = None
 
 
 class Governor:
@@ -131,7 +139,8 @@ class Governor:
 
     def _floor(self, params: Any) -> Optional[Outcome]:
         """AF1: the action floor of a home that follows a stream is asked first, in every state, also when no release
-        loads. When it answers, nothing else decides and the decision is a receipt of the floor's own run."""
+        loads. When it answers, nothing else decides and the decision is a receipt of the floor's own run, except an
+        escalation past the floor's signed rate, whose one receipt is the floor's own (`FloorOutcome`)."""
         from prismpath.agent import commands
         try:
             call = mcp_map.classifier_call(params, self.server_cwd)
@@ -141,7 +150,12 @@ class Governor:
             return None
         if floored is None:
             return None
-        decision, raw, _answered = floored
+        decision, raw, answered = floored
+        if answered["cause"] == "dist:floor-rate":
+            # past the signed rate (AF8) the receipt is the floor's own, which an operator's answer names (OP2), and the
+            # floor run's image would not decide the reading so, so as at the hook it is not a line of that run (RC4)
+            return FloorOutcome(decision.kind, decision.cause, decision.cause_code, decision=decision, reading=raw,
+                                floor_receipt=answered["receipt_sha256"])
         # never forward a call whose receipt is not durable: a floor run that does not open or append is a refusal
         return onion_governor.Governor(None, lambda: commands.floor_run(self.home, self.session, self.runs)).govern(
             lambda _state: onion_governor.Proposal(raw, decision))
@@ -189,7 +203,8 @@ class Governor:
             return (f"PrismPath refused this call because {outcome.failure}. It was not sent to the server. "
                     f"No receipt was written.")
         cause = f"{outcome.cause} ({outcome.code})" if outcome.code is not None else f"{outcome.cause}"
-        receipt = f"Receipt {outcome.receipt} of run {self.session}."
+        receipt = f"Receipt {outcome.receipt} of run {self.session}." if not isinstance(outcome, FloorOutcome) \
+            else f"Floor receipt {outcome.floor_receipt}."
         if outcome.kind == "escalate":
             return (f"PrismPath holds this call for the person's approval: cause {cause}. The proxy cannot ask "
                     f"the person through MCP, so the call was not sent to the server. {receipt}")
