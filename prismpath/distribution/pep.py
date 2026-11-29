@@ -199,11 +199,7 @@ def read_fallback(state_dir: str, kind: str) -> Optional["Release"]:
     is the one the install record names, or None. On `agent` its `agent.zones` is the fallback's names and the
     ceiling's, and the last committed release's where the ceiling has none. The reader of a home reads the copies at
     their default place, where a home keeps them."""
-    installed = install.Installed(os.path.join(state_dir, "dist"), reads_meta=kinds.TARGETS[kind].reads_meta)
-    installed.load()
-    registered = kinds.KINDS.get(kind)
-    if registered is not None and registered.domain_document is not None:     # P4, CL4: as the PEP's own start does
-        installed.hold_domain(canon.sha256_hex(canon.canon2_bytes(registered.domain_document())))
+    installed = install.load_installed(os.path.join(state_dir, "dist"), kind)     # P4, CL4: as the PEP's start does
     held = installed.fallback if not installed.record_lost else None
     if held is None:
         return None
@@ -386,7 +382,7 @@ class Pep:
             return                                                  # P1: nothing to believe yet
         self.lost = self.installed.load()                           # apart from the store Q5 can lose (IS10)
         if self.installed.hold_domain(install.domain_sha256(self.adapter)):
-            self.lost = []                                           # P4, CL4: a record of another domain is lost
+            self.lost = []                                           # P4, CL4: a record of another domain holds no set
         self.trust = load_trust(self.store, os.path.join(self.dir, TRUST_FILE))
         try:                                                         # H3: the counter is kept apart from the floor
             counter = self.store.read("counter.json", _COUNTER)["counter"]
@@ -670,6 +666,15 @@ class Pep:
         record = self.installed.record
         if record is None and not self.installed.record_lost:
             return b""
+        if self.installed.record_lost:
+            # IS10, H10: a record that is lost, or of another domain (P4), names no set and no install trust state, and
+            # the counts it held go on, since a lost record loses nothing
+            return state_record.InstallEntry(
+                install_id=b"\x00" * 16, trust_seq=0,
+                subject=(subject if event in ("staged", "refused", "answered", "install-applied", "install-widened")
+                         else None) or "none",
+                answers=record.answers if record is not None else 0,
+                overrides=record.overrides if record is not None else 0).extension()
         if record is not None and hasattr(self.adapter, "floor_counts"):
             answers, overrides = self.adapter.floor_counts()         # AF7: answered in another process of the home
             if answers:

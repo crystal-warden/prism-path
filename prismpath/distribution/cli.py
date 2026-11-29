@@ -425,7 +425,7 @@ def _said_yes(args, question: str) -> bool:
 
 FLAG_FORM = ("--artifact", "--body", "--stream", "--seq", "--target")
 FLAG_ONLY = ("artifact", "body", "stream", "seq", "target", "not_before", "expires", "release", "policy", "replaces",
-             "meta", "qualification", "ceiling")
+             "meta", "qualification")         # `--ceiling` is taken by both forms (CL2, CL4)
 DEPRECATED = ("note: the flag form of dist seal is deprecated; write the release in a signed policy manifest and seal "
               "it with dist seal --manifest FILE.policy.md (SPEC.md section 10)")
 
@@ -480,7 +480,7 @@ def seal_manifest_cmd(args) -> int:
             print(finding.render(args.manifest), file=sys.stderr)
         return _fail(kinds.BAD_FORMAT, "the manifest does not hold, so nothing is sealed")
     try:
-        result = seal_manifest(done.release, _authority(args.key), held=args.held)
+        result = seal_manifest(done.release, _authority(args.key), held=args.held, ceiling=args.ceiling)
     except Refused as refused:
         return _fail(refused.cause, str(refused))
     except ValueError as error:                      # a --held directory that holds no controller state

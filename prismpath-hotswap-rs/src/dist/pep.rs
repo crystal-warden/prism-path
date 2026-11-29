@@ -939,7 +939,7 @@ impl<A: Adapter> Pep<A> {
         }
         self.lost = self.installed.load(); // apart from the store Q5 can lose (IS10)
         if self.installed.hold_domain(&install::domain_sha256(self.adapter.qualification().as_ref())) {
-            self.lost.clear(); // P4, CL4: a record of another domain is lost whole
+            self.lost.clear(); // P4, CL4: a record of another domain holds no set
         }
         self.trust = TrustStore::load(&self.trust_path());
         // H3: the counter is kept apart from the floor. One that cannot be read must still never repeat: the PEP
@@ -1424,17 +1424,20 @@ impl<A: Adapter> Pep<A> {
 
     /// H10: the install entry of a PEP that holds an install record or held one it lost, None otherwise.
     fn install_entry(&self, event: &str, subject: Option<&'static str>) -> Option<state_record::InstallEntry> {
-        let record = self.installed.record.as_ref().filter(|_| !self.installed.record_lost);
+        let kept = self.installed.record.as_ref();
+        let record = kept.filter(|_| !self.installed.record_lost);
         if record.is_none() && !self.installed.record_lost {
             return None;
         }
         let about = ["staged", "refused", "answered", "install-applied", "install-widened"].contains(&event).then_some(subject).flatten();
+        // IS10, H10: a record that is lost, or of another domain (P4), names no set and no install trust state, and the
+        // counts it held go on, since a lost record loses nothing
         Some(state_record::InstallEntry {
             install_id: record.map_or([0; 16], Record::install_id),
             trust_seq: record.map_or(0, |record| u64::try_from(record.trust_seq).unwrap_or(0)),
             subject: about.unwrap_or("none"),
-            answers: record.map_or(0, |record| record.answers),
-            overrides: record.map_or(0, |record| record.overrides),
+            answers: kept.map_or(0, |record| record.answers),
+            overrides: kept.map_or(0, |record| record.overrides),
         })
     }
 

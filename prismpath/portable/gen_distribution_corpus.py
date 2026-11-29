@@ -795,7 +795,8 @@ def build_kind_domain(spec: Dict[int, dict]) -> List[dict]:
     """Case 323 (9.4, V11) on the kinds that decide in a domain of their own, for Python: a `policy.core` is checked
     in the domain the PEP's own kind builds the policy in. On `agent` an image that declares the Context Cloud fields
     reads `cc_certainty` at a value its point gives and at one it never gives, and on `gateway` the demo policy and the
-    same policy with a rule that names a method class the gateway's reading never gives."""
+    same policy with a rule that names a method class the gateway's reading never gives, and with a field the
+    gateway's reading does not have."""
     from prismpath.gateway import cli as gateway_cli
     cc = "field.cc_certainty: category none|likely|certain|unknown\nfield.cc_engine_agreement: int min=0 max=63\n"
     agent_rules = ('-> refuse agent:unclassifiable: when tool == "unknown"',)
@@ -808,7 +809,11 @@ def build_kind_domain(spec: Dict[int, dict]) -> List[dict]:
                    '-> allow: when tool == "list_dir" and cc_certainty == "maybe"')),
             ("gateway", "gateway_names_the_classes_its_reading_gives", None, compile_source(demo_text)),
             ("gateway", "gateway_names_a_method_class_its_reading_never_gives", "policy:out-of-domain",
-             compile_source(demo_text.replace('method_class == "unknown"', 'method_class == "teleport"', 1)))]
+             compile_source(demo_text.replace('method_class == "unknown"', 'method_class == "teleport"', 1))),
+            ("gateway", "gateway_reads_a_field_its_reading_does_not_have", "policy:out-of-domain",
+             compile_source(demo_text.replace("field.grant: category\n", "field.grant: category\nfield.tool: category\n", 1)
+                            .replace("-> refuse gateway:request-refused: always",
+                                     '-> allow: when tool == "teleport"\n-> refuse gateway:request-refused: always', 1)))]
     out = []
     for kind, name, expected, body in rows:
         doc = {"artifact": "policy.core", "body_sha256": canon.sha256_hex(body), "body_size": len(body),

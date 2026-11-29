@@ -1598,29 +1598,41 @@ def test_case_230_the_anchor_brings_the_install_keys_to_the_install_record(host_
 
 
 def test_case_322_a_node_built_with_another_domain_holds_no_install_record_of_the_old_one(host_check):
-    """case_322: P4, CL4, IS10, the mesh half. A node provisioned with an install part holds a fallback policy and a
-    release and restarts built with the domain it was provisioned with, keeping both. Built with another domain it
-    reports refused with dist:install-lost, holds no install set, keeps deciding under its release and takes no
-    release. Provisioned with an anchor of the new domain it takes a fallback policy again, and built with the old
-    domain once more it loses that record the same way."""
+    """case_322: P4, CL4, IS10, IS6, K4, H10, the mesh half. A node provisioned at install trust sequence 2 with an
+    action floor and a release answers two requests on the floor and restarts built with the domain it was
+    provisioned with, keeping both with nothing refused. Built with another domain it reports refused with
+    dist:install-lost, an install id of zeros and the counts 2 and 0, holds no install set, keeps deciding under its
+    release and takes no release. The record it keeps without its sets holds the next provisioning to IS6: an anchor
+    of the new domain at install trust sequence 1 is dist:trust-replay, one at 2 provisions with the counts kept, the
+    floor at its old seq 1 then changes nothing and one at 2 applies. Built with the old domain once more it loses
+    that record the same way."""
     other = hashlib.sha256(b"another domain this node is built with").hexdigest()
-    fallback = _install("install.fallback", FALLBACK)
+    floor = _install("install.floor", _floor_table((7, 3)))
     release = _dist.seal("policy.ppt", BODIES[1], seq=2, targets=("mesh",), widens=True)
     out = _run21(host_check, [
-        *_node(), *_anchor(), f"provision {S} {N}", _stage(fallback), *_release_steps21(RELEASE, 1), f"restart {N}",
-        f"domain {other}", f"restart {N}", "installid", f"ask {N} {_regs(7)} -", f"stage {release.hex()} {BODIES[1].hex()} {N}",
-        *_anchor(domain=other), f"provision {S} {N}", _stage(fallback), f"restart {N}",
+        *_node(), *_anchor(seq=2, bring=[floor]), f"provision {S} {N}", *_release_steps21(RELEASE, 1),
+        f"ask {N} {_regs(7)} -", f"ask {N} {_regs(7)} -", f"restart {N}",
+        f"domain {other}", f"restart {N}", "installid", f"ask {N} {_regs(7)} -",
+        f"stage {release.hex()} {BODIES[1].hex()} {N}",
+        *_anchor(seq=1, domain=other), f"provision {S} {N}", *_anchor(seq=2, domain=other), f"provision {S} {N}",
+        _stage(floor), _stage(_install("install.floor", _floor_table((7, 3)), seq=2)),
         f"domain {DOMAIN}", f"restart {N}", "installid"])
-    assert _last(out[0])["event"] == "provisioned" and _last(out[1])["event"] == "install-widened"
-    assert all(one["event"] != "refused" for one in _recs(out[5]))
-    assert [(one["event"], one["cause"]) for one in _recs(out[6])][-1:] == [("refused", "dist:install-lost")]
-    assert out[7] == f"installid {'0' * 32}"
-    assert _ask(out[8])["basis"] == "release"
-    assert _refused(out[9])[0] == "dist:install-lost"
-    assert _last(out[10])["event"] == "provisioned" and _last(out[11])["event"] == "install-widened"
-    assert all(one["event"] != "refused" for one in _recs(out[12]))
-    assert [(one["event"], one["cause"]) for one in _recs(out[13])][-1:] == [("refused", "dist:install-lost")]
-    assert out[14] == f"installid {'0' * 32}"
+    assert _last(out[0])["event"] == "provisioned" and _last(out[3])["event"] == "committed"
+    assert _ask(out[4])["basis"] == _ask(out[5])["basis"] == "floor"
+    assert all(one["event"] != "refused" for one in _recs(out[6]))
+    lost = _recs(out[7])[-1]
+    assert (lost["event"], lost["cause"], lost["install_id"], lost["answers"]) == \
+        ("refused", "dist:install-lost", "0" * 32, 2)
+    assert out[8] == f"installid {'0' * 32}"
+    assert _ask(out[9])["basis"] == "release"
+    assert _refused(out[10])[0] == "dist:install-lost"
+    assert out[11] == f"provision-refused {causes.NAMES['dist:trust-replay']}"
+    provisioned = _last(out[12])
+    assert provisioned["event"] == "provisioned" and provisioned["answers"] == 2
+    assert (_last(out[13])["event"], _last(out[13])["cause"]) == ("beat", None)
+    assert _last(out[14])["event"] == "install-widened"
+    assert [(one["event"], one["cause"]) for one in _recs(out[15])][-1:] == [("refused", "dist:install-lost")]
+    assert out[16] == f"installid {'0' * 32}"
 
 
 def test_case_235_an_anchor_without_an_install_part_leaves_the_install_record(host_check):

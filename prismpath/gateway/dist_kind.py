@@ -244,8 +244,25 @@ def compare_maps(active: bytes, staged: bytes) -> str:
 
 # ------------------------------------------------------------------ the kind
 
+def check_policy_core(envelope, body: bytes, pep) -> Optional[str]:
+    """V11 for a gateway's `policy.core`: the check every kind runs, in the gateway's own domain
+    (`kinds.check_policy_core`), and then the fields of the gateway's reading, the seven or the seven and `workload`
+    (`reading.fields_ok`), which the gateway holds when it loads a policy. A policy with any other field decides no
+    request, so it is `policy:out-of-domain`, as a field outside the gateway's reading is a resource nobody accounted
+    for (9.4)."""
+    cause = kinds.check_policy_core(envelope, body, pep)
+    if cause is not None:
+        return cause
+    from prismpath.gateway import reading
+    from prismpath.kernel import canon2
+    if not reading.fields_ok(canon2.loads(bytes(body))["fields"]):
+        return "policy:out-of-domain"
+    return None
+
+
 ROW = kinds.Target(needs=frozenset({"policy.core", "gateway.routes"}), decides=True,
-                   when_declared=frozenset({"identity.bundle", "identity.map"}))
+                   when_declared=frozenset({"identity.bundle", "identity.map"}),
+                   checks={"policy.core": check_policy_core})
 
 
 def domain_document() -> dict:

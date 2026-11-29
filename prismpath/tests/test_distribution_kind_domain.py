@@ -18,7 +18,7 @@ from prismpath.distribution import envelope as env  # noqa: E402
 from prismpath.distribution import install, kinds, manifest_cli, seal as sealing, state_record  # noqa: E402
 from prismpath.distribution.controller import Controller  # noqa: E402
 from prismpath.distribution.kinds import Refused  # noqa: E402
-from prismpath.distribution.pep import Pep, read_committed_release  # noqa: E402
+from prismpath.distribution.pep import Pep, PepRefused, read_committed_release  # noqa: E402
 from prismpath.hotswap import policy_pack  # noqa: E402
 from prismpath.kernel import policy_source  # noqa: E402
 from prismpath.kernel.policy_source import compile_source  # noqa: E402
@@ -61,33 +61,53 @@ def _drained(point, pep):
     return [(one.event, one.cause) for one in (_read(point, data) for data in pep.drain())]
 
 
+def _entries(point, pep):
+    """(event, cause, install entry) of every record the PEP has made since the last drain."""
+    return [(one.event, one.cause, one.install) for one in (_read(point, data) for data in pep.drain())]
+
+
 @pytest.mark.parametrize("make", [_dist.HostPep, _dist.MeshPep], ids=["host", "mesh"])
 def test_case_322_a_pep_built_with_another_domain_holds_no_install_record_of_the_old_one(tmp_path, make):
-    """case_322: P4, CL4, IS10. A `host` and a `mesh` PEP provisioned with an install part, holding a fallback policy
-    and a release, restart built with the same domain and keep both. Built with another domain they report `refused`
-    with `dist:install-lost`, hold no install set, keep deciding under the release and take no release. Provisioned
-    with an anchor of the new domain they take a fallback policy again, and built with the old domain once more they
-    lose that record the same way."""
-    point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
+    """case_322: P4, CL4, IS10, IS6, K4, H10. A `host` and a `mesh` PEP provisioned at install trust sequence 2 with an
+    install part, holding a fallback policy, a release and floor counts of 2 and 1, restart built with the same domain
+    and keep it all. Built with another domain they report `refused` with `dist:install-lost`, an install id of zeros,
+    trust sequence 0 and the counts 2 and 1, hold no install set, keep deciding under the release and take no release.
+    The record they keep without its sets holds the provisioning that follows to IS6: an anchor of the new domain at
+    install trust sequence 1 is `dist:trust-replay`. One at 2 provisions with the counts kept, the fallback policy at
+    its old `seq` 1 changes nothing, since a set that was dropped comes back only at a new `seq`, and one at 2 is
+    applied. Built with the old domain once more they lose that
+    record the same way."""
+    from dataclasses import replace
+    point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2, install_seq=2)
     fallback = {point.artifact: image(9)}
     assert point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1].event == "install-widened"
     point.commit(image(5))
+    point.pep.installed.save(replace(point.pep.installed.record, answers=2, overrides=1))
     again = _reopen(point)
-    assert ("refused", "dist:install-lost") not in _drained(point, again)
+    assert all(event != "refused" for event, _cause, _entry in _entries(point, again))
     assert again.installed.held(FALLBACK) is not None and not again.installed.record_lost
     other = b"another domain this PEP is built with"
     point.pep = _reopen(point, other)
-    assert _drained(point, point.pep)[-1] == ("refused", "dist:install-lost")
-    assert point.pep.installed.record is None and point.pep.installed.record_lost
-    assert point.pep.installed.fallback is None and point.pep.decide(lambda: "release")["basis"] == "release"
+    event, cause, entry = _entries(point, point.pep)[-1]
+    assert (event, cause) == ("refused", "dist:install-lost")
+    assert (entry.install_id, entry.trust_seq, entry.answers, entry.overrides) == (bytes(16), 0, 2, 1)
+    installed = point.pep.installed
+    assert installed.record_lost and installed.fallback is None and installed.held(FALLBACK) is None
+    assert (installed.record.trust_seq, installed.record.seqs[FALLBACK]) == (2, 1)       # kept for IS6
+    assert point.pep.decide(lambda: "release")["basis"] == "release"
     assert _read(point, point.stage(image(6), 2)).cause == "dist:install-lost"
-    point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
+    with pytest.raises(PepRefused, match="trust-replay"):
+        point.pep.confirm(point.pep.provision(point.anchor(domain=H(other), seq=1)))
+    record = _read(point, point.pep.confirm(point.pep.provision(point.anchor(domain=H(other)))))
+    assert (record.install.answers, record.install.overrides) == (2, 1)
     assert point.pep.installed.record.domain == H(other) and not point.pep.installed.record_lost
-    assert point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1].event == "install-widened"
+    again = point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1]
+    assert (again.event, again.cause) == ("beat", None) and point.pep.installed.fallback is None   # IS6: nothing
+    assert point.send(point.install_set(FALLBACK, fallback, 2, widens=True))[-1].event == "install-widened"
     point.pep = _reopen(point, other)
     assert point.pep.installed.held(FALLBACK) is not None
     point.pep = _reopen(point)
-    assert _drained(point, point.pep)[-1] == ("refused", "dist:install-lost")
+    assert _entries(point, point.pep)[-1][:2] == ("refused", "dist:install-lost")
     assert point.pep.installed.fallback is None
 
 
@@ -114,11 +134,20 @@ OUTSIDE_POINT = policy_source.compile_full(migration.variant(
     'cc_certainty == "maybe"')).image
 
 
+DEMO_RULES = (Path(__file__).resolve().parents[1] / "gateway" / "policy" / "demo.rules.md").read_text(encoding="utf-8")
+
+
 def _gateway_outside() -> bytes:
     """The demo gateway policy with a rule that names a method class the gateway's reading never gives."""
-    text = (Path(__file__).resolve().parents[1] / "gateway" / "policy" / "demo.rules.md").read_text(encoding="utf-8")
-    assert 'method_class == "unknown"' in text
-    return compile_source(text.replace('method_class == "unknown"', 'method_class == "teleport"', 1))
+    assert 'method_class == "unknown"' in DEMO_RULES
+    return compile_source(DEMO_RULES.replace('method_class == "unknown"', 'method_class == "teleport"', 1))
+
+
+def _gateway_with(field: str, rule: str) -> bytes:
+    """The demo gateway policy with a field its reading does not have, read by `rule` before the last one."""
+    last = "-> refuse gateway:request-refused: always"
+    text = DEMO_RULES.replace("field.grant: category\n", f"field.grant: category\nfield.{field}: category\n", 1)
+    return compile_source(text.replace(last, f"{rule}\n{last}", 1))
 
 
 def test_case_323_an_agent_pep_checks_a_policy_in_the_domain_its_kind_builds(tmp_path):
@@ -136,14 +165,19 @@ def test_case_323_an_agent_pep_checks_a_policy_in_the_domain_its_kind_builds(tmp
 
 def test_case_323_a_gateway_pep_checks_a_policy_in_the_classes_its_reading_gives(tmp_path, monkeypatch):
     """case_323: 9.4, V11, the gateway half. A `gateway` PEP commits the demo policy, and a release whose rule names
-    a method class its reading never gives is `policy:out-of-domain` at V11 and never staged."""
+    a method class its reading never gives is `policy:out-of-domain` at V11 and never staged. So is one that adds a
+    field its reading does not have, `tool` read as `tool == "teleport"` or `zone_name` read as `zone_name != "x"`,
+    since a gateway decides no request under a policy of other fields (`reading.fields_ok`)."""
     from prismpath.agent import dist_kind as agent_home
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
     point = GatewayHome(tmp_path / "gateway")
     assert point.release(DEMO, 1)[-1].event == "committed"
-    sent = point.release(_gateway_outside(), 2)
-    assert "policy:out-of-domain" in [one.cause for one in sent]
-    assert point.pep.active.seq == 1 and (point.pep.staged is None or "policy.core" not in point.pep.staged.held)
+    outside = [_gateway_outside(), _gateway_with("tool", '-> allow: when tool == "teleport"'),
+               _gateway_with("zone_name", '-> allow: when zone_name != "x"')]
+    for seq, body in enumerate(outside, 2):
+        sent = point.release(body, seq)
+        assert "policy:out-of-domain" in [one.cause for one in sent], seq
+        assert point.pep.active.seq == 1 and (point.pep.staged is None or "policy.core" not in point.pep.staged.held)
 
 
 # ------------------------------------------------------------------ case 324: CL4 at the sealing tool and the controller
@@ -153,10 +187,14 @@ STATED = {"tool": "category", "path_scope": "category", "command_class": "catego
 LIST = '-> allow: when tool == "list_dir" and path_scope == "workspace"'
 
 
-def _core_of(definitions: dict, *rules) -> bytes:
+def _source_of(definitions: dict, *rules) -> str:
     head = "".join(f"field.{name}: {text}\n" for name, text in definitions.items())
-    return compile_source("---\nname: scope\nstart: core_decision\n" + head + "---\n## core_decision\n"
-                          + "".join(rule + "\n" for rule in rules))
+    return ("---\nname: scope\nstart: core_decision\n" + head + "---\n## core_decision\n"
+            + "".join(rule + "\n" for rule in rules))
+
+
+def _core_of(definitions: dict, *rules) -> bytes:
+    return compile_source(_source_of(definitions, *rules))
 
 
 INSIDE = _core_of(STATED, LIST)
@@ -284,3 +322,126 @@ def test_case_325_a_release_with_category_evidence_fields_is_sealed_for_and_foll
     assert capped.send(capped.install_set(CEILING, {"policy.core": plain, "egress.hosts": HOSTS}))[-1].event \
         == "install-applied"
     assert _read(capped, capped.stage(CC_IMAGE, 1)).cause == "policy:out-of-domain"
+
+
+# ------------------------------------------------------------------ case 322: every reader of the install record
+
+def test_case_322_the_agent_hook_and_proxies_ask_no_floor_of_another_domain(tmp_path, monkeypatch):
+    """case_322: P4, CL4, IS10, the readers of an agent home. An agent home that follows a stream commits a release
+    that refuses reads and holds an action floor that allows `read_file` with its own `egress.hosts`. The hook allows
+    a read on the floor, `floor_image` and `floor_hosts` name the floor, and `ask_floor` answers it. Once the agent
+    kind is built with another domain, the PEP's start reports `dist:install-lost`, and the hook, the egress proxy's
+    `floor_hosts`, the sandbox's `floor_image` and `ask_floor`, which the MCP proxy asks, read no floor: the read is
+    refused by the release and no floor receipt is written."""
+    import json
+    from prismpath.agent import dist_kind as agent_home
+    from prismpath.tests.test_distribution_agent_home import NO_READS, _floor_core, _with_rules
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(commands.sys, "platform", "linux")
+    monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
+    home_dir = commands.config_dir()
+    point = HomePep(home_dir, install_keys=KEYS, install_threshold=2)
+    release = _with_rules(NO_READS, {"target": "refuse_104", "when": ["cmp", "tool", "==", ["str", "list_dir"]]})
+    assert point.release(release, 1)[-1].event == "committed"
+    floor = _floor_core('-> allow: when tool == "read_file" and path_scope == "workspace"',
+                        '-> allow: when tool == "read_file" and path_scope == "outside"')
+    hosts = canon.canon2_bytes(["floor.example.com"])
+    assert point.send(point.install_set(install.FLOOR, {"policy.core": floor, "egress.hosts": hosts}, 1,
+                                        widens=True))[-1].event == "install-widened"
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "a.txt").write_text("x\n")
+    request = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Read",
+               "tool_input": {"file_path": str(project / "a.txt")}, "cwd": str(project)}
+    environ = {"HOME": str(tmp_path), "CLAUDE_PROJECT_DIR": str(project)}
+    receipts = home_dir / "dist" / "install" / agent_home.FLOOR_RECEIPTS
+    reading = {"tool": "read_file", "path_scope": "workspace", "command_class": "none", "git_op": "none",
+               "net_dest": "none", "path_control": False, "zone_reach": "none", "zone_name": ""}
+    assert commands.hook(json.dumps(request).encode(), environ)["hookSpecificOutput"]["permissionDecision"] == "allow"
+    assert agent_home.floor_image(home_dir) == floor and agent_home.floor_hosts(home_dir) == ("floor.example.com",)
+    assert agent_home.ask_floor(home_dir, {"reading": reading}) is not None
+    written = receipts.read_bytes().count(b"\n")
+    monkeypatch.setitem(profile.KNOWN_CATEGORIES, "colour", ("red", "unknown"))
+    assert ("refused", "dist:install-lost") in _drained(point, _reopen(point))
+    request["session_id"] = "s2"
+    assert commands.hook(json.dumps(request).encode(), environ)["hookSpecificOutput"]["permissionDecision"] != "allow"
+    assert agent_home.floor_image(home_dir) is None and agent_home.floor_hosts(home_dir) == ()
+    assert agent_home.ask_floor(home_dir, {"reading": reading}) is None
+    assert receipts.read_bytes().count(b"\n") == written
+
+
+def test_case_322_an_xdp_edge_loads_no_floor_of_another_domain(tmp_path):
+    """case_322: P4, CL4, IS10, the `xdp` reader. An xdp PEP holding an action floor loads it with its edge. Built
+    for another layout, so another domain, its start reports `dist:install-lost` and the edge's floor reader finds no
+    floor to load."""
+    from prismpath.tests.test_distribution_xdp import FLOOR_CORE, FLOOR_DESTS, INSTALL, EdgePep, _set
+    point = EdgePep(tmp_path / "edge", **INSTALL)
+    assert point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS))[-1].event == "install-widened"
+    assert point.adapter()._floor() is not None
+    other = point.adapter()
+    other.domain = b"an edge built for another layout"
+    assert other._floor() is None
+    assert ("refused", "dist:install-lost") in _drained(point, _reopen(point, other.domain))
+
+
+EVIDENCE = {**STATED, "cc_certainty": "category none|likely|certain|unknown", "cc_engine_agreement": "int min=0 max=63"}
+WRITE = '-> allow: when tool == "write_file" and path_scope == "workspace"'
+EV = _core_of(EVIDENCE, LIST, WRITE + ' and cc_certainty == "none"')
+EV_TIGHTER = _core_of(EVIDENCE, LIST, WRITE + ' and cc_certainty == "none" and zone_reach == "none"')
+EV_LOOSER = _core_of(EVIDENCE, LIST, WRITE + ' and cc_certainty in ["none", "likely"]')
+
+
+def test_case_325_releases_that_read_evidence_fields_are_compared_in_the_points_domain(tmp_path):
+    """case_325: 9.4, W1, CL1, CL4. The comparator walks two images that read `cc_certainty` in the domain of the
+    Context Cloud point: one that allows a write only where `zone_reach` is also `none` is not larger, and one that
+    allows it at `likely` too is larger. Under a ceiling that states the evidence fields, the tighter release is staged
+    and the looser one is `dist:above-ceiling`. With no ceiling, after the first release commits, the tighter one is
+    staged with `widens` false and the looser one is `dist:widening-unsigned`."""
+    from prismpath.distribution import widening
+    assert widening.compare_policies(EV, EV_TIGHTER) == widening.NOT_LARGER
+    assert widening.compare_policies(EV, EV_LOOSER) == widening.LARGER
+    point = _dist.AgentPep(tmp_path / "capped", install_keys=KEYS, install_threshold=2)
+    assert point.send(point.install_set(CEILING, {"policy.core": EV, "egress.hosts": HOSTS}))[-1].event \
+        == "install-applied"
+    assert _read(point, point.stage(EV_TIGHTER, 1)).event == "staged"
+    assert _read(point, point.stage(EV_LOOSER, 2)).cause == "dist:above-ceiling"
+    free = _dist.AgentPep(tmp_path / "free")
+    assert _read(free, free.commit(EV, 1)).event == "committed"
+    assert _read(free, free.stage(EV_TIGHTER, 2, widens=False)).event == "staged"
+    assert _read(free, free.stage(EV_LOOSER, 3, widens=False)).cause == "dist:widening-unsigned"
+
+
+def test_case_324_a_release_sealed_from_a_manifest_is_held_to_the_ceiling_at_the_tool(tmp_path):
+    """case_324: CL4, CL2, the sealing tool's manifest form. `dist seal --manifest --ceiling` given the held `agent`
+    ceiling that states the evidence fields seals a manifest whose rules are tighter, and refuses one whose rules add
+    a field the ceiling does not define with `policy:out-of-domain` and one whose rules allow more with
+    `dist:above-ceiling`, writing nothing for either."""
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+    from prismpath import cli
+    keys = policy_pack.keygen(str(tmp_path / "keys"))
+    owner = keys.get("private", keys.get("priv")), keys.get("public", keys.get("pub"))
+    point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
+    ceiling = _write_set(tmp_path / "ceiling", point.install_set(CEILING, {"policy.core": CC_IMAGE,
+                                                                             "egress.hosts": HOSTS}))
+    signer = _keys(tmp_path)["A"]
+    cc = migration.CC_FIELDS
+    rules = {"tighter": (migration.variant(cc, 'cc_certainty == "none" and zone_reach == "none"'), "contextcloud"),
+             "added": (migration.variant(cc + "field.touches_protected: bool\n", 'cc_certainty == "none"'),
+                       "cc_graph | contextcloud"),
+             "looser": (migration.variant(cc, 'cc_certainty in ["none", "likely"]'), "contextcloud")}
+    for seq, (name, (text, points)) in enumerate(rules.items(), 1):
+        path = migration.write_manifest(tmp_path / name, rules=text, seq=seq, sign_with=owner, points=points,
+                                        side={"egress_hosts": HOSTS})
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["dist", "seal", "--manifest", str(path), "--pub", owner[1], "--key", str(signer),
+                             "--out", str(tmp_path / f"out-{name}"), "--state-dir", str(tmp_path / f"state-{name}"),
+                             "--ceiling", str(ceiling)])
+        expected = {"tighter": None, "added": "policy:out-of-domain", "looser": "dist:above-ceiling"}[name]
+        if expected is None:
+            assert code == 0, err.getvalue()
+            assert (tmp_path / f"out-{name}" / "agent.policy.core.sealed").is_file()
+        else:
+            assert code == 1 and expected in err.getvalue(), (name, err.getvalue())
+            assert not (tmp_path / f"out-{name}").exists()

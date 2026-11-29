@@ -2143,10 +2143,17 @@ static void pp_flip(pp_pep_machine *pep, int rollback) {
  * no copy holds is lost: event refused with dist:install-lost, and it leaves the install id. */
 static void pp_open_install(pp_pep_machine *pep) {
     pp_durable *d = &pep->d;
-    if ((d->install_mark && !d->install_reads) ||
-        (d->has_install && (!pep->config.has_domain || memcmp(d->install.domain, pep->config.domain_sha256, 32) != 0))) {
+    if (d->install_mark && !d->install_reads) {
         pep->record_lost = 1;
         d->has_install = 0;
+        pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_INSTALL_LOST);
+        return;
+    }
+    if (d->has_install && (!pep->config.has_domain || memcmp(d->install.domain, pep->config.domain_sha256, 32) != 0)) {
+        /* P4, CL4: the record is kept in memory without its sets, so the next provisioning is held to IS6 and K4 */
+        pep->record_lost = pep->domain_lost = 1;
+        pep->set_lost[PP_SET_CEILING] = d->install.sets[PP_SET_CEILING].held; /* a held ceiling is lost, never open */
+        for (int k = 0; k < PP_SETS; k++) d->install.sets[k].held = 0;
         pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_INSTALL_LOST);
         return;
     }
@@ -2154,6 +2161,8 @@ static void pp_open_install(pp_pep_machine *pep) {
     for (int k = 0; k < PP_SETS; k++) {
         const pp_install_slot *slot = &d->install.sets[k];
         pp_install_set *set = &d->sets[k];
+        if (k == PP_SET_CEILING && !slot->held && d->ceiling_mark && slot->seq > 0)
+            pep->set_lost[k] = 1; /* IS10: the mark says a ceiling was held and the record names none */
         if (!slot->held) {
             if (set->has_held) { /* a withdrawal cut off after its record */
                 set->has_held = 0;
@@ -2265,9 +2274,15 @@ static int pp_key_in(const uint8_t (*keys)[32], size_t n, const uint8_t id[32]) 
 /* P2 step 3, P4, K4: the anchor's keys are apart from each other, from the instance key and from what the PEP holds
  * in another role or retired (pep._check_roles), and its install member is of its form and for the domain the PEP
  * was built with. */
+/* The install record a provisioning is held to (IS6, K4): the one the PEP decides with, or one of another domain it
+ * keeps without its sets (P4, CL4). */
+static const pp_install *pp_kept_record(const pp_pep_machine *pep) {
+    return pp_has_record(pep) || (pep->domain_lost && pep->d.has_install) ? &pep->d.install : NULL;
+}
+
 static uint8_t pp_check_anchor(const pp_pep_machine *pep, const pp_trust *anchor, const pp_install_anchor *in) {
     const pp_durable *d = &pep->d;
-    const pp_install *held = pp_has_record(pep) ? &d->install : NULL;
+    const pp_install *held = pp_kept_record(pep);
     uint8_t instance[32];
     pp_sha256(pep->instance_public, 32, instance);
     size_t controllers = 0;
@@ -2308,7 +2323,7 @@ static uint8_t pp_check_anchor(const pp_pep_machine *pep, const pp_trust *anchor
  * held sets. The install trust id becomes the anchor's fingerprint. *keeps says the held sets stay. */
 static uint8_t pp_next_record(const pp_pep_machine *pep, const pp_install_anchor *in, pp_install *out, int *has,
                               int *keeps) {
-    const pp_install *held = pp_has_record(pep) ? &pep->d.install : NULL;
+    const pp_install *held = pp_kept_record(pep);
     *keeps = 1;
     if (in == NULL || !in->present) {
         *has = held != NULL;
@@ -2589,12 +2604,17 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
     memcpy(d->rate_count, rate_count, sizeof rate_count);
     d->has_install = has;
     if (has) d->install = next;
-    pep->record_lost = 0;
+    pep->record_lost = pep->domain_lost = 0;
     for (int k = 0; k < PP_SETS; k++) {
         pep->set_lost[k] = has && keeps ? lost[k] && next.sets[k].held : 0;
         if (has && !keeps) memset(&d->install.sets[k], 0, sizeof d->install.sets[k]);
     }
-    d->ceiling_mark = has && d->install.sets[PP_SET_CEILING].held;
+    /* IS10: a ceiling dropped for another domain stays lost after a provisioning that keeps the record, as
+     * Installed.named_lost reads it, until a ceiling at a new seq is applied */
+    int ceiling_dropped = has && keeps && lost[PP_SET_CEILING] && !next.sets[PP_SET_CEILING].held &&
+                          next.sets[PP_SET_CEILING].seq > 0;
+    if (ceiling_dropped) pep->set_lost[PP_SET_CEILING] = 1;
+    d->ceiling_mark = has && (d->install.sets[PP_SET_CEILING].held || ceiling_dropped);
     pep->locked = pep->held = 0;
     pep->commit_due = 0;
     pep->epoch = 0;      /* H15, P3 */

@@ -348,6 +348,28 @@ def domain_sha256(adapter) -> str:
     return canon.sha256_hex(domain_document(adapter))
 
 
+def kind_domain_sha256(kind: str) -> Optional[str]:
+    """P4, CL4: the hash of the domain a PEP of `kind` is built with, for a reader with no adapter in hand, as
+    `domain_sha256` gives it for an adapter that names no domain of its own. None for a kind whose domain is its
+    adapter's (`host`, `mesh`, `xdp`), which only the PEP's own process knows."""
+    registered = kinds.KINDS.get(kind)
+    if registered is None or registered.domain_document is None:
+        return None
+    from types import SimpleNamespace
+    return domain_sha256(SimpleNamespace(kind=kind))
+
+
+def load_installed(dist_dir: str, kind: str, copy: Optional[str] = None, *,
+                   domain: Optional[str] = None) -> "Installed":
+    """The install part over `dist_dir` read as a start reads it (IS10) and held to the domain a PEP of `kind` is
+    built with (P4, CL4, `Installed.hold_domain`): `domain`, else the kind's own (`kind_domain_sha256`). Every reader
+    of the install record outside the PEP machine goes through this, so none asks a set the PEP no longer holds."""
+    installed = Installed(dist_dir, copy, reads_meta=kinds.TARGETS[kind].reads_meta)
+    installed.load()
+    installed.hold_domain(domain if domain is not None else kind_domain_sha256(kind))
+    return installed
+
+
 # ------------------------------------------------------------------ CL4: the grammar the ceiling states
 
 OUT_OF_DOMAIN = "policy:out-of-domain"
@@ -758,14 +780,20 @@ class Installed:
         self._read_zones()
         return lost
 
-    def hold_domain(self, domain: str) -> bool:
+    def hold_domain(self, domain: Optional[str]) -> bool:
         """P4, CL4, IS10 at a start: an install record whose `domain` is not `domain`, the hash of the domain the PEP is
-        built with now, does not read for this PEP, since what it holds was checked in another domain. It is then lost
-        as a record no copy of which reads: the PEP holds no set, and the ceiling is lost when the mark says one was
-        held. Nothing is removed, so a provisioning of the PEP's own domain replaces it. True when it was lost here."""
-        if self.record is None or self.record.domain == domain:
+        built with now, does not read for this PEP, since what it holds was checked in another domain. The PEP then
+        holds no set, as with a record no copy of which reads (`record_lost`), and the ceiling is lost when the mark
+        says one was held. The record itself stays in memory without its sets: its install keys, operator keys, retired
+        ids, install trust sequence, set sequences and counts, so the provisioning that follows is held to IS6 and K4
+        as any provisioning over a held record is, and no superseded set is taken again. Nothing is removed from disk.
+        None for `domain` checks nothing. True when the record was dropped here."""
+        if domain is None or self.record is None or self.record.domain == domain:
             return False
-        self.record, self.record_lost, self.lost, self.staged = None, True, {}, {}
+        held = {kind: (self.record.seqs[kind], one) for kind, one in self.record.sets.items()
+                if one is not None and not one.empty}
+        self.record = replace(self.record, sets={kind: None for kind in SET_KINDS})
+        self.record_lost, self.lost, self.staged = True, held, {}     # IS10: dropped as lost sets, at their seq
         self.ceiling_lost = self.marks["ceiling"]
         return True
 

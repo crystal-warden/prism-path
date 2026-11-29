@@ -830,30 +830,49 @@ fn open_built_with(point: &Installer, qualification: serde_json::Value) -> prism
     Pep::with_install_copy(dir.to_str().unwrap(), adapter, point.key.clone(), clock_of(&point.now), REFUSE, true, None).unwrap()
 }
 
-/// case_322: P4, CL4, IS10, the `host` half. A host PEP provisioned with an install part and holding a fallback policy
-/// restarts built with the domain it was provisioned with and keeps it. Built with another domain, from a
-/// qualification with another field, it reports `refused` with `dist:install-lost`, holds no install set and takes no
-/// release. Provisioned with an anchor of the new domain it takes a fallback policy again, and built with the old
-/// domain once more it loses that record the same way.
+/// case_322: P4, CL4, IS10, IS6, K4, H10, the `host` half. A host PEP provisioned at install trust sequence 2 with an
+/// install part, holding a fallback policy, a release and floor counts of 2 and 1, restarts built with the domain it
+/// was provisioned with and keeps it all, with nothing refused. Built with another domain, from a qualification with
+/// another field, it reports `refused` with `dist:install-lost`, an install id of zeros, trust sequence 0 and the
+/// counts 2 and 1, holds no install set, keeps deciding under its release and takes no release. The record it keeps
+/// without its sets holds the next provisioning to IS6: an anchor of the new domain at install trust sequence 1 is
+/// refused, and one at 2 provisions with the counts kept. The fallback policy at its old `seq` 1 then changes nothing
+/// and one at 2 applies. Built with the old domain once more it loses that record the same way.
 #[test]
 fn case_322_a_pep_built_with_another_domain_holds_no_install_record_of_the_old_one() {
-    let mut point = Installer::new("322", 2);
+    let mut point = Installer::with("322", &anchor2(&INSTALL_KEYS, 2, &[], 2), &[], false);
     assert_eq!(point.send(&fallback_set(&image(9), &seq(1))).event, "install-widened");
+    assert_eq!(point.commit(&image(5), &at(1)).event, "committed");
+    let record = point.pep.installed.record.clone().unwrap();
+    point.pep.installed.save(install::Record { answers: 2, overrides: 1, ..record }).unwrap();
     point.reopen();
+    assert!(point.pep.drain().iter().all(|one| point.read(one).event != "refused"));
     assert!(!point.pep.installed.record_lost && point.held(FALLBACK).is_some());
     let mut other = qualification();
     other["fields"]["y"] = json!("int");
     let other_domain = install::domain_sha256(Some(&other));
     assert_ne!(other_domain, domain());
     point.pep = open_built_with(&point, other.clone());
-    assert!(point.pep.installed.record_lost && point.pep.installed.record.is_none() && point.held(FALLBACK).is_none());
-    assert!(point.pep.drain().iter().any(|one| point.read(one).cause.as_deref() == Some("dist:install-lost")));
-    assert_eq!(point.send(&[(ppt(&image(7), &at(1)), image(7))]).cause.as_deref(), Some("dist:install-lost"));
-    let anchor = anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 0, other_domain.clone())));
-    provision(&mut point, &anchor, &[]).unwrap();
+    let lost = point.pep.drain().iter().map(|one| point.read(one)).find(|one| one.cause.as_deref() == Some("dist:install-lost")).expect("install-lost");
+    let entry = Installer::entry(&lost);
+    assert_eq!((entry.install_id, entry.trust_seq, entry.answers, entry.overrides), ([0; 16], 0, 2, 1));
+    assert!(point.pep.installed.record_lost && point.held(FALLBACK).is_none());
+    let kept = point.pep.installed.record.as_ref().expect("the record is kept for IS6");
+    assert_eq!((kept.trust_seq, kept.seq(SetKind::Fallback)), (2, 1));
+    assert_eq!(point.pep.decide(|| "release").unwrap().decision, Some("release"));
+    assert_eq!(point.send(&[(ppt(&image(7), &at(2)), image(7))]).cause.as_deref(), Some("dist:install-lost"));
+    let lower = anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 1, other_domain.clone())));
+    assert!(provision(&mut point, &lower, &[]).unwrap_err().contains("trust-replay"));
+    let anchor = anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 2, other_domain.clone())));
+    let provisioned = provision(&mut point, &anchor, &[]).unwrap();
+    let entry = Installer::entry(&provisioned);
+    assert_eq!((entry.answers, entry.overrides), (2, 1));
     assert!(!point.pep.installed.record_lost);
     assert_eq!(point.pep.installed.record.as_ref().map(|record| record.domain.clone()), Some(other_domain));
-    assert_eq!(point.send(&fallback_set(&image(9), &seq(1))).event, "install-widened");
+    let again = point.send(&fallback_set(&image(9), &seq(1)));
+    assert_eq!((again.event, again.cause.as_deref()), ("beat", None)); // IS6: a dropped set comes back only at a new seq
+    assert!(point.held(FALLBACK).is_none());
+    assert_eq!(point.send(&fallback_set(&image(9), &seq(2))).event, "install-widened");
     point.pep = open_built_with(&point, other);
     assert!(point.held(FALLBACK).is_some());
     point.reopen();

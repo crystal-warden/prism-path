@@ -150,9 +150,13 @@ def test_each_kind_is_checked_against_its_own_domain_and_the_rest_against_the_ag
     reading domain, and a kind with none of its own is checked against the agent's."""
     for kind in ("agent", "xdp", "cfs", "host", "mesh"):
         assert kinds.reading_domain(kind) is profile.AGENT_DOMAIN
-    from prismpath.gateway import target
+    from prismpath.gateway import reading
     gateway = kinds.reading_domain("gateway")
-    assert gateway.name == "gateway" and dict(gateway.categories) == dict(target.domain().categories)
+    assert gateway.name == "gateway" and gateway.name_field is None and dict(gateway.defaults) == {}
+    assert dict(gateway.categories) == {"method_class": reading.METHOD_CLASSES, "body_class": reading.BODY_CLASSES,
+                                        "content_class": reading.CONTENT_CLASSES, "query": reading.QUERY_CLASSES,
+                                        "grant": reading.GRANT_STATES}
+    assert not {"path_class", reading.WORKLOAD} & set(gateway.categories)      # the owner's classes, listed nowhere
     assert install.built_categories("xdp") == frozenset(profile.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
     assert install.built_categories("agent") == frozenset(profile.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
     from prismpath.gateway import reading

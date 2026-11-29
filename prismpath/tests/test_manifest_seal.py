@@ -43,8 +43,10 @@ SIGNERS = [_dist.GEN.test_key("A")]
 def without_gateway_checks(monkeypatch):
     """A manifest has one rules source, and no source passes both the agent's checks and the gateway's, since the
     agent reads its classifier's fields and the gateway the HTTP reading's. These tests seal one source to both kinds
-    to exercise the sealing, so the gateway's compile checks (prismpath/gateway/target.py) are set aside for them."""
+    to exercise the sealing, so the gateway's compile checks (prismpath/gateway/target.py) are set aside for them, and
+    so is the gateway's own V11 check that a `policy.core` has the gateway reading's fields (gateway/dist_kind.py)."""
     monkeypatch.delitem(policy_source.COMPILE_CHECKS, "gateway")
+    monkeypatch.setitem(kinds.TARGETS["gateway"].checks, "policy.core", kinds.check_policy_core)
 
 
 def zones(*names) -> bytes:
@@ -448,8 +450,7 @@ def test_the_command_takes_no_release_flag_with_a_manifest(owner, tmp_path):
             str(tmp_path / "out"), "--state-dir", str(tmp_path / "s")]
     code, _printed, err = run(*base, "--seq", "3", "--widens")
     assert code == 2 and "--seq" in err and "--widens" in err
-    for flag, value in (("--expires", "5"), ("--expires", "0"), ("--not-before", "5"), ("--stream", "x"),
-                        ("--ceiling", "d")):
+    for flag, value in (("--expires", "5"), ("--expires", "0"), ("--not-before", "5"), ("--stream", "x")):
         code, _printed, err = run(*base, flag, value)          # probe P1 of the review: --expires was dropped
         assert code == 2 and flag in err, flag
     assert not (tmp_path / "out").exists()
