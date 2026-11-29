@@ -112,6 +112,7 @@ impl Pair {
         let out = std::process::Command::new(&self.python)
             .arg("-c")
             .arg(PYTHON_HOST)
+            .env("PYTHONPATH", common::python_path_for_cross_language(&repo))
             .env("PP_REPO", repo)
             .env("PP_STATE", self.state())
             .env("PP_PACKS", self.dir.join("packs"))
