@@ -182,6 +182,7 @@
       "ports/information.py",
       "ports/keys.py",
       "ports/receipts.py",
+      "ports/sandbox.py",
       "ports/store.py",
       "ports/target.py"
     ],
@@ -244,6 +245,7 @@
       "ledgers/signer_daemon.py",
       "ledgers/witness.py",
       "onion/__init__.py",
+      "onion/bwrap.py",
       "onion/dir_store.py",
       "onion/governor.py",
       "onion/home.py",
