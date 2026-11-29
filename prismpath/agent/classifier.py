@@ -62,7 +62,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -732,15 +732,15 @@ def zone_reach(call: Any, reading: Dict[str, Any], config: Config) -> str:
 
 
 CC_FIELDS = ("cc_certainty", "cc_engine_agreement")      # the Context Cloud point's evidence fields
-_CC_RANK = {"none": 0, "likely": 1, "certain": 2}
+_CC_RANK = {"none": 0, "likely": 1, "certain": 2}       # the closed list of answers besides `unknown`
 
 
 def zone_evidence(call: Any, reading: Dict[str, Any], config: Config) -> Dict[str, Any]:
     """`zone_reach`, `cc_certainty` and `cc_engine_agreement` of a call that was read, for a policy that reads the
     Context Cloud fields: every path `zone_reach` asks about is asked once, through the point's `facts`, so the three
     come from one answer per path and never from two calls that could disagree. Over several paths `zone_reach`
-    combines as `zone_reach` does, `cc_certainty` reads `unknown` when any path does and else the strongest answer, and
-    `cc_engine_agreement` the least. A call that changes no file reads `none`, `none` and 0; one whose paths cannot be
+    combines as `zone_reach` does, and `cc_certainty` and `cc_engine_agreement` are the paths' common answer, or their
+    restrictive values (`unknown`, 0) when the paths disagree. A call that changes no file reads `none`, `none` and 0; one whose paths cannot be
     asked, a point with no `facts`, an answer outside the closed lists, or an error read `unknown`, `unknown` and 0."""
     tool, args = reading["tool"], call.get("args", {}) if isinstance(call, dict) else {}
     if tool in ("write_file", "delete_path"):
@@ -770,8 +770,11 @@ def zone_evidence(call: Any, reading: Dict[str, Any], config: Config) -> Dict[st
         certainties.append(certainty)
         agreements.append(agreement)
     reach = "protected" if "protected" in reaches else ("unknown" if "unknown" in reaches else "none")
-    certainty = "unknown" if "unknown" in certainties else max(certainties, key=_CC_RANK.__getitem__)
-    return {"zone_reach": reach, "cc_certainty": certainty, "cc_engine_agreement": min(agreements)}
+    # Paths that disagree read the restrictive values: the dominance check orders only the restrictive value below the
+    # others, so a combined answer that is any other value could be decided more permissively than one of its paths
+    certainty = certainties[0] if len(set(certainties)) == 1 else "unknown"
+    agreement = agreements[0] if len(set(agreements)) == 1 else 0
+    return {"zone_reach": reach, "cc_certainty": certainty, "cc_engine_agreement": agreement}
 
 
 def zone_of(call: Any, reading: Dict[str, Any], config: Config) -> Tuple[str, str]:
@@ -797,6 +800,8 @@ def zone_of(call: Any, reading: Dict[str, Any], config: Config) -> Tuple[str, st
                                                                                                     frozenset())
         except Exception:   # noqa: BLE001 - a point that fails says nothing
             return "unknown", ""
+        if fact == "unknown":
+            return "unknown", ""                  # a path whose reach is not known could reach a zone no rule names
         if fact == "protected":
             if not reached:
                 return reach, ""                  # protected, and the point cannot say by which name

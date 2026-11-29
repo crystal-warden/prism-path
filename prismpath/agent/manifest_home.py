@@ -44,7 +44,7 @@ import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 MANIFEST_DIR = "manifest"
 SUFFIX = ".policy.md"
@@ -201,8 +201,9 @@ RANK = {"likely": 0, "certain": 1}
 def loosened(old: Terms, new: Terms) -> List[str]:
     """What `new` allows that `old` does not, by key: a weaker required certainty or fewer engines (a protected answer
     that read `unknown` reads `protected` again, which widens a policy that decides `protected` more permissively), a
-    protected name dropped, a host added, a higher process limit, a local model route that is new or another. An empty
-    list when `new` allows nothing more."""
+    protected name dropped, a host added, a higher process limit or none where there was one, a local model route that
+    is new or another, other points. An empty list when `new` allows nothing more. `init` reports it and records the new
+    terms all the same: whether a home refuses a looser manifest is the owner's call, not this function's."""
     found = []
     if RANK.get(new.required_certainty, 1) < RANK.get(old.required_certainty, 1):
         found.append("cc_required_certainty")
@@ -212,8 +213,8 @@ def loosened(old: Terms, new: Terms) -> List[str]:
         found.append("cc_protected")
     if set(new.hosts or ()) - set(old.hosts or ()):
         found.append("egress_hosts")
-    if new.max_processes is not None and (old.max_processes is None or new.max_processes > old.max_processes):
-        found.append("max_processes")
+    if old.max_processes is not None and (new.max_processes is None or new.max_processes > old.max_processes):
+        found.append("max_processes")             # a higher limit, or none, which is the launcher's 512
     if new.local_model is not None and new.local_model != old.local_model:
         found.append("local_model")
     if set(new.points) != set(old.points):
@@ -249,17 +250,97 @@ def recorded_path(home: Path) -> Optional[Path]:
     return found[0]
 
 
+FLOOR_FILE = "manifest.floor.json"     # the highest `policy.seq` recorded for each stream, so an older copy is refused
+
+
+def floor(home: Path) -> Dict[str, int]:
+    """{stream: the highest seq the home recorded}; {} when it recorded none. A floor that does not read is an error."""
+    import json
+    path = Path(home) / FLOOR_FILE
+    if not path.exists():
+        return {}
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ManifestHomeError(f"{path} does not read ({type(error).__name__})") from None
+    if not isinstance(loaded, dict) or not all(isinstance(k, str) and type(v) is int for k, v in loaded.items()):
+        raise ManifestHomeError(f"{path} is not a map of stream to seq")
+    return loaded
+
+
+def raise_floor(home: Path, stream: str, seq: int) -> None:
+    """Raise the home's floor for `stream` to `seq`, durably; it never falls."""
+    import json
+    held = floor(home)
+    if held.get(stream, 0) >= seq:
+        return
+    held[stream] = seq
+    _atomic(Path(home) / FLOOR_FILE, (json.dumps(held, indent=1, sort_keys=True) + "\n").encode("utf-8"))
+
+
+def _atomic(path: Path, data: bytes) -> None:
+    """Write `data` to `path` through a temporary file beside it and one rename, mode 0600."""
+    import tempfile
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def install(home: Path, staging: Path) -> Path:
+    """Put the staged copy in `staging` in place of the home's manifest directory. The attestation already names the
+    staged copy (the caller writes it first), so a crash between the two renames leaves a home whose attestation names
+    a manifest it does not hold, which refuses every call until `init --policy` runs again; never one that runs under
+    other terms. Returns the directory."""
+    final, old = Path(home) / MANIFEST_DIR, Path(home) / (MANIFEST_DIR + ".old")
+    if old.exists():
+        shutil.rmtree(old)
+    if final.exists():
+        os.replace(final, old)
+    os.replace(staging, final)
+    shutil.rmtree(old, ignore_errors=True)
+    return final
+
+
+def attest(home: Path, image: bytes, manifest_sha256: str) -> None:
+    """Write the home's attestation of `image` again, naming `manifest_sha256` ("" for none), through one rename."""
+    from prismpath.onion import home as onion_home
+    _atomic(Path(home) / onion_home.ATTESTATION_FILE, onion_home.attestation(home, _bare(image),
+                                                                             manifest_sha256=manifest_sha256))
+
+
 def recorded(home: Path, image: bytes, now: Optional[int] = None) -> Terms:
-    """The terms of a home that holds its authority key: `DEFAULT` when it recorded no manifest and its image implies no
-    point, else the recorded copy verified again (signature under the home's authority key, the image it names is
-    `image`, every side file its hash, the release in force at `now`). ManifestHomeError otherwise, and for an image
-    that reads an evidence field with no manifest, which only a manifest may bind (Q9)."""
+    """The terms of a home that holds its authority key: `DEFAULT` when its attestation names no manifest, it holds no
+    copy, and its image implies no point; else the recorded copy verified again: it is the manifest the attestation
+    names (`onion.home.attested_manifest`), its signature holds under the home's authority key, its seq is not below
+    the home's floor for its stream, the image it names is `image`, every side file is its hash and the release is in
+    force at `now`. ManifestHomeError otherwise: a copy that is missing, half written, put back from before or not
+    named by the attestation never reads as the default terms. An image that reads an evidence field with no manifest
+    is refused too, since only a manifest may bind its point (Q9)."""
+    from prismpath.onion import home as onion_home
+    try:
+        attested = onion_home.attested_manifest(home)
+    except (onion_home.AgentError, OSError) as error:
+        raise ManifestHomeError(f"the home's attestation does not verify ({error})") from None
     path = recorded_path(home)
     if path is None:
+        if attested:
+            raise ManifestHomeError("the home's attestation names a policy manifest and the home holds no copy of it; "
+                                    "run `prismpath agent init --policy NAME.policy.md` again")
         if implied_points(image):
             raise ManifestHomeError("the recorded policy reads an evidence field and the home recorded no manifest that "
                                     "names its point; record it with `prismpath agent init --policy NAME.policy.md`")
         return DEFAULT
+    if not attested:
+        raise ManifestHomeError("the home holds a policy manifest its attestation does not name; run `prismpath agent "
+                                "init --policy NAME.policy.md` again")
     from prismpath.hotswap import flow_authority
     from prismpath.kernel import policy_manifest
     _priv, pub = _authority(home)
@@ -272,6 +353,12 @@ def recorded(home: Path, image: bytes, now: Optional[int] = None) -> Terms:
         raise ManifestHomeError(f"the recorded manifest does not read ({type(error).__name__})") from None
     if signed.get("flow_sha256") != manifest.sha256:
         raise ManifestHomeError("the recorded manifest is not the text its signature covers")
+    if manifest.sha256 != attested:
+        raise ManifestHomeError("the recorded manifest is not the one the home's attestation names (a copy from before, "
+                                "or one half written); run `prismpath agent init --policy NAME.policy.md` again")
+    if floor(home).get(manifest.stream, 0) > manifest.seq:
+        raise ManifestHomeError(f"the recorded manifest is seq {manifest.seq} of {manifest.stream}, below the seq "
+                                f"{floor(home)[manifest.stream]} the home recorded, so it is a copy from before")
     if manifest.image_sha256 != _sha256(_bare(image)):
         raise ManifestHomeError("the recorded manifest names another image than the recorded policy; run "
                                 "`prismpath agent init --policy` again")
@@ -344,37 +431,58 @@ def _sha256(data: bytes) -> str:
 
 
 # ---------------------------------------------------------------------------------------------- `agent zones set`
-def write_zones(home: Path, names: List[str]) -> Path:
-    """`agent zones set` in a home that recorded a manifest: write the protected names as the manifest's zone file
-    (an `agent.zones` body, `kinds.ZONES_FORMAT`), write its path and hash into the recorded copy, and sign the copy
-    again with the home's authority key at its own `policy.seq`. Returns the copy's path."""
+def write_zones(home: Path, image: bytes, names: List[str]) -> Path:
+    """`agent zones set` in a home that recorded a manifest: verify the recorded copy (`recorded`), then build a new
+    copy beside it with the protected names as its zone file (an `agent.zones` body, `kinds.ZONES_FORMAT`) and their
+    path and hash in its text, keep the release's end (a copy that counted `valid_days` from its signing writes that
+    end as `policy.expires`, so signing again does not start a new window), sign it with the home's authority key at its
+    own `policy.seq`, write the attestation naming it, and put it in place (`install`). Returns the copy's path."""
+    import tempfile
     from prismpath import canon
     from prismpath.distribution import kinds
     from prismpath.hotswap import flow_authority
     from prismpath.kernel import policy_manifest
+    recorded(home, image)                                    # never sign again a copy that does not verify
     path = recorded_path(home)
-    if path is None:
-        raise ManifestHomeError("the home recorded no manifest")
+    assert path is not None
     priv, pub = _authority(home)
     text = path.read_text(encoding="utf-8")
     manifest = policy_manifest.parse(text, path.name)
+    signed = flow_authority.read_manifest(str(path))
+    end = policy_manifest.expiry(manifest, signed_time(signed))
     body = canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": kinds.ZONES_FORMAT,
                                "protected": sorted(set(names))})
     kinds.read_zones(body)
     zone_path = manifest.files["zones"].path if "zones" in manifest.files else "zones.dist.json"
     lines = text.split("\n")
     keys = {"zones": f"policy.zones: {zone_path}", "zones_sha256": f"policy.zones_sha256: {_sha256(body)}"}
+    if "valid_days" in manifest.lines:
+        lines[manifest.lines["valid_days"] - 1] = f"policy.expires: {end}"
     for key, line in keys.items():
         at = manifest.lines.get(key)
         if at:
             lines[at - 1] = line
         else:
-            closing = lines.index("---", 1)
-            lines.insert(closing, line)
+            lines.insert(lines.index("---", 1), line)
     new_text = "\n".join(lines)
-    policy_manifest.parse(new_text, path.name)            # still a manifest
-    (path.parent / zone_path).parent.mkdir(parents=True, exist_ok=True)
-    (path.parent / zone_path).write_bytes(body)
-    path.write_text(new_text, encoding="utf-8")
-    flow_authority.sign_flow(str(path), manifest.seq, priv, pub)
-    return path
+    new = policy_manifest.parse(new_text, path.name)          # still a manifest
+    if policy_manifest.expiry(new, None) != end:
+        raise ManifestHomeError("the new copy would not keep the release's end")
+    staging = Path(tempfile.mkdtemp(prefix=MANIFEST_DIR + ".", dir=home))
+    try:
+        os.chmod(staging, 0o700)
+        for item in path.parent.iterdir():
+            if item.name.endswith((".manifest.json", ".manifest.sig")):
+                continue
+            target = staging / item.name
+            shutil.copytree(item, target) if item.is_dir() else shutil.copy2(item, target)
+        (staging / zone_path).parent.mkdir(parents=True, exist_ok=True)
+        (staging / zone_path).write_bytes(body)
+        (staging / path.name).write_text(new_text, encoding="utf-8")
+        flow_authority.sign_flow(str(staging / path.name), manifest.seq, priv, pub)
+        attest(home, image, new.sha256)
+        final = install(home, staging)
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+    return final / path.name

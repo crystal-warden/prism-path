@@ -869,7 +869,9 @@ class Run:
         and more than one is a run that was resumed under another."""
         with _locked(self.dir / LOCK):
             entries = self._entries()
-        return {key: sorted({e[key] for e in entries if key in e}) for key in BOUND_DIGESTS}
+        bound = {key: sorted({e[key] for e in entries if key in e}) for key in BOUND_DIGESTS}
+        marks = sorted({" ".join(e["uncovered"]) for e in entries if "uncovered" in e})
+        return {**bound, "uncovered": marks} if marks else bound      # the flag lists the policy did not cover
 
     def summary(self) -> Dict[str, Any]:
         """The receipt count, whether the run is open, and how its seal stands against the journal, every
@@ -887,7 +889,9 @@ class Run:
             else:
                 sealed, journal = (self.dir / "receipts.jsonl").read_bytes(), self._receipt_bytes(entries)
                 seal = "sealed" if sealed == journal else "behind" if journal.startswith(sealed) else "diverged"
-            return {"receipts": len(entries), "open": seal != "sealed", "seal": seal}
+            out = {"receipts": len(entries), "open": seal != "sealed", "seal": seal}
+            marked = sum(1 for e in entries if "uncovered" in e)
+            return {**out, "uncovered": marked} if marked else out      # receipts of a run the policy did not cover
 
     def is_open(self) -> bool:
         """True when the sealed files do not hold exactly the journal's receipts (never sealed, a crash

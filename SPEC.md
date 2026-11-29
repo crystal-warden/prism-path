@@ -673,8 +673,8 @@ Normatively, as follows.
   read. The point reads the requirements as constructor arguments, read only afterwards, and every caller builds it
   from the terms of the policy in force, the action floor's point included. The classifier reads `cc_certainty` and
   `cc_engine_agreement` off the point for a policy that declares them, with `zone_reach` from the same answer for each
-  path: over several paths `cc_certainty` is `unknown` when any path is and else the strongest answer, and the
-  agreement the least. No artifact of a release carries a requirement, so the sealing tool carries them only at the
+  path: over several paths each of the two is the paths' common answer, and its restrictive value (`unknown`, 0) when
+  the paths disagree, since the dominance check orders only the restrictive value below the others. No artifact of a release carries a requirement, so the sealing tool carries them only at the
   defaults every agent PEP runs, and a release can never loosen one.
 - **Domain.** `policy.domain` is reserved, and written it is an error. The domain of a release is the rules
   source's own typed `field.<name>:` lines, which `policy.rules_sha256` already signs, so a second statement of it
@@ -776,12 +776,21 @@ set` signs, `policy.egress_hosts` as the hosts `agent run` allows, and `policy.m
 for `agent run`. Every other value key, `policy.cc_index` and `policy.cc_freshness_s` are refused, since nothing in
 the home holds them. A policy that declares an evidence field is recorded only from a manifest. `agent zones set` in
 such a home also writes the protected names as the manifest's zone file and signs the copy again. Recording a starter or
-a rules file afterwards removes the manifest, and `init` names the keys a newly recorded manifest loosens. The four
+a rules file afterwards removes the manifest. `init` names the keys the new policy loosens against the recorded
+terms (a manifest's, or the defaults a starter or rules file runs under), and records it all the same: the list is
+information only, and refusing a looser manifest is left to the owner. The copy is bound to the home: the attestation of
+the image names the copy's sha256 (`meta.manifest_sha256` of its `policy.core` envelope), so a copy that is missing,
+put back from before or half written, and a copy no attestation names, each refuse every call and never read as the
+default terms. The home also keeps the highest seq it recorded for each stream, and a copy, or a manifest given to
+`init`, below it is refused. A plain `agent init` in a home whose manifest no longer verifies (its release ended, a
+file changed) changes nothing and says to run `agent init --policy` again. The MCP proxy and the egress gate of
+`agent run` verify the copy for every call, as the hook does, and the MCP proxy reads the same zone point. The four
 starters ship a manifest each (`agent_default.policy.md`, `agent_rules.policy.md`, `agent_review.policy.md`,
 `agent_session.policy.md`) with today's defaults. `prismpath agent run --allow-host`, `--local-model`,
 `--max-processes` and `--ro` change what a run allows by a value no signature names: each one given is said on stderr
 and marks every receipt the run's hook writes (`uncovered`, the sorted flags, beside the reading on the journal line
-and outside the sealed root). A line without the mark is byte for byte what it was before the mark existed.
+and outside the sealed root). `agent verify` and `agent status` report the marked receipts of each run. A line without
+the mark is byte for byte what it was before the mark existed.
 
 ---
 

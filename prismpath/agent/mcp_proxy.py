@@ -171,9 +171,20 @@ class Governor:
             if committed.image != self.policy.image:
                 return Outcome("refuse", failure="the home committed another policy since this run began, and one "
                                                  "run is decided by one policy")
+        else:
+            # a home that holds its key: its policy manifest is verified again for every call, as the hook does
+            from prismpath.agent import manifest_home
+            try:
+                manifest_home.terms(self.home, self.policy.image)
+            except Exception as exc:   # noqa: BLE001
+                return Outcome("refuse", failure=f"the home's policy manifest no longer verifies ({exc})")
         try:
+            from prismpath.agent import zones as zone_module
+            # the zone point the hook reads, with the manifest's protected names and Context Cloud requirements
+            config = classifier.Config.for_workspace(
+                self.workspace, zones=zone_module.information_point(self.home, self.policy.image, self.workspace))
             call = mcp_map.classifier_call(params, self.server_cwd)
-            reading = classifier.classify(call, self.config)
+            reading = classifier.classify(call, config)
             raw = self.policy.reading_bytes(reading)
             decision = self.policy.decide(raw)
         except Exception as exc:   # noqa: BLE001

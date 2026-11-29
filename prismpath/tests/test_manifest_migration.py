@@ -296,12 +296,14 @@ def test_loosened_names_each_key_a_new_set_of_terms_allows_more_by():
                                                 "egress_hosts", "max_processes", "local_model"]
     assert manifest_home.loosened(new, old) == []
     assert manifest_home.loosened(old, old) == []
+    assert manifest_home.loosened(manifest_home.Terms(max_processes=10), manifest_home.DEFAULT) == ["max_processes"]
 
 
 def test_zones_set_writes_the_manifests_zone_file_and_signs_it_again(home):
     init(home, write_manifest(home / "src", cc_protected="billing"))
     agent = commands.config_dir()
-    path = manifest_home.write_zones(agent, ["auth.check", "pay.charge"])
+    image = commands.load_checked(agent)[0].image
+    path = manifest_home.write_zones(agent, image, ["auth.check", "pay.charge"])
     manifest = pm.parse(path.read_text(encoding="utf-8"))
     assert kinds.read_zones((path.parent / manifest.files["zones"].path).read_bytes())["protected"] == \
         ["auth.check", "pay.charge"]
@@ -309,7 +311,7 @@ def test_zones_set_writes_the_manifests_zone_file_and_signs_it_again(home):
     assert ok, reasons
     terms = manifest_home.terms(agent, commands.load_checked(agent)[0].image)
     assert terms.protected == ("auth.check", "billing", "pay.charge")        # the union of every signed list
-    manifest_home.write_zones(agent, ["auth.check"])                          # a second time, in place
+    manifest_home.write_zones(agent, image, ["auth.check"])                   # a second time, in place
     assert manifest_home.terms(agent, commands.load_checked(agent)[0].image).protected == ("auth.check", "billing")
 
 
@@ -423,7 +425,7 @@ def test_zone_evidence_asks_each_path_once_and_combines_toward_unknown(tmp_path)
         "a": ("none", "none", 3), "b": ("protected", "likely", 1), "c": ("unknown", "unknown", 0)}))
     reading = {"tool": "run_command", "command_class": "mutating"}
     both = classifier.zone_evidence({"tool": "run_command", "args": {"argv": ["rm", "a", "b"]}}, reading, config)
-    assert both == {"zone_reach": "protected", "cc_certainty": "likely", "cc_engine_agreement": 1}
+    assert both == {"zone_reach": "protected", "cc_certainty": "unknown", "cc_engine_agreement": 0}   # they disagree
     assert config.zones.calls == ["a", "b"]
     three = classifier.zone_evidence({"tool": "run_command", "args": {"argv": ["rm", "a", "b", "c"]}}, reading, config)
     assert three == {"zone_reach": "protected", "cc_certainty": "unknown", "cc_engine_agreement": 0}
@@ -477,3 +479,199 @@ def test_an_image_file_with_its_final_line_feed_reads_as_the_image():
     assert manifest_home.policy(shipped).image == Policy(shipped).image
     with_field = policy_source.compile_full(BOOL_RULES).image + b"\n"
     assert manifest_home.implied_points(with_field) == ("cc_graph",)
+
+
+# ------------------------------------------------------------------------------------------- after the review
+def _read_call(home):
+    return json.dumps({"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Read",
+                       "tool_input": {"file_path": str(home / "ws" / "a")}, "cwd": str(home / "ws")}).encode()
+
+
+def _denied(home):
+    return commands.hook(_read_call(home))["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_a_deleted_copy_never_reads_as_the_default_terms(home):
+    """B1: the attestation names the copy, so removing it refuses every call."""
+    import shutil
+    init(home, write_manifest(home / "src", cc_engine_agreement="2"))
+    agent = commands.config_dir()
+    assert not _denied(home)
+    shutil.rmtree(agent / manifest_home.MANIFEST_DIR)
+    with pytest.raises(commands.AgentError) as raised:
+        commands.load_checked(agent)
+    assert "holds no copy" in str(raised.value)
+    assert _denied(home)
+
+
+def test_an_older_copy_put_back_is_refused(home):
+    """B1: a copy from before is not the one the attestation names, and with its own attestation it is below the floor."""
+    import shutil
+    init(home, write_manifest(home / "a"))
+    agent = commands.config_dir()
+    saved = home / "saved"
+    shutil.copytree(agent / manifest_home.MANIFEST_DIR, saved / "manifest")
+    shutil.copy2(agent / commands.ATTESTATION_FILE, saved / "attestation")
+    init(home, write_manifest(home / "b", seq=2, cc_engine_agreement="2"))
+    shutil.rmtree(agent / manifest_home.MANIFEST_DIR)
+    shutil.copytree(saved / "manifest", agent / manifest_home.MANIFEST_DIR)
+    with pytest.raises(commands.AgentError) as raised:
+        commands.load_checked(agent)
+    assert "attestation names" in str(raised.value)
+    assert _denied(home)
+    shutil.copy2(saved / "attestation", agent / commands.ATTESTATION_FILE)      # the old pair, both signed
+    with pytest.raises(commands.AgentError) as raised:
+        commands.load_checked(agent)
+    assert "below the seq 2" in str(raised.value)
+    assert _denied(home)
+    with pytest.raises(commands.AgentError) as raised:                        # init refuses the lower seq too
+        commands.init(home / "ws", yes=True, as_json=True, policy=str(home / "a" / "m.policy.md"))
+    assert "higher seq" in str(raised.value)
+
+
+def test_a_crash_between_the_attestation_and_the_copy_refuses(home, monkeypatch):
+    """B1: init writes the attestation naming the new copy before the copy is in place; a crash in between, or between
+    the two renames, leaves a home that refuses every call."""
+    init(home, write_manifest(home / "a"))
+    agent = commands.config_dir()
+
+    def crash(home, staging):
+        raise KeyboardInterrupt("killed")
+    real_install = manifest_home.install
+    monkeypatch.setattr(manifest_home, "install", crash)
+    with pytest.raises(KeyboardInterrupt):
+        commands.init(home / "ws", yes=True, as_json=True, policy=str(write_manifest(home / "b", seq=2,
+                                                                                      cc_engine_agreement="2")))
+    monkeypatch.setattr(manifest_home, "install", real_install)    # not monkeypatch.undo, which undoes the home too
+    assert _denied(home)
+    init(home, home / "b" / "m.policy.md")                                    # recording it again mends the home
+    assert not _denied(home)
+    (agent / manifest_home.MANIFEST_DIR).rename(agent / (manifest_home.MANIFEST_DIR + ".old"))   # between the renames
+    assert _denied(home)
+
+
+def test_plain_init_in_a_home_whose_manifest_ended_changes_nothing(home, monkeypatch):
+    """B2: an ended release is never replaced by the default starter."""
+    init(home, write_manifest(home / "src", valid_days="1", cc_engine_agreement="2"))
+    agent = commands.config_dir()
+    before = {p.name: p.read_bytes() for p in agent.iterdir() if p.is_file()}
+    later = __import__("time").time() + 3 * 86400
+    monkeypatch.setattr(manifest_home.time, "time", lambda: later)
+    with pytest.raises(commands.AgentError) as raised:
+        commands.init(home / "ws", yes=True, as_json=True)
+    assert "agent init --policy" in str(raised.value) and "nothing was changed" in str(raised.value)
+    assert (agent / manifest_home.MANIFEST_DIR).is_dir()
+    assert {p.name: p.read_bytes() for p in agent.iterdir() if p.is_file()} == before
+
+
+def test_a_starter_over_a_manifest_names_what_it_loosens(home):
+    """S4: recording a starter drops the manifest's terms, and init says which."""
+    init(home, write_manifest(home / "src", cc_engine_agreement="2", max_processes="8"))
+    report = init(home, "strict")
+    assert report["policy"]["loosened"] == ["cc_engine_agreement", "max_processes"]
+    assert "manifest" not in report
+
+
+def test_paths_that_disagree_read_the_restrictive_value(tmp_path):
+    """S1: a policy that passes dominance and asks about certain but refuses likely is not loosened by a second path."""
+    zone = ('-> escalate agent:zone-asked: when (tool in ["write_file", "delete_path"] or command_class == "mutating") '
+            'and zone_reach in ["protected", "unknown"]')
+    assert zone in DEFAULT_RULES
+    rules = variant(CC_FIELDS).replace(zone, (
+        '-> escalate agent:zone-asked: when (tool in ["write_file", "delete_path"] or command_class == "mutating") '
+        'and cc_certainty == "certain"\n'
+        '-> refuse agent:zone-asked: when (tool in ["write_file", "delete_path"] or command_class == "mutating") '
+        'and cc_certainty in ["likely", "unknown"]'))
+    policy = manifest_home.policy(policy_source.compile_full(rules).image)
+    point = Answers({"lik.py": ("protected", "likely", 0), "cert.py": ("protected", "certain", 0)})
+
+    def rm(*names):
+        payload = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(tmp_path),
+                   "tool_input": {"command": "rm " + " ".join(names)}}
+        return claude_code.evaluate(payload, {}, policy, point).decision.kind
+    assert (rm("lik.py"), rm("cert.py"), rm("lik.py", "cert.py")) == ("refuse", "escalate", "refuse")
+
+
+def test_a_not_in_rule_loads_in_a_moment(home):
+    """S2: `not in` is read by the search, so no load walks the policy's readings."""
+    import time as clock
+    rules = variant(CC_FIELDS, 'cc_certainty == "none"', '-> refuse agent:network: when tool not in ["list_dir", '
+                                                         '"read_file", "write_file", "delete_path", "run_command", '
+                                                         '"git", "connect", "unknown"]')
+    image = policy_source.compile_full(rules).image
+    started = clock.monotonic()
+    manifest_home.policy(image)
+    assert clock.monotonic() - started < 10
+
+
+def test_zones_set_keeps_the_release_end_and_never_signs_a_copy_that_does_not_verify(home, monkeypatch):
+    """S3."""
+    from prismpath.hotswap import flow_authority as fa
+    init(home, write_manifest(home / "src", valid_days="1", cc_engine_agreement="2"))
+    agent = commands.config_dir()
+    image = commands.load_checked(agent)[0].image
+    terms = manifest_home.terms(agent, image)
+    first = pm.parse(Path(terms.path).read_text(encoding="utf-8"))
+    end = pm.expiry(first, manifest_home.signed_time(fa.read_manifest(terms.path)))
+    path = manifest_home.write_zones(agent, image, ["keys"])
+    assert pm.parse(path.read_text(encoding="utf-8")).expires == end and "valid_days" not in path.read_text()
+    real_sign = fa.sign_flow
+    monkeypatch.setattr(fa, "sign_flow", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        manifest_home.write_zones(agent, image, ["other"])
+    monkeypatch.setattr(fa, "sign_flow", real_sign)
+    assert manifest_home.terms(agent, image).protected == ("keys",)        # the copy in place is the last good one
+    path.write_text(path.read_text(encoding="utf-8").replace("cc_engine_agreement: 2", "cc_engine_agreement: 1"),
+                    encoding="utf-8")
+    with pytest.raises(manifest_home.ManifestHomeError):
+        manifest_home.write_zones(agent, image, ["keys"])
+    with pytest.raises(commands.AgentError):
+        commands.load_checked(agent)
+
+
+def test_verify_and_status_report_the_marked_receipts(home, capsys):
+    """S5."""
+    init(home)
+    agent = commands.config_dir()
+    commands.hook(_read_call(home), uncovered=("--allow-host", "--ro"))
+    run = run_module.RunStore(agent / "runs").get("s")
+    assert run.bound_digests()["uncovered"] == ["--allow-host --ro"] and run.summary()["uncovered"] == 1
+    capsys.readouterr()
+    commands.verify(as_json=False)
+    assert "--allow-host --ro" in capsys.readouterr().out
+    commands.status(home / "ws", as_json=False)
+    assert "did not cover" in capsys.readouterr().out
+
+
+def test_the_mcp_proxy_and_the_egress_gate_verify_the_manifest_on_each_decision(home, monkeypatch):
+    """S6 and S7: a copy removed during a run stops the next decision of each, and the MCP proxy reads the zone point."""
+    import shutil
+    from prismpath.agent import egress_policy, mcp_proxy
+    from prismpath.agent.profile import Profile
+    init(home, write_manifest(home / "src", cc_protected="keys"))
+    agent = commands.config_dir()
+    built = []
+    real = zones.information_point
+    monkeypatch.setattr(zones, "information_point", lambda *a, **k: built.append(a) or real(*a, **k))
+    governor = mcp_proxy.Governor(agent, None, "m", home / "ws", str(home / "ws"))
+    params = {"name": "read_file", "arguments": {"path": str(home / "ws" / "a")}}
+    governor.decide(params)
+    assert built and built[-1][0] == agent
+    policy, store = commands.load_checked(agent)
+    gate = egress_policy.PolicyGate(policy, store, "e", home / "ws", Profile(), home=agent)
+    shutil.rmtree(agent / manifest_home.MANIFEST_DIR)
+    outcome = governor.decide(params)
+    assert outcome.kind == "refuse" and "manifest" in outcome.failure
+    assert gate("api.example.com:443") == (False, "policy-lapsed")
+
+
+def test_the_floor_names_no_zone_when_another_path_reads_unknown(tmp_path):
+    """S8."""
+    point = type("P", (), {"control_paths": (), "reach_names": lambda self, raw, config=None:
+                           ("protected", frozenset({"keys"})) if raw.endswith("prot.py") else ("unknown", frozenset())})()
+    config = classifier.Config.for_workspace(str(tmp_path), zones=point)
+    call = {"tool": "run_command", "args": {"argv": ["rm", "prot.py", "unk.py"]}}
+    reading = {"tool": "run_command", "command_class": "mutating", "zone_reach": "protected"}
+    assert classifier.zone_of(call, reading, config) == ("unknown", "")
+    one = {"tool": "run_command", "args": {"argv": ["rm", "prot.py"]}}
+    assert classifier.zone_of(one, reading, config) == ("protected", "keys")

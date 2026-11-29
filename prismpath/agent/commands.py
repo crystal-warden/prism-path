@@ -306,10 +306,12 @@ def _copy_manifest(source: Path, target_dir: Path) -> Path:
 
 
 def record_manifest(home: Path, source: Path):
-    """`agent init --policy NAME.policy.md`: copy the manifest and its files into the home, sign the copy with the home's
-    authority key at `policy.seq`, check it as `prismpath policy manifest check` checks it (the agent target alone,
-    the target's compile checks with the points it names among them), and put it in place of any manifest recorded
-    before. Returns (image, terms); AgentError, with the recorded manifest left as it was, when anything does not hold."""
+    """`agent init --policy NAME.policy.md`: copy the manifest and its files into a staging directory of the home, sign
+    the copy with the home's authority key at `policy.seq`, and check it as `prismpath policy manifest check` checks it
+    (the agent target alone, the target's compile checks with the points it names among them). A seq below the one the
+    home recorded for the stream is refused. Returns (image, terms, staging directory); the caller writes the image and
+    the attestation naming the copy, then puts the copy in place (`manifest_home.install`). AgentError, with the
+    staging directory removed and the home as it was, when anything does not hold."""
     import shutil
     import tempfile
     from prismpath.agent import manifest_home
@@ -322,6 +324,13 @@ def record_manifest(home: Path, source: Path):
         os.chmod(staging, 0o700)
         copy = _copy_manifest(Path(source), staging)
         manifest = policy_manifest.parse(copy.read_text(encoding="utf-8"), str(copy))
+        try:
+            below = manifest_home.floor(home).get(manifest.stream, 0)
+        except manifest_home.ManifestHomeError as error:
+            raise AgentError(str(error)) from None
+        if manifest.seq < below:
+            raise AgentError(f"it is seq {manifest.seq} of {manifest.stream}, and the home recorded seq {below}; sign a "
+                             f"new release at a higher seq")
         flow_authority.sign_flow(str(copy), manifest.seq, priv, pub)
         try:
             done = manifest_cli.examine(str(copy), [pub])
@@ -338,18 +347,30 @@ def record_manifest(home: Path, source: Path):
             terms = manifest_home.terms_of(release.manifest, dict(release.files), release.image)
         except Exception as error:   # noqa: BLE001 - a key no reader holds, or a side file that does not read
             raise AgentError(str(error)) from None
-        final, old = home / manifest_home.MANIFEST_DIR, home / (manifest_home.MANIFEST_DIR + ".old")
-        if old.exists():
-            shutil.rmtree(old)
-        if final.exists():
-            os.replace(final, old)
-        os.replace(staging, final)
-        shutil.rmtree(old, ignore_errors=True)
         from dataclasses import replace
-        return release.image, replace(terms, path=str(final / copy.name))
-    finally:
-        if staging.exists():
-            shutil.rmtree(staging, ignore_errors=True)
+        final = home / manifest_home.MANIFEST_DIR / copy.name
+        return release.image, replace(terms, path=str(final)), staging
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+
+def _holds_manifest(home: Path) -> bool:
+    """Whether the home recorded a policy manifest: a copy is there, or its attestation names one."""
+    from prismpath.agent import manifest_home
+    if (home / manifest_home.MANIFEST_DIR).exists():
+        return True
+    try:
+        return bool(onion_home.attested_manifest(home))
+    except Exception:  # noqa: BLE001 - an attestation that does not read names nothing that can be told
+        return False
+
+
+def _stream_seq(terms) -> Tuple[str, int]:
+    """(stream, seq) of the manifest copy `terms` came from."""
+    from prismpath.kernel import policy_manifest
+    manifest = policy_manifest.parse(Path(terms.path).read_text(encoding="utf-8"), terms.path)
+    return manifest.stream, manifest.seq
 
 
 def _where(where, doc) -> str:
@@ -387,14 +408,23 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
     try:
         recorded: Optional[bytes] = load_checked(home)[0].image
         recorded_terms = manifest_home.terms(home, recorded)
-    except Exception:  # noqa: BLE001 - absent or not verifying: record it again
+    except Exception as exc:  # noqa: BLE001 - absent or not verifying: record it again
+        if policy is None and _holds_manifest(home):
+            # a home that recorded a manifest is never moved to the default starter because its manifest stopped
+            # verifying (its release ended, a file changed): that would replace the owner's terms by a timer
+            raise AgentError(f"the home's policy manifest does not verify ({_detail(exc)}); nothing was changed. Record "
+                             f"it again with `prismpath agent init --policy NAME.policy.md`, or record a starter or "
+                             f"rules file with `--policy`") from None
         recorded, recorded_terms = None, manifest_home.DEFAULT
+        if _holds_manifest(home):
+            recorded_terms = manifest_home.Terms(manifest_sha256="unverified")   # so what the new policy loosens is said
     terms = None
+    staging = None
     if policy is not None and policy.endswith(".policy.md"):
         # the manifest and its files are copied into the home, signed there with the home's authority key and checked
-        # as `policy manifest check` checks it; the image it names is the one recorded (manifest_home.record)
+        # as `policy manifest check` checks it; the image it names is the one recorded (record_manifest)
         try:
-            custom, terms = record_manifest(home, Path(policy))
+            custom, terms, staging = record_manifest(home, Path(policy))
         except AgentError as exc:
             raise AgentError(f"{policy} is not a manifest the governed agent can run\n{exc}") from None
     kept = recorded is not None and (starter_of(recorded) or (older_starter_of(recorded) or (None,))[0] or CUSTOM)
@@ -412,18 +442,38 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
         policy_state = "recorded"
     else:
         policy_state = "kept" if recorded == image else "updated"
-    if terms is None:
-        manifest_home.forget(home)                # the policy recorded now is no manifest's
-    loosened = manifest_home.loosened(recorded_terms, terms) if terms is not None and recorded is not None else []
+    # what the new terms allow beyond the recorded ones, a manifest's or the defaults a starter or rules file runs
+    # under; reported, not refused (whether a home refuses a looser manifest is the owner's call)
+    loosened = manifest_home.loosened(recorded_terms, terms or manifest_home.DEFAULT) \
+        if recorded_terms.manifest_sha256 or terms is not None else []
+    named = terms.manifest_sha256 if terms is not None else ""
     # a home recorded before 0.3.0 keeps its policy and has its older attestation sealed again as an envelope (L1)
     older = (home / ATTESTATION_FILE).is_file() and not _is_sealed((home / ATTESTATION_FILE).read_bytes())
-    if policy_state != "kept" or older:
-        for name, data in ((POLICY_FILE, image), (ATTESTATION_FILE, _attestation(home, image, label))):
-            tmp = home / (name + ".tmp")
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(data)
-            os.replace(tmp, home / name)
+    try:
+        attested_now = onion_home.attested_manifest(home) if recorded is not None and not older else None
+    except Exception:  # noqa: BLE001 - an attestation that does not verify is written again
+        attested_now = None
+    try:
+        # The image and an attestation that names the manifest (or none) are written first, then the copy is put in
+        # place, then a copy no longer named is removed: a crash at any point leaves an attestation and a manifest
+        # directory that disagree, which refuses every call (manifest_home.recorded), never other terms.
+        if policy_state != "kept" or older or attested_now != named:
+            for name, data in ((POLICY_FILE, image),
+                               (ATTESTATION_FILE, _attestation(home, image, label, manifest_sha256=named))):
+                tmp = home / (name + ".tmp")
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                os.replace(tmp, home / name)
+        if staging is not None:
+            manifest_home.install(home, staging)
+            manifest_home.raise_floor(home, *_stream_seq(terms))
+        elif terms is None:
+            manifest_home.forget(home)            # the policy recorded now is no manifest's
+    finally:
+        if staging is not None and staging.exists():
+            import shutil
+            shutil.rmtree(staging, ignore_errors=True)
     load_checked(home)
     from prismpath.agent import sandbox_hook
     sandbox_problem = None
@@ -437,7 +487,8 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
     report = {"config_dir": str(home),
               "keys": {role: {"id": _key_id(home, role), "state": keys[role]} for role in KEY_ROLES},
               "policy": {"name": starter, "image": label, "sha256": _sha256_hex(image),
-                         "state": policy_state, "warnings": warnings},
+                         "state": policy_state, "warnings": warnings,
+                         **({"loosened": loosened} if loosened else {})},
               **({"manifest": {"path": terms.path, "sha256": terms.manifest_sha256, "points": list(terms.points),
                                "loosened": loosened}} if terms is not None else {}),
               "settings": {"path": str(path), "state": settings_state, "diff": diff, "command": hook_command()},
@@ -453,9 +504,9 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
               f"attested by the authority key", file=out)
         if terms is not None:
             print(f"manifest {terms.path} sha256 {terms.manifest_sha256}, signed by the authority key", file=out)
-            if loosened:
-                print(f"warning: the manifest's terms allow more than the ones recorded before: {', '.join(loosened)}",
-                      file=out)
+        if loosened:
+            print(f"warning: the policy recorded now allows more than the terms recorded before, by "
+                  f"{', '.join(loosened)}; it is recorded all the same", file=out)
         if custom is not None:
             print("the policy passed the governed agent's checks (reading domain, fields, control files, connections, "
                   "sandbox profile); `prismpath agent rules` shows what it decides", file=out)
@@ -850,7 +901,10 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                       + (f"; {row['outcomes']} outcome entries chained and bound to their receipts (outside the signed root, none of them a decision)"
                          if row.get("outcomes") else "")
                       + (f"; allowed host list sha256 {', '.join(row['bound']['hosts_sha256'])} (kept on the journal lines, outside the signed root)"
-                         if row.get("bound", {}).get("hosts_sha256") else ""), file=out)
+                         if row.get("bound", {}).get("hosts_sha256") else "")
+                      + (f"; receipts decided in a run the signed policy did not cover, started with "
+                         f"{' and '.join(row['bound']['uncovered'])} (kept on the journal lines, outside the signed root)"
+                         if row.get("bound", {}).get("uncovered") else ""), file=out)
         demo = report.get("tamper_demo")
         if demo is not None:
             if demo.get("refused") is True:
@@ -1018,7 +1072,7 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
                 zones.sign(home, doc)
                 if manifest is not None:
                     # a home recorded from a manifest: the names are also its zone file, and the copy is signed again
-                    manifest_home.write_zones(home, doc["protected"])
+                    manifest_home.write_zones(home, image, doc["protected"])
             zones.rebuild_index_after_signing(home, doc, record_zones)
             result = {"recorded": True, "project": doc["project"], "index": doc["index"],
                       "protected": doc["protected"], "policy_sha256": doc["policy_sha256"]}
@@ -1085,7 +1139,8 @@ def status(project: Path, as_json: bool, out=None) -> int:
         try:
             summary = run.summary()
             runs.append({"session": run.session, "receipts": summary["receipts"],
-                         "state": "open" if summary["open"] else "sealed", "outcomes": run.outcome_counts()})
+                         "state": "open" if summary["open"] else "sealed", "outcomes": run.outcome_counts(),
+                         **({"uncovered": summary["uncovered"]} if summary.get("uncovered") else {})})
         except Exception as exc:  # noqa: BLE001
             runs.append({"session": run.session, "receipts": None, "state": "corrupt", "problem": _detail(exc)})
     settings_path = Path(project) / ".claude" / "settings.json"
@@ -1123,7 +1178,9 @@ def status(project: Path, as_json: bool, out=None) -> int:
             print("runs: none", file=out)
         for r in runs:
             print(f"run {r['session']}: {r['receipts']} receipts, {r['state']}"
-                  + (f"; {outcome_line(r['outcomes'])}" if r.get("outcomes") else ""), file=out)
+                  + (f"; {outcome_line(r['outcomes'])}" if r.get("outcomes") else "")
+                  + (f"; {r['uncovered']} decided in a run the signed policy did not cover" if r.get("uncovered") else ""),
+                  file=out)
         if totals:
             print(f"all runs: {outcome_line(totals)}", file=out)
             print("outcomes are records of what became of a call (PostToolUse, the sandbox runner, the end of the "

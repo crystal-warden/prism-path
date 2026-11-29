@@ -125,15 +125,37 @@ def ensure_key(home: Path, role: str) -> str:
 LOCAL_KINDS = ("agent", "gateway")     # the target kinds a home that holds its own authority key seals its policy for
 
 
-def attestation(home: Path, image: bytes, case: str = POLICY_CASE) -> bytes:
+def attestation(home: Path, image: bytes, case: str = POLICY_CASE, manifest_sha256: str = "") -> bytes:
     """The record of the home's policy (L1): a sealed `policy.core` envelope over `image`, on the stream `local`,
     for the `gateway` kind when `case` is `gateway` and for `agent` otherwise, signed with the authority key. The
-    starter's name is not sealed; `starter_of` reads it from the image."""
+    starter's name is not sealed; `starter_of` reads it from the image. `manifest_sha256`, when given, is the policy
+    manifest the image was recorded from (its `meta`), so a home that recorded one cannot lose it or have an older copy
+    put back without its attestation saying so (`attested_manifest`)."""
     from prismpath.distribution import legacy
     from prismpath.onion import keys as onion_keys
     signer = onion_keys.load_signer(str(key_paths(home, "authority")[0]))
     kind = "gateway" if case == "gateway" else "agent"
-    return legacy.local_seal("policy.core", image, [signer], seq=1, targets=(kind,))
+    return legacy.local_seal("policy.core", image, [signer], seq=1, targets=(kind,),
+                             meta={"manifest_sha256": manifest_sha256} if manifest_sha256 else None)
+
+
+def attested_manifest(home: Path) -> str:
+    """The `manifest_sha256` the home's attestation of its recorded image names, after the attestation is checked
+    against that image under the authority key (`check_sealed`), or "" when it names none (every attestation written before manifests, and the older
+    `prismpath.core-image/1` form) and when there is no attestation. AgentError when the attestation does not verify."""
+    from prismpath.distribution import envelope as env
+    from prismpath.hotswap import policy_pack
+    path = Path(home) / ATTESTATION_FILE
+    if not path.is_file():
+        return ""                        # no attestation: nothing decides in such a home (`load_checked` refuses)
+    record = path.read_bytes()
+    if not is_sealed(record):
+        return ""
+    authority, _key_id = policy_pack.load_public(str(key_paths(home, "authority")[1]))
+    check_sealed(record, (Path(home) / POLICY_FILE).read_bytes(), authority)
+    meta = env.read(env.unseal(record)[0]).meta or {}
+    named = meta.get("manifest_sha256", "") if isinstance(meta, dict) else ""
+    return named if isinstance(named, str) else ""
 
 
 def is_sealed(record: bytes) -> bool:
