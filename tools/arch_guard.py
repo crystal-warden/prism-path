@@ -14,9 +14,11 @@ Seven things fail the build, each with the file, the line and what to do. The fi
     domain the dictionary does not name, so the two files cannot part ways silently;
   * a production file that is in no layer, or in two, or a declared one that is gone (S1);
   * a wrong way import between layers, function level imports included, an adapter importing another adapter
-    package, another module's private name used, or a file outside the onion that both decides and appends a
-    receipt (S2, S3, S5, S7). Each is one line of tools/arch_baseline.json. A line that is not there fails, and
-    so does a line there that is gone, so the file only shrinks (--shrink-baseline deletes, nothing adds);
+    package, another module's private name used, a file outside the onion that both calls a `decide` and calls an
+    `append` of two arguments (S2, S3, S5, S7), or a function outside the onion and tooling whose decision, followed
+    through its names and the package's functions, reaches a receipt write or steers what it does and never leaves
+    it (`decision_flows`). Each is one line of tools/arch_baseline.json. A line that is not there fails, and so does
+    a line there that is gone (--shrink-baseline deletes, nothing adds);
   * on a branch named refactor-*, a path of tools/frozen_paths.txt that is modified, deleted or renamed against
     the merge base with main (G8).
 
@@ -189,7 +191,7 @@ ALLOWED = {
     "surface": {"kernel", "ports", "onion", "adapter", "surface"},
     "tooling": set(LAYER_RANK),
 }
-BASELINE_SECTIONS = ("import_direction", "private_use", "decides_outside_onion")
+BASELINE_SECTIONS = ("import_direction", "private_use", "decides_outside_onion", "decision_flow")
 
 
 def production_files(package_directory, exempt_directories):
@@ -397,6 +399,336 @@ def decides_outside_onion(tree):
     return decides and appends
 
 
+# ------------------------------------------------------------------ a decision followed to what it does
+# The rule above is a name match in one file. The rule below follows each decision made outside the onion through
+# the code that holds it, within its function, through the functions of the package it is handed to, and through the
+# functions that hand one back. A decision is the value of a `.decide(...)` call on anything but the onion's
+# governor, or the value of a function that returns one. A scope is a line of the `decision_flow` section when a
+# decision, or the reading it decided, reaches a receipt write, or when a decision steers what the scope does and
+# never leaves it, so no receipt can follow. Handing the decision to the governor (`Proposal`, `Governor(...)`, a
+# function of `onion/governor.py`) is the one way through. The body of `if __name__ == "__main__":` is scanned too.
+
+#: the receipt writes the code uses, with the fewest arguments each takes: `Run.append(reading, verdict)`,
+#: `EpisodeRun.record(reading, verdict)`, a file handle's `write` (the action floor's receipts) and a path's
+#: `write_bytes`. An `append` or `record` of one argument is a list's or a set's
+RECEIPT_SINKS = {"append": 2, "record": 2, "write": 1, "writelines": 1, "write_bytes": 1, "write_text": 1}
+#: the streams a write to answers the caller (the hook's standard output, an HTTP handler's `wfile`), which is the
+#: act a receipt comes before and not a receipt
+ANSWER_STREAMS = {"stdout", "stderr", "wfile"}
+#: the names of what hands a decision to the onion's governor, and the file it is in
+GOVERNED = ("Proposal", "Governor")
+GOVERNOR_FILES = ("onion/governor.py",)
+#: what a call on a name does to that name, so `found.append(decision)` makes `found` hold a decision
+_MUTATORS = {"append", "extend", "add", "update", "insert", "setdefault"}
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def _terminal(node):
+    """The last name of a callee or a receiver: `b` of `a.b`, `f` of `f`, and of `G(...)` the name of `G`."""
+    if isinstance(node, ast.Call):
+        return _terminal(node.func)
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Name):
+        return node.id
+    return None
+
+
+def _is_governor(node):
+    """A receiver that is the onion's governor: `Governor(...)`, `module.Governor(...)`, or a name or attribute that
+    ends in `governor`."""
+    name = _terminal(node)
+    if name is None:
+        return False
+    if isinstance(node, ast.Call):
+        return name.endswith("Governor")
+    return name.lower().endswith("governor")
+
+
+def _scope_nodes(node):
+    """The nodes of one scope. A function's scope holds its nested functions and lambdas, so a closure sees what it
+    closes over. The module's scope stops at every function and class, each of which is its own."""
+    stack = list(ast.iter_child_nodes(node))
+    while stack:
+        child = stack.pop()
+        yield child
+        if isinstance(node, ast.Module) and isinstance(child, _FUNCTIONS + (ast.ClassDef,)):
+            continue
+        stack.extend(ast.iter_child_nodes(child))
+
+
+def _scopes(tree):
+    """[(qualified name, node, enclosing class name or None)] for the module and every function not inside another
+    function, methods named Class.method."""
+    out = [("<module>", tree, None)]
+
+    def visit(node, prefix, klass):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, _FUNCTIONS):
+                out.append((prefix + child.name, child, klass))
+            elif isinstance(child, ast.ClassDef):
+                visit(child, prefix + child.name + ".", child.name)
+            else:
+                visit(child, prefix, klass)
+    visit(tree, "", None)
+    return out
+
+
+def _data_nodes(expr):
+    """The nodes whose value can become `expr`'s value. The test of `a if t else b` steers and is not data."""
+    stack = [expr]
+    while stack:
+        node = stack.pop()
+        yield node
+        if isinstance(node, ast.IfExp):
+            stack.extend((node.body, node.orelse))
+            continue
+        stack.extend(ast.iter_child_nodes(node))
+
+
+def _target_names(target):
+    if isinstance(target, ast.Name):
+        return [target.id]
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return [name for item in target.elts for name in _target_names(item)]
+    if isinstance(target, ast.Starred):
+        return _target_names(target.value)
+    return []
+
+
+class _Flow:
+    """What the decisions of one scope reach. `known` answers, for a call, whether its callee returns a decision
+    (`"returns"`), writes what it is handed (`"writes"`), is the onion's (`"governed"`) or is unknown (None)."""
+
+    def __init__(self, node, klass, known, params_hold=False, governed=frozenset()):
+        self.node, self.klass, self.known, self.governed = node, klass, known, governed
+        self.decided, self.read, self.aliases = set(), set(), {}
+        self.sinks, self.steers, self.leaves, self.lines = [], [], False, []
+        self.decides = self.receipted = False
+        if params_hold and isinstance(node, _FUNCTIONS):
+            arguments = node.args
+            names = [a.arg for a in arguments.posonlyargs + arguments.args + arguments.kwonlyargs]
+            names += [a.arg for a in (arguments.vararg, arguments.kwarg) if a is not None]
+            self.decided |= {name for name in names if name not in ("self", "cls")}
+        self._run()
+
+    def _source(self, call):
+        if self.known(call, self.klass) == "receipted":
+            self.receipted = True
+        if isinstance(call.func, ast.Attribute) and call.func.attr == "decide":
+            receiver = _terminal(call.func.value)
+            if _is_governor(call.func.value) or (receiver or "").lower() in self.governed \
+                    or (receiver == "self" and (self.klass or "").lower() in self.governed):
+                return False                # a class whose decide is the governor's (the gateway, the MCP proxy)
+            return True
+        return self.known(call, self.klass) in ("returns", "receipted")
+
+    def _holds(self, expr, which):
+        for node in _data_nodes(expr):
+            if isinstance(node, ast.Name) and node.id in which:
+                return True
+            if which is self.decided and isinstance(node, ast.Call) and self._source(node):
+                return True
+            if isinstance(node, _FUNCTIONS + (ast.Lambda,)):
+                continue
+        return False
+
+    def _carries(self, expr):
+        return self._holds(expr, self.decided) or self._holds(expr, self.read)
+
+    def _run(self):
+        nodes = list(_scope_nodes(self.node))
+        for node in nodes:
+            if isinstance(node, ast.Call) and self._source(node):
+                self.decides = True
+                self.lines.append(node.lineno)
+                if isinstance(node.func, ast.Attribute) and node.func.attr == "decide":
+                    for argument in list(node.args) + [keyword.value for keyword in node.keywords]:
+                        self.read |= {n.id for n in _data_nodes(argument) if isinstance(n, ast.Name)}
+        if not self.decides and not self.decided:
+            return
+        changed = True
+        while changed:              # flow insensitive: a name holds a decision when any assignment gives it one
+            changed = False
+            for node in nodes:
+                pairs = []
+                if isinstance(node, ast.Assign):
+                    pairs = [(target, node.value) for target in node.targets]
+                elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and node.value is not None:
+                    pairs = [(node.target, node.value)]
+                elif isinstance(node, ast.NamedExpr):
+                    pairs = [(node.target, node.value)]
+                elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+                    pairs = [(node.target, node.iter)]
+                elif isinstance(node, (ast.With, ast.AsyncWith)):
+                    pairs = [(item.optional_vars, item.context_expr) for item in node.items if item.optional_vars is not None]
+                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                        and node.func.attr in _MUTATORS and isinstance(node.func.value, ast.Name):
+                    pairs = [(node.func.value, argument) for argument in node.args]
+                for target, value in pairs:
+                    for which in (self.decided, self.read):
+                        if self._holds(value, which):
+                            for name in _target_names(target):
+                                if name not in which:
+                                    which.add(name)
+                                    changed = True
+                    if isinstance(target, ast.Name) and isinstance(value, ast.Attribute) \
+                            and value.attr in RECEIPT_SINKS and target.id not in self.aliases:
+                        self.aliases[target.id] = value.attr        # `append = run.append`
+                        changed = True
+        for node in nodes:
+            if isinstance(node, (ast.Return, ast.Yield, ast.YieldFrom)) and node.value is not None \
+                    and self._holds(node.value, self.decided):
+                self.leaves = True
+            elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign)) and node.value is not None:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                if any(isinstance(t, (ast.Attribute, ast.Subscript)) for t in targets) and self._holds(node.value, self.decided):
+                    self.leaves = True                                      # kept on an object, for whoever reads it
+            elif isinstance(node, (ast.If, ast.While, ast.IfExp)) and self._holds(node.test, self.decided):
+                self.steers.append(node.lineno)
+            elif isinstance(node, ast.Call):
+                self._call(node)
+
+    def _call(self, node):
+        arguments = list(node.args) + [keyword.value for keyword in node.keywords]
+        if not any(self._carries(argument) for argument in arguments):
+            return
+        kind = self.known(node, self.klass)
+        name = _terminal(node.func)
+        if kind == "governed" or name in GOVERNED or (isinstance(node.func, ast.Attribute) and _is_governor(node.func.value)):
+            self.leaves = True                                              # handed to the governor
+            return
+        if isinstance(node.func, ast.Attribute) and _terminal(node.func.value) in ANSWER_STREAMS:
+            return                                                          # the answer to the caller, not a receipt
+        if isinstance(node.func, ast.Attribute) and node.func.attr in RECEIPT_SINKS:
+            sink = node.func.attr
+        elif isinstance(node.func, ast.Name) and node.func.id in self.aliases:
+            sink = self.aliases[node.func.id]
+        elif kind == "writes" or (kind is None and isinstance(node.func, ast.Name) and name in RECEIPT_SINKS):
+            sink = name if name in RECEIPT_SINKS else None
+            self.sinks.append(node.lineno)
+            return
+        else:
+            return
+        if sink is not None and len(arguments) >= RECEIPT_SINKS[sink]:
+            self.sinks.append(node.lineno)
+
+
+def _bindings(resolver, path, tree):
+    """{name: (file, function name or None)} for every name one file imports from the package: a module bound to
+    its file, a function imported by name bound to its file and name."""
+    bound = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for item in node.names:
+                target = resolver.file_of(item.name)
+                if target is not None:
+                    bound[item.asname or item.name] = (target, None)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = _package_of(path)[:len(_package_of(path)) - (node.level - 1)]
+                module = ".".join(base + ([node.module] if node.module else []))
+            else:
+                module = node.module or ""
+            base_file = resolver.file_of(module)
+            for item in node.names:
+                sub = resolver.file_of(module + "." + item.name) if item.name != "*" else None
+                if sub is not None:
+                    bound[item.asname or item.name] = (sub, None)
+                elif base_file is not None and item.name != "*":
+                    bound[item.asname or item.name] = (base_file, item.name)
+    return bound
+
+
+def decision_flows(files, resolver=None, layers=None, passes=3):
+    """[(file, scope, what, line)] for every scope outside the onion whose decision reaches a receipt write
+    (`what` is "writes a receipt") or steers what the scope does and never leaves it ("acts with no receipt").
+
+    `files` is {file: parsed tree}, `resolver` the module resolver, `layers` {file: layer}. A file of the onion or of
+    tooling is not reported, and a call into `onion/governor.py` is the governor's. Summaries of every function (does it return
+    a decision, does it write what it is handed) are worked out over `passes` rounds, so a decision is followed
+    through helpers in other files and back out of the functions that return one."""
+    layers = layers or {}
+    governed_files = {path for path in files if path in GOVERNOR_FILES}
+    bindings = {path: (_bindings(resolver, path, tree) if resolver is not None else {}) for path, tree in files.items()}
+    scopes = {path: _scopes(tree) for path, tree in files.items()}
+    summary = {}                    # (file, qualified name) -> "returns", "receipted", "writes" or None
+
+    def known_in(path):
+        top = {name for name, _node, klass in scopes[path] if klass is None and name != "<module>"}
+
+        def known(call, klass):
+            func = call.func
+            if isinstance(func, ast.Name):
+                if func.id in top:
+                    return summary.get((path, func.id))
+                if func.id in bindings[path]:
+                    target, name = bindings[path][func.id]
+                    if target in governed_files:
+                        return "governed"
+                    return summary.get((target, name)) if name else None
+                return None
+            if isinstance(func, ast.Attribute):
+                if isinstance(func.value, ast.Name) and func.value.id in ("self", "cls") and klass is not None:
+                    return summary.get((path, f"{klass}.{func.attr}"))
+                if isinstance(func.value, ast.Name) and func.value.id in bindings[path]:
+                    target, name = bindings[path][func.value.id]
+                    if name is None:
+                        if target in governed_files:
+                            return "governed"
+                        return summary.get((target, func.attr))
+            return None
+        return known
+
+    knowns = {path: known_in(path) for path in files}
+    governed = set()                # the classes whose own decide returns what the governor decided
+    for tree in files.values():
+        for klass in ast.walk(tree):
+            if isinstance(klass, ast.ClassDef):
+                for method in klass.body:
+                    if isinstance(method, _FUNCTIONS) and method.name == "decide" and any(
+                            isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                            and node.func.attr in ("decide", "govern") and _is_governor(node.func.value)
+                            for node in ast.walk(method)):
+                        governed.add(klass.name.lower())
+    governed = frozenset(governed)
+
+    def flow_of(path, node, klass, **keywords):
+        return _Flow(node, klass, knowns[path], governed=governed, **keywords)
+
+    for _round in range(passes):
+        for path in files:
+            for name, node, klass in scopes[path]:
+                if name == "<module>":
+                    continue
+                flow = flow_of(path, node, klass)
+                returns = flow.decides and any(isinstance(n, (ast.Return, ast.Yield)) and n.value is not None
+                                               and flow._holds(n.value, flow.decided) for n in _scope_nodes(node))
+                if returns:
+                    # a function that hands back a decision, and one that has written its receipt first
+                    summary[(path, name)] = "receipted" if flow.sinks or flow.receipted else "returns"
+                elif flow_of(path, node, klass, params_hold=True).sinks:
+                    summary[(path, name)] = "writes"
+    found = []
+    for path in sorted(files):
+        if layers.get(path) in ("onion", "tooling"):
+            continue
+        for name, node, klass in scopes[path]:
+            flow = flow_of(path, node, klass)
+            if not flow.decides:
+                continue
+            if flow.sinks:
+                found.append((path, name, "writes a receipt", min(flow.sinks)))
+            elif flow.steers and not flow.leaves and not flow.receipted:
+                found.append((path, name, "acts with no receipt", min(flow.steers)))
+    return found
+
+
+def decision_flow_lines(found):
+    """The baseline lines of `decision_flows`, one per scope, with no line number so a moved line is the same line."""
+    return sorted({f"{path} :: {name} :: {what}" for path, name, what, _line in found})
+
+
 def layer_findings(root, config):
     """({section: sorted lines}, [layer problems]) for the tree. Each line is one offending pair or site."""
     if "layers" not in config:                       # a config with no layer table has no layer contract to hold
@@ -405,7 +737,7 @@ def layer_findings(root, config):
     table, problems = layer_problems(package_directory, config)
     resolver = Resolver(package_directory, table)
     allowed_pairs = {tuple(pair) for pair in config.get("adapter_allowed_pairs", [])}
-    imports, private, deciders = set(), [], set()
+    imports, private, deciders, trees = set(), [], set(), {}
     for path in sorted(table):
         if resolver.is_alias(path):
             if LAYER_RANK.get(table[path]) is not None and table.get(resolver.follow(path)) != table[path]:
@@ -418,6 +750,7 @@ def layer_findings(root, config):
             problems.append(f"{path} cannot be parsed ({type(error).__name__})")
             continue
         layer = table[path]
+        trees[path] = tree
         files, bound = file_imports(resolver, path, tree)
         for target in files:
             if target == path or target not in table:
@@ -436,8 +769,9 @@ def layer_findings(root, config):
             private.append(f"{key} #{counts[key]}")
         if layer not in ("onion", "tooling") and decides_outside_onion(tree):
             deciders.add(path)
+    flows = decision_flow_lines(decision_flows(trees, resolver, table))
     return {"import_direction": sorted(imports), "private_use": sorted(private),
-            "decides_outside_onion": sorted(deciders)}, problems
+            "decides_outside_onion": sorted(deciders), "decision_flow": flows}, problems
 
 
 def read_baseline(path):
@@ -455,7 +789,7 @@ def write_baseline(path, sections):
            "The file only loses lines. Delete them with python tools/arch_guard.py --shrink-baseline.")
     lines = ["{", f'  "_doc": {json.dumps(doc)},']
     for index, section in enumerate(BASELINE_SECTIONS):
-        entries = sorted(set(sections[section]))
+        entries = sorted(set(sections.get(section, [])))
         lines.append(f'  "{section}": [' + ("]" if not entries else ""))
         if entries:
             lines += ["    " + json.dumps(entry) + ("," if position < len(entries) - 1 else "") for position, entry in enumerate(entries)]

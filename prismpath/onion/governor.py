@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""The governor, the onion's one front door: decide, write the receipt, and only then say what may happen.
+"""The governor: decide, write the receipt, and only then say what may happen.
 
-Every enforcement point (the agent's hook and its floor, the MCP proxy, the egress proxy, the gateway) runs the same
-sequence. The reading becomes its canonical bytes, the policy decides them, and the receipt of that decision is
-appended to the session's journal (`prismpath.ports.receipts.ReceiptJournal`). The outcome comes back only after
-the receipt is durable. When the receipt cannot be written the outcome is a refusal with `failure` set and no
-receipt, so a caller never forwards what it has no receipt for. `tools/arch_guard.py` rule S5 fails any file
-outside the onion that both decides and appends, so this module is the one place the sequence is written.
+The agent's hook and its floor run, the MCP proxy, the egress proxy's policy path and the gateway run this sequence.
+The reading becomes its canonical bytes, the policy decides them, and the receipt of that decision is appended to
+the session's journal (`prismpath.ports.receipts.ReceiptJournal`). The outcome comes back only after the receipt is
+durable. When the receipt cannot be written the outcome is a refusal with `failure` set and no receipt, so a caller
+of this module never forwards what it has no receipt for. The action floor's answers are receipted beside it, in the
+floor's own receipt file (`agent.dist_kind.ask_floor`), and an egress floor allow or an escalation past the floor's
+rate has only that receipt. `tools/arch_guard.py` follows decisions made in the package outside the onion to their
+receipt writes, and tools/arch_baseline.json lists the ones it finds (its `decision_flow` section).
 
 A decision that reads the session's history (`state`) is made against the number of receipts the journal held when
 the history was read, and the append names that number (`expect`). When a parallel call appended first the append
