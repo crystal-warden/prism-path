@@ -137,6 +137,7 @@ class Point:
     operators: Sequence[str] = ()
     install_seq: int = 0
     install_copy: Optional[Path] = None            # IS10: the second medium of the install record
+    store: Optional[object] = None                 # the state store every `open` hands the PEP, None for a directory
 
     def __post_init__(self):
         self.pep = self.open()
@@ -199,7 +200,8 @@ class Point:
     def open(self, provision: bool = True) -> Pep:
         """A fresh PEP over the state directory, as after a restart, provisioned on first open."""
         pep = Pep(str(self.state_dir), self.adapter(), self.key, self.clock, expiry_response=self.expiry_response,
-                  has_clock=self.has_clock, install_copy=str(self.install_copy) if self.install_copy else None)
+                  has_clock=self.has_clock, install_copy=str(self.install_copy) if self.install_copy else None,
+                  store=self.store)
         if provision and not pep.provisioned:
             pep.confirm(pep.provision(self.anchor()))
         return pep
