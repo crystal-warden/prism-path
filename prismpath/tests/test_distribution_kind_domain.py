@@ -73,9 +73,9 @@ def test_case_322_a_pep_built_with_another_domain_holds_no_install_record_of_the
     and keep it all. Built with another domain they report `refused` with `dist:install-lost`, an install id of zeros,
     trust sequence 0 and the counts 2 and 1, hold no install set, keep deciding under the release and take no release.
     The record they keep without its sets holds the provisioning that follows to IS6: an anchor of the new domain at
-    install trust sequence 1 is `dist:trust-replay`. One at 2 provisions with the counts kept, the fallback policy at
-    its old `seq` 1 changes nothing, since a set that was dropped comes back only at a new `seq`, and one at 2 is
-    applied. Built with the old domain once more they lose that
+    install trust sequence 1 is `dist:trust-replay`, and an anchor with no install part is refused, leaving the record
+    lost. One at 2 provisions with the counts kept, the fallback policy at its old `seq` 1 is `dist:seq-replay`, since
+    a set that was dropped is forgotten and comes back only at a new `seq`, and one at 2 is applied. Built with the old domain once more they lose that
     record the same way."""
     from dataclasses import replace
     point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2, install_seq=2)
@@ -98,13 +98,17 @@ def test_case_322_a_pep_built_with_another_domain_holds_no_install_record_of_the
     assert _read(point, point.stage(image(6), 2)).cause == "dist:install-lost"
     with pytest.raises(PepRefused, match="trust-replay"):
         point.pep.confirm(point.pep.provision(point.anchor(domain=H(other), seq=1)))
+    with pytest.raises(PepRefused, match="another domain"):                  # an anchor with no install part
+        point.pep.confirm(point.pep.provision(point.anchor(keys=[])))
+    assert point.pep.installed.record_lost and point.pep.installed.record.domain != H(other)
     record = _read(point, point.pep.confirm(point.pep.provision(point.anchor(domain=H(other)))))
     assert (record.install.answers, record.install.overrides) == (2, 1)
     assert point.pep.installed.record.domain == H(other) and not point.pep.installed.record_lost
-    again = point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1]
-    assert (again.event, again.cause) == ("beat", None) and point.pep.installed.fallback is None   # IS6: nothing
+    assert point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1].cause == "dist:seq-replay"
+    assert point.pep.installed.fallback is None                      # IS6: a dropped set comes back at a new seq only
     assert point.send(point.install_set(FALLBACK, fallback, 2, widens=True))[-1].event == "install-widened"
     point.pep = _reopen(point, other)
+    assert all(event != "refused" for event, _cause, _entry in _entries(point, point.pep))
     assert point.pep.installed.held(FALLBACK) is not None
     point.pep = _reopen(point)
     assert _entries(point, point.pep)[-1][:2] == ("refused", "dist:install-lost")
@@ -445,3 +449,101 @@ def test_case_324_a_release_sealed_from_a_manifest_is_held_to_the_ceiling_at_the
         else:
             assert code == 1 and expected in err.getvalue(), (name, err.getvalue())
             assert not (tmp_path / f"out-{name}").exists()
+
+
+
+@pytest.mark.parametrize("make", [_dist.HostPep, _dist.MeshPep], ids=["host", "mesh"])
+def test_case_322_a_ceiling_is_lost_across_a_domain_change_and_comes_back_only_as_a_widening(tmp_path, make):
+    """case_322: P4, CL4, IS10, IS12, the ceiling rows. A `host` and a `mesh` PEP hold a ceiling list and a release
+    inside it. Built with another domain the ceiling is lost and a release is `dist:install-lost`, before and after
+    the provisioning of the new domain. The old ceiling sent again at a new `seq` with `widens` false is
+    `dist:widening-unsigned`, since nothing of the dropped one is known, and with `widens` true it is applied, after
+    which a release inside it stages and a start reports nothing refused. A PEP whose ceiling was withdrawn with the
+    empty set before the change holds no lost ceiling after it and stages a release once provisioned."""
+    point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
+    listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6)])}
+    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    point.commit(image(5))
+    other = b"another domain this PEP is built with"
+    point.pep = _reopen(point, other)
+    assert point.pep.installed.ceiling_lost and _read(point, point.stage(image(6), 2)).cause == "dist:install-lost"
+    point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
+    assert _read(point, point.stage(image(6), 2)).cause == "dist:install-lost"
+    policy = H(install.ceiling_body([image(5), image(6)]))
+    assert point.send(point.install_set(CEILING, listed, 2, widens=False, replaces=policy))[-1].cause \
+        == "dist:widening-unsigned"
+    assert point.send(point.install_set(CEILING, listed, 2, widens=True))[-1].event == "install-widened"
+    assert _read(point, point.stage(image(6), 2)).event == "staged"
+    point.pep = _reopen(point, other)
+    assert all(event != "refused" for event, _cause, _entry in _entries(point, point.pep))
+    withdrawn = make(tmp_path / "withdrawn", install_keys=KEYS, install_threshold=2)
+    assert withdrawn.send(withdrawn.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    held = withdrawn.pep.installed.held(CEILING).policy_sha256
+    assert withdrawn.send(withdrawn.install_set(CEILING, {kinds.NONE: b""}, 2, widens=True, replaces=held))[-1].event \
+        == "install-widened"
+    withdrawn.pep = _reopen(withdrawn, other)
+    assert not withdrawn.pep.installed.ceiling_lost
+    withdrawn.pep.confirm(withdrawn.pep.provision(withdrawn.anchor(domain=H(other))))
+    withdrawn.pep = _reopen(withdrawn, other)
+    assert not withdrawn.pep.installed.ceiling_lost
+    assert _read(withdrawn, withdrawn.stage(image(6), 1)).event == "staged"
+
+
+@pytest.mark.parametrize("cut", ["crash", "unwritable"])
+def test_case_322_a_provisioning_cut_after_a_domain_change_never_brings_an_old_set_back(tmp_path, monkeypatch, cut):
+    """case_322: P4, CL4, IS10, a cut provisioning. A `host` PEP holding a fallback policy restarts built with another
+    domain and is provisioned with an anchor of it. The provisioning is cut after the record is written and before
+    the old blobs are removed, by a crash there or by blob directories that cannot be written. At the next start of
+    the new build nothing of the old domain is held or decides."""
+    import os
+    point = _dist.HostPep(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
+    assert point.send(point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True))[-1].event \
+        == "install-widened"
+    other = b"another domain this PEP is built with"
+    point.pep = _reopen(point, other)
+    blobs = [point.state_dir / "dist" / "install" / "blobs", point.state_dir / "dist" / "install-copy" / "blobs"]
+    if cut == "crash":
+        def crash(self):
+            raise RuntimeError("the power is lost before the old blobs are removed")
+        monkeypatch.setattr(install.Installed, "keep", crash)
+        with pytest.raises(RuntimeError):
+            point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
+        monkeypatch.undo()
+    else:
+        for one in blobs:
+            if one.is_dir():
+                os.chmod(one, 0o500)
+        try:
+            point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
+        finally:
+            for one in blobs:
+                if one.is_dir():
+                    os.chmod(one, 0o700)
+    again = _reopen(point, other)
+    events = _drained(point, again)
+    assert again.installed.fallback is None and again.installed.held(FALLBACK) is None
+    assert not again.fallback_decides() and ("fallback", "dist:fallback") not in events
+
+
+def test_case_324_a_manifest_release_is_held_whole_to_the_ceiling_it_is_sealed_under(tmp_path):
+    """case_324: CL2, the sealing tool's manifest form holds the whole release. Under a ceiling whose `agent.zones`
+    protects `billing`, a manifest that names no zone file, and so protects nothing, is `dist:above-ceiling` at the
+    tool as the PEP refuses it at commit, and one whose zone file protects `billing` is sealed."""
+    keys = policy_pack.keygen(str(tmp_path / "keys"))
+    owner = keys.get("private", keys.get("priv")), keys.get("public", keys.get("pub"))
+    plain = policy_source.compile_full(migration.DEFAULT_RULES).image
+    zones = migration.zone_body("billing")
+    point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
+    ceiling = _write_set(tmp_path / "ceiling", point.install_set(
+        CEILING, {"policy.core": plain, "egress.hosts": HOSTS, "agent.zones": zones}))
+    bare = manifest_cli.examine(str(migration.write_manifest(tmp_path / "bare", sign_with=owner,
+                                                             side={"egress_hosts": HOSTS})), [owner[1]])
+    assert bare.release is not None, bare.findings
+    with pytest.raises(Refused) as refused:
+        sealing.seal_manifest(bare.release, migration.SIGNERS, ceiling=str(ceiling))
+    assert refused.value.cause == "dist:above-ceiling"
+    zoned = manifest_cli.examine(str(migration.write_manifest(tmp_path / "zoned", seq=2, sign_with=owner,
+                                                              side={"egress_hosts": HOSTS, "zones": zones})),
+                                 [owner[1]])
+    sealed = sealing.seal_manifest(zoned.release, migration.SIGNERS, ceiling=str(ceiling))
+    assert {one.artifact for one in sealed.envelopes} == {"policy.core", "egress.hosts", "agent.zones"}

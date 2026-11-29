@@ -363,10 +363,14 @@ def load_installed(dist_dir: str, kind: str, copy: Optional[str] = None, *,
                    domain: Optional[str] = None) -> "Installed":
     """The install part over `dist_dir` read as a start reads it (IS10) and held to the domain a PEP of `kind` is
     built with (P4, CL4, `Installed.hold_domain`): `domain`, else the kind's own (`kind_domain_sha256`). Every reader
-    of the install record outside the PEP machine goes through this, so none asks a set the PEP no longer holds."""
+    of the install record outside the PEP machine goes through this, so none asks a set the PEP no longer holds. A
+    kind whose domain is its adapter's (`host`, `mesh`, `xdp`) must be given `domain`, so no reader reads unchecked."""
+    domain = domain if domain is not None else kind_domain_sha256(kind)
+    if domain is None:
+        raise ValueError(f"a reader of a {kind} PEP's install record names the domain the PEP is built with (P4)")
     installed = Installed(dist_dir, copy, reads_meta=kinds.TARGETS[kind].reads_meta)
     installed.load()
-    installed.hold_domain(domain if domain is not None else kind_domain_sha256(kind))
+    installed.hold_domain(domain)
     return installed
 
 
@@ -783,18 +787,20 @@ class Installed:
     def hold_domain(self, domain: Optional[str]) -> bool:
         """P4, CL4, IS10 at a start: an install record whose `domain` is not `domain`, the hash of the domain the PEP is
         built with now, does not read for this PEP, since what it holds was checked in another domain. The PEP then
-        holds no set, as with a record no copy of which reads (`record_lost`), and the ceiling is lost when the mark
-        says one was held. The record itself stays in memory without its sets: its install keys, operator keys, retired
-        ids, install trust sequence, set sequences and counts, so the provisioning that follows is held to IS6 and K4
-        as any provisioning over a held record is, and no superseded set is taken again. Nothing is removed from disk.
-        None for `domain` checks nothing. True when the record was dropped here."""
+        holds no set, as with a record no copy of which reads (`record_lost`), and the ceiling is lost when it held
+        one. The record stays in memory without the sets it held: its install keys, operator keys, retired ids,
+        install trust sequence, set sequences and counts, so the provisioning that follows is held to IS6 and K4 as any
+        provisioning over a held record is. A dropped set is not named anywhere, not even as a lost one, so no write of
+        the record can bring it back, and it comes back only at a new `seq`. A kind the empty set withdrew stays
+        withdrawn, since the empty set allows nothing in any domain. Nothing is removed from disk. None for `domain`
+        checks nothing. True when the record was dropped here."""
         if domain is None or self.record is None or self.record.domain == domain:
             return False
-        held = {kind: (self.record.seqs[kind], one) for kind, one in self.record.sets.items()
-                if one is not None and not one.empty}
-        self.record = replace(self.record, sets={kind: None for kind in SET_KINDS})
-        self.record_lost, self.lost, self.staged = True, held, {}     # IS10: dropped as lost sets, at their seq
-        self.ceiling_lost = self.marks["ceiling"]
+        held = self.record.sets
+        self.ceiling_lost = held[CEILING] is not None and not held[CEILING].empty
+        self.record = replace(self.record, sets={kind: one if one is not None and one.empty else None
+                                                 for kind, one in held.items()})
+        self.record_lost, self.lost, self.staged = True, {}, {}
         return True
 
     def named_lost(self, record: Record) -> bool:

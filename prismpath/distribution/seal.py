@@ -430,7 +430,7 @@ def _manifest_ceiling(ceiling: Optional[str], bodies: Dict[str, Dict[str, bytes]
         derived = bodies[target]
         if "policy.core" in derived:
             check_scope(target, "policy.core", derived["policy.core"], held_ceiling)       # CL4 comes before CL1
-        if not install.inside(target, held_ceiling, derived, whole=False):
+        if not install.inside(target, held_ceiling, derived, whole=True):     # the whole release, as the PEP commits it
             raise Refused(install.ABOVE_CEILING, f"the {target} release is above the ceiling (CL2)")
 
 

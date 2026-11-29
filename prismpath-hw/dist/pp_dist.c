@@ -2153,7 +2153,13 @@ static void pp_open_install(pp_pep_machine *pep) {
         /* P4, CL4: the record is kept in memory without its sets, so the next provisioning is held to IS6 and K4 */
         pep->record_lost = pep->domain_lost = 1;
         pep->set_lost[PP_SET_CEILING] = d->install.sets[PP_SET_CEILING].held; /* a held ceiling is lost, never open */
-        for (int k = 0; k < PP_SETS; k++) d->install.sets[k].held = 0;
+        for (int k = 0; k < PP_SETS; k++) { /* a dropped set is forgotten, ids and all, and keeps only its seq (IS6) */
+            pp_install_slot *slot = &d->install.sets[k];
+            if (!slot->held) continue;       /* a kind the empty set withdrew keeps that withdrawal */
+            long long seq = slot->seq;
+            memset(slot, 0, sizeof *slot);
+            slot->seq = seq;
+        }
         pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_INSTALL_LOST);
         return;
     }
@@ -2294,7 +2300,8 @@ static uint8_t pp_check_anchor(const pp_pep_machine *pep, const pp_trust *anchor
         controllers += anchor->keys[k].role == PP_ROLE_CONTROLLER;
     }
     if (controllers > 1 || anchor->fresh < 0) return PP_CAUSE_BAD_FORMAT; /* K6, P4 */
-    if (in == NULL || !in->present) return PP_CAUSE_NONE;
+    if (in == NULL || !in->present) /* P4, CL4: a record of another domain is replaced only by one of this domain */
+        return pep->domain_lost ? PP_CAUSE_TARGET_MISMATCH : PP_CAUSE_NONE;
     if (in->n_keys < 1 || in->n_keys > PP_INSTALL_KEYS || in->n_operators > PP_OPERATOR_KEYS || in->threshold < 1 ||
         in->threshold > (long long)in->n_keys || in->seq < 0)
         return PP_CAUSE_BAD_FORMAT;

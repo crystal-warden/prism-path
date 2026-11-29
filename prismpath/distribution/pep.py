@@ -1750,6 +1750,9 @@ class Pep:
         if held is not None and authority & held.ids:
             raise PepRefused("an anchor key is an install or an operator key the PEP holds or retired (K4)")
         if part is None:
+            if held is not None and self.installed.record_lost:
+                raise PepRefused("the install record is of another domain than this PEP is built with, so only an "
+                                 "anchor whose install part names this PEP's domain replaces it (P4, CL4)")
             return
         named = set(part.keys) | set(part.operators)
         if self.instance_key.key_id in named:

@@ -2783,7 +2783,12 @@ impl<A: Adapter> Pep<A> {
         if held.is_some_and(|held| !authority.is_disjoint(&held.ids())) {
             return Err(refused("an anchor key is an install or an operator key the PEP holds or retired (K4)"));
         }
-        let Some(part) = &read.install else { return Ok(()) };
+        let Some(part) = &read.install else {
+            if held.is_some() && self.installed.record_lost {
+                return Err(refused("the install record is of another domain than this PEP is built with, so only an anchor whose install part names this PEP's domain replaces it (P4, CL4)"));
+            }
+            return Ok(());
+        };
         let named: BTreeSet<Hex64> = part.keys.keys().chain(part.operators.keys()).cloned().collect();
         if named.contains(&self.instance_key_id) {
             return Err(refused("an install or operator key of the anchor is the PEP's instance key (K4)"));

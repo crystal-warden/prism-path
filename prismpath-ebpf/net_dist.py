@@ -170,7 +170,7 @@ def edge_table(bodies: Optional[Mapping[str, bytes]], floor: Optional[Sequence[i
                            nf.FLOOR_NODE_NAMES)[0]
 
 
-def held_floor(state_dir, copy: Optional[str] = None, domain: Optional[str] = None):
+def held_floor(state_dir, copy: Optional[str] = None, *, domain: str):
     """The action floor the PEP over `state_dir` holds, read as a start reads it (IS10), or None when it holds none or
     its install record is lost or of another domain than `domain`, the hash of the one the edge is built with (P4,
     CL4)."""
@@ -224,7 +224,7 @@ class EdgeAdapter(Adapter):
     def _floor(self) -> Optional[Tuple[int, ...]]:
         """The addresses of the action floor the PEP holds, or None when it holds none (AF1)."""
         from prismpath.distribution import install
-        held = held_floor(self.home, self.install_copy, install.domain_sha256(self))
+        held = held_floor(self.home, self.install_copy, domain=install.domain_sha256(self))
         return None if held is None else floor_addresses(held.bodies, self.sources)
 
     # ------------------------------------------------------------------ AF7, H10: the floor's count

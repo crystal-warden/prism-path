@@ -1603,9 +1603,9 @@ def test_case_322_a_node_built_with_another_domain_holds_no_install_record_of_th
     provisioned with, keeping both with nothing refused. Built with another domain it reports refused with
     dist:install-lost, an install id of zeros and the counts 2 and 0, holds no install set, keeps deciding under its
     release and takes no release. The record it keeps without its sets holds the next provisioning to IS6: an anchor
-    of the new domain at install trust sequence 1 is dist:trust-replay, one at 2 provisions with the counts kept, the
-    floor at its old seq 1 then changes nothing and one at 2 applies. Built with the old domain once more it loses
-    that record the same way."""
+    of the new domain at install trust sequence 1 is dist:trust-replay, an anchor with no install part is refused, one
+    at 2 provisions with the counts kept, the floor at its old seq 1 is then dist:seq-replay and one at 2 applies, and
+    a start reports nothing refused. Built with the old domain once more it loses that record the same way."""
     other = hashlib.sha256(b"another domain this node is built with").hexdigest()
     floor = _install("install.floor", _floor_table((7, 3)))
     release = _dist.seal("policy.ppt", BODIES[1], seq=2, targets=("mesh",), widens=True)
@@ -1614,8 +1614,9 @@ def test_case_322_a_node_built_with_another_domain_holds_no_install_record_of_th
         f"ask {N} {_regs(7)} -", f"ask {N} {_regs(7)} -", f"restart {N}",
         f"domain {other}", f"restart {N}", "installid", f"ask {N} {_regs(7)} -",
         f"stage {release.hex()} {BODIES[1].hex()} {N}",
-        *_anchor(seq=1, domain=other), f"provision {S} {N}", *_anchor(seq=2, domain=other), f"provision {S} {N}",
-        _stage(floor), _stage(_install("install.floor", _floor_table((7, 3)), seq=2)),
+        *_anchor(seq=1, domain=other), f"provision {S} {N}", *_anchor(keys=None), f"provision {S} {N}",
+        *_anchor(seq=2, domain=other), f"provision {S} {N}",
+        _stage(floor), _stage(_install("install.floor", _floor_table((7, 3)), seq=2)), f"restart {N}",
         f"domain {DOMAIN}", f"restart {N}", "installid"])
     assert _last(out[0])["event"] == "provisioned" and _last(out[3])["event"] == "committed"
     assert _ask(out[4])["basis"] == _ask(out[5])["basis"] == "floor"
@@ -1627,12 +1628,52 @@ def test_case_322_a_node_built_with_another_domain_holds_no_install_record_of_th
     assert _ask(out[9])["basis"] == "release"
     assert _refused(out[10])[0] == "dist:install-lost"
     assert out[11] == f"provision-refused {causes.NAMES['dist:trust-replay']}"
-    provisioned = _last(out[12])
+    assert out[12] == f"provision-refused {causes.NAMES['dist:target-mismatch']}"     # no install part, no domain
+    provisioned = _last(out[13])
     assert provisioned["event"] == "provisioned" and provisioned["answers"] == 2
-    assert (_last(out[13])["event"], _last(out[13])["cause"]) == ("beat", None)
-    assert _last(out[14])["event"] == "install-widened"
-    assert [(one["event"], one["cause"]) for one in _recs(out[15])][-1:] == [("refused", "dist:install-lost")]
-    assert out[16] == f"installid {'0' * 32}"
+    assert _refused(out[14])[0] == "dist:seq-replay"           # a dropped set is forgotten and comes back at a new seq
+    assert _last(out[15])["event"] == "install-widened"
+    assert all(one["event"] != "refused" for one in _recs(out[16]))
+    assert [(one["event"], one["cause"]) for one in _recs(out[17])][-1:] == [("refused", "dist:install-lost")]
+    assert out[18] == f"installid {'0' * 32}"
+
+
+def test_case_322_a_ceiling_is_lost_across_a_domain_change_and_comes_back_only_as_a_widening(host_check):
+    """case_322: P4, CL4, IS10, IS12, the ceiling rows, the mesh half. A node holds a ceiling list and a release inside
+    it. Built with another domain the ceiling is lost and a release is dist:install-lost, before and after the
+    provisioning of the new domain. The old ceiling sent again at a new seq with widens false is
+    dist:widening-unsigned, and with widens true it is applied, after which a release inside it stages and a start
+    reports nothing refused. A node whose ceiling was withdrawn with the empty set before the change holds no lost
+    ceiling after it and stages a release once provisioned."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    body = _ceiling(RELEASE, BODIES[1])
+    ceiling = _install("install.ceiling", body)
+    release = _dist.seal("policy.ppt", BODIES[1], seq=2, targets=("mesh",), widens=True)
+    out = _run21(host_check, [
+        *_node(), *_anchor(bring=[ceiling]), f"provision {S} {N}", *_release_steps21(RELEASE, 1),
+        f"domain {other}", f"restart {N}", f"stage {release.hex()} {BODIES[1].hex()} {N}",
+        *_anchor(domain=other), f"provision {S} {N}", f"stage {release.hex()} {BODIES[1].hex()} {N}",
+        _stage(_install("install.ceiling", body, seq=2, widens=False, replaces=canon.sha256_hex(body))),
+        _stage(_install("install.ceiling", body, seq=2, widens=True)),
+        *_release_steps21(BODIES[1], 2, replaces=canon.sha256_hex(RELEASE))[:2], f"restart {N}"])
+    assert _last(out[0])["event"] == "provisioned" and _last(out[3])["event"] == "committed"
+    assert _recs(out[4])[-1]["cause"] == "dist:install-lost"
+    assert _refused(out[5])[0] == "dist:install-lost"
+    assert _last(out[6])["event"] == "provisioned" and _refused(out[7])[0] == "dist:install-lost"
+    assert _refused(out[8])[0] == "dist:widening-unsigned"
+    assert _last(out[9])["event"] == "install-widened"
+    assert _last(out[10])["event"] == _last(out[11])["event"] == "staged"
+    assert all(one["event"] != "refused" for one in _recs(out[12]))
+    out = _run21(host_check, [
+        *_node(), *_anchor(bring=[ceiling]), f"provision {S} {N}",
+        _stage(_install("install.ceiling", seq=2, widens=True, replaces=canon.sha256_hex(body))),
+        f"domain {other}", f"restart {N}", *_anchor(domain=other), f"provision {S} {N}", f"restart {N}",
+        *_release_steps21(RELEASE, 1)])
+    assert _last(out[1])["event"] == "install-widened"
+    assert _recs(out[2])[-1]["cause"] == "dist:install-lost"
+    assert _last(out[3])["event"] == "provisioned"
+    assert all(one["event"] != "refused" for one in _recs(out[4]))
+    assert _last(out[7])["event"] == "committed"
 
 
 def test_case_235_an_anchor_without_an_install_part_leaves_the_install_record(host_check):

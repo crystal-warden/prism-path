@@ -836,8 +836,9 @@ fn open_built_with(point: &Installer, qualification: serde_json::Value) -> prism
 /// another field, it reports `refused` with `dist:install-lost`, an install id of zeros, trust sequence 0 and the
 /// counts 2 and 1, holds no install set, keeps deciding under its release and takes no release. The record it keeps
 /// without its sets holds the next provisioning to IS6: an anchor of the new domain at install trust sequence 1 is
-/// refused, and one at 2 provisions with the counts kept. The fallback policy at its old `seq` 1 then changes nothing
-/// and one at 2 applies. Built with the old domain once more it loses that record the same way.
+/// refused, an anchor with no install part is refused and leaves the record lost, and one at 2 provisions with the
+/// counts kept. The fallback policy at its old `seq` 1 is then `dist:seq-replay`, since a dropped set is forgotten, and
+/// one at 2 applies, after which a start reports nothing refused. Built with the old domain once more it loses that record the same way.
 #[test]
 fn case_322_a_pep_built_with_another_domain_holds_no_install_record_of_the_old_one() {
     let mut point = Installer::with("322", &anchor2(&INSTALL_KEYS, 2, &[], 2), &[], false);
@@ -863,21 +864,73 @@ fn case_322_a_pep_built_with_another_domain_holds_no_install_record_of_the_old_o
     assert_eq!(point.send(&[(ppt(&image(7), &at(2)), image(7))]).cause.as_deref(), Some("dist:install-lost"));
     let lower = anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 1, other_domain.clone())));
     assert!(provision(&mut point, &lower, &[]).unwrap_err().contains("trust-replay"));
+    let bare = anchor2_checked(&["A"], "C", None); // an anchor with no install part replaces no record of another domain
+    assert!(provision(&mut point, &bare, &[]).unwrap_err().contains("another domain"));
+    assert!(point.pep.installed.record_lost && point.pep.installed.record.as_ref().is_some_and(|record| record.domain == domain()));
     let anchor = anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 2, other_domain.clone())));
     let provisioned = provision(&mut point, &anchor, &[]).unwrap();
     let entry = Installer::entry(&provisioned);
     assert_eq!((entry.answers, entry.overrides), (2, 1));
     assert!(!point.pep.installed.record_lost);
     assert_eq!(point.pep.installed.record.as_ref().map(|record| record.domain.clone()), Some(other_domain));
-    let again = point.send(&fallback_set(&image(9), &seq(1)));
-    assert_eq!((again.event, again.cause.as_deref()), ("beat", None)); // IS6: a dropped set comes back only at a new seq
+    // IS6: a dropped set is forgotten, set id and all, and comes back only at a new seq
+    assert_eq!(point.send(&fallback_set(&image(9), &seq(1))).cause.as_deref(), Some("dist:seq-replay"));
     assert!(point.held(FALLBACK).is_none());
     assert_eq!(point.send(&fallback_set(&image(9), &seq(2))).event, "install-widened");
-    point.pep = open_built_with(&point, other);
+    point.pep = open_built_with(&point, other.clone());
+    assert!(point.pep.drain().iter().all(|one| point.read(one).event != "refused"));
     assert!(point.held(FALLBACK).is_some());
     point.reopen();
     assert!(point.pep.installed.record_lost && point.held(FALLBACK).is_none());
     assert!(point.pep.drain().iter().any(|one| point.read(one).cause.as_deref() == Some("dist:install-lost")));
+}
+
+/// case_322: P4, CL4, IS10, IS12, the ceiling rows, the `host` half. A host PEP holds a ceiling list and a release
+/// inside it. Built with another domain the ceiling is lost and a release is `dist:install-lost`, before and after the
+/// provisioning of the new domain. The old ceiling sent again at a new `seq` with `widens` false is
+/// `dist:widening-unsigned`, and with `widens` true it is applied, after which a release inside it stages and a start
+/// reports nothing refused. A PEP whose ceiling was withdrawn with the empty set before the change holds no lost
+/// ceiling after it and stages a release once provisioned.
+#[test]
+fn case_322_a_ceiling_is_lost_across_a_domain_change_and_comes_back_only_as_a_widening() {
+    let mut point = Installer::new("322c", 2);
+    assert_eq!(point.send(&ceiling_set(&[&image(5), &image(6)], &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
+    assert_eq!(point.commit(&image(5), &at(1)).event, "committed");
+    let mut other = qualification();
+    other["fields"]["y"] = json!("int");
+    let other_domain = install::domain_sha256(Some(&other));
+    point.pep = open_built_with(&point, other.clone());
+    assert!(point.pep.installed.ceiling_lost);
+    assert_eq!(point.send(&[(ppt(&image(6), &at(2)), image(6))]).cause.as_deref(), Some("dist:install-lost"));
+    provision(&mut point, &anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 0, other_domain.clone()))), &[]).unwrap();
+    assert_eq!(point.send(&[(ppt(&image(6), &at(2)), image(6))]).cause.as_deref(), Some("dist:install-lost"));
+    let listed = install::ceiling_body(&[&image(5), &image(6)]).unwrap();
+    let narrow = SetArgs { widens: false, replaces: Some(h(&listed)), ..seq(2) };
+    assert_eq!(point.send(&ceiling_set(&[&image(5), &image(6)], &narrow)).cause.as_deref(), Some("dist:widening-unsigned"));
+    assert_eq!(point.send(&ceiling_set(&[&image(5), &image(6)], &SetArgs { widens: true, ..seq(2) })).event, "install-widened");
+    let sealed = ppt(&image(6), &at(2));
+    if let Some((statement_sealed, statement)) = covering_statement(&sealed) {
+        point.pep.stage(&statement_sealed, &statement).unwrap();
+    }
+    assert_eq!(point.send(&[(sealed, image(6))]).event, "staged");
+    point.pep = open_built_with(&point, other.clone());
+    assert!(point.pep.drain().iter().all(|one| point.read(one).event != "refused"));
+
+    let mut withdrawn = Installer::new("322w", 2);
+    assert_eq!(withdrawn.send(&ceiling_set(&[&image(5)], &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
+    let held = install::ceiling_body(&[&image(5)]).unwrap();
+    let empty = SetArgs { widens: true, replaces: Some(h(&held)), ..seq(2) };
+    assert_eq!(withdrawn.send(&empty_set(CEILING, &empty)).event, "install-widened");
+    withdrawn.pep = open_built_with(&withdrawn, other.clone());
+    assert!(!withdrawn.pep.installed.ceiling_lost);
+    provision(&mut withdrawn, &anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 0, other_domain))), &[]).unwrap();
+    withdrawn.pep = open_built_with(&withdrawn, other);
+    assert!(!withdrawn.pep.installed.ceiling_lost);
+    let sealed = ppt(&image(6), &at(1));
+    if let Some((statement_sealed, statement)) = covering_statement(&sealed) {
+        withdrawn.pep.stage(&statement_sealed, &statement).unwrap();
+    }
+    assert_eq!(withdrawn.send(&[(sealed, image(6))]).event, "staged");
 }
 
 /// case_227: IS13, IS6, P3. A PEP with an install threshold of 1, a floor of section 6 at 7, a time floor a day ahead
