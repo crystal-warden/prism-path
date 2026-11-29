@@ -38,18 +38,32 @@ Everything stricter than the bubblewrap view and never wider: a path bwrap would
 `/dev/tty`) is simply absent. The runner (sandbox_exec.py) refuses a profile this backend cannot honor, that is one
 with a network or a proxy, and the caller then falls back to nothing: a refusal.
 
-Standard library only (ctypes). x86_64 and aarch64; any other machine reports the backend as unavailable.
+The confinement itself is the standard library only (ctypes). x86_64 and aarch64; any other machine reports the
+backend as unavailable. Below it is the backend of the sandbox port (prismpath/ports/sandbox.py): `run_landlock` forks
+a fresh interpreter on sandbox_exec.py, which confines itself with `enforce` and execs the command.
 """
 from __future__ import annotations
 
 import ctypes
 import errno
+import json
 import os
 import platform
+import signal
 import struct
+import subprocess
 import sys
+import tempfile
+import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
+
+from prismpath.agent import controls
+from prismpath.agent.profile import Profile
+from prismpath.ports.sandbox import SandboxResult, SandboxUnavailable
+
+RUNNER = Path(__file__).resolve().parent / "sandbox_exec.py"     # runs the confined child (`--landlock-child`)
 
 # ---- syscall numbers (the same on x86_64 and aarch64 for the three Landlock calls)
 _SYS_CREATE, _SYS_ADD_RULE, _SYS_RESTRICT = 444, 445, 446
@@ -321,3 +335,177 @@ def enforce(rules: Iterable[Rule], abi: Optional[int] = None, net_rules: bool = 
 def set_subreaper() -> None:
     """Make this process the parent of every orphan below it, so that the runner can end whatever a command left behind."""
     _c().prctl(_PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
+
+
+# ------------------------------------------------------------------------------------------------ the backend
+def landlock_refusal(profile: Profile, workspace: Path) -> str:
+    """Why the Landlock backend cannot run a call under `profile` here, or '' when it can. It never runs a profile it
+    cannot hold to what bubblewrap would hold it to."""
+    if abi_version() < 1:
+        return "Landlock is not available on this kernel"
+    if profile.network or profile.net != "none":
+        return "the Landlock backend runs only profiles with no network"
+    return ""
+
+
+def _holes(workspace: Path, extra: Sequence[str] = ()) -> List[str]:
+    """The paths below the workspace that must stay read only and that no read only mount protects: the control paths
+    (existing ones, and the root ones that are missing, which a script must not create) and `.toolchain`."""
+    holes = [path for path in controls.discover(workspace, extra).binds
+             if not (os.path.lexists(path) and controls.on_read_only_mount(path))]
+    toolchain = Path(workspace) / ".toolchain"
+    if toolchain.is_dir() and not toolchain.is_symlink() and not controls.on_read_only_mount(str(toolchain)):
+        holes.append(str(toolchain))
+    return holes
+
+
+def _task_count() -> int:
+    """How many tasks (threads) this user has in the process namespace: what RLIMIT_NPROC counts."""
+    uid, total = os.getuid(), 0
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return 0
+    for name in names:
+        if name.isdigit():
+            try:
+                if os.stat(f"/proc/{name}").st_uid == uid:
+                    total += len(os.listdir(f"/proc/{name}/task"))
+            except OSError:
+                continue
+    return total
+
+
+def _children(pid: int) -> List[int]:
+    found = []
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return found
+    for name in names:
+        if name.isdigit():
+            try:
+                with open(f"/proc/{name}/stat", "rb") as handle:
+                    rest = handle.read().rsplit(b")", 1)[1].split()
+                if int(rest[1]) == pid:
+                    found.append(int(name))
+            except (OSError, ValueError, IndexError):
+                continue
+    return found
+
+
+def _end_descendants(group: int, keep: int = 0) -> None:
+    """Kill the command's process group and then whatever it left running (orphans came to this process, the subreaper),
+    as the end of bubblewrap's PID namespace does."""
+    me = os.getpid()
+    try:
+        os.killpg(group, signal.SIGKILL)
+    except OSError:
+        pass
+    for _ in range(50):
+        kids = [kid for kid in _children(me) if kid != keep]      # `keep` is the command's own process, reaped by its Popen
+        for kid in kids:
+            try:
+                os.kill(kid, signal.SIGKILL)
+                os.waitpid(kid, 0)
+            except OSError:
+                pass
+        if not kids:
+            return
+        time.sleep(0.01)
+
+
+def run_landlock(command: str, workspace: Path, profile: Optional[Profile] = None, stdin: Optional[bytes] = None,
+                 cwd: str = "", net_rules: bool = True, seccomp: bool = True, scope_rules: bool = True,
+                 control_paths: Sequence[str] = ()) -> SandboxResult:
+    """Run one shell command string with the Landlock backend (prismpath/agent/landlock.py): fork, confine the child,
+    exec `bash -c`. The same inputs as `run_sandboxed` for a no network profile, and the same result. The three
+    switches turn one layer off and exist for the tests that show each layer stops what it should on its own.
+    A host or a profile that cannot be confined is `SandboxUnavailable`, and the command is not run."""
+    profile = profile or Profile()
+    workspace = Path(os.path.realpath(workspace))
+    why = landlock_refusal(profile, workspace)
+    if why:
+        raise SandboxUnavailable(why + ", so the command was not run")
+    abi = abi_version()
+    where = workspace / cwd.strip("/") if cwd.strip("/") else workspace
+    if not where.is_dir():
+        raise SandboxUnavailable(f"the working directory {where} is not a directory, so the command was not run")
+    scratch = None
+    try:
+        scratch = tempfile.mkdtemp(prefix="pp-call-", dir="/tmp" if os.access("/tmp", os.W_OK) else None)
+    except OSError:
+        scratch = None
+    env = {"PATH": "/usr/bin:/bin", "HOME": scratch or "/nonexistent", "LANG": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "agent", "GIT_AUTHOR_EMAIL": "agent@workspace.invalid",
+           "GIT_COMMITTER_NAME": "agent", "GIT_COMMITTER_EMAIL": "agent@workspace.invalid"}
+    if scratch:
+        env["TMPDIR"] = scratch
+    rules = rules_for(profile.ro_mounts, profile.host_write, str(workspace), scratch, holes=_holes(workspace, control_paths))
+    nproc = _task_count() + int(profile.max_processes)
+    out, err, feed = tempfile.TemporaryFile(), tempfile.TemporaryFile(), None
+    try:
+        if stdin:
+            feed = tempfile.TemporaryFile()
+            feed.write(stdin)
+            feed.seek(0)
+        set_subreaper()
+        err_r, err_w = os.pipe()
+        job = json.dumps({"command": command, "cwd": str(where), "env": env, "abi": abi, "nproc": nproc, "errfd": err_w,
+                          "rules": [[r.path, r.access] for r in rules],
+                          "layers": {"net_rules": net_rules, "seccomp": seccomp, "scope_rules": scope_rules}})
+        try:
+            # a fresh interpreter applies the confinement and execs, so no thread of this process is forked mid lock
+            proc = subprocess.Popen([sys.executable, "-I", str(RUNNER), "--landlock-child", job],
+                                    stdin=feed if feed is not None else subprocess.DEVNULL, stdout=out, stderr=err,
+                                    pass_fds=(err_w,), start_new_session=True)
+        except OSError as exc:
+            os.close(err_r)
+            raise SandboxUnavailable(f"the Landlock sandbox could not be started: {exc}") from exc
+        finally:
+            os.close(err_w)
+        try:
+            problem = os.read(err_r, 4096)
+        finally:
+            os.close(err_r)
+        if problem:
+            proc.wait()
+            _end_descendants(proc.pid, proc.pid)
+            raise SandboxUnavailable("the Landlock sandbox could not be applied: " + problem.decode("utf-8", "replace"))
+        timed_out = False
+        try:
+            returncode = proc.wait(timeout=profile.timeout_s)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            _end_descendants(proc.pid, proc.pid)
+            proc.wait()
+            returncode = -9
+        _end_descendants(proc.pid, proc.pid)
+        out.seek(0)
+        err.seek(0)
+        return SandboxResult(returncode, out.read(), err.read(), timed_out, backend="landlock")
+    finally:
+        out.close()
+        err.close()
+        if feed is not None:
+            feed.close()
+        if scratch:
+            import shutil
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
+
+
+class LandlockSandbox:
+    """The Landlock backend of the sandbox port (prismpath/ports/sandbox.py), for a profile with no network."""
+    backend = "landlock"
+
+    def supported(self) -> bool:
+        return available()
+
+    def refusal(self, profile: Profile, workspace: Path) -> str:
+        return landlock_refusal(profile, workspace)
+
+    def run(self, command: str, workspace: Path, profile: Profile, *, stdin: Optional[bytes] = None, cwd: str = "",
+            control_paths: Sequence[str] = ()) -> SandboxResult:
+        return run_landlock(command, workspace, profile, stdin=stdin, cwd=cwd, control_paths=control_paths)
