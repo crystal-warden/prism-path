@@ -259,5 +259,5 @@ def registry_sha256() -> str:
                      for cause_code, canonical_name, class_name, _d in REGISTRY).encode()
     return hashlib.sha256(blob).hexdigest()
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _REGISTRY = REGISTRY

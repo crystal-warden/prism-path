@@ -75,7 +75,7 @@ class EvidenceRefused(ValueError):
 
 
 # ----------------------------------------------------------------- confinement and bounded reads
-def _roots(roots: Optional[Iterable[str]]) -> List[str]:
+def evidence_roots(roots: Optional[Iterable[str]]) -> List[str]:
     """The roots as real paths, in the order given: the launch's evidence roots unless a caller names its own."""
     named = SETTINGS.evidence_roots if roots is None else roots
     out: List[str] = []
@@ -93,7 +93,7 @@ def confine(path: Any, roots: Optional[Iterable[str]]) -> Tuple[str, str]:
     if not isinstance(path, (str, os.PathLike)) or not str(path) or "\x00" in str(path):
         raise EvidenceRefused("bad-request", "name a path under an evidence root")
     path = os.fspath(path)
-    real_roots = _roots(roots)
+    real_roots = evidence_roots(roots)
     if not real_roots:
         raise EvidenceRefused("outside-roots", "refused: no evidence root was named (MC_EVIDENCE)")
     if os.path.isabs(path):
@@ -346,7 +346,7 @@ def discover_logs(roots: Optional[Iterable[str]] = None) -> Dict[str, Any]:
     as logs.
     Symlinked directories are not walked and a file whose real path leaves its root is not listed. The
     listing stops at `SETTINGS.max_tree_entries` entries, and `truncated` says so."""
-    real_roots = _roots(roots)
+    real_roots = evidence_roots(roots)
     logs: List[Dict[str, Any]] = []
     runs: List[Dict[str, Any]] = []
     feeds: List[Dict[str, Any]] = []
@@ -718,9 +718,7 @@ def anchor_report(leaf: Optional[str] = None, anchor_dir: Any = None, label: str
     return {"mode": "ots", "dir": real, "evidence_root": root, "label": label, **result, "verdict_of": VERDICT_OF,
             "command": f"prismpath ledger verify --out {_quote(real)} --leaf {leaf.lower()} --label {_quote(label)}"}
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _confine = confine
 _read_bounded = read_bounded
-
-# Public names for what other modules use. The private names stay for callers that patch or import them.
-evidence_roots = _roots
+_roots = evidence_roots

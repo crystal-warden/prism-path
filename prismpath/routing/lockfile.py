@@ -399,5 +399,5 @@ def locked_router(lock: dict, llm_router=None, verify: bool = True, policy: Opti
     thresh = margin if margin is not None else lock.get("delta", DEFAULT_DELTA)
     return HybridRouter(llm_router, margin=thresh, embed=ler)
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _decode_vec = decode_vec

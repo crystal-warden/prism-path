@@ -114,5 +114,5 @@ def annotate_loop(benchmark_path: str, out_path: str, flows_dir: Optional[str] =
     print_fn(f"\nlabeled {labeled_count} case(s) this session -> {out_path}")
     return labeled_count
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _resolve = resolve

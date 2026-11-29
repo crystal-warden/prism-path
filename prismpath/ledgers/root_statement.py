@@ -663,10 +663,8 @@ def authority_key_ids_in(events: Iterable[dict]) -> List[str]:
             found[str(data["key_id"])] = None
     return list(found)
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _BODY_FIELDS = BODY_FIELDS
 _now_us = now_us
 _verify_signature = verify_signature
-
-# The old private names stay importable for callers that patch or import them.
 _well_formed = well_formed

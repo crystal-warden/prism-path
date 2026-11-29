@@ -588,5 +588,5 @@ def check_envelope(manifest: dict, image: bytes, envelope: dict) -> Tuple[bool, 
     reasons.extend(img_reasons)
     return (not reasons) and ok, reasons
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _load_private = load_private

@@ -48,7 +48,7 @@ first stripped of backslashes and quotes, so `pk\\ill` and `p'k'ill` are seen as
 
   kill        an ASCII word (a maximal run of letters, digits and `_`) that is `pkill`, `killall` or `kill`
   network     an ASCII word in `classifier.NETWORK` inside a token that gives no path evidence (so `ssh` in
-              `~/.ssh/id_rsa` is a path, not a network word), a URL scheme (`classifier._URL`), or an installer
+              `~/.ssh/id_rsa` is a path, not a network word), a URL scheme (`classifier.URL`), or an installer
               token (`SCAN_INSTALLERS`, by base name) followed by one of its fetch words (`pip install`)
   outside     a token (split at whitespace, shell operators and `= : , { }`) that starts with `~`, or starts
               with `/` and is neither the workspace nor below it

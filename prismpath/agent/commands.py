@@ -87,7 +87,7 @@ _ensure_key = onion_home.ensure_key
 _attestation = onion_home.attestation
 _is_sealed = onion_home.is_sealed
 _check_sealed = onion_home.check_sealed
-_detail = onion_home.detail
+home_detail = onion_home.detail
 require_keys = onion_home.require_keys
 
 
@@ -442,7 +442,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
         if policy is None and (_holds_manifest(home) or witness is not None):
             # a home that recorded a manifest is never moved to the default starter because its manifest stopped
             # verifying (its release ended, a file changed): that would replace the owner's terms by a timer
-            raise AgentError(f"the home's policy manifest does not verify ({_detail(exc)}); nothing was changed. Record "
+            raise AgentError(f"the home's policy manifest does not verify ({home_detail(exc)}); nothing was changed. Record "
                              f"it again with `prismpath agent init --policy NAME.policy.md`, or record a starter or "
                              f"rules file with `--policy`") from None
         from dataclasses import replace
@@ -722,7 +722,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
             profile = sandbox_hook.sandbox_profile_for_call(data, home, in_force or agent_home.floor_image(home), nested,
                                                             floor=agent_home.floor_image(home))
         except sandbox_hook.SandboxRefused as exc:
-            return deny_answer(_detail(exc), SANDBOX_ERROR)
+            return deny_answer(home_detail(exc), SANDBOX_ERROR)
     hc = claude_code.hook_call(data, env)
     if answered["cause"] == "dist:floor-rate":
         # past the signed rate (AF8): its receipt is the floor's own, which an operator's answer names (OP2), and the
@@ -807,7 +807,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             try:
                 return observation_answer(data, home, store)
             except Exception as exc:    # noqa: BLE001
-                return {"recorded": False, "systemMessage": f"the observation was not recorded: {_detail(exc)}"}
+                return {"recorded": False, "systemMessage": f"the observation was not recorded: {home_detail(exc)}"}
         if event != "PreToolUse":
             raise AgentError(f"the hook was called for {event!r}; it answers PreToolUse and SessionEnd")
         from prismpath.agent import claude_code
@@ -851,7 +851,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             outcome = governor.govern(propose, state=(lambda: session_state.read(store, session, launch or ()))
                                       if policy.stateful else None)
         except sandbox_hook.SandboxRefused as exc:
-            return deny_answer(_detail(exc), SANDBOX_ERROR)
+            return deny_answer(home_detail(exc), SANDBOX_ERROR)
         if outcome.failure is not None:
             raise outcome.error if outcome.error is not None else AgentError(outcome.failure)
         result, profile, points, index, run = made["result"], made["profile"], made["points"], outcome.receipt, governor.journal
@@ -877,10 +877,10 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
     except BaseException as exc:  # noqa: BLE001 - fail closed on everything, never allow
         if event == "SessionEnd":
             return {"systemMessage": f"PrismPath could not seal this session's run: cause {HOOK_ERROR} "
-                                     f"({_detail(exc)}). `prismpath agent verify` seals it later."}
+                                     f"({home_detail(exc)}). `prismpath agent verify` seals it later."}
         if event in OUTCOME_EVENTS:     # the call already ran: there is nothing to deny, and nothing changes
-            return {"systemMessage": f"PrismPath could not record this outcome ({_detail(exc)}). Nothing was changed."}
-        return deny_answer(_detail(exc))
+            return {"systemMessage": f"PrismPath could not record this outcome ({home_detail(exc)}). Nothing was changed."}
+        return deny_answer(home_detail(exc))
 
 
 def hook_main() -> int:
@@ -888,7 +888,7 @@ def hook_main() -> int:
     try:
         raw = sys.stdin.buffer.read()
     except BaseException as exc:  # noqa: BLE001
-        answer = deny_answer(_detail(exc))
+        answer = deny_answer(home_detail(exc))
     else:
         answer = hook(raw)
     try:
@@ -932,7 +932,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                            outcomes=result.get("outcomes", 0), bound=result.get("bound", {}),
                            verified=result["disagree"] == 0 and result["root_statement"] == "signed")
         except (RunError, Exception) as exc:  # noqa: BLE001 - one bad run does not stop the others
-            row.update(verified=False, error=_detail(exc))
+            row.update(verified=False, error=home_detail(exc))
         results.append(row)
     report: Dict[str, Any] = {"config_dir": str(home), "runs": results,
                               "verified": all(r["verified"] for r in results)}
@@ -993,7 +993,7 @@ def _tamper_demo(home: Path, verified_rows) -> Dict[str, Any]:
                                  pin_instance=home / "instance.pub")
         except Exception as exc:  # noqa: BLE001 - the refusal is the point of the demo
             return {"session": row["session"], "file": "receipts.jsonl", "offset": offset, "refused": True,
-                    "reason": _detail(exc)}
+                    "reason": home_detail(exc)}
         return {"session": row["session"], "file": "receipts.jsonl", "offset": offset, "refused": False,
                 "reason": "the tampered copy verified, which must never happen"}
     finally:
@@ -1185,12 +1185,12 @@ def status(project: Path, as_json: bool, out=None) -> int:
         try:
             policy["control"] = control_check(image)
         except Exception as exc:  # noqa: BLE001 - an image that does not load is reported by `attested` below
-            policy["control"] = {"refuses_control_changes": None, "reason": _detail(exc)}
+            policy["control"] = {"refuses_control_changes": None, "reason": home_detail(exc)}
     try:
         load_checked(home)
         policy["attested"] = True
     except Exception as exc:  # noqa: BLE001
-        policy["attested"], policy["problem"] = False, _detail(exc)
+        policy["attested"], policy["problem"] = False, home_detail(exc)
     runs = []
     for run in session_state.store(home / RUNS_DIR).runs():
         try:
@@ -1199,7 +1199,7 @@ def status(project: Path, as_json: bool, out=None) -> int:
                          "state": "open" if summary["open"] else "sealed", "outcomes": run.outcome_counts(),
                          **({"uncovered": summary["uncovered"]} if summary.get("uncovered") else {})})
         except Exception as exc:  # noqa: BLE001
-            runs.append({"session": run.session, "receipts": None, "state": "corrupt", "problem": _detail(exc)})
+            runs.append({"session": run.session, "receipts": None, "state": "corrupt", "problem": home_detail(exc)})
     settings_path = Path(project) / ".claude" / "settings.json"
     try:
         settings = json.loads(settings_path.read_text(encoding="utf-8"))
@@ -1251,15 +1251,11 @@ def status(project: Path, as_json: bool, out=None) -> int:
                   "session); outside the signed root, they decide nothing", file=out)
     return 0 if ready else 1
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _is_ours = is_ours
 _settings_text = settings_text
-
-# The old private names stay importable for callers that patch or import them.
 _key_id = key_id
 _key_paths = key_paths
 _require_keys = require_keys
 _sha256_hex = sha256_hex
-
-# Public names for what other modules use. The private names stay for callers that patch or import them.
-home_detail = _detail
+_detail = home_detail

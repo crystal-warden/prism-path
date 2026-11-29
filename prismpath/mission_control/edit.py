@@ -157,5 +157,5 @@ def write_file(req: FileWriteReq, request: Request):
             outcome["detail"] = {"sha256": sha256_of_file(resolved)}
     return {"ok": True, "mtime": os.stat(resolved).st_mtime}
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _sha256_of_file = sha256_of_file

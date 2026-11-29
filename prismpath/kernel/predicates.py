@@ -41,7 +41,7 @@ _CMP = {
 
 # The complete set of AST node types the predicate grammar is allowed to contain. Anything else
 # (Call, Attribute, Subscript, Lambda, comprehensions, f-strings, walrus, arithmetic, `is`, …)
-# is rejected — statically by check_predicate and at eval time by _ev.
+# is rejected — statically by check_predicate and at eval time by ev.
 _ALLOWED_NODES = (
     ast.Expression, ast.Constant, ast.Name, ast.Load,
     ast.BoolOp, ast.And, ast.Or,
@@ -293,7 +293,7 @@ def expr_ast(cond: str):
     except (SyntaxError, ValueError):
         return None
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _MAX_DEPTH = MAX_DEPTH
 _ev = ev
 _expr_of = expr_of

@@ -52,7 +52,7 @@
     "fix": "a refactor branch may add to a frozen path and may not modify, delete or rename one (G8, tools/frozen_paths.txt)"
   },
   "signal_3_core_churn": {
-    "core_total_loc": 9644,
+    "core_total_loc": 9638,
     "churn_since_baseline": null,
     "note": "track per adapter; must decay. flat or rising means rebuilding, not generalizing."
   },

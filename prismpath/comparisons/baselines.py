@@ -215,5 +215,5 @@ def all_baselines(margin: float = 0.05, temperature: float = 0.0):
         CrewAIBaseline(temperature=temperature),
     ]
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _parse_choice = parse_choice

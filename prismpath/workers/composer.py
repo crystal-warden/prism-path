@@ -445,8 +445,6 @@ def advance_fanouts(agent, qdir: Optional[str] = None, router=None,
             out.append({"path": path, "error": repr(exc), "joined": False})
     return out
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _quorum_threshold = quorum_threshold
-
-# The old private names stay importable for callers that patch or import them.
 _join_event = join_event

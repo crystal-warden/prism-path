@@ -301,9 +301,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_fold = fold
+
+
 if __name__ == "__main__":
     print(f"swarm exporter on 0.0.0.0:{PORT} watching {PROJ}  (lens: http://127.0.0.1:{PORT}/)", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
-
-# The old private names stay importable for callers that patch or import them.
-_fold = fold

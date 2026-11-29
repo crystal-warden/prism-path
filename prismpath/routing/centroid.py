@@ -184,8 +184,6 @@ def build_centroids(records: List[dict], graphs: dict) -> Tuple[Dict[str, Any], 
         counts[condition] = len(outs)
     return centroids, counts
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _decision_items = decision_items
-
-# The old private names stay importable for callers that patch or import them.
 _unit = unit

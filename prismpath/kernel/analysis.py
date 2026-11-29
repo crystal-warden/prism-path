@@ -1022,6 +1022,6 @@ def analyze_authoring(graph) -> List[Finding]:
                                    f"is `-> target: condition` with a colon after the target."))
     return out
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _parse = parse
 _reachable = reachable

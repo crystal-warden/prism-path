@@ -861,10 +861,8 @@ def _classify_base(call: Any, config: Config) -> Dict[str, Any]:
         _merge_paths(reading, [path_facts(arg, config) for arg in _path_like_args(argv[1:])])
     return reading
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _FIND_EFFECTS = FIND_EFFECTS
 _fold = fold
 _walk_names = walk_names
-
-# The old private names stay importable for callers that patch or import them.
 _URL = URL

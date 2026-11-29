@@ -49,7 +49,7 @@ def atom_reason(node) -> Optional[str]:
         if len(node.ops) != 1:
             return R_CHAINED                              # defensive: is_level_m desugars chains
             #                                                first (SPEC §4.3), so this is unreachable
-            #                                                on that path - kept so a raw _classify
+            #                                                on that path - kept so a raw classify
             #                                                call can't silently read only ops[0].
         left, op, right = node.left, node.ops[0], node.comparators[0]
         if not isinstance(op, ORDER_OPS + EQ_OPS + (ast.In, ast.NotIn)):
@@ -164,7 +164,7 @@ def flow_level_m(graph) -> Tuple[bool, List[dict]]:
     bad = [row for row in rows if not row["level_m"]]
     return (not bad), bad
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _EQ_OPS = EQ_OPS
 _ORDER_OPS = ORDER_OPS
 _R_CHAINED = R_CHAINED

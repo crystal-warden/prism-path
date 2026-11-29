@@ -348,7 +348,7 @@ def fake_cloud(monkeypatch, tmp_path):
            "policy_sha256": ""}
     monkeypatch.setattr(zones, "load", lambda home, image, workspace=None: dict(doc))
     monkeypatch.setattr(zones, "contextcloud_executable", lambda env=None: "/bin/true")
-    monkeypatch.setattr(zones, "_host_write", lambda home, image: False)
+    monkeypatch.setattr(zones, "profile_writes_host", lambda home, image: False)
     monkeypatch.setattr(zones, "ContextCloudZones", FakeCloud)
     FakeCloud.built = []
     return FakeCloud

@@ -409,7 +409,7 @@ def information_point(home: Path, policy_image: bytes, workspace: Path, env: Opt
         return unusable("Context Cloud is not installed (no `contextcloud` on the PATH and no $CONTEXTCLOUD)", held)
     if not Path(doc["index"]).is_file():
         return unusable(f"no Context Cloud index at {doc['index']}; run `contextcloud index`", held)
-    return ContextCloudZones(doc, home, exe, host_write=_host_write(home, policy_image),
+    return ContextCloudZones(doc, home, exe, host_write=profile_writes_host(home, policy_image),
                              required_certainty=terms.required_certainty, engine_agreement=terms.engine_agreement)
 
 
@@ -419,7 +419,7 @@ def _agent_unconfined() -> bool:
     return not sandbox_hook.supported()
 
 
-def _host_write(home: Path, policy_image: bytes) -> bool:
+def profile_writes_host(home: Path, policy_image: bytes) -> bool:
     """Whether the recorded policy's per call sandbox profile writes the host; True when that cannot be told."""
     try:
         from prismpath.agent import sandbox_hook
@@ -458,5 +458,5 @@ def status(home: Path, policy_image: bytes, workspace: Path, env: Optional[Mappi
         out.update(point="unknown", detail=point.why)
     return out
 
-# Public names for what other modules use. The private names stay for callers that patch or import them.
-write_host_policy = _host_write
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_host_write = profile_writes_host

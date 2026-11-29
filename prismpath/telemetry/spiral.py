@@ -236,5 +236,5 @@ class SpiralLayout:
                           for band, route in enumerate(self.routes)],
                 "size": self.size, "cells": cells}
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _node_fields = node_fields

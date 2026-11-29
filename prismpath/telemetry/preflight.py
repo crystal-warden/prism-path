@@ -596,8 +596,9 @@ def main() -> int:
     return 0 if result.ready else 1
 
 
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_codec_view = codec_view
+
+
 if __name__ == "__main__":
     raise SystemExit(main())
-
-# The old private names stay importable for callers that patch or import them.
-_codec_view = codec_view

@@ -233,5 +233,5 @@ def cause_registry():
     """The cause registry in code order with its hash: what the page decodes a cause from."""
     return causes_view.registry()
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _refusal = refusal

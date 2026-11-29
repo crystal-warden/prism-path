@@ -466,9 +466,7 @@ class PolicyHost:
         """The swap/attestation timeline, oldest first — reconstructs 'policy X live [T1,T2]'."""
         return list(self.audit.events)
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _IMAGE_FILE = IMAGE_FILE
 _authority_key_ids = authority_key_ids
-
-# Public names for what other modules use. The private names stay for callers that patch or import them.
 _now = host_now

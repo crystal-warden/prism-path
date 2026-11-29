@@ -122,7 +122,7 @@ def encode_scalar(value, intern: dict) -> tuple:
     raise SubsetError("non-scalar-value", type(value).__name__)
 
 
-# _desugar_chains lives in prismpath.model_check (imported above) — the ONE normalization the
+# desugar_chains lives in prismpath.model_check (imported above) — the ONE normalization the
 # classifier and this compiler share, so `verify --level-m` and the table compiler can never
 # disagree about chained comparisons (SPEC §4.3: tooling SHOULD desugar them).
 

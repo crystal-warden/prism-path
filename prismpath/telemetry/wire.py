@@ -16,7 +16,7 @@ from prismpath.telemetry import quantizer
 from prismpath.telemetry import zeckendorf as zeck
 
 
-def _order(parts: Dict[str, "q.FieldPartition"]) -> List[str]:
+def field_order(parts: Dict[str, "q.FieldPartition"]) -> List[str]:
     return sorted(parts.keys())
 
 
@@ -27,7 +27,7 @@ def encode_reading(parts: Dict[str, "q.FieldPartition"], reading: Dict[str, Any]
     coerced anything, so the two could not be told apart, and a missing field is a refusal with the
     reason `missing` rather than a KeyError. A flow that defines its fields encodes a missing field as
     its absent cell when the definition allows absence."""
-    order = _order(parts)
+    order = field_order(parts)
     syms = quantizer.checked_quantize(parts, reading)
     return zeck.encode_stream([syms[field] + 1 for field in order])
 
@@ -47,7 +47,7 @@ class CodebookMismatch(ValueError):
 
 def decode_reading(parts: Dict[str, "q.FieldPartition"], bits: str) -> Dict[str, Any]:
     """Bitstream -> a representative reading that routes identically to the original."""
-    order = _order(parts)
+    order = field_order(parts)
     wire = zeck.decode_stream(bits)
     if len(wire) != len(order):
         raise CodebookMismatch(f"symbol count {len(wire)} != decision fields {len(order)}")
@@ -69,5 +69,5 @@ def decision_nodes(graph) -> List[str]:
     return [name for name, node in graph.nodes.items()
             if any(predicates.is_deterministic(cond) for _t, cond in node.edges)]
 
-# Public names for what other modules use. The private names stay for callers that patch or import them.
-field_order = _order
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_order = field_order

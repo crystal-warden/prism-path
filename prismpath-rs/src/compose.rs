@@ -10,7 +10,7 @@
 //! the same `resume(event=...)` path the reference composer uses.
 //!
 //! Join policies mirror the reference's single source of truth (`predicates.spawn_join_event` +
-//! `composer._quorum_threshold`): `all_done` (default), `any`, and `quorum:k` / `quorum:frac`
+//! `composer.quorum_threshold`): `all_done` (default), `any`, and `quorum:k` / `quorum:frac`
 //! (ceil of a fraction, clamped to [1, n]; a malformed X behaves like all_done rather than firing
 //! early on a typo). A child counts as done iff it reached a terminal node; stragglers and failed
 //! children are never cancelled: they are reported in the aggregation, and if the join threshold
@@ -44,7 +44,7 @@ pub fn spawn_join_event(join: &str) -> &'static str {
     }
 }
 
-/// `composer._quorum_threshold`: int count or fraction-of-n (ceil), clamped to [1, n];
+/// `composer.quorum_threshold`: int count or fraction-of-n (ceil), clamped to [1, n];
 /// malformed -> n (behaves like all_done rather than firing early on a typo).
 pub fn quorum_threshold(join: &str, total_count: usize) -> usize {
     let spec = join.split_once(':').map(|(_, spec_str)| spec_str.trim()).unwrap_or("");
@@ -53,7 +53,7 @@ pub fn quorum_threshold(join: &str, total_count: usize) -> usize {
     threshold.clamp(1, total_count.max(1))
 }
 
-/// `composer._join_event`: given each child's done-ness, the join event to deliver, or None.
+/// `composer.join_event`: given each child's done-ness, the join event to deliver, or None.
 pub fn join_event(join: &str, done_flags: &[bool]) -> Option<&'static str> {
     if done_flags.is_empty() {
         return None;

@@ -357,5 +357,5 @@ def add_parser(subparsers) -> None:
     parser.add_argument("--label", default="v1", help="the anchor label (default v1), with --anchor-dir")
     parser.set_defaults(func=trail_cmd)
 
-# The old private names stay importable for callers that patch or import them.
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
 _parse_since = parse_since

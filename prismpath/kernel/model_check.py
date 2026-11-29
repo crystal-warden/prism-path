@@ -490,6 +490,18 @@ def capability_cmd(args) -> int:
             print(f"        · {edge['node']} -> {edge['target']}: {edge['condition']}{extra}")
     return 0
 
-# The old private names stay importable for callers that patch or import them.
-classify = classify
-desugar_chains = desugar_chains
+# The names this module used to re export from level_m, spelled as before.
+_R_CHAINED = R_CHAINED
+_R_FIELD_VS_FIELD = R_FIELD_VS_FIELD
+_R_SUBSTRING = R_SUBSTRING
+_R_NONLITERAL = R_NONLITERAL
+_R_STRING_ORDER = R_STRING_ORDER
+_R_CONSTANT = R_CONSTANT
+_R_NESTED = R_NESTED
+_R_SYNTAX = R_SYNTAX
+_ORDER_OPS = ORDER_OPS
+_EQ_OPS = EQ_OPS
+_scalar_const = scalar_const
+_atom_reason = atom_reason
+_desugar_chains = desugar_chains
+_classify = classify
