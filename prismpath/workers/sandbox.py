@@ -11,6 +11,9 @@ case the outcome is stamped `_sandbox: "off"` so the degradation is never silent
 Handlers must be importable by dotted path (`module` + top-level name). A lambda/closure/`__main__`
 function cannot cross into the subprocess — by design: the sandbox imports the declared function, it does
 not ship code. Linux + bwrap MVP; macOS `sandbox-exec` / Windows job-objects are follow-ons.
+
+The bwrap line is built by the one builder the per call sandbox uses too (`prismpath.onion.bwrap`), with this
+module's own profile and envelope.
 """
 import json
 import os
@@ -19,6 +22,7 @@ import subprocess
 import sys
 from typing import Optional, Tuple
 
+from prismpath.onion.bwrap import BwrapLine
 from prismpath.workers.code_nodes import Envelope
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # parent of the prismpath/ pkg
@@ -55,17 +59,16 @@ class SandboxRunner:
         self.bwrap = find_bwrap()
 
     def _profile(self, env: Envelope) -> list:
-        cmd = [self.bwrap, "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
-               "--new-session", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+        line = (BwrapLine(self.bwrap).die_with_parent().unshare("pid", "ipc", "uts").new_session()
+                .ro_bind("/", "/").proc("/proc").dev("/dev").tmpfs("/tmp"))
         if not env.net:
-            cmd += ["--unshare-net"]                       # network namespace with no interfaces
+            line.unshare("net")                            # network namespace with no interfaces
         if env.fs == "rw" and self.scratch_dir:
-            cmd += ["--bind", self.scratch_dir, self.scratch_dir]
+            line.bind(self.scratch_dir, self.scratch_dir)
         if sys.prefix.startswith("/tmp"):
-            cmd += ["--ro-bind", sys.prefix, sys.prefix]
+            line.ro_bind(sys.prefix, sys.prefix)
         # fs == none|ro: the root is bound read-only above; only /tmp (tmpfs) is writable.
-        cmd += ["--", sys.executable, "-m", "prismpath.workers._sandbox_child"]
-        return cmd
+        return line.command([sys.executable, "-m", "prismpath.workers._sandbox_child"], separator=True)
 
     def __call__(self, handler, env: Envelope, node: str, instruction: str, state: dict):
         if self.bwrap is None:

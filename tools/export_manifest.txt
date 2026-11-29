@@ -517,6 +517,7 @@ prismpath/mission_control/status.py
 prismpath/model_check.py
 prismpath/nudges/APP_ARCHITECTURE.md
 prismpath/onion/__init__.py
+prismpath/onion/bwrap.py
 prismpath/onion/dir_store.py
 prismpath/onion/governor.py
 prismpath/onion/home.py
@@ -603,6 +604,7 @@ prismpath/ports/__init__.py
 prismpath/ports/information.py
 prismpath/ports/keys.py
 prismpath/ports/receipts.py
+prismpath/ports/sandbox.py
 prismpath/ports/store.py
 prismpath/ports/target.py
 prismpath/predicates.py
