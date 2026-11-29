@@ -145,9 +145,14 @@ def test_a_kind_registers_once_with_one_row():
         kinds.register_reader("trust.revocation", gateway_kind.read_routes)
 
 
-def test_every_kind_is_checked_against_the_agent_domain_q4():
-    for kind in ("agent", "gateway", "xdp", "cfs", "host", "mesh"):
+def test_each_kind_is_checked_against_its_own_domain_and_the_rest_against_the_agent_s():
+    """9.4, owner answer Q4 as distribution_followup3_open_gaps settles it: `agent` and `gateway` register their own
+    reading domain, and a kind with none of its own is checked against the agent's."""
+    for kind in ("agent", "xdp", "cfs", "host", "mesh"):
         assert kinds.reading_domain(kind) is profile.AGENT_DOMAIN
+    from prismpath.gateway import target
+    gateway = kinds.reading_domain("gateway")
+    assert gateway.name == "gateway" and dict(gateway.categories) == dict(target.domain().categories)
     assert install.built_categories("xdp") == frozenset(profile.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
     assert install.built_categories("agent") == frozenset(profile.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
     from prismpath.gateway import reading
