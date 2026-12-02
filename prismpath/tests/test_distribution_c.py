@@ -1905,7 +1905,7 @@ def test_case_322_a_rotation_or_an_install_trust_that_did_not_save_is_not_acted_
     Where the statement is refused with dist:save-failed, the node acts on nothing it brought: a release signed by B
     alone is not taken on B's signature, a floor signed by one install key is not applied, and after a restart the store
     holds neither statement."""
-    rotation = _dist.trust_statement("trust.rotation", _dist.rotation(_pub("B").hex()), seq=1, signers=("A", "B"),
+    rotation = _dist.trust_statement("trust.rotation", _dist.rotation("B"), seq=1, signers=("A", "B"),
                                      targets=("mesh",))
     by_b = _dist.seal("policy.ppt", BODIES[1], seq=1, targets=("mesh",), widens=True, signer="B")
     lower = _install("install.trust", _trust_body(("J", "K"), 1), seq=1, signers=("J", "K"), widens=True)
@@ -1913,12 +1913,13 @@ def test_case_322_a_rotation_or_an_install_trust_that_did_not_save_is_not_acted_
     seen = set()
     for call in range(1, 5):
         out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", f"wfailat {call}",
-                                  f"stage {rotation.hex()} {_dist.rotation(_pub('B').hex()).hex()} {N}",
+                                  f"stage {rotation.hex()} {_dist.rotation('B').hex()} {N}",
                                   f"stage {by_b.hex()} {BODIES[1].hex()} {N}", f"restart {N}",
                                   f"stage {by_b.hex()} {BODIES[1].hex()} {N}"])
         if "dist:save-failed" in _causes(out[1]):
-            seen.add("rotation")
-            assert _causes(out[2])[-1] in ("dist:save-failed", "dist:unknown-key"), (call, _causes(out[2]))
+            locked = _recs(out[1])[-1]["state"] == "locked"   # the trust part write, not the time floor before it
+            seen.add("rotation locked" if locked else "rotation")
+            assert _causes(out[2])[-1] == ("dist:save-failed" if locked else "dist:unknown-key"), (call, _causes(out[2]))
             assert _causes(out[-1])[-1] == "dist:unknown-key", (call, _causes(out[-1]))
         out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", f"wfailat {call}", _stage(lower),
                                   _stage(one_key), f"restart {N}", _stage(one_key)])
@@ -1926,7 +1927,7 @@ def test_case_322_a_rotation_or_an_install_trust_that_did_not_save_is_not_acted_
             seen.add("install trust")
             assert all(not one["event"].startswith("install-") for one in _recs(out[2])), (call, _recs(out[2]))
             assert all(not one["event"].startswith("install-") for one in _recs(out[-1])), (call, _recs(out[-1]))
-    assert seen == {"rotation", "install trust"}, seen
+    assert seen == {"rotation", "rotation locked", "install trust"}, seen
 
 
 def test_case_322_a_staging_an_abort_or_a_commit_that_did_not_save_leaves_the_node_as_the_store_is(host_check):
@@ -1989,36 +1990,6 @@ def test_case_322_a_commit_whose_active_part_took_is_committed_whatever_write_fa
     assert seen == {"committed", "staged left", "refused"}, seen
 
 
-def test_case_322_a_node_locked_by_a_failed_write_says_so_and_a_restart_clears_it(host_check):
-    """case_322: Q5, C4, FB1, the lock of a failed write, the mesh half (round 7 S3). A commit whose write does not
-    take locks the node. Every refusal until a restart is dist:save-failed, never dist:floor-lost, which only a
-    provisioning clears. No release decides: the runtime is told so at once, and the fallback policy decides where one
-    is held. A restart reads the store and the node takes releases again."""
-    policy = canon.sha256_hex(BODIES[1])
-    outside = _release_steps21(BODIES[2], 3, replaces=policy)[:2]
-    seen = 0
-    for fallback in (True, False):
-        head = _commit_head() if fallback else [
-            *_node(), *_anchor(), f"provision {S} {N}", *_release_steps21(RELEASE, 1),
-            *_release_steps21(BODIES[1], 2, replaces=canon.sha256_hex(RELEASE))[:2]]
-        for call in range(1, 12):
-            out = _run21(host_check, [*head, f"wfailat {call}", f"commit {S} 2 {policy} 0 0 {N}", "runtime",
-                                      f"decide {N}", *outside, f"restart {N}", "runtime", *outside])
-            commit = _recs(out[-9])
-            if commit[-1]["state"] != "locked":
-                continue
-            seen += 1
-            assert _causes(out[-9]) == ["dist:save-failed"], (fallback, call, commit)
-            assert out[-8] == ("runtime - 1" if fallback else "runtime - 0"), (fallback, call, out[-8])
-            assert out[-7] == ("decide 0 0" if fallback else f"decide {causes.NAMES['dist:save-failed']} 0"), \
-                (fallback, call, out[-7])
-            assert set(_causes(out[-6]) + _causes(out[-5])) == {"dist:save-failed"}, (fallback, call)
-            assert out[-3].split()[1] in ("1", "2"), (fallback, call, out[-3])
-            assert "dist:floor-lost" not in _causes(out[-4]) + _causes(out[-2]) + _causes(out[-1]), (fallback, call)
-            assert _last(out[-1])["event"] == "staged", (fallback, call, _recs(out[-1]))
-    assert seen >= 6, seen
-
-
 def _trust_steps() -> dict:
     """A rotation that adds B, a revocation of the key R and a controller statement that names D, each one step."""
     added = _dist.rotation("B")
@@ -2028,6 +1999,46 @@ def _trust_steps() -> dict:
     controller = _dist.trust_statement("trust.controller", named, seq=1, signers=("A",), targets=("mesh",))
     return {"rotation": f"stage {rotation.hex()} {added.hex()} {N}", "revocation": f"stage {revoked[1]} {revoked[2]} {N}",
             "controller statement": f"stage {controller.hex()} {named.hex()} {N}"}
+
+
+def _lock_heads(fallback: bool) -> dict:
+    """Each way a failed write locks a C node, as (the steps before, the step whose write fails)."""
+    policy = canon.sha256_hex(BODIES[1])
+    head = _commit_head() if fallback else [
+        *_node(), *_anchor(), f"provision {S} {N}", *_release_steps21(RELEASE, 1),
+        *_release_steps21(BODIES[1], 2, replaces=canon.sha256_hex(RELEASE))[:2]]
+    commit = f"commit {S} 2 {policy} 0 0 {N}"
+    return {"commit": (head, commit), "rollback": (head + [commit], f"rollback {N}"),
+            **{name: (head, step) for name, step in _trust_steps().items()}}
+
+
+def test_case_322_a_node_locked_by_a_failed_write_says_so_and_a_restart_clears_it(host_check):
+    """case_322: Q5, C4, FB1, the lock of a failed write, the mesh half (round 7 S3, round 8 S3). A commit, a rollback,
+    a rotation, a revocation and a controller statement whose write does not take each lock the node. Every refusal
+    until a restart is dist:save-failed, never dist:floor-lost, which only a provisioning clears. No release decides:
+    the runtime is told so at once, and the fallback policy decides where one is held. A restart reads the store and
+    the node takes releases again."""
+    policy = canon.sha256_hex(BODIES[1])
+    outside = _release_steps21(BODIES[2], 3, replaces=policy)[:2]
+    seen = set()
+    for fallback in (True, False):
+        for name, (head, step) in _lock_heads(fallback).items():
+            for call in range(1, 12):
+                out = _run21(host_check, [*head, f"wfailat {call}", step, "wfailat 0", "runtime", f"decide {N}",
+                                          *outside, f"restart {N}", "runtime", *outside])
+                records = _recs(out[-9])
+                if records[-1]["state"] != "locked":
+                    continue
+                seen.add((name, fallback))
+                assert _causes(out[-9]) == ["dist:save-failed"], (name, fallback, call, records)
+                assert out[-8] == ("runtime - 1" if fallback else "runtime - 0"), (name, fallback, call, out[-8])
+                assert out[-7] == ("decide 0 0" if fallback else f"decide {causes.NAMES['dist:save-failed']} 0"), \
+                    (name, fallback, call, out[-7])
+                assert set(_causes(out[-6]) + _causes(out[-5])) == {"dist:save-failed"}, (name, fallback, call)
+                assert out[-3].split()[1] in ("1", "2"), (name, fallback, call, out[-3])
+                assert "dist:floor-lost" not in _causes(out[-4]) + _causes(out[-2]) + _causes(out[-1]), (name, call)
+                assert _last(out[-1])["event"] == "staged", (name, fallback, call, _recs(out[-1]))
+    assert seen == {(name, fallback) for name in _lock_heads(True) for fallback in (True, False)}, seen
 
 
 def test_case_322_a_trust_statement_refused_by_a_failed_write_never_reaches_the_store(host_check):
