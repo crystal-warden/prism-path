@@ -8,6 +8,13 @@ spec stable.
 
 ## [Unreleased]
 
+### Changed: the action floor's rate escalation, the floor receipt and the guard's decision flow rule (2026-12-02)
+
+- **The MCP proxy answers an escalation past the action floor's signed rate on the floor's receipt alone, as the hook does (AF8, OP2, RC4).** It writes no line of the floor run `floor-<session>`, whose image allows the reading, so the floor run replays whole under `Run.verify`. Its tool error names the floor receipt's SHA-256, the hash an operator's answer binds to. Every other floor answer is still a line of `floor-<session>`, and the MCP proxy's tool error now names that run rather than the session's own.
+- **A floor receipt names the session and the tool class it answered (RC1).** `dist/install/floor-receipts.jsonl` gains `session` and `tool` on every answer of the hook, the MCP proxy and the egress proxy (`connect`). Its other members and its format are unchanged.
+- **The egress proxy's floor allow has one receipt, the floor's, and a test says so.** The floor decides it from its `egress.hosts`, which no run image decides, so it is not a line of any run.
+- **`tools/arch_guard.py` follows a decision made outside the onion (`decision_flows`).** It follows the decision through its names and the package's functions to a journal append, to any other write, or to an act it steers that no receipt follows. A receiver is the governor only when the code makes it one. The `decision_flow` section of the baseline has one numbered line per site, so a decision or a write added to a listed function fails the guard. The shapes it misses are tests that assert the miss.
+
 ### Added: `policy compile --target gateway` and `--target cfs` (2026-11-28)
 
 - **The gateway and the cFS app check a compiled image as the agent does.** Each registers its checks with the target registry, and `prismpath/gateway/target.py` and `integrations/cfs/target.py` name each problem on the line of its field or rule. The shipped gateway and cFS rules sources pass their own check, and the images they compile to are unchanged.

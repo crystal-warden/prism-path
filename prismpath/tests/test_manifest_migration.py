@@ -371,7 +371,7 @@ def test_the_floor_reads_a_zone_with_the_releases_requirements_and_cannot_overri
     asked = []
     image = policy_source.read_image_bytes((POLICY / "agent_default.core.json").read_bytes())
     monkeypatch.setattr(agent_home, "floor_image", lambda home: image)
-    monkeypatch.setattr(agent_home, "ask_floor", lambda home, request: asked.append(request) or None)
+    monkeypatch.setattr(agent_home, "ask_floor", lambda home, request, **_named: asked.append(request) or None)
     call = {"tool": "write_file", "args": {"path": str(home / "ws" / "keys.py"), "content": "x"}}
     for terms, want in ((manifest_home.DEFAULT, ("protected", "keys")),
                         (manifest_home.Terms(engine_agreement=2), ("unknown", "")),

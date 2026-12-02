@@ -14,5 +14,19 @@
     "distribution/pep.py -> distribution/install.py :: _get #1",
     "distribution/pep.py -> distribution/install.py :: _retire #1"
   ],
-  "decides_outside_onion": []
+  "decides_outside_onion": [],
+  "decision_flow": [
+    "agent/dist_kind.py :: ask_floor :: acts with no receipt #1",
+    "agent/dist_kind.py :: ask_floor :: decides #1",
+    "agent/dist_kind.py :: ask_floor :: decides #2",
+    "agent/dist_kind.py :: ask_floor :: writes a file #1",
+    "agent/dist_kind.py :: ask_floor :: writes a file #2",
+    "agent/profile.py :: allow_set :: acts with no receipt #1",
+    "agent/profile.py :: allow_set :: decides #1",
+    "agent/profile.py :: needs_all :: acts with no receipt #1",
+    "agent/profile.py :: needs_all :: decides #1",
+    "agent/target.py :: counterexample :: acts with no receipt #1",
+    "agent/target.py :: counterexample :: decides #1",
+    "agent/target.py :: counterexample :: decides #2"
+  ]
 }

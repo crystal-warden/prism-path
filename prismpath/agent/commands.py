@@ -656,11 +656,12 @@ def floor_run(home: Path, session: str, runs: Optional[Path] = None):
 
 
 def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str, str]] = None,
-                 policy_image: Optional[bytes] = None, hook_input: Any = None):
+                 policy_image: Optional[bytes] = None, hook_input: Any = None, session: Optional[str] = None):
     """AF1: the action floor's decision on one call in a home that follows a stream, asked before the release, or None
     when the home holds no floor or the floor is silent. The call is read as the release reads it, with the zone point
     of the policy in force (`policy_image`, or none when no release or fallback decides, which reads `unknown`), and
-    `zone_name` beside `zone_reach` (`classifier.zone_of`). Returns (decision, reading bytes, the floor's answer)."""
+    `zone_name` beside `zone_reach` (`classifier.zone_of`). `session`, the asking session, is named on the floor's
+    receipt with the reading's tool. Returns (decision, reading bytes, the floor's answer)."""
     from prismpath.agent import claude_code, classifier, zones as zone_module
     from prismpath.agent.policy import Decision, Policy
     from prismpath.agent import dist_kind as agent_home
@@ -683,7 +684,7 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
         reading = classifier.classify(call, config)
     reach, name = classifier.zone_of(call, reading, config)
     request = {"reading": {**reading, "zone_reach": reach, "zone_name": name}}
-    answered = agent_home.ask_floor(Path(home), request)
+    answered = agent_home.ask_floor(Path(home), request, session=session, tool=request["reading"].get("tool"))
     if answered is None:
         return None
     floor = Policy(image)
@@ -709,7 +710,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
     except AgentError:
         in_force = None
     floored = floor_decide(home, None, claude_code.hook_call(data, env).workspace, env=env, policy_image=in_force,
-                           hook_input=data)
+                           session=session, hook_input=data)
     if floored is None:
         return None
     decision, raw, answered = floored
