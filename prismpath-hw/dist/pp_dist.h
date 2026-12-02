@@ -687,6 +687,9 @@ typedef struct {
     uint8_t unreported[PP_SETS]; /* RC4, IS12: a set in force whose set part did not save and whose event is owed, 1
                                   * install-applied, 2 install-widened, made when its set part is next written or
                                   * as the next set of its kind is applied */
+    uint8_t lock_cause;       /* why the PEP is locked: 0 for a part that did not read or a provisioning that did not
+                               * save (Q5, dist:floor-lost), dist:save-failed for a write that did not take, which a
+                               * start clears */
     pp_answer answer;         /* OP3: the answer the last call applied, `applied` 0 for none */
     int escalating;           /* OP3: the last ask was a floor escalation, which pp_pep_escalated may open */
     uint8_t escalating_policy[32];

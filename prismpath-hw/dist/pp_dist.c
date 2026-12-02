@@ -2141,12 +2141,26 @@ uint8_t pp_pep_legacy(const pp_pep_machine *pep, const char *stream) {
     return PP_CAUSE_NONE;
 }
 
-/* C4, and the one rule for a failed write: the machine acts on no state the store does not hold. A flip whose write
- * does not take cannot be put back from a snapshot the node has no room for, so the node is locked (Q5) and refuses
- * with dist:save-failed: it decides nothing until a start reads the store again, which finishes or abandons the flip
- * by its intent record (C4). */
-static int pp_flip_failed(pp_pep_machine *pep) {
+/* The one rule for a failed write: the machine acts on no state the store does not hold. A write whose state is too
+ * large to put back from a snapshot the node has room for (a flip, the trust store) locks the node, with
+ * dist:save-failed as the cause of everything it refuses until a start reads the store again. A restart is all this
+ * lock needs: no provisioning. No release decides while it holds, and the fallback policy decides where one is held
+ * (FB1), and the runtime is told so at once. */
+static void pp_lock_unsaved(pp_pep_machine *pep) {
     pep->locked = 1;
+    pep->lock_cause = PP_CAUSE_SAVE_FAILED;
+    pp_runtime(pep);
+}
+
+/* The cause a locked PEP answers: dist:save-failed for the lock of a failed write, dist:floor-lost otherwise (Q5). */
+static uint8_t pp_locked_cause(const pp_pep_machine *pep) {
+    return pep->lock_cause ? pep->lock_cause : PP_CAUSE_FLOOR_LOST;
+}
+
+/* C4: a flip whose write does not take locks the node (pp_lock_unsaved), and the start finishes or abandons the flip by
+ * its intent record. */
+static int pp_flip_failed(pp_pep_machine *pep) {
+    pp_lock_unsaved(pep);
     pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED);
     return 1;
 }
@@ -2691,6 +2705,7 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
     if (ceiling_dropped) pep->set_lost[PP_SET_CEILING] = 1;
     d->ceiling_mark = has && (d->install.sets[PP_SET_CEILING].held || ceiling_dropped);
     pep->locked = pep->held = 0;
+    pep->lock_cause = 0; /* a provisioning that does not save locks the PEP as a part that does not read (Q5) */
     pep->commit_due = 0;
     pep->epoch = 0;      /* H15, P3 */
     pep->time_taken = 0; /* H16: the kept statement went with the parts cleared above */
@@ -2768,7 +2783,7 @@ static uint8_t pp_apply_revocation(pp_pep_machine *pep, const pp_envelope *e, co
     memcpy(t->trust_id, e->envelope_id, 32);
     t->has_trust_id = 1;
     if (pp_persist(pep, PP_PART_TRUST) != 0) {
-        pep->locked = 1; /* the store in memory is not the one written, and too large to put back (B2, R3) */
+        pp_lock_unsaved(pep); /* the store in memory is not the one written, and too large to put back (B2, R3) */
         return PP_CAUSE_SAVE_FAILED;
     }
     return 0;
@@ -2807,7 +2822,7 @@ static void pp_apply_rotation(pp_pep_machine *pep, const pp_envelope *e, const u
     t->trust_seq = e->seq;
     memcpy(t->trust_id, e->envelope_id, 32);
     t->has_trust_id = 1;
-    if (pp_persist(pep, PP_PART_TRUST) != 0) pep->locked = 1; /* as a revocation that did not save (B2, R3) */
+    if (pp_persist(pep, PP_PART_TRUST) != 0) pp_lock_unsaved(pep); /* as a revocation that did not save (B2, R3) */
 }
 
 /* trust.apply_controller: the store after a verified `trust.controller` at the next trust sequence (K7). The key
@@ -2846,7 +2861,7 @@ static void pp_apply_controller(pp_pep_machine *pep, const pp_envelope *e, const
     t->trust_seq = e->seq;
     memcpy(t->trust_id, e->envelope_id, 32);
     t->has_trust_id = 1;
-    if (pp_persist(pep, PP_PART_TRUST) != 0) pep->locked = 1; /* as a revocation that did not save (B2, R3) */
+    if (pp_persist(pep, PP_PART_TRUST) != 0) pp_lock_unsaved(pep); /* as a revocation that did not save (B2, R3) */
     pep->epoch = 0;
 }
 
@@ -3412,8 +3427,8 @@ static uint8_t pp_stage_one(pp_pep_machine *pep, const uint8_t *sealed, size_t s
     pp_durable *d = &pep->d;
     if (!d->provisioned) { pp_refuse(pep, PP_CAUSE_UNKNOWN_KEY); return PP_CAUSE_UNKNOWN_KEY; }
     if (pep->locked && !pp_has_record(pep) && !pep->record_lost) {
-        pp_refuse(pep, PP_CAUSE_FLOOR_LOST);
-        return PP_CAUSE_FLOOR_LOST;
+        pp_refuse(pep, pp_locked_cause(pep));
+        return pp_locked_cause(pep);
     }
     pp_pep *view = &pp_check_view; /* shared with the precheck (B-0020) */
     pp_verdict *verdict = &pp_check_verdict;
@@ -3430,7 +3445,7 @@ static uint8_t pp_stage_one(pp_pep_machine *pep, const uint8_t *sealed, size_t s
     }
     if (pep->record_lost && (e == NULL || !pp_on_trust_stream(e->artifact))) cause = PP_CAUSE_INSTALL_LOST; /* IS10 */
     else if (pep->locked && !installing && !answer)
-        cause = PP_CAUSE_FLOOR_LOST; /* Q5: a locked PEP still takes install statements and answers */
+        cause = pp_locked_cause(pep); /* Q5: a locked PEP still takes install statements and answers */
     else if (pp_ceiling_lost(pep) && e && !pp_on_trust_stream(e->artifact) && e->artifact != PP_ART_INSTALL_CEILING &&
              e->artifact != PP_ART_INSTALL_TRUST && e->artifact != PP_ART_OPERATOR_ANSWER)
         cause = PP_CAUSE_INSTALL_LOST; /* IS10: frozen until a ceiling is held again */
@@ -3595,7 +3610,7 @@ static uint8_t pp_commit_cause(const pp_pep_machine *pep, const char *stream, lo
     const pp_durable *d = &pep->d;
     *drops = 0;
     if (pep->record_lost || pp_ceiling_lost(pep)) return PP_CAUSE_INSTALL_LOST; /* IS10 */
-    if (pep->locked) return PP_CAUSE_FLOOR_LOST;
+    if (pep->locked) return pp_locked_cause(pep);
     if (!d->trust_reads) return PP_CAUSE_UNKNOWN_KEY;
     if (!d->has_staged || !pp_names(&d->staged, stream, seq, policy)) return PP_CAUSE_NOT_STAGED;
     int has_table = 0;
@@ -3681,7 +3696,7 @@ static uint8_t pp_rollback_cause(const pp_pep_machine *pep, int *drops) {
     *drops = 0;
     if (pep->held) return PP_CAUSE_HELD; /* X9 */
     if (pep->record_lost || pp_ceiling_lost(pep)) return PP_CAUSE_INSTALL_LOST; /* IS10 */
-    if (pep->locked) return PP_CAUSE_FLOOR_LOST;
+    if (pep->locked) return pp_locked_cause(pep);
     if (!d->trust_reads) return PP_CAUSE_UNKNOWN_KEY;
     if (!d->has_previous) return PP_CAUSE_NOT_STAGED;
     uint8_t cause = pp_still_valid(pep, &d->previous, 1); /* RB2: what a commit checks, as it is active anew */
@@ -3832,7 +3847,7 @@ uint8_t pp_pep_decide(pp_pep_machine *pep, int *held_mark, long long now) {
     pp_begin(pep, now);
     *held_mark = 0;
     if (pp_fallback_decides(pep)) return PP_CAUSE_NONE; /* FB1: the fallback policy decides */
-    if (pep->locked) return PP_CAUSE_FLOOR_LOST;
+    if (pep->locked) return pp_locked_cause(pep);
     if (pp_state(pep) != PP_ST_ACTIVE) return PP_CAUSE_POLICY_LAPSED;
     *held_mark = pep->held;
     return PP_CAUSE_NONE;
@@ -3889,7 +3904,7 @@ void pp_pep_ask(pp_pep_machine *pep, const uint8_t *regs, size_t regs_len, const
         policy = fallback->envelope.policy_sha256;
         basis = PP_BASIS_FALLBACK;
     }
-    uint8_t outcome = PP_OUT_REFUSE, cause = pep->locked ? PP_CAUSE_FLOOR_LOST : PP_CAUSE_POLICY_LAPSED;
+    uint8_t outcome = PP_OUT_REFUSE, cause = pep->locked ? pp_locked_cause(pep) : PP_CAUSE_POLICY_LAPSED;
     int decided = table ? pp_table_answer(kind, table, table_len, regs, regs_len, &outcome, &cause) : -1;
     out->held_mark = basis == PP_BASIS_RELEASE && pep->held;
     /* AF1, AF2: the action floor first. It allows, on cfs it also escalates with its rule's cause, and it is silent

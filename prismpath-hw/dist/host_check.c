@@ -104,6 +104,17 @@ static long stop_after = -1; /* the writes that still reach the store before a p
 static int fail_writes;      /* the store answers that no write took, and keeps nothing */
 static long fail_at = -1;    /* the write call from now that fails once and keeps nothing, or -1 */
 
+/* What the runtime hook was told last: the seq of the release it runs, -1 for none, and whether a fallback policy. */
+static long long runtime_seq = -1;
+static int runtime_fallback, runtime_calls;
+
+static void runtime(void *context, const pp_release *active, const pp_statement *fallback) {
+    (void)context;
+    runtime_seq = active ? active->seq : -1;
+    runtime_fallback = fallback != NULL;
+    runtime_calls++;
+}
+
 static int persist(void *context, const pp_durable *durable, int changed) {
     (void)context;
     size_t bytes = 0;
@@ -209,6 +220,8 @@ static void print_decision(const pp_decision *d) {
  *   answer                              OP3: the answer the last step applied: "answer <applied> <allow> <envelope
  *                                       id> <receipt> <request hex>", or "answer 0"
  *   pepid                               H1: "pepid <hex>"
+ *   runtime                             what the runtime hook was told last: "runtime <release seq or -> <fallback
+ *                                       policy 1 or 0>"
  *
  * print "provision-refused <cause>", "ask ...", "legacy <cause>", "installid <hex>", "anchor <cause> <stream>
  * <target> <fingerprint>" and "check <cause>". */
@@ -232,6 +245,9 @@ static int machine(const char *args, pp_trust *anchor) {
     hash32(seed, config.instance_seed);
     config.kind = strcmp(kind, "cfs") == 0 ? PP_TGT_CFS : PP_TGT_MESH;
     config.persist = persist;
+    config.runtime = runtime;
+    runtime_seq = -1;
+    runtime_fallback = runtime_calls = 0;
     memset(part_kept, 0, sizeof part_kept);
     written = writes = largest_write = 0;
     fail_writes = 0;
@@ -445,6 +461,9 @@ static int machine(const char *args, pp_trust *anchor) {
             size_t n = unhex(a, sealed_bytes, sizeof sealed_bytes);
             int taken = pp_pep_take_statement(&pep, sealed_bytes, n, now);
             printf("statement %d %llu\n", taken, (unsigned long long)pep.epoch);
+        } else if (strcmp(word, "runtime") == 0) {
+            if (runtime_seq < 0) printf("runtime - %d\n", runtime_fallback);
+            else printf("runtime %lld %d\n", runtime_seq, runtime_fallback);
         } else if (strcmp(word, "decide") == 0) {
             int mark = 0;
             uint8_t cause = pp_pep_decide(&pep, &mark, strtoll(rest, NULL, 10));

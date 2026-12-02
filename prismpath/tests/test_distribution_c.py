@@ -1897,7 +1897,7 @@ def test_case_322_a_rotation_or_an_install_trust_that_did_not_save_is_not_acted_
                                   f"stage {by_b.hex()} {BODIES[1].hex()} {N}"])
         if "dist:save-failed" in _causes(out[1]):
             seen.add("rotation")
-            assert _causes(out[2])[-1] in ("dist:floor-lost", "dist:unknown-key"), (call, _causes(out[2]))
+            assert _causes(out[2])[-1] in ("dist:save-failed", "dist:unknown-key"), (call, _causes(out[2]))
             assert _causes(out[-1])[-1] == "dist:unknown-key", (call, _causes(out[-1]))
         out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", f"wfailat {call}", _stage(lower),
                                   _stage(one_key), f"restart {N}", _stage(one_key)])
@@ -1911,8 +1911,9 @@ def test_case_322_a_rotation_or_an_install_trust_that_did_not_save_is_not_acted_
 def test_case_322_a_staging_an_abort_or_a_commit_that_did_not_save_leaves_the_node_as_the_store_is(host_check):
     """case_322: G1, A1, C4, the one rule for a failed write, the mesh half. A release is staged, aborted and committed
     while one write call in turn fails. A staging refused with dist:save-failed stages nothing, an abort refused that
-    way leaves the release staged, and a commit refused that way locks the node, which decides nothing until a
-    restart reads the store and finds the release active or still staged."""
+    way leaves the release staged, and a commit refused that way locks the node. No release decides until a restart
+    reads the store and finds the release active or still staged, and the node holds no fallback policy here, so
+    nothing decides."""
     staged = _release_steps21(BODIES[1], 1)[:2]
     policy = canon.sha256_hex(BODIES[1])
     seen = set()
@@ -1965,6 +1966,36 @@ def test_case_322_a_commit_whose_active_part_took_is_committed_whatever_write_fa
         else:
             seen.add("refused")
     assert seen == {"committed", "staged left", "refused"}, seen
+
+
+def test_case_322_a_node_locked_by_a_failed_write_says_so_and_a_restart_clears_it(host_check):
+    """case_322: Q5, C4, FB1, the lock of a failed write, the mesh half (round 7 S3). A commit whose write does not
+    take locks the node. Every refusal until a restart is dist:save-failed, never dist:floor-lost, which only a
+    provisioning clears. No release decides: the runtime is told so at once, and the fallback policy decides where one
+    is held. A restart reads the store and the node takes releases again."""
+    policy = canon.sha256_hex(BODIES[1])
+    outside = _release_steps21(BODIES[2], 3, replaces=policy)[:2]
+    seen = 0
+    for fallback in (True, False):
+        head = _commit_head() if fallback else [
+            *_node(), *_anchor(), f"provision {S} {N}", *_release_steps21(RELEASE, 1),
+            *_release_steps21(BODIES[1], 2, replaces=canon.sha256_hex(RELEASE))[:2]]
+        for call in range(1, 12):
+            out = _run21(host_check, [*head, f"wfailat {call}", f"commit {S} 2 {policy} 0 0 {N}", "runtime",
+                                      f"decide {N}", *outside, f"restart {N}", "runtime", *outside])
+            commit = _recs(out[-9])
+            if commit[-1]["state"] != "locked":
+                continue
+            seen += 1
+            assert _causes(out[-9]) == ["dist:save-failed"], (fallback, call, commit)
+            assert out[-8] == ("runtime - 1" if fallback else "runtime - 0"), (fallback, call, out[-8])
+            assert out[-7] == ("decide 0 0" if fallback else f"decide {causes.NAMES['dist:save-failed']} 0"), \
+                (fallback, call, out[-7])
+            assert set(_causes(out[-6]) + _causes(out[-5])) == {"dist:save-failed"}, (fallback, call)
+            assert out[-3].split()[1] in ("1", "2"), (fallback, call, out[-3])
+            assert "dist:floor-lost" not in _causes(out[-4]) + _causes(out[-2]) + _causes(out[-1]), (fallback, call)
+            assert _last(out[-1])["event"] == "staged", (fallback, call, _recs(out[-1]))
+    assert seen >= 6, seen
 
 
 def test_case_235_an_anchor_without_an_install_part_leaves_the_install_record(host_check):
