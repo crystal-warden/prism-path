@@ -892,8 +892,11 @@ the cause `dist:floor-lost` and no running release named, since a locked PEP rea
 leaves the PEP deciding under nothing its store does not hold, and the PEP never answers with the event of a change
 it did not save.
 
-**SF2.** In Python the call raises and in Rust it returns its error. The PEP's memory is as it was before the call
-and no state record is made. The C core answers `refused` with `dist:save-failed` and the statement's subject. It
+**SF2.** In Python the call raises and in Rust it returns its error, and the failed step makes no state record of its
+own. Memory holds a change exactly when the write it rests on took. A write that fails before that leaves memory as
+it was. One that fails after it leaves the change in force, as the next start finds it. That is a commit whose active
+record is written, which a start reports as `committed` and whose record Python may have made already, and a set whose
+record is written (SF4). The C core answers `refused` with `dist:save-failed` and the statement's subject. It
 does so for a floor override and an operator's answer (AF8, OP3, OP4), the apply of an install set, a staged
 install statement or install change statement, an `install.trust`, a revocation, a rotation, a controller
 statement, a time floor, a commit, a rollback and an abort. Small state is put back as it was.
@@ -901,18 +904,23 @@ statement, a time floor, a commit, a rollback and an abort. Small state is put b
 **SF3.** The C core has no room to put a release slot or the trust store back. So a commit, a rollback, a
 revocation, a rotation or a controller statement whose write does not take locks the PEP. This lock is not the lost
 floor of Q5. While it holds every refusal and every decision carries `dist:save-failed`, no release decides, the
-fallback policy decides where one is held (FB1), and the runtime is told so at once. A restart clears it. The start
+fallback policy decides where one is held (FB1), and the runtime is told so at once. Nothing writes the trust part
+while it holds, neither the node's time save nor a time floor, so a trust statement it refused never reaches the
+store. A restart clears it. The start
 reads the store and finishes or abandons a flip by its intent record (C4), and no provisioning is needed. A commit is
 durable once its active part is written. A staged part that does not take after that is no failed commit, so the
 release is `committed` and the start drops the staged copy left beside it. A provisioning that does not save locks
-the PEP as Q5 does, and only a provisioning clears that.
+the PEP and answers `dist:floor-lost`, as Q5 does. A restart reads what the store holds, which is the state before the
+provisioning when none of its writes took, and another provisioning clears it too.
 
 **SF4.** An install set whose install part is written and whose set part is not is in force, as a start holds it
 (IS10). The C core answers `dist:save-failed` for it and owes its `install-applied` or `install-widened` event (RC4,
 IS12). The next write of that set part that takes makes the event. That write is the resend of the statement, the
-staging of another statement or change statement of its kind, the clean up of a refused set, or a start that
-promotes the set. The apply of the next set of the kind makes it too, before that set's own event. So in C no set is
-in force without its event. Python and Rust make no event for a set whose apply failed after its record was written,
+staging of another statement or change statement of its kind, the clean up of a refused set, a start that promotes
+the set, or a provisioning whose new record keeps the set. A provisioning whose new record drops the set drops the
+owed event with it. The apply of the next set of the kind makes it too, before that set's own event. So in C no set
+is in force without its event after a write that fails and keeps nothing. A write that took and is answered as failed,
+or a power cut between a set part and its record, can still leave a set in force with no event. Python and Rust make no event for a set whose apply failed after its record was written,
 and that is open.
 
 ## 10. Revocation

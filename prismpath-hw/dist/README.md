@@ -30,8 +30,9 @@ machine refuses with `dist:save-failed` an override or an operator's `allow` who
 statement, an `install.trust`, a revocation, a rotation, a controller statement, a time floor, a commit, a rollback
 and an abort (SF2). A commit, a rollback or a trust statement whose write did not take locks the PEP until a restart.
 That lock answers `dist:save-failed`, tells the runtime that no release decides, and lets a held fallback policy
-decide (SF3). An install set in force whose set part did not save keeps its event owed until the part is written or
-the next set of its kind is applied (SF4).
+decide (SF3). An install set in force whose set part did not save keeps its event owed until a write of the part
+takes, a provisioning keeps the set, or the next set of its kind is applied. A provisioning that drops the set drops
+the event (SF4).
 
 Section 21 is built for `mesh`. The install record, the rate counts and the held and staged statement of each install
 kind are five more parts, each written to two media by `persist` and read back from the first copy that reads, the

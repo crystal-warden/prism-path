@@ -2712,7 +2712,8 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
     if (ceiling_dropped) pep->set_lost[PP_SET_CEILING] = 1;
     d->ceiling_mark = has && (d->install.sets[PP_SET_CEILING].held || ceiling_dropped);
     pep->locked = pep->held = 0;
-    pep->lock_cause = 0; /* a provisioning that does not save locks the PEP as a part that does not read (Q5) */
+    pep->lock_cause = 0; /* a provisioning that does not save locks the PEP with dist:floor-lost, as Q5 does, and a
+                          * restart reads what the store holds */
     pep->commit_due = 0;
     pep->epoch = 0;      /* H15, P3 */
     pep->time_taken = 0; /* H16: the kept statement went with the parts cleared above */
