@@ -45,7 +45,7 @@ READINGS = 40
 def _case(name: str, flow: str, seed: int) -> dict:
     graph = parse(flow)
     parts = quantizer.build_partitions(graph)
-    nodes = [node for node in sg.wire.decision_nodes(graph) if sg.spiral._node_fields(graph, node, parts)]
+    nodes = [node for node in sg.wire.decision_nodes(graph) if sg.spiral.node_fields(graph, node, parts)]
     pops = sg.populations(parts, seed, READINGS)
     readings = pops["uniform"][:READINGS // 2] + pops["boundary"][:READINGS // 2]
     return {"name": name, "flow": flow, "nodes": nodes,

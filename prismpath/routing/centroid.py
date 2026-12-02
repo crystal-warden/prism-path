@@ -27,7 +27,7 @@ from prismpath.kernel import predicates
 from prismpath.routing.router import EmbeddingRouter
 
 
-def _unit(vec):
+def unit(vec):
     import numpy as np
     norm = float(np.linalg.norm(vec))
     return vec / norm if norm else vec
@@ -57,10 +57,10 @@ class CentroidRouter(EmbeddingRouter):
         for prior, condition in zip(priors, conds):
             count_val = self._counts.get(condition, 0)
             if count_val == 0:
-                out.append(_unit(np.asarray(prior, dtype="float32")))
+                out.append(unit(np.asarray(prior, dtype="float32")))
             else:                                             # James-Stein-style shrink toward the prior
                 blended = (self._prior * prior + count_val * self._centroids[condition]) / (self._prior + count_val)
-                out.append(_unit(blended))
+                out.append(unit(blended))
         return np.asarray(out, dtype="float32")
 
     @classmethod
@@ -103,7 +103,7 @@ def record_condition(rec: dict, graphs: dict) -> Optional[str]:
     return None
 
 
-def _decision_items(records: List[dict], graphs: dict):
+def decision_items(records: List[dict], graphs: dict):
     """Keep records that are real semantic decisions (node has >=2 semantic edges, label is one of
     them). Returns [(record, sem_edges, correct_index)]."""
     items = []
@@ -127,7 +127,7 @@ def cross_validate(records: List[dict], graphs: Optional[dict] = None, flows_dir
     from collections import defaultdict
     import numpy as np
     graphs = graphs if graphs is not None else load_graphs(records, flows_dir)
-    items = _decision_items(records, graphs)
+    items = decision_items(records, graphs)
     if not items:
         return {}
     outs = [item[0]["outcome"] for item in items]
@@ -144,14 +144,14 @@ def cross_validate(records: List[dict], graphs: Optional[dict] = None, flows_dir
         for index in train:                                   # centroid = mean train outcome for the correct edge
             _rec, sem, correct_index = items[index]
             by_cond[sem[correct_index][1]].append(outcome_passage_vecs[index])
-        train_centroids = {condition: _unit(np.mean(vecs, axis=0)) for condition, vecs in by_cond.items()}
+        train_centroids = {condition: unit(np.mean(vecs, axis=0)) for condition, vecs in by_cond.items()}
         train_counts = {condition: len(vecs) for condition, vecs in by_cond.items()}
         for index in test:
             record, sem, correct_index = items[index]
             edge_conditions = [condition for _, condition in sem]
             baseline_choice = int(np.argmax(embedder.cosine(outcome_query_vecs[index], np.asarray([condition_vecs[condition] for condition in edge_conditions]))[0]))
-            shrunk_vecs = [(_unit(condition_vecs[condition]) if train_counts.get(condition, 0) == 0
-                            else _unit((prior_weight * condition_vecs[condition] + train_counts[condition] * train_centroids[condition]) / (prior_weight + train_counts[condition])))
+            shrunk_vecs = [(unit(condition_vecs[condition]) if train_counts.get(condition, 0) == 0
+                            else unit((prior_weight * condition_vecs[condition] + train_counts[condition] * train_centroids[condition]) / (prior_weight + train_counts[condition])))
                            for condition in edge_conditions]
             centroid_choice = int(np.argmax(embedder.cosine(outcome_passage_vecs[index], np.asarray(shrunk_vecs))[0]))
             for key in (record.get("stratum", "?"), "ALL"):
@@ -180,6 +180,10 @@ def build_centroids(records: List[dict], graphs: dict) -> Tuple[Dict[str, Any], 
     centroids, counts = {}, {}
     for condition, outs in by_cond.items():
         vecs = embedder.embed(outs, is_query=False)
-        centroids[condition] = _unit(np.mean(vecs, axis=0).astype("float32"))
+        centroids[condition] = unit(np.mean(vecs, axis=0).astype("float32"))
         counts[condition] = len(outs)
     return centroids, counts
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_decision_items = decision_items
+_unit = unit

@@ -87,7 +87,7 @@ def mixed_radix_gray(radices: List[int]) -> Iterator[Tuple[int, ...]]:
         yield tuple(digits)
 
 
-def _node_fields(graph, node: str, parts: Dict[str, "q.FieldPartition"]) -> List[str]:
+def node_fields(graph, node: str, parts: Dict[str, "q.FieldPartition"]) -> List[str]:
     """The decision-relevant fields this node actually routes on (canonical sorted order)."""
     seen: List[str] = []
     for _target, cond in graph.nodes[node].edges:
@@ -113,7 +113,7 @@ class SpiralLayout:
         self.graph = graph
         self.node = node
         self.parts = quantizer.build_partitions(graph)
-        self.fields = _node_fields(graph, node, self.parts)
+        self.fields = node_fields(graph, node, self.parts)
         if not self.fields:
             raise ValueError(f"node {node!r} routes on no decision-relevant fields  -  nothing to pack")
         self.radices = [self.parts[field].n for field in self.fields]
@@ -235,3 +235,6 @@ class SpiralLayout:
                 "bands": [{"route": route, "base": self.band_base[band], "width": self.band_width[band]}
                           for band, route in enumerate(self.routes)],
                 "size": self.size, "cells": cells}
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_node_fields = node_fields

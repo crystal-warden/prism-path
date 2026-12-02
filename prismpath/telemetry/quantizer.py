@@ -102,7 +102,7 @@ def condition_atoms(cond: str) -> List[Tuple[str, str, Any]]:
     body = predicates.expr_ast(cond)
     if body is None:
         return []
-    return atoms_of(level_m._desugar_chains(body))
+    return atoms_of(level_m.desugar_chains(body))
 
 
 # ----------------------------------------------------------------- per-field partitions

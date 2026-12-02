@@ -247,17 +247,17 @@ FIXTURES.append({
 
 def _run_fixture(fx):
     import numpy as np
-    from prismpath.routing.lockfile import _decode_vec
+    from prismpath.routing.lockfile import decode_vec
 
     conds = {}
     for text, b64 in fx["lock"]["conditions"].items():
-        conds[text] = _decode_vec(b64)
+        conds[text] = decode_vec(b64)
     if "centroids" in fx["lock"]:
         for text, pin in fx["lock"]["centroids"].items():
-            conds[text] = _decode_vec(pin["vec"])
+            conds[text] = decode_vec(pin["vec"])
     router = LockedEmbeddingRouter(conds)
 
-    embed_map = {text: _decode_vec(b64) for text, b64 in fx["embedMap"].items()}
+    embed_map = {text: decode_vec(b64) for text, b64 in fx["embedMap"].items()}
 
     from prismpath.routing import embedder as emb_mod
     _orig_embed = emb_mod.embed

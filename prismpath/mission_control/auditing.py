@@ -105,7 +105,7 @@ class AnchorReq(_Body):
 
 
 # --------------------------------------------------------------------------- helpers
-def _refusal(refused: evidence.EvidenceRefused) -> JSONResponse:
+def refusal(refused: evidence.EvidenceRefused) -> JSONResponse:
     status = STATUS_OF.get(refused.reason, 400)
     return JSONResponse(status_code=status, content={"error": {"code": status, "message": str(refused),
                                                                "reason": refused.reason}})
@@ -139,7 +139,7 @@ def _read(call):
     try:
         return call()
     except evidence.EvidenceRefused as refused:
-        return _refusal(refused)
+        return refusal(refused)
 
 
 # --------------------------------------------------------------------------- endpoints
@@ -232,3 +232,6 @@ def anchor(req: AnchorReq):
 def cause_registry():
     """The cause registry in code order with its hash: what the page decodes a cause from."""
     return causes_view.registry()
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_refusal = refusal

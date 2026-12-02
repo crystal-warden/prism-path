@@ -83,7 +83,7 @@ META_VERSION = "io.modelcontextprotocol/protocolVersion"
 PARSE_ERROR, INVALID_REQUEST = -32700, -32600
 
 
-class _Repeated(ValueError):
+class Repeated(ValueError):
     pass
 
 
@@ -91,7 +91,7 @@ def _pairs(pairs):
     out = {}
     for key, value in pairs:
         if key in out:
-            raise _Repeated(key)
+            raise Repeated(key)
         out[key] = value
     return out
 
@@ -224,7 +224,7 @@ def rpc_error(code: int, message: str) -> Dict[str, Any]:
     return {"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}}
 
 
-def _encode(message: Any) -> bytes:
+def encode_message(message: Any) -> bytes:
     return json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
 
 
@@ -261,18 +261,18 @@ class Proxy:
         body = line.rstrip(b"\r\n")
         try:
             message = parse_message(body)
-        except _Repeated:
-            self.to_client(_encode(rpc_error(INVALID_REQUEST, "a message with a repeated key is not forwarded")))
+        except Repeated:
+            self.to_client(encode_message(rpc_error(INVALID_REQUEST, "a message with a repeated key is not forwarded")))
             return
         except ValueError:
-            self.to_client(_encode(rpc_error(PARSE_ERROR, "the line is not one JSON value in UTF-8")))
+            self.to_client(encode_message(rpc_error(PARSE_ERROR, "the line is not one JSON value in UTF-8")))
             return
         if isinstance(message, dict):
             if _is_call(message):
                 answer = self._withheld(message)
                 if answer is not None:
                     if answer:
-                        self.to_client(_encode(answer))
+                        self.to_client(encode_message(answer))
                     return
             self.to_child(line if line.endswith(b"\n") else line + b"\n")
             return
@@ -290,11 +290,11 @@ class Proxy:
             if len(forward) == len(message):
                 self.to_child(line if line.endswith(b"\n") else line + b"\n")
             elif forward:
-                self.to_child(_encode(forward))
+                self.to_child(encode_message(forward))
             if answers:
-                self.to_client(_encode(answers))
+                self.to_client(encode_message(answers))
             return
-        self.to_client(_encode(rpc_error(INVALID_REQUEST, "the message is not a JSON-RPC object or batch")))
+        self.to_client(encode_message(rpc_error(INVALID_REQUEST, "the message is not a JSON-RPC object or batch")))
 
 
 def _relay(source: BinaryIO, proxy: Proxy, done: threading.Event) -> None:
@@ -373,6 +373,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if governor.failure:
         sys.stderr.write(f"prismpath mcp proxy: every tools/call will be refused: {governor.failure}\n")
     return serve(command, governor, sys.stdin.buffer, sys.stdout.buffer, args.keys)
+
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_Repeated = Repeated
+_encode = encode_message
 
 
 if __name__ == "__main__":

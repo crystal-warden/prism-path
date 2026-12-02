@@ -134,7 +134,7 @@ def stage(settings: dict, credential: Optional[str], base: str = STAGE_BASE) -> 
         config = root / "config"
         config.mkdir(mode=0o700)
         path = config / "settings.json"
-        path.write_text(commands._settings_text(settings))
+        path.write_text(commands.settings_text(settings))
         os.chmod(path, 0o444)
         client = config / HOOK_CLIENT_NAME
         shutil.copyfile(hook_client.__file__, client)
@@ -287,7 +287,7 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
         if on_start:
             on_start(proc.pid)
         if follow is not None:                   # C6: a lapse or a revocation of the home's release ends it
-            agent_home.register_session(home_dir, proc.pid, commands._sha256_hex(policy.image))
+            agent_home.register_session(home_dir, proc.pid, commands.sha256_hex(policy.image))
         try:
             status = _wait(proc)
         finally:

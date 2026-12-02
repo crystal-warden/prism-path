@@ -99,7 +99,7 @@ def subject_of(statement: dict) -> Tuple[str, str, Optional[int]]:
     """(format, statement hash, seq) of a statement the witness can read, or Refused."""
     fmt = statement.get("format") if isinstance(statement, dict) else None
     if fmt == rs.STATEMENT_FORMAT:
-        if not rs._well_formed(statement, statement.get("log")):
+        if not rs.well_formed(statement, statement.get("log")):
             raise Refused("bad_format", "the statement is not a well formed prismpath-root-statement/3")
         return fmt, rs.statement_hash(statement), statement["seq"]
     if fmt == CORE_RUN_ROOT_FORMAT:
@@ -116,7 +116,7 @@ def _statement_signature_ok(statement: dict) -> bool:
     if rs.key_id_of(bytes.fromhex(statement["public_key"])) != statement["key_id"]:
         return False
     if statement["format"] == rs.STATEMENT_FORMAT:
-        return rs._verify_signature(statement)
+        return rs.verify_signature(statement)
     return _verify(statement["public_key"], statement["sig"], _core_run_signed_bytes(statement))
 
 
@@ -190,7 +190,7 @@ class Witness:
                        "statement_sha256": digest, "log": statement["log"], "seq": seq,
                        "leaves": statement["leaves"], "root": statement["root"], "signer_key_id": statement["key_id"],
                        "witness_key_id": self.key.key_id, "witness_public_key": self.key.public_raw.hex(),
-                       "time_us": int(time_us) if time_us is not None else rs._now_us()}
+                       "time_us": int(time_us) if time_us is not None else rs.now_us()}
         cosignature["sig"] = self.key.sign(signed_bytes(cosignature)).hex()
         self._save()
         return cosignature
