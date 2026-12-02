@@ -374,7 +374,9 @@ the floor, which implies the committed release id. It changes nothing and the PE
 **Q5.** A PEP whose floor cannot be read is locked. It admits no release, decides nothing beyond what
 section 21 installs (AF1, FB1) and reports
 `dist:floor-lost`. Only a provisioning step clears it. On cFS the mission chooses the response with
-`PRISMPATH_APP_PLATFORM_LOST_FLOOR`, and `PP_LOST_FLOOR_LOCK` stays the default.
+`PRISMPATH_APP_PLATFORM_LOST_FLOOR`, and `PP_LOST_FLOOR_LOCK` stays the default. The C core also locks a PEP
+whose write did not take, and that lock is not this one. It reports `dist:save-failed` and a restart clears it
+(SF3).
 
 ## 7. Clocks
 
@@ -529,7 +531,7 @@ A PEP runs one machine per stream it follows. The states are these.
 | `no-policy` | Nothing is active. Every decision is a refusal with `dist:policy-lapsed` or the PEP's own fail closed cause, but for a request an action floor allows (AF1) |
 | `active` | One release is active |
 | `staged` | A release is verified and held beside whatever is active. It is a sub state of the two above |
-| `locked` | The floor is lost (Q5) |
+| `locked` | The floor is lost (Q5), or in C a write did not take and the PEP waits for a restart (SF3) |
 | `fallback` | No release is active and the installed fallback policy decides (FB1). It is a sub state of `no-policy` and of `locked` |
 | `reconciling` | The active record is durable and the runtime may run something else (C6). The action floor still answers, the fallback policy decides once the runtime is withdrawn, and every other decision is a refusal with `dist:reconciling` (C8) |
 
@@ -884,6 +886,35 @@ before it sent it reports the transition in no record of its own. The controller
 FB1). When the runtime does not withdraw, the locked PEP tries again at every tick and start. Its records carry the entry of H14 with
 the cause `dist:floor-lost` and no running release named, since a locked PEP reads no active record.
 
+### 9.6 A write that does not take
+
+**SF1.** A PEP holds a change in memory only once the write it rests on is durable. A write that does not take
+leaves the PEP deciding under nothing its store does not hold, and the PEP never answers with the event of a change
+it did not save.
+
+**SF2.** In Python the call raises and in Rust it returns its error. The PEP's memory is as it was before the call
+and no state record is made. The C core answers `refused` with `dist:save-failed` and the statement's subject. It
+does so for a floor override and an operator's answer (AF8, OP3, OP4), the apply of an install set, a staged
+install statement or install change statement, an `install.trust`, a revocation, a rotation, a controller
+statement, a time floor, a commit, a rollback and an abort. Small state is put back as it was.
+
+**SF3.** The C core has no room to put a release slot or the trust store back. So a commit, a rollback, a
+revocation, a rotation or a controller statement whose write does not take locks the PEP. This lock is not the lost
+floor of Q5. While it holds every refusal and every decision carries `dist:save-failed`, no release decides, the
+fallback policy decides where one is held (FB1), and the runtime is told so at once. A restart clears it. The start
+reads the store and finishes or abandons a flip by its intent record (C4), and no provisioning is needed. A commit is
+durable once its active part is written. A staged part that does not take after that is no failed commit, so the
+release is `committed` and the start drops the staged copy left beside it. A provisioning that does not save locks
+the PEP as Q5 does, and only a provisioning clears that.
+
+**SF4.** An install set whose install part is written and whose set part is not is in force, as a start holds it
+(IS10). The C core answers `dist:save-failed` for it and owes its `install-applied` or `install-widened` event (RC4,
+IS12). The next write of that set part that takes makes the event. That write is the resend of the statement, the
+staging of another statement or change statement of its kind, the clean up of a refused set, or a start that
+promotes the set. The apply of the next set of the kind makes it too, before that set's own event. So in C no set is
+in force without its event. Python and Rust make no event for a set whose apply failed after its record was written,
+and that is open.
+
 ## 10. Revocation
 
 A revocation list is cumulative. Each one replaces the one before.
@@ -969,7 +1000,8 @@ on a PEP without a clock. A deployment that chose HOLD (X6) has given this bound
 keeps only what X8 and X9 state.
 
 **X3.** A PEP in `no-policy` or `locked` allows nothing. The cause on its receipts is
-`dist:policy-lapsed`, or `dist:floor-lost` when locked. The two exceptions are signed by the engineer
+`dist:policy-lapsed`, or `dist:floor-lost` when locked, and `dist:save-failed` when locked by a write that did not
+take (SF3). The two exceptions are signed by the engineer
 and never by the authority. An action floor allows what it allows in every state (AF1), and a PEP with a
 fallback policy decides under it (FB1). A reconciling PEP allows nothing beyond these either, its
 fallback policy decides only once its runtime is withdrawn, and its cause is `dist:reconciling` (C8).
@@ -1655,7 +1687,7 @@ written. If another change lands first the numbers move up together and the name
 | 167 | `dist:floor-broad` | envelope | An action floor with a default or catch all, a rule that names no one action or lacks a required test, a test of a field that is not independent, or more rules or entries than its bound |
 | 168 | `dist:answer-unbound` | authority | An operator's answer that names no open escalation of this PEP, or one already answered |
 | 169 | `dist:reconciling` | state | A decision the action floor and the fallback policy leave, a commit or a rollback asked of a PEP whose runtime may not run what it holds (C6), and the controller's finding for it |
-| 170 | `dist:save-failed` | state | A floor override or an operator's answer `allow` refused because the write that saves its count or its answered mark before the PEP acts did not take (AF8, OP3, OP4) |
+| 170 | `dist:save-failed` | state | A step refused because a write the PEP makes before it acts did not take. That is a floor override or an operator's answer `allow` whose count or answered mark did not save (AF8, OP3, OP4), and in C also the apply of an install set, a staged install statement or install change statement, an `install.trust`, a revocation, a rotation, a controller statement, a time floor, a commit, a rollback and an abort (SF2). It is also the cause of every refusal and decision of a C PEP locked by such a write, until a restart (SF3) |
 
 Reused as they are. `sig:invalid` (2), `sig:revoked-key` (3), `wire:codebook-mismatch` (51),
 `document:not-canonical` (103), and the causes of the artifact checks of section 3.
@@ -2489,7 +2521,7 @@ clears bit 4 and reports `committed`. Going from the fallback policy to a releas
 to a policy, so the release is larger (section 9.4) and needs a widening statement whose `from` is empty.
 The policy hash of the fallback policy is never the PEP's active policy hash, in W1, in W2, in W4 or in a
 state record. A `locked` PEP stays under its fallback policy until a provisioning step clears the lock
-(P3).
+(P3), or until a restart clears the lock of a write that did not take (SF3).
 
 **FB6.** HOLD and a fallback policy may both be set on a `mesh` or `cfs` target, and X6 alone decides
 what happens at expiry. Under HOLD the PEP is held (X7) and is not under its fallback policy. When a
