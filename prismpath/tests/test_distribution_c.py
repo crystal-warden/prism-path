@@ -1872,6 +1872,27 @@ def test_case_322_a_set_in_force_after_a_failed_write_always_has_its_install_eve
             events = [one["event"] for line in (out[-3], out[-1]) for one in _recs(line)]
             assert events.count("install-widened") == 1 and "install-applied" in events, (call, events)
     assert seen == {"fallback", "withdrawal"}, seen
+    # round 8 S1: a provisioning writes the set parts too. With the same anchor it makes the owed event once, and with
+    # a key set that shares no key it drops the set and the event with it, so the new key set's first fallback policy
+    # has its own event alone
+    other = _anchor(("L", "M"), seq=1, fingerprint=hashlib.sha256(b"second anchor").hexdigest())
+    first_of_new = _install("install.fallback", FALLBACK, seq=1, signers=("L", "M"))
+    seen = set()
+    for call in range(1, 9):
+        out = _run21(host_check, [*head, f"wfailat {call}", _stage(wider_fallback), "held", *_anchor(),
+                                  f"provision {S} {N}", f"restart {N}", _stage(wider_fallback)])
+        if "dist:save-failed" in _causes(out[-5]) and out[-4].split()[2] == _envelope_id(wider_fallback[0]):
+            seen.add("same anchor")
+            events = [one["event"] for line in (out[-5], out[-3], out[-2], out[-1]) if line.startswith("records")
+                      for one in _recs(line)]
+            assert events.count("install-widened") == 1, (call, events)
+        out = _run21(host_check, [*head, f"wfailat {call}", _stage(wider_fallback), "held", *other,
+                                  f"provision {S} {N}", _stage(first_of_new)])
+        if "dist:save-failed" in _causes(out[-4]) and out[-3].split()[2] == _envelope_id(wider_fallback[0]):
+            seen.add("disjoint keys")
+            events = [one["event"] for one in _recs(out[-2]) + _recs(out[-1])]
+            assert events.count("install-widened") == 1, (call, events)
+    assert seen == {"same anchor", "disjoint keys"}, seen
 
 
 def _causes(line: str) -> list:

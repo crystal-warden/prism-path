@@ -2720,9 +2720,17 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
         pep->locked = 1;
         return PP_CAUSE_SAVE_FAILED;
     }
+    /* RC4, IS12, SF4: the provisioning wrote every set part. A set the new record keeps is in force and its owed event
+     * is made now, and the owed event of a set it drops is owed no more */
+    for (int k = 0; k < PP_SETS; k++) {
+        if (!pep->unreported[k]) continue;
+        int stands_out = pep->unreported[k] == 2;
+        pep->unreported[k] = 0;
+        if (has && keeps) pp_report_applied(pep, k, stands_out);
+    }
     pep->message = 0;
-    size_t kept = 0; /* P3: provisioning reports as its own event, and a statement it brought that was refused keeps its
-                      * record, the last one its staging made */
+    size_t kept = pep->n_out; /* P3: provisioning reports as its own event, and a statement it brought that was
+                               * refused keeps its record, the last one its staging made, after any owed event */
     for (size_t k = 0; k < n_brought; k++) {
         pep->n_out = kept;
         if (pp_stage_one(pep, brought[k].sealed, brought[k].sealed_len, brought[k].body, brought[k].body_len) &&
