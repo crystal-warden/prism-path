@@ -1277,11 +1277,11 @@ def test_case_163_236_the_roles_are_apart_at_the_anchor_and_after(host_check):
                           release=env.release_id([("policy.ppt", canon.sha256_hex(RELEASE))]), targets=("mesh",),
                           widens=True, signer="J")
     revocation = _dist.trust_statement("trust.revocation", _dist.revocation(), seq=1, signers=("J",), targets=("mesh",))
-    rotation = _dist.trust_statement("trust.rotation", _dist.rotation(_pub("B").hex()), seq=1, signers=("J", "B"),
+    rotation = _dist.trust_statement("trust.rotation", _dist.rotation("B"), seq=1, signers=("J", "B"),
                                      targets=("mesh",))
-    adds_install = _dist.trust_statement("trust.rotation", _dist.rotation(_pub("K").hex()), seq=1, signers=("A", "K"),
+    adds_install = _dist.trust_statement("trust.rotation", _dist.rotation("K"), seq=1, signers=("A", "K"),
                                          targets=("mesh",))
-    adds_retired = _dist.trust_statement("trust.rotation", _dist.rotation(_pub("L").hex()), seq=1, signers=("A", "L"),
+    adds_retired = _dist.trust_statement("trust.rotation", _dist.rotation("L"), seq=1, signers=("A", "L"),
                                          targets=("mesh",))
     drop_l = _install("install.trust", _trust_body(("J", "K"), 2), seq=1, signers=("J", "K", "L"), widens=False)
     out = _run21(host_check, [
@@ -1292,10 +1292,10 @@ def test_case_163_236_the_roles_are_apart_at_the_anchor_and_after(host_check):
         *_anchor(("J", "K", "L")), f"provision {S} {N}",
         f"stage {release.hex()} {RELEASE.hex()} {N}", f"stage {widening.hex()} {statement.hex()} {N}",
         f"stage {revocation.hex()} {_dist.revocation().hex()} {N}",
-        f"stage {rotation.hex()} {_dist.rotation(_pub('B').hex()).hex()} {N}",
+        f"stage {rotation.hex()} {_dist.rotation('B').hex()} {N}",
         _stage(drop_l),
-        f"stage {adds_install.hex()} {_dist.rotation(_pub('K').hex()).hex()} {N}",
-        f"stage {adds_retired.hex()} {_dist.rotation(_pub('L').hex()).hex()} {N}"])
+        f"stage {adds_install.hex()} {_dist.rotation('K').hex()} {N}",
+        f"stage {adds_retired.hex()} {_dist.rotation('L').hex()} {N}"])
     assert out[:4] == [f"provision-refused {causes.NAMES['dist:rotation-invalid']}"] * 4
     assert _last(out[4])["event"] == "provisioned"
     assert [_refused(line)[0] for line in out[5:9]] == ["dist:unknown-key"] * 4
@@ -1470,9 +1470,9 @@ def test_case_221_224_233_operator_keys_are_kept_apart_and_never_used_on_a_mesh_
     install provisioning drops an operator key, and an answer that key signs is dist:target-mismatch."""
     floor = _install("install.floor", FLOOR, seq=1, signers=("O",))
     release = _dist.seal("policy.ppt", RELEASE, seq=1, targets=("mesh",), widens=True, signer="O")
-    adds_op = _dist.trust_statement("trust.rotation", _dist.rotation(_pub("O").hex()), seq=1, signers=("A", "O"),
+    adds_op = _dist.trust_statement("trust.rotation", _dist.rotation("O"), seq=1, signers=("A", "O"),
                                     targets=("mesh",))
-    adds_retired_op = _dist.trust_statement("trust.rotation", _dist.rotation(_pub("P").hex()), seq=1,
+    adds_retired_op = _dist.trust_statement("trust.rotation", _dist.rotation("P"), seq=1,
                                             signers=("A", "P"), targets=("mesh",))
     both = canon.canon2_bytes({"encoding": "canon/2", "format": "prismpath.dist-install-trust/1",
                                "keys": sorted([_pub("J").hex(), _pub("K").hex(), _pub("Q").hex()]),
@@ -1486,10 +1486,10 @@ def test_case_221_224_233_operator_keys_are_kept_apart_and_never_used_on_a_mesh_
         _stage(_install("install.trust", _trust_body(("J", "K", "L"), 2, ("O", "P")), seq=1, signers=("J", "K", "P"))),
         _stage(_install("install.trust", _trust_body(("J", "L"), 2, ("K", "O", "P")), seq=2, signers=("J", "L"))),
         _stage(floor), f"stage {release.hex()} {RELEASE.hex()} {N}",
-        f"stage {adds_op.hex()} {_dist.rotation(_pub('O').hex()).hex()} {N}",
+        f"stage {adds_op.hex()} {_dist.rotation('O').hex()} {N}",
         _stage(_install("install.trust", _trust_body(("J", "K", "L"), 2, ("O",)), seq=2, signers=("J", "K"),
                         widens=False)),
-        f"stage {adds_retired_op.hex()} {_dist.rotation(_pub('P').hex()).hex()} {N}",
+        f"stage {adds_retired_op.hex()} {_dist.rotation('P').hex()} {N}",
         _stage(_install("install.trust", both, seq=3, signers=("J", "K", "Q"))),
         _stage(_install("install.trust", _trust_body(("J", "K"), 2, ("O",)), seq=3, signers=("J", "K"), widens=False)),
         _stage(_install("install.trust", _trust_body(("J", "K"), 2, ("L", "O")), seq=4, signers=("J", "K", "L"))),
@@ -2329,12 +2329,12 @@ def test_case_172_the_authority_s_revocation_never_reaches_an_install_statement(
     floor = _install("install.floor", FLOOR, seq=1)
     body = _dist.revocation(keys=[_kid("J")], envelopes=[_envelope_id(floor[0])], policies=[canon.sha256_hex(FLOOR)])
     revocation = _dist.trust_statement("trust.revocation", body, seq=1, signers=("A",), targets=("mesh",))
-    rotation = _dist.trust_statement("trust.rotation", _dist.rotation(_pub("B").hex(), _kid("K")), seq=2,
+    rotation = _dist.trust_statement("trust.rotation", _dist.rotation("B", "K"), seq=2,
                                      signers=("A", "B"), targets=("mesh",))
     out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", _stage(floor),
                               f"stage {revocation.hex()} {body.hex()} {N}", f"ask {N} {_regs(3)} -",
                               _stage(_install("install.fallback", FALLBACK, seq=1)),
-                              f"stage {rotation.hex()} {_dist.rotation(_pub('B').hex(), _kid('K')).hex()} {N}"])
+                              f"stage {rotation.hex()} {_dist.rotation('B', 'K').hex()} {N}"])
     assert _last(out[2])["event"] == "trust-applied"
     assert _ask(out[3])["basis"] == "floor"
     assert _last(out[4])["event"] == "install-widened"
