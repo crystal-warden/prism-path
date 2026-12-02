@@ -2703,9 +2703,9 @@ impl<A: Adapter> Pep<A> {
             cause = Some(SEQ_REPLAY.to_string()); // R4: below a floor a revocation raised
         }
         if cause.is_none() && !self.inside_ceiling(&kept) {
-            // CL2: the kept release is dropped
-            self.previous = None;
+            // CL2: the kept release is dropped, once written
             self.write_active(self.active.as_ref(), None)?;
+            self.previous = None;
             self.keep_blobs();
             return self.refuse(ABOVE_CEILING, vec![("seq", json!(kept.seq))]);
         }

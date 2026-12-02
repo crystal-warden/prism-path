@@ -1270,6 +1270,24 @@ fn case_322_a_ceiling_that_heals_a_lost_one_is_not_lost_when_its_staged_write_fa
     assert_eq!(stage_release(&mut point, &image(6), 2).event, "staged");
 }
 
+/// case_322: RB1, CL2, the one rule for a failed write, the `host` half: a rollback to a kept release above the
+/// ceiling drops it, and the write of active.json that says so fails. The PEP still keeps the release, as the disk
+/// does, and the rollback asked again is `dist:above-ceiling`.
+#[test]
+fn case_322_a_kept_release_dropped_while_its_record_cannot_be_written_is_still_kept() {
+    let mut point = Installer::new("322wg", 2);
+    point.commit(&image(5), &at(1));
+    point.commit(&image(6), &at(2));
+    assert!(point.pep.previous().is_some());
+    assert_eq!(point.send(&ceiling_set(&[&image(6)], &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
+    let active = point.state_dir().join("dist").join("active.json");
+    let failed = with_unwritable(&mut point, active, |point| point.pep.rollback().is_err());
+    assert!(failed && point.pep.previous().is_some());
+    let rolled = point.pep.rollback().unwrap();
+    assert_eq!(point.read(&rolled).cause.as_deref(), Some("dist:above-ceiling"));
+    assert!(point.pep.previous().is_none());
+}
+
 /// case_227: IS13, IS6, P3. A PEP with an install threshold of 1, a floor of section 6 at 7, a time floor a day ahead
 /// of its clock and an action floor at `seq` 2 applies an install provisioning with an action floor at 3 with event
 /// `install-applied` and its floor of section 6, trust sequence and time floor unchanged; the same again changes
