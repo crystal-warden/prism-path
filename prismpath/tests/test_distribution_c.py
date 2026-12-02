@@ -2019,6 +2019,37 @@ def test_case_322_a_node_locked_by_a_failed_write_says_so_and_a_restart_clears_i
     assert seen >= 6, seen
 
 
+def _trust_steps() -> dict:
+    """A rotation that adds B, a revocation of the key R and a controller statement that names D, each one step."""
+    added = _dist.rotation("B")
+    rotation = _dist.trust_statement("trust.rotation", added, seq=1, signers=("A", "B"), targets=("mesh",))
+    revoked = _revoke(1, N, keys=[_dist.key_id("R")])
+    named = _dist.controller_key("D")
+    controller = _dist.trust_statement("trust.controller", named, seq=1, signers=("A",), targets=("mesh",))
+    return {"rotation": f"stage {rotation.hex()} {added.hex()} {N}", "revocation": f"stage {revoked[1]} {revoked[2]} {N}",
+            "controller statement": f"stage {controller.hex()} {named.hex()} {N}"}
+
+
+def test_case_322_a_trust_statement_refused_by_a_failed_write_never_reaches_the_store(host_check):
+    """case_322: B2, R3, O1, K7, SF3, the mesh half (round 8 S2). A rotation, a revocation and a controller statement
+    each have their trust part write fail, which locks the node with the refused trust store in memory. The node then
+    saves its time, as its tick does. The store still holds the trust sequence before the statement, a restart reads
+    it, and the statement sent again is applied with its own trust-applied record."""
+    seen = set()
+    for name, step in _trust_steps().items():
+        for call in range(1, 5):
+            out = _run21(host_check, [*_commit_head(), f"wfailat {call}", step, "wfailat 0", "trustseq",
+                                      f"savetime {N + 5}", "trustseq", f"restart {N}", "trustseq", step])
+            if _recs(out[-6])[-1]["state"] != "locked":
+                continue
+            seen.add(name)
+            assert out[-5] == "trustseq 1 0", (name, call, out[-5])        # memory holds what the store refused
+            assert out[-4] == "trustseq 1 0", (name, call, out[-4])        # and the time save does not write it
+            assert out[-2] == "trustseq 0 0", (name, call, out[-2])
+            assert [one["event"] for one in _recs(out[-1])] == ["trust-applied"], (name, call, _recs(out[-1]))
+    assert seen == set(_trust_steps()), seen
+
+
 def test_case_235_an_anchor_without_an_install_part_leaves_the_install_record(host_check):
     """case_235: P4, P2, K4, the mesh half. An anchor whose `keys` holds an entry in the role `install` is
     dist:bad-format. A PEP that holds an install record is provisioned with a `/1` anchor and with a `/2` anchor with no

@@ -2152,6 +2152,13 @@ static void pp_lock_unsaved(pp_pep_machine *pep) {
     pp_runtime(pep);
 }
 
+/* The trust part, written unless the PEP is locked by a failed write. That lock holds in memory a trust store the
+ * store refused (a revocation, a rotation, a controller statement), and no later write may put it there before a
+ * restart reads the store again (SF3). Memory is then ahead of the store only by a time floor, which is stricter. */
+static int pp_persist_trust(pp_pep_machine *pep) {
+    return pep->lock_cause ? 0 : pp_persist(pep, PP_PART_TRUST);
+}
+
 /* The cause a locked PEP answers: dist:save-failed for the lock of a failed write, dist:floor-lost otherwise (Q5). */
 static uint8_t pp_locked_cause(const pp_pep_machine *pep) {
     return pep->lock_cause ? pep->lock_cause : PP_CAUSE_FLOOR_LOST;
@@ -3460,7 +3467,7 @@ static uint8_t pp_stage_one(pp_pep_machine *pep, const uint8_t *sealed, size_t s
     else if (verdict->has_time_floor && d->trust_reads && verdict->time_floor > d->trust.time_floor) {
         long long before = d->trust.time_floor;
         d->trust.time_floor = verdict->time_floor; /* V13, T1, held once it is written */
-        if (pp_persist(pep, PP_PART_TRUST) != 0) {
+        if (pp_persist_trust(pep) != 0) {
             d->trust.time_floor = before;
             cause = PP_CAUSE_SAVE_FAILED;
         }
@@ -3758,7 +3765,7 @@ void pp_pep_record(pp_pep_machine *pep, uint8_t event, long long now) {
 void pp_pep_save_time(pp_pep_machine *pep, long long now) {
     if (!pep->d.provisioned || !pep->d.trust_reads || now <= pep->d.trust.time_floor) return;
     pep->d.trust.time_floor = now;
-    pp_persist(pep, PP_PART_TRUST);
+    (void)pp_persist_trust(pep);
 }
 
 /* ------------------------------------------------------------------ the controller statement (H9, H16) */
@@ -3822,7 +3829,7 @@ static void pp_freshen(pp_pep_machine *pep, const pp_controller_statement *st, c
         pep->time_taken = 1; /* once per start, from no other statement */
         if (expires - t->fresh > t->time_floor) {
             t->time_floor = expires - t->fresh;
-            pp_persist(pep, PP_PART_TRUST);
+            (void)pp_persist_trust(pep);
         }
     }
     long long time = pp_time(pep);

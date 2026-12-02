@@ -222,6 +222,8 @@ static void print_decision(const pp_decision *d) {
  *   pepid                               H1: "pepid <hex>"
  *   runtime                             what the runtime hook was told last: "runtime <release seq or -> <fallback
  *                                       policy 1 or 0>"
+ *   savetime <now>                      the node's periodic save of its time (pp_pep_save_time)
+ *   trustseq                            "trustseq <trust sequence in memory> <trust sequence on the store, or ->"
  *
  * print "provision-refused <cause>", "ask ...", "legacy <cause>", "installid <hex>", "anchor <cause> <stream>
  * <target> <fingerprint>" and "check <cause>". */
@@ -461,6 +463,14 @@ static int machine(const char *args, pp_trust *anchor) {
             size_t n = unhex(a, sealed_bytes, sizeof sealed_bytes);
             int taken = pp_pep_take_statement(&pep, sealed_bytes, n, now);
             printf("statement %d %llu\n", taken, (unsigned long long)pep.epoch);
+        } else if (strcmp(word, "savetime") == 0) {
+            pp_pep_save_time(&pep, strtoll(rest, NULL, 10));
+            continue;
+        } else if (strcmp(word, "trustseq") == 0) {
+            long long in_memory = pep.d.trust.trust_seq;
+            const pp_durable *d = reread();
+            if (d == NULL) printf("trustseq %lld -\n", in_memory);
+            else printf("trustseq %lld %lld\n", in_memory, (long long)d->trust.trust_seq);
         } else if (strcmp(word, "runtime") == 0) {
             if (runtime_seq < 0) printf("runtime - %d\n", runtime_fallback);
             else printf("runtime %lld %d\n", runtime_seq, runtime_fallback);
