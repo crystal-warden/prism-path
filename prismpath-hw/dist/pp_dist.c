@@ -1818,6 +1818,19 @@ static void pp_report_applied(pp_pep_machine *pep, int kind, int stands_out) {
                   stands_out ? PP_CAUSE_INSTALL_WIDENED : 0, (uint8_t)(kind + 1));
 }
 
+/* RC4, IS12: write the set part of `kind`, 0 when it took. A set in force whose event its apply owed (`unreported`)
+ * has the event made here, whichever write of the set part takes first: the resend of its statement, the staging of
+ * another statement or change statement of its kind, the clean up of a refused set, or a start. */
+static int pp_persist_set(pp_pep_machine *pep, int kind) {
+    if (pp_persist(pep, pp_set_part(kind)) != 0) return 1;
+    if (pep->unreported[kind]) {
+        int stands_out = pep->unreported[kind] == 2;
+        pep->unreported[kind] = 0;
+        pp_report_applied(pep, kind, stands_out); /* the event its apply owed, now that the set is durable */
+    }
+    return 0;
+}
+
 /* IS10: the record names no ceiling at a seq above 0 and no withdrawal either: the slot of a ceiling dropped for
  * another domain keeps only its seq (P4, CL4), while the slot the empty set withdrew keeps its envelope id (IS6). With
  * the mark, that is a ceiling lost, whatever order the mark and the install part reached the store in. */
@@ -2217,12 +2230,11 @@ static void pp_open_install(pp_pep_machine *pep) {
                 int owed = set->has_staged && memcmp(set->staged.envelope.envelope_id, slot->envelope_id, 32) == 0;
                 int widens = owed && set->staged.envelope.widens;
                 set->has_held = 0;
-                if (owed) set->has_staged = 0;
-                if (pp_persist(pep, pp_set_part(k)) == 0) {
-                    if (owed) pp_report_applied(pep, k, widens); /* its event, owed (RC4) */
-                } else if (owed) {
-                    pep->unreported[k] = (uint8_t)(widens ? 2 : 1);
+                if (owed) {
+                    set->has_staged = 0;
+                    pep->unreported[k] = (uint8_t)(widens ? 2 : 1); /* its event, owed (RC4) */
                 }
+                (void)pp_persist_set(pep, k);
             }
             continue;
         }
@@ -2231,9 +2243,8 @@ static void pp_open_install(pp_pep_machine *pep) {
             set->held = set->staged; /* an apply cut off between the record and the set part */
             set->has_held = 1;
             set->has_staged = 0;
-            int widens = set->held.envelope.widens;
-            if (pp_persist(pep, pp_set_part(k)) == 0) pp_report_applied(pep, k, widens); /* its event, owed (RC4) */
-            else pep->unreported[k] = (uint8_t)(widens ? 2 : 1);
+            pep->unreported[k] = (uint8_t)(set->held.envelope.widens ? 2 : 1); /* its event, owed (RC4) */
+            (void)pp_persist_set(pep, k);
             continue;
         }
         pep->set_lost[k] = 1;
@@ -3068,7 +3079,7 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
                                    pp_ceiling_lost(pep), &larger);
     if (cause) {
         set->has_staged = set->has_change = 0;
-        pp_persist(pep, pp_set_part(kind));
+        (void)pp_persist_set(pep, kind);
         pp_emit_about(pep, PP_EV_REFUSED, cause, subject);
         return cause;
     }
@@ -3107,12 +3118,18 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
         pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, subject);
         return PP_CAUSE_SAVE_FAILED;
     }
+    if (pep->unreported[kind]) { /* RC4: the set this one replaces was in force and its event is still owed */
+        int stood = pep->unreported[kind] == 2;
+        pep->unreported[kind] = 0;
+        pp_report_applied(pep, kind, stood);
+    }
     if (!empty) set->held = *st;
     set->has_held = !empty;
     set->has_staged = set->has_change = 0;
     /* A set part that does not take leaves the store with the install part naming the set and the set part holding it
      * staged, which a start holds (pp_open_install). The machine holds it the same way, reports dist:save-failed and
-     * no install event, and the same statement sent again writes the set part again (pp_stage_one). */
+     * no install event yet. The event is owed (`unreported`) and made by the next write of the set part that takes
+     * (pp_persist_set), or as the next set of the kind is applied, so it is never lost. */
     int part_failed = pp_persist(pep, pp_set_part(kind)) != 0;
     if (!part_failed && kind == PP_SET_CEILING && empty && d->ceiling_mark) { /* cleared once the withdrawal is held */
         d->ceiling_mark = 0;
@@ -3233,7 +3250,7 @@ static uint8_t pp_stage_change(pp_pep_machine *pep, const pp_verdict *v) {
     memcpy(set->change.release, e->release, 32);
     memcpy(set->change.from, v->change_from, 32);
     memcpy(set->change.envelope_id, e->envelope_id, 32);
-    if (pp_persist(pep, pp_set_part(kind)) != 0) { /* not staged in memory unless it is on the store */
+    if (pp_persist_set(pep, kind) != 0) { /* not staged in memory unless it is on the store */
         set->has_change = 0;
         pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, subject);
         return PP_CAUSE_SAVE_FAILED;
@@ -3268,7 +3285,7 @@ static uint8_t pp_stage_install(pp_pep_machine *pep, const pp_verdict *v, const 
         memcpy(st->body, body, body_len); /* V5 held it to the table bound */
     }
     set->has_staged = 1;
-    if (pp_persist(pep, pp_set_part(kind)) != 0) { /* not staged in memory unless it is on the store */
+    if (pp_persist_set(pep, kind) != 0) { /* not staged in memory unless it is on the store */
         set->has_staged = 0;
         pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, (uint8_t)(kind + 1));
         return PP_CAUSE_SAVE_FAILED;
@@ -3426,13 +3443,9 @@ static uint8_t pp_stage_one(pp_pep_machine *pep, const uint8_t *sealed, size_t s
     if (cause) { pp_emit_about(pep, PP_EV_REFUSED, cause, subject); return cause; }
     if (verdict->unchanged) { /* Q3, R1, IS6; the held set's part is written again, in case its last write failed */
         int k = installing ? pp_set_of(e->artifact) : -1;
-        if (k >= 0 && (pp_held_set(pep, k) || pep->unreported[k]) && pp_persist(pep, pp_set_part(k)) == 0 &&
-            pep->unreported[k]) {
-            int stands_out = pep->unreported[k] == 2;
-            pep->unreported[k] = 0;
-            pp_report_applied(pep, k, stands_out); /* the event its apply owed, now that the set is durable */
-            return PP_CAUSE_NONE;
-        }
+        int owed = k >= 0 && pep->unreported[k];
+        if (k >= 0 && (pp_held_set(pep, k) || owed) && pp_persist_set(pep, k) == 0 && owed)
+            return PP_CAUSE_NONE; /* the event its apply owed is the answer, now that the set is durable */
         pp_emit(pep, PP_EV_BEAT, 0);
         return PP_CAUSE_NONE;
     }

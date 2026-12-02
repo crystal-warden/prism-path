@@ -1846,6 +1846,32 @@ def test_case_322_a_set_in_force_after_a_failed_write_always_has_its_install_eve
             events = [one["event"] for line in steps if line.startswith("records") for one in _recs(line)]
             in_force = any(one["event"] == "committed" for one in _recs(out[8]))
             assert not in_force or any(event.startswith("install-") for event in events), (name, call, events)
+    # round 7 S1: the event stays owed when another write of the set part takes first. A wider fallback policy whose
+    # set part does not save, then the change statement of a narrower one staged, then a restart; and a withdrawal
+    # whose set part does not save, then a ceiling with widens false.
+    narrowest = _ppt([[0]], atoms=[(0, GE, INT, 300)])
+    listed = _ceiling(RELEASE, BODIES[1], FALLBACK, FALLBACK_B, narrowest)
+    head = [*_node(), *_anchor(bring=[_install("install.ceiling", listed)]), f"provision {S} {N}",
+            _stage(_install("install.fallback", FALLBACK)), *_release_steps21(RELEASE, 1)]
+    wider_fallback = _install("install.fallback", FALLBACK_B, seq=2, widens=True)
+    change = _change("install.fallback", narrowest, 3, canon.sha256_hex(FALLBACK_B))
+    withdrawal = _install("install.ceiling", seq=2, widens=True, replaces=canon.sha256_hex(listed))
+    again = _install("install.ceiling", listed, seq=3, widens=False)
+    seen = set()
+    for call in range(1, 9):
+        out = _run21(host_check, [*head, f"wfailat {call}", _stage(wider_fallback), "held", _stage(change),
+                                  f"restart {N}", _stage(wider_fallback)])
+        events = [one["event"] for line in (out[-5], out[-3], out[-2], out[-1]) if line.startswith("records")
+                  for one in _recs(line)]
+        if "dist:save-failed" in _causes(out[-5]) and out[-4].split()[2] == _envelope_id(wider_fallback[0]):
+            seen.add("fallback")
+            assert "install-widened" in events, (call, events)
+        out = _run21(host_check, [*head, f"wfailat {call}", _stage(withdrawal), "held", _stage(again)])
+        if "dist:save-failed" in _causes(out[-3]) and out[-2].split()[3] == "-":
+            seen.add("withdrawal")
+            events = [one["event"] for line in (out[-3], out[-1]) for one in _recs(line)]
+            assert events.count("install-widened") == 1 and "install-applied" in events, (call, events)
+    assert seen == {"fallback", "withdrawal"}, seen
 
 
 def _causes(line: str) -> list:
