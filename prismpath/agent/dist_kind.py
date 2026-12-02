@@ -288,7 +288,8 @@ def floor_image(home) -> Optional[bytes]:
     return None if held is None else held.bodies.get("policy.core")
 
 
-def ask_floor(home, request: Mapping[str, Any], *, kind: str = "agent", now: Optional[int] = None) -> Optional[dict]:
+def ask_floor(home, request: Mapping[str, Any], *, kind: str = "agent", now: Optional[int] = None,
+              session: Optional[str] = None, tool: Optional[str] = None) -> Optional[dict]:
     """AF1, AF2, AF7, AF8: what the action floor of a distributed home answers `request`, asked by the hook, the egress
     proxy and the MCP proxy before the release, in every state, through the PEP's committed state as the PEP machine
     asks it (`Pep._floor_answer`). None when the home holds no floor or the floor is silent, and then the caller
@@ -296,8 +297,10 @@ def ask_floor(home, request: Mapping[str, Any], *, kind: str = "agent", now: Opt
     is asked too and its answer is `would`; an override, a floor answer whose `would` is not an allow, past the signed
     `rate` of its rule is escalated with `dist:floor-rate`, or leaves the floor silent on a rule that may only allow.
     The count is durable before the caller acts, under the home's floor lock, and the answer is spooled for the PEP's
-    counts of H10. An escalation opens one an operator may answer (OP3). Returns the decision, its cause, the basis
-    `floor`, the floor's policy hash, `would`, the zone it overrode, whether it is an override, and the receipt."""
+    counts of H10. An escalation opens one an operator may answer (OP3). The receipt also names the asking `session`
+    and the reading's `tool` class when the caller gives them, so a receipt says which call it answered. Returns the
+    decision, its cause, the basis `floor`, the floor's policy hash, `would`, the zone it overrode, whether it is an
+    override, and the receipt."""
     if not is_distributed(home):
         return None
     from prismpath.distribution import floor as floors
@@ -339,7 +342,8 @@ def ask_floor(home, request: Mapping[str, Any], *, kind: str = "agent", now: Opt
             handle.flush()
             os.fsync(handle.fileno())
         doc = {"basis": "floor", "cause": cause, "outcome": outcome, "policy_sha256": held.policy_sha256,
-               "would": would.document(would_policy), "zone": answer.zone, "time": now}
+               "would": would.document(would_policy), "zone": answer.zone, "time": now, "session": session,
+               "tool": tool}
         if counted is not None:
             doc.update(rule=answer.rule, window=counted[0], count=counted[1])
         data, digest = floors.receipt(doc)

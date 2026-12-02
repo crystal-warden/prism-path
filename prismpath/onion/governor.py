@@ -6,10 +6,12 @@ The agent's hook and its floor run, the MCP proxy, the egress proxy's policy pat
 The reading becomes its canonical bytes, the policy decides them, and the receipt of that decision is appended to
 the session's journal (`prismpath.ports.receipts.ReceiptJournal`). The outcome comes back only after the receipt is
 durable. When the receipt cannot be written the outcome is a refusal with `failure` set and no receipt, so a caller
-of this module never forwards what it has no receipt for. The action floor's answers are receipted beside it, in the
-floor's own receipt file (`agent.dist_kind.ask_floor`), and an egress floor allow or an escalation past the floor's
-rate has only that receipt. `tools/arch_guard.py` follows decisions made in the package outside the onion to their
-receipt writes, and tools/arch_baseline.json lists the ones it finds (its `decision_flow` section).
+of this module never forwards what it has no receipt for. The agent's action floor's answers are receipted beside it,
+in the floor's own receipt file (`agent.dist_kind.ask_floor`), and an egress floor allow or an escalation past the
+floor's rate has only that receipt. `tools/arch_guard.py` follows decisions made in the package outside the onion to
+the writes and the acts it can see, and tools/arch_baseline.json lists the sites it finds (its `decision_flow`
+section). It does not tell a receipt file from any other file, so the floor's receipt is held by
+`test_an_egress_floor_allow_opens_on_the_floor_receipt_alone`, not by the guard.
 
 A decision that reads the session's history (`state`) is made against the number of receipts the journal held when
 the history was read, and the append names that number (`expect`). When a parallel call appended first the append
@@ -40,7 +42,8 @@ class Outcome:
     kind: str                           # "allow", "refuse" or "escalate"
     cause: Optional[str] = None
     cause_code: Optional[int] = None
-    receipt: Optional[int] = None       # the index in the journal. None only when nothing was written
+    receipt: Optional[int] = None       # the index in the journal. None when nothing was written to it (a receipt
+    #                                     written elsewhere, as the MCP proxy's FloorOutcome names, is not counted here)
     failure: Optional[str] = None       # set when the governor could not decide or could not write the receipt
     decision: Any = None                # the policy's Decision, when one was made
     reading: Optional[bytes] = None     # the canonical bytes that were decided

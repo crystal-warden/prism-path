@@ -231,63 +231,204 @@ def test_a_list_append_alone_or_a_decide_alone_is_not_the_sequence(tree):
 
 # a decision followed to what it does: the shapes the name match above does not see, each one scope of one file
 FLOW_SHAPES = {
-    "run.append": "def f(p, r, raw):\n    v = p.decide(raw)\n    return r.append(raw, v)\n",
-    "run.record": "def f(p, r, raw):\n    v = p.decide(raw)\n    return r.record(raw, v)\n",
-    "no receipt, then act": "def f(p, raw):\n    d = p.decide(raw)\n    return run_it() if d.runs else None\n",
-    "handle.write": "def f(p, h, raw):\n    d = p.decide(raw)\n    h.write(raw)\n",
-    "a helper of another file": "from x import write\n\n\ndef f(p, r, raw):\n    write(r, raw, p.decide(raw))\n",
-    "an alias of append": "def f(p, r, raw):\n    a = r.append\n    return a(raw, p.decide(raw))\n",
-    "a main block": "if __name__ == '__main__':\n    v = p.decide(raw)\n    r.append(raw, v)\n",
+    "run.append": ("def f(p, r, raw):\n    v = p.decide(raw)\n    return r.append(raw, v)\n", "appends a receipt"),
+    "run.record": ("def f(p, r, raw):\n    v = p.decide(raw)\n    return r.record(raw, v)\n", "appends a receipt"),
+    "no receipt, then act": ("def f(p, raw):\n    d = p.decide(raw)\n    return run_it() if d.runs else None\n",
+                             "acts with no receipt"),
+    "handle.write": ("def f(p, h, raw):\n    d = p.decide(raw)\n    h.write(raw)\n", "writes a file"),
+    "a helper of another file": ("from x import write\n\n\ndef f(p, r, raw):\n    write(r, raw, p.decide(raw))\n",
+                                 "writes a file"),
+    "an alias of append": ("def f(p, r, raw):\n    a = r.append\n    return a(raw, p.decide(raw))\n", "appends a receipt"),
+    "a main block": ("if __name__ == '__main__':\n    v = p.decide(raw)\n    r.append(raw, v)\n", "appends a receipt"),
+    "act, then return the decision": ("def f(p, raw):\n    d = p.decide(raw)\n    if d.kind == 'allow':\n"
+                                      "        forward(raw)\n    return d\n", "acts with no receipt"),
+    "a proposal never governed": ("def f(p, raw):\n    d = p.decide(raw)\n    Proposal(raw, d)\n"
+                                  "    if d.kind == 'allow':\n        forward(raw)\n", "acts with no receipt"),
+    "a receiver named governor": ("def f(governor, h, raw):\n    v = governor.decide(raw)\n    h.write(raw)\n",
+                                  "writes a file"),
+    "a class named FakeGovernor": ("def f(image, h, raw):\n    v = FakeGovernor(image).decide(raw)\n    h.write(raw)\n",
+                                   "writes a file"),
 }
 
 
+def _flows(sources, governor=True):
+    """decision_flows over {file: source}, with the real shape of `onion/governor.py` beside them when `governor`,
+    resolved as the guard resolves the package."""
+    files = dict(sources)
+    if governor:
+        files["onion/governor.py"] = ("class Proposal:\n    pass\n\n\nclass Governor:\n    def decide(self, r):\n"
+                                      "        return r\n\n    def govern(self, propose):\n        return propose(None)\n")
+    trees = {path: ast.parse(source) for path, source in files.items()}
+    resolver = arch_guard.Resolver("/nonexistent", set(trees))
+    return [(path, what) for path, _scope, what, _line in
+            arch_guard.decision_flows(trees, resolver, {"onion/governor.py": "onion"})]
+
+
 @pytest.mark.parametrize("shape", sorted(FLOW_SHAPES))
-def test_a_decision_that_reaches_a_receipt_or_acts_with_none_is_found_and_the_name_match_misses_most(shape):
-    found = arch_guard.decision_flows({"x.py": ast.parse(FLOW_SHAPES[shape])})
-    assert [(path, what) for path, _scope, what, _line in found] == \
-        [("x.py", "acts with no receipt" if shape == "no receipt, then act" else "writes a receipt")]
-    assert arch_guard.decides_outside_onion(ast.parse(FLOW_SHAPES[shape])) == (shape == "run.append")
+def test_a_decision_that_reaches_a_write_or_acts_with_none_is_found_with_its_kind(shape):
+    source, what = FLOW_SHAPES[shape]
+    assert sorted(set(_flows({"x.py": source}))) == sorted({("x.py", "decides"), ("x.py", what)})
+
+
+def test_the_name_match_sees_one_of_these_shapes():
+    assert {shape for shape, (source, _what) in FLOW_SHAPES.items()
+            if arch_guard.decides_outside_onion(ast.parse(source))} == {"run.append"}
+
+
+GOVERNED = """from prismpath.onion.governor import Governor, Proposal
+from prismpath.onion import governor as onion_governor
+
+
+class Gate:
+    def decide(self, reading):
+        return onion_governor.Governor(self.policy, self.journal).decide(reading)
+
+
+class Server:
+    def __init__(self, gate: Gate):
+        self.gate = gate
+
+
+def handed(p, raw, journal):
+    d = p.decide(raw)
+    return Governor(None, journal).govern(lambda _s: Proposal(raw, d))
+
+
+def proposed(p, raw, journal):
+    def propose(_state):
+        return Proposal(raw, p.decide(raw))
+    governor = Governor(None, journal)
+    outcome = governor.govern(propose)
+    if outcome.kind == "allow":
+        forward(raw)
+
+
+def served(server: Server, raw):
+    gate = server.gate
+    outcome = gate.decide(raw)
+    if outcome.kind == "allow":
+        forward(raw)
+
+
+def returned(p, raw):
+    d = p.decide(raw)
+    return d if d.runs else None
+
+
+def listed(p, raw, items):
+    items.append(raw)
+    return p.decide(raw)
+"""
 
 
 def test_a_decision_handed_to_the_governor_or_back_to_the_caller_is_not_a_finding():
-    sources = [
-        "def f(p, raw, g):\n    d = p.decide(raw)\n    return Governor(None, g).govern(lambda _s: Proposal(raw, d))\n",
-        "def f(p, raw):\n    d = p.decide(raw)\n    return d if d.runs else None\n",
-        "def f(p, raw, items):\n    items.append(raw)\n    return p.decide(raw)\n",
-        "class Gate:\n    def decide(self, r):\n        return Governor(self.p, self.j).decide(r)\n\n\n"
-        "def f(gate, raw):\n    outcome = gate.decide(raw)\n    if outcome.kind == 'allow':\n        forward(raw)\n",
-    ]
-    for source in sources:
-        assert arch_guard.decision_flows({"x.py": ast.parse(source)}) == [], source
-    # the answer written to the caller is the act a receipt comes before, so it is not taken for a receipt
+    """The governor is known from the code: `onion/governor.py`'s class called or imported, a class whose own decide
+    is the governor's, an annotation, and an attribute set from one. Nothing here is a finding."""
+    assert _flows({"x.py": GOVERNED}) == []
+
+
+def test_the_governor_exemption_reads_the_code_and_not_the_name():
+    """A variable named like a governed class, a `Governor` that is not the onion's, and a proposal nothing governs
+    are decisions outside the governor."""
+    planted = {
+        "a variable named gate": GOVERNED + "\n\ndef named(gate, h, raw):\n    v = gate.decide(raw)\n    h.write(raw)\n",
+        "a Governor of another module": "class Governor:\n    def decide(self, r):\n        return r\n\n\n"
+                                        "def mine(j, h, raw):\n    v = Governor(j).decide(raw)\n    h.write(raw)\n",
+        "a proposal not handed over": GOVERNED + "\n\ndef kept(p, raw):\n    d = p.decide(raw)\n    Proposal(raw, d)\n"
+                                                 "    if d.kind == 'allow':\n        forward(raw)\n",
+    }
+    for name, source in planted.items():
+        assert _flows({"x.py": source}), name
+
+
+def test_the_answer_to_the_caller_is_not_taken_for_a_receipt():
     answered = "import sys\n\n\ndef f(p, raw):\n    d = p.decide(raw)\n    if d.runs:\n        sys.stdout.write(str(d))\n"
-    assert [what for _p, _s, what, _l in arch_guard.decision_flows({"x.py": ast.parse(answered)})] == ["acts with no receipt"]
+    assert sorted(set(_flows({"x.py": answered}))) == [("x.py", "acts with no receipt"), ("x.py", "decides")]
 
 
-def test_a_decision_is_followed_through_the_package_into_a_helper_and_out_of_a_function_that_returns_one(tree):
+#: what the rule is known to miss today, each asserted as a miss so that it cannot be forgotten or quietly claimed
+#: closed (North Star section 5). When the rule learns one, its test here fails and the gap is closed on purpose.
+KNOWN_GAPS = {
+    "steer by `and`, no if": "def f(p, raw):\n    d = p.decide(raw)\n    d.kind == 'allow' and forward(raw)\n",
+    "steer by match": "def f(p, raw):\n    d = p.decide(raw)\n    match d.kind:\n        case 'allow':\n"
+                      "            forward(raw)\n",
+    "steer by assert": "def f(p, raw):\n    d = p.decide(raw)\n    assert d.kind == 'allow'\n    forward(raw)\n",
+    "decide in one method, act in another": "class P:\n    def a(self, p, raw):\n        self.d = p.decide(raw)\n\n"
+                                            "    def b(self, raw):\n        if self.d.kind == 'allow':\n"
+                                            "            forward(raw)\n",
+    "an unknown callee that acts": "def f(p, raw):\n    act_on(p.decide(raw), raw)\n",
+    "json.dump to a handle": "import json\n\n\ndef f(p, h, raw):\n    d = p.decide(raw)\n"
+                             "    json.dump({'raw': raw, 'd': d.kind}, h)\n",
+    "a writer object of another class": "def f(p, r, raw):\n    d = p.decide(raw)\n    Writer(r).keep(raw, d)\n",
+    "an alias of decide": "def f(p, r, raw):\n    ask = p.decide\n    v = ask(raw)\n    r.append(raw, v)\n",
+    "append(*pair)": "def f(p, r, raw):\n    pair = (raw, p.decide(raw))\n    r.append(*pair)\n",
+    "a socket send": "def f(p, s, raw):\n    d = p.decide(raw)\n    s.sendall(raw)\n",
+}
+
+
+@pytest.mark.parametrize("gap", sorted(KNOWN_GAPS))
+def test_a_known_gap_of_the_decision_flow_rule_is_still_a_gap(gap):
+    assert _flows({"x.py": KNOWN_GAPS[gap]}) == [], f"the rule now sees {gap!r}: move it out of KNOWN_GAPS"
+
+
+def _plant_flow(tree):
     (tree / "prismpath" / "alpha" / "helper.py").write_text("def keep(run, raw, verdict):\n    run.append(raw, verdict)\n")
     (tree / "prismpath" / "alpha" / "ask.py").write_text("def ask(policy, raw):\n    return policy.decide(raw)\n")
     (tree / "prismpath" / "alpha" / "one.py").write_text(
-        "from prismpath.alpha import ask, helper\n\n\ndef hook(policy, run, raw):\n    helper.keep(run, raw, ask.ask(policy, raw))\n")
+        "from prismpath.alpha import ask, helper\n\n\ndef hook(policy, run, h, raw):\n"
+        "    d = ask.ask(policy, raw)\n    helper.keep(run, raw, d)\n    h.write(str(d))\n")
     config = json.loads((tree / "tools" / "arch_guard.config.json").read_text())
     config["layers"]["adapter"] += ["alpha/ask.py", "alpha/helper.py"]
     configure(tree, layers=config["layers"])
+
+
+PLANTED_LINES = ["alpha/one.py :: hook :: appends a receipt #1", "alpha/one.py :: hook :: decides #1",
+                 "alpha/one.py :: hook :: writes a file #1"]
+
+
+def test_a_decision_is_followed_through_the_package_into_a_helper_and_out_of_a_function_that_returns_one(tree):
+    _plant_flow(tree)
     code, summary, out = guard(tree)
-    assert code == 1 and summary["baseline_new"]["decision_flow"] == ["alpha/one.py :: hook :: writes a receipt"], out
+    assert code == 1 and summary["baseline_new"]["decision_flow"] == PLANTED_LINES, out
     assert summary["baseline_new"]["decides_outside_onion"] == []          # the name match sees neither file
     adopt(tree)
-    assert guard(tree)[0] == 0 and baseline_of(tree)["decision_flow"] == ["alpha/one.py :: hook :: writes a receipt"]
+    assert guard(tree)[0] == 0 and baseline_of(tree)["decision_flow"] == PLANTED_LINES
+
+
+def test_a_decision_or_a_write_added_to_a_baselined_scope_is_new_and_one_taken_away_is_stale(tree):
+    """Each site is its own numbered line, so a baselined scope does not hide what is planted in it later."""
+    _plant_flow(tree)
+    adopt(tree)
+    one = tree / "prismpath" / "alpha" / "one.py"
+    one.write_text(one.read_text() + "    e = policy.decide(raw)\n    if e.kind == 'allow':\n        h.write(raw)\n")
+    code, summary, out = guard(tree)
+    assert code == 1 and summary["baseline_new"]["decision_flow"] == [
+        "alpha/one.py :: hook :: decides #2", "alpha/one.py :: hook :: writes a file #2"], out
+    one.write_text("from prismpath.alpha import ask, helper\n\n\ndef hook(policy, run, h, raw):\n"
+                   "    d = ask.ask(policy, raw)\n    helper.keep(run, raw, d)\n")
+    code, summary, out = guard(tree)
+    assert code == 1 and summary["baseline_stale"]["decision_flow"] == ["alpha/one.py :: hook :: writes a file #1"], out
 
 
 def test_the_real_tree_has_the_decision_flows_its_baseline_names():
-    """The sites on main the decision flow rule finds, each named in the report of this change: the action floor's
-    receipt (written beside the governor, not through it) and three policy analyses that decide readings they make
-    up to compile a sandbox profile or find a counterexample, which no resource follows."""
+    """The sites on main the decision flow rule finds. `ask_floor` decides with the action floor and writes the
+    floor's receipt and its spool line beside the governor, not through it, and acts on the answer (the rate count,
+    the escalation book). The other three decide readings they make up and decide no call: `allow_set` lists what a
+    policy allows, `needs_all` finds what the sandbox profile of every allowed shell command must permit, and
+    `counterexample` finds whether a policy is accepted when it loads. Each site is a numbered line."""
     assert baseline_of(ROOT)["decision_flow"] == [
-        "agent/dist_kind.py :: ask_floor :: writes a receipt",
-        "agent/profile.py :: allow_set :: acts with no receipt",
-        "agent/profile.py :: needs_all :: acts with no receipt",
-        "agent/target.py :: counterexample :: acts with no receipt",
+        "agent/dist_kind.py :: ask_floor :: acts with no receipt #1",
+        "agent/dist_kind.py :: ask_floor :: decides #1",
+        "agent/dist_kind.py :: ask_floor :: decides #2",
+        "agent/dist_kind.py :: ask_floor :: writes a file #1",
+        "agent/dist_kind.py :: ask_floor :: writes a file #2",
+        "agent/profile.py :: allow_set :: acts with no receipt #1",
+        "agent/profile.py :: allow_set :: decides #1",
+        "agent/profile.py :: needs_all :: acts with no receipt #1",
+        "agent/profile.py :: needs_all :: decides #1",
+        "agent/target.py :: counterexample :: acts with no receipt #1",
+        "agent/target.py :: counterexample :: decides #1",
+        "agent/target.py :: counterexample :: decides #2",
     ]
 
 

@@ -69,7 +69,7 @@ import sys
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Sequence
 
@@ -104,8 +104,10 @@ def parse_message(line: bytes) -> Any:
 @dataclass(frozen=True)
 class FloorOutcome(Outcome):
     """An answer of the action floor whose only receipt is the floor's own (`dist_kind.ask_floor`), named by its
-    SHA-256: an escalation past the floor's signed rate (AF8), which no line of the floor run records."""
+    SHA-256: an escalation past the floor's signed rate (AF8), which no line of the floor run records. Or an answer of
+    the action floor that the floor run records, with `run` the floor run's session (`floor-<session>`)."""
     floor_receipt: Optional[str] = None
+    run: Optional[str] = None
 
 
 class Governor:
@@ -144,7 +146,7 @@ class Governor:
         from prismpath.agent import commands
         try:
             call = mcp_map.classifier_call(params, self.server_cwd)
-            floored = commands.floor_decide(self.home, call, self.workspace,
+            floored = commands.floor_decide(self.home, call, self.workspace, session=self.session,
                                             policy_image=self.policy.image if self.policy is not None else None)
         except Exception:   # noqa: BLE001 - a floor that cannot be asked is silent
             return None
@@ -157,8 +159,12 @@ class Governor:
             return FloorOutcome(decision.kind, decision.cause, decision.cause_code, decision=decision, reading=raw,
                                 floor_receipt=answered["receipt_sha256"])
         # never forward a call whose receipt is not durable: a floor run that does not open or append is a refusal
-        return onion_governor.Governor(None, lambda: commands.floor_run(self.home, self.session, self.runs)).govern(
+        outcome = onion_governor.Governor(None, lambda: commands.floor_run(self.home, self.session, self.runs)).govern(
             lambda _state: onion_governor.Proposal(raw, decision))
+        if outcome.failure is not None:
+            return outcome
+        return FloorOutcome(**{one.name: getattr(outcome, one.name) for one in fields(Outcome)},
+                            run=commands.floor_session(self.session))
 
     def decide(self, params: Any) -> Outcome:
         floored = self._floor(params)
@@ -203,8 +209,11 @@ class Governor:
             return (f"PrismPath refused this call because {outcome.failure}. It was not sent to the server. "
                     f"No receipt was written.")
         cause = f"{outcome.cause} ({outcome.code})" if outcome.code is not None else f"{outcome.cause}"
-        receipt = f"Receipt {outcome.receipt} of run {self.session}." if not isinstance(outcome, FloorOutcome) \
-            else f"Floor receipt {outcome.floor_receipt}."
+        if isinstance(outcome, FloorOutcome) and outcome.floor_receipt is not None:
+            receipt = f"Floor receipt {outcome.floor_receipt}."
+        else:
+            run = outcome.run if isinstance(outcome, FloorOutcome) else self.session
+            receipt = f"Receipt {outcome.receipt} of run {run}."
         if outcome.kind == "escalate":
             return (f"PrismPath holds this call for the person's approval: cause {cause}. The proxy cannot ask "
                     f"the person through MCP, so the call was not sent to the server. {receipt}")

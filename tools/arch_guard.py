@@ -16,9 +16,9 @@ Seven things fail the build, each with the file, the line and what to do. The fi
   * a wrong way import between layers, function level imports included, an adapter importing another adapter
     package, another module's private name used, a file outside the onion that both calls a `decide` and calls an
     `append` of two arguments (S2, S3, S5, S7), or a function outside the onion and tooling whose decision, followed
-    through its names and the package's functions, reaches a receipt write or steers what it does and never leaves
-    it (`decision_flows`). Each is one line of tools/arch_baseline.json. A line that is not there fails, and so does
-    a line there that is gone (--shrink-baseline deletes, nothing adds);
+    through its names and the package's functions, reaches a journal append or another write, or steers an act no
+    receipt follows (`decision_flows`, one numbered line per site). Each is one line of tools/arch_baseline.json. A
+    line that is not there fails, and so does a line there that is gone (--shrink-baseline deletes, nothing adds);
   * on a branch named refactor-*, a path of tools/frozen_paths.txt that is modified, deleted or renamed against
     the merge base with main (G8).
 
@@ -402,22 +402,39 @@ def decides_outside_onion(tree):
 # ------------------------------------------------------------------ a decision followed to what it does
 # The rule above is a name match in one file. The rule below follows each decision made outside the onion through
 # the code that holds it, within its function, through the functions of the package it is handed to, and through the
-# functions that hand one back. A decision is the value of a `.decide(...)` call on anything but the onion's
-# governor, or the value of a function that returns one. A scope is a line of the `decision_flow` section when a
-# decision, or the reading it decided, reaches a receipt write, or when a decision steers what the scope does and
-# never leaves it, so no receipt can follow. Handing the decision to the governor (`Proposal`, `Governor(...)`, a
-# function of `onion/governor.py`) is the one way through. The body of `if __name__ == "__main__":` is scanned too.
+# functions that hand one back. A decision is the value of a `.decide(...)` call on anything that is not the onion's
+# governor, or the value of a function that returns one. Whether a receiver is the governor is worked out from the
+# code and not from its name: an instance of `onion/governor.py`'s `Governor`, or of a package class whose own
+# `decide` calls that governor, known from a constructor call, an annotation, or an attribute the file sets from
+# one. Handing the decision to that governor is the one way through, and a `Proposal` counts only when it is passed
+# to the governor or returned (to a `govern` that asks for it).
+#
+# Each scope gives one baseline line per site, numbered as `private_use` numbers its sites, so a decision or a write
+# added to a scope already in the baseline is a new line, and one taken away is a stale line.
+#   `decides #n`               each decision made in a scope that has one of the findings below
+#   `appends a receipt #n`     a decision or its reading reaches `append` or `record` of two arguments, the journal's
+#                              receipt write (`Run.append`, `EpisodeRun.record`), outside the governor
+#   `writes a file #n`         a decision or its reading reaches any other write (`write`, `write_bytes`, a helper of
+#                              the package that writes what it is handed). That is any file, a spool as much as a
+#                              receipt, so this rule does not tell the action floor's receipt from its spool line.
+#                              `test_an_egress_floor_allow_opens_on_the_floor_receipt_alone` pins that receipt
+#   `acts with no receipt`     a decision steers an `if`, `while` or `a if t else b`, never leaves the scope (returned,
+#                              kept on an object, handed to the governor) and has no `appends a receipt` beside it
+# The body of `if __name__ == "__main__":` is scanned too. What it misses is written as tests that assert the miss
+# (tools/tests/test_arch_guard.py, `KNOWN_GAPS`).
 
-#: the receipt writes the code uses, with the fewest arguments each takes: `Run.append(reading, verdict)`,
-#: `EpisodeRun.record(reading, verdict)`, a file handle's `write` (the action floor's receipts) and a path's
-#: `write_bytes`. An `append` or `record` of one argument is a list's or a set's
-RECEIPT_SINKS = {"append": 2, "record": 2, "write": 1, "writelines": 1, "write_bytes": 1, "write_text": 1}
+#: the journal's receipt writes, with the fewest arguments each takes. An `append` or `record` of one argument is a
+#: list's or a set's
+JOURNAL_SINKS = {"append": 2, "record": 2}
+#: the other writes a decision can reach
+FILE_SINKS = {"write": 1, "writelines": 1, "write_bytes": 1, "write_text": 1}
+RECEIPT_SINKS = {**JOURNAL_SINKS, **FILE_SINKS}
 #: the streams a write to answers the caller (the hook's standard output, an HTTP handler's `wfile`), which is the
 #: act a receipt comes before and not a receipt
 ANSWER_STREAMS = {"stdout", "stderr", "wfile"}
-#: the names of what hands a decision to the onion's governor, and the file it is in
-GOVERNED = ("Proposal", "Governor")
+#: the governor's file, its class and the proposal a `govern` asks for
 GOVERNOR_FILES = ("onion/governor.py",)
+GOVERNOR_CLASS, PROPOSAL_CLASS = "Governor", "Proposal"
 #: what a call on a name does to that name, so `found.append(decision)` makes `found` hold a decision
 _MUTATORS = {"append", "extend", "add", "update", "insert", "setdefault"}
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -432,17 +449,6 @@ def _terminal(node):
     if isinstance(node, ast.Name):
         return node.id
     return None
-
-
-def _is_governor(node):
-    """A receiver that is the onion's governor: `Governor(...)`, `module.Governor(...)`, or a name or attribute that
-    ends in `governor`."""
-    name = _terminal(node)
-    if name is None:
-        return False
-    if isinstance(node, ast.Call):
-        return name.endswith("Governor")
-    return name.lower().endswith("governor")
 
 
 def _scope_nodes(node):
@@ -496,31 +502,134 @@ def _target_names(target):
     return []
 
 
+def _arguments(call):
+    return list(call.args) + [keyword.value for keyword in call.keywords]
+
+
+class _Types:
+    """The classes one file's expressions stand for, as far as the code says: a class named where it is defined or
+    imported from, an instance made by calling it, a parameter or a variable annotated with it, and an attribute the
+    file sets from one of these (`self.gateway = gateway` with `gateway: Gateway`)."""
+
+    def __init__(self, path, tree, bound):
+        self.path, self.bound = path, bound
+        self.classes = {node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
+        self.attributes = {}
+        for _round in range(2):
+            for _name, scope, _klass in _scopes(tree):
+                if not isinstance(scope, _FUNCTIONS):
+                    continue
+                env = self.env(scope)
+                for node in _scope_nodes(scope):
+                    if isinstance(node, ast.Assign):
+                        for target in node.targets:
+                            pairs = [(target, node.value)]
+                            if isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple) \
+                                    and len(target.elts) == len(node.value.elts):
+                                pairs = list(zip(target.elts, node.value.elts))     # `self.a, self.b = a, b`
+                            for one, value in pairs:
+                                if isinstance(one, ast.Attribute):
+                                    self._learn(one.attr, self.instance(value, env))
+                    elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Attribute):
+                        self._learn(node.target.attr, self.reference(node.annotation))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ClassDef):
+                    for item in node.body:
+                        if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                            self._learn(item.target.id, self.reference(item.annotation))
+
+    def _learn(self, attribute, kind):
+        if kind is None:
+            return
+        if self.attributes.get(attribute, kind) != kind:
+            self.attributes[attribute] = False          # two classes set under one name: not known
+        else:
+            self.attributes.setdefault(attribute, kind)
+
+    def reference(self, node):
+        """(file, class) a class expression names, or None."""
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            try:
+                node = ast.parse(node.value, mode="eval").body
+            except SyntaxError:
+                return None
+        if isinstance(node, ast.Name):
+            if node.id in self.bound and self.bound[node.id][1] is not None:
+                return self.bound[node.id]
+            if node.id in self.classes:
+                return (self.path, node.id)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in self.bound:
+            target, name = self.bound[node.value.id]
+            if name is None:
+                return (target, node.attr)
+        return None
+
+    def instance(self, node, env):
+        """(file, class) of the instance an expression stands for, or None."""
+        if isinstance(node, ast.Call):
+            return self.reference(node.func)
+        if isinstance(node, ast.Name):
+            return env.get(node.id)
+        if isinstance(node, ast.Attribute):
+            kind = self.attributes.get(node.attr)
+            return kind or None
+        return None
+
+    def env(self, scope):
+        """{name: (file, class)} of a function's parameters and variables, read off annotations and assignments."""
+        env = {}
+        arguments = scope.args
+        for argument in arguments.posonlyargs + arguments.args + arguments.kwonlyargs:
+            if argument.annotation is not None:
+                kind = self.reference(argument.annotation)
+                if kind is not None:
+                    env[argument.arg] = kind
+        for _round in range(2):
+            for node in _scope_nodes(scope):
+                if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                    kind = self.instance(node.value, env)
+                    if kind is not None:
+                        env[node.targets[0].id] = kind
+                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    kind = self.reference(node.annotation)
+                    if kind is not None:
+                        env[node.target.id] = kind
+        return env
+
+
 class _Flow:
     """What the decisions of one scope reach. `known` answers, for a call, whether its callee returns a decision
-    (`"returns"`), writes what it is handed (`"writes"`), is the onion's (`"governed"`) or is unknown (None)."""
+    (`"returns"`, or `"receipted"` when it wrote a receipt first), appends what it is handed (`"appends"`), writes
+    it (`"writes"`), is the governor's (`"governed"`) or is unknown (None). `governed` says whether a receiver
+    expression is the governor or an instance of a class whose `decide` is the governor's."""
 
-    def __init__(self, node, klass, known, params_hold=False, governed=frozenset()):
+    def __init__(self, node, klass, known, governed, params_hold=False):
         self.node, self.klass, self.known, self.governed = node, klass, known, governed
         self.decided, self.read, self.aliases = set(), set(), {}
-        self.sinks, self.steers, self.leaves, self.lines = [], [], False, []
-        self.decides = self.receipted = False
+        self.fresh = set()          # the names that hold a decision no callee has written a receipt for
+        self.appends, self.writes, self.steers, self.sources = [], [], [], []
+        self.leaves = self.handed = False
+        self.effects = []           # lines where a decision steers a call made for its effect, or a return without it
+        self._handed = set()        # the ids of the nodes inside a call to the governor, or returned
         if params_hold and isinstance(node, _FUNCTIONS):
             arguments = node.args
             names = [a.arg for a in arguments.posonlyargs + arguments.args + arguments.kwonlyargs]
             names += [a.arg for a in (arguments.vararg, arguments.kwarg) if a is not None]
             self.decided |= {name for name in names if name not in ("self", "cls")}
+            self.fresh |= self.decided
         self._run()
 
+    @property
+    def decides(self):
+        return bool(self.sources)
+
+    def _governed_call(self, call):
+        return isinstance(call.func, ast.Attribute) and call.func.attr in ("decide", "govern") \
+            and self.governed(call.func.value, self.node)
+
     def _source(self, call):
-        if self.known(call, self.klass) == "receipted":
-            self.receipted = True
         if isinstance(call.func, ast.Attribute) and call.func.attr == "decide":
-            receiver = _terminal(call.func.value)
-            if _is_governor(call.func.value) or (receiver or "").lower() in self.governed \
-                    or (receiver == "self" and (self.klass or "").lower() in self.governed):
-                return False                # a class whose decide is the governor's (the gateway, the MCP proxy)
-            return True
+            return not self.governed(call.func.value, self.node)
         return self.known(call, self.klass) in ("returns", "receipted")
 
     def _holds(self, expr, which):
@@ -529,8 +638,9 @@ class _Flow:
                 return True
             if which is self.decided and isinstance(node, ast.Call) and self._source(node):
                 return True
-            if isinstance(node, _FUNCTIONS + (ast.Lambda,)):
-                continue
+            if which is self.fresh and isinstance(node, ast.Call) and self._source(node) \
+                    and self.known(node, self.klass) != "receipted":
+                return True
         return False
 
     def _carries(self, expr):
@@ -540,13 +650,18 @@ class _Flow:
         nodes = list(_scope_nodes(self.node))
         for node in nodes:
             if isinstance(node, ast.Call) and self._source(node):
-                self.decides = True
-                self.lines.append(node.lineno)
+                self.sources.append(node.lineno)
                 if isinstance(node.func, ast.Attribute) and node.func.attr == "decide":
-                    for argument in list(node.args) + [keyword.value for keyword in node.keywords]:
-                        self.read |= {n.id for n in _data_nodes(argument) if isinstance(n, ast.Name)}
-        if not self.decides and not self.decided:
+                    for argument in _arguments(node):
+                        self.read |= {n.id for n in _data_nodes(argument)
+                                      if isinstance(n, ast.Name) and n.id not in ("self", "cls")}
+        if not self.sources and not self.decided:
             return
+        for node in nodes:
+            if isinstance(node, ast.Call) and self._governed_call(node):
+                self._handed |= {id(inner) for argument in _arguments(node) for inner in ast.walk(argument)}
+            elif isinstance(node, ast.Return) and node.value is not None:
+                self._handed |= {id(inner) for inner in ast.walk(node.value)}
         changed = True
         while changed:              # flow insensitive: a name holds a decision when any assignment gives it one
             changed = False
@@ -566,7 +681,7 @@ class _Flow:
                         and node.func.attr in _MUTATORS and isinstance(node.func.value, ast.Name):
                     pairs = [(node.func.value, argument) for argument in node.args]
                 for target, value in pairs:
-                    for which in (self.decided, self.read):
+                    for which in (self.decided, self.read, self.fresh):
                         if self._holds(value, which):
                             for name in _target_names(target):
                                 if name not in which:
@@ -584,39 +699,60 @@ class _Flow:
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 if any(isinstance(t, (ast.Attribute, ast.Subscript)) for t in targets) and self._holds(node.value, self.decided):
                     self.leaves = True                                      # kept on an object, for whoever reads it
-            elif isinstance(node, (ast.If, ast.While, ast.IfExp)) and self._holds(node.test, self.decided):
+            elif isinstance(node, (ast.If, ast.While, ast.IfExp)) and self._holds(node.test, self.fresh):
                 self.steers.append(node.lineno)
+                if self._effect(node):
+                    self.effects.append(node.lineno)
             elif isinstance(node, ast.Call):
                 self._call(node)
 
+    def _effect(self, steer):
+        """True when a branch the decision steers makes a call for its effect (`forward(raw)`, or a call that is a
+        branch of `a if t else b`), or returns a value that does not hold the decision (`return True, "allow"`)."""
+        if isinstance(steer, ast.IfExp):
+            return any(isinstance(n, ast.Call) for branch in (steer.body, steer.orelse) for n in ast.walk(branch))
+        for statement in steer.body + steer.orelse:
+            for n in ast.walk(statement):
+                if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) and not self._governed_call(n.value):
+                    return True
+                if isinstance(n, ast.Return) and (n.value is None or not self._holds(n.value, self.decided)):
+                    return True
+        return False
+
     def _call(self, node):
-        arguments = list(node.args) + [keyword.value for keyword in node.keywords]
+        arguments = _arguments(node)
         if not any(self._carries(argument) for argument in arguments):
             return
         kind = self.known(node, self.klass)
-        name = _terminal(node.func)
-        if kind == "governed" or name in GOVERNED or (isinstance(node.func, ast.Attribute) and _is_governor(node.func.value)):
-            self.leaves = True                                              # handed to the governor
+        if self._governed_call(node) or kind == "governed":
+            self.leaves = self.handed = True                                # handed to the governor
+            return
+        if kind == "proposal":
+            if id(node) in self._handed:
+                self.leaves = self.handed = True                            # a proposal the governor is given
             return
         if isinstance(node.func, ast.Attribute) and _terminal(node.func.value) in ANSWER_STREAMS:
             return                                                          # the answer to the caller, not a receipt
+        name = _terminal(node.func)
         if isinstance(node.func, ast.Attribute) and node.func.attr in RECEIPT_SINKS:
             sink = node.func.attr
         elif isinstance(node.func, ast.Name) and node.func.id in self.aliases:
             sink = self.aliases[node.func.id]
+        elif kind == "appends":
+            self.appends.append(node.lineno)
+            return
         elif kind == "writes" or (kind is None and isinstance(node.func, ast.Name) and name in RECEIPT_SINKS):
-            sink = name if name in RECEIPT_SINKS else None
-            self.sinks.append(node.lineno)
+            self.writes.append(node.lineno)
             return
         else:
             return
-        if sink is not None and len(arguments) >= RECEIPT_SINKS[sink]:
-            self.sinks.append(node.lineno)
+        if len(arguments) >= RECEIPT_SINKS[sink]:
+            (self.appends if sink in JOURNAL_SINKS else self.writes).append(node.lineno)
 
 
 def _bindings(resolver, path, tree):
     """{name: (file, function name or None)} for every name one file imports from the package: a module bound to
-    its file, a function imported by name bound to its file and name."""
+    its file, a function or class imported by name bound to its file and name."""
     bound = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -641,21 +777,42 @@ def _bindings(resolver, path, tree):
 
 
 def decision_flows(files, resolver=None, layers=None, passes=3):
-    """[(file, scope, what, line)] for every scope outside the onion whose decision reaches a receipt write
-    (`what` is "writes a receipt") or steers what the scope does and never leaves it ("acts with no receipt").
+    """[(file, scope, what, line)], one per site, for every scope outside the onion and tooling whose decision
+    reaches a write or steers what the scope does and never leaves it. `what` is `decides`, `appends a receipt`,
+    `writes a file` or `acts with no receipt` (see the comment above).
 
-    `files` is {file: parsed tree}, `resolver` the module resolver, `layers` {file: layer}. A file of the onion or of
-    tooling is not reported, and a call into `onion/governor.py` is the governor's. Summaries of every function (does it return
-    a decision, does it write what it is handed) are worked out over `passes` rounds, so a decision is followed
-    through helpers in other files and back out of the functions that return one."""
+    `files` is {file: parsed tree}, `resolver` the module resolver, `layers` {file: layer}. Summaries of every
+    function (does it return a decision, does it append or write what it is handed) are worked out over `passes`
+    rounds, so a decision is followed through helpers in other files and back out of the functions that return one."""
     layers = layers or {}
-    governed_files = {path for path in files if path in GOVERNOR_FILES}
+    governor_files = {path for path in files if path in GOVERNOR_FILES}
     bindings = {path: (_bindings(resolver, path, tree) if resolver is not None else {}) for path, tree in files.items()}
     scopes = {path: _scopes(tree) for path, tree in files.items()}
-    summary = {}                    # (file, qualified name) -> "returns", "receipted", "writes" or None
+    types = {path: _Types(path, tree, bindings[path]) for path, tree in files.items()}
+    governors = {(path, GOVERNOR_CLASS) for path in governor_files}
+    summary = {}                    # (file, qualified name) -> "returns", "receipted", "appends", "writes" or None
+    envs = {}
+
+    def env_of(path, scope):
+        if isinstance(scope, _FUNCTIONS):
+            if id(scope) not in envs:
+                envs[id(scope)] = types[path].env(scope)
+            return envs[id(scope)]
+        return {}
+
+    def governed_in(path):
+        def governed(receiver, scope):
+            kind = types[path].instance(receiver, env_of(path, scope))
+            return kind is not None and (kind in governors or kind in decides_through)
+        return governed
 
     def known_in(path):
         top = {name for name, _node, klass in scopes[path] if klass is None and name != "<module>"}
+
+        def named(target, name):
+            if target in governor_files:
+                return "proposal" if name == PROPOSAL_CLASS else "governed"
+            return summary.get((target, name))
 
         def known(call, klass):
             func = call.func
@@ -664,9 +821,7 @@ def decision_flows(files, resolver=None, layers=None, passes=3):
                     return summary.get((path, func.id))
                 if func.id in bindings[path]:
                     target, name = bindings[path][func.id]
-                    if target in governed_files:
-                        return "governed"
-                    return summary.get((target, name)) if name else None
+                    return named(target, name) if name else None
                 return None
             if isinstance(func, ast.Attribute):
                 if isinstance(func.value, ast.Name) and func.value.id in ("self", "cls") and klass is not None:
@@ -674,27 +829,27 @@ def decision_flows(files, resolver=None, layers=None, passes=3):
                 if isinstance(func.value, ast.Name) and func.value.id in bindings[path]:
                     target, name = bindings[path][func.value.id]
                     if name is None:
-                        if target in governed_files:
-                            return "governed"
-                        return summary.get((target, func.attr))
+                        return named(target, func.attr)
             return None
         return known
 
     knowns = {path: known_in(path) for path in files}
-    governed = set()                # the classes whose own decide returns what the governor decided
-    for tree in files.values():
-        for klass in ast.walk(tree):
-            if isinstance(klass, ast.ClassDef):
+    governeds = {path: governed_in(path) for path in files}
+    decides_through = set()         # the package classes whose own decide hands its reading to the governor
+    for _round in range(2):
+        for path, tree in files.items():
+            for klass in ast.walk(tree):
+                if not isinstance(klass, ast.ClassDef):
+                    continue
                 for method in klass.body:
                     if isinstance(method, _FUNCTIONS) and method.name == "decide" and any(
                             isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                            and node.func.attr in ("decide", "govern") and _is_governor(node.func.value)
+                            and node.func.attr in ("decide", "govern") and governeds[path](node.func.value, method)
                             for node in ast.walk(method)):
-                        governed.add(klass.name.lower())
-    governed = frozenset(governed)
+                        decides_through.add((path, klass.name))
 
     def flow_of(path, node, klass, **keywords):
-        return _Flow(node, klass, knowns[path], governed=governed, **keywords)
+        return _Flow(node, klass, knowns[path], governeds[path], **keywords)
 
     for _round in range(passes):
         for path in files:
@@ -706,8 +861,14 @@ def decision_flows(files, resolver=None, layers=None, passes=3):
                                                and flow._holds(n.value, flow.decided) for n in _scope_nodes(node))
                 if returns:
                     # a function that hands back a decision, and one that has written its receipt first
-                    summary[(path, name)] = "receipted" if flow.sinks or flow.receipted else "returns"
-                elif flow_of(path, node, klass, params_hold=True).sinks:
+                    fresh = any(isinstance(n, (ast.Return, ast.Yield)) and n.value is not None
+                                and flow._holds(n.value, flow.fresh) for n in _scope_nodes(node))
+                    summary[(path, name)] = "receipted" if flow.appends or flow.writes or not fresh else "returns"
+                    continue
+                handed = flow_of(path, node, klass, params_hold=True)
+                if handed.appends:
+                    summary[(path, name)] = "appends"
+                elif handed.writes:
                     summary[(path, name)] = "writes"
     found = []
     for path in sorted(files):
@@ -717,16 +878,26 @@ def decision_flows(files, resolver=None, layers=None, passes=3):
             flow = flow_of(path, node, klass)
             if not flow.decides:
                 continue
-            if flow.sinks:
-                found.append((path, name, "writes a receipt", min(flow.sinks)))
-            elif flow.steers and not flow.leaves and not flow.receipted:
+            acts = (flow.steers and not flow.leaves or flow.effects) and not flow.handed and not flow.appends
+            if not (flow.appends or flow.writes or acts):
+                continue
+            found += [(path, name, "decides", line) for line in flow.sources]
+            found += [(path, name, "appends a receipt", line) for line in flow.appends]
+            found += [(path, name, "writes a file", line) for line in flow.writes]
+            if acts:
                 found.append((path, name, "acts with no receipt", min(flow.steers)))
     return found
 
 
 def decision_flow_lines(found):
-    """The baseline lines of `decision_flows`, one per scope, with no line number so a moved line is the same line."""
-    return sorted({f"{path} :: {name} :: {what}" for path, name, what, _line in found})
+    """The baseline lines of `decision_flows`: one per site, numbered in line order within its scope and kind as
+    `private_use` numbers its sites, with no line number so a moved line is the same line."""
+    lines, counts = [], {}
+    for path, name, what, _line in sorted(found, key=lambda one: (one[0], one[1], one[2], one[3])):
+        key = f"{path} :: {name} :: {what}"
+        counts[key] = counts.get(key, 0) + 1
+        lines.append(f"{key} #{counts[key]}")
+    return sorted(lines)
 
 
 def layer_findings(root, config):

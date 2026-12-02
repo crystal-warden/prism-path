@@ -16,9 +16,17 @@
   ],
   "decides_outside_onion": [],
   "decision_flow": [
-    "agent/dist_kind.py :: ask_floor :: writes a receipt",
-    "agent/profile.py :: allow_set :: acts with no receipt",
-    "agent/profile.py :: needs_all :: acts with no receipt",
-    "agent/target.py :: counterexample :: acts with no receipt"
+    "agent/dist_kind.py :: ask_floor :: acts with no receipt #1",
+    "agent/dist_kind.py :: ask_floor :: decides #1",
+    "agent/dist_kind.py :: ask_floor :: decides #2",
+    "agent/dist_kind.py :: ask_floor :: writes a file #1",
+    "agent/dist_kind.py :: ask_floor :: writes a file #2",
+    "agent/profile.py :: allow_set :: acts with no receipt #1",
+    "agent/profile.py :: allow_set :: decides #1",
+    "agent/profile.py :: needs_all :: acts with no receipt #1",
+    "agent/profile.py :: needs_all :: decides #1",
+    "agent/target.py :: counterexample :: acts with no receipt #1",
+    "agent/target.py :: counterexample :: decides #1",
+    "agent/target.py :: counterexample :: decides #2"
   ]
 }
