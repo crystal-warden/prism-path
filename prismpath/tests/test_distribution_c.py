@@ -1934,6 +1934,39 @@ def test_case_322_a_staging_an_abort_or_a_commit_that_did_not_save_leaves_the_no
     assert seen == {"abort", "commit"}, seen
 
 
+def _commit_head() -> list:
+    """A node with a ceiling, a fallback policy and release 1, and release 2 staged."""
+    listed = _ceiling(RELEASE, BODIES[1], BODIES[2], FALLBACK)
+    return [*_node(), *_anchor(bring=[_install("install.ceiling", listed)]), f"provision {S} {N}",
+            _stage(_install("install.fallback", FALLBACK)), *_release_steps21(RELEASE, 1),
+            *_release_steps21(BODIES[1], 2, replaces=canon.sha256_hex(RELEASE))[:2]]
+
+
+def test_case_322_a_commit_whose_active_part_took_is_committed_whatever_write_fails_after_it(host_check):
+    """case_322: C4, the one rule for a failed write, the mesh half (round 7 S2). Release 2 is committed while each
+    write call of the commit in turn fails once. The commit is answered `committed` exactly when the store holds release
+    2 active, as a start then finds it, and a commit answered so leaves the node active, not locked. A staged part
+    that does not take after the active part did leaves the release staged beside it, which a start drops."""
+    policy = canon.sha256_hex(BODIES[1])
+    seen = set()
+    for call in range(1, 12):
+        out = _run21(host_check, [*_commit_head(), f"wfailat {call}", f"commit {S} 2 {policy} 0 0 {N}", "state",
+                                  f"restart {N}", "state"])
+        records = _recs(out[-4])
+        committed = any(one["event"] == "committed" for one in records)
+        stored, started = out[-3].split(), out[-1].split()
+        assert committed == (stored[1] == "2") == (started[1] == "2"), (call, records, stored, started)
+        if committed:
+            seen.add("committed")
+            assert "dist:save-failed" not in _causes(out[-4]) and records[-1]["state"] == "active", (call, records)
+            if stored[3] == "2":
+                seen.add("staged left")
+                assert started[3] == "-", (call, started)
+        else:
+            seen.add("refused")
+    assert seen == {"committed", "staged left", "refused"}, seen
+
+
 def test_case_235_an_anchor_without_an_install_part_leaves_the_install_record(host_check):
     """case_235: P4, P2, K4, the mesh half. An anchor whose `keys` holds an entry in the role `install` is
     dist:bad-format. A PEP that holds an install record is provisioned with a `/1` anchor and with a `/2` anchor with no

@@ -2179,9 +2179,11 @@ static void pp_flip(pp_pep_machine *pep, int rollback) {
     }
     d->has_active = 1;
     pep->held = 0;
-    if ((pp_persist(pep, PP_PART_PREVIOUS) != 0 || pp_persist(pep, PP_PART_ACTIVE) != 0 ||
-         pp_persist(pep, PP_PART_STAGED) != 0) && pp_flip_failed(pep))
+    if ((pp_persist(pep, PP_PART_PREVIOUS) != 0 || pp_persist(pep, PP_PART_ACTIVE) != 0) && pp_flip_failed(pep))
         return;
+    /* C4: the flip is durable once its active part is written. A staged part that does not take leaves the release
+     * staged beside the active one on the store, which a start drops, so the commit stands and is answered */
+    (void)pp_persist(pep, PP_PART_STAGED);
     pp_runtime(pep);
     d->has_pending = 0;
     pp_persist(pep, PP_PART_PENDING);
