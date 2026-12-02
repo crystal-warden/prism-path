@@ -219,3 +219,33 @@ def test_case_322_a_fresh_statement_whose_write_fails_is_not_kept(tmp_path, monk
         with pytest.raises(OSError):
             point.pep.take_statement(statement)
     assert point.pep.kept is None
+
+
+def test_case_322_a_ceiling_that_heals_a_lost_one_is_not_lost_when_its_staged_write_fails(tmp_path, monkeypatch):
+    """case_322: IS10, a lost ceiling healed by a ceiling at a new seq. The record that holds the new ceiling is written,
+    then the write of install/staged.json that drops the statement fails. The PEP raises. It holds the new ceiling, as
+    the disk does, so the ceiling is no longer lost and a release inside it stages."""
+    point = _dist.HostPep(tmp_path / "host", install_keys=KEYS, install_threshold=2)
+    listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6)])}
+    assert point.send(point.install_set(install.CEILING, listed, 1))[-1].event == "install-applied"
+    point.commit(image(5), 1)
+    for copy in ("install", "install-copy"):
+        for blob in (point.state_dir / "dist" / copy / "blobs").iterdir():
+            blob.unlink()
+    point.pep = point.open()
+    point.pep.drain()
+    assert point.pep.installed.ceiling_lost
+    [statement] = point.install_set(install.CEILING, listed, 2, widens=True)
+    real, writes = install._write, []
+
+    def write(path, data):
+        writes.append(str(path))
+        if str(path).endswith("staged.json") and any(one.endswith("record.json") for one in writes[:-1]):
+            raise OSError(5, "the write of install/staged.json fails")
+        return real(path, data)
+    with monkeypatch.context() as patched:
+        patched.setattr(install, "_write", write)
+        with pytest.raises(OSError):
+            point.pep.stage(*statement)
+    assert point.pep.installed.ceiling is not None and not point.pep.installed.ceiling_lost
+    assert _read(point, point.stage(image(6), 2)).event == "staged"

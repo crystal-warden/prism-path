@@ -1002,9 +1002,9 @@ class Pep:
         sets, seqs = dict(record.sets), dict(record.seqs)
         sets[kind], seqs[kind] = new, staged.seq
         self.installed.save(replace(record, sets=sets, seqs=seqs))
-        self.installed.save_staged({one: held for one, held in self.installed.staged.items() if one != kind})
         if kind == install.CEILING:
-            self.installed.ceiling_lost = False
+            self.installed.ceiling_lost = False                      # IS10: the record that holds the ceiling is written
+        self.installed.save_staged({one: held for one, held in self.installed.staged.items() if one != kind})
         event = "install-widened" if stands_out else "install-applied"
         detail = {"artifact": kind, "seq": staged.seq, "set_id": new.set_id,
                   "envelopes": self.installed.statement_ids(), "result": event}

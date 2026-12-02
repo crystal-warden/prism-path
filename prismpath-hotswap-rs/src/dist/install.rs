@@ -1009,7 +1009,45 @@ fn get(directory: &str, name: &Hex64) -> Option<Vec<u8>> {
     std::fs::read(format!("{directory}/{name}")).ok().filter(|data| Hex64::of(data) == *name)
 }
 
+/// The write of an install file that fails once, for the tests of a failed write at a site a whole file cannot be
+/// made unwritable for, since an earlier write of the same file in the same call has to take. Only with the
+/// `test-support` feature, which the crate's own tests turn on and no build of it does.
+#[cfg(feature = "test-support")]
+pub mod fault {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static ARMED: RefCell<Option<(String, usize)>> = const { RefCell::new(None) };
+    }
+
+    /// The `nth` write from now (1 for the next) of a path that ends with `suffix` fails, once, on this thread.
+    pub fn fail_write(suffix: &str, nth: usize) {
+        ARMED.with(|armed| *armed.borrow_mut() = Some((suffix.to_string(), nth)));
+    }
+
+    pub(super) fn fails(path: &str) -> bool {
+        ARMED.with(|armed| {
+            let mut armed = armed.borrow_mut();
+            match armed.as_mut() {
+                Some((suffix, nth)) if path.ends_with(suffix.as_str()) => {
+                    *nth -= 1;
+                    let now = *nth == 0;
+                    if now {
+                        *armed = None;
+                    }
+                    now
+                }
+                _ => false,
+            }
+        })
+    }
+}
+
 fn write(path: &str, data: &[u8]) -> Result<(), HostError> {
+    #[cfg(feature = "test-support")]
+    if fault::fails(path) {
+        return Err(HostError::Io(format!("{path}: the write fails once")));
+    }
     if let Some(parent) = std::path::Path::new(path).parent() {
         std::fs::create_dir_all(parent).map_err(|error| HostError::Io(format!("{}: {error}", parent.display())))?;
     }

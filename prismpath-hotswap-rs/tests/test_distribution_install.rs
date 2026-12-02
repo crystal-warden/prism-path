@@ -1248,6 +1248,28 @@ fn case_322_a_provisioning_whose_record_write_fails_keeps_the_ceiling_lost() {
     assert_eq!(stage_release(&mut point, &image(8), 1).cause.as_deref(), Some("dist:install-lost"));
 }
 
+/// case_322: IS10, the one rule for a failed write, the `host` half: a lost ceiling healed by a ceiling at a new seq
+/// whose record is written and whose write of install/staged.json after it fails. The PEP holds the new ceiling, as
+/// the disk does, so the ceiling is no longer lost and a release inside it stages.
+#[test]
+fn case_322_a_ceiling_that_heals_a_lost_one_is_not_lost_when_its_staged_write_fails() {
+    let mut point = Installer::new("322wf", 2);
+    let tables: [&[u8]; 2] = [&image(5), &image(6)];
+    assert_eq!(point.send(&ceiling_set(&tables, &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
+    point.commit(&image(5), &at(1));
+    std::fs::remove_dir_all(point.dist().join("install").join("blobs")).unwrap();
+    std::fs::remove_dir_all(point.dist().join("install-copy").join("blobs")).unwrap();
+    point.reopen();
+    assert!(point.pep.installed.ceiling_lost);
+    let healing = ceiling_set(&tables, &SetArgs { widens: true, ..seq(2) });
+    // the first write of install/staged.json stages the statement, the second drops it once its record is written
+    install::fault::fail_write("install/staged.json", 2);
+    let failed = healing.iter().map(|(sealed, body)| point.pep.stage(sealed, body)).any(|answer| answer.is_err());
+    assert!(failed && point.held(CEILING).is_some());
+    assert!(!point.pep.installed.ceiling_lost);
+    assert_eq!(stage_release(&mut point, &image(6), 2).event, "staged");
+}
+
 /// case_227: IS13, IS6, P3. A PEP with an install threshold of 1, a floor of section 6 at 7, a time floor a day ahead
 /// of its clock and an action floor at `seq` 2 applies an install provisioning with an action floor at 3 with event
 /// `install-applied` and its floor of section 6, trust sequence and time floor unchanged; the same again changes

@@ -1862,10 +1862,10 @@ impl<A: Adapter> Pep<A> {
             // the withdrawal is on disk and held; a mark this write leaves set beside it reads as no lost ceiling
             self.installed.mark(false, false, Some(false)).ok();
         }
-        self.installed.drop_staged(kind)?;
         if kind == SetKind::Ceiling {
-            self.installed.ceiling_lost = false;
+            self.installed.ceiling_lost = false; // IS10: the record that holds the ceiling is written
         }
+        self.installed.drop_staged(kind)?;
         let event = if stands_out { "install-widened" } else { "install-applied" };
         let mut details = vec![
             ("artifact", json!(kind.name())),
