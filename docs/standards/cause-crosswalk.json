@@ -2786,15 +2786,15 @@
    "kind": "internal",
    "owasp_asi": {
     "ids": [],
-    "none": "An enforcement point that could not save the count or the answered mark it writes before it acts, and so does not act. It records a fail closed storage condition, not a weakness or an attack."
+    "none": "An enforcement point that could not save a write it makes before it acts, and so does not act, or in C locks until a restart. It records a fail closed storage condition, not a weakness or an attack."
    },
    "mitre_atlas": {
     "ids": [],
-    "none": "An enforcement point that could not save the count or the answered mark it writes before it acts, and so does not act. It records a fail closed storage condition, not a weakness or an attack."
+    "none": "An enforcement point that could not save a write it makes before it acts, and so does not act, or in C locks until a restart. It records a fail closed storage condition, not a weakness or an attack."
    },
    "cwe": {
     "ids": [],
-    "none": "An enforcement point that could not save the count or the answered mark it writes before it acts, and so does not act. It records a fail closed storage condition, not a weakness or an attack."
+    "none": "An enforcement point that could not save a write it makes before it acts, and so does not act, or in C locks until a restart. It records a fail closed storage condition, not a weakness or an attack."
    }
   }
  }

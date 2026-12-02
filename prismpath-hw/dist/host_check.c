@@ -40,8 +40,12 @@
  *                 do not read)
  *   stop <n>  after n more part writes nothing reaches the store, as a power loss; a restart restores the power
  *   wfail <0|1>  every write from now on is answered as one that did not take, and keeps nothing (1), or takes (0)
+ *   wfailat <n>  the n-th write call from now is answered as one that did not take, and keeps nothing, once
+ *   lostflags    the sets the machine holds lost, its record lost and its ceiling mark
  *   drop <part>  the part is gone from both copies, as a store that never held it
  *   state     the durable state as read back: active, previous and staged, each its seq or "-"
+ *   isets     what the machine holds staged of the floor, the fallback policy and the ceiling: whether a set is staged
+ *             and whether a change statement is, as "isets <s><c> <s><c> <s><c>"
  *   written   the bytes the durable writes took since the last "written": total, writes, the largest
  *   sizes     sizeof the durable state, a release and the machine
  *   done
@@ -98,11 +102,27 @@ static size_t written, writes, largest_write;
 static pp_durable saved;
 static long stop_after = -1; /* the writes that still reach the store before a power loss, or -1 for no loss */
 static int fail_writes;      /* the store answers that no write took, and keeps nothing */
+static long fail_at = -1;    /* the write call from now that fails once and keeps nothing, or -1 */
+
+/* What the runtime hook was told last: the seq of the release it runs, -1 for none, and whether a fallback policy. */
+static long long runtime_seq = -1;
+static int runtime_fallback, runtime_calls;
+
+static void runtime(void *context, const pp_release *active, const pp_statement *fallback) {
+    (void)context;
+    runtime_seq = active ? active->seq : -1;
+    runtime_fallback = fallback != NULL;
+    runtime_calls++;
+}
 
 static int persist(void *context, const pp_durable *durable, int changed) {
     (void)context;
     size_t bytes = 0;
     if (fail_writes) return -1;
+    if (fail_at > 0 && --fail_at == 0) {
+        fail_at = -1;
+        return -1;
+    }
     for (int k = 0; k < N_PARTS; k++) { /* a store writes the parts it is given one after another */
         if (!(changed & (1 << k))) continue;
         if (stop_after == 0) break;      /* the power is gone: nothing more is written */
@@ -200,6 +220,10 @@ static void print_decision(const pp_decision *d) {
  *   answer                              OP3: the answer the last step applied: "answer <applied> <allow> <envelope
  *                                       id> <receipt> <request hex>", or "answer 0"
  *   pepid                               H1: "pepid <hex>"
+ *   runtime                             what the runtime hook was told last: "runtime <release seq or -> <fallback
+ *                                       policy 1 or 0>"
+ *   savetime <now>                      the node's periodic save of its time (pp_pep_save_time)
+ *   trustseq                            "trustseq <trust sequence in memory> <trust sequence on the store, or ->"
  *
  * print "provision-refused <cause>", "ask ...", "legacy <cause>", "installid <hex>", "anchor <cause> <stream>
  * <target> <fingerprint>" and "check <cause>". */
@@ -223,6 +247,9 @@ static int machine(const char *args, pp_trust *anchor) {
     hash32(seed, config.instance_seed);
     config.kind = strcmp(kind, "cfs") == 0 ? PP_TGT_CFS : PP_TGT_MESH;
     config.persist = persist;
+    config.runtime = runtime;
+    runtime_seq = -1;
+    runtime_fallback = runtime_calls = 0;
     memset(part_kept, 0, sizeof part_kept);
     written = writes = largest_write = 0;
     fail_writes = 0;
@@ -436,6 +463,17 @@ static int machine(const char *args, pp_trust *anchor) {
             size_t n = unhex(a, sealed_bytes, sizeof sealed_bytes);
             int taken = pp_pep_take_statement(&pep, sealed_bytes, n, now);
             printf("statement %d %llu\n", taken, (unsigned long long)pep.epoch);
+        } else if (strcmp(word, "savetime") == 0) {
+            pp_pep_save_time(&pep, strtoll(rest, NULL, 10));
+            continue;
+        } else if (strcmp(word, "trustseq") == 0) {
+            long long in_memory = pep.d.trust.trust_seq;
+            const pp_durable *d = reread();
+            if (d == NULL) printf("trustseq %lld -\n", in_memory);
+            else printf("trustseq %lld %lld\n", in_memory, (long long)d->trust.trust_seq);
+        } else if (strcmp(word, "runtime") == 0) {
+            if (runtime_seq < 0) printf("runtime - %d\n", runtime_fallback);
+            else printf("runtime %lld %d\n", runtime_seq, runtime_fallback);
         } else if (strcmp(word, "decide") == 0) {
             int mark = 0;
             uint8_t cause = pp_pep_decide(&pep, &mark, strtoll(rest, NULL, 10));
@@ -443,6 +481,12 @@ static int machine(const char *args, pp_trust *anchor) {
         } else if (strcmp(word, "wfail") == 0) {
             fail_writes = atoi(rest);
             continue;
+        } else if (strcmp(word, "wfailat") == 0) {
+            fail_at = strtol(rest, NULL, 10);
+            continue;
+        } else if (strcmp(word, "lostflags") == 0) {
+            printf("lostflags %d %d %d record_lost %d ceiling_mark %d\n", pep.set_lost[0], pep.set_lost[1],
+                   pep.set_lost[2], pep.record_lost, pep.d.ceiling_mark);
         } else if (strcmp(word, "drop") == 0) {
             int k = part_index(rest);
             if (k < 0) return 2;
@@ -451,6 +495,11 @@ static int machine(const char *args, pp_trust *anchor) {
         } else if (strcmp(word, "stop") == 0) {
             stop_after = strtol(rest, NULL, 10);
             printf("records\n");
+        } else if (strcmp(word, "isets") == 0) { /* IS4, IS15: what the machine holds staged of each install kind */
+            printf("isets");
+            for (int k = 0; k < PP_SETS; k++)
+                printf(" %d%d", pep.d.sets[k].has_staged ? 1 : 0, pep.d.sets[k].has_change ? 1 : 0);
+            printf("\n");
         } else if (strcmp(word, "state") == 0) {
             const pp_durable *d = reread();
             if (d == NULL) printf("state - - -\n");

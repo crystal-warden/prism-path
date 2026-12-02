@@ -417,8 +417,9 @@ class Controller(InstallDesk):
     # ------------------------------------------------------------------ F1: store
     def put(self, sealed: bytes, body: bytes) -> env.Envelope:
         """F1: verify `sealed` and `body` for every kind and stream the controller serves that the envelope names,
-        reading `meta` in full, and store them. A trust statement is the next one of the trust chain (R1) and a
-        revocation list drops nothing no floor has passed (R8). `Refused` with the first cause, and nothing
+        reading `meta` in full, and store them. A trust statement is the next one of the trust chain (R1), a
+        revocation list drops nothing no floor has passed (R8), and a `policy.core` uses only the grammar the ceiling
+        the controller holds for its stream states (CL4). `Refused` with the first cause, and nothing
         is stored or offered."""
         sealed, body = bytes(sealed), bytes(body)
         try:
@@ -439,6 +440,12 @@ class Controller(InstallDesk):
                     raise Refused(verdict.cause, f"for the {anchor['target']} stream {anchor['stream']}")
                 if verdict.unchanged:
                     raise Refused("dist:trust-replay" if chained else "dist:seq-replay", "already stored")
+                if envelope.artifact == "policy.core":           # CL4: the grammar the held ceiling states
+                    cause = install.out_of_scope(anchor["target"], envelope.artifact, body,
+                                                 self.offered_set(anchor["stream"], install.CEILING))
+                    if cause is not None:
+                        raise Refused(cause, f"for the {anchor['target']} stream {anchor['stream']}, the policy uses "
+                                             f"grammar outside the scope its ceiling states (CL4)")
                 checked += 1
             if not checked and envelope.artifact not in kinds.INSTALL_ARTIFACTS:
                 raise Refused("dist:target-mismatch", "the controller serves no kind and stream this envelope names")
