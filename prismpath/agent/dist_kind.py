@@ -271,10 +271,9 @@ def _install_dir(home) -> str:
 
 def held_floor(home, kind: str = "agent"):
     """(the action floor the home's PEP holds, the install part) read as a start reads them (IS10), or (None, part)
-    when it holds none or its install record is lost."""
+    when it holds none or its install record is lost or of another domain than the kind is built with (P4, CL4)."""
     from prismpath.distribution import install
-    installed = install.Installed(os.path.join(str(home), "dist"), reads_meta=kinds.TARGETS[kind].reads_meta)
-    installed.load()
+    installed = install.load_installed(os.path.join(str(home), "dist"), kind)   # P4, CL4: held to the kind's domain
     if installed.record is None or installed.record_lost:
         return None, installed
     return installed.held(install.FLOOR), installed

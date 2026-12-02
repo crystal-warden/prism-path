@@ -348,22 +348,49 @@ def domain_sha256(adapter) -> str:
     return canon.sha256_hex(domain_document(adapter))
 
 
+def kind_domain_sha256(kind: str) -> Optional[str]:
+    """P4, CL4: the hash of the domain a PEP of `kind` is built with, for a reader with no adapter in hand, as
+    `domain_sha256` gives it for an adapter that names no domain of its own. None for a kind whose domain is its
+    adapter's (`host`, `mesh`, `xdp`), which only the PEP's own process knows."""
+    registered = kinds.KINDS.get(kind)
+    if registered is None or registered.domain_document is None:
+        return None
+    from types import SimpleNamespace
+    return domain_sha256(SimpleNamespace(kind=kind))
+
+
+def load_installed(dist_dir: str, kind: str, copy: Optional[str] = None, *,
+                   domain: Optional[str] = None) -> "Installed":
+    """The install part over `dist_dir` read as a start reads it (IS10) and held to the domain a PEP of `kind` is
+    built with (P4, CL4, `Installed.hold_domain`): `domain`, else the kind's own (`kind_domain_sha256`). Every reader
+    of the install record outside the PEP machine goes through this, so none asks a set the PEP no longer holds. A
+    kind whose domain is its adapter's (`host`, `mesh`, `xdp`) must be given `domain`, so no reader reads unchecked."""
+    domain = domain if domain is not None else kind_domain_sha256(kind)
+    if domain is None:
+        raise ValueError(f"a reader of a {kind} PEP's install record names the domain the PEP is built with (P4)")
+    installed = Installed(dist_dir, copy, reads_meta=kinds.TARGETS[kind].reads_meta)
+    installed.load()
+    installed.hold_domain(domain)
+    return installed
+
+
 # ------------------------------------------------------------------ CL4: the grammar the ceiling states
 
 OUT_OF_DOMAIN = "policy:out-of-domain"
 BOUNDED = ("int", "fixed")                         # the field kinds whose floor and ceiling are `min` and `max`
 
 
-def built_categories(kind: str) -> FrozenSet[str]:
+def built_categories(kind: str, domain=None) -> FrozenSet[str]:
     """CL4, P4: the category fields of the domain a PEP of `kind` was built with, as `domain_document` names them. A
     kind that registered its own names them (`TargetKind.categories`): on `gateway` the fields its reading gives. On
     every other kind, `agent` and `xdp` among them, they are the categories of the reading domain its policy is checked
-    against (`kinds.reading_domain`), the ones the classifier produces, and its name field `zone_name`, the one
-    category of the reading whose values are the names of the zones (AF1)."""
+    against, `domain` when the caller built the policy (`kinds.kind_policy`) and else `kinds.reading_domain`: the ones
+    the classifier produces, on `agent` with those of the information points the policy reads, and its name field
+    `zone_name`, the one category of the reading whose values are the names of the zones (AF1)."""
     registered = kinds.KINDS.get(kind)
     if registered is not None and registered.categories is not None:
         return frozenset(registered.categories())
-    domain = kinds.reading_domain(kind)
+    domain = kinds.reading_domain(kind) if domain is None else domain
     return frozenset(domain.categories) | ({domain.name_field} if domain.name_field else frozenset())
 
 
@@ -391,16 +418,17 @@ def _within(stated: Tuple[dict, Dict[str, str]], used: Tuple[dict, Dict[str, str
     return True
 
 
-def out_of_scope(kind: str, artifact: str, body: bytes, ceiling: Optional[HeldSet]) -> Optional[str]:
+def out_of_scope(kind: str, artifact: str, body: bytes, ceiling: Optional[HeldSet], *, domain=None) -> Optional[str]:
     """CL4: `policy:out-of-domain` when the `policy.core` `body` of `artifact` uses grammar outside its scope, or None.
     A ceiling states the grammar its PEP may be sent. Each of its fields is in the domain the PEP was built with, a
     category the PEP reads, and an int or a fixed field states its `min` and `max`. A release or an install set under a
     held ceiling uses only fields the ceiling's `policy.core` defines, each defined as the ceiling defines it, and an
     int or a fixed field within the ceiling's bounds. A category's values are the built ones, and no ceiling narrows
-    them. With no ceiling, or a ceiling in another form, the built domain alone is the scope (9.4)."""
+    them. With no ceiling, or a ceiling in another form, the built domain alone is the scope (9.4). `domain` is the
+    reading domain of the policy the PEP's kind builds from `body` (`kinds.kind_policy`), when the caller built it."""
     used = _definitions(body)
     if artifact == CEILING:
-        categories = built_categories(kind)
+        categories = built_categories(kind, domain)
         for name, (definition, options) in sorted(used.items()):
             if definition["kind"] == "category" and name not in categories:
                 return OUT_OF_DOMAIN
@@ -672,6 +700,12 @@ class Staged:
                        dict(self.envelopes), dict(self.bodies))
 
 
+def copy_staged(staged: Staged) -> Staged:
+    """The same staged set with its own maps, to change before the change is written."""
+    return replace(staged, statements=dict(staged.statements), envelopes=dict(staged.envelopes),
+                   bodies=dict(staged.bodies))
+
+
 class Installed:
     """The install part of one PEP over its `dist/` directory, the second copies at `copy` (IS10). `load` reads it as a
     start does and answers the install kinds whose set was lost. `record` is None when the PEP holds no install
@@ -696,25 +730,27 @@ class Installed:
         self.marks, self.streams, _readable = read_marks(self.dist)
 
     def mark(self, **marks: bool) -> None:
-        """Set marks of the anchor part. A mark is never cleared (IS9)."""
-        changed = {name: self.marks[name] or value for name, value in marks.items()}
-        if all(self.marks[name] == changed[name] for name in changed):
+        """Set marks of the anchor part. A mark is never cleared (IS9). The marks are written before they are kept in
+        memory, so a write that fails leaves memory as the disk is and the next call writes them again."""
+        changed = {**self.marks, **{name: self.marks[name] or value for name, value in marks.items()}}
+        if changed == self.marks:
             return
-        self.marks.update(changed)
-        self._write_marks()
+        self._write_marks(changed, self.streams)
+        self.marks = changed
 
     def mark_stream(self, stream: str) -> None:
         """L2: a release was committed on `stream`, so the older forms stay refused on it whatever provisioning
-        follows. Set before the commit's floor is written, and never cleared."""
+        follows. Set before the commit's floor is written, and never cleared. Written before it is kept in memory."""
         if stream in self.streams:
             return
-        self.streams = self.streams | {stream}
-        self._write_marks()
+        streams = self.streams | {stream}
+        self._write_marks(self.marks, streams)
+        self.streams = streams
 
-    def _write_marks(self) -> None:
+    def _write_marks(self, marks: Dict[str, bool], streams: FrozenSet[str]) -> None:
         _write(os.path.join(self.dist, "marks.json"),
-               canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": MARKS_FORMAT, **self.marks,
-                                   "streams": sorted(self.streams)}))
+               canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": MARKS_FORMAT, **marks,
+                                   "streams": sorted(streams)}))
 
     # ------------------------------------------------------------------ load
     def _paths(self) -> Tuple[str, str]:
@@ -755,6 +791,26 @@ class Installed:
         self._read_staged()
         self._read_zones()
         return lost
+
+    def hold_domain(self, domain: Optional[str]) -> bool:
+        """P4, CL4, IS10 at a start: an install record whose `domain` is not `domain`, the hash of the domain the PEP is
+        built with now, does not read for this PEP, since what it holds was checked in another domain. The PEP then
+        holds no set, as with a record no copy of which reads (`record_lost`), and the ceiling is lost when it held
+        one. The record stays in memory without the sets it held: its install keys, operator keys, retired ids,
+        install trust sequence, set sequences and counts, so the provisioning that follows is held to IS6 and K4 as any
+        provisioning over a held record is. A dropped set is not named anywhere, not even as a lost one, so no write of
+        the record can bring it back, and it comes back only at a new `seq`. A kind the empty set withdrew stays
+        withdrawn, since the empty set allows nothing in any domain. Nothing is removed from disk. None for `domain`
+        checks nothing. True when the record was dropped here."""
+        if domain is None or self.record is None or self.record.domain == domain:
+            return False
+        held = self.record.sets
+        # a ceiling lost already (IS10) stays lost, and so does one held now; only a withdrawn one is not
+        self.ceiling_lost = self.ceiling_lost or (held[CEILING] is not None and not held[CEILING].empty)
+        self.record = replace(self.record, sets={kind: one if one is not None and one.empty else None
+                                                 for kind, one in held.items()})
+        self.record_lost, self.lost, self.staged = True, {}, {}
+        return True
 
     def named_lost(self, record: Record) -> bool:
         """IS10: `record` holds no ceiling while the mark says one was held and its ceiling sequence is not 0. A
@@ -849,11 +905,18 @@ class Installed:
         self.record, self.record_lost = record, False
         self.keep()
 
-    def save_staged(self) -> None:
+    def save_staged(self, staged: Optional[Dict[str, Staged]] = None, *, keep: bool = True) -> None:
+        """The staged sets `staged` (by default those held now), written and only then held in memory, so a write that
+        fails leaves the PEP as it was. Then, unless `keep` is false, the removal of every blob nothing names (`keep`).
+        A provisioning writes its empty staged state with `keep` false before the new record, and leaves the removal to
+        the `save` that follows, so no cut before the new record removes a blob the record on disk still names."""
+        staged = dict(self.staged if staged is None else staged)
         _write(os.path.join(self.dir, "staged.json"), canon.canon2_bytes({
             canon.ENCODING_KEY: canon.CANON2, "format": STAGED_FORMAT,
-            "sets": {kind: staged.document() for kind, staged in sorted(self.staged.items())}}))
-        self.keep()
+            "sets": {kind: one.document() for kind, one in sorted(staged.items())}}))
+        self.staged = staged
+        if keep:
+            self.keep()
 
     def keep(self) -> None:
         """Remove every blob neither a held nor a staged statement names."""

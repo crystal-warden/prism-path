@@ -24,9 +24,9 @@ document decides a combination of classes as one, by its first values. The profi
 use it.
 
 Each target kind registers its own domain with the kind registry (`prismpath.ports.target.TargetKind.domain`). The
-agent kind's is `prismpath.agent.profile.AGENT_DOMAIN`, and the trust path asks the registry for it
-(`distribution.kinds.reading_domain`), applying it to every kind as it always has (owner answer Q4) until each kind
-has its own.
+agent kind's is `prismpath.agent.profile.AGENT_DOMAIN`, the gateway kind's the classes its reading gives, and the
+trust path asks the registry for the kind's own (`distribution.kinds.reading_domain`), applying the agent kind's to
+a kind that registered none (`xdp`).
 
 Nothing here does I/O.
 """

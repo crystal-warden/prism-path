@@ -781,6 +781,55 @@ def build_cases(kind: str, spec: Dict[int, dict]) -> List[dict]:
     return cases
 
 
+AGENT_FIELDS = ("field.tool: category\nfield.path_scope: category\nfield.command_class: category\n"
+                "field.path_control: bool\nfield.zone_reach: category\nfield.zone_name: category\n")
+
+
+def _core(fields: str, *rules: str) -> bytes:
+    from prismpath.kernel.policy_source import compile_source
+    return compile_source("---\nname: corpus\nstart: core_decision\n" + fields + "---\n## core_decision\n"
+                          + "".join(rule + "\n" for rule in rules))
+
+
+def build_kind_domain(spec: Dict[int, dict]) -> List[dict]:
+    """Case 323 (9.4, V11) on the kinds that decide in a domain of their own, for Python: a `policy.core` is checked
+    in the domain the PEP's own kind builds the policy in. On `agent` an image that declares the Context Cloud fields
+    reads `cc_certainty` at a value its point gives and at one it never gives, and on `gateway` the demo policy and the
+    same policy with a rule that names a method class the gateway's reading never gives, and with a field the
+    gateway's reading does not have."""
+    from prismpath.gateway import cli as gateway_cli
+    cc = "field.cc_certainty: category none|likely|certain|unknown\nfield.cc_engine_agreement: int min=0 max=63\n"
+    agent_rules = ('-> refuse agent:unclassifiable: when tool == "unknown"',)
+    demo_text = gateway_cli.DEMO_POLICY.with_name("demo.rules.md").read_text(encoding="utf-8")
+    from prismpath.kernel.policy_source import compile_source
+    rows = [("agent", "agent_reads_a_value_its_point_gives", None,
+             _core(AGENT_FIELDS + cc, *agent_rules, '-> allow: when tool == "list_dir" and cc_certainty == "none"')),
+            ("agent", "agent_reads_a_value_its_point_never_gives", "policy:out-of-domain",
+             _core(AGENT_FIELDS + cc.replace("unknown\n", "unknown|maybe\n", 1), *agent_rules,
+                   '-> allow: when tool == "list_dir" and cc_certainty == "maybe"')),
+            ("gateway", "gateway_names_the_classes_its_reading_gives", None, compile_source(demo_text)),
+            ("gateway", "gateway_names_a_method_class_its_reading_never_gives", "policy:out-of-domain",
+             compile_source(demo_text.replace('method_class == "unknown"', 'method_class == "teleport"', 1))),
+            ("gateway", "gateway_reads_a_field_its_reading_does_not_have", "policy:out-of-domain",
+             compile_source(demo_text.replace("field.grant: category\n", "field.grant: category\nfield.tool: category\n", 1)
+                            .replace("-> refuse gateway:request-refused: always",
+                                     '-> allow: when tool == "teleport"\n-> refuse gateway:request-refused: always', 1)))]
+    out = []
+    for kind, name, expected, body in rows:
+        doc = {"artifact": "policy.core", "body_sha256": canon.sha256_hex(body), "body_size": len(body),
+               canon.ENCODING_KEY: canon.CANON2, "expires": EXPIRES, "format": env.FORMAT, "meta": {},
+               "not_before": NOT_BEFORE, "policy_sha256": canon.sha256_hex(body),
+               "release": env.release_id([("policy.core", canon.sha256_hex(body))]), "replaces": "", "seq": 1,
+               "stream": STREAM, "targets": [kind], "widens": False}
+        case = {"case": 323, "name": f"323_{name}", "runs_on": spec[323]["runs_on"], "trust": trust_store().document(),
+                "pep": pep_document(verifier.PepView(kind, STREAM)), "now": NOW,
+                "sealed": env.seal(canon2.dumps(doc), [test_key("A")]).hex(), "body": body.hex()}
+        case["expect"] = replay(case)
+        assert (case["expect"]["cause"], case["expect"]["unchanged"]) == (expected, False), (name, case["expect"])
+        out.append(case)
+    return out
+
+
 def build() -> dict:
     spec = spec_cases()
     cases = build_cases("host", spec) + build_cases("mesh", spec)
@@ -797,7 +846,7 @@ def build() -> dict:
             "note": "Each case is bytes in and the Python verifier's result out. Every implementation named in "
                     "runs_on replays it and must report exactly the expected cause, unchanged flag, time floor "
                     "and envelope id. Keys come from fixed seeds (gen_distribution_corpus.test_key).",
-            "cases": cases, "release_ids": release_ids, "frames": build_frames(spec, cases),
+            "cases": cases + build_kind_domain(spec), "release_ids": release_ids, "frames": build_frames(spec, cases),
             "widening": build_widening(spec), "commits": build_commits(spec)}
 
 
