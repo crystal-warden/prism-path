@@ -18,7 +18,7 @@ leaves, Merkle root, skipped line numbers, both verifications) and the state dir
 Determinism. The authority key is derived from a fixed seed, so every signature is reproducible. The
 clock is a counter: the Nth `time.time_ns()` the audit log reads is `BASE_EPOCH_US + 250000 * N`
 microseconds (in nanoseconds) and the Nth
-`_now()` of the host is `BASE_ISO + N` seconds, so the timestamps in events, leaves and the
+`host_now()` of the host is `BASE_ISO + N` seconds, so the timestamps in events, leaves and the
 `active_policy.json` record are part of the expected bytes. The one thing that cannot be frozen is the
 absolute path of the work directory: `ppt_path` in `active_policy.json` is `abspath` of the pack, so
 the work directory is written as `@ROOT@` in every recorded file.
@@ -553,9 +553,9 @@ def run_case(case, doc, work):
             Path(base + ".manifest.sig").write_bytes(bytes.fromhex(pack["sig_hex"]))
     envelope = doc["envelopes"][case.get("envelope", "default")]
     clock = Clock()
-    saved_time, saved_now = al.time, ph._now
+    saved_time, saved_now = al.time, ph.host_now
     al.time = types.SimpleNamespace(time_ns=clock.epoch_ns)
-    ph._now = clock.iso
+    ph.host_now = clock.iso
     host = None
     results = []
     try:
@@ -608,7 +608,7 @@ def run_case(case, doc, work):
             final = {"events": final_log.events, "leaves": final_log.leaves, **_verify_report(final_log)}
         return {"results": results, "final": final, "files": _snapshot(state, work)}
     finally:
-        al.time, ph._now = saved_time, saved_now
+        al.time, ph.host_now = saved_time, saved_now
 
 
 def build():

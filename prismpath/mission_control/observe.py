@@ -117,7 +117,7 @@ def get_policy_active(state_dir: str = Query(..., description="A deployment's po
     swap history from `swaps.log` with whether its Merkle root holds, and the root statement chain beside
     it, with no key pinned. Reads only: nothing is created, attested or appended."""
     try:
-        real, root = evidence._confine(state_dir, None)
+        real, root = evidence.confine(state_dir, None)
     except evidence.EvidenceRefused as refusal:
         raise _refused(refusal)
     if not os.path.isdir(real):
@@ -127,7 +127,7 @@ def get_policy_active(state_dir: str = Query(..., description="A deployment's po
     with os.scandir(real) as entries:
         for entry in entries:
             if entry.is_symlink() and not any(core.is_contained(os.path.realpath(entry.path), allowed)
-                                              for allowed in evidence._roots(None)):
+                                              for allowed in evidence.evidence_roots(None)):
                 raise HTTPException(status_code=403, detail="refused: the state directory links outside the evidence roots")
     report = policy.active_report(real, state_dir, last)
     report["evidence_root"] = root

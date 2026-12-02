@@ -24,6 +24,7 @@ from typing import Dict, List, Optional
 from prismpath.hotswap import crypto_registry as cr
 from prismpath.kernel import model_check as mc
 from prismpath.kernel import predicates
+from prismpath.kernel.parser import reachable as graph_reachable
 
 SUITE_NODE_PREFIX = "suite-"
 
@@ -82,13 +83,13 @@ def prove_envelope_closure(graph, envelope: dict) -> dict:
 # ------------------------------------------------------------------ P2: totality (structural)
 
 def _is_catchall(cond: str) -> bool:
-    return predicates._expr_of(cond).lower() in predicates.ALWAYS
+    return predicates.expr_of(cond).lower() in predicates.ALWAYS
 
 
 def prove_totality(graph) -> dict:
     """Structural sufficient condition for totality: every reachable *decision* node (one with edges
     that is not a suite terminal) carries an unconditional catch-all edge, so no input is unrouted."""
-    reach = mc._reachable(graph)
+    reach = graph_reachable(graph)
     suites = set(suite_nodes(graph))
     gaps = []
     for name in sorted(reach):

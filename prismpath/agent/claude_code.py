@@ -48,7 +48,7 @@ first stripped of backslashes and quotes, so `pk\\ill` and `p'k'ill` are seen as
 
   kill        an ASCII word (a maximal run of letters, digits and `_`) that is `pkill`, `killall` or `kill`
   network     an ASCII word in `classifier.NETWORK` inside a token that gives no path evidence (so `ssh` in
-              `~/.ssh/id_rsa` is a path, not a network word), a URL scheme (`classifier._URL`), or an installer
+              `~/.ssh/id_rsa` is a path, not a network word), a URL scheme (`classifier.URL`), or an installer
               token (`SCAN_INSTALLERS`, by base name) followed by one of its fetch words (`pip install`)
   outside     a token (split at whitespace, shell operators and `= : , { }`) that starts with `~`, or starts
               with `/` and is neither the workspace nor below it
@@ -379,7 +379,7 @@ _GIT_WRITE_WORDS = frozenset(classifier.GIT_LOCAL_WRITE | classifier.GIT_MUTATIN
 def _writer_at(token: str, rest: List[str]) -> bool:
     base = os.path.basename(token)
     return (base in SCAN_WRITERS
-            or (base == "find" and any(arg in classifier._FIND_EFFECTS for arg in rest))
+            or (base == "find" and any(arg in classifier.FIND_EFFECTS for arg in rest))
             or (base == "git" and any(arg in _GIT_WRITE_WORDS for arg in rest)))
 
 
@@ -452,7 +452,7 @@ def hazard_scan(command: str, workspace: str, cwd: Optional[str] = None,
     installer = any(os.path.basename(token) in SCAN_INSTALLERS and
                     any(arg in SCAN_INSTALLERS[os.path.basename(token)] for arg in tokens[at + 1:])
                     for at, token in enumerate(tokens))
-    network = network_word or classifier._URL.search(text) is not None or installer
+    network = network_word or classifier.URL.search(text) is not None or installer
     outside = any(token.startswith("~") or (token.startswith("/") and not (token == workspace or
                                                                            token.startswith(workspace + "/")))
                   for token in tokens)

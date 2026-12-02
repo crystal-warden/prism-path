@@ -29,7 +29,7 @@ NEVER = {"false", "never"}
 
 # Bound on predicate expression nesting — predicates are tiny by design; this is a generous
 # ceiling that makes deep-nesting inputs a defined rejection instead of a RecursionError.
-_MAX_DEPTH = 50
+MAX_DEPTH = 50
 
 _CMP = {
     ast.Eq: operator.eq, ast.NotEq: operator.ne,
@@ -41,7 +41,7 @@ _CMP = {
 
 # The complete set of AST node types the predicate grammar is allowed to contain. Anything else
 # (Call, Attribute, Subscript, Lambda, comprehensions, f-strings, walrus, arithmetic, `is`, …)
-# is rejected — statically by check_predicate and at eval time by _ev.
+# is rejected — statically by check_predicate and at eval time by ev.
 _ALLOWED_NODES = (
     ast.Expression, ast.Constant, ast.Name, ast.Load,
     ast.BoolOp, ast.And, ast.Or,
@@ -136,7 +136,7 @@ def error_expr(condition: str) -> str:
     return condition.strip()[len("on error"):].strip()
 
 
-def _expr_of(condition: str) -> str:
+def expr_of(condition: str) -> str:
     trimmed = condition.strip()
     return trimmed[5:].strip() if trimmed.lower().startswith("when ") else trimmed
 
@@ -149,7 +149,7 @@ def check_predicate(condition: str) -> List[str]:
     Non-deterministic (semantic) conditions and the bare `always`/`false` keywords return []."""
     if not is_deterministic(condition):
         return []
-    expr = _expr_of(condition)
+    expr = expr_of(condition)
     if expr.lower() in ALWAYS or expr.lower() in NEVER:
         return []
     if not expr:
@@ -166,8 +166,8 @@ def check_predicate(condition: str) -> List[str]:
                 f"predicate {condition!r} uses disallowed syntax "
                 f"({type(node).__name__}) — only names, literals, and/or/not, and comparisons "
                 f"are permitted")
-    if _depth(tree.body) > _MAX_DEPTH:
-        problems.append(f"predicate {condition!r} is nested too deeply (> {_MAX_DEPTH})")
+    if _depth(tree.body) > MAX_DEPTH:
+        problems.append(f"predicate {condition!r} is nested too deeply (> {MAX_DEPTH})")
     # de-dup while preserving order (walk can flag the same disallowed kind repeatedly)
     seen, out = set(), []
     for problem in problems:
@@ -183,7 +183,7 @@ def _depth(node, depth_so_far: int = 0) -> int:
 
 
 def eval_condition(condition: str, ctx: Dict[str, Any]) -> bool:
-    expr = _expr_of(condition)
+    expr = expr_of(condition)
     low = expr.lower()
     if low in ALWAYS:
         return True
@@ -202,7 +202,7 @@ def eval_condition(condition: str, ctx: Dict[str, Any]) -> bool:
         if not isinstance(node, _ALLOWED_NODES):
             raise PredicateError(
                 f"predicate {condition!r} uses disallowed syntax ({type(node).__name__})")
-    return bool(_ev(tree.body, ctx, 0))
+    return bool(ev(tree.body, ctx, 0))
 
 
 _HELD: Dict[str, Any] = {}
@@ -215,7 +215,7 @@ def holds(condition: str, ctx: Dict[str, Any]) -> bool:
     cost."""
     cached = _HELD.get(condition)
     if cached is None:
-        expr = _expr_of(condition)
+        expr = expr_of(condition)
         low = expr.lower()
         if low in ALWAYS or low in NEVER:
             cached = ("const", low in ALWAYS)
@@ -232,7 +232,7 @@ def holds(condition: str, ctx: Dict[str, Any]) -> bool:
         _HELD[condition] = cached
     kind, value = cached
     if kind == "tree":
-        return bool(_ev(value.body, ctx, 0))
+        return bool(ev(value.body, ctx, 0))
     return value
 
 
@@ -252,28 +252,28 @@ def _compare(op, left, right) -> bool:
         return isinstance(op, ast.NotIn)
 
 
-def _ev(node, ctx, depth: int):
-    if depth > _MAX_DEPTH:
+def ev(node, ctx, depth: int):
+    if depth > MAX_DEPTH:
         raise PredicateError("predicate nested too deeply")
     if isinstance(node, ast.Constant):
         return node.value
     if isinstance(node, ast.Name):
         return ctx.get(node.id)            # unknown name -> None (falsy)
     if isinstance(node, ast.BoolOp):
-        vals = [_ev(operand, ctx, depth + 1) for operand in node.values]
+        vals = [ev(operand, ctx, depth + 1) for operand in node.values]
         return all(vals) if isinstance(node.op, ast.And) else any(vals)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-        return not _ev(node.operand, ctx, depth + 1)
+        return not ev(node.operand, ctx, depth + 1)
     if isinstance(node, ast.Compare):
-        left = _ev(node.left, ctx, depth + 1)
+        left = ev(node.left, ctx, depth + 1)
         for op, comp in zip(node.ops, node.comparators):
-            right = _ev(comp, ctx, depth + 1)
+            right = ev(comp, ctx, depth + 1)
             if not _compare(op, left, right):
                 return False
             left = right
         return True
     if isinstance(node, (ast.List, ast.Tuple)):   # literal collection, e.g. `x in [1,2,3]`
-        return [_ev(element, ctx, depth + 1) for element in node.elts]
+        return [ev(element, ctx, depth + 1) for element in node.elts]
     raise PredicateError(f"unsupported predicate syntax near: {type(node).__name__}")
 
 
@@ -285,10 +285,15 @@ def expr_ast(cond: str):
     import ast as _ast
     if not is_deterministic(cond):
         return None
-    expr = _expr_of(cond)
+    expr = expr_of(cond)
     if expr.lower() in ALWAYS or expr.lower() in NEVER:
         return None
     try:
         return fold_unary_signs(_ast.parse(expr, mode="eval").body)
     except (SyntaxError, ValueError):
         return None
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_MAX_DEPTH = MAX_DEPTH
+_ev = ev
+_expr_of = expr_of

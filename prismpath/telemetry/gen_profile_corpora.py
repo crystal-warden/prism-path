@@ -80,7 +80,7 @@ def receipt_stream_corpus() -> dict:
     base = {"seq": 1, "prev_node": 0, "event": 2, "next_node": 1}
     encode = []
     # the whole registry, once by code and once by name, so a drifted table is a failing case
-    for cause_code, cause_name, _cls, _desc in causes._REGISTRY:
+    for cause_code, cause_name, _cls, _desc in causes.REGISTRY:
         fields = {"seq": rng.randrange(0, 5000), "prev_node": rng.randrange(0, 40), "event": rng.randrange(0, 40),
                   "next_node": rng.randrange(0, 40)}
         encode.append(_encode_case(f"code_{cause_code}", {**fields, "cause": cause_code}))

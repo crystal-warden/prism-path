@@ -534,7 +534,7 @@ def answer(server: FacetServer, request: Any) -> Optional[Dict[str, Any]]:
 
 def serve(server: FacetServer, source: BinaryIO, sink: BinaryIO) -> None:
     def send(message: Any) -> None:
-        sink.write(mp._encode(message))
+        sink.write(mp.encode_message(message))
         sink.flush()
 
     for line in iter(source.readline, b""):
@@ -542,7 +542,7 @@ def serve(server: FacetServer, source: BinaryIO, sink: BinaryIO) -> None:
             continue
         try:
             message = mp.parse_message(line.rstrip(b"\r\n"))
-        except mp._Repeated:
+        except mp.Repeated:
             send(mp.rpc_error(mp.INVALID_REQUEST, "a message with a repeated key is not accepted"))
             continue
         except ValueError:

@@ -102,7 +102,7 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _lines(path: Path):
+def evidence_lines(path: Path):
     text = Path(path).read_bytes()
     lines = text.split(b"\n")
     if lines and lines[-1] == b"":
@@ -117,7 +117,7 @@ def read_cases(path: Path):
     rendering, recomputed from the image; whether the stored flow is the image's rendering is `flow_problem`'s
     question, which the verifier asks of every case."""
     cases = []
-    for line in _lines(path):
+    for line in evidence_lines(path):
         row = canon2.loads(line)
         image = bytes.fromhex(row["image"])
         cases.append({"id": row["case"], "image": image, "flow": row["flow"],
@@ -197,7 +197,7 @@ def _decision(verdict) -> dict:
 # The public names of the two helpers the receipt journal and the episode writer use (prismpath/ledgers/run_store.py,
 # prismpath/ledgers/evidence.py), so a receipt they write is built by the same code as a receipt this module writes.
 receipt_decision = _decision
-read_lines = _lines
+read_lines = evidence_lines
 
 
 def _reference_row(case, row):
@@ -356,11 +356,11 @@ def make_root_statement(instance, root: str, leaves: int, manifest_bytes: bytes,
     return statement
 
 
-def _hex_of(value, size: int) -> bool:
+def hex_of(value, size: int) -> bool:
     return isinstance(value, str) and len(value) == 2 * size and all(char in "0123456789abcdef" for char in value)
 
 
-def _public_key(raw: bytes, what: str):
+def public_key(raw: bytes, what: str):
     """An Ed25519 public key from a run's raw 32 bytes, or Bad naming which key does not read."""
     try:
         return onion_keys.public_key(raw)
@@ -393,12 +393,12 @@ def verify_root_statement(data: bytes, leaves, manifest_bytes: bytes, instance_r
     for key in ("leaves", "time_us"):
         if type(statement[key]) is not int or statement[key] < 0:
             raise Bad(f"the root statement's {key} is not a nonnegative integer")
-    if not isinstance(statement["root"], str) or not _hex_of(statement["key_id"], 32) \
-            or not _hex_of(statement["public_key"], 32) or not _hex_of(statement["sig"], 64):
+    if not isinstance(statement["root"], str) or not hex_of(statement["key_id"], 32) \
+            or not hex_of(statement["public_key"], 32) or not hex_of(statement["sig"], 64):
         raise Bad("the root statement's root, key or signature is malformed")
     if statement["public_key"] != instance_raw.hex() or statement["key_id"] != sha256_hex(instance_raw):
         raise Bad("the root statement is not signed with the run's instance key")
-    _public_key(instance_raw, "instance")
+    public_key(instance_raw, "instance")
     public = bytes(instance_raw)
     try:
         signature, message = bytes.fromhex(statement["sig"]), root_signed_bytes(statement)
@@ -434,7 +434,7 @@ def verify(run: Path, *, sample=200, seed=0, pin_authority=None, pin_instance=No
     refused like any other failed check. `pin_install` names the reader's copy of the install key set the run's PEP
     started from, the `install` part of its anchor, which a run with a `floor` or `fallback` case needs (RC4)."""
     try:
-        summary, receipts = _check(Path(run), pin_authority, pin_instance, pin_install)
+        summary, receipts = check(Path(run), pin_authority, pin_instance, pin_install)
     except (KeyError, TypeError, ValueError, AttributeError, IndexError) as error:   # a malformed part of the run
         raise Bad(f"the run does not read as a core run ({type(error).__name__}: {error})") from None
     # every decision, or a sample, decided again; an operator's answer was checked against the answer itself (OP3)
@@ -456,7 +456,7 @@ def verify(run: Path, *, sample=200, seed=0, pin_authority=None, pin_instance=No
     return {**summary, **counts}
 
 
-def _check(run: Path, pin_authority, pin_instance, pin_install=None):
+def check(run: Path, pin_authority, pin_instance, pin_install=None):
     """Every check of a run but the replay: the summary so far and the receipts, each with its case and
     reading index, or Bad."""
     for name in FILES:
@@ -487,7 +487,7 @@ def _check(run: Path, pin_authority, pin_instance, pin_install=None):
         raise Bad("the instance key is also the authority key")
 
     # the root statement over the receipts, and the manifest it binds
-    receipt_lines = _lines(run / "receipts.jsonl")
+    receipt_lines = evidence_lines(run / "receipts.jsonl")
     leaves = [sha256_hex(line) for line in receipt_lines]
     statement = verify_root_statement((run / "receipts.roots.jsonl").read_bytes(), leaves, manifest_bytes, instance_raw)
     if manifest["receipts"] != len(leaves):
@@ -506,9 +506,9 @@ def _check(run: Path, pin_authority, pin_instance, pin_install=None):
         if problem is not None:
             raise Bad(problem)
     onion_keys.require()
-    _public_key(authority_raw, "authority")
+    public_key(authority_raw, "authority")
     authority = bytes(authority_raw)
-    image_lines = _lines(run / "images.jsonl")
+    image_lines = evidence_lines(run / "images.jsonl")
     if len(image_lines) != len(cases):
         raise Bad("images.jsonl does not hold one attestation per case")
     sets = _install_chain(run, manifest, cases, pin_install)
@@ -602,7 +602,7 @@ def _install_chain(run: Path, manifest: dict, cases, pin_install):
     except (Refused, ValueError, UnicodeDecodeError) as error:
         raise Bad(f"the pinned install key set does not read ({error})") from None
     sets, answers, start = {}, {}, record.trust_seq
-    for number, line in enumerate(_lines(run / "install.jsonl")):
+    for number, line in enumerate(evidence_lines(run / "install.jsonl")):
         row = canon2.loads(line)
         sealed, body = bytes.fromhex(row["sealed"]), bytes.fromhex(row["body"])
         try:
@@ -688,7 +688,7 @@ def _check_install_receipts(run: Path, cases, receipts, sets) -> None:
         raise Bad("a reading the floor decided has no not enacted line of the release that records `would` (AF7)")
     by_leaf = {sha256_hex(canon2.dumps(receipt)): (case, receipt) for case, _index, receipt in receipts}
     last = {}
-    for number, line in enumerate(_lines(run / "rates.jsonl")):
+    for number, line in enumerate(evidence_lines(run / "rates.jsonl")):
         row = canon2.loads(line)
         if canon2.dumps(row) != line or set(row) != {"count", "receipt_sha256", "rule", "window"} or not all(
                 type(row[key]) is int and row[key] >= 0 for key in ("count", "rule", "window")):
@@ -728,7 +728,7 @@ def _check_operator_receipts(run: Path, cases, receipts, sets) -> None:
             sha256_hex((run / "escalations.jsonl").read_bytes()) != _manifest(run).get("escalations_sha256"):
         raise Bad("escalations.jsonl is not the file run.json names")
     escalations = {}
-    for line in _lines(run / "escalations.jsonl"):
+    for line in evidence_lines(run / "escalations.jsonl"):
         doc = canon2.loads(line)
         if canon2.dumps(doc) != line or not isinstance(doc, dict) or doc.get("format") != ESCALATION_FORMAT:
             raise Bad("an escalations.jsonl line is not an escalation document")
@@ -793,3 +793,9 @@ def replay_through_reference(chosen) -> dict:
                 counts["disagree"] += 1
                 counts["first"] = counts["first"] or {"case": sub["id"], "receipt": receipt, "reference": reference}
     return counts
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_hex_of = hex_of
+_check = check
+_public_key = public_key
+_lines = evidence_lines
