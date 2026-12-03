@@ -8,16 +8,6 @@
 verifying decisions across heterogeneous computing environments.** Its most tested application is
 governing AI agents, with a signed receipt for every decision.
 
-What is unusual about PrismPath is the approach. The decision structure a person authors is restricted
-to a decidable, tabular fragment. That fragment produces
-one compiled image that decides identically from a Python process down to a 1.7 KB interpreter on a
-microcontroller or an FPGA fabric, and the image carries a signed worst case bound. The same structure
-induces the decision sufficient representation the telemetry wire carries. The engine is open. The policy
-is inspectable. The decisions are proven before they run and receipted after.
-
-**[Try it in your browser](https://www.crystalwardenlabs.com/playground)** · **[Read the
-architecture](docs/SYSTEM_MAP.md)** · **[Run it](#try-it)**
-
 ## Try it
 
 ```bash
@@ -48,6 +38,14 @@ external OpenTimestamps client, `ots`, which is not a Python extra: install it s
 Or skip the terminal: the **[live playground](https://www.crystalwardenlabs.com/playground)** runs the
 portable kernel in your browser; nothing you type leaves the page. **[GETTING_STARTED.md](GETTING_STARTED.md)**
 goes from clone to a real agent driving your own flow in eight steps.
+
+## Other applications
+
+- **Network enforcement.** The same policy runs in the Linux kernel as eBPF, XDP and TC programs.
+- **Devices.** Microcontrollers on four instruction sets and an FPGA fabric run the same signed image.
+- **Telemetry.** The Facet wire sends the decision instead of the raw reading, about 1.5 bytes per decision.
+- **Fleets.** Signed policy updates reach radio nodes behind a quorum, demonstrated in the field.
+- **Compliance.** Controls become machine checkable determinations, exported as OSCAL.
 
 ## The problem
 
