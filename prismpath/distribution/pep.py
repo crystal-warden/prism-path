@@ -1044,6 +1044,8 @@ class Pep:
         if kind == install.CEILING:
             self.installed.ceiling_lost = False                      # IS10: the record that holds the ceiling is written
         self.installed.save_staged({one: held for one, held in self.installed.staged.items() if one != kind})
+        if kind == install.FLOOR and bodies:
+            floors.Book.begin(self._book_paths())        # SI11: a book no copy of which reads later was lost
         detail = {"artifact": kind, "seq": staged.seq, "set_id": new.set_id,
                   "envelopes": self.installed.statement_ids(), "result": event}
         if staged.change is not None and not stands_out:
@@ -1726,8 +1728,10 @@ class Pep:
 
     def book(self) -> "floors.Book":
         """AF8, OP3, OP4: the rate counts and the open escalations, beside the install record in both copies."""
-        return floors.Book.load((os.path.join(self.installed.dir, "rates.json"),
-                                os.path.join(self.installed.copy, "rates.json")))
+        return floors.Book.load(self._book_paths())
+
+    def _book_paths(self) -> Tuple[str, str]:
+        return os.path.join(self.installed.dir, "rates.json"), os.path.join(self.installed.copy, "rates.json")
 
     # ------------------------------------------------------------------ RB1, RB2, X9: rollback
     def rollback(self) -> bytes:

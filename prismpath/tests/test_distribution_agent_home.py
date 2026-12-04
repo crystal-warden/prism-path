@@ -654,7 +654,7 @@ def test_an_egress_floor_allow_opens_on_the_floor_receipt_alone(tmp_path, monkey
     image, so its one receipt is the floor's own: one durable line of the floor receipts with basis `floor`,
     `dist:floor-allowed`, the floor's policy hash and `would`. No run line is written, since no image the run could
     replay decides the connection so: the floor's `policy.core` does not allow it. A floor receipt that cannot be
-    written leaves the floor silent, and the release decides and refuses."""
+    written refuses the tunnel (SI11)."""
     from prismpath.agent import egress_policy
     from prismpath.agent.policy import Policy
     from prismpath.distribution import floor as floors
@@ -677,8 +677,7 @@ def test_an_egress_floor_allow_opens_on_the_floor_receipt_alone(tmp_path, monkey
     path.unlink()
     path.mkdir()                                               # the floor receipt cannot be written
     allowed, reason = gate("floor.example.com:443")
-    assert allowed is False and reason.startswith("refused-"), reason
-    assert gate.run is not None and gate.run.snapshot()[0] == 1            # the release's refusal has its receipt
+    assert (allowed, reason) == (False, "floor-unreceipted")   # SI11: a floor that cannot receipt refuses, never silent
 
 
 def test_a_floor_escalation_past_its_rate_is_the_floor_receipt_alone_at_the_hook_and_the_mcp_proxy(tmp_path,

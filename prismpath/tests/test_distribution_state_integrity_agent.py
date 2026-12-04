@@ -108,3 +108,122 @@ def test_case_336_a_gateway_stream_homes_run_verifies(tmp_path, monkeypatch):
     home_dir, _point, _project = _release_home(tmp_path, monkeypatch)
     out = io.StringIO()
     assert gateway_cli.verify(home_dir, True, out=out) == 0, out.getvalue()
+
+
+def test_case_337_the_floor_receipts_are_chained_and_sealed(tmp_path, monkeypatch):
+    """case_337: SI11, RC4. Three floor answers are chained, the session's end seals the head, and `prismpath agent
+    verify` finds an edited line, a cut file, a removed line and a removed file."""
+    home_dir, _floor, project = _floor_home(tmp_path, monkeypatch)
+    for session in ("s1", "s2", "s3"):
+        _hook(home_dir, tmp_path, project, session)
+    _hook(home_dir, tmp_path, project, "s3", "SessionEnd")
+    log = agent_home.floor_receipts(home_dir)
+    assert [one["index"] for one in _floor_receipts(home_dir)] == [0, 1, 2]
+    assert log.verify()["problems"] == [] and log.verify()["sealed"] == 3
+    path = home_dir / "dist" / "install" / agent_home.FLOOR_RECEIPTS
+    good = path.read_bytes()
+    lines = good.splitlines(keepends=True)
+    for change in (lines[0].replace(b'"allow"', b'"refuse"') + b"".join(lines[1:]), good[:20],
+                   lines[0] + lines[2], None):
+        if change is None:
+            path.unlink()
+        else:
+            path.write_bytes(change)
+        assert log.verify()["problems"], change
+        out = io.StringIO()
+        assert commands.verify(True, out=out) != 0
+        assert json.loads(out.getvalue())["floor_receipts"]["problems"]
+        path.write_bytes(good)
+
+
+def test_case_338_lost_rate_counts_start_spent(tmp_path, monkeypatch):
+    """case_338: SI11, AF8. The floor's rate of one override a minute is spent. With both copies of the rate counts
+    removed, and then damaged, the next call escalates with `dist:floor-rate` and is never allowed."""
+    home_dir, _floor, project = _floor_home(tmp_path, monkeypatch, rate={"allows": 1, "window": 60},
+                                            answer_rate={"allows": 1, "window": 600})
+    assert _hook(home_dir, tmp_path, project, "s1")["hookSpecificOutput"]["permissionDecision"] == "allow"
+    paths = [home_dir / "dist" / name / "rates.json" for name in ("install", "install-copy")]
+    for how in ("removed", "damaged"):
+        for path in paths:
+            if how == "removed":
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(b"not a rate book")
+        answer = _hook(home_dir, tmp_path, project, f"s-{how}")
+        assert answer["hookSpecificOutput"]["permissionDecision"] == "ask", (how, answer)
+        assert _floor_receipts(home_dir)[-1]["cause"] == "dist:floor-rate"
+
+
+def test_case_339_a_half_written_receipt_is_cut_and_nothing_is_spent(tmp_path, monkeypatch):
+    """case_339: SI11. The receipt write stops half way: the call is refused and nothing is spent or spooled. The next
+    call's receipt is a line of its own and the chain is whole."""
+    home_dir, _floor, project = _floor_home(tmp_path, monkeypatch, rate={"allows": 2, "window": 60},
+                                            answer_rate={"allows": 1, "window": 600})
+    from prismpath.ledgers import floor_log
+    real = floor_log.FloorLog.append
+
+    def torn(self, doc, make):
+        data, _digest = make({**doc, "index": 0, "prev": floor_log.ZERO})
+        with open(self.path, "ab") as handle:
+            handle.write(data[:25])
+        raise OSError("no space left on the device")
+    monkeypatch.setattr(floor_log.FloorLog, "append", torn)
+    answer = _hook(home_dir, tmp_path, project, "s1")
+    assert answer["hookSpecificOutput"]["permissionDecision"] == "deny", answer
+    spool = home_dir / "dist" / "install" / agent_home.FLOOR_SPOOL
+    assert not spool.exists() or spool.read_bytes() == b""
+    rates = [home_dir / "dist" / name / "rates.json" for name in ("install", "install-copy")]
+    assert all(json.loads(path.read_bytes())["rules"] == {} for path in rates if path.exists())
+    monkeypatch.setattr(floor_log.FloorLog, "append", real)
+    assert _hook(home_dir, tmp_path, project, "s2")["hookSpecificOutput"]["permissionDecision"] == "allow"
+    log = agent_home.floor_receipts(home_dir)
+    assert log.verify()["problems"] == [] and log.verify()["receipts"] == 1
+
+
+def test_case_340_a_floor_replaced_mid_session_answers_in_its_own_run(tmp_path, monkeypatch):
+    """case_340: SI11, AF1. The action floor is replaced in the middle of a session. The hook and the MCP proxy are
+    answered by the new floor, each in a run of its own named by the new floor's image, and every floor receipt is of
+    an answer that was in force."""
+    from prismpath.agent import mcp_proxy
+    from prismpath.tests.test_distribution_agent_home import _floor_core
+    from prismpath import canon
+    home_dir, _floor, project = _floor_home(tmp_path, monkeypatch)
+    assert _hook(home_dir, tmp_path, project, "s1")["hookSpecificOutput"]["permissionDecision"] == "allow"
+    governor = mcp_proxy.Governor(home_dir, None, "m1", project, str(project))
+    call = {"name": "read_file", "arguments": {"path": str(project / "a.txt")}}
+    assert governor.decide(call).kind == "allow"
+    from prismpath.distribution.pep import Pep
+    pep = Pep(str(home_dir), agent_home.AgentHomeAdapter(home_dir), _dist.instance_key(), lambda: _dist.NOW)
+    hosts = canon.canon2_bytes(["floor.example.com", "other.example.com"])
+    newer = _floor_core('-> allow: when tool == "read_file" and path_scope == "workspace"',
+                        '-> allow: when tool == "list_dir" and path_scope == "workspace"')
+    from prismpath.distribution import install
+    pairs = install.seal_set("install.floor", {"policy.core": newer, "egress.hosts": hosts}, stream=_dist.STREAM,
+                             seq=2, target="agent", signers=[_dist.GEN.test_key("N1"), _dist.GEN.test_key("N2")],
+                             widens=True, not_before=_dist.NOT_BEFORE)
+    for sealed, body in pairs:
+        pep.stage(sealed, body)
+    assert agent_home.floor_image(home_dir) == newer
+    assert _hook(home_dir, tmp_path, project, "s1")["hookSpecificOutput"]["permissionDecision"] == "allow"
+    outcome = governor.decide(call)
+    assert outcome.kind == "allow" and outcome.run != commands.floor_session("m1")
+    assert all(one["outcome"] == "allow" for one in _floor_receipts(home_dir))
+
+
+def test_case_341_the_egress_floor_names_its_host_and_never_goes_silent(tmp_path, monkeypatch):
+    """case_341: SI11, AF1. An egress floor allow with no rate names its host. A floor receipt that cannot be written
+    refuses the tunnel, and an MCP floor that cannot be asked refuses the call, never left to the release unseen."""
+    from prismpath.agent import egress_policy, mcp_proxy
+    home_dir, _floor, project = _floor_home(tmp_path, monkeypatch)
+    policy, store = commands.load_checked(home_dir)
+    gate = egress_policy.PolicyGate(policy, store, "egress-s", project, compile_profile(policy, "agent"),
+                                    commands.hosts_of(home_dir), home=home_dir, follow=commands.Committed(home_dir))
+    assert gate("floor.example.com:443") == (True, "floor-allow")
+    assert _floor_receipts(home_dir)[-1]["host"] == "floor.example.com"
+    path = home_dir / "dist" / "install" / agent_home.FLOOR_RECEIPTS
+    path.unlink()
+    path.mkdir()
+    assert gate("floor.example.com:443") == (False, "floor-unreceipted")
+    governor = mcp_proxy.Governor(home_dir, None, "m1", project, str(project))
+    outcome = governor.decide({"name": "read_file", "arguments": {"path": str(project / "a.txt")}})
+    assert outcome.failure is not None and outcome.kind != "allow"
