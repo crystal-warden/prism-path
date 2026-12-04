@@ -708,6 +708,7 @@ prismpath/tests/__init__.py
 prismpath/tests/_dist.py
 prismpath/tests/_repo.py
 prismpath/tests/_sandbox_probes.py
+prismpath/tests/distribution_open_cases.json
 prismpath/tests/fixtures/agent_old_starters/default-1b114af.core.json
 prismpath/tests/fixtures/agent_old_starters/default-2b73218.core.json
 prismpath/tests/fixtures/agent_old_starters/default-5010fb5.core.json
