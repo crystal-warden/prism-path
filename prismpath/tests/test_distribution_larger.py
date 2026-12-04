@@ -83,7 +83,7 @@ def test_the_corpus_is_what_its_generator_writes():
 
 def test_the_corpus_holds_ceiling_and_floor_rows_held_lost_and_withdrawn():
     rows = CORPUS["rows"]
-    assert len(rows) == 47 and len({row["name"] for row in rows}) == len(rows)
+    assert len(rows) == 41 and len({row["name"] for row in rows}) == len(rows)
     assert {(row["set"], row["before"]) for row in rows} == {(kind, before) for kind in SETS
                                                              for before in ("none", "held", "lost", "withdrawn")}
 

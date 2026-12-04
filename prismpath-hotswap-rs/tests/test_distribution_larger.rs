@@ -100,7 +100,7 @@ fn replay(row: &Value) -> Value {
 fn case_307_every_row_of_the_is12_table_answers_as_it_says() {
     let corpus = corpus();
     let rows = corpus["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 47);
+    assert_eq!(rows.len(), 41);
     let mut wrong = Vec::new();
     for row in rows.iter().filter(|row| row["kinds"].as_array().unwrap().contains(&json!("host"))) {
         let got = replay(row);

@@ -68,8 +68,8 @@
   {
    "before": "none",
    "expect": {
-    "cause": null,
-    "event": "install-applied"
+    "cause": "dist:bad-format",
+    "event": "refused"
    },
    "held": null,
    "kinds": [
@@ -220,7 +220,7 @@
   {
    "before": "held",
    "expect": {
-    "cause": "dist:widening-unsigned",
+    "cause": "dist:bad-format",
     "event": "refused"
    },
    "held": {
@@ -233,7 +233,7 @@
     "host",
     "mesh"
    ],
-   "name": "ceiling_empty_removes_the_bound",
+   "name": "ceiling_empty_never_removes_the_bound",
    "new": "empty",
    "replaces": "held",
    "set": "ceiling",
@@ -242,8 +242,8 @@
   {
    "before": "held",
    "expect": {
-    "cause": "dist:install-widened",
-    "event": "install-widened"
+    "cause": "dist:bad-format",
+    "event": "refused"
    },
    "held": {
     "list": [
@@ -477,7 +477,7 @@
   {
    "before": "lost",
    "expect": {
-    "cause": "dist:widening-unsigned",
+    "cause": "dist:bad-format",
     "event": "refused"
    },
    "held": {
@@ -499,30 +499,8 @@
   {
    "before": "lost",
    "expect": {
-    "cause": "dist:widening-unsigned",
+    "cause": "dist:bad-format",
     "event": "refused"
-   },
-   "held": {
-    "list": [
-     "T1",
-     "T2"
-    ]
-   },
-   "kinds": [
-    "host",
-    "mesh"
-   ],
-   "name": "ceiling_lost_then_empty_replacing_none",
-   "new": "empty",
-   "replaces": "",
-   "set": "ceiling",
-   "widens": false
-  },
-  {
-   "before": "lost",
-   "expect": {
-    "cause": "dist:install-widened",
-    "event": "install-widened"
    },
    "held": {
     "list": [
@@ -590,84 +568,6 @@
     ]
    },
    "replaces": "held",
-   "set": "ceiling",
-   "widens": true
-  },
-  {
-   "before": "withdrawn",
-   "expect": {
-    "cause": null,
-    "event": "install-applied"
-   },
-   "held": {
-    "list": [
-     "T1",
-     "T2"
-    ]
-   },
-   "kinds": [
-    "host",
-    "mesh"
-   ],
-   "name": "ceiling_withdrawn_then_first",
-   "new": {
-    "list": [
-     "T1"
-    ]
-   },
-   "replaces": "",
-   "set": "ceiling",
-   "widens": false
-  },
-  {
-   "before": "withdrawn",
-   "expect": {
-    "cause": "dist:widening-unsigned",
-    "event": "refused"
-   },
-   "held": {
-    "list": [
-     "T1",
-     "T2"
-    ]
-   },
-   "kinds": [
-    "host",
-    "mesh"
-   ],
-   "name": "ceiling_withdrawn_then_replacing_the_withdrawn",
-   "new": {
-    "list": [
-     "T1"
-    ]
-   },
-   "replaces": "held",
-   "set": "ceiling",
-   "widens": false
-  },
-  {
-   "before": "withdrawn",
-   "expect": {
-    "cause": "dist:install-widened",
-    "event": "install-widened"
-   },
-   "held": {
-    "list": [
-     "T1",
-     "T2"
-    ]
-   },
-   "kinds": [
-    "host",
-    "mesh"
-   ],
-   "name": "ceiling_withdrawn_then_said_to_widen",
-   "new": {
-    "list": [
-     "T1"
-    ]
-   },
-   "replaces": "",
    "set": "ceiling",
    "widens": true
   },
@@ -876,8 +776,8 @@
   {
    "before": "held",
    "expect": {
-    "cause": null,
-    "event": "install-applied"
+    "cause": "dist:bad-format",
+    "event": "refused"
    },
    "held": {
     "answer_rate": [
@@ -1228,80 +1128,6 @@
    "widens": true
   },
   {
-   "before": "withdrawn",
-   "expect": {
-    "cause": "dist:widening-unsigned",
-    "event": "refused"
-   },
-   "held": {
-    "answer_rate": [
-     5,
-     60
-    ],
-    "rate": [
-     5,
-     60
-    ],
-    "table": "F1"
-   },
-   "kinds": [
-    "host",
-    "mesh"
-   ],
-   "name": "floor_withdrawn_then_first",
-   "new": {
-    "answer_rate": [
-     5,
-     60
-    ],
-    "rate": [
-     5,
-     60
-    ],
-    "table": "F1"
-   },
-   "replaces": "",
-   "set": "floor",
-   "widens": false
-  },
-  {
-   "before": "withdrawn",
-   "expect": {
-    "cause": "dist:install-widened",
-    "event": "install-widened"
-   },
-   "held": {
-    "answer_rate": [
-     5,
-     60
-    ],
-    "rate": [
-     5,
-     60
-    ],
-    "table": "F1"
-   },
-   "kinds": [
-    "host",
-    "mesh"
-   ],
-   "name": "floor_withdrawn_then_said_to_widen",
-   "new": {
-    "answer_rate": [
-     5,
-     60
-    ],
-    "rate": [
-     5,
-     60
-    ],
-    "table": "F1"
-   },
-   "replaces": "",
-   "set": "floor",
-   "widens": true
-  },
-  {
    "before": "lost",
    "expect": {
     "cause": "dist:widening-unsigned",
@@ -1377,6 +1203,7 @@
   }
  ],
  "rules": [
+  "IS1",
   "IS6",
   "IS10",
   "IS12",
