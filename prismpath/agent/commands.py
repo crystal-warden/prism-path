@@ -418,6 +418,9 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
         if not policy.endswith(".policy.md"):
             custom, warnings = custom_image(Path(policy))      # checked before the home is touched
         label = Path(policy).name
+    if onion_home.is_distributed(home):
+        raise AgentError(f"{home} follows a stream, so its policy is the release its PEP commits and none is recorded "
+                         f"here; nothing was changed")
     _make_dir(home)
     keys = {role: _ensure_key(home, role) for role in KEY_ROLES}
     from prismpath.ledgers import root_statement
@@ -800,7 +803,8 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                     run.infer_outcomes()    # allowed and asked receipts with no outcome, recorded as such; never blocks the seal
                 except Exception:           # noqa: BLE001
                     pass
-                run.seal(home)
+                if not onion_home.is_distributed(home):
+                    run.seal(home)      # a home that follows a stream holds no authority key, so its run stays open (K2)
             return {}
         if event in OUTCOME_EVENTS:
             return outcome_answer(data, event, store)

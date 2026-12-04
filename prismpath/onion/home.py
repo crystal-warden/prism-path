@@ -108,6 +108,8 @@ def ensure_key(home: Path, role: str) -> str:
         os.chmod(key, 0o600)
         os.chmod(pub, 0o600)
         return "kept"
+    if role == "authority" and is_distributed(home):
+        raise AgentError(f"{home} follows a stream and holds no authority key, so none is made there")
     if key.exists() or pub.exists():
         raise AgentError(f"{home} holds only half of the {role} key pair ({(key if key.exists() else pub).name}); "
                          f"it is never replaced, so move it aside or restore the other half")
