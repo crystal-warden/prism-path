@@ -3368,10 +3368,7 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
      * no install event yet. The event is owed (`unreported`) and made by the next write of the set part that takes
      * (pp_persist_set), or as the next set of the kind is applied, so it is never lost. */
     int part_failed = pp_persist(pep, pp_set_part(kind)) != 0;
-    if (!part_failed && kind == PP_SET_CEILING && empty && d->ceiling_mark) { /* cleared once the withdrawal is held */
-        d->ceiling_mark = 0;
-        (void)pp_persist(pep, PP_PART_ANCHOR); /* a mark left set beside the withdrawn slot reads as no lost ceiling */
-    }
+    /* IS10: the ceiling mark stays set once a ceiling was held, as in Python and Rust (no set withdraws a ceiling) */
     pep->set_lost[kind] = 0;
     pep->unreported[kind] = 0;
     if (part_failed) {

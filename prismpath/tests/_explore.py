@@ -39,7 +39,8 @@ SEEDS: Dict[str, List[str]] = {
     "fresh": [],
     "held": ["ceil_new", "fb_new", "rel_under"],
     "staged": ["ceil_new", "fb_new", "rel_under", "chg"],
-    "withdrawn": ["ceil_new", "rel_under", "ceil_empty"],
+    # A ceiling is never withdrawn (IS6), so the empty ceiling is refused with dist:bad-format and the ceiling binds
+    "withdrawal_refused": ["ceil_new", "rel_under", "ceil_empty"],
     "changed": ["ceil_new", "fb_new", "rel_under", "chg", "startB"],
     "moved": ["ceil_new", "fb_new", "rel_under", "startB", "prov_good"],
 }
@@ -228,8 +229,7 @@ class FileFaults:
 @dataclass
 class Ghost:
     """History oracle tracking what invariants every subsequent PEP state must hold."""
-    binding: object = False          # False, True, or "maybe" (after a faulted unbinding op)
-    empty_tried: bool = False
+    binding: object = False          # False, True, or "maybe" (after a faulted disjoint provisioning)
     max_trust: int = 0
     maxseq: Dict[str, int] = field(default_factory=lambda: {FLOOR: 0, FALLBACK: 0, CEILING: 0})
     witness_floors: Dict[str, int] = field(
@@ -249,7 +249,6 @@ class Ghost:
     last: Dict[str, Optional[int]] = field(default_factory=lambda: {FALLBACK: None, CEILING: None})
     faults: int = 0
     disjoint_tried: bool = False
-    over_before: bool = False
     corrupted: Optional[str] = None
     witness_wiped: bool = False
     snap_gen: Optional[int] = None
@@ -439,6 +438,11 @@ class Explorer:
             shutil.copy(marks, self.snap_dir / "marks.json")
         self.ghost.snap_gen = inst.witness.gen
         self._ops.append({"op": "snap", "py": "snapped"})
+
+    def _frozen(self) -> bool:
+        """The PEP is locked or holds a lost part, so it refuses for that before it reads what is sent."""
+        inst = self.pep.installed
+        return bool(self.pep.locked or inst.record_lost or inst.ceiling_lost or inst.witness_lost or inst.lost)
 
     def _keys(self) -> List[str]:
         return KEYSETS[self.ghost.keys]
@@ -631,12 +635,17 @@ class Explorer:
             point, ghost = self.point, self.ghost
             point.install_keys = self._keys()
             if how in ("empty", "empty_nw"):
-                ghost.empty_tried = True
-                if ghost.binding is True:
-                    ghost.binding = "maybe"
-                bodies = {kinds.NONE: b""}
-                replaces = ghost.ceil_policy or ""
-            elif how == "narrow":
+                # The writer refuses the empty ceiling (IS1, IS6), so it is built and sealed by hand, and the PEP
+                # must refuse it with dist:bad-format and leave the ceiling binding
+                seq = self._next_set_seq(CEILING)
+                pairs = _dist.empty_set(point, CEILING, seq, widens=how == "empty", replaces=ghost.ceil_policy or "")
+                out = self._send(pairs)
+                if not out.startswith("refused"):
+                    self.violations.append(f"CEILING-BYPASS: empty ceiling at seq {seq} not refused ({out})")
+                elif not self._frozen() and out != "refused:dist:bad-format":
+                    self.violations.append(f"BAD-FORMAT: empty ceiling refused with {out}, not dist:bad-format")
+                return out
+            if how == "narrow":
                 bodies = {kinds.POLICY_LIST: install.ceiling_body([cached_image(n) for n in CEIL_NARROW])}
                 held = self.pep.installed.held(CEILING)
                 replaces = held.policy_sha256 if held is not None else ""
@@ -649,16 +658,13 @@ class Explorer:
                 seq = ghost.last[CEILING]
             else:
                 seq = self._next_set_seq(CEILING)
-            widens = how in ("new", "empty", "old")
+            widens = how in ("new", "old")
             out = self._send(point.install_set(CEILING, bodies, seq, widens=widens, replaces=replaces))
             if out.startswith("install-"):
                 if how == "old":
                     self.violations.append(f"FLOOR-BYPASS: ceiling at old seq {seq} applied ({out})")
-                if how not in ("empty", "empty_nw"):
-                    ghost.last[CEILING] = seq
-                    ghost.corrupted = None
-            if how in ("empty", "empty_nw") and ghost.binding == "maybe":
-                ghost.binding = False if out.startswith("install-") else True
+                ghost.last[CEILING] = seq
+                ghost.corrupted = None
             return out
 
         if base.startswith("fb_"):
@@ -709,7 +715,8 @@ class Explorer:
             else:
                 body = cached_image(UNDER[1]) if active == cached_image(UNDER[0]) else cached_image(UNDER[0])
             seq = max(pep.floor.seq, pep.staged.seq if pep.staged is not None else 0) + 1
-            bound = self.ghost.binding
+            held = pep.installed.held(CEILING) is not None and not pep.installed.ceiling_lost
+            frozen = self._frozen()
             policy = point.policy_of(body)
             replaces = pep.active.policy_sha256 if pep.active is not None else ""
             release = env.release_id([(point.artifact, policy)])
@@ -722,8 +729,14 @@ class Explorer:
             r_sealed = point.seal(body, seq=seq, replaces=replaces, widens=True)
             staged = self._pep_stage(r_sealed, body)
             done = self._pep_commit(seq, policy)
-            if how == "over" and done.startswith("committed") and bound is True:
-                self.violations.append("CEILING-BYPASS: release outside ceiling committed while ceiling binds")
+            # A release commits only on a PEP that holds a ceiling (IS3, IS10), and no ceiling the explorer sends
+            # admits the image outside it
+            if done.startswith("committed") and not held:
+                self.violations.append("BOUNDS-BYPASS: release committed on a PEP that holds no ceiling")
+            if not held and not frozen and staged != "refused:dist:bounds-missing":
+                self.violations.append(f"BOUNDS-BYPASS: release on a PEP with no ceiling answered {staged}")
+            if how == "over" and done.startswith("committed"):
+                self.violations.append("CEILING-BYPASS: release outside every ceiling committed")
             return f"{staged}|{done}"
 
         if base == "rollback":
@@ -763,7 +776,7 @@ class Explorer:
             return None, self.faults.count
         if fault:
             self.ghost.faults += 1
-            if base in ("ceil_empty", "prov_disjoint") and self.ghost.binding is True:
+            if base == "prov_disjoint" and self.ghost.binding is True:
                 self.ghost.binding = "maybe"
         self.path.append(name)
         self.observe(name, out)
@@ -860,20 +873,13 @@ class Explorer:
             ghost.ceil_policy = ceiling.policy_sha256
             ghost.binding = True
         elif ceiling is not None and ceiling.empty:
-            if not ghost.empty_tried:
-                bad("CEILING-BYPASS: empty ceiling held when none was sent")
-            else:
-                ghost.binding = False
+            bad("CEILING-BYPASS: empty ceiling held, which no PEP applies (IS6)")
 
         if ghost.binding is True and not inst.record_lost and not inst.ceiling_lost and inst.ceiling is None:
             bad("CEILING-BYPASS: ceiling binds but PEP holds none and reports none lost")
-        if ghost.binding is True and pep.active is not None and pep.active.bodies.get(self.point.artifact) == cached_image(OVER):
-            if not ghost.over_before:
-                bad("CEILING-BYPASS: release outside ceiling is active while ceiling binds")
-        if pep.active is not None and pep.active.bodies.get(self.point.artifact) == cached_image(OVER) and ghost.binding is not True:
-            ghost.over_before = True
-        elif pep.active is None or pep.active.bodies.get(self.point.artifact) != cached_image(OVER):
-            ghost.over_before = False
+        # A release commits only under a ceiling and none admits the image outside it, so it is never active (IS3)
+        if pep.active is not None and pep.active.bodies.get(self.point.artifact) == cached_image(OVER):
+            bad("CEILING-BYPASS: release outside every ceiling is active")
 
         if pep.fallback_decides():
             held = inst.fallback
@@ -982,7 +988,6 @@ def abstract_signature(ctx: Explorer) -> tuple:
         ghost.snap_gen is not None,
         min(ghost.faults, 2),
         ghost.fb_policy is not None,
-        ghost.empty_tried,
     )
 
 
@@ -1241,25 +1246,8 @@ def c_run(host_check: Path, lines: Sequence[str]) -> Tuple[Optional[List[str]], 
     return done.stdout.splitlines(), None
 
 
-def c_mark_after_withdrawal(doc: dict, upto: int, py: str, got: Sequence[str]) -> bool:
-    """A known C difference, held by an xfail(strict=True) test in test_distribution_explore.py. The C core clears its
-    ceiling mark once the empty set is held, Python and Rust keep it (IS10 "knows it had a ceiling by a mark"). So
-    after a withdrawn ceiling and a lost or restored install part, Python reads the ceiling lost and C does not."""
-    withdrew = lost = False
-    for ev in doc["events"][:max(upto, 0)]:
-        base = ev["event"].partition("!")[0]
-        if base in ("ceil_empty", "ceil_empty_nw") and str(ev["out"]).startswith("install-"):
-            withdrew, lost = True, False
-        elif base in ("ceil_new", "ceil_new_nw", "ceil_narrow", "prov_bring_ceil") and "install-" in str(ev["out"]):
-            withdrew = lost = False
-        elif withdrew and base in ("lose_record", "restore_older_install"):
-            lost = True
-    return withdrew and lost and "install-lost" in py and not any("install-lost" in one for one in got)
-
-
-def replay_c(host_check: Path, docs: Sequence[dict], *, known: bool = True) -> List[dict]:
-    """Replay `mesh` wire documents on the C core (`host_check`) and return any step mismatches. With `known` a
-    difference `c_mark_after_withdrawal` names is left out."""
+def replay_c(host_check: Path, docs: Sequence[dict]) -> List[dict]:
+    """Replay `mesh` wire documents on the C core (`host_check`) and return any step mismatches."""
     diffs: List[dict] = []
     for doc in docs:
         lines, plan = c_lines_of(doc)
@@ -1270,7 +1258,7 @@ def replay_c(host_check: Path, docs: Sequence[dict], *, known: bool = True) -> L
         if len(out) != len(plan):
             diffs.append({"path": doc["path"], "error": f"{len(out)} lines for {len(plan)} steps"})
             continue
-        for step_idx, ((event, what, py, index), raw) in enumerate(zip(plan, out)):
+        for step_idx, ((event, what, py, _index), raw) in enumerate(zip(plan, out)):
             if what == "anchor":
                 continue
             got = [norm_answer(item) for item in c_ecs(raw)]
@@ -1279,9 +1267,8 @@ def replay_c(host_check: Path, docs: Sequence[dict], *, known: bool = True) -> L
             expected = norm_answer(py)
             same = expected in got or (expected.startswith("start[") and got == [expected])
             if not same:
-                if not (known and c_mark_after_withdrawal(doc, index, expected, got)):
-                    diffs.append({"path": doc["path"], "step": step_idx, "event": event, "op": what,
-                                  "py": expected, "c": got})
+                diffs.append({"path": doc["path"], "step": step_idx, "event": event, "op": what,
+                              "py": expected, "c": got})
                 break
     return diffs
 
@@ -1459,7 +1446,7 @@ def _py_observe_mid(root: Path, kind: str, seed_name: str, steps: Sequence[str],
 def sample_mid_sequences(seed: int, count: int) -> List[Tuple[str, List[str], int]]:
     """Sample `(seed_name, steps, target_idx)` tuples with a writing event in the middle (`0 <= target < len-1`)."""
     rng = random.Random(seed)
-    seed_names = ["held", "staged", "moved", "withdrawn", "changed"]
+    seed_names = ["held", "staged", "moved", "withdrawal_refused", "changed"]
     follow_ups = ("rel_under", "rel_over", "startA", "startB", "prov_good", "ceil_narrow", "ceil_old", "fb_new", "rollback")
     out: List[Tuple[str, List[str], int]] = []
     for idx in range(count):

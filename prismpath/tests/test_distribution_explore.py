@@ -126,17 +126,44 @@ def test_rust_replay_sample(rust_cargo, tmp_path):
     assert not diffs, E.format_diffs(seed, "Rust replay", diffs)
 
 
+# Seeds 15 and 28 of the old PR sample, where C once cleared its ceiling mark after a withdrawn ceiling, and the
+# shortest path of seed 12922233065602680341 without the withdrawal. A ceiling is never withdrawn now (IS6).
+MARK_PATHS = [("withdrawal_refused", ["lose_record", "startB", "prov_disjoint", "fb_new"]),
+              ("withdrawal_refused", ["lose_record", "startC", "rollback", "prov_up", "rollback"]),
+              ("fresh", ["ceil_new", "rel_under", "lose_record", "startA", "prov_up", "prov_low", "prov_nopart",
+                         "ceil_old"])]
+
+
+def _mark_docs(tmp_path, kind: str) -> list:
+    docs = []
+    for index, (seed_name, steps) in enumerate(MARK_PATHS):
+        ctx = E.run_sequence(tmp_path / f"mark_{kind}_{index}", kind, seed_name, steps, probe_end=False)
+        assert not ctx.violations, ctx.violations
+        empties = [ev["out"] for ev in ctx.wire_events if ev["event"] == "ceil_empty"]
+        assert empties == (["refused:dist:bad-format"] if seed_name == "withdrawal_refused" else []), empties
+        docs.append(ctx.wire_document(seed_name))
+    return docs
+
+
 @pytest.mark.cross_language
-@pytest.mark.xfail(strict=True, reason="C clears its ceiling mark once the empty set is held and Python and Rust keep "
-                   "it, so after a withdrawn ceiling and a lost install part C reads no lost ceiling (IS10, SI5)")
-@pytest.mark.parametrize("steps", [["lose_record", "startB", "prov_disjoint", "fb_new"],
-                                   ["lose_record", "startC", "rollback", "prov_up", "rollback"]])
-def test_c_ceiling_mark_after_a_withdrawal_matches_python(host_check, tmp_path, steps):
-    """Seeds 15 and 28 of the PR sample. A mesh PEP whose ceiling was withdrawn loses its install part, starts and
-    is provisioned again. Python freezes the fallback and rollback as a lost ceiling and C does not."""
-    ctx = E.run_sequence(tmp_path / "mark", "mesh", "withdrawn", steps, probe_end=False)
-    diffs = E.replay_c(host_check, [ctx.wire_document("withdrawn")], known=False)
+def test_c_ceiling_mark_after_a_refused_withdrawal_matches_python(host_check, tmp_path):
+    """The empty ceiling is refused with dist:bad-format (IS6), so the mesh PEP keeps its ceiling and its mark (IS10),
+    and after a lost install part, a start and a provisioning the C core answers every step as Python does."""
+    diffs = E.replay_c(host_check, _mark_docs(tmp_path, "mesh"))
     assert not diffs, E.format_diffs(None, "C replay", diffs)
+
+
+@pytest.mark.cross_language
+def test_rust_ceiling_mark_after_a_refused_withdrawal_matches_python(rust_cargo, tmp_path):
+    """The same paths on the Rust host PEP, which refuses the empty ceiling and answers every step as Python does."""
+    docs = _mark_docs(tmp_path, "host")
+    rows = E.run_rust_replay(ROOT, rust_cargo, tmp_path / "rs_mark", docs)
+    assert [row["path"] for row in rows] == [doc["path"] for doc in docs]
+    for row in rows:
+        diffs = [item for item in row["results"] if E.norm_answer(item["py"]) != E.norm_answer(item["rs"])]
+        assert not diffs, (row["path"], diffs[0])
+        empties = [item["rs"] for item in row["results"] if item["event"] == "ceil_empty"]
+        assert empties in ([], ["refused:dist:bad-format"]), empties
 
 
 @pytest.mark.checkpoint
