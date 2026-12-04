@@ -3,9 +3,10 @@
 """A home that follows a stream holds no authority key (spec-policy-distribution.md K2, section 3), so nothing that
 ends a session or a proxy may put one there. The home is joined through `prismpath agent init --follow`, its release
 is delivered by the controller to the PEP `prismpath dist pep --kind agent` builds, and the hook is the command Claude
-Code runs, `python -P -m prismpath agent hook`, as its own process with the hook JSON on stdin."""
+Code runs, the hook command `prismpath agent init` writes, as its own process with the hook JSON on stdin."""
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -33,14 +34,18 @@ STRICT = starter_path("strict").read_bytes().rstrip(b"\n")
 HOSTS = canon.canon2_bytes(["api.example.com"])
 
 
+# The interpreter words the real hook command uses, so the test runs the same launcher on every Python (3.10 has no -P).
+_PY = shlex.split(commands.hook_command())[:-6]  # drops "prismpath agent hook || exit 2"
+
+
 def _cli(*argv, env_vars):
     """`prismpath ARGV` as its own process, the way a person or Claude Code runs it."""
-    return subprocess.run([sys.executable, "-P", "-m", "prismpath", *argv], env=env_vars, cwd=env_vars["HOME"],
+    return subprocess.run([*_PY, "prismpath", *argv], env=env_vars, cwd=env_vars["HOME"],
                           capture_output=True, timeout=120)
 
 
 def _hook(payload, env_vars) -> dict:
-    done = subprocess.run([sys.executable, "-P", "-m", "prismpath", "agent", "hook"], env=env_vars,
+    done = subprocess.run([*_PY, "prismpath", "agent", "hook"], env=env_vars,
                           cwd=env_vars["HOME"], input=json.dumps(payload).encode(), capture_output=True, timeout=120)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
