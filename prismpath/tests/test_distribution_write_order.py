@@ -124,8 +124,8 @@ def test_case_322_a_refused_set_whose_clean_up_write_fails_is_still_staged(tmp_p
 def test_case_322_a_staged_release_whose_write_fails_is_as_it_was(tmp_path, monkeypatch):
     """case_322: G1, G2, the staging of a release. The second artifact of a staged release is sent while the write of
     staged.json fails. The PEP raises, and its staged release still holds only the first artifact."""
-    point = _dist.AgentPep(tmp_path / "agent")
     core = _core()
+    point = _dist.AgentPep(tmp_path / "agent", bound_fields=_dist.fields_of(core))     # IS3: bounds over its fields
     assert _read(point, point.stage(core, 1)).event == "staged"
     before = dict(point.pep.staged.held)
     hosts = point.seal_hosts(core, 1, widens=True)
@@ -147,8 +147,8 @@ def test_case_322_a_staged_release_whose_write_fails_is_as_it_was(tmp_path, monk
 def test_case_322_a_staged_release_dropped_while_its_file_cannot_be_removed_is_still_staged(tmp_path, monkeypatch):
     """case_322: G2, the drop of a staged release. A commit of a staged release is refused with `dist:incomplete`
     and the removal of staged.json fails. The PEP raises and still holds the release staged, as the disk does."""
-    point = _dist.AgentPep(tmp_path / "agent")
     core = _core()
+    point = _dist.AgentPep(tmp_path / "agent", bound_fields=_dist.fields_of(core))     # IS3: bounds over its fields
     assert _read(point, point.stage(core, 1)).event == "staged"
     real = DirStore.remove
 
@@ -182,11 +182,14 @@ def test_case_322_a_kept_release_dropped_while_its_record_cannot_be_written_is_s
     of active.json that says so fails. The PEP raises and still keeps the release, as the disk does, and the rollback
     asked again is `dist:above-ceiling`."""
     point = _dist.HostPep(tmp_path / "host", install_keys=KEYS, install_threshold=2)
+    wide = point.install_set(install.CEILING, {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6)])}, 1)
+    assert point.send(wide)[-1].event == "install-applied"            # IS3: a host with no layout needs a ceiling
     point.commit(image(5), 1)
     point.commit(image(6), 2)
     assert point.pep.previous is not None
     listed = {kinds.POLICY_LIST: install.ceiling_body([image(6)])}
-    assert point.send(point.install_set(install.CEILING, listed, 1))[-1].event == "install-applied"
+    replaces = point.pep.installed.ceiling.policy_sha256
+    assert point.send(point.install_set(install.CEILING, listed, 2, replaces=replaces))[-1].event == "install-applied"
     real = DirStore.write_bytes
 
     def write(self, name, data):

@@ -74,7 +74,8 @@ class Fleet:
                        for name in names}
         self.first = next(iter(self.points.values()))
         self.controller.add_anchor(self.first.anchor(), dict(GEN.QUALIFICATION))
-        self.ids = {name: self.controller.enroll(point.key.public_raw, "host", STREAM, "fleet", rule)
+        self.ids = {name: self.controller.enroll(point.key.public_raw, "host", STREAM, "fleet", rule,
+                                                install_envelopes=point.handed(self.controller))
                     for name, point in self.points.items()}
         self.controller.save()
 
@@ -146,13 +147,13 @@ def test_case_034_an_offer_for_an_envelope_the_controller_does_not_hold_is_a_fai
                "sealed_size": 400, "body_size": 40}
     between = Between(fleet.controller, answer=lambda answer: {**answer, "offers": [missing]})
     pep = fleet.points["p1"].pep
-    before = (pep.state(), pep.floor, pep.staged, pep.trust)
+    before, logged = (pep.state(), pep.floor, pep.staged, pep.trust), len(pep.audit.events)
     with listening(between) as (base, _server):
         client = fleet.clients(base)["p1"]
         client.poll()
     assert client.failures and client.failures[0][0] == "ab" * 32
     assert (pep.state(), pep.floor, pep.staged, pep.trust) == before
-    assert not [event for event in pep.audit.events if event["action"] in ("refused", "staged")]
+    assert not [event for event in pep.audit.events[logged:] if event["action"] in ("refused", "staged")]
 
 
 def test_case_030_a_forged_commit_and_a_forged_abort_run_only_what_the_authority_signed(tmp_path):
@@ -358,13 +359,16 @@ def test_the_command_line_seals_serves_provisions_pulls_and_rekeys_a_host_pep(tm
         out = capsys.readouterr().out
         return code, (json.loads(out) if out.strip().startswith("{") else out)
 
-    keys = {name: _pem(tmp_path / f"{name}.pem", name) for name in ("A", "B", "C", "D", "p1")}
-    pub = tmp_path / "p1.pub"
-    pub.write_bytes(GEN.public_raw(GEN.test_key("p1")))
-    authority = tmp_path / "A.pub"
-    authority.write_bytes(GEN.public_raw(GEN.test_key("A")))
+    keys = {name: _pem(tmp_path / f"{name}.pem", name) for name in ("A", "B", "C", "D", "N1", "N2", "p1")}
+    for name in ("p1", "A", "C", "N1", "N2"):
+        (tmp_path / f"{name}.pub").write_bytes(GEN.public_raw(GEN.test_key(name)))
+    pub, authority = tmp_path / "p1.pub", tmp_path / "A.pub"
     anchor = tmp_path / "anchor.json"
+    from prismpath.distribution import install
+    domain = install.domain_sha256(_dist.HostPep(tmp_path / "probe", bounds=False).adapter())   # P4: the host's fields
     assert run("anchor", "--pub", str(authority), "--target", "host", "--stream", STREAM,
+               "--controller", str(tmp_path / "C.pub"), "--install-pub", str(tmp_path / "N1.pub"),
+               "--install-pub", str(tmp_path / "N2.pub"), "--install-threshold", "2", "--domain", domain,
                "--out", str(anchor))[0] == 0
     qualification = tmp_path / "qualification.json"
     qualification.write_text(json.dumps(GEN.QUALIFICATION))
@@ -381,6 +385,14 @@ def test_the_command_line_seals_serves_provisions_pulls_and_rekeys_a_host_pep(tm
     (directory / "inbox").mkdir()
     body = tmp_path / "policy.ppt"
     body.write_bytes(OLD)
+    new_body = tmp_path / "policy2.ppt"
+    new_body.write_bytes(NEW)
+    # IS3: the engineer seals the ceiling the PEP needs before any release, listing both tables, into the inbox
+    assert run("install", "--kind", "ceiling", "--list", str(body), "--list", str(new_body), "--stream", STREAM,
+               "--seq", "1", "--target", "host", "--key", keys["N1"], "--key", keys["N2"], "--not-before",
+               str(now - 60), "--yes", "--out", str(tmp_path / "ceiling"))[0] == 0
+    for suffix in ("sealed", "body"):
+        (directory / "inbox" / f"c1.{suffix}").write_bytes((tmp_path / "ceiling" / f"policy.list.{suffix}").read_bytes())
     sealed = directory / "inbox" / "r1.sealed"
     assert run("seal", "--artifact", "policy.ppt", "--body", str(body), "--stream", STREAM, "--seq", "1",
                "--target", "host", "--key", keys["A"], "--not-before", str(now - 60), "--expires", str(now + 86400),
@@ -390,7 +402,8 @@ def test_the_command_line_seals_serves_provisions_pulls_and_rekeys_a_host_pep(tm
                "--out", str(directory / "inbox" / "w1.sealed"))[0] == 0
     code, printed = run("offer", "--dir", str(directory), "--key", keys["C"], "--group", "g", "--stream", STREAM,
                         "--seq", "1")
-    assert code == 0 and [one["artifact"] for one in printed["stored"]] == ["policy.ppt", "trust.widening"]
+    assert code == 0 and [one["artifact"] for one in printed["stored"]] == ["install.ceiling", "policy.ppt",
+                                                                          "trust.widening"]
     assert printed["rollout"]["state"] == "offered"
 
     from prismpath.distribution.controller import Controller
@@ -399,8 +412,6 @@ def test_the_command_line_seals_serves_provisions_pulls_and_rekeys_a_host_pep(tm
         for _ in range(2):
             code, printed = run("pep", "poll", "--state", str(state), "--key", keys["p1"], "--url", base, "--once")
         assert printed["state"] == "active" and printed["active_seq"] == 1
-        new_body = tmp_path / "policy2.ppt"
-        new_body.write_bytes(NEW)
         result = {}
         rekey = threading.Thread(target=lambda: result.update(code=run(
             "rekey", "--dir", str(directory), "--key", keys["C"], "--old", keys["A"], "--new", keys["B"],

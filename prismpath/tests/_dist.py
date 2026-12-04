@@ -117,6 +117,17 @@ def image(threshold: int = 5) -> bytes:
     return ppt_compile.compile_predicate(f"when x >= {threshold}").serialize()
 
 
+BOUND_KEYS = ("BK",)                               # IS3: the install key of a point provisioned with its bounds
+_BOUND_TABLES: list = []
+
+
+def bound_tables() -> list:
+    """IS3, CL1: the tables the ceiling of a bounded `host` or `mesh` point lists, every `image(n)` a test stages."""
+    if not _BOUND_TABLES:
+        _BOUND_TABLES.extend([image(n) for n in range(0, 21)] + [image(n) for n in (25, 50, 99, 100)])
+    return list(_BOUND_TABLES)
+
+
 @dataclass
 class Point:
     """A provisioned PEP of `kind` over `state_dir`, with its adapter, its clock and its instance key. A
@@ -138,9 +149,41 @@ class Point:
     install_seq: int = 0
     install_copy: Optional[Path] = None            # IS10: the second medium of the install record
     store: Optional[object] = None                 # the state store every `open` hands the PEP, None for a directory
+    bounds: bool = True                            # IS3: provisioned with the bounds a release needs, when no
+                                                   # install keys are named
 
     def __post_init__(self):
+        # IS3: a PEP takes no release until it holds an action floor and a ceiling, so a point that names no install
+        # keys is provisioned with BOUND_KEYS and the bounds of `bound_sets`
+        self.bounded = self.bounds and not self.install_keys
+        if self.bounded:
+            self.install_keys = BOUND_KEYS
         self.pep = self.open()
+
+    def bound_sets(self) -> list:
+        """IS3: the (sealed, body) pairs that give the point a ceiling, and an action floor where it takes one, as
+        provisioning brings them. A table kind's ceiling lists every table of BOUND_TABLES."""
+        from prismpath.distribution import install
+        pairs = self.install_set(install.CEILING, {"policy.list": install.ceiling_body(bound_tables())}, 1)
+        if install.takes_floor(self.kind, getattr(self.adapter(), "floor_layout", None)):
+            raise NotImplementedError(f"a {self.kind} point names the action floor it is provisioned with")
+        return pairs
+
+    def handed(self, controller) -> Optional[list]:
+        """IS8, P2 step 5: hand `controller` the bounds the point was provisioned with and give the envelope ids its PEP
+        printed beside the anchor, which `Controller.enroll` takes as `install_envelopes`. None for a point provisioned
+        with no bounds."""
+        if not self.bounded:
+            return None
+        from prismpath.distribution.kinds import Refused
+        pairs = self.bound_sets()
+        for sealed, body in pairs:
+            try:
+                controller.put(sealed, body)
+            except Refused as refused:
+                if refused.cause != "dist:seq-replay":
+                    raise                              # a statement another point of the stream handed already
+        return [env.envelope_id(env.unseal(sealed)[0]) for sealed, _body in pairs]
 
     def anchor(self, **changes) -> bytes:
         """The anchor of the point, `/2` with an install part when it names install keys. `changes` overrides the
@@ -203,7 +246,7 @@ class Point:
                   has_clock=self.has_clock, install_copy=str(self.install_copy) if self.install_copy else None,
                   store=self.store)
         if provision and not pep.provisioned:
-            pep.confirm(pep.provision(self.anchor()))
+            pep.confirm(pep.provision(self.anchor(), self.bound_sets() if self.bounded else ()))
         return pep
 
     def policy_of(self, body: bytes) -> str:
@@ -315,6 +358,56 @@ def change_of(point: "Point", body: bytes, seq: int, *, replaces: str, signer: s
 
 
 HOSTS = canon.canon2_bytes(["api.example.com"])
+BOUND_HOSTS = sorted(f"{name}.example.com" for name in ("api", "b", "bounds", "docs", "floor", "other", "x"))
+FLOOR_FIELDS = ("tool", "path_scope", "command_class", "path_control", "zone_reach", "zone_name")
+
+
+def fields_of(policy: bytes) -> dict:
+    """The field definitions of the core policy `policy`, to build bounds that declare the same fields (9.4, CL1)."""
+    from prismpath.kernel import canon2
+    return dict(canon2.loads(bytes(policy))["fields"])
+
+
+def core_over(fields: dict, *rules: dict) -> bytes:
+    """A core policy over the field definitions `fields` with the rules `rules`, each a canon/2 rule object."""
+    from prismpath.kernel import canon2
+    return canon2.dumps({"fields": dict(fields), "format": "prismpath.core/1", "rules": list(rules)})
+
+
+def allow_all(fields: dict) -> dict:
+    """A rule that allows every reading, as the test of one category field for a value or any other."""
+    name = next(one for one, definition in sorted(fields.items()) if definition == "category")
+    return {"target": "allow", "when": ["or", ["cmp", name, "==", ["str", "none"]], ["cmp", name, "!=", ["str", "none"]]]}
+
+
+def equal(**tests) -> dict:
+    """A rule that allows the reading whose fields equal `tests`, each an equality test as a conjunct (AF9)."""
+    conjuncts = [["cmp", name, "==", ["str", value]] for name, value in sorted(tests.items())]
+    return {"target": "allow", "when": ["and", *conjuncts] if len(conjuncts) > 1 else conjuncts[0]}
+
+
+def agent_core(*rules, fields=FLOOR_FIELDS) -> bytes:
+    """A core policy of `rules` over the agent fields `fields`."""
+    from prismpath.kernel.policy_source import compile_source
+    kinds_of = {"path_control": "bool"}
+    head = "".join(f"field.{name}: {kinds_of.get(name, 'category')}\n" for name in fields)
+    return compile_source("---\nname: bounds\nstart: core_decision\n" + head + "---\n## core_decision\n"
+                          + "".join(rule + "\n" for rule in rules))
+
+
+def agent_bounds(bound_fields=FLOOR_FIELDS) -> tuple:
+    """IS3: the bodies of an agent ceiling over `bound_fields` (names, or a policy's definitions from `fields_of`) that
+    allows any reading and every host of BOUND_HOSTS, and of an action floor that allows only a listing outside the
+    workspace, so the floor answers no request a test makes. (ceiling, floor)."""
+    if isinstance(bound_fields, dict):                 # the definitions of the fields, as a policy holds them
+        fields = dict(bound_fields)
+        wide, narrow = core_over(fields, allow_all(fields)), core_over(fields, equal(tool="list_dir", path_scope="outside"))
+    else:
+        fields = tuple(bound_fields)
+        wide = agent_core('-> allow: when tool != "unknown" or tool == "unknown"', fields=fields)
+        narrow = agent_core('-> allow: when tool == "list_dir" and path_scope == "outside"', fields=fields)
+    return ({"policy.core": wide, "egress.hosts": canon.canon2_bytes(BOUND_HOSTS)},
+            {"policy.core": narrow, "egress.hosts": canon.canon2_bytes(["bounds.example.com"])})
 
 
 class ModelAgent(Adapter):
@@ -339,9 +432,20 @@ class AgentPep(Point):
     kind: str = "agent"
     artifact: str = "policy.core"
     hosts: bytes = HOSTS
+    bound_fields: object = FLOOR_FIELDS            # IS3, 9.4: the fields of its bounds, which every release declares,
+                                                   # as names or as a policy's definitions (`fields_of`)
 
     def adapter(self):
         return ModelAgent()
+
+    def bound_sets(self) -> list:
+        """IS3: a ceiling over `bound_fields` that allows any reading and every host of BOUND_HOSTS, and an action
+        floor that allows only a listing outside the workspace, so the floor answers no request a test makes. A policy
+        whose fields are not the ceiling's is larger (9.4, CL1), so every release of the point declares them."""
+        from prismpath.distribution import install
+        ceiling, floor = agent_bounds(self.bound_fields)
+        return (self.install_set(install.CEILING, ceiling, 1)
+                + self.install_set(install.FLOOR, floor, 1, widens=True))
 
     def release_of(self, body: bytes, hosts: Optional[bytes] = None) -> str:
         return env.release_id([("egress.hosts", canon.sha256_hex(hosts or self.hosts)),
@@ -399,6 +503,20 @@ def answer(point, receipt, answer="allow", *, signer="O1", pep=None, not_before=
     return env.seal_entries(raw, [(key_id(signer), key.sign(env.signed_message(raw)))]), body
 
 
+def empty_set(point, install_kind: str, seq: int, *, widens: bool = False, replaces: str = "", signers=None) -> list:
+    """IS1: the (sealed, body) of the empty set of `install_kind` for `point`, built by hand, since the writer refuses
+    the empty set of an action floor or a ceiling, which is never withdrawn (IS6)."""
+    from prismpath.distribution import kinds
+    names = signers if signers is not None else point.install_keys[:point.install_threshold]
+    doc = {"artifact": install_kind, "body_sha256": env.EMPTY_SHA256, "body_size": 0, "encoding": "canon/2",
+           "expires": 0, "format": env.FORMAT, "meta": {"as": kinds.NONE}, "not_before": NOT_BEFORE,
+           "policy_sha256": env.ZERO_HASH, "release": env.install_release_id([(kinds.NONE, env.EMPTY_SHA256)]),
+           "replaces": replaces, "seq": seq, "stream": point.stream, "targets": [point.kind], "widens": widens}
+    raw = canon.canon2_bytes(doc)                     # raw, so a set the writer refuses can be sent
+    entries = [(key_id(name), GEN.test_key(name).sign(env.signed_message(raw))) for name in names]
+    return [(env.seal_entries(raw, entries), b"")]
+
+
 # ------------------------------------------------------------------ the hold cases, on every kind with HOLD
 
 def _read(point: Point, signed: bytes):
@@ -413,7 +531,14 @@ def case_106_refuse_lapses(make: Callable[..., Point], bodies, decide: Callable)
     point.clock.now = EXPIRES
     record = _read(point, point.pep.tick())
     assert (record.event, record.cause, record.state, record.held) == ("lapsed", "dist:expired", "no-policy", False)
-    assert point.pep.decide(lambda: decide(point.pep)) == {"decision": None, "cause": "dist:policy-lapsed", "mark": None}
+    lapsed = point.pep.decide(lambda: decide(point.pep))
+    assert _answer(lapsed) == {"decision": None, "cause": "dist:policy-lapsed", "mark": None}
+
+
+def _answer(decided: dict) -> dict:
+    """The decision, the cause and the mark of an answer of `decide`, without the receipt a PEP with an install part
+    writes beside it (RC1), whose counter moves at every call."""
+    return {key: decided[key] for key in ("decision", "cause", "mark")}
 
 
 def case_107_hold_keeps_deciding_and_marks_everything(make: Callable[..., Point], bodies, decide: Callable) -> None:
@@ -425,7 +550,7 @@ def case_107_hold_keeps_deciding_and_marks_everything(make: Callable[..., Point]
     point.clock.now = EXPIRES
     point.pep.drain()
     held = point.pep.decide(lambda: decide(point.pep))
-    assert held == {**before, "mark": "held"}
+    assert _answer(held) == {**_answer(before), "mark": "held"}
     sent = [_read(point, data) for data in point.pep.drain()]
     assert [(record.event, record.cause) for record in sent] == [("held", "dist:held")] and sent[0].state == "active"
     for signed in (point.pep.record("beat"), point.stage(bodies[1], 2, not_before=EXPIRES, expires=EXPIRES + 1000),

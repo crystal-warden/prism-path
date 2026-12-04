@@ -43,11 +43,13 @@ class Agents:
         self.points = {}
 
     def pep(self, name):
-        point = _dist.AgentPep(self.tmp / name, clock=self.clock, key=_dist.instance_key(name))
+        point = _dist.AgentPep(self.tmp / name, clock=self.clock, key=_dist.instance_key(name),
+                               bound_fields=_dist.fields_of(DEFAULT))
         if not self.controller.anchors:
             self.controller.add_anchor(point.anchor())
         self.points[name] = point
-        self.controller.enroll(point.key.public_raw, "agent", STREAM)
+        self.controller.enroll(point.key.public_raw, "agent", STREAM,
+                               install_envelopes=point.handed(self.controller))
         return point
 
     def release(self, point, image, seq=1):
@@ -180,7 +182,7 @@ def test_a_flip_drops_the_decisions_the_old_policy_made_so_none_is_reported_unde
     """H5: the ring holds what the active policy decided. A commit, a rollback or a lapse that ends that policy
     drops it, so the record built from the next policy's flow text carries none of the old decisions, and a
     renewal of the same policy keeps them."""
-    point = _dist.AgentPep(tmp_path / "agent")
+    point = _dist.AgentPep(tmp_path / "agent", bound_fields=_dist.fields_of(DEFAULT))
     point.commit(DEFAULT, 1)
 
     def frames(signed, image):

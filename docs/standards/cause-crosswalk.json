@@ -2796,6 +2796,23 @@
     "ids": [],
     "none": "An enforcement point that could not save a write it makes before it acts, and so does not act, or in C locks until a restart. It records a fail closed storage condition, not a weakness or an attack."
    }
+  },
+  "173": {
+   "name": "dist:bounds-missing",
+   "class": "state",
+   "kind": "internal",
+   "owasp_asi": {
+    "ids": [],
+    "none": "An enforcement point that refuses a release because it does not yet hold both an installed action floor and an installed ceiling, so no release can be checked as inside its bounds. It records a fail closed configuration condition, not a weakness or an attack."
+   },
+   "mitre_atlas": {
+    "ids": [],
+    "none": "An enforcement point that refuses a release because it does not yet hold both an installed action floor and an installed ceiling, so no release can be checked as inside its bounds. It records a fail closed configuration condition, not a weakness or an attack."
+   },
+   "cwe": {
+    "ids": [],
+    "none": "An enforcement point that refuses a release because it does not yet hold both an installed action floor and an installed ceiling, so no release can be checked as inside its bounds. It records a fail closed configuration condition, not a weakness or an attack."
+   }
   }
  }
 }

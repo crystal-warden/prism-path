@@ -379,6 +379,8 @@ class Pep:
             self._refuse(install.INSTALL_LOST)
         elif self.installed.ceiling_lost and install.CEILING not in self.lost:
             self._refuse(install.INSTALL_LOST, subject=install.CEILING)   # SI7, case 322: a ceiling lost by its mark
+        if self.installed.floor_lost and install.FLOOR not in self.lost:
+            self._refuse(install.INSTALL_LOST, subject=install.FLOOR)     # SI7, IS10: a floor lost by its sequence
         for kind in sorted(self.installed.owed):                    # SI8: a set in force whose event is owed
             self._report_owed(kind)
 
@@ -617,9 +619,11 @@ class Pep:
     def install_status(self) -> dict:
         """SI7: what the install part holds and whether it froze the PEP, for status."""
         installed = self.installed
-        lost = sorted(set(self.lost) | ({install.CEILING} if installed.ceiling_lost else set()))
+        lost = sorted(set(self.lost) | ({install.CEILING} if installed.ceiling_lost else set())
+                      | ({install.FLOOR} if installed.floor_lost else set()))
         record = installed.record
-        return {"frozen": bool(installed.record_lost or installed.ceiling_lost), "record_lost": installed.record_lost,
+        return {"frozen": bool(installed.record_lost or installed.ceiling_lost or installed.floor_lost),
+                "record_lost": installed.record_lost,
                 "ceiling_lost": installed.ceiling_lost, "lost": lost, "witness_lost": installed.witness_lost,
                 "exposed": list(self.exposed),
                 "install_id": record.install_id().hex() if record is not None and not installed.record_lost else None}
@@ -669,6 +673,8 @@ class Pep:
                 cause, subject = install.INSTALL_LOST, None
             elif self.installed.ceiling_lost:
                 cause, subject = install.INSTALL_LOST, install.CEILING
+            elif self.installed.floor_lost:
+                cause, subject = install.INSTALL_LOST, install.FLOOR
         self.counter += 1
         if self.provisioned:
             self.store.write("counter.json", _COUNTER, {"counter": self.counter})
@@ -886,6 +892,9 @@ class Pep:
         if (self.installed.ceiling_lost and envelope is not None and envelope.artifact not in kinds.ON_TRUST_STREAM
                 and envelope.artifact not in (install.CEILING, install.TRUST, kinds.ANSWER)):
             return self._refuse(install.INSTALL_LOST, envelope_id=envelope_id, subject=subject)   # IS10: frozen
+        if (self.installed.floor_lost and envelope is not None and envelope.artifact not in kinds.ON_TRUST_STREAM
+                and envelope.artifact not in (install.FLOOR, install.CEILING, install.TRUST, kinds.ANSWER)):
+            return self._refuse(install.INSTALL_LOST, envelope_id=envelope_id, subject=subject)   # IS10: frozen
         if verdict.time_floor is not None and self.trust.readable and verdict.time_floor > self.trust.time_floor:
             self.trust = save_trust(self.store, replace(self.trust, time_floor=verdict.time_floor))      # V13, T1
         if not verdict.ok:
@@ -904,6 +913,9 @@ class Pep:
             return self._apply_rotation(envelope, body)
         if envelope.artifact == "trust.controller":
             return self._apply_controller(envelope, body)
+        bounds = self._bounds_refusal()
+        if bounds is not None:
+            return self._refuse(bounds, envelope_id=envelope_id)    # IS3: no release until both bounds are held
         staged = self.staged
         if staged is not None and staged.stream == envelope.stream and envelope.seq < staged.seq:
             return self._refuse("dist:seq-replay", envelope_id=envelope_id)   # G2
@@ -935,6 +947,19 @@ class Pep:
                                                      "seq": envelope.seq, "release": envelope.release,
                                                      "result": "staged"})
         return self._record("staged")
+
+    def _bounds_refusal(self) -> Optional[str]:
+        """IS3, IS10: the refusal of every release, at staging, at commit and at a rollback, while the PEP does not hold
+        both an action floor and a ceiling. A lost record, ceiling or floor freezes it (`dist:install-lost`), and one
+        that never held both refuses with `dist:bounds-missing`. A PEP whose layout labels no command field takes no
+        action floor (AF9), so it needs only a ceiling. None when it holds what it needs."""
+        installed = self.installed
+        if installed.record_lost or installed.ceiling_lost or installed.floor_lost:
+            return install.INSTALL_LOST
+        floor = install.takes_floor(self.adapter.kind, getattr(self.adapter, "floor_layout", None))
+        if installed.record is None or installed.ceiling is None or (floor and installed.held(install.FLOOR) is None):
+            return install.BOUNDS_MISSING
+        return None
 
     def _widening(self, widens: bool, replaces: str, artifacts: Dict[str, bytes], staged: Dict[str, bytes], *,
                   whole: bool) -> Optional[str]:
@@ -1265,8 +1290,9 @@ class Pep:
             return self._refuse("dist:floor-lost")
         if self.reconciling is not None:
             return self._refuse(RECONCILING, seq=seq)                 # C8: nothing changes
-        if self.installed.record_lost or self.installed.ceiling_lost:
-            return self._refuse(install.INSTALL_LOST, seq=seq)        # IS10: a lost ceiling never fails open
+        bounds = self._bounds_refusal()
+        if bounds is not None:
+            return self._refuse(bounds, seq=seq)                       # IS3, IS10: a lost bound never fails open
         if not self.trust.readable:
             return self._refuse("dist:unknown-key")                 # K1: decides nothing, commits nothing
         staged = self.staged
@@ -1747,8 +1773,9 @@ class Pep:
             return self._refuse("dist:floor-lost")
         if self.reconciling is not None:
             return self._refuse(RECONCILING)
-        if self.installed.record_lost or self.installed.ceiling_lost:
-            return self._refuse(install.INSTALL_LOST)                 # IS10
+        bounds = self._bounds_refusal()
+        if bounds is not None:
+            return self._refuse(bounds)                                # IS3, IS10
         if not self.trust.readable:
             return self._refuse("dist:unknown-key")
         kept = self.previous

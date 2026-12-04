@@ -21,7 +21,7 @@ from prismpath.kernel.policy_source import compile_source  # noqa: E402
 from prismpath.tests import _dist  # noqa: E402
 from prismpath.tests._dist import GEN, NOT_BEFORE, STREAM  # noqa: E402
 from prismpath.tests.test_distribution_floor import (  # noqa: E402
-    LAYOUT, OTHER_LAYOUT, MeshFloor, _table_floor, _table_point, regs, table)
+    LAYOUT, OTHER_LAYOUT, MeshFloor, _listed, _table_floor, _table_point, regs, table)
 
 H = canon.sha256_hex
 KEYS = ["N1", "N2", "N3"]
@@ -94,6 +94,17 @@ class Fleet:
             self.clients[name].pep = point.pep
             self.clients[name].poll()
 
+    def ceiling(self, fields=FIELDS, seq: int = 1, *names):
+        """IS3: put the ceiling every PEP needs before a release, one that allows any reading over `fields` and every
+        host of the bounds, which the controller offers at once since a first ceiling does not widen, and let the
+        PEPs `names`, every one by default, take it."""
+        bodies, _floor = _dist.agent_bounds(fields)
+        pairs = self.first.install_set(CEILING, bodies, seq)
+        self.put(pairs)
+        for _ in range(2):
+            self.round(*names)
+        return pairs
+
     def member(self, name):
         return self.controller.members[self.ids[name]]
 
@@ -131,17 +142,25 @@ def _floor_in_place(fleet, policy=NARROW, seq=1):
 
 # ------------------------------------------------------------------ IS8, H12: store, offer, attribute
 
-def test_the_controller_expects_zeros_for_a_kind_the_empty_set_withdrew(tmp_path):
-    """IS6, H10, H12: a PEP offered the empty floor withdraws its floor and holds nothing of it, so the install id the
-    controller expects counts zeros for the floor, as the PEP's does, and the offer ends without a finding."""
+def test_the_controller_expects_zeros_for_the_fallback_policy_the_empty_set_withdrew(tmp_path):
+    """IS6, H10, H12: a PEP offered the empty fallback policy withdraws it and holds nothing of it, so the install id
+    the controller expects counts zeros for the fallback policy, as the PEP's does, and the offer ends without a
+    finding. Only the fallback policy has an empty set (IS1), so the controller refuses the empty floor."""
     fleet = Fleet(tmp_path)
-    point = fleet.first
-    _floor_in_place(fleet)
-    empty = point.install_set(FLOOR, {kinds.NONE: b""}, 2)
+    controller, point = fleet.controller, fleet.first
+    fallback = _set(point, FALLBACK, NARROW)
+    fleet.put(fallback)
+    controller.acknowledge(_ids(fallback), by="engineer")
+    fleet.round()
+    assert fleet.held("p1", FALLBACK) is not None
+    with pytest.raises(Refused) as refused:
+        controller.put(*_dist.empty_set(point, FLOOR, 2)[0])
+    assert refused.value.cause == "dist:bad-format"
+    empty = point.install_set(FALLBACK, {kinds.NONE: b""}, 2)
     fleet.put(empty)
     fleet.round()
     member = fleet.member("p1")
-    assert point.pep.installed.record.seqs[FLOOR] == 2 and fleet.held("p1", FLOOR) is None
+    assert point.pep.installed.record.seqs[FALLBACK] == 2 and fleet.held("p1", FALLBACK) is None
     bare = replace(point.pep.installed.record, sets={kind: None for kind in install.SET_KINDS})
     assert install_id_of(member.install) == point.pep.installed.record.install_id() == bare.install_id()
     assert member.last["install"]["install_id"] == bare.install_id().hex() and member.install_previous is None
@@ -202,7 +221,8 @@ def test_case_185_a_widening_is_held_until_it_is_acknowledged_by_its_envelope_id
     offered at once. A widening floor, an `install.trust` that adds a key and the empty ceiling are held with
     `dist:install-widened` open, and a `mesh` floor table that differs by one byte with `widens` false is refused as
     larger. An acknowledgement by the release id or by 64 zeros is refused, and by the envelope ids lets the floor be
-    offered and its install id expected. A PEP that reports `install-widened` for a set the controller never held is
+    offered and its install id expected. The empty ceiling is refused with `dist:bad-format`. A PEP that reports
+    `install-widened` for a set the controller never held is
     filed until the set is handed over and acknowledged. The `cfs` floor is in integrations/cfs/tests."""
     fleet = Fleet(tmp_path)
     controller, point = fleet.controller, fleet.first
@@ -224,11 +244,11 @@ def test_case_185_a_widening_is_held_until_it_is_acknowledged_by_its_envelope_id
     fleet.put(widening)
     added = point.install_trust(1, KEYS + ["N4"], threshold=2)
     controller.put(*added)
-    empty = point.install_set(CEILING, {kinds.NONE: b""}, 1, widens=True)
-    fleet.put(empty)
+    with pytest.raises(Refused) as refused:                      # IS1: a ceiling has no empty set
+        controller.put(*_dist.empty_set(point, CEILING, 1, widens=True)[0])
+    assert refused.value.cause == "dist:bad-format"
     held = controller.install_findings
-    assert len(held) == 3 and all("widens" in detail or "ceiling" in detail or "trust" in detail
-                                  for detail in held.values())
+    assert len(held) == 2 and all("widens" in detail or "trust" in detail for detail in held.values())
     assert not set(_ids(widening)) & {offer["envelope_id"] for offer in controller.answer(fleet.ids["p1"])["offers"]}
     expected = install_id_of(fleet.member("p1").install)
     assert expected == point.pep.installed.record.install_id()   # the held floor's id is expected of nobody
@@ -313,6 +333,7 @@ def test_case_173_neither_chain_waits_for_the_other(tmp_path):
                              targets=["agent"], signers=[GEN.test_key("N1"), GEN.test_key("N2")], not_before=NOT_BEFORE)
     controller.put(one, first)
     controller.put(two, second)
+    fleet.ceiling(FIELDS, 1, "p1")                              # IS3: p2 takes it with the release offers
     fleet.put(_release(point, RELEASE, 1))
     controller.offer("fleet", STREAM, 1)
     answer = controller.answer(fleet.ids["p2"])
@@ -358,6 +379,10 @@ def test_case_211_the_fallback_bit_and_the_install_id_are_filed_as_h11_and_h12_s
     fallback = _set(point, FALLBACK, NARROW)
     fleet.put(fallback)
     controller.acknowledge(_ids(fallback), by="engineer")
+    floor = _set(point, FLOOR, NARROW)                           # IS3: both bounds come before the release
+    fleet.put(floor)
+    controller.acknowledge(_ids(floor), by="engineer")
+    fleet.ceiling(FIELDS, 1, "p1")
     fleet.put(_release(point, RELEASE, 1))
     controller.offer("fleet", STREAM, 1)
     for _ in range(3):
@@ -407,10 +432,13 @@ def test_case_228_a_record_under_the_fallback_policy_carries_no_body(tmp_path):
     image = starter_path("default").read_bytes().rstrip(b"\n")
     fleet = Fleet(tmp_path)
     controller, point = fleet.controller, fleet.first
-    _floor_in_place(fleet)
-    fallback = _set(point, FALLBACK, NARROW)
+    fields = _dist.fields_of(image)                               # 9.4: the bounds and the release share fields
+    narrow = _dist.core_over(fields, _dist.equal(tool="list_dir", path_scope="workspace"))
+    _floor_in_place(fleet, narrow)
+    fallback = _set(point, FALLBACK, narrow)
     fleet.put(fallback)
     controller.acknowledge(_ids(fallback), by="engineer")
+    fleet.ceiling(fields)
     fleet.put(_release(point, image, 1))
     controller.offer("fleet", STREAM, 1)
     for _ in range(3):
@@ -422,7 +450,8 @@ def test_case_228_a_record_under_the_fallback_policy_carries_no_body(tmp_path):
     silent = {"reading": {**ASK["reading"], "tool": "delete_path"}}
     for reading in readings:
         assert point.pep.decide(lambda: "release", reading, request=silent)["basis"] == "release"
-    assert point.pep.decide(lambda: "release", readings[0], request=ASK)["basis"] == "floor"
+    listing = {"reading": {**readings[0], "tool": "list_dir", "path_scope": "workspace"}}   # read in the floor's fields
+    assert point.pep.decide(lambda: "release", readings[0], request=listing)["basis"] == "floor"
     first = state_record.read(_record(fleet, "p1"), point.key.public_raw)
     assert len(heartbeat.decode(image, first.body)) == 2
     fleet.clock.now = _dist.EXPIRES + 1
@@ -704,6 +733,7 @@ def test_case_190_a_renewal_needs_no_widening_whatever_the_floor_allows(tmp_path
     fleet = Fleet(tmp_path)
     controller, point = fleet.controller, fleet.first
     _floor_in_place(fleet)
+    fleet.ceiling()
     fleet.put(_release(point, RELEASE, 1))
     controller.offer("fleet", STREAM, 1)
     for _ in range(3):
@@ -726,6 +756,9 @@ def test_case_210_a_mesh_record_carries_the_install_entry_in_one_frame(tmp_path)
     246 bytes with no type 1 or type 2 entry."""
     from prismpath.distribution import frames
     point = _table_point(MeshFloor, tmp_path, "m1", key=_dist.instance_key("m1"))
+    floors = [table("cmd == 3 and p >= 2 and p <= 5"),
+              table("cmd == 3 and p >= 2 and p <= 5", "cmd == 4 and p >= 2 and p <= 5")]
+    assert point.send(_listed(point, 1, table("cmd == 3"), *floors))[-1].event == "install-applied"   # IS3
     assert point.send(_table_floor(point, table("cmd == 3 and p >= 2 and p <= 5"), 1))[-1].event == "install-widened"
     point.commit(table("cmd == 3"), expires=_dist.NOW + 86400)
     point.pep.drain()
@@ -897,6 +930,7 @@ def test_case_203_no_release_above_the_ceiling_is_staged_or_offered(tmp_path):
     assert not controller.install_findings                    # a first ceiling does not widen
     fleet.round()
     assert fleet.held("p1", CEILING) is not None
+    _floor_in_place(fleet)                                       # IS3: the floor every release needs too
     above = [(core(LIST, READ, WRITE), HOSTS), (NARROW, MORE_HOSTS)]
     for seq, (policy, hosts) in enumerate(above, 1):
         pairs = _zoned_release(point, policy, seq, keys, hosts)
@@ -918,19 +952,20 @@ def test_case_203_no_release_above_the_ceiling_is_staged_or_offered(tmp_path):
     # a mesh PEP with a list
     mesh = _table_point(MeshFloor, tmp_path, "m1", key=_dist.instance_key("m1"))
     first, second = table("cmd == 1"), table("cmd == 2")
-    floor_table = table("cmd == 3 and p >= 2 and p <= 5")
+    floor_table, held_floor = table("cmd == 3 and p >= 2 and p <= 5"), table("cmd == 4 and p >= 2 and p <= 5")
 
     def listed(seq, *tables, widens=False):
         held = mesh.pep.installed.record.sets[CEILING]
         return mesh.install_set(CEILING, {kinds.POLICY_LIST: install.ceiling_body(tables)}, seq, widens=widens,
                                 replaces=held.policy_sha256 if held else "")
-    assert mesh.send(listed(1, first))[-1].event == "install-applied"
+    assert mesh.send(listed(1, first, held_floor))[-1].event == "install-applied"
+    assert mesh.send(_table_floor(mesh, held_floor, 1))[-1].event == "install-widened"     # IS3: a floor on the list
     assert state_record.read(mesh.stage(first, 1), mesh.key.public_raw).event == "staged"
     assert state_record.read(mesh.stage(second, 2), mesh.key.public_raw).cause == "dist:above-ceiling"
-    assert mesh.send(_table_floor(mesh, floor_table, 1))[-1].cause == "dist:above-ceiling"
-    assert mesh.send(listed(2, first, floor_table))[-1].cause == install.UNSIGNED
-    assert mesh.send(listed(2, first, floor_table, widens=True))[-1].event == "install-widened"
-    assert mesh.send(_table_floor(mesh, floor_table, 1))[-1].event == "install-widened"
+    assert mesh.send(_table_floor(mesh, floor_table, 2))[-1].cause == "dist:above-ceiling"
+    assert mesh.send(listed(2, first, held_floor, floor_table))[-1].cause == install.UNSIGNED
+    assert mesh.send(listed(2, first, held_floor, floor_table, widens=True))[-1].event == "install-widened"
+    assert mesh.send(_table_floor(mesh, floor_table, 2))[-1].event == "install-widened"
     meshes = Controller(str(tmp_path / "meshes"), _dist.instance_key("C"), clock=mesh.clock)
     meshes.add_anchor(mesh.anchor(), layout=LAYOUT)
     meshes.enroll(mesh.key.public_raw, "mesh", STREAM, "nodes")
@@ -959,12 +994,13 @@ def test_case_206_a_ceiling_states_the_grammar_a_release_or_an_install_set_may_u
     policy that adds a field are each `policy:out-of-domain`. A ceiling that defines a category the PEP was not built
     with, and one whose int states no `max`, are refused the same way and the held ceiling stays. A release that uses
     the ceiling's grammar is judged by CL1, so one that leaves out a field the ceiling defines is above it and one with
-    the ceiling's fields is staged. An `agent` PEP with no ceiling stages the release with the added field, judged by
-    the domain it was built with."""
+    the ceiling's fields is staged. An `agent` PEP with no ceiling judges the release with the added field by the
+    domain it was built with, so it is not out of the domain, and refuses it only with `dist:bounds-missing` (IS3)."""
     stated = {**{name: "bool" if name == "path_control" else "category" for name in FIELDS},
               "classifier_version": "int min=3 max=3"}
     point = _agent(tmp_path, "p1")
     assert point.send(_set(point, CEILING, _core_of(stated, LIST, READ)))[-1].event == "install-applied"
+    assert point.send(_set(point, FLOOR, _core_of(stated, LIST)))[-1].event == "install-widened"     # IS3
     held = point.pep.installed.held(CEILING)
     added = _core_of({**stated, "git_op": "category"}, LIST)
     outside = [added, _core_of({**stated, "classifier_version": "int min=3 max=4"}, LIST),
@@ -982,8 +1018,10 @@ def test_case_206_a_ceiling_states_the_grammar_a_release_or_an_install_set_may_u
     fewer = _core_of({name: text for name, text in stated.items() if name != "classifier_version"}, LIST)
     assert "dist:above-ceiling" in [one.cause for one in point.send(_release(point, fewer, 4))]
     assert point.send(_release(point, _core_of(stated, LIST), 5))[-1].event == "staged"
+    # IS3: a PEP with no ceiling takes no release, so the release with the added field passes V11 under the domain it
+    # was built with and is then refused only for the bounds it lacks
     bare = _agent(tmp_path, "p2")
-    assert bare.send(_release(bare, added, 1))[-1].event == "staged"
+    assert [one.cause for one in bare.send(_release(bare, added, 1))][-1] == "dist:bounds-missing"
 
 
 # ------------------------------------------------------------------ the PEP halves left from parts one and two
@@ -1002,6 +1040,7 @@ def test_case_195_the_fallback_policy_decides_whenever_no_release_does(tmp_path)
         seen = []
         for index, how in enumerate(("expire", "revoke", "start", "lose")):
             point = make(tmp_path / kind, f"p{index}")
+            point.send(_listed(point, 1, _dist.image(5), _dist.image(9)))          # IS3: the ceiling of a table kind
             point.send(point.install_set(FALLBACK, {"policy.ppt": _dist.image(9)}, 1, widens=True))
             if how != "start":
                 point.commit(_dist.image(5))
@@ -1039,13 +1078,17 @@ def test_case_215_a_lost_ceiling_holds_everything_until_a_ceiling_comes_again(tm
                                                                             or install.HeldSet(CEILING, 0, "", "", "", "",
                                                                                                False, {})).policy_sha256)
     floor_table = table("cmd == 3 and p >= 2 and p <= 5")
-    assert point.send(listed(1, image(5), image(6), image(7)))[-1].event == "install-applied"
+    assert point.send(listed(1, image(5), image(6), image(7), floor_table))[-1].event == "install-applied"
+    assert point.send(_table_floor(point, floor_table, 1))[-1].event == "install-widened"      # IS3
     point.commit(image(5))
     point.commit(image(6), 2)
     assert point.pep.previous is not None
+    ceiling = point.pep.installed.held(CEILING)
+    blobs = {name for _envelope, sealed, body in ceiling.statements.values() for name in (sealed, body)}
     for directory in (point.state_dir / "dist" / "install" / "blobs", point.state_dir / "dist" / "install-copy" / "blobs"):
         for blob in directory.iterdir():
-            blob.write_bytes(b"gone")
+            if blob.name in blobs:
+                blob.write_bytes(b"gone")
     point.pep = point.open()
     sent = [state_record.read(one, point.key.public_raw) for one in point.pep.drain()]
     assert ("refused", "dist:install-lost") in [(one.event, one.cause) for one in sent]
@@ -1053,10 +1096,11 @@ def test_case_215_a_lost_ceiling_holds_everything_until_a_ceiling_comes_again(tm
     lost = lambda signed: state_record.read(signed, point.key.public_raw).cause  # noqa: E731
     assert lost(point.stage(image(7), 3)) == "dist:install-lost"
     assert lost(point.pep.rollback()) == "dist:install-lost"
-    assert point.send(_table_floor(point, floor_table, 1))[-1].cause == "dist:install-lost"
+    assert point.send(_table_floor(point, floor_table, 2))[-1].cause == "dist:install-lost"
     # IS12: after a lost ceiling only a byte for byte resend is no widening, so a narrower list stands out too
-    assert point.send(listed(2, image(6), image(7)))[-1].cause == "dist:widening-unsigned"
-    narrower = point.install_set(CEILING, {kinds.POLICY_LIST: install.ceiling_body([image(6), image(7)])}, 2, widens=True)
+    assert point.send(listed(2, image(6), image(7), floor_table))[-1].cause == "dist:widening-unsigned"
+    narrower = point.install_set(CEILING, {kinds.POLICY_LIST: install.ceiling_body([image(6), image(7), floor_table])},
+                                 2, widens=True)
     assert point.send(narrower)[-1].event == "install-widened"
     assert state_record.read(point.stage(image(7), 3), point.key.public_raw).event == "staged"
     second = _host_point(tmp_path, "second")
@@ -1211,15 +1255,19 @@ def test_case_183_a_pep_uses_a_good_copy_and_never_decides_under_a_body_it_canno
     without = replace(record, sets={**record.sets, FLOOR: None}).install_id()
     assert sent[-1].install.install_id == without
     assert point.pep.decide(lambda: "r", request=ASK)["cause"] == "dist:policy-lapsed"
-    assert [(one.event, one.cause) for one in point.send(floor)][-1] == ("beat", None) and point.pep.floor_set() is None
+    # IS10: a lost floor freezes the PEP, so the beat the same statement makes carries the loss
+    lost = ("beat", "dist:install-lost")
+    assert [(one.event, one.cause) for one in point.send(floor)][-1] == lost and point.pep.floor_set() is None
     point.pep.installed.save(point.pep.installed.record)             # a save leaves the lost set named at its seq
     point.pep = point.open()
     point.pep.drain()
-    assert [(one.event, one.cause) for one in point.send(floor)][-1] == ("beat", None) and point.pep.floor_set() is None
+    assert [(one.event, one.cause) for one in point.send(floor)][-1] == lost and point.pep.floor_set() is None
     assert point.send(_set(point, FLOOR, NARROW, 2))[-1].event == "install-widened"
     other = _agent(tmp_path, "b")
     other.send(_set(other, FALLBACK, NARROW, 1))
+    other.send(other.install_set(CEILING, _dist.agent_bounds(FIELDS)[0], 1) + _set(other, FLOOR, NARROW, 1))   # IS3
     other.commit(RELEASE)
+    assert other.pep.active is not None
     copies = [other.state_dir / "dist" / name / "record.json" for name in ("install", "install-copy")]
     copies[0].write_bytes(b"gone")
     other.pep = other.open()
@@ -1295,9 +1343,8 @@ def test_case_246_a_ceiling_or_a_fallback_policy_while_reconciling_lapses_the_he
             return Withdrawing(self.host(), self.switches)
     for run in ("ceiling", "fallback"):
         rig = Rig(tmp_path / run, install_keys=KEYS, install_threshold=2)
-        if run == "ceiling":
-            rig.send(rig.install_set(CEILING, {kinds.POLICY_LIST: install.ceiling_body([OLD, NEW])}, 1))
-        else:
+        rig.send(rig.install_set(CEILING, {kinds.POLICY_LIST: install.ceiling_body([OLD, NEW, _dist.image(9)])}, 1))
+        if run == "fallback":
             rig.send(rig.install_set(FALLBACK, {"policy.ppt": _dist.image(9)}, 1, widens=True))
         rig.commit(OLD)
         rig.stage(NEW, 2)
@@ -1473,8 +1520,8 @@ def test_case_293_a_set_that_says_it_widens_waits_whatever_w8_finds(tmp_path):
 
 def test_a_ceiling_that_lapses_an_expected_release_narrows_and_is_offered_at_once(tmp_path):
     """IS12, CL3, H13: a ceiling list that drops the table of the release the controller expects of a node narrows,
-    so it is offered at once with no finding, and the fleet view names the node whose release it lapses. The empty
-    set of the ceiling, which removes the bound, is held as a widening."""
+    so it is offered at once with no finding, and the fleet view names the node whose release it lapses. A ceiling is
+    never withdrawn, so the controller refuses its empty set with `dist:bad-format` (IS1)."""
     point = _mesh(tmp_path, "m1", key=_dist.instance_key("m1"))
     controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=point.clock)
     controller.add_anchor(point.anchor())
@@ -1502,9 +1549,8 @@ def test_a_ceiling_that_lapses_an_expected_release_narrows_and_is_offered_at_onc
     (shown,) = _sets(controller, 2)
     assert (shown["state"], shown["finding"], shown["lapses"], shown["scope"]) == (
         "offered", None, [pep], "change, not larger")
-    withdraw = point.install_set(CEILING, {kinds.NONE: b""}, 3, widens=True,
-                                 replaces=env.read(env.unseal(narrower[0][0])[0]).policy_sha256)
-    for sealed, body in withdraw:
-        controller.put(sealed, body)
-    (shown,) = _sets(controller, 3)
-    assert (shown["state"], shown["scope"]) == ("held", "widening")
+    withdraw = _dist.empty_set(point, CEILING, 3, widens=True,
+                               replaces=env.read(env.unseal(narrower[0][0])[0]).policy_sha256)
+    with pytest.raises(Refused) as refused:
+        controller.put(*withdraw[0])
+    assert refused.value.cause == "dist:bad-format" and not _sets(controller, 3)

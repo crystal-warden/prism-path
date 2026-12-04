@@ -103,6 +103,12 @@ class EdgePep(_dist.Point):
         return net_dist.EdgeAdapter(self.state_dir, "lo", sources=self.sources, run=self.loader,
                                     instance_key=self.key)
 
+    def bound_sets(self) -> list:
+        """IS3: a ceiling that allows any reading of the default starter's fields over BOUND_DESTS, and an action floor
+        that passes the two floor addresses of BOUND_FLOOR_DESTS, which no test sends to (AF9)."""
+        return (_set(self, "install.ceiling", BOUND_CEILING, BOUND_DESTS, widens=False)
+                + _set(self, "install.floor", BOUND_FLOOR, BOUND_FLOOR_DESTS))
+
     def pairs(self, body: bytes, dests: bytes, edge=None, meta=None):
         compiled = net_dist.compiled_edge(body, dests, GOVERNED)
         return ([("net.dests", dests, {}), ("net.edge", compiled.ppt if edge is None else edge,
@@ -147,8 +153,16 @@ def _syn(src: str, dst: str, port: int = 443) -> bytes:
     return net_cert.frame(src, dst, TCP, net_cert.tcp(40000, port, 0x02))
 
 
-def _decide(evaluator, table: bytes, frames) -> list:
-    return nf.decide_frames(evaluator, table, nf.NODE_NAMES, frames)
+def _decide(evaluator, table: bytes, frames, names=nf.NODE_NAMES) -> list:
+    return nf.decide_frames(evaluator, table, names, frames)
+
+
+def _loaded(point, body=None, dests: bytes = DESTS) -> bytes:
+    """The table a point holding its bounds loads for the release of `body` and `dests`, or for none: the release's
+    edge compiled again with the bound floor's addresses first (AF1)."""
+    floor = net_dist.floor_addresses({"policy.core": BOUND_FLOOR, "net.dests": BOUND_FLOOR_DESTS}, point.sources)
+    bodies = None if body is None else {"policy.core": body, "net.dests": dests}
+    return net_dist.edge_table(bodies, floor, point.sources)
 
 
 # ------------------------------------------------------------------ the xdp row and its edge table (V11, C2)
@@ -174,7 +188,8 @@ def test_case_045_a_staged_net_edge_that_is_not_the_compiled_table_is_derived_mi
         assert edge.pep.active is None and edge.loader.calls == attached
     assert len({wider.ppt, compiled.ppt, other.ppt}) == 3
     assert edge.release(DEFAULT, 5)[-1].event == "committed"
-    assert edge.loader.tables[-1] == compiled.ppt and edge.loader.calls[-1] == ["netupdate", "lo"]
+    assert edge.loader.tables[-1] == _loaded(edge, DEFAULT) and edge.loader.calls[-1] == ["netupdate", "lo"]
+    assert edge.pep.active.bodies["net.edge"] == compiled.ppt
 
 
 def test_an_edge_set_up_for_other_sources_refuses_the_table_compiled_for_these(tmp_path):
@@ -246,27 +261,28 @@ def test_an_edge_refuses_a_wider_destination_table_without_a_statement_and_takes
 
 def test_the_edge_loads_once_per_table_with_the_floor_written_first_and_a_signed_log(edge, evaluator):
     """C4, X3: a PEP that holds no release loads the closed table, which drops every packet of a governed source and
-    passes the others. A commit loads its table after the floor is written, a restart that finds the table loaded
-    calls no loader, and an expiry loads the closed table again. Each load is one event in a log the PEP's instance
-    key signs."""
-    closed = net_dist.closed_table(GOVERNED)
-    assert edge.loader.calls == [["netattach", "lo", str(edge.state_dir / "xdp" / "edge.names")]]
-    assert edge.loader.tables == [closed]
+    passes the others, and loads it again with the floor's addresses once the bounds it is provisioned with apply.
+    A commit loads its table after the floor is written, a restart that finds the table loaded calls no loader, and
+    an expiry loads the closed table again. Each load is one event in a log the PEP's instance key signs."""
+    closed, floored = net_dist.closed_table(GOVERNED), _loaded(edge)
+    assert edge.loader.calls == [["netattach", "lo", str(edge.state_dir / "xdp" / "edge.names")], ["netupdate", "lo"]]
+    assert edge.loader.tables == [closed, floored]
     assert edge.release(DEFAULT, 1)[-1].event == "committed"
     assert edge.loader.calls[-1] == ["netupdate", "lo"] and edge.loader.floors[-1] == 1
     edge.pep = edge.open()
-    assert len(edge.loader.calls) == 2
+    assert len(edge.loader.calls) == 3
     frames = [_syn(GOVERNED[0], MODEL), _syn(GOVERNED[0], DOCS), _syn("192.168.4.21", DOCS)]
-    assert _decide(evaluator, edge.loader.tables[-1], frames) == ["allow", "drop", "pass"]
+    assert _decide(evaluator, edge.loader.tables[-1], frames, nf.FLOOR_NODE_NAMES) == ["allow", "drop", "pass"]
     edge.clock.now = EXPIRES
     assert _read(edge, edge.pep.tick()).event == "lapsed"
-    assert edge.loader.tables[-1] == closed
+    assert edge.loader.tables[-1] == floored
     assert _decide(evaluator, closed, frames) == ["drop", "drop", "pass"]
+    assert _decide(evaluator, floored, frames, nf.FLOOR_NODE_NAMES) == ["drop", "drop", "pass"]
     log = edge.state_dir / "xdp" / "net_swaps.log"
-    assert [event["action"] for event in AuditLog(str(log)).events] == ["refuse", "commit", "refuse"]
-    commit = AuditLog(str(log)).events[1]["data"]
+    assert [event["action"] for event in AuditLog(str(log)).events] == ["refuse", "refuse", "commit", "refuse"]
+    commit = AuditLog(str(log)).events[2]["data"]
     assert (commit["policy_sha256"], commit["seq"], commit["verb"]) == (H(DEFAULT), 1, "netupdate")
-    assert len(Path(statements_path_for(str(log))).read_text().splitlines()) == 3
+    assert len(Path(statements_path_for(str(log))).read_text().splitlines()) == 4
 
 
 def test_a_loader_that_fails_leaves_the_commit_to_be_finished_at_the_next_start(tmp_path):
@@ -282,7 +298,7 @@ def test_a_loader_that_fails_leaves_the_commit_to_be_finished_at_the_next_start(
     point.loader = Loader()
     point.pep = point.open()
     assert point.pep.state() == "active" and point.pep.active.seq == 1
-    assert net_dist.compiled_edge(DEFAULT, DESTS, GOVERNED).ppt in point.loader.tables
+    assert _loaded(point, DEFAULT) in point.loader.tables
     assert not (point.state_dir / "dist" / "pending.json").exists()
 
 
@@ -331,7 +347,8 @@ def test_case_100_the_destination_table_and_edge_writers_seal_distribution_envel
         ack = edge.pep.stage((release / f"{name}.sealed").read_bytes(), (release / f"{name}.body").read_bytes())
         assert _read(edge, ack).event == "staged", name
     assert _read(edge, edge.pep.commit(STREAM, 1, H(DEFAULT))).event == "committed"
-    assert edge.loader.tables[-1] == (out / "edge.ppt").read_bytes()
+    assert edge.pep.active.bodies["net.edge"] == (out / "edge.ppt").read_bytes()
+    assert edge.loader.tables[-1] == _loaded(edge, DEFAULT)
     assert edge.pep.active.envelopes["net.edge"].meta["qualification"] == "edge-env"
 
 
@@ -401,7 +418,7 @@ def test_one_release_changes_the_egress_proxy_and_the_xdp_table_and_both_report_
     try:
         before = proxy("run-1")
         assert _connect_status(before, "docs.example.com:443")[0] == 403
-        assert _decide(evaluator, xdp.loader.tables[-1], frames) == ["drop", "allow"]
+        assert _decide(evaluator, xdp.loader.tables[-1], frames, nf.FLOOR_NODE_NAMES) == ["drop", "allow"]
         records = [home.release(ALLOW_HOSTS, 2)[-1], xdp.release(ALLOW_HOSTS, 2)[-1]]
         assert [record.event for record in records] == ["committed", "committed"]
         assert all(record.active_policy == state_record.prefix(H(ALLOW_HOSTS)) and record.active_seq == 2
@@ -409,7 +426,7 @@ def test_one_release_changes_the_egress_proxy_and_the_xdp_table_and_both_report_
         status, body = _connect_status(before, "docs.example.com:443")
         assert status == 403 and b"policy-changed" in body
         assert _connect_status(proxy("run-2"), "docs.example.com:443")[0] == 200
-        assert _decide(evaluator, xdp.loader.tables[-1], frames) == ["allow", "allow"]
+        assert _decide(evaluator, xdp.loader.tables[-1], frames, nf.FLOOR_NODE_NAMES) == ["allow", "allow"]
         for point in (home, xdp):
             assert _read(point, point.pep.record("beat")).active_policy == state_record.prefix(H(ALLOW_HOSTS))
     finally:
@@ -432,7 +449,9 @@ def _floor_core(rule: str = '-> allow: when tool == "connect" and net_dest == "a
     return compile_source("---\nname: floor\nstart: core_decision\n" + head + "---\n## core_decision\n" + rule + "\n")
 
 
-FLOOR_CORE = _floor_core()
+BOUND_FIELDS = _dist.fields_of(DEFAULT)
+# the floor declares the fields of the releases and the ceiling, since a policy over other fields is larger (9.4, CL1)
+FLOOR_CORE = _dist.core_over(BOUND_FIELDS, _dist.equal(tool="connect", net_dest="allowed_host"))
 FLOOR_DESTS = nf.Destinations.from_object({"format": nf.DEST_FORMAT, "model_api": {},
                                            "allowed_host": {"a.floor.example.com": [FLOOR_A],
                                                             "b.floor.example.com": [FLOOR_B]}}).canonical()
@@ -441,11 +460,28 @@ FLOOR_DESTS = nf.Destinations.from_object({"format": nf.DEST_FORMAT, "model_api"
 def _set(point, install_kind: str, core: bytes, dests: bytes, seq: int = 1, *, edge=None, meta=None, **args):
     """The (sealed, body) pairs of an xdp install set: a `policy.core`, a `net.dests` and the `net.edge` they compile
     to, with the flow and names hashes its `meta` signs, unless `edge` and `meta` say otherwise (IS3)."""
-    compiled = net_dist.compiled_edge(core, dests, GOVERNED)
+    compiled = net_dist.compiled_edge(core, dests, getattr(point, "sources", GOVERNED))
     bodies = {"policy.core": core, "net.dests": dests, "net.edge": compiled.ppt if edge is None else edge}
     args.setdefault("widens", True)
     return point.install_set(install_kind, bodies, seq, metas={"net.edge": meta or net_dist.edge_meta(compiled, "edge-env")},
                              **args)
+
+
+BOUND_CEILING = _dist.core_over(BOUND_FIELDS, _dist.allow_all(BOUND_FIELDS))
+BOUND_FLOOR = _dist.core_over(BOUND_FIELDS, _dist.equal(tool="connect", net_dest="allowed_host"))
+BOUND_FLOOR_DESTS = nf.Destinations.from_object({"format": nf.DEST_FORMAT, "model_api": {},
+                                                 "allowed_host": {"bounds.example.com": ["10.0.0.9"]}}).canonical()
+BOUND_DESTS = nf.Destinations.from_object({
+    "format": nf.DEST_FORMAT, "model_api": {"api.anthropic.com": [MODEL, "160.79.104.12", SHARED]},
+    "allowed_host": {"a.floor.example.com": [FLOOR_A], "b.floor.example.com": [FLOOR_B],
+                     "bounds.example.com": ["10.0.0.9"], "docs.example.com": [DOCS, OTHER_DOCS],
+                     "docs.example.org": [OTHER_DOCS], "shared.example.com": [SHARED]}}).canonical()
+
+
+def ceiling(point, seq: int = 1, **args) -> list:
+    """The (sealed, body) pairs of the ceiling BOUND_DESTS gives, for a point that names its own install keys."""
+    args.setdefault("widens", False)
+    return _set(point, "install.ceiling", BOUND_CEILING, BOUND_DESTS, seq, **args)
 
 
 def _floored(evaluator, point, frames) -> list:
@@ -462,6 +498,7 @@ def test_case_187_an_xdp_floor_passes_its_own_addresses_and_leaves_a_third_to_th
     from prismpath.distribution import floor as floors
     point = EdgePep(tmp_path / "edge", **INSTALL)
     assert point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS))[-1].event == "install-widened"
+    assert point.send(ceiling(point))[-1].event == "install-applied"
     frames = [_syn(GOVERNED[0], FLOOR_A), _syn(GOVERNED[0], DOCS), _syn(GOVERNED[0], MODEL),
               _syn(GOVERNED[0], FLOOR_B, 80), _syn("192.168.4.21", DOCS)]
     assert point.pep.active is None and point.loader.calls[-1] == ["netupdate", "lo"]
@@ -487,7 +524,7 @@ def test_case_193_an_xdp_floor_pass_is_counted_as_a_floor_answer_with_no_would(t
     answers of the next state record and the override count stays at zero. A load zeroes the histogram, and what it
     held before is still counted."""
     point = EdgePep(tmp_path / "edge", **INSTALL)
-    point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS))
+    point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS) + ceiling(point))
     point.release(DEFAULT, 1)
     assert _floored(evaluator, point, [_syn(GOVERNED[0], FLOOR_A)] * 2) == ["floor", "floor"]
     point.loader.floor_count = 2                              # the kernel counted the two passes
@@ -555,8 +592,8 @@ def test_case_273_an_xdp_swap_that_fails_withdraws_to_the_floor_and_the_fallback
     frames = [_syn(GOVERNED[0], FLOOR_A), _syn(GOVERNED[0], DOCS), _syn(GOVERNED[0], MODEL),
               _syn(GOVERNED[0], OTHER_DOCS)]
     point = EdgePep(tmp_path / "first", **INSTALL)
+    point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS) + ceiling(point))
     point.release(DEFAULT, 1)
-    point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS))
     assert point.send(_set(point, "install.fallback", ALLOW_HOSTS, DESTS))[-1].event == "install-widened"
     point.loader.fail_next = 1
     record = point.release(ALLOW_HOSTS, 2, dests=newer)[-1]
@@ -571,8 +608,8 @@ def test_case_273_an_xdp_swap_that_fails_withdraws_to_the_floor_and_the_fallback
     controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=stuck.clock)
     controller.add_anchor(stuck.anchor())
     pep_id = controller.enroll(stuck.key.public_raw, "xdp", STREAM, "fleet")
+    stuck.send(_set(stuck, "install.floor", FLOOR_CORE, FLOOR_DESTS) + ceiling(stuck))
     stuck.release(DEFAULT, 1)
-    stuck.send(_set(stuck, "install.floor", FLOOR_CORE, FLOOR_DESTS))
     running = stuck.loader.kernel
     stuck.loader.rc = 2
     record = stuck.release(ALLOW_HOSTS, 2, dests=newer)[-1]
@@ -601,8 +638,8 @@ def test_case_272_an_xdp_floor_whose_load_and_withdrawal_fail_is_named_by_the_fl
     controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=point.clock)
     controller.add_anchor(point.anchor())
     pep_id = controller.enroll(point.key.public_raw, "xdp", STREAM, "fleet")
+    point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS) + ceiling(point))
     point.release(DEFAULT, 1)
-    point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS))
     before, kernel = point.pep.floor_set().set_id, point.loader.kernel
     narrower = nf.Destinations.from_object({"format": nf.DEST_FORMAT, "model_api": {},
                                             "allowed_host": {"a.floor.example.com": [FLOOR_A]}}).canonical()
@@ -654,7 +691,7 @@ def test_case_164_each_kind_takes_its_three_sets_in_its_own_form(tmp_path, monke
     from prismpath.gateway import reading as rd
     from prismpath.kernel import canon2
     from prismpath.tests import test_distribution_floor as tf
-    from prismpath.tests.test_distribution_gateway import DEMO, ROUTES, GatewayHome
+    from prismpath.tests.test_distribution_gateway import DEMO, ROUTES, GatewayHome, ceiling_bodies
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: _dist.NOW)
     FLOOR, FALLBACK, CEILING = "install.floor", "install.fallback", "install.ceiling"
 
@@ -680,7 +717,7 @@ def test_case_164_each_kind_takes_its_three_sets_in_its_own_form(tmp_path, monke
     applied["agent"] = (events(agent, tf._set(agent, FLOOR, tf.NARROW))[-1],
                         events(agent, tf._set(agent, FALLBACK, tf.NARROW))[-1],
                         events(agent, tf._set(agent, CEILING, ceiling))[-1])
-    gateway, ceiled = GatewayHome(tmp_path / "gateway", **INSTALL), GatewayHome(tmp_path / "ceiled", **INSTALL)
+    gateway = GatewayHome(tmp_path / "gateway", **INSTALL)
     fields = canon2.loads(DEMO)["fields"]
     floor_core = canon2.dumps({"fields": fields, "format": "prismpath.core/1", "rules": [
         {"target": "allow", "when": ["and", ["cmp", "path_class", "==", ["str", "orders"]],
@@ -691,12 +728,11 @@ def test_case_164_each_kind_takes_its_three_sets_in_its_own_form(tmp_path, monke
                                             widens=True))[-1],
         events(gateway, gateway.install_set(FALLBACK, {"policy.core": DEMO, "gateway.routes": ROUTES}, 1,
                                             widens=True))[-1],
-        # the policy comparator has no finite domain for the gateway's categories, so it decides only between equal
-        # bodies, and a gateway ceiling holds only its own policy: that one goes to a second home (section 9.4)
-        events(ceiled, ceiled.install_set(CEILING, {"policy.core": DEMO, "gateway.routes": ROUTES}, 1))[-1])
+        # 9.4: a gateway ceiling walks `path_class` by the classes of its own route table
+        events(gateway, gateway.install_set(CEILING, ceiling_bodies(ROUTES), 1))[-1])
     edge = EdgePep(tmp_path / "edge", **INSTALL)
-    two = _floor_core('-> allow: when tool == "connect" and net_dest == "allowed_host"\n'
-                      '-> allow: when tool == "connect" and net_dest == "model_api"')
+    two = _dist.core_over(BOUND_FIELDS, _dist.equal(tool="connect", net_dest="allowed_host"),
+                          _dist.equal(tool="connect", net_dest="model_api"))
     wide = nf.Destinations.from_object({**TABLE, "allowed_host": {
         "docs.example.com": [DOCS], "a.floor.example.com": [FLOOR_A], "b.floor.example.com": [FLOOR_B]}}).canonical()
     applied["xdp"] = (events(edge, _set(edge, FLOOR, FLOOR_CORE, FLOOR_DESTS))[-1],

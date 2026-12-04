@@ -6,7 +6,7 @@ release through `commands.load_checked`. Each test names the conformance case of
 import io
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -38,7 +38,9 @@ def _zones(*names) -> bytes:
 
 @dataclass
 class HomePep(_dist.AgentPep):
-    """An agent PEP over a real agent home: the adapter is `AgentHomeAdapter`, the home holds its instance key."""
+    """An agent PEP over a real agent home: the adapter is `AgentHomeAdapter`, the home holds its instance key. Its
+    bounds declare the fields of the default starter, which every release here declares (IS3, CL1)."""
+    bound_fields: object = field(default_factory=lambda: _dist.fields_of(DEFAULT))
 
     def adapter(self):
         return agent_home.AgentHomeAdapter(self.state_dir)
@@ -541,14 +543,19 @@ def test_without_proc_a_withdrawal_signals_nothing_and_reports_the_session(home,
 
 # ------------------------------------------------------------------ AF1: the floor in the real home's deciders
 
-FLOOR_FIELDS = ("tool", "path_scope", "command_class", "git_op", "net_dest", "path_control", "zone_reach", "zone_name")
-
-
 def _floor_core(*rules):
+    """An action floor's `policy.core` of `rules` over the default starter's fields, which its ceiling and every
+    release here declare, since a policy over other fields is larger (9.4, CL1)."""
     from prismpath.kernel.policy_source import compile_source
-    head = "".join(f"field.{name}: {'bool' if name == 'path_control' else 'category'}\n" for name in FLOOR_FIELDS)
+    head = "".join(f"field.{name}: {definition}\n" for name, definition in sorted(_dist.fields_of(DEFAULT).items()))
     return compile_source("---\nname: floor\nstart: core_decision\n" + head + "---\n## core_decision\n"
                           + "".join(rule + "\n" for rule in rules))
+
+
+def _ceiling(point, seq: int = 1) -> list:
+    """IS3: the state records of the ceiling a point that names its own install keys is sent before any release."""
+    ceiling, _floor = _dist.agent_bounds(_dist.fields_of(DEFAULT))
+    return point.send(point.install_set("install.ceiling", ceiling, seq))
 
 
 def test_case_187_the_real_home_asks_its_floor_first_in_the_hook_the_proxies_and_the_sandbox(tmp_path, monkeypatch):
@@ -566,12 +573,13 @@ def test_case_187_the_real_home_asks_its_floor_first_in_the_hook_the_proxies_and
     home_dir = commands.config_dir()
     point = HomePep(home_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
     release = _with_rules(NO_READS, {"target": "refuse_104", "when": ["cmp", "tool", "==", ["str", "list_dir"]]})
-    assert point.release(release, 1)[-1].event == "committed"
+    assert _ceiling(point)[-1].event == "install-applied"
     floor = _floor_core('-> allow: when tool == "read_file" and path_scope == "workspace"',
                         '-> allow: when tool == "read_file" and path_scope == "outside"')
     hosts = canon.canon2_bytes(["floor.example.com"])
     sent = point.send(point.install_set("install.floor", {"policy.core": floor, "egress.hosts": hosts}, 1, widens=True))
     assert sent[-1].event == "install-widened"
+    assert point.release(release, 1)[-1].event == "committed"
     project = tmp_path / "project"
     project.mkdir()
     (project / "a.txt").write_text("x\n")
@@ -613,12 +621,13 @@ def _floor_home(tmp_path, monkeypatch, floor_rule='-> allow: when tool == "read_
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: _dist.NOW)
     home_dir = commands.config_dir()
     point = HomePep(home_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
-    assert point.release(NO_READS, 1)[-1].event == "committed"
+    assert _ceiling(point)[-1].event == "install-applied"
     floor = _floor_core(floor_rule)
     hosts = canon.canon2_bytes(["floor.example.com"])
     sent = point.send(point.install_set("install.floor", {"policy.core": floor, "egress.hosts": hosts}, 1, widens=True,
                                         **seal_args))
     assert sent[-1].event == "install-widened", sent[-1]
+    assert point.release(NO_READS, 1)[-1].event == "committed"
     project = tmp_path / "project"
     project.mkdir()
     (project / "a.txt").write_text("x\n")

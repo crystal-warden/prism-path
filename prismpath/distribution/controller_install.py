@@ -10,10 +10,9 @@ to store one that fails. A whole set is then held to the ceiling the controller 
 set it follows (IS12, W7): a set the controller computes as larger whose `widens` is false is refused, on `host` and
 `mesh` by its bytes and on `cfs` by the core image inside its table.
 
-H13 is detection and not prevention. A set whose `widens` is true, the empty ceiling that withdraws the held one, and
-an `install.trust` that adds a key of either role or lowers the threshold are held with `dist:install-widened` open,
-offered to nobody, and their install id is expected of no PEP until an acknowledger acknowledges them by the envelope
-ids of their statements. A widening is only a set that extends or enlarges scope: a ceiling that narrows below the
+H13 is detection and not prevention. A set whose `widens` is true and an `install.trust` that adds a key of either role
+or lowers the threshold are held with `dist:install-widened` open, offered to nobody, and their install id is expected
+of no PEP until an acknowledger acknowledges them by the envelope ids of their statements. A widening is only a set that extends or enlarges scope: a ceiling that narrows below the
 release the controller expects of a PEP is offered at once, and the fleet view names the PEPs it lapses. On `host`
 and `mesh` an action floor's or a fallback policy's table is compared by W8 (`table_compare`), and a set carried by
 an install change statement W8 bears out is offered at once, the statement before it (IS15). The acknowledger is a
@@ -385,8 +384,6 @@ class InstallDesk:
             reasons.append("its widens is true" + (
                 ", though the table comparator finds it allows nothing more: an install change statement would carry "
                 "it without an acknowledgement (IS15)" if scope == CHANGE_NOT_LARGER else ""))
-        if kind == install.CEILING and not real and follows is not None and not follows.empty:
-            reasons.append("it withdraws the ceiling")
         lapsed = []
         if kind == install.CEILING and real:
             # CL3: a ceiling that narrows below a release is no widening; the release lapses and the PEP says so

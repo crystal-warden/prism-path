@@ -62,6 +62,14 @@ SUBJECT = {FLOOR: 1, FALLBACK: 2, CEILING: 3, TRUST: 4, "operator.answer": 5}   
 CHANGE = kinds.INSTALL_CHANGE                         # IS14: an install change statement
 BUILT = frozenset({FLOOR, FALLBACK, CEILING, TRUST, CHANGE})   # the install kinds this version admits
 INSTALL_LOST, ABOVE_CEILING, WIDENED = "dist:install-lost", "dist:above-ceiling", "dist:install-widened"
+BOUNDS_MISSING = "dist:bounds-missing"             # IS3: a release on a PEP that does not hold both bounds
+TABLE_KINDS = frozenset({"host", "mesh", "cfs"})   # AF9, AF10: the kinds whose floor needs a layout to read it
+
+
+def takes_floor(kind: str, layout: Optional[bytes]) -> bool:
+    """IS3, AF9: whether a PEP of `kind` built with the layout `layout` can hold an action floor. A table kind built
+    with no layout that labels a command field cannot, so it needs only a ceiling."""
+    return kind not in TABLE_KINDS or layout is not None
 UNKNOWN_KEY, INVALID, REVOKED_KEY = "dist:unknown-key", "sig:invalid", "sig:revoked-key"
 ROTATION_INVALID, UNSIGNED = "dist:rotation-invalid", "dist:widening-unsigned"
 
@@ -529,6 +537,12 @@ def inside(kind: str, ceiling: Optional[HeldSet], bodies: Mapping[str, bytes], *
     names = set(bodies) - kinds.TRUST_ARTIFACTS
     if whole:
         names |= {"agent.zones"} & set(ceiling.bodies)
+    if kind == "gateway" and "policy.core" in names and "gateway.routes" in ceiling.bodies:
+        from prismpath.distribution import widening      # 9.4: the gateway's classes are its ceiling's routes
+        if widening.compare_gateway_policies(ceiling.bodies["policy.core"], bodies["policy.core"],
+                                             ceiling.bodies["gateway.routes"]) != NOT_LARGER:
+            return False
+        names.discard("policy.core")
     return all(artifact_inside(name, ceiling.bodies.get(name), bodies.get(name)) for name in sorted(names)
                if name in bodies or name == "agent.zones")
 
@@ -1041,6 +1055,15 @@ class Installed:
                                                  for kind, one in held.items()})
         self.record_lost, self.lost, self.staged = True, {}, {}
         return True
+
+    @property
+    def floor_lost(self) -> bool:
+        """IS10: an action floor the PEP held and no longer holds. Nothing withdraws one (IS6), so a record whose floor
+        sequence is above 0 and that holds no floor lost it, whether its copies did not read or a domain change
+        dropped it. A record no copy of which reads is `record_lost` instead."""
+        record = self.record
+        return (not self.record_lost and record is not None and record.seqs[FLOOR] > 0
+                and (record.sets[FLOOR] is None or record.sets[FLOOR].empty))
 
     def named_lost(self, record: Record) -> bool:
         """IS10: `record` holds no ceiling while the mark says one was held and its ceiling sequence is not 0. A

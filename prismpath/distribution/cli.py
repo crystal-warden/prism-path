@@ -134,7 +134,9 @@ def add_parser(subparsers) -> None:
                       help='an artifact of the set and its body, repeatable, such as policy.ppt=table.ppt')
     inst.add_argument('--list', dest='tables', action='append', default=[], metavar='FILE',
                       help='for a ceiling of a kind that cannot decide, a table the list holds, repeatable (CL1)')
-    inst.add_argument('--empty', action='store_true', help='the empty set, which withdraws the held one (IS6)')
+    inst.add_argument('--empty', action='store_true',
+                      help='the empty set of the fallback policy, which withdraws the held one (IS6). An action floor '
+                           'and a ceiling are never withdrawn, so their empty set is refused (IS1)')
     inst.add_argument('--stream', required=True)
     inst.add_argument('--seq', type=int, required=True, help='the install sequence of this kind on the stream')
     inst.add_argument('--target', required=True, help='the one target kind of the set (IS1)')
@@ -867,6 +869,9 @@ def install_cmd(args) -> int:
     from prismpath.distribution import floor, install, widening
     kind = {"floor": install.FLOOR, "fallback": install.FALLBACK, "ceiling": install.CEILING}[args.kind]
     try:
+        if args.empty and kind != install.FALLBACK:
+            return _fail(kinds.BAD_FORMAT, "an action floor and a ceiling have no empty set, since neither is ever "
+                                            "withdrawn (IS1, IS6)")
         if args.empty:
             bodies = {kinds.NONE: b""}
         elif args.tables:

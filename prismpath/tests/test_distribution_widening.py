@@ -41,6 +41,7 @@ def _policy(*rules: str) -> bytes:
                           + "".join(rule + "\n" for rule in rules))
 
 
+SMALL = ("tool", "path_scope")                                       # IS3: the fields of the bounds of a point here
 NARROW = _policy()                                                   # a write is refused, no rule routes it
 ASKS = _policy('-> escalate agent:change-asked: when tool == "write_file" and path_scope == "workspace"')
 WIDER = _policy('-> allow: when tool == "write_file" and path_scope == "workspace"')
@@ -279,7 +280,7 @@ def test_a_rollback_to_the_same_release_is_never_a_widening(host):
 
 @pytest.fixture
 def agent(tmp_path):
-    return _dist.AgentPep(tmp_path / "agent")
+    return _dist.AgentPep(tmp_path / "agent", bound_fields=SMALL)
 
 
 def _release(point, body, seq, *, widens=False, froms=None, hosts=None):
@@ -342,13 +343,13 @@ def test_case_055_a_rollback_to_a_larger_release_needs_a_covering_statement_wher
     _release(agent, NARROW, 3)
     assert _read(agent, agent.pep.rollback()).cause == "dist:widening-unsigned" and agent.pep.active.seq == 3
 
-    covered = _dist.AgentPep(tmp_path / "covered")
+    covered = _dist.AgentPep(tmp_path / "covered", bound_fields=SMALL)
     covered.commit(NARROW)
     _release(covered, WIDER, 2, widens=True, froms=[H(NARROW)])
     _release(covered, NARROW, 3)
     assert _read(covered, covered.pep.rollback()).event == "rolled-back" and covered.pep.active.seq == 2
 
-    narrower = _dist.AgentPep(tmp_path / "narrower")
+    narrower = _dist.AgentPep(tmp_path / "narrower", bound_fields=SMALL)
     narrower.commit(WIDER)
     _release(narrower, NARROW, 2)                                     # narrower, so on its signature alone
     _release(narrower, WIDER, 3, widens=True, froms=[H(NARROW)])
@@ -407,7 +408,7 @@ def test_case_137_a_first_install_without_an_artifact_its_release_id_names_is_in
         assert _with_spiral(point, OLD, 1).event == "staged"
         assert _read(point, point.pep.commit(STREAM, 1, H(OLD))).cause == "dist:incomplete", make.__name__
         assert point.pep.active is None
-    agent = _dist.AgentPep(tmp_path / "agent")
+    agent = _dist.AgentPep(tmp_path / "agent", bound_fields=SMALL)
     assert _agent_release(agent, NARROW, 1, _dist.HOSTS, _zones("billing"), replaces="",
                           withheld=("agent.zones",)).event == "staged"
     assert _read(agent, agent.pep.commit(STREAM, 1, H(NARROW))).cause == "dist:incomplete"
@@ -426,7 +427,7 @@ def test_case_138_an_update_without_an_artifact_its_release_id_names_is_incomple
         assert _read(point, point.pep.commit(STREAM, 2, H(NEW))).cause == "dist:incomplete", make.__name__
         assert point.pep.active.seq == 1
     zones, more = _zones("billing", "payroll"), _hosts("api.example.com", "b.example.com")
-    agent = _dist.AgentPep(tmp_path / "agent")
+    agent = _dist.AgentPep(tmp_path / "agent", bound_fields=SMALL)
     _agent_release(agent, NARROW, 1, _dist.HOSTS, zones, replaces="")
     assert _read(agent, agent.pep.commit(STREAM, 1, H(NARROW))).event == "committed"
     assert "agent.zones" in agent.pep.active.bodies
@@ -503,7 +504,7 @@ def _net(*rules: str) -> bytes:
                           + "".join(rule + "\n" for rule in rules))
 
 
-def test_case_142_only_allowing_more_on_a_combination_the_classifier_never_gives_is_larger(agent, tmp_path):
+def test_case_142_only_allowing_more_on_a_combination_the_classifier_never_gives_is_larger(tmp_path):
     """case_142: 9.4, W1, W6. A `net_dest` other than none comes only with a `connect`, so a `read_file` with one
     is a combination the classifier never gives. The walk covers it: a release that allows it is larger, and with
     `widens` false it is dist:widening-unsigned, while one that refuses there what the active one asks about is a
@@ -514,9 +515,10 @@ def test_case_142_only_allowing_more_on_a_combination_the_classifier_never_gives
     assert widening.compare_policies(base, unproduced) == LARGER
     asks = _net('-> escalate agent:change-asked: when tool == "read_file" and net_dest == "other"')
     assert widening.compare_policies(asks, base) == NOT_LARGER
+    agent = _dist.AgentPep(tmp_path / "agent", bound_fields=SMALL + ("net_dest",))
     agent.commit(base)
     assert _read(agent, agent.stage(unproduced, 2)).cause == "dist:widening-unsigned"
-    other = _dist.AgentPep(tmp_path / "asks")
+    other = _dist.AgentPep(tmp_path / "asks", bound_fields=SMALL + ("net_dest",))
     other.commit(asks)
     assert _read(other, other.stage(base, 2)).event == "staged"
     assert _read(other, other.pep.commit(STREAM, 2, H(base))).event == "committed"

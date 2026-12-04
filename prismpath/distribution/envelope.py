@@ -200,7 +200,7 @@ EMPTY_SHA256 = canon.sha256_hex(b"")
 
 def _check_install(doc: dict) -> None:
     """IS1, IS11: an install statement's own members. A set names exactly one kind and the PEP's stream; the empty
-    set has `as` `none`, an empty body and 64 zeros for its policy hash; a policy list's policy hash is the hash of
+    set, of the fallback policy alone, has `as` `none`, an empty body and 64 zeros for its policy hash; a policy list's policy hash is the hash of
     the list. An `install.trust` carries 64 zeros for its policy hash and release, no `replaces` and no `meta`, and an
     `install.change` names one target kind and has no `meta` (IS14)."""
     _require(doc["stream"] != TRUST_STREAM, "an install statement is on the PEP's own stream")
@@ -215,6 +215,8 @@ def _check_install(doc: dict) -> None:
     meta = doc["meta"] if isinstance(doc["meta"], dict) else {}
     named = meta.get("as")
     if named == kinds.NONE:
+        # IS1, IS6: only the fallback policy has an empty set, since an action floor and a ceiling are never withdrawn
+        _require(doc["artifact"] == "install.fallback", "an action floor and a ceiling have no empty set")
         _require(doc["body_size"] == 0 and doc["policy_sha256"] == ZERO_HASH
                  and doc["release"] == install_release_id([(kinds.NONE, EMPTY_SHA256)]), "the empty set")
     elif named == kinds.POLICY_LIST:

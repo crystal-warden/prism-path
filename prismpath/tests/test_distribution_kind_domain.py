@@ -39,6 +39,14 @@ def _read(point, signed):
     return state_record.read(signed, point.key.public_raw)
 
 
+def _quiet_floor(point, policy: bytes, seq: int = 1) -> list:
+    """IS3: the state records of an action floor over the fields of `policy` that allows nothing and no host, so it
+    sits inside any ceiling over those fields and answers no request, sent to an `agent` point that names its own
+    install keys before its first release."""
+    bodies = {"policy.core": _dist.core_over(_dist.fields_of(policy)), "egress.hosts": canon.canon2_bytes([])}
+    return point.send(point.install_set(install.FLOOR, bodies, seq, widens=True))
+
+
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
     """Every test here may write an agent home, so HOME is a directory of its own."""
@@ -69,19 +77,23 @@ def _entries(point, pep):
 @pytest.mark.parametrize("make", [_dist.HostPep, _dist.MeshPep], ids=["host", "mesh"])
 def test_case_322_a_pep_built_with_another_domain_holds_no_install_record_of_the_old_one(tmp_path, make):
     """case_322: P4, CL4, IS10, IS6, K4, H10. A `host` and a `mesh` PEP provisioned at install trust sequence 2 with an
-    install part, holding a fallback policy, a release and floor counts of 2 and 1, restart built with the same domain
-    and keep it all. Built with another domain they report `refused` with `dist:install-lost`, an install id of zeros,
-    trust sequence 0 and the counts 2 and 1, hold no install set, keep deciding under the release and take no release.
-    The record they keep without its sets holds the provisioning that follows to IS6: an anchor of the new domain at
-    install trust sequence 1 is `dist:trust-replay`, and an anchor with no install part is refused, leaving the record
-    lost. One at 2 provisions with the counts kept, the fallback policy at its old `seq` 1 is `dist:seq-replay`, since
-    a set that was dropped is forgotten and comes back only at a new `seq`, and one at 2 is applied. Built with the old domain once more they lose that
+    install part, holding a ceiling, a fallback policy, a release and floor counts of 2 and 1, restart built with the
+    same domain and keep it all. Built with another domain they report `refused` with `dist:install-lost`, an install
+    id of zeros, trust sequence 0 and the counts 2 and 1, hold no install set, keep deciding under the release and take
+    no release. The record they keep without its sets holds the provisioning that follows to IS6: an anchor of the new
+    domain at install trust sequence 1 is `dist:trust-replay`, and an anchor with no install part is refused, leaving
+    the record lost. One at 2 provisions with the counts kept, the lost ceiling comes back at a new `seq` as a
+    widening, the fallback policy at its old `seq` 1 is `dist:seq-replay`, since a set that was dropped is forgotten
+    and comes back only at a new `seq`, and one at 2 is applied. Built with the old domain once more they lose that
     record the same way."""
     from dataclasses import replace
     point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2, install_seq=2)
     fallback = {point.artifact: image(9)}
+    listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6), image(9)])}
+    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"   # IS3
     assert point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1].event == "install-widened"
     point.commit(image(5))
+    assert point.pep.active is not None
     point.pep.installed.save(replace(point.pep.installed.record, answers=2, overrides=1))
     again = _reopen(point)
     assert all(event != "refused" for event, _cause, _entry in _entries(point, again))
@@ -104,6 +116,8 @@ def test_case_322_a_pep_built_with_another_domain_holds_no_install_record_of_the
     record = _read(point, point.pep.confirm(point.pep.provision(point.anchor(domain=H(other)))))
     assert (record.install.answers, record.install.overrides) == (2, 1)
     assert point.pep.installed.record.domain == H(other) and not point.pep.installed.record_lost
+    assert point.pep.installed.ceiling_lost                          # IS10: the ceiling it held comes back at a new seq
+    assert point.send(point.install_set(CEILING, listed, 2, widens=True))[-1].event == "install-widened"
     assert point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1].cause == "dist:seq-replay"
     assert point.pep.installed.fallback is None                      # IS6: a dropped set comes back at a new seq only
     assert point.send(point.install_set(FALLBACK, fallback, 2, widens=True))[-1].event == "install-widened"
@@ -159,7 +173,7 @@ def test_case_323_an_agent_pep_checks_a_policy_in_the_domain_its_kind_builds(tmp
     fields and reads `cc_certainty` at a value the point gives, and one that reads a value the point never gives.
     The first is staged, since its kind builds the policy with the point its fields name, and the second is
     `policy:out-of-domain`. Both read the same under the classifier's domain alone, which knows no `cc_certainty`."""
-    point = _dist.AgentPep(tmp_path / "agent")
+    point = _dist.AgentPep(tmp_path / "agent", bound_fields=_dist.fields_of(CC_IMAGE))
     assert _read(point, point.stage(CC_IMAGE, 1)).event == "staged"
     assert _read(point, point.stage(OUTSIDE_POINT, 2)).cause == "policy:out-of-domain"
     from prismpath.kernel.decision import Policy
@@ -272,7 +286,7 @@ def test_case_324_the_controller_holds_a_policy_to_the_grammar_of_the_ceiling_it
     point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2, clock=clock)
     controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=clock)
     controller.add_anchor(point.anchor())
-    controller.enroll(point.key.public_raw, "agent", STREAM, "fleet")
+    controller.enroll(point.key.public_raw, "agent", STREAM, "fleet", install_envelopes=point.handed(controller))
     ceiling = point.install_set(CEILING, {"policy.core": INSIDE, "egress.hosts": HOSTS})
     for sealed, body in ceiling:
         controller.put(sealed, body)
@@ -304,7 +318,7 @@ def test_case_325_a_release_with_category_evidence_fields_is_sealed_for_and_foll
     bodies = {one.artifact: one for one in sealed.envelopes}
     assert set(bodies) == {"policy.core", "egress.hosts"}
     first = env.read(env.unseal(bodies["policy.core"].sealed)[0])
-    home = HomePep(tmp_path / "home", stream=first.stream)
+    home = HomePep(tmp_path / "home", stream=first.stream, bound_fields=_dist.fields_of(bodies["policy.core"].body))
     home.clock.now = first.not_before + 60
     statement = _dist.widening()
     args = {"seq": first.seq, "stream": first.stream, "targets": ("agent",), "release": first.release,
@@ -320,11 +334,13 @@ def test_case_325_a_release_with_category_evidence_fields_is_sealed_for_and_foll
     point = _dist.AgentPep(tmp_path / "capped", install_keys=KEYS, install_threshold=2)
     assert point.send(point.install_set(CEILING, {"policy.core": CC_IMAGE, "egress.hosts": HOSTS}))[-1].event \
         == "install-applied"
+    assert _quiet_floor(point, CC_IMAGE)[-1].event == "install-widened"
     assert _read(point, point.stage(CC_IMAGE, 1)).event == "staged"
     capped = _dist.AgentPep(tmp_path / "unstated", install_keys=KEYS, install_threshold=2)
     plain = policy_source.compile_full(migration.DEFAULT_RULES).image
     assert capped.send(capped.install_set(CEILING, {"policy.core": plain, "egress.hosts": HOSTS}))[-1].event \
         == "install-applied"
+    assert _quiet_floor(capped, plain)[-1].event == "install-widened"
     assert _read(capped, capped.stage(CC_IMAGE, 1)).cause == "policy:out-of-domain"
 
 
@@ -339,19 +355,20 @@ def test_case_322_the_agent_hook_and_proxies_ask_no_floor_of_another_domain(tmp_
     refused by the release and no floor receipt is written."""
     import json
     from prismpath.agent import dist_kind as agent_home
-    from prismpath.tests.test_distribution_agent_home import NO_READS, _floor_core, _with_rules
+    from prismpath.tests.test_distribution_agent_home import NO_READS, _ceiling, _floor_core, _with_rules
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(commands.sys, "platform", "linux")
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
     home_dir = commands.config_dir()
     point = HomePep(home_dir, install_keys=KEYS, install_threshold=2)
     release = _with_rules(NO_READS, {"target": "refuse_104", "when": ["cmp", "tool", "==", ["str", "list_dir"]]})
-    assert point.release(release, 1)[-1].event == "committed"
+    assert _ceiling(point)[-1].event == "install-applied"            # IS3: both bounds before the release
     floor = _floor_core('-> allow: when tool == "read_file" and path_scope == "workspace"',
                         '-> allow: when tool == "read_file" and path_scope == "outside"')
     hosts = canon.canon2_bytes(["floor.example.com"])
     assert point.send(point.install_set(install.FLOOR, {"policy.core": floor, "egress.hosts": hosts}, 1,
                                         widens=True))[-1].event == "install-widened"
+    assert point.release(release, 1)[-1].event == "committed"
     project = tmp_path / "project"
     project.mkdir()
     (project / "a.txt").write_text("x\n")
@@ -360,7 +377,9 @@ def test_case_322_the_agent_hook_and_proxies_ask_no_floor_of_another_domain(tmp_
     environ = {"HOME": str(tmp_path), "CLAUDE_PROJECT_DIR": str(project)}
     receipts = home_dir / "dist" / "install" / agent_home.FLOOR_RECEIPTS
     reading = {"tool": "read_file", "path_scope": "workspace", "command_class": "none", "git_op": "none",
-               "net_dest": "none", "path_control": False, "zone_reach": "none", "zone_name": ""}
+               "net_dest": "none", "path_control": False, "zone_reach": "none", "classifier_version": 3,
+               "kill_by_pattern": False, "path_glob": False, "path_in_toolchain": False, "path_symlink": False,
+               "path_traversal": False, "proc_class": "none", "remote_class": "none"}   # the default starter's fields
     assert commands.hook(json.dumps(request).encode(), environ)["hookSpecificOutput"]["permissionDecision"] == "allow"
     assert agent_home.floor_image(home_dir) == floor and agent_home.floor_hosts(home_dir) == ("floor.example.com",)
     assert agent_home.ask_floor(home_dir, {"reading": reading}) is not None
@@ -407,9 +426,10 @@ def test_case_325_releases_that_read_evidence_fields_are_compared_in_the_points_
     point = _dist.AgentPep(tmp_path / "capped", install_keys=KEYS, install_threshold=2)
     assert point.send(point.install_set(CEILING, {"policy.core": EV, "egress.hosts": HOSTS}))[-1].event \
         == "install-applied"
+    assert _quiet_floor(point, EV)[-1].event == "install-widened"
     assert _read(point, point.stage(EV_TIGHTER, 1)).event == "staged"
     assert _read(point, point.stage(EV_LOOSER, 2)).cause == "dist:above-ceiling"
-    free = _dist.AgentPep(tmp_path / "free")
+    free = _dist.AgentPep(tmp_path / "free", bound_fields=_dist.fields_of(EV))
     assert _read(free, free.commit(EV, 1)).event == "committed"
     assert _read(free, free.stage(EV_TIGHTER, 2, widens=False)).event == "staged"
     assert _read(free, free.stage(EV_LOOSER, 3, widens=False)).cause == "dist:widening-unsigned"
@@ -458,8 +478,9 @@ def test_case_322_a_ceiling_is_lost_across_a_domain_change_and_comes_back_only_a
     inside it. Built with another domain the ceiling is lost and a release is `dist:install-lost`, before and after
     the provisioning of the new domain. The old ceiling sent again at a new `seq` with `widens` false is
     `dist:widening-unsigned`, since nothing of the dropped one is known, and with `widens` true it is applied, after
-    which a release inside it stages and a start reports nothing refused. A PEP whose ceiling was withdrawn with the
-    empty set before the change holds no lost ceiling after it and stages a release once provisioned."""
+    which a release inside it stages and a start reports nothing refused. A ceiling is never withdrawn (IS6), so a
+    PEP sent the empty set of its ceiling before the change refuses it with `dist:bad-format`, still holds the
+    ceiling and loses it in the change as the first did."""
     point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
     listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6)])}
     assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
@@ -476,17 +497,18 @@ def test_case_322_a_ceiling_is_lost_across_a_domain_change_and_comes_back_only_a
     assert _read(point, point.stage(image(6), 2)).event == "staged"
     point.pep = _reopen(point, other)
     assert all(event != "refused" for event, _cause, _entry in _entries(point, point.pep))
-    withdrawn = make(tmp_path / "withdrawn", install_keys=KEYS, install_threshold=2)
-    assert withdrawn.send(withdrawn.install_set(CEILING, listed, 1))[-1].event == "install-applied"
-    held = withdrawn.pep.installed.held(CEILING).policy_sha256
-    assert withdrawn.send(withdrawn.install_set(CEILING, {kinds.NONE: b""}, 2, widens=True, replaces=held))[-1].event \
-        == "install-widened"
-    withdrawn.pep = _reopen(withdrawn, other)
-    assert not withdrawn.pep.installed.ceiling_lost
-    withdrawn.pep.confirm(withdrawn.pep.provision(withdrawn.anchor(domain=H(other))))
-    withdrawn.pep = _reopen(withdrawn, other)
-    assert not withdrawn.pep.installed.ceiling_lost
-    assert _read(withdrawn, withdrawn.stage(image(6), 1)).event == "staged"
+    emptied = make(tmp_path / "emptied", install_keys=KEYS, install_threshold=2)
+    assert emptied.send(emptied.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    held = emptied.pep.installed.held(CEILING).policy_sha256
+    assert emptied.send(_dist.empty_set(emptied, CEILING, 2, widens=True, replaces=held))[-1].cause \
+        == "dist:bad-format"
+    assert emptied.pep.installed.held(CEILING).policy_sha256 == held
+    emptied.pep = _reopen(emptied, other)
+    assert emptied.pep.installed.ceiling_lost
+    emptied.pep.confirm(emptied.pep.provision(emptied.anchor(domain=H(other))))
+    emptied.pep = _reopen(emptied, other)
+    assert emptied.pep.installed.ceiling_lost
+    assert _read(emptied, emptied.stage(image(6), 1)).cause == "dist:install-lost"
 
 
 @pytest.mark.parametrize("make", [_dist.HostPep, _dist.MeshPep], ids=["host", "mesh"])

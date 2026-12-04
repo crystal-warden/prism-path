@@ -51,7 +51,8 @@ def read(point, data):
 def controller_for(tmp_path, point, key="C", name="controller"):
     controller = Controller(str(tmp_path / name), _dist.instance_key(key), clock=point.clock)
     controller.add_anchor(point.anchor(), dict(GEN.QUALIFICATION) if point.kind == "host" else None)
-    pep_id = controller.enroll(point.key.public_raw, point.kind, point.stream)
+    pep_id = controller.enroll(point.key.public_raw, point.kind, point.stream,
+                               install_envelopes=point.handed(controller))
     return controller, controller.members[pep_id]
 
 
@@ -101,7 +102,7 @@ def test_case_257_a_pep_takes_no_epoch_from_anything_but_a_good_statement(tmp_pa
     for bad in (signed("A", epoch=5), signed("U", epoch=5), changed, signed(key_seq=1, epoch=5)):
         assert not point.pep.take_statement(bad)
     assert point.pep.epoch == 0 and point.pep.drain() == []
-    bare = _dist.HostPep(tmp_path / "bare")                               # a /1 anchor names no controller key
+    bare = _dist.HostPep(tmp_path / "bare", bounds=False)                 # a /1 anchor names no controller key
     bare.pep.drain()
     assert not bare.pep.take_statement(good) and bare.pep.epoch == 0 and bare.pep.drain() == []
     assert http._statement(9) is None and http._statement("") is None
@@ -191,7 +192,9 @@ def test_case_263_a_runaway_epoch_is_undone_by_a_new_controller_key_and_by_a_res
     second = _dist.HostPep(tmp_path / "second", controller="C", key=_dist.instance_key("p2"))
     controller = Controller(str(tmp_path / "controller"), _dist.instance_key("D"), clock=first.clock)
     controller.add_anchor(first.anchor(), dict(GEN.QUALIFICATION))
-    members = [controller.members[controller.enroll(point.key.public_raw, "host", STREAM)] for point in (first, second)]
+    members = [controller.members[controller.enroll(point.key.public_raw, "host", STREAM,
+                                                    install_envelopes=point.handed(controller))]
+               for point in (first, second)]
     for point in (first, second):
         assert point.pep.take_statement(signed("C", epoch=2 ** 40))       # the stolen key
         assert controller.receive(point.pep.record("beat")) == "fleet:state-replay"
@@ -249,7 +252,7 @@ def test_case_268_epoch_0_is_accepted_where_h6_says_and_a_replay_elsewhere(tmp_p
     point.pep.stage(sealed, body)
     assert controller.receive(point.pep.drain()[-1]) is None
     assert controller.receive(point.pep.record("beat")) == "fleet:state-replay"
-    bare = _dist.HostPep(tmp_path / "bare", key=_dist.instance_key("p9"))
+    bare = _dist.HostPep(tmp_path / "bare", key=_dist.instance_key("p9"), bounds=False)     # a /1 anchor
     other, _ = controller_for(tmp_path, bare, name="other")
     other.clock = controller.clock
     for data in bare.pep.drain() + [bare.pep.record("beat")]:
@@ -257,10 +260,11 @@ def test_case_268_epoch_0_is_accepted_where_h6_says_and_a_replay_elsewhere(tmp_p
 
 
 def test_a_pep_with_no_controller_key_still_moves_a_rollout_after_many_intervals(tmp_path):
-    """H6, P4: a PEP enrolled from a `/1` anchor holds no controller key, so its records carry epoch 0 and are never
-    a replay for it, however far the controller's epoch id has moved. Its acks and its commit move a rollout after
-    the controller's clock ran past several heartbeat intervals."""
-    fleet = Fleet(tmp_path, names=("p1",), controller=None)
+    """H6, P4, IS3: a PEP enrolled from a `/1` anchor holds no controller key, so its records carry epoch 0 and are
+    never a replay for it, however far the controller's epoch id has moved. A `/1` anchor has no install part, so the
+    PEP never holds the bounds a release needs and refuses it with `dist:bounds-missing`. That refusal still moves
+    the rollout after the controller's clock ran past several heartbeat intervals, and is filed as itself."""
+    fleet = Fleet(tmp_path, names=("p1",), controller=None, bounds=False)
     fleet.clock.now += 7 * fleet.controller.interval
     fleet.controller.tick()
     assert fleet.controller.epoch_of(STREAM) == 8
@@ -270,7 +274,8 @@ def test_a_pep_with_no_controller_key_still_moves_a_rollout_after_many_intervals
         fleet.clock.now += 2 * fleet.controller.interval
         fleet.round()
     member = fleet.member("p1")
-    assert rollout.state == "committed" and member.last["epoch"] == 0 and fleet.points["p1"].pep.active.seq == 1
+    assert rollout.state == "aborted" and member.last["epoch"] == 0 and fleet.points["p1"].pep.active is None
+    assert "dist:bounds-missing" in member.findings
     assert "fleet:state-replay" not in member.findings and member.last["no_controller_key"] is True
     assert fleet.controller.fleet()["peps"][0]["no_controller_key"] is True
 
@@ -429,11 +434,11 @@ def test_case_279_a_store_gains_a_controller_key_and_keeps_its_bound(tmp_path):
     statement under it. A store of 8 authority keys and no controller key refuses one with dist:too-large. A
     `trust.controller` naming the key already held keeps it at the new key sequence, and a statement under the old
     key sequence is not taken."""
-    bare = _dist.HostPep(tmp_path / "bare")
+    bare = _dist.HostPep(tmp_path / "bare", bounds=False)                 # a /1 anchor names no controller key
     assert bare.pep.trust.controller is None
     assert read(bare, rekey(bare, "C", 1)).event == "trust-applied"
     assert bare.pep.take_statement(signed(key_seq=1, epoch=3)) and bare.pep.epoch == 3
-    full = _dist.HostPep(tmp_path / "full", authorities=list("ABDEFGHJ"))
+    full = _dist.HostPep(tmp_path / "full", authorities=list("ABDEFGHJ"), bounds=False)     # a /1 anchor of 8 keys
     assert len(full.pep.trust.keys) == 8 and read(full, rekey(full, "C", 1)).cause == "dist:too-large"
     held = _dist.HostPep(tmp_path / "held", controller="C")
     assert read(held, rekey(held, "C", 1)).event == "trust-applied"
