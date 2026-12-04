@@ -1817,6 +1817,10 @@ class Pep:
             if held is not None and self.installed.record_lost:
                 raise PepRefused("the install record is of another domain than this PEP is built with, so only an "
                                  "anchor whose install part names this PEP's domain replaces it (P4, CL4)")
+            if (self.installed.record_lost or self.installed.ceiling_lost or self.installed.marks["ceiling"]
+                    or self.installed.floors()[install.CEILING] > 0):
+                raise PepRefused("dist:target-mismatch: the install record is lost or a ceiling was held, so only an "
+                                 "anchor with an install part replaces it (P4, CL4, SI5)")
             return
         named = set(part.keys) | set(part.operators)
         if self.instance_key.key_id in named:
