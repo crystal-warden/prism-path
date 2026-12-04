@@ -652,7 +652,11 @@ Normatively, as follows.
   and `prismpath policy compile --target agent` refuses it, on the line of the field, unless it is given `--point`. A policy
   that allows a reading with `tests_pass` at `not_run` that it refuses at `false` is refused too. `tests_pass` true is never enough
   alone, and the five facts were proven together with `reaches_protected` and `unknown_reason`, so a policy that reads them should also
-  require `zone_reach == "none"`. `policy.points` names exactly the points whose fields the rules declare: the agent
+  require `zone_reach == "none"`. For `tests_pass` to read `true`, the edit may not touch a test file or test configuration, and the
+  runner puts a secret failing canary test in the scratch copy. The run must exit 1 with only the canary failed, pass the exact test
+  ids collected on the unedited copy, and match a junit xml file in the scratch directory against the summary line and exit code. The
+  code under test runs in the same process, so these checks raise the cost of a forgery and do not remove it. An edit that special
+  cases a test's exact inputs is not caught either. `policy.points` names exactly the points whose fields the rules declare: the agent
   kind builds every policy with the points its image's evidence fields name, so the `policy.core` itself carries them,
   and the sealing tool and an agent home refuse a manifest whose `policy.points` names more or fewer. A policy built so
   from its image alone is held to the same check of its rules over evidence fields (below) as the compile holds it.
@@ -786,14 +790,16 @@ set` signs, `policy.egress_hosts` as the hosts `agent run` allows, and `policy.m
 for `agent run`. Every other value key, `policy.cc_index` and `policy.cc_freshness_s` are refused, since nothing in
 the home holds them. A policy that declares an evidence field is recorded only from a manifest. `agent zones set` in
 such a home also writes the protected names as the manifest's zone file and signs the copy again. Recording a starter or
-a rules file afterwards removes the manifest. `init` names the keys the new policy loosens against the recorded
-terms (a manifest's, or the defaults a starter or rules file runs under), and records it all the same: the list is
-information only, and refusing a looser manifest is left to the owner. The copy is bound to the home: the attestation of
+a rules file afterwards removes the manifest. `init` refuses a policy that loosens the recorded terms (a manifest's, or
+the defaults a starter or rules file runs under) unless the owner names every loosened key with repeatable
+`--accept-loosening KEY`. A refusal names the missing keys and the flags to pass, and changes nothing. The copy is bound
+to the home: the attestation of
 the image names the copy's sha256 (`meta.manifest_sha256` of its `policy.core` envelope), so a copy that is missing,
 put back from before or half written, and a copy no attestation names, each refuse every call and never read as the
 default terms. The home also keeps a floor, `manifest.floor.json`, signed with its authority key: the highest seq it
-recorded for each stream, a generation, and the manifest in force ("" once the home records a starter or rules file
-over its manifest). Every write of the floor is a new generation, and the attestation written with it carries the same
+recorded for each stream, a generation, the manifest in force ("" once the home records a starter or rules file
+over its manifest), and `accepted_loosening` when the owner accepted a loosening for that write. `agent status` shows
+an accepted loosening read from the verified floor. Every write of the floor is a new generation, and the attestation written with it carries the same
 generation (its envelope's `seq`; 1 for a home that never held a manifest). Once the floor exists the home has held a
 manifest, and an attestation that is missing, does not verify, is of another generation or names another manifest
 than the floor's, a copy that is missing or whose seq is not the floor's, and a changed policy file each refuse every
@@ -810,8 +816,9 @@ Neither needs the authority key, only write access to the home and its own older
 held outside the home, for example the last generation reported to the distribution controller and checked against
 it, which this version does not build. A plain `agent init` in a
 home that holds or has held a manifest whose terms no longer verify (its release ended, a file changed, a file is
-missing) changes nothing and says to run `agent init --policy` again; a policy recorded over such a manifest reports
-`unverified` and what it loosens against the copy's terms as they read. The MCP proxy and the egress gate of `agent
+missing) changes nothing and says to run `agent init --policy` again; recording a policy over such a manifest puts
+`unverified` at the head of its loosened list alongside what it loosens against the copy's terms as they read, so it
+requires `--accept-loosening unverified` and each loosened key. The MCP proxy and the egress gate of `agent
 run` run the hook's check for every call (the keys, the attestation, the recorded policy is still the one the run
 decides with, and the manifest's terms), and the MCP proxy reads the same zone point. What `agent run` fixes at launch
 is not read again: the agent sandbox's process limit, the hosts the egress gate allows, the local model route, the

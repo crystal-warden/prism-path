@@ -37,6 +37,9 @@ def register(subparsers) -> None:
     agent_init.add_argument('--reset-floor', action='store_true',
                             help='with --policy: discard a manifest floor that does not verify (damaged, or signed by '
                                  'a key that is gone) and record the policy with a new one; agent status then says so')
+    agent_init.add_argument('--accept-loosening', action='append', default=None, metavar='KEY',
+                            help='accept a key the new policy loosens against the recorded terms (repeatable; name '
+                                 'every loosened key, including unverified when the recorded manifest did not verify)')
     agent_hook = agent_sub.add_parser(
         'hook', help='what Claude Code runs: the hook JSON on stdin, the answer on stdout; any failure is a deny '
                      'with cause agent:hook-error, never an allow')
@@ -120,9 +123,12 @@ def agent_cmd(args) -> int:
             return commands.run(args.program, args.workspace, args.credential, args.egress_log, args.max_processes,
                                 args.local_model, args.ro, args.allow_host)
         if args.agent_action == 'init' and args.follow:
+            if args.accept_loosening:
+                raise CliError('--accept-loosening is for a local home, not --follow')
             return commands.follow(project, args.follow, args.anchor, args.confirm, args.yes, args.json)
         if args.agent_action == 'init':
-            return commands.init(project, args.yes, args.json, policy=args.policy, reset_floor=args.reset_floor)
+            return commands.init(project, args.yes, args.json, policy=args.policy, reset_floor=args.reset_floor,
+                                 accept_loosening=args.accept_loosening)
         if args.agent_action == 'verify':
             return commands.verify(args.json, args.tamper_demo)
         if args.agent_action == 'rules':
