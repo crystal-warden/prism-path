@@ -45,8 +45,17 @@ def _pub(name: str) -> bytes:
     return GEN.public_raw(GEN.test_key(name))
 
 
+INSTALL = ("J", "K")                               # the install keys the simulated nodes are built with
+THRESHOLD = 2                                      # both sign, so install statements travel by message
+
+
 def _signer(**args) -> tables.Signer:
     return tables.Signer(authority=GEN.test_key("A"), controller=GEN.test_key("C"), **args)
+
+
+def _installer() -> tables.Signer:
+    """The signer of a fleet built with INSTALL, which seals its floor and ceiling with those keys."""
+    return _signer(install=[GEN.test_key(name) for name in INSTALL])
 
 
 @pytest.fixture(scope="module")
@@ -60,15 +69,17 @@ def _fleet(binary, *, fresh=0, install=(), holds=(0, 0, 0)) -> sim.SimFleet:
     keys = [_pub(name) for name in install]
     lines = sim.anchor_lines(_pub("A"), _pub("C"), fresh=fresh, domain=tables.domain_sha256(),
                              layout=tables.layout_sha256(), fields=tables.LAYOUT, install=keys,
-                             fingerprint=tables.anchor_fingerprint(_pub("A"), _pub("C"), fresh, keys, 2) if keys else "")
+                             threshold=THRESHOLD,
+                             fingerprint=tables.anchor_fingerprint(_pub("A"), _pub("C"), fresh, keys, THRESHOLD)
+                             if keys else "")
     return sim.SimFleet(binary, lines, SEEDS, holds)
 
 
 @pytest.fixture(scope="module")
 def seven(binary):
-    fleet = _fleet(binary)
+    fleet = _fleet(binary, install=INSTALL)       # IS3: built with the layout, so it needs bounds before a release
     try:
-        yield checks.run_checks(fleet, _signer(), after_flash=fleet.booted), fleet
+        yield checks.run_checks(fleet, _installer(), after_flash=fleet.booted), fleet
     finally:
         fleet.close()
 
@@ -133,8 +144,9 @@ def test_controller_statements_in_frames_of_type_6_set_the_epoch_and_freshness_l
     its epoch id, takes nothing from one signed by the authority key or naming another stream and sends no record
     for either, reports epoch 0 after a reset, and with `fresh` 3600 lapses 300 seconds after its fresh statement's
     `expires` (X1)."""
-    fleet, signer = _fleet(binary, fresh=3600), _signer()
+    fleet, signer = _fleet(binary, fresh=3600, install=INSTALL), _installer()
     try:
+        checks.deliver_bounds(fleet, signer)        # IS3: the bounds before the first release
         _commit(fleet, signer, TABLE_A, 1)
         now = fleet.time()
         sent = fleet.control(frames.encode(frames.Epoch(1, signer.statement(7, fresh=True, stream_seq=1,
@@ -158,8 +170,8 @@ def test_an_action_floor_over_the_radio_decides_under_the_mesh_layout(binary):
     command 2 at level 15 while clear is fresh, is silent when clear is stale or the level is out of its bounds, and
     a floor that bounds the level from one side only is refused with dist:floor-broad. A table whose fields the
     compiler would number otherwise than the layout is refused before it is sealed."""
-    signer = _signer(install=[GEN.test_key("J"), GEN.test_key("K")])
-    fleet = _fleet(binary, install=("J", "K"))
+    signer = _installer()
+    fleet = _fleet(binary, install=INSTALL)
     try:
         applied = fleet.deliver(*signer.floor(tables.floor_table()))
         assert all([record.event for record in records] == ["staged", "install-widened"] for records in applied.values())
@@ -182,8 +194,8 @@ def test_the_install_parts_are_read_from_their_second_copy(binary):
     """IS10 on the firmware's two NVS partitions: a node whose first copy of the install record and of its floor
     no longer reads starts from the second and still decides under the floor, and a node that holds neither copy
     reports dist:install-lost."""
-    signer = _signer(install=[GEN.test_key("J"), GEN.test_key("K")])
-    fleet = _fleet(binary, install=("J", "K"))
+    signer = _installer()
+    fleet = _fleet(binary, install=INSTALL)
     try:
         fleet.deliver(*signer.floor(tables.floor_table()))
         index = {part: k for k, part in enumerate(["anchor", "counter", "trust", "floor", "active", "previous", "staged",
@@ -207,8 +219,8 @@ def test_a_node_that_lost_its_anchor_part_is_locked_and_never_provisioned_again(
     again from the anchor baked into the build, which would have made a new PEP over what it holds. Both are locked,
     node 1 reports dist:install-lost, the second copy of the install record is not written over, and the floor
     each holds still decides (AF1)."""
-    signer = _signer(install=[GEN.test_key("J"), GEN.test_key("K")])
-    fleet = _fleet(binary, install=("J", "K"))
+    signer = _installer()
+    fleet = _fleet(binary, install=INSTALL)
     try:
         fleet.deliver(*signer.floor(tables.floor_table()))
         fleet.lines(["erase 0 0", "drop 1 0 0", "drop 1 1 0"])
@@ -228,8 +240,8 @@ def test_a_node_whose_write_did_not_take_does_not_act_on_the_override(binary):
     """AF8 on the firmware. An override's count is written to NVS before the node acts on it. On node 0, whose NVS
     writes fail, the floor refuses it with dist:save-failed; the others allow it under the floor, and node 0 does once
     its writes take again."""
-    signer = _signer(install=[GEN.test_key("J"), GEN.test_key("K")])
-    fleet = _fleet(binary, install=("J", "K"))
+    signer = _installer()
+    fleet = _fleet(binary, install=INSTALL)
     try:
         fleet.deliver(*signer.floor(tables.floor_table(), rate={"allows": 3, "window": 60}))
         floor_allowed, unsaved = causes.NAMES["dist:floor-allowed"], causes.NAMES["dist:save-failed"]

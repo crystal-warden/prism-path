@@ -483,9 +483,9 @@ static void pp_release_of_one(const char *name, const uint8_t body_sha256[32], u
 }
 
 /* IS1, IS11: an install statement's own members. It is on a stream and not `@trust`. An install.trust carries 64
- * zeros for its policy hash and release and no `replaces`. A set names exactly one kind. The empty set has `as`
- * `none`, an empty body, 64 zeros for its policy hash and the release id of [none, the hash of no bytes]. A policy
- * list is a ceiling's, and its policy hash is the list's. */
+ * zeros for its policy hash and release and no `replaces`. A set names exactly one kind. The empty set, of the
+ * fallback policy alone (IS6), has `as` `none`, an empty body, 64 zeros for its policy hash and the release id of
+ * [none, the hash of no bytes]. A policy list is a ceiling's, and its policy hash is the list's. */
 static int pp_install_reads(const pp_envelope *e) {
     if (strcmp(e->stream, "@trust") == 0) return 0;
     if (e->artifact == PP_ART_INSTALL_TRUST)
@@ -497,7 +497,8 @@ static int pp_install_reads(const pp_envelope *e) {
         uint8_t nothing[32], release[32];
         pp_sha256((const uint8_t *)"", 0, nothing);
         pp_release_of_one("none", nothing, release);
-        return e->body_size == 0 && memcmp(e->policy_sha256, pp_zero32, 32) == 0 && memcmp(e->release, release, 32) == 0;
+        return e->artifact == PP_ART_INSTALL_FALLBACK && e->body_size == 0 &&
+               memcmp(e->policy_sha256, pp_zero32, 32) == 0 && memcmp(e->release, release, 32) == 0;
     }
     if (e->as == PP_AS_POLICY_LIST)
         return e->artifact == PP_ART_INSTALL_CEILING && memcmp(e->policy_sha256, e->body_sha256, 32) == 0;
@@ -1979,6 +1980,23 @@ static int pp_ceiling_lost(const pp_pep_machine *pep) {
     return pep->set_lost[PP_SET_CEILING] || (pep->record_lost && pep->d.ceiling_mark);
 }
 
+/* IS10: an action floor the PEP held and no longer holds. Nothing withdraws one (IS6), so a record whose floor
+ * sequence is above 0 and that holds no floor lost it. A record no copy of which reads is record_lost instead. */
+static int pp_floor_lost(const pp_pep_machine *pep) {
+    return pp_has_record(pep) && pep->d.install.sets[PP_SET_FLOOR].seq > 0 && pp_held_set(pep, PP_SET_FLOOR) == NULL;
+}
+
+/* IS3, IS10: whether the PEP holds both bounds. dist:install-lost when it lost the record, the ceiling or the floor,
+ * dist:bounds-missing when it holds no ceiling, or takes a floor and holds none, else 0. A PEP built with no layout
+ * takes no action floor (AF9), so it needs only a ceiling. */
+static uint8_t pp_bounds_cause(const pp_pep_machine *pep) {
+    if (pep->record_lost || pp_ceiling_lost(pep) || pp_floor_lost(pep)) return PP_CAUSE_INSTALL_LOST;
+    if (!pp_has_record(pep) || pp_held_set(pep, PP_SET_CEILING) == NULL ||
+        (pep->config.layout != NULL && pp_held_set(pep, PP_SET_FLOOR) == NULL))
+        return PP_CAUSE_BOUNDS_MISSING;
+    return 0;
+}
+
 /* FB1, FB2, FB6: the fallback policy decides while no release does, in no-policy and in locked, never on hold. */
 static int pp_fallback_decides(const pp_pep_machine *pep) {
     return pp_held_set(pep, PP_SET_FALLBACK) != NULL && !pep->held && pp_state(pep) != PP_ST_ACTIVE;
@@ -2008,6 +2026,7 @@ static void pp_emit(pp_pep_machine *pep, uint8_t event, uint8_t cause) { pp_emit
 
 static uint8_t pp_locked_cause(const pp_pep_machine *pep);
 static int pp_ceiling_lost(const pp_pep_machine *pep);
+static int pp_floor_lost(const pp_pep_machine *pep);
 
 static int pp_emit_about(pp_pep_machine *pep, uint8_t event, uint8_t cause, uint8_t subject) {
     static const char head[] = "DSSEv1 36 application/vnd.prismpath.dist-state ";
@@ -2016,6 +2035,7 @@ static int pp_emit_about(pp_pep_machine *pep, uint8_t event, uint8_t cause, uint
         if (pep->locked) cause = pp_locked_cause(pep);
         else if (pep->record_lost) cause = PP_CAUSE_INSTALL_LOST, subject = 0;
         else if (pp_ceiling_lost(pep)) cause = PP_CAUSE_INSTALL_LOST, subject = PP_SET_CEILING + 1;
+        else if (pp_floor_lost(pep)) cause = PP_CAUSE_INSTALL_LOST, subject = PP_SET_FLOOR + 1;
     }
     pep->d.counter++;
     if (pep->d.provisioned) {
@@ -2362,7 +2382,7 @@ static void pp_open_install(pp_pep_machine *pep) {
         /* P4, CL4: the record is kept in memory without its sets, so the next provisioning is held to IS6 and K4 */
         pep->record_lost = pep->domain_lost = 1;
         /* a held ceiling is lost, never open, and so is one lost already: the mark says one was held and the record
-         * names none at a seq above 0 (IS10); a withdrawal cleared the mark */
+         * names none at a seq above 0 (IS10) */
         pep->set_lost[PP_SET_CEILING] = d->install.sets[PP_SET_CEILING].held || pp_ceiling_named_lost(d);
         for (int k = 0; k < PP_SETS; k++) { /* a dropped set is forgotten, ids and all, and keeps only its seq (IS6) */
             d->sets[k].has_staged = d->sets[k].has_change = 0; /* IS4: nothing staged in the old domain is staged */
@@ -2408,6 +2428,8 @@ static void pp_open_install(pp_pep_machine *pep) {
         pep->set_lost[k] = 1;
         pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_INSTALL_LOST, (uint8_t)(k + 1));
     }
+    if (pp_floor_lost(pep) && !pep->set_lost[PP_SET_FLOOR]) /* SI7, IS10: a floor lost by its sequence */
+        pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_INSTALL_LOST, PP_SET_FLOOR + 1);
 }
 
 /* SI3: an anchor part whose witness does not count (another node's, or one no instance key signed) is one the PEP
@@ -3648,6 +3670,10 @@ static uint8_t pp_stage_one(pp_pep_machine *pep, const uint8_t *sealed, size_t s
     else if (pp_ceiling_lost(pep) && e && !pp_on_trust_stream(e->artifact) && e->artifact != PP_ART_INSTALL_CEILING &&
              e->artifact != PP_ART_INSTALL_TRUST && e->artifact != PP_ART_OPERATOR_ANSWER)
         cause = PP_CAUSE_INSTALL_LOST; /* IS10: frozen until a ceiling is held again */
+    else if (pp_floor_lost(pep) && e && !pp_on_trust_stream(e->artifact) && e->artifact != PP_ART_INSTALL_FLOOR &&
+             e->artifact != PP_ART_INSTALL_CEILING && e->artifact != PP_ART_INSTALL_TRUST &&
+             e->artifact != PP_ART_OPERATOR_ANSWER)
+        cause = PP_CAUSE_INSTALL_LOST; /* IS10: frozen until a floor is held again */
     else if (verdict->has_time_floor && d->trust_reads && verdict->time_floor > d->trust.time_floor) {
         long long before = d->trust.time_floor;
         d->trust.time_floor = verdict->time_floor; /* V13, T1, held once it is written */
@@ -3689,6 +3715,8 @@ static uint8_t pp_stage_one(pp_pep_machine *pep, const uint8_t *sealed, size_t s
         pp_emit(pep, PP_EV_TRUST_APPLIED, 0);
         return PP_CAUSE_NONE;
     }
+    uint8_t bounds = pp_bounds_cause(pep);
+    if (bounds) { pp_refuse(pep, bounds); return bounds; } /* IS3: no release until both bounds are held */
     if (d->has_staged && strcmp(d->staged.stream, e->stream) == 0 && e->seq < d->staged.seq) {
         pp_refuse(pep, PP_CAUSE_SEQ_REPLAY); /* G2 */
         return PP_CAUSE_SEQ_REPLAY;
@@ -3808,8 +3836,10 @@ static uint8_t pp_commit_cause(const pp_pep_machine *pep, const char *stream, lo
                                int *drops) {
     const pp_durable *d = &pep->d;
     *drops = 0;
-    if (pep->record_lost || pp_ceiling_lost(pep)) return PP_CAUSE_INSTALL_LOST; /* IS10 */
+    uint8_t bounds = pp_bounds_cause(pep);
+    if (bounds == PP_CAUSE_INSTALL_LOST) return bounds; /* IS10: a lost bound never fails open */
     if (pep->locked) return pp_locked_cause(pep);
+    if (bounds) return bounds; /* IS3: no release until both bounds are held */
     if (!d->trust_reads) return PP_CAUSE_UNKNOWN_KEY;
     if (!d->has_staged || !pp_names(&d->staged, stream, seq, policy)) return PP_CAUSE_NOT_STAGED;
     int has_table = 0;
@@ -3894,8 +3924,10 @@ static uint8_t pp_rollback_cause(const pp_pep_machine *pep, int *drops) {
     const pp_durable *d = &pep->d;
     *drops = 0;
     if (pep->held) return PP_CAUSE_HELD; /* X9 */
-    if (pep->record_lost || pp_ceiling_lost(pep)) return PP_CAUSE_INSTALL_LOST; /* IS10 */
+    uint8_t bounds = pp_bounds_cause(pep);
+    if (bounds == PP_CAUSE_INSTALL_LOST) return bounds; /* IS10 */
     if (pep->locked) return pp_locked_cause(pep);
+    if (bounds) return bounds; /* IS3 */
     if (!d->trust_reads) return PP_CAUSE_UNKNOWN_KEY;
     if (!d->has_previous) return PP_CAUSE_NOT_STAGED;
     uint8_t cause = pp_still_valid(pep, &d->previous, 1); /* RB2: what a commit checks, as it is active anew */

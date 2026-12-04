@@ -18,6 +18,12 @@ id, read under that node's own instance key:
     ask(regs)                one decision on every node: {node id: (outcome, cause, basis, held mark)}
     time()                   the latest time a node reported
 
+A node built with the layout refuses every release until it holds an action floor and a ceiling (section 21, IS3).
+The checks deliver them before the first release and after every `forget`, sealed by the signer's install keys: a
+ceiling listing tables A and B and the floor table, and the floor table as the floor, the checks' own test data as
+tables A and B are. A signer with no install keys delivers nothing and the release checks fail, so the board pass
+must flash install keys.
+
 `run_checks` answers {check: {"passed": bool, "boards": {node id: bool}, "detail": {node id: text}}}."""
 from __future__ import annotations
 
@@ -63,6 +69,17 @@ def commit(fleet, stream: str, seq: int, policy: str, transfer: int = 0) -> Dict
     return _join(sent, fleet.wait(2 * FLIP_DELAY_MS / 1000))
 
 
+def deliver_bounds(fleet, signer) -> Dict[str, list]:
+    """IS3: the ceiling and the action floor of the checks, sealed by the signer's install keys, or nothing when it
+    holds none."""
+    import gen_mesh_tables as tables
+    if not signer.install:
+        return {}
+    table_a, table_b = tables.tables()
+    floor = tables.floor_table()
+    return deliver_all(fleet, [signer.ceiling([table_a, table_b, floor]), signer.floor(floor)])
+
+
 def run_checks(fleet, signer, after_flash: Dict[str, list] = None) -> dict:
     """The checks, in the order the boards run them. `signer` is a gen_mesh_tables.Signer for the fleet's anchor.
     The test input is one policy A allows and policy B refuses. `after_flash` is what each node signed when it
@@ -85,6 +102,7 @@ def run_checks(fleet, signer, after_flash: Dict[str, list] = None) -> dict:
     keys = {node_id: records[0].pep_id if records else None for node_id, records in started.items()}
     check("flashed", lambda node_id, records: _last(records, "provisioned") is not None
           and list(keys.values()).count(keys[node_id]) == 1, started)
+    deliver_bounds(fleet, signer)
 
     # 2. the signed release for B is staged on every node and committed, and every node flips and reports B's hash
     deliver_all(fleet, signer.release_with_statement(table_a, 1))
@@ -128,6 +146,7 @@ def run_checks(fleet, signer, after_flash: Dict[str, list] = None) -> dict:
     hold_id = fleet.ids[-1]
     fleet.rebuild(hold_id, "hold")
     fleet.forget()
+    deliver_bounds(fleet, signer)                  # a forgotten store holds no bounds
     deliver_all(fleet, signer.release_with_statement(table_a, 1))
     commit(fleet, stream, 1, h_a)
     now = fleet.time()

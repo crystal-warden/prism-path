@@ -182,16 +182,73 @@ def floors():
     return FLOOR
 
 
+def quiet() -> bytes:
+    """IS3: the action floor a bounded cfs PEP holds unless a test names its own, for command class 10, which no test
+    asks."""
+    return body([rule(10)])
+
+
+def cwide(*more) -> list:
+    """IS3, CL1: a ceiling list of every table a cfs test here decides under, and `more`."""
+    tables = [quiet(), release_body(1), release_body(2), refuses_three(), body([rule(2), rule(3)], 2),
+              *floors().values(), *more]
+    return base._ceiling(*tables)
+
+
+def cbounds(*more, floor=None) -> list:
+    """IS3: the ceiling (`cwide` with `more`) and the action floor (`quiet` unless given) a cfs PEP built with the
+    layout needs before it takes a release, as provisioning brings them, at install sequence 1."""
+    floor = floor if floor is not None else quiet()
+    return [install("install.ceiling", cwide(floor, *more)), install("install.floor", floor)]
+
+
 # ------------------------------------------------------------------ the release half, beside the Python machine
+def _app_tables() -> list:
+    """IS3, CL1: the tables the ceiling of a bounded modelled app lists, every table the release half stages."""
+    return [release_body(1), body([rule(2), rule(3)], 2)]
+
+
+def _bounded_app():
+    """The modelled cFS app of test_cfs_dist.py provisioned with a ceiling listing `_app_tables`. It is built with no
+    layout, so it takes no action floor and a ceiling is all it needs (IS3, AF9)."""
+    from integrations.cfs.tests.test_cfs_dist import CfsPep
+    from prismpath.distribution import install, kinds
+
+    class BoundedApp(CfsPep):
+        def bound_sets(self) -> list:
+            return self.install_set(install.CEILING, {kinds.POLICY_LIST: install.ceiling_body(_app_tables())}, 1)
+    return BoundedApp
+
+
+def point_provision_lines(point, now: int) -> list:
+    """The harness lines that provision a cfs node as the bounded modelled app `point` is provisioned: its domain, the
+    keys of its anchor, the controller key held as the Python machine holds it, the install part with the anchor's
+    fingerprint and the ceiling it brings (IS3)."""
+    from prismpath.distribution import install
+    anchor, pairs, domain = point.anchor(), point.bound_sets(), install.domain_sha256(point.adapter())
+    lines = [f"domain {domain}", "anchor_clear",
+             *(f"akey {_dist.key_id(name)} {_dist.public(name).hex()}" for name in point.authorities),
+             f"ckey {_dist.key_id('C')} {_dist.public('C').hex()}",
+             *(f"ikey {_dist.public(name).hex()}" for name in _dist.BOUND_KEYS),
+             f"install 1 0 {domain} {hashlib.sha256(anchor).hexdigest()}"]
+    return lines + [f"bring {sealed.hex()} {data.hex()}" for sealed, data in pairs] + [f"provision {point.stream} {now}"]
+
+
+def _provision_lines(stream: str, now: int) -> list:
+    """`point_provision_lines` for `_bounded_app` on `stream`."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as state_dir:
+        return point_provision_lines(_bounded_app()(Path(state_dir) / "app", stream=stream), now)
+
+
 def _python(tmp_path, script, *, hold):
     """The Python machine on a modelled cFS app run through `script`, as base._python_steps runs a mesh node."""
-    from integrations.cfs.tests.test_cfs_dist import CfsPep
     from prismpath.distribution.pep import PepRefused
     out, point = [], None
     for step in script:
         op, args = step[0], step[1:]
         if op == "provision":
-            point = CfsPep(tmp_path, clock=_dist.Clock(args[1]), expiry_response="hold" if hold else "refuse")
+            point = _bounded_app()(tmp_path, clock=_dist.Clock(args[1]), expiry_response="hold" if hold else "refuse")
         elif op == "restart":
             point.clock.now = args[0]
             try:
@@ -225,7 +282,9 @@ def _c(hc, script, *, hold):
              f"machine {int(hold)} 1 {base.INSTANCE_SEED} cfs"]
     for step in script:
         op, args = step[0], step[1:]
-        if op == "commit":
+        if op == "provision":
+            lines += _provision_lines(args[0], args[1])
+        elif op == "commit":
             lines.append(f"commit {args[0]} {args[1]} {args[2]} 0 0 {args[3]}")
         elif op == "tick":
             lines.append(f"tick 0 {args[0]}")
@@ -271,9 +330,9 @@ def test_the_cfs_kind_answers_as_the_python_machine_on_a_modelled_cfs_app(hc, tm
 def test_case_060_a_cfs_table_with_another_core_image_is_taken_on_the_signers_word(hc):
     """case_060: W2, the cfs half on the C core. A cfs PEP compares nothing itself, so a table with another core image,
     `widens` false and `replaces` its active policy hash, commits on its signature alone, and with another `replaces`
-    it is dist:widening-unsigned."""
+    it is dist:widening-unsigned. The PEP holds its bounds (IS3)."""
     first, other = release_body(1), body([rule(2), rule(3)], 2)
-    out = run(hc, [*node(), *base._anchor(), f"provision {S} {N}", *release(first, 1),
+    out = run(hc, [*node(), *base._anchor(bring=cbounds()), f"provision {S} {N}", *release(first, 1),
                    *release(other, 2, widens=False, replaces=policy(first))[-2:],
                    *release(other, 3, widens=False, replaces="ab" * 32)[-2:-1]])
     assert _last(out[3])["event"] == "committed" and _last(out[3])["active_seq"] == 1
@@ -340,14 +399,16 @@ def test_case_213_a_cfs_floor_is_narrow_and_only_its_command_inside_its_bounds_i
     statements.append(install("install.floor", floor_eight, seq=1,
                               meta={"as": "cfs.table", "command": CMD, "layout": "ab" * 32}))
     applied = install("install.floor", floor_eight, seq=1)
-    lines = [*node(), *base._anchor(), f"provision {S} {N}", *release(release_body(), 1),
-             *(_stage(one) for one in statements), _stage(applied),
+    listed = install("install.ceiling", base._ceiling(*(one for one in broad if one is not None), floor_eight,
+                                                      release_body()))      # IS3: the floor comes before the release
+    lines = [*node(), *base._anchor(bring=[listed]), f"provision {S} {N}", *(_stage(one) for one in statements),
+             _stage(applied), *release(release_body(), 1),
              f"ask {N} {regs(3, slew=22)} {ages()}", f"ask {N} {regs(3, slew=27)} {ages()}",
              f"ask {N} {regs(9, slew=72)} {ages()}"]
     out = run(hc, lines)
-    refused = [_refused(line) for line in out[4:12]]
+    refused = [_refused(line) for line in out[1:9]]
     assert refused == [("dist:floor-broad", 1)] * 7 + [("dist:target-mismatch", 1)]
-    assert _last(out[12])["event"] == "install-widened"
+    assert _last(out[9])["event"] == "install-widened" and _last(out[12])["event"] == "committed"
     inside, outside, nine = (ask(line) for line in out[13:16])
     assert (inside["outcome"], inside["basis"], inside["cause"]) == (ALLOW, "floor", "dist:floor-allowed")
     assert (outside["basis"], outside["outcome"]) == ("release", ALLOW)            # class 3 within the release's limits
@@ -394,7 +455,7 @@ def test_case_186_the_action_floor_answers_first_in_every_state(hc, host_check):
     floor = install("install.floor", floors()["one"])
     fallback = install("install.fallback", floors()["fallback"])
     q = regs(3)
-    out = run(hc, [*node(hold=True), *base._anchor(bring=[floor]), f"provision {S} {N}",
+    out = run(hc, [*node(hold=True), *base._anchor(bring=cbounds(floor=floors()["one"])), f"provision {S} {N}",
                    *release(refuses_three(), 1), f"ask {N} {q} -", f"tick 0 {E}", f"ask {E} {q} -",
                    "lose floor", f"restart {E}", f"record 0 {E}", f"ask {E} {q} -"])
     assert _last(out[5])["event"] == "held" and _last(out[8])["state"] == "locked"
@@ -408,7 +469,7 @@ def test_case_186_the_action_floor_answers_first_in_every_state(hc, host_check):
         (ALLOW, "floor"), (ALLOW, "floor"), (ALLOW, "fallback")]
     mesh_floor, mesh_fallback = base._install("install.floor", base.FLOOR), base._install("install.fallback", base.FALLBACK)
     m = base._regs(3)
-    out = run(host_check, [*base._node(hold=True), *base._anchor(bring=[mesh_floor]), f"provision {S} {N}",
+    out = run(host_check, [*base._node(hold=True), *base._anchor(bring=base._bounds(floor=base.FLOOR)), f"provision {S} {N}",
                            *base._release_steps21(base.RELEASE, 1), f"ask {N} {m} -", f"tick 0 {E}", f"ask {E} {m} -",
                            "lose floor", f"restart {E}", f"ask {E} {m} -",
                            *base._anchor(bring=[mesh_floor, mesh_fallback]), f"provision {S} {N}", f"ask {N} {m} -"])
@@ -424,7 +485,8 @@ def test_case_188_a_floor_escalation_answers_and_a_silent_floor_leaves_the_rest_
     no_rate = install("install.floor", floors()["escalate"], seq=2)
     refusing = install("install.floor", body([rule(3, target="refuse_104"), rule(4)]), seq=3)
     short = "00000000" + regs(3)[8:24]                                    # the command alone: the rest cannot be read
-    out = run(hc, [*node(), *base._anchor(), f"provision {S} {N}", _stage(no_rate), _stage(escalates),
+    listed = install("install.ceiling", cwide(body([rule(3, target="refuse_104"), rule(4)])))
+    out = run(hc, [*node(), *base._anchor(bring=[listed]), f"provision {S} {N}", _stage(no_rate), _stage(escalates),
                    *release(release_body(), 1), f"ask {N} {regs(3)} -", _stage(refusing), f"ask {N} {regs(3)} -",
                    f"ask {N} {short} -"])
     assert _refused(out[1]) == ("dist:bad-format", 1)                    # OP4: an escalating floor names its answer rate
@@ -437,7 +499,7 @@ def test_case_188_a_floor_escalation_answers_and_a_silent_floor_leaves_the_rest_
     out = run(hc, [*node(), *base._anchor(bring=[refusing]), f"provision {S} {N}", f"ask {N} {regs(3)} -",
                    f"ask {N} {short} -"])
     assert [(ask(line)["basis"], ask(line)["cause"]) for line in out[1:3]] == [(None, "dist:policy-lapsed")] * 2
-    out = run(host_check, [*base._node(), *base._anchor(bring=[base._install("install.floor", base.FLOOR)]),
+    out = run(host_check, [*base._node(), *base._anchor(bring=base._bounds(floor=base.FLOOR)),
                            f"provision {S} {N}", *base._release_steps21(base.RELEASE, 1), f"ask {N} {base._regs(4)} -"])
     assert (ask(out[4])["basis"], ask(out[4])["outcome"]) == ("release", REFUSE)
 
@@ -466,8 +528,8 @@ def test_case_194_a_cfs_floor_escalates_past_its_signed_rate_and_counts_each_rul
                 {"target": "allow", "when": ["in", "cmd_class", [["num", 1], ["num", 2]]]}])
     first = lambda now: f"ask {now} {regs(3)} -"  # noqa: E731
     renewal = release(rel, 2, widens=False, replaces=policy(rel), not_before=N + 300, now=N + 200)[-2]
-    out = run(hc, [*node(), *base._anchor(bring=[floor]), f"provision {S} {N}", *release(rel, 1),
-                   first(N), first(N + 1), f"restart {N + 2}", first(N + 2), first(N + 3), first(N + 4),
+    out = run(hc, [*node(), *base._anchor(bring=[install("install.ceiling", cwide(rel)), floor]), f"provision {S} {N}",
+                   *release(rel, 1), first(N), first(N + 1), f"restart {N + 2}", first(N + 2), first(N + 3), first(N + 4),
                    f"ask {N + 5} {regs(4, slew=12)} -", *(f"ask {N + 6} {regs(4, slew=18)} -" for _ in range(10)),
                    first(N + 61), first(N + 200), renewal, first(N + 201)])
     asked = [ask(line) for line in out if line.startswith("ask")]
@@ -491,7 +553,7 @@ def test_case_200_a_held_cfs_pep_goes_to_its_fallback_policy_when_a_revocation_e
     rel = release_body()
     revoke = _dist.trust_statement("trust.revocation", _dist.revocation(policies=[policy(rel)]), seq=1,
                                    signers=("A",), targets=("cfs",))
-    out = run(hc, [*node(hold=True), *base._anchor(bring=[install("install.fallback", floors()["fallback"])]),
+    out = run(hc, [*node(hold=True), *base._anchor(bring=[*cbounds(), install("install.fallback", floors()["fallback"])]),
                    f"provision {S} {N}", *release(rel, 1), f"tick 0 {E}", f"ask {E} {regs(5)} -",
                    f"stage {revoke.hex()} {_dist.revocation(policies=[policy(rel)]).hex()} {E}", f"ask {E} {regs(5)} -"])
     held = _last(out[4])
@@ -507,40 +569,41 @@ def test_case_203_a_list_ceiling_holds_every_table_by_its_body_hash(hc, host_che
     """case_203: CL1, CL2, IS12, the PEPs' half. A mesh and a cfs PEP with a list are offered a table whose body hash
     is on it, staged, and one off it, dist:above-ceiling; the cfs PEP also a table with the listed core image and
     other rules, dist:above-ceiling; then a floor off the list, dist:above-ceiling; a list that adds the floor's hash
-    with widens false, dist:widening-unsigned, and with widens true, install-widened; then the floor is applied."""
+    with widens false, dist:widening-unsigned, and with widens true, install-widened; then the floor is applied. Each
+    holds an action floor on the list from the start, since it takes no release without one (IS3)."""
     rel = release_body()
     other_rules = bytearray(rel)
     other_rules[20 + 4 * 6] = 1                                       # the last rule refuses instead: the same core image
     other_rules = bytes(other_rules)
     floor_body = floors()["one"]
-    listed = base._ceiling(rel)
-    wider = base._ceiling(rel, floor_body)
+    listed = base._ceiling(rel, quiet())
+    wider = base._ceiling(rel, quiet(), floor_body)
     ceiling = install("install.ceiling", listed)
     def offer(table_body, seq):
         return release(table_body, seq)[:2]
-    out = run(hc, [*node(), *base._anchor(bring=[ceiling]), f"provision {S} {N}", *offer(rel, 1),
-                   *offer(body([rule(2), rule(3)], 2), 2), *offer(other_rules, 3),
-                   _stage(install("install.floor", floor_body)),
+    out = run(hc, [*node(), *base._anchor(bring=[ceiling, install("install.floor", quiet())]), f"provision {S} {N}",
+                   *offer(rel, 1), *offer(body([rule(2), rule(3)], 2), 2), *offer(other_rules, 3),
+                   _stage(install("install.floor", floor_body, seq=2)),
                    _stage(install("install.ceiling", wider, seq=2, widens=False, replaces=canon.sha256_hex(listed))),
                    _stage(install("install.ceiling", wider, seq=2, widens=True, replaces=canon.sha256_hex(listed))),
-                   _stage(install("install.floor", floor_body))])
+                   _stage(install("install.floor", floor_body, seq=2))])
     assert _last(out[2])["event"] == "staged"
     assert [_refused(line)[0] for line in (out[4], out[6])] == ["dist:above-ceiling"] * 2
     assert _refused(out[7]) == ("dist:above-ceiling", 1)
     assert _refused(out[8]) == ("dist:widening-unsigned", 3)
     assert [(one["event"], one["cause"]) for one in _recs(out[9])][-1] == ("install-widened", "dist:install-widened")
     assert _last(out[10])["event"] == "install-widened" and _last(out[10])["subject"] == 1
-    mesh_list = base._ceiling(base.RELEASE)
-    mesh_wider = base._ceiling(base.RELEASE, base.FLOOR)
-    out = run(host_check, [*base._node(), *base._anchor(bring=[base._install("install.ceiling", mesh_list)]),
+    mesh_list = base._ceiling(base.RELEASE, base.QUIET_FLOOR)
+    mesh_wider = base._ceiling(base.RELEASE, base.QUIET_FLOOR, base.FLOOR)
+    out = run(host_check, [*base._node(), *base._anchor(bring=base._bounds(ceiling=mesh_list)),
                            f"provision {S} {N}", *base._release_steps21(base.RELEASE, 1)[:2],
                            *base._release_steps21(base.BODIES[1], 2)[:2],
-                           _stage(base._install("install.floor", base.FLOOR)),
+                           _stage(base._install("install.floor", base.FLOOR, seq=2)),
                            _stage(base._install("install.ceiling", mesh_wider, seq=2, widens=False,
                                                 replaces=canon.sha256_hex(mesh_list))),
                            _stage(base._install("install.ceiling", mesh_wider, seq=2, widens=True,
                                                 replaces=canon.sha256_hex(mesh_list))),
-                           _stage(base._install("install.floor", base.FLOOR))])
+                           _stage(base._install("install.floor", base.FLOOR, seq=2))])
     assert _last(out[2])["event"] == "staged" and _refused(out[4])[0] == "dist:above-ceiling"
     assert _refused(out[5]) == ("dist:above-ceiling", 1) and _refused(out[6]) == ("dist:widening-unsigned", 3)
     assert _last(out[7])["event"] == "install-widened" and _last(out[8])["event"] == "install-widened"
@@ -550,9 +613,9 @@ def test_case_184_a_widening_install_set_stands_out_and_a_cfs_pep_takes_the_sign
     """case_184: IS12, X9, W2, the PEPs' half. On mesh a first floor and a wider one with widens true are
     install-widened, the same table again at a higher seq with widens false and `replaces` the held policy hash is
     install-applied, and widens false with another `replaces`, and a narrower table with widens false, are
-    dist:widening-unsigned, since mesh compares bytes. A held cfs PEP takes a floor with widens true as
-    install-widened with bit 5 still set, refuses a local rollback with dist:held, and takes a wider table with widens
-    false and `replaces` the held policy hash as install-applied on the signers' word."""
+    dist:widening-unsigned, since mesh compares bytes. A held cfs PEP, which holds its bounds (IS3), takes a floor with
+    widens true as install-widened with bit 5 still set, refuses a local rollback with dist:held, and takes a wider
+    table with widens false and `replaces` the held policy hash as install-applied on the signers' word."""
     one, two = base.FLOOR, base.FLOOR_B
     h1, h2 = canon.sha256_hex(one), canon.sha256_hex(two)
     out = run(host_check, [*base._node(), *base._anchor(), f"provision {S} {N}",
@@ -566,10 +629,10 @@ def test_case_184_a_widening_install_set_stands_out_and_a_cfs_pep_takes_the_sign
         ("install-applied", None)]
     assert [_refused(line) for line in out[4:6]] == [("dist:widening-unsigned", 1)] * 2
     narrow, wide = floors()["one"], floors()["two"]
-    out = run(hc, [*node(hold=True), *base._anchor(), f"provision {S} {N}", *release(release_body(), 1),
+    out = run(hc, [*node(hold=True), *base._anchor(bring=cbounds()), f"provision {S} {N}", *release(release_body(), 1),
                    *release(release_body(2), 2, replaces=policy(release_body())), f"tick 0 {E}",
-                   _stage(install("install.floor", narrow, seq=1, widens=True), E), f"rollback {E}",
-                   _stage(install("install.floor", wide, seq=2, widens=False, replaces=policy(narrow)), E)])
+                   _stage(install("install.floor", narrow, seq=2, widens=True), E), f"rollback {E}",
+                   _stage(install("install.floor", wide, seq=3, widens=False, replaces=policy(narrow)), E)])
     held = _last(out[7])
     assert held["event"] == "held"
     widened = _last(out[8])
@@ -625,7 +688,7 @@ def test_case_269_a_cfs_pep_with_hold_cut_off_past_its_fresh_statement_is_held(h
     built to refuse lapses at the same moment with dist:expired."""
     public = base._pub("C")
     for hold in (True, False):
-        out = run(hc, [*node(hold=hold), *base._anchor(None), f"ckey {base._kid('C')} {public.hex()}", "fresh 3600",
+        out = run(hc, [*node(hold=hold), *base._anchor(bring=cbounds()), f"ckey {base._kid('C')} {public.hex()}", "fresh 3600",
                        f"provision {S} {N}", *release(release_body(), 1), f"statement {base._fresh(1, N + 3600)} {N}",
                        f"tick 0 {N + 3900}", f"tick 0 {N + 3901}"])
         assert out[4] == "statement 1 1", out[4]
@@ -902,8 +965,63 @@ def app_anchor(*, install=(), threshold=2, stale=0, operators=()) -> bytes:
                                      domain=provision.domain(stale))
 
 
-def app_head(*, install=(), stale=0, bring=(), operators=(), threshold=2, seed=None) -> list:
+def app_bodies() -> list:
+    """IS3, CL1: the body of every table an app test here stages, which the ceiling of a bounded app lists."""
+    table, _gen = _modules()
+    refuses = [{"target": "refuse_104", "when": ["in", "cmd_class", [["num", 3]]]},
+               {"target": "allow", "when": ["in", "cmd_class", [["num", 1], ["num", 2]]]}]
+    tables = [*(app_table(version=v) for v in range(1, 10)), *(app_table([rule(2), rule(3)], version=v) for v in (1, 2, 3)),
+              app_table(_three_ways()), app_table(refuses)]
+    return [table.body_of(data) for data in tables]
+
+
+def _artifact(sealed: bytes) -> str:
+    return env.read(env.unseal(sealed)[0], reads_meta=False).artifact
+
+
+def app_brought(*, install=("J", "K"), threshold=2, bring=(), stale=0) -> list:
+    """IS3: the (sealed, body) pairs a bounded app is provisioned with: `bring`, after a ceiling when it brings none,
+    listing `app_bodies`, the floor tables of `floors` and every table `bring` holds, and before an action floor for command class 10, which no test
+    asks, read with the layout the app is built with (`stale`), when it brings none. Signed by the first `threshold`
+    install keys."""
+    from integrations.cfs.ground import provision
+    bring = [(bytes(sealed), bytes(data)) for sealed, data in bring]
+    signers = tuple(install[:threshold])
+    held = {_artifact(sealed) for sealed, _data in bring}
+    out = list(bring)
+    if "install.floor" not in held:
+        quiet_floor = install_of("install.floor", quiet(), signers=signers,
+                                 meta={"as": "cfs.table", "command": CMD, "layout": provision.domain(stale)})
+        out.append(quiet_floor)
+    if "install.ceiling" not in held:
+        tables = [data for sealed, data in out if _artifact(sealed) != "install.trust" and data]
+        out.insert(0, install_of("install.ceiling", base._ceiling(*app_bodies(), *floors().values(), *tables),
+                                 signers=signers))
+    return out
+
+
+def app_held(brought) -> str:
+    """The harness's `held` line for an app provisioned with `brought`: the envelope id of its floor, fallback policy
+    and ceiling, or "-" each."""
+    ids = {_artifact(sealed): env.envelope_id(env.unseal(sealed)[0]) for sealed, _data in brought}
+    return "held " + " ".join(ids.get(kind, "-") for kind in ("install.floor", "install.fallback", "install.ceiling"))
+
+
+def install_of(artifact: str, table_body: bytes, **args) -> tuple:
+    """`install`, as (sealed, body) bytes."""
+    sealed, data = install(artifact, table_body, **args)
+    return bytes.fromhex(sealed), bytes.fromhex(data)
+
+
+def app_head(*, install=(), stale=0, bring=(), operators=(), threshold=2, seed=None, bounds=True) -> list:
+    """The lines that build the app: its authority, instance seed, anchor and staleness bound, and the statements it is
+    provisioned with. With `bounds` it holds the bounds a release needs (IS3, `app_brought`), under the install keys
+    J and K when `install` names none."""
     from integrations.cfs.ground import table
+    if bounds:
+        if not install:
+            install, threshold = ("J", "K"), 2
+        bring = app_brought(install=install, threshold=threshold, bring=bring, stale=stale)
     lines = [f"authority {_public('A').hex()}", f"instance {seed or base.INSTANCE_SEED}",
              f"anchor {app_anchor(install=install, stale=stale, operators=operators, threshold=threshold).hex()}",
              f"stale {stale}"]
@@ -988,7 +1106,7 @@ def test_d9_a_table_offered_on_the_bus_loads_through_the_table_service_and_an_ol
              *release_lines(third, 1, 30, now=N + 5, commit=False), "state", "seal 2000"]
     out = app_run(app, tmp_path / "a", lines)
     done = steps(out)
-    assert [(one["event"], one["cause"]) for one in done[0][0]] == [("provisioned", None)]
+    assert [(one["event"], one["cause"]) for one in done[0][0]] == [("provisioned", "dist:install-widened")]   # IS3
     states = [line for line in out if line.startswith("state")]
     services = [line for line in out if line.startswith("service")]
     refused = [one for records, _flags in done for one in records if one["event"] == "refused"]
@@ -1004,10 +1122,7 @@ def test_d9_a_table_offered_on_the_bus_loads_through_the_table_service_and_an_ol
     assert [(one["kind"], one["receipted"], one["receipt"]) for one in made] == [(0, 1, 0), (1, 1, 1), (0, 1, 2),
                                                                                 (0, 1, 3)]
     assert [line for line in out if line.startswith("sealed")] == ["sealed 0", "sealed 0"]
-    keys = tmp_path / "keys"
-    keys.mkdir()
-    (keys / "authority.pub").write_bytes(_public("A"))
-    (keys / "instance.pub").write_bytes(_public("I"))
+    keys = _ground_keys(tmp_path, app_anchor(install=("J", "K")))      # the install keys of the app's bounds (IS3)
     summary = downlink.verify(downlink.fetch(tmp_path / "a" / "run", tmp_path / "ground"), keys)
     assert summary["receipts"] == 4 and summary["disagree"] == 0 and summary["cases"] == 2
     assert [one["leaves"] for one in summary["roots"]] == [3, 4]
@@ -1045,14 +1160,41 @@ def test_case_025_the_cfs_app_with_its_store_lost_locks_by_default_and_admits_fr
     assert decisions(out)[-1]["receipted"] == 1 and decisions(out)[-1]["kind"] == 0
 
 
+def _bounded_floor_app():
+    """The modelled cFS app built with a layout, test_cfs_dist.py's CfsFloor, provisioned with a ceiling listing
+    `app_bodies` and the quiet floor, and the quiet floor in the layout document form the Python machine reads (IS3)."""
+    from integrations.cfs.tests.test_cfs_dist import CFS_LAYOUT, CfsFloor
+    from prismpath.distribution import install as dist_install
+    from prismpath.distribution import kinds
+
+    class BoundedFloorApp(CfsFloor):
+        def bound_sets(self) -> list:
+            listed = dist_install.ceiling_body([*app_bodies(), quiet()])
+            return (self.install_set(dist_install.CEILING, {kinds.POLICY_LIST: listed}, 1)
+                    + self.install_set(dist_install.FLOOR, {"cfs.table": quiet()}, 1, widens=True,
+                                       metas={"cfs.table": {"command": CMD}}, layout=CFS_LAYOUT))
+    return BoundedFloorApp
+
+
+def _masked(item: str) -> str:
+    """One signed state record, its signature checked under the instance key, with the signature dropped and the
+    install id of its type 3 entry zeroed (H10)."""
+    base._read21(item)
+    raw = bytearray.fromhex(item)
+    x = int.from_bytes(raw[146:148], "little")
+    if x:
+        raw[151:167] = bytes(16)
+    return raw[:148 + x].hex()
+
+
 def _python_app(tmp_path, script, *, hold):
     """The Python machine on a modelled cFS app, through the steps the app's harness runs, each step's records."""
-    from integrations.cfs.tests.test_cfs_dist import CfsPep
     from prismpath.distribution.pep import PepRefused
     out, point = [], None
     for op, *args in script:
         if op == "start":
-            point = CfsPep(tmp_path, clock=_dist.Clock(args[0]), expiry_response="hold" if hold else "refuse")
+            point = _bounded_floor_app()(tmp_path, clock=_dist.Clock(args[0]),
+                                         expiry_response="hold" if hold else "refuse")
         elif op == "reset":
             point.clock.now = args[0]
             try:
@@ -1111,7 +1253,9 @@ def test_case_106_107_108_109_110_the_cfs_app_answers_expiry_as_the_python_machi
     hold mark on every receipt in a case of its own and an event when it begins and ends; a held app refuses a table
     below the floor, an expired one and a larger one without a statement, refuses a rollback with dist:held, takes a
     release that passes every rule with bit 5 clear, lapses with dist:revoked at a revocation, and locks with
-    dist:floor-lost when its store is lost. Every signed record is the Python machine's, byte for byte."""
+    dist:floor-lost when its store is lost. Every signed record is the Python machine's, byte for byte but for the
+    install id: both hold their bounds (IS3), and the app reads its action floor with its own layout document, which
+    the Python machine holds in its own form, so their install records differ."""
     table, _gen = _modules()
     from integrations.cfs.ground import downlink, reference
     first, second, third = app_table(version=1), app_table(version=2), app_table([rule(2), rule(3)], version=3)
@@ -1145,7 +1289,8 @@ def test_case_106_107_108_109_110_the_cfs_app_answers_expiry_as_the_python_machi
     for k, group in enumerate(groups):
         c_groups.append([item for line in record_lines[cursor:cursor + len(group)] for item in line.split()[1:]])
         cursor += len(group) + (k in proposals)
-    assert c_groups == python                                            # every signed record, byte for byte
+    masked = [[_masked(item) for item in group] for group in c_groups]
+    assert masked == [[_masked(item) for item in group] for group in python]     # every record, but the install id
     events = [(one["event"], one["cause"], one["held"]) for line in record_lines for one in _recs(line)]
     made = decisions(out)
     if hold:
@@ -1164,10 +1309,7 @@ def test_case_106_107_108_109_110_the_cfs_app_answers_expiry_as_the_python_machi
     lost_flags = [line.split()[1:] for line in lost_out if line.startswith("step")]
     assert decisions(lost_out)[-1]["receipted"] == 0 and lost_flags[-2][3] == "1"   # the store lost: locked (Q5)
     assert decisions(lost_out)[-1]["cause"] == causes.code("dist:floor-lost")
-    keys = tmp_path / "keys"
-    keys.mkdir()
-    (keys / "authority.pub").write_bytes(_public("A"))
-    (keys / "instance.pub").write_bytes(_public("I"))
+    keys = _ground_keys(tmp_path, app_anchor(install=("J", "K")))      # the install keys of the app's bounds (IS3)
     summary = downlink.verify(downlink.fetch(tmp_path / "app" / "run", tmp_path / "ground"), keys)
     assert summary["disagree"] == 0 and summary["receipts"] == (3 if hold else 2)
 
@@ -1182,7 +1324,7 @@ def test_case_226_a_cfs_app_that_loses_the_file_of_its_install_record_uses_the_c
     floor = install("install.floor", floors()["one"])
     fallback = install("install.fallback", floors()["fallback"])
     brought = [(bytes.fromhex(sealed), bytes.fromhex(body_hex)) for sealed, body_hex in (floor, fallback)]
-    ids = f"held {base._envelope_id(floor[0])} {base._envelope_id(fallback[0])} -"
+    ids = app_held(app_brought(install=("J", "K"), bring=brought, stale=5))           # and the ceiling (IS3)
     head = app_head(install=("J", "K"), bring=brought, stale=5)          # the layout the floor names: a monitor, 5 s
     out = app_run(app, tmp_path / "copy", [*head, f"start 0 0 1 {N}", "held", "reset", "unlink install.ppd",
                                            "unlink floor.ppd", f"start 0 0 1 {N + 1}", "held",
@@ -1260,8 +1402,9 @@ def test_case_193_the_cfs_app_enacts_its_floor_and_fallback_and_writes_a_run_tha
     beat = out[out.index("state 1 1 1 0 0 1") - 2]
     overrides = downlink.read_state_record(bytes.fromhex(beat.split()[-1]), _public("I"))
     assert (overrides["answers"], overrides["overrides"]) == (3, 2)
+    applied = app_brought(install=("J", "K", "L"), bring=pairs[:2], stale=5) + pairs[2:]   # the ceiling first (IS3)
     assert [line for line in out if line.startswith("held")] == [
-        f"held {base._envelope_id(floor_two[0])} {base._envelope_id(fallback[0])} -"]
+        f"held {base._envelope_id(floor_two[0])} {base._envelope_id(fallback[0])} {env.envelope_id(env.unseal(applied[0][0])[0])}"]
     assert "sealed 0" in out
     run = tmp_path / "a" / "run"
     assert reference.bases(run) == [
@@ -1277,7 +1420,7 @@ def test_case_193_the_cfs_app_enacts_its_floor_and_fallback_and_writes_a_run_tha
     window = N // 60 * 60
     assert (run / "rates.jsonl").read_bytes() == reference.rate_line(0, window, 1, leaf[("floor.v1.4", 0)]) + \
         reference.rate_line(0, window, 2, leaf[("floor.v1.6", 0)])
-    assert (run / "install.jsonl").read_bytes() == reference.install_lines(pairs)
+    assert (run / "install.jsonl").read_bytes() == reference.install_lines(applied)
     manifest = canon2.loads((run / "run.json").read_bytes().rstrip(b"\n"))
     assert manifest["install_trust_seq"] == 1
     images = [canon2.loads(line) for line in core_evidence._lines(run / "images.jsonl")]
@@ -1336,29 +1479,26 @@ def test_case_193_a_floor_allow_under_the_fallback_policy_has_its_would_line(app
     assert (summary["receipts"], summary["cases"], summary["disagree"]) == (3, 3, 0)
 
 
-def test_a_cfs_app_run_with_no_install_statements_verifies_exactly_as_before(app, tmp_path):
-    """RC4: an app that holds no install statement writes install.jsonl and rates.jsonl empty, names neither in
-    run.json, and its run verifies with no install key pinned, as a run of the app before RC4 did."""
+def test_a_cfs_app_run_with_no_install_statements_takes_no_release_and_verifies(app, tmp_path):
+    """RC4, IS3: an app that holds no install statement takes no release, each envelope of it and its commit
+    dist:bounds-missing, and refuses every proposal unreceipted with dist:policy-lapsed. It writes install.jsonl and
+    rates.jsonl empty, names neither in run.json, and its run verifies with no install key pinned."""
     from integrations.cfs.ground import downlink
     from prismpath.kernel import canon2
-    from prismpath.ledgers import core_evidence
-    out = app_run(app, tmp_path / "a", [*app_head(), f"start 0 0 1 {N}", *release_lines(app_table(), 1, 10),
+    out = app_run(app, tmp_path / "a", [*app_head(bounds=False), f"start 0 0 1 {N}", *release_lines(app_table(), 1, 10),
                                         f"propose {payload(3)} 1 - {N}", f"propose {payload(1, slew=30)} 1 - {N}",
                                         f"seal {TIME_US}"])
     assert "sealed 0" in out
+    refused = [one["cause"] for records, _flags in steps(out) for one in records if one["event"] == "refused"]
+    assert refused == ["dist:bounds-missing"] * 3                     # the widening statement, the table, the commit
+    assert [(one["receipted"], one["cause"]) for one in decisions(out)] == [(0, causes.code("dist:policy-lapsed"))] * 2
     run = tmp_path / "a" / "run"
     assert (run / "install.jsonl").read_bytes() == b"" and (run / "rates.jsonl").read_bytes() == b""
     manifest = canon2.loads((run / "run.json").read_bytes().rstrip(b"\n"))
     assert set(manifest) == {"authority_key_id", "cases", "cases_sha256", "decider", "excluded", "format",
                              "images_sha256", "instance_key_id", "receipts"}
-    assert all("basis" not in canon2.loads(line) for line in core_evidence._lines(run / "cases.jsonl"))
-    keys = _ground_keys(tmp_path)
-    summary = downlink.verify(downlink.fetch(run, tmp_path / "ground"), keys)
-    assert summary["receipts"] == 2 and summary["disagree"] == 0 and summary["cases"] == 1
-    direct = core_evidence.verify(tmp_path / "ground", sample=None, pin_authority=keys / "authority.pub",
-                                  pin_instance=keys / "instance.pub")
-    assert {key: direct[key] for key in ("receipts", "cases", "root")} == {
-        key: summary[key] for key in ("receipts", "cases", "root")}
+    summary = downlink.verify(downlink.fetch(run, tmp_path / "ground"), _ground_keys(tmp_path))
+    assert summary["receipts"] == 0 and summary["disagree"] == 0
 
 
 # ------------------------------------------------------------------ OP1 to OP4 in the cFS app
@@ -1430,14 +1570,14 @@ def test_case_220_a_cfs_app_opens_a_floor_escalation_and_enacts_an_operator_answ
     assert len(answered) == 1 and answered[0][1] == receipt and answered[0][2:6] == ["1", "0", "2", request.hex()]
     assert [flags[8:10] for _records, flags in done if flags[8]] == [[1, 1]]
     run = tmp_path / "b" / "run"
-    floor_id = core_evidence.canon2.loads(core_evidence._lines(run / "install.jsonl")[0])
-    floor_id = env.envelope_id(env.unseal(bytes.fromhex(floor_id["sealed"]))[0])
+    statements = [canon2.loads(line) for line in core_evidence._lines(run / "install.jsonl")]
+    floor_id = next(env.envelope_id(env.unseal(bytes.fromhex(one["sealed"]))[0]) for one in statements
+                    if _artifact(bytes.fromhex(one["sealed"])) == "install.floor")
     assert reference.bases(run) == [("floor.v1.1", "floor", True, 1), ("would.v1.2", "release", False, 1),
                                     ("operator.v1.3", "operator", True, 1)]
     assert reference.operator_cases(run) == [("operator.v1.3", answered[0][0], floor_id, reference.reading_bytes(request))]
     assert (run / "escalations.jsonl").read_bytes() == reference.escalation_lines([_escalation_doc(2, N)])
-    statements = [canon2.loads(line) for line in core_evidence._lines(run / "install.jsonl")]
-    assert len(statements) == 2 and env.envelope_id(env.unseal(bytes.fromhex(statements[1]["sealed"]))[0]) == answered[0][0]
+    assert len(statements) == 3 and env.envelope_id(env.unseal(bytes.fromhex(statements[-1]["sealed"]))[0]) == answered[0][0]
     receipts = [canon2.loads(line) for line in core_evidence._lines(run / "receipts.jsonl")]
     assert (receipts[-1]["case"], receipts[-1]["decision"], receipts[-1]["target"]) == ("operator.v1.3", "route", "allow")
     images = [canon2.loads(line) for line in core_evidence._lines(run / "images.jsonl")]
@@ -1684,11 +1824,11 @@ def test_an_anchor_part_no_copy_holds_locks_the_pep_and_keeps_what_it_holds(hc):
     its first copy unreadable the PEP reads the second and reports nothing. With no copy of it while its other parts
     are held, the PEP is not one never provisioned, which would believe nothing it held: it is locked, reports
     dist:install-lost, keeps its floor, its release and its install record, and the older forms stay refused."""
-    floor = install("install.floor", floors()["one"])
-    out = run(hc, [*node(), *base._anchor(bring=[floor]), f"provision {S} {N}", *release(release_body(), 1),
+    ceiling, floor = cbounds(floor=floors()["one"])
+    out = run(hc, [*node(), *base._anchor(bring=[ceiling, floor]), f"provision {S} {N}", *release(release_body(), 1),
                    "lose anchor", f"restart {N}", "held", f"ask {N} {regs(3)} -", "drop anchor", f"restart {N + 1}",
                    "held", f"ask {N + 1} {regs(3)} -", f"legacy {S}"])
-    held = f"held {base._envelope_id(floor[0])} - -"
+    held = f"held {base._envelope_id(floor[0])} - {base._envelope_id(ceiling[0])}"
     assert out[4] == "records" and out[5] == held and ask(out[6])["basis"] == "floor"     # the second copy read
     restarted = _recs(out[7])
     assert [(one["event"], one["cause"]) for one in restarted] == [("refused", "dist:install-lost")]
@@ -1752,7 +1892,7 @@ def _app_installed():
     floor = install("install.floor", floors()["one"])
     fallback = install("install.fallback", floors()["fallback"])
     brought = [(bytes.fromhex(sealed), bytes.fromhex(body_hex)) for sealed, body_hex in (floor, fallback)]
-    ids = f"held {base._envelope_id(floor[0])} {base._envelope_id(fallback[0])} -"
+    ids = app_held(app_brought(install=("J", "K"), bring=brought, stale=5))           # and the ceiling (IS3)
     return app_head(install=("J", "K"), bring=brought, stale=5), ids
 
 

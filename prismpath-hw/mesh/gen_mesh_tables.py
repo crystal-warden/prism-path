@@ -21,7 +21,7 @@ are what the node is built with.
 
 The keys live beside this file, each a raw 32 byte seed and gitignored, made on first run: `authority_ed25519.key`
 and `controller_ed25519.key`. Only their public keys are baked into the firmware. `Signer` seals releases, trust
-statements, install statements and controller statements with them for the harness and the simulated mesh.
+statements, install floors and ceilings and controller statements with them for the harness and the simulated mesh.
 
     python gen_mesh_tables.py [--fresh SECONDS] [--install-key HEX ...] [--threshold N]   # -> main/tables.h
 """
@@ -205,6 +205,22 @@ class Signer:
             "expires": 0, "format": env.FORMAT, "meta": meta,
             "not_before": NOT_BEFORE, "policy_sha256": policy, "release": env.release_id([("policy.ppt", policy)]),
             "replaces": "", "seq": seq, "stream": self.stream, "targets": ["mesh"], "widens": True})
+        return env.seal(envelope_bytes, self.install), body
+
+    def ceiling(self, bodies: Sequence[bytes], seq: int = 1) -> tuple:
+        """A ceiling (section 21, IS1, CL1) listing the tables `bodies` by their hashes, signed by every install key
+        the signer holds."""
+        body = canon.canon2_bytes({"bodies": sorted({canon.sha256_hex(table) for table in bodies}),
+                                   canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-ceiling/1"})
+        policy = canon.sha256_hex(body)
+        # written as a document here, as the floor is, with the release id of E10 over the `as` kind `policy.list`,
+        # which env.release_id does not take
+        release = canon.sha256_hex(canon.canon2_bytes([["policy.list", policy]]))
+        envelope_bytes = canon.canon2_bytes({
+            "artifact": "install.ceiling", "body_sha256": policy, "body_size": len(body),
+            canon.ENCODING_KEY: canon.CANON2, "expires": 0, "format": env.FORMAT, "meta": {"as": "policy.list"},
+            "not_before": NOT_BEFORE, "policy_sha256": policy, "release": release,
+            "replaces": "", "seq": seq, "stream": self.stream, "targets": ["mesh"], "widens": False})
         return env.seal(envelope_bytes, self.install), body
 
 

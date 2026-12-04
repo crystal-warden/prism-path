@@ -15,7 +15,7 @@ the hash of its reading domain.
 | `main/ppt_mesh.c` | The board: NVS on two partitions, ESP-NOW, UART0 and `esp_timer` around `mesh_node.c` |
 | `main/tables.h` | Written by `gen_mesh_tables.py`: the anchor (authority key, controller key, `fresh`, stream, an install member when given), the layout and the domain |
 | `main/Kconfig.projbuild` | `CONFIG_PPT_MESH_EXPIRY_HOLD`, the expiry response (X6). Off is REFUSE |
-| `gen_mesh_tables.py` | The anchor, the layout, policies A and B and an action floor, and `Signer`, which seals releases, widening statements, trust statements, controller statements and install floors |
+| `gen_mesh_tables.py` | The anchor, the layout, policies A and B and an action floor, and `Signer`, which seals releases, widening statements, trust statements, controller statements and install floors and ceilings |
 | `mesh_checks.py` | The seven checks, written once over a fleet of nodes |
 | `host/mesh_sim.c`, `host/sim_fleet.py` | `mesh_node.c` built for the host: three simulated nodes, each with two in-memory NVS media, on one in-memory radio, and their Python driver |
 | `board_run.py` | The seven checks on the boards, called by `../fleet/run.py` |
@@ -37,7 +37,8 @@ its own instance key; release B staged and committed on all three, which flip to
 with `sig:invalid`; a replay of A refused with `dist:seq-replay` before and after a reset; A after B without a
 widening statement refused with `dist:widening-unsigned`; a revocation applied and the revoked release refused;
 and an expired release refused by default while a node built with HOLD keeps deciding with the hold bit set and
-drops to no policy on the revocation.
+drops to no policy on the revocation. The checks first deliver a floor and a ceiling under the install keys, so
+the board pass must flash install keys.
 
 `prismpath/tests/test_mesh_firmware.py` runs them on the simulated mesh, with no board and no ESP-IDF, and adds
 controller statements in frames of type 6 with freshness, an action floor over the radio, the install parts read

@@ -64,6 +64,7 @@
 #define PP_CAUSE_FLOOR_BROAD 167          /* dist:floor-broad */
 #define PP_CAUSE_ANSWER_UNBOUND 168       /* dist:answer-unbound */
 #define PP_CAUSE_SAVE_FAILED 170          /* dist:save-failed */
+#define PP_CAUSE_BOUNDS_MISSING 173       /* dist:bounds-missing */
 
 /* ------------------------------------------------------------------ bounds */
 #define PP_MAX_ENVELOPE 2048  /* E6 */
