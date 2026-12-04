@@ -731,53 +731,117 @@ def zone_reach(call: Any, reading: Dict[str, Any], config: Config) -> str:
     return "protected" if "protected" in answers else ("unknown" if "unknown" in answers else "none")
 
 
-CC_FIELDS = ("cc_certainty", "cc_engine_agreement")      # the Context Cloud point's evidence fields
+CC_FIELDS = ("cc_certainty", "cc_engine_agreement", "cc_engine_disagreement")  # the Context Cloud point's evidence fields
 _CC_RANK = {"none": 0, "likely": 1, "certain": 2}       # the closed list of answers besides `unknown`
+_CC_MAX_ENGINES = 63
+_DISAGREEMENT_EDGE_KEYS = ("caller", "call", "file", "line", "col", "target")
 
 
-def zone_evidence(call: Any, reading: Dict[str, Any], config: Config) -> Dict[str, Any]:
-    """`zone_reach`, `cc_certainty` and `cc_engine_agreement` of a call that was read, for a policy that reads the
-    Context Cloud fields: every path `zone_reach` asks about is asked once, through the point's `facts`, so the three
-    come from one answer per path and never from two calls that could disagree. Over several paths `zone_reach`
-    combines as `zone_reach` does, and `cc_certainty` and `cc_engine_agreement` are the paths' common answer, or their
-    restrictive values (`unknown`, 0) when the paths disagree. A call that changes no file reads `none`, `none` and 0; one whose paths cannot be
-    asked, a point with no `facts`, an answer outside the closed lists, or an error read `unknown`, `unknown` and 0."""
+def clean_engine_disagreements(raw: Any) -> Tuple[Dict[str, Any], ...]:
+    """Validate and merge `engine_disagreements` from point stats into a deterministic tuple of entries."""
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    by_engine: Dict[str, List[Dict[str, Any]]] = {}
+    seen: Dict[str, set] = {}
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("engine"), str) or not item["engine"]:
+            continue
+        raw_edges = item.get("edges")
+        if not isinstance(raw_edges, (list, tuple)):
+            continue
+        edges: List[Dict[str, Any]] = []
+        ok = True
+        for edge in raw_edges:
+            if not isinstance(edge, dict) or not set(_DISAGREEMENT_EDGE_KEYS) <= set(edge):
+                ok = False
+                break
+            if any(not isinstance(edge[k], str) for k in ("caller", "call", "file", "target")):
+                ok = False
+                break
+            if any(isinstance(edge[k], bool) or not isinstance(edge[k], int) or edge[k] < 0 for k in ("line", "col")):
+                ok = False
+                break
+            edges.append({k: edge[k] for k in _DISAGREEMENT_EDGE_KEYS})
+        if not ok:
+            continue
+        engine = item["engine"]
+        bucket = by_engine.setdefault(engine, [])
+        keys = seen.setdefault(engine, set())
+        for edge in edges:
+            key = (edge["caller"], edge["call"], edge["file"], edge["line"], edge["col"], edge["target"])
+            if key not in keys:
+                keys.add(key)
+                bucket.append(edge)
+    return tuple(
+        {"engine": engine, "edges": sorted(by_engine[engine],
+         key=lambda e: (e["file"], e["line"], e["col"], e["caller"], e["call"], e["target"]))}
+        for engine in sorted(by_engine)
+    )
+
+
+def zone_evidence_details(call: Any, reading: Dict[str, Any], config: Config) -> Tuple[Dict[str, Any], Tuple[Dict[str, Any], ...]]:
+    """(`zone_evidence`, `engine_disagreements`) for a call that was read. Every path `zone_reach` asks about is
+    asked once through `point.facts`, so the four fields and any disagreeing engine records come from one answer
+    per path."""
     tool, args = reading["tool"], call.get("args", {}) if isinstance(call, dict) else {}
-    unknown = {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0}
+    unknown = {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0,
+               "cc_engine_disagreement": _CC_MAX_ENGINES}
     args = args if isinstance(args, dict) else {}
     if tool in ("write_file", "delete_path"):
         raws = [args.get("path", ".")]
     elif tool == "run_command" and reading.get("command_class") == "mutating":
         if not isinstance(args.get("argv"), list):
-            return unknown      # a reading the hazard scan made of a command the classifier could not split
+            return unknown, ()      # a reading the hazard scan made of a command the classifier could not split
         raws = _path_like_args(args["argv"][1:])
     else:
-        return {"zone_reach": "none", "cc_certainty": "none", "cc_engine_agreement": 0}
+        return {"zone_reach": "none", "cc_certainty": "none", "cc_engine_agreement": 0,
+                "cc_engine_disagreement": 0}, ()
     queried = [raw for raw in raws if path_ok(raw)]
     point = config.zones
     if not queried or point is None or not hasattr(point, "facts"):
-        return unknown
+        return unknown, ()
     from prismpath.ports.information import Change
-    reaches, certainties, agreements = [], [], []
+    reaches, certainties, agreements, disagreements = [], [], [], []
+    raw_details: List[Dict[str, Any]] = []
     for raw in queried:
         try:
-            readings = point.facts(Change(raw, config), getattr(point, "budget_s", 0.1)).readings
-            reach, certainty, agreement = (readings.get("zone_reach"), readings.get("cc_certainty"),
-                                           readings.get("cc_engine_agreement"))
+            evidence = point.facts(Change(raw, config), getattr(point, "budget_s", 0.1))
+            readings = evidence.readings
+            reach, certainty, agreement, disagreement = (
+                readings.get("zone_reach"), readings.get("cc_certainty"),
+                readings.get("cc_engine_agreement"), readings.get("cc_engine_disagreement"))
         except Exception:   # noqa: BLE001 - a point that fails says nothing
-            return unknown
+            return unknown, clean_engine_disagreements(raw_details)
+        if isinstance(evidence.stats, dict) and evidence.stats.get("engine_disagreements"):
+            raw_details.extend(evidence.stats["engine_disagreements"])
         if reach not in ("none", "protected", "unknown") or certainty not in (*_CC_RANK, "unknown") \
-                or isinstance(agreement, bool) or not isinstance(agreement, int) or not 0 <= agreement <= 63:
-            return unknown
+                or isinstance(agreement, bool) or not isinstance(agreement, int) or not 0 <= agreement <= _CC_MAX_ENGINES \
+                or isinstance(disagreement, bool) or not isinstance(disagreement, int) \
+                or not 0 <= disagreement <= _CC_MAX_ENGINES:
+            return unknown, clean_engine_disagreements(raw_details)
         reaches.append(reach)
         certainties.append(certainty)
         agreements.append(agreement)
+        disagreements.append(disagreement)
     reach = "protected" if "protected" in reaches else ("unknown" if "unknown" in reaches else "none")
     # Paths that disagree read the restrictive values: the dominance check orders only the restrictive value below the
     # others, so a combined answer that is any other value could be decided more permissively than one of its paths
     certainty = certainties[0] if len(set(certainties)) == 1 else "unknown"
     agreement = agreements[0] if len(set(agreements)) == 1 else 0
-    return {"zone_reach": reach, "cc_certainty": certainty, "cc_engine_agreement": agreement}
+    disagreement = disagreements[0] if len(set(disagreements)) == 1 else _CC_MAX_ENGINES
+    return {"zone_reach": reach, "cc_certainty": certainty, "cc_engine_agreement": agreement,
+            "cc_engine_disagreement": disagreement}, clean_engine_disagreements(raw_details)
+
+
+def zone_evidence(call: Any, reading: Dict[str, Any], config: Config) -> Dict[str, Any]:
+    """`zone_reach`, `cc_certainty`, `cc_engine_agreement` and `cc_engine_disagreement` of a call that was read, for a
+    policy that reads the Context Cloud fields: every path `zone_reach` asks about is asked once, through the point's
+    `facts`, so the four come from one answer per path and never from two calls that could disagree. Over several
+    paths `zone_reach` combines as `zone_reach` does, and the other three are the paths' common answer, or their
+    restrictive values (`unknown`, 0, 63) when the paths disagree. A call that changes no file reads `none`, `none`,
+    0 and 0; one whose paths cannot be asked, a point with no `facts`, an answer outside the closed lists, or an error
+    read `unknown`, `unknown`, 0 and 63."""
+    return zone_evidence_details(call, reading, config)[0]
 
 
 def zone_of(call: Any, reading: Dict[str, Any], config: Config) -> Tuple[str, str]:

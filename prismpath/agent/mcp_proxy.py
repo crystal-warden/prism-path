@@ -192,17 +192,20 @@ class Governor:
         try:
             from prismpath.agent import zones as zone_module
             # the zone point the hook reads, with the manifest's protected names and Context Cloud requirements
-            config = classifier.Config.for_workspace(
-                self.workspace, zones=zone_module.information_point(self.home, self.policy.image, self.workspace))
+            point = zone_module.information_point(self.home, self.policy.image, self.workspace)
+            config = classifier.Config.for_workspace(self.workspace, zones=point)
             call = mcp_map.classifier_call(params, self.server_cwd)
             reading = classifier.classify(call, config)
+            disagreements = classifier.clean_engine_disagreements(
+                point.stats.get("engine_disagreements") if isinstance(getattr(point, "stats", None), dict) else None)
         except Exception as exc:   # noqa: BLE001
             return Outcome("refuse", failure=f"the call could not be decided ({type(exc).__name__}: {exc})")
-        from prismpath.agent import dist_kind as agent_home
+        from prismpath.agent import dist_kind as agent_home, run as run_module
         # the governor decides and writes the receipt before anything is forwarded; a receipt that is not durable is a
         # refusal. A home that follows a stream is told the reading for its heartbeat, after the decision.
         return onion_governor.Governor(self.policy, self.run).decide(
-            reading, decided=lambda _decision: agent_home.note(self.home, reading), subject="call")
+            reading, extras=run_module.Extras(engine_disagreements=disagreements) if disagreements else None,
+            decided=lambda _decision: agent_home.note(self.home, reading), subject="call")
 
     def text(self, outcome: Outcome) -> str:
         if outcome.failure:

@@ -123,6 +123,30 @@ UNCOVERED_FLAGS = ("--allow-host", "--local-model", "--max-processes", "--ro")
 _GRANT_ID = re.compile(r"[0-9a-f]{32}(?:[0-9a-f]{32})?")     # an older grant's id, or a grant envelope's id
 
 
+_DISAGREEMENT_EDGE_KEYS = {"caller", "call", "file", "line", "col", "target"}
+
+
+def _valid_engine_disagreements(items: Any) -> bool:
+    if not isinstance(items, list) or not items:
+        return False
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"engine", "edges"}:
+            return False
+        if not isinstance(item["engine"], str) or not item["engine"]:
+            return False
+        edges = item["edges"]
+        if not isinstance(edges, list):
+            return False
+        for edge in edges:
+            if not isinstance(edge, dict) or set(edge) != _DISAGREEMENT_EDGE_KEYS:
+                return False
+            if any(not isinstance(edge[k], str) for k in ("caller", "call", "file", "target")):
+                return False
+            if any(isinstance(edge[k], bool) or not isinstance(edge[k], int) or edge[k] < 0 for k in ("line", "col")):
+                return False
+    return True
+
+
 @dataclass(frozen=True)
 class Extras:
     """What a journal line carries beside its reading and receipt. Each field is optional and is kept on the line
@@ -139,7 +163,9 @@ class Extras:
     presented. `routes_sha256` and `hosts_sha256` are the digests of the gateway's route table and of the egress
     proxy's allowed host list, so that `verify` reports which table or list the receipts were decided under.
     `uncovered` names the `prismpath agent run` flags the signed policy does not cover (`UNCOVERED_FLAGS`) that the
-    run was started with, so a receipt decided in a run the policy does not fully describe says so on its line."""
+    run was started with, so a receipt decided in a run the policy does not fully describe says so on its line.
+    `engine_disagreements` records each Context Cloud second engine that disagreed with the answer and the edges it
+    disagreed on, so the disagreement is kept on the decision's journal line."""
     sandbox_profile: Optional[str] = None
     sandbox_backend: Optional[str] = None
     tool_use_id: Optional[str] = None
@@ -147,9 +173,10 @@ class Extras:
     routes_sha256: Optional[str] = None
     hosts_sha256: Optional[str] = None
     uncovered: Optional[tuple] = None
+    engine_disagreements: Optional[tuple] = None
 
     #: the keys a journal line may hold beside `i`, `reading` and `receipt`
-    KEYS = ("sandbox", "tool_use_id", "grant", *BOUND_DIGESTS, "uncovered")
+    KEYS = ("sandbox", "tool_use_id", "grant", *BOUND_DIGESTS, "uncovered", "engine_disagreements")
 
     def apply(self, entry: Dict[str, Any]) -> None:
         """Add the given extras to the journal line `entry`."""
@@ -166,6 +193,11 @@ class Extras:
                 entry[key] = getattr(self, key)
         if self.uncovered:
             entry["uncovered"] = sorted(set(self.uncovered))
+        if self.engine_disagreements:
+            entry["engine_disagreements"] = [
+                {"engine": item["engine"], "edges": [dict(edge) for edge in item["edges"]]}
+                for item in self.engine_disagreements
+            ]
 
     @staticmethod
     def valid(entry: Dict[str, Any]) -> bool:
@@ -190,6 +222,8 @@ class Extras:
         if "grant" in entry and not (isinstance(grant, dict) and set(grant) == {"grant_id", "grant_sha256"}
                                      and _GRANT_ID.fullmatch(str(grant["grant_id"]))
                                      and _HEX64.fullmatch(str(grant["grant_sha256"]))):
+            return False
+        if "engine_disagreements" in entry and not _valid_engine_disagreements(entry["engine_disagreements"]):
             return False
         return True
 
