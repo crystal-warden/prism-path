@@ -35,12 +35,13 @@ def test_every_point_has_the_port_shape_and_a_restrictive_value_for_each_field(p
     assert all(point.restrictive[f] in point.fields[f] for f in point.fields)
 
 
-def test_the_five_facts_and_the_two_certainty_fields_are_fields_of_four_points_and_no_name_is_declared_twice():
+def test_the_five_facts_and_the_three_certainty_fields_are_fields_of_four_points_and_no_name_is_declared_twice():
     found = catalog.evidence_fields()
     assert {n: f.point for n, f in found.items()} == {
         "edit_kind": "parse", "behaviour_preserving": "parse", "tests_pass": "tests",
         "touches_protected": "cc_graph", "adds_protected_reference": "cc_graph",
-        "cc_certainty": "contextcloud", "cc_engine_agreement": "contextcloud"}
+        "cc_certainty": "contextcloud", "cc_engine_agreement": "contextcloud",
+        "cc_engine_disagreement": "contextcloud"}
     assert sum(len(set(c.fields) - set(getattr(c, "classifier_fields", ()))) for c in catalog.POINTS.values()) == len(found)
     assert not set(found) & set(agent_fields.by_name())
 
@@ -53,7 +54,8 @@ def test_the_restrictive_values_are_the_listed_ones():
         "touches_protected": ("bool", (False, True), True),
         "adds_protected_reference": ("bool", (False, True), True),
         "cc_certainty": ("category", ("none", "likely", "certain", "unknown"), "unknown"),
-        "cc_engine_agreement": ("int", tuple(range(64)), 0)}
+        "cc_engine_agreement": ("int", tuple(range(64)), 0),
+        "cc_engine_disagreement": ("int", tuple(range(64)), 63)}
 
 
 def test_a_name_that_is_no_point_is_refused():
@@ -626,21 +628,26 @@ def test_an_evidence_field_named_like_a_classifier_bool_or_int_is_a_clash(monkey
         profile.agent_domain(("parse",))
 
 
-# ------------------------------------------------------ the Context Cloud point's two fields (certainty, A6)
-CC_FIELDS = ("field.cc_certainty: category none|likely|certain|unknown\nfield.cc_engine_agreement: int min=0 max=63\n")
-CC_RULES = ('-> allow: when tool == "write_file" and cc_certainty == "none"\n'
+# ------------------------------------------------------ the Context Cloud point's three fields (certainty, A6)
+CC_FIELDS = ("field.cc_certainty: category none|likely|certain|unknown\n"
+             "field.cc_engine_agreement: int min=0 max=63\n"
+             "field.cc_engine_disagreement: int min=0 max=63\n")
+CC_RULES = ('-> allow: when tool == "write_file" and cc_certainty == "none" and cc_engine_disagreement == 0\n'
             '-> allow: when tool == "list_dir" and cc_engine_agreement >= 2\n-> allow: when tool == "read_file"\n')
 
 
 def test_a_policy_that_names_a_certainty_field_with_no_point_bound_is_refused_with_its_line():
     found = _found(_source(CC_FIELDS, CC_RULES))
-    assert [(line, "information point contextcloud" in message) for line, message in found] == [(8, True), (9, True)]
+    assert [(line, "information point contextcloud" in message) for line, message in found] == [
+        (8, True), (9, True), (10, True)]
     assert _found(_source(CC_FIELDS, CC_RULES), ("contextcloud",)) == []
 
 
 def test_the_engine_agreement_must_be_declared_over_the_points_range():
-    wrong = CC_FIELDS.replace("max=63", "max=10")
+    wrong = CC_FIELDS.replace("cc_engine_agreement: int min=0 max=63", "cc_engine_agreement: int min=0 max=10")
     assert [line for line, _m in _found(_source(wrong, CC_RULES), ("contextcloud",))] == [9]
+    wrong_dis = CC_FIELDS.replace("cc_engine_disagreement: int min=0 max=63", "cc_engine_disagreement: int min=0 max=10")
+    assert [line for line, _m in _found(_source(wrong_dis, CC_RULES), ("contextcloud",))] == [10]
     other = CC_FIELDS.replace("field.cc_engine_agreement: int min=0 max=63", "field.cc_engine_agreement: bool")
     assert "gives cc_engine_agreement as a int, not a bool" in _found(_source(other, '-> allow: when tool == "read_file"\n'), ("contextcloud",))[0][1]
     listed = _found(_source(CC_FIELDS.replace("none|likely|certain|unknown", "none|certain|likely|unknown"), CC_RULES),
@@ -652,7 +659,9 @@ def test_the_certainty_fields_are_in_the_domain_with_their_restrictive_defaults(
     domain = profile.agent_domain(("contextcloud",))
     assert domain.categories["cc_certainty"] == ("none", "likely", "certain", "unknown")
     assert "cc_engine_agreement" not in domain.categories                       # an int is declared by the source
+    assert "cc_engine_disagreement" not in domain.categories
     assert domain.defaults["cc_certainty"] == "unknown" and domain.defaults["cc_engine_agreement"] == 0
+    assert domain.defaults["cc_engine_disagreement"] == 63
     assert "zone_reach" in profile.AGENT_DOMAIN.categories and "cc_certainty" not in profile.AGENT_DOMAIN.categories
 
 
@@ -661,10 +670,14 @@ def test_a_policy_reads_the_certainty_fields_and_a_reading_without_them_reads_th
     loaded = agent_policy.Policy(compiled.image, ("contextcloud",))
     base = {"tool": "write_file", "path_scope": "workspace", "command_class": "none", "git_op": "none",
             "path_control": False, "net_dest": "none", "classifier_version": 3}
-    allowed = loaded.decide(loaded.reading_bytes({**base, "cc_certainty": "none", "cc_engine_agreement": 0})).runs
-    refused = loaded.decide(loaded.reading_bytes({**base, "cc_certainty": "certain", "cc_engine_agreement": 0})).runs
+    allowed = loaded.decide(loaded.reading_bytes({**base, "cc_certainty": "none", "cc_engine_agreement": 0,
+                                                  "cc_engine_disagreement": 0})).runs
+    disagreed = loaded.decide(loaded.reading_bytes({**base, "cc_certainty": "none", "cc_engine_agreement": 0,
+                                                    "cc_engine_disagreement": 1})).runs
+    refused = loaded.decide(loaded.reading_bytes({**base, "cc_certainty": "certain", "cc_engine_agreement": 0,
+                                                  "cc_engine_disagreement": 0})).runs
     lacking = loaded.decide(loaded.reading_bytes(base)).runs
-    assert allowed and not refused and not lacking          # a reading without the field is `unknown`, which no rule allows
+    assert allowed and not disagreed and not refused and not lacking          # a reading without the field is restrictive
     from prismpath.kernel.decision import OutsideDomain
     with pytest.raises(OutsideDomain, match="information point contextcloud"):
         agent_policy.Policy(compiled.image)
@@ -675,16 +688,18 @@ def test_a_policy_reads_the_certainty_fields_and_a_reading_without_them_reads_th
     '-> refuse agent:network: when cc_certainty == "certain"\n-> allow: when tool == "write_file"\n-> allow: when tool == "read_file"\n',
     '-> refuse agent:network: when cc_engine_agreement >= 2\n-> allow: when tool == "write_file"\n-> allow: when tool == "read_file"\n',
     '-> allow: when tool == "write_file" and cc_engine_agreement < 2\n-> allow: when tool == "read_file"\n',
+    '-> allow: when tool == "write_file" and cc_engine_disagreement >= 1\n-> allow: when tool == "read_file"\n',
+    '-> refuse agent:network: when cc_engine_disagreement == 1\n-> allow: when tool == "write_file"\n-> allow: when tool == "read_file"\n',
     '-> escalate agent:network: when cc_certainty == "likely"\n-> allow: when tool == "write_file" and cc_certainty == "none"\n'
     '-> allow: when tool == "read_file"\n'])
 def test_a_rule_that_treats_the_restrictive_value_more_permissively_than_another_value_is_refused(rules):
     found = _found(_source(CC_FIELDS, rules), ("contextcloud",))
     assert len(found) == 1 and "decided more permissively" in found[0][1] and "as allows" in found[0][1]
-    assert found[0][0] in (8, 9)
+    assert found[0][0] in (8, 9, 10)
 
 
 def test_rules_that_allow_on_named_values_pass_the_dominance_check():
-    rules = ('-> allow: when tool == "write_file" and cc_certainty in ["none", "likely"]\n'
+    rules = ('-> allow: when tool == "write_file" and cc_certainty in ["none", "likely"] and cc_engine_disagreement == 0\n'
              '-> allow: when tool == "list_dir" and cc_engine_agreement >= 2\n-> allow: when tool == "read_file"\n')
     assert _found(_source(CC_FIELDS, rules), ("contextcloud",)) == []
 

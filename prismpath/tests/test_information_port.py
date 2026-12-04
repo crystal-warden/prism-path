@@ -52,7 +52,7 @@ def test_a_fixed_point_answers_through_facts_and_through_reach(answer):
     point = zones.fixed(answer)
     evidence = point.facts(Change("src/a.py", None), 0.1)
     assert evidence.readings == {"zone_reach": answer, "cc_certainty": "none" if answer == "none" else "unknown",
-                                 "cc_engine_agreement": 0}
+                                 "cc_engine_agreement": 0, "cc_engine_disagreement": 0 if answer == "none" else 63}
     assert point.reach("src/a.py") == answer
     assert evidence.names == frozenset() and evidence.why == point.why
 

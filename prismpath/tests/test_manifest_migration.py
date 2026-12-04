@@ -35,7 +35,8 @@ DEFAULT_RULES = (POLICY / "agent_default.rules.md").read_text(encoding="utf-8")
 SIGNERS = [_dist.GEN.test_key("A")]
 WRITE_ALLOW = '-> allow: when tool in ["list_dir", "read_file", "write_file", "delete_path"] and path_scope == "workspace"'
 CC_FIELDS = ("field.cc_certainty: category none|likely|certain|unknown\n"
-             "field.cc_engine_agreement: int min=0 max=63\n")
+             "field.cc_engine_agreement: int min=0 max=63\n"
+             "field.cc_engine_disagreement: int min=0 max=63\n")
 
 
 def variant(fields: str = "", write_when: str = "", before: str = "") -> str:
@@ -338,7 +339,8 @@ class FakeCloud:
 
     def facts(self, change, budget_s):
         reach, names = self.reach_names(change.raw_path)
-        return Evidence({"zone_reach": reach, "cc_certainty": "likely", "cc_engine_agreement": 0}, names, "", {})
+        return Evidence({"zone_reach": reach, "cc_certainty": "likely", "cc_engine_agreement": 0,
+                         "cc_engine_disagreement": 0}, names, "", {})
 
 
 @pytest.fixture
@@ -394,8 +396,11 @@ class Answers:
 
     def facts(self, change, budget_s):
         self.calls.append(change.raw_path)
-        reach, certainty, agreement = self.table[Path(change.raw_path).name]
-        return Evidence({"zone_reach": reach, "cc_certainty": certainty, "cc_engine_agreement": agreement},
+        row = self.table[Path(change.raw_path).name]
+        reach, certainty, agreement = row[:3]
+        disagreement = row[3] if len(row) > 3 else 0
+        return Evidence({"zone_reach": reach, "cc_certainty": certainty, "cc_engine_agreement": agreement,
+                         "cc_engine_disagreement": disagreement},
                         frozenset(), "", {})
 
     def reach(self, raw, config=None):
@@ -408,33 +413,37 @@ def _write(ws, name):
 
 
 def test_the_classifier_reads_the_cc_fields_off_the_point(tmp_path):
-    point = Answers({"a.py": ("none", "none", 0), "b.py": ("protected", "certain", 1)})
+    point = Answers({"a.py": ("none", "none", 0, 0), "b.py": ("protected", "certain", 1, 0)})
     policy = Policy(policy_source.compile_full(CC_RULES).image, ("contextcloud",))
     allowed = claude_code.evaluate(_write(tmp_path, "a.py"), {}, policy, point)
-    assert (allowed.reading["cc_certainty"], allowed.reading["cc_engine_agreement"]) == ("none", 0)
+    assert (allowed.reading["cc_certainty"], allowed.reading["cc_engine_agreement"],
+            allowed.reading["cc_engine_disagreement"]) == ("none", 0, 0)
     assert allowed.decision.kind == "allow"
     held = claude_code.evaluate(_write(tmp_path, "b.py"), {}, policy, point)
     assert (held.reading["zone_reach"], held.reading["cc_certainty"]) == ("protected", "certain")
     assert held.decision.kind != "allow"
     starter = Policy(policy_source.read_image_bytes((POLICY / "agent_default.core.json").read_bytes()))
     plain = claude_code.evaluate(_write(tmp_path, "a.py"), {}, starter, point)
-    assert "cc_certainty" not in plain.reading and "cc_engine_agreement" not in plain.reading
+    assert "cc_certainty" not in plain.reading and "cc_engine_agreement" not in plain.reading \
+        and "cc_engine_disagreement" not in plain.reading
 
 
 def test_zone_evidence_asks_each_path_once_and_combines_toward_unknown(tmp_path):
     config = classifier.Config.for_workspace(str(tmp_path), zones=Answers({
-        "a": ("none", "none", 3), "b": ("protected", "likely", 1), "c": ("unknown", "unknown", 0)}))
+        "a": ("none", "none", 3, 0), "b": ("protected", "likely", 1, 0), "c": ("unknown", "unknown", 0, 63)}))
     reading = {"tool": "run_command", "command_class": "mutating"}
     both = classifier.zone_evidence({"tool": "run_command", "args": {"argv": ["rm", "a", "b"]}}, reading, config)
-    assert both == {"zone_reach": "protected", "cc_certainty": "unknown", "cc_engine_agreement": 0}   # they disagree
+    assert both == {"zone_reach": "protected", "cc_certainty": "unknown", "cc_engine_agreement": 0,
+                    "cc_engine_disagreement": 0}   # agreement/certainty disagree, disagreement agrees (0)
     assert config.zones.calls == ["a", "b"]
     three = classifier.zone_evidence({"tool": "run_command", "args": {"argv": ["rm", "a", "b", "c"]}}, reading, config)
-    assert three == {"zone_reach": "protected", "cc_certainty": "unknown", "cc_engine_agreement": 0}
+    assert three == {"zone_reach": "protected", "cc_certainty": "unknown", "cc_engine_agreement": 0,
+                     "cc_engine_disagreement": 63}
     assert classifier.zone_evidence({"tool": "read_file", "args": {"path": "a"}}, {"tool": "read_file"}, config) == \
-        {"zone_reach": "none", "cc_certainty": "none", "cc_engine_agreement": 0}
-    broken = classifier.Config.for_workspace(str(tmp_path), zones=Answers({"a": ("none", "nonsense", 0)}))
+        {"zone_reach": "none", "cc_certainty": "none", "cc_engine_agreement": 0, "cc_engine_disagreement": 0}
+    broken = classifier.Config.for_workspace(str(tmp_path), zones=Answers({"a": ("none", "nonsense", 0, 0)}))
     assert classifier.zone_evidence({"tool": "write_file", "args": {"path": "a"}}, {"tool": "write_file"}, broken) == \
-        {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0}
+        {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0, "cc_engine_disagreement": 63}
 
 
 # ------------------------------------------------------------------------------------------- the run flags and the mark
@@ -959,7 +968,8 @@ def test_no_producer_gives_a_reading_the_never_produced_rows_exclude(tmp_path):
                 raise RuntimeError("x")
             return Evidence({"zone_reach": rng.choice(["none", "protected", "unknown", "x"]),
                              "cc_certainty": rng.choice(["none", "likely", "certain", "unknown", "x"]),
-                             "cc_engine_agreement": rng.choice([0, 1, 2, 63, 64, True])}, frozenset(), "", {})
+                             "cc_engine_agreement": rng.choice([0, 1, 2, 63, 64, True]),
+                             "cc_engine_disagreement": rng.choice([0, 1, 2, 63, 64, True])}, frozenset(), "", {})
     words = ["ls", "cat", "rm", "-rf", "a.py", "d", "../x", "/etc/passwd", "git", "push", "status", "commit", "curl",
              "http://e.com", "pip", "install", "pkill", "python", "kill", "1", "make", "bash", "-c", ">", "|", "&&",
              ";", "$(", ")", "*", "mv", "cp", "touch", "sed", "-i", "find", "-delete", "tee", "chmod", "env", "xargs",
