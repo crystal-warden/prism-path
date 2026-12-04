@@ -648,7 +648,7 @@ Normatively, as follows.
   holds and by `policy.cc_freshness_s`.
 - **Information points.** `policy.points` (list of word) names the information points the rules are built with. A rules
   source that declares a field only a point supplies (`tests_pass`, `edit_kind`, `behaviour_preserving`,
-  `touches_protected`, `adds_protected_reference`, `cc_certainty`, `cc_engine_agreement`) is a `points` finding unless the point that supplies it is named,
+  `touches_protected`, `adds_protected_reference`, `cc_certainty`, `cc_engine_agreement`, `cc_engine_disagreement`) is a `points` finding unless the point that supplies it is named,
   and `prismpath policy compile --target agent` refuses it, on the line of the field, unless it is given `--point`. A policy
   that allows a reading with `tests_pass` at `not_run` that it refuses at `false` is refused too. `tests_pass` true is never enough
   alone, and the five facts were proven together with `reaches_protected` and `unknown_reason`, so a policy that reads them should also
@@ -660,32 +660,40 @@ Normatively, as follows.
   kind builds every policy with the points its image's evidence fields name, so the `policy.core` itself carries them,
   and the sealing tool and an agent home refuse a manifest whose `policy.points` names more or fewer. A policy built so
   from its image alone is held to the same check of its rules over evidence fields (below) as the compile holds it.
-- **Context Cloud certainty.** The `contextcloud` point supplies two fields besides `zone_reach`. `cc_certainty` is
+- **Context Cloud certainty.** The `contextcloud` point supplies three fields besides `zone_reach`. `cc_certainty` is
   `none`, `likely`, `certain` or `unknown`: Context Cloud's strongest answer over the file's functions (`certain` for a
   file that defines protected code). It reads `unknown` on every error, a missing or stale index, an untrusted program
   or index, a bad requirement, and when the answer is incomplete: a function timed out or errored and no function was
   `certain`, which includes a `likely` beside a function that did not answer (that function could have been `certain`).
   `zone_reach` still reads such a `likely` as `likely` does, so the default is unchanged, and only a complete answer is
   cached. `cc_engine_agreement` is `int min=0 max=63`, the number of engines other than Context Cloud that agree with
-  the answer, as Context Cloud reports it. It reads 0 on every path today, since `contextcloud reaches --json` names no
-  engine beside its own and the point does not read the other engines' answers in the index. A requirement of N
+  the answer (`engines_agree` from `contextcloud reaches --json`), taking the minimum over the file's functions and
+  reading 0 when an older Context Cloud omits the keys or on any error. `cc_engine_disagreement` is `int min=0 max=63`,
+  the number of engines other than Context Cloud that disagree with the answer (`engines_disagree`), taking the maximum
+  over the file's functions, reading 0 when omitted and 63 as its restrictive value on any error so a failed point never
+  reads as fewer disagreements than it might have. When `cc_engine_disagreement` is above 0 on a definite answer,
+  `cc_certainty` reads `unknown` for the decision and so `zone_reach` reads `unknown` unless the answer was `none`.
+  Neither side is erased: `cc_engine_agreement` and `cc_engine_disagreement` keep their counts, and the point carries
+  each disagreeing engine and the edges it disagrees on in its evidence stats so the receipt's journal line records
+  them. A requirement of N
   engines (`policy.cc_engine_agreement`, 1 to 64) is met by Context Cloud and N - 1 others, so 1 means Context Cloud
-  alone and 64 needs the field's top value of 63. Rules over these two fields, and over every evidence field, must be
+  alone and 64 needs the field's top value of 63. Rules over these three fields, and over every evidence field, must be
   written as allows (`allow when cc_certainty == "none"`): the compile refuses a policy that decides a field's
   restrictive value, the value it reads when its point cannot answer, more permissively than another value of it
   (refuse < escalate < allow), as `refuse when cc_certainty == "certain"` does, with a finding on the field's line.
   The two requirements can only move a `protected` reading of `zone_reach` to `unknown`, never to `none`
   (`policy.cc_required_certainty` `certain`: a `likely` answer reads `unknown`; `policy.cc_engine_agreement` above 1:
-  every `certain` and `likely` answer reads `unknown` until Context Cloud reports that many engines). That narrows
+  a `certain` or `likely` answer reads `unknown` unless Context Cloud reports at least N - 1 agreeing engines). That narrows
   the decision only for a policy that treats `zone_reach` `unknown` at least as strictly as `protected`; a policy that
   refuses `protected` and escalates `unknown` is loosened by a stricter requirement, so a release that carries a
   requirement must hold that condition (the dominance check applied to `zone_reach`), and an agent home refuses a
   manifest with a stricter requirement whose policy does not. The defaults, `likely` and 1, are what the point always
   read. The point reads the requirements as constructor arguments, read only afterwards, and every caller builds it
-  from the terms of the policy in force, the action floor's point included. The classifier reads `cc_certainty` and
-  `cc_engine_agreement` off the point for a policy that declares them, with `zone_reach` from the same answer for each
-  path: over several paths each of the two is the paths' common answer, and its restrictive value (`unknown`, 0) when
-  the paths disagree, since the dominance check orders only the restrictive value below the others. No artifact of a release carries a requirement, so the sealing tool carries them only at the
+  from the terms of the policy in force, the action floor's point included. The classifier reads `cc_certainty`,
+  `cc_engine_agreement` and `cc_engine_disagreement` off the point for a policy that declares them, with `zone_reach`
+  from the same answer for each path: over several paths each of the three is the paths' common answer, and its
+  restrictive value (`unknown`, 0, 63) when the paths disagree, since the dominance check orders only the restrictive
+  value below the others. No artifact of a release carries a requirement, so the sealing tool carries them only at the
   defaults every agent PEP runs, and a release can never loosen one.
 - **Domain.** `policy.domain` is reserved, and written it is an error. The domain of a release is the rules
   source's own typed `field.<name>:` lines, which `policy.rules_sha256` already signs, so a second statement of it
