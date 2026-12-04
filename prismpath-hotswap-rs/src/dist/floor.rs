@@ -21,7 +21,7 @@
 //! reads nothing more (AF6).
 
 use super::{load, Canon2Tag, LayoutFormat, RatesFormat, Refused, BAD_FORMAT, FLOOR_BROAD, TARGET_MISMATCH};
-use crate::host::{atomic_write_bytes, HostError};
+use crate::host::{atomic_write_private_bytes, HostError};
 use prismpath_rs::canon2::codec;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -462,10 +462,7 @@ impl Book {
         let doc = RatesDoc { encoding: Canon2Tag, format: RatesFormat, rules: self.rules.clone() };
         let raw = codec::to_bytes(&doc).map_err(|error| HostError::Canonical(format!("rate counts: {error}")))?;
         for path in &self.paths {
-            if let Some(parent) = std::path::Path::new(path).parent() {
-                std::fs::create_dir_all(parent).map_err(|error| HostError::Io(format!("{}: {error}", parent.display())))?;
-            }
-            atomic_write_bytes(path, &raw)?;
+            atomic_write_private_bytes(path, &raw)?;
         }
         Ok(())
     }
