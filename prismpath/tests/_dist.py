@@ -212,7 +212,8 @@ class Point:
         metas = dict(metas or {})
         if "policy.ppt" in bodies and "policy.ppt" not in metas:
             metas["policy.ppt"] = GEN.image_meta(bodies["policy.ppt"])
-        seal_args.setdefault("not_before", NOT_BEFORE)
+        # the bounds a point is provisioned with are valid at its clock, also a clock set before NOT_BEFORE
+        seal_args.setdefault("not_before", min(NOT_BEFORE, self.clock()) if getattr(self, "bounding", False) else NOT_BEFORE)
         return install.seal_set(install_kind, bodies, stream=self.stream, seq=seq, target=self.kind,
                                 signers=[GEN.test_key(name) for name in names], metas=metas, **seal_args)
 
@@ -246,7 +247,12 @@ class Point:
                   has_clock=self.has_clock, install_copy=str(self.install_copy) if self.install_copy else None,
                   store=self.store)
         if provision and not pep.provisioned:
-            pep.confirm(pep.provision(self.anchor(), self.bound_sets() if self.bounded else ()))
+            self.bounding = True
+            try:
+                brought = self.bound_sets() if self.bounded else ()
+            finally:
+                self.bounding = False
+            pep.confirm(pep.provision(self.anchor(), brought))
         return pep
 
     def policy_of(self, body: bytes) -> str:
