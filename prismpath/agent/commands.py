@@ -395,11 +395,16 @@ def _where(where, doc) -> str:
 
 
 def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy: Optional[str] = None,
-         reset_floor: bool = False) -> int:
+         reset_floor: bool = False, accept_loosening: Optional[List[str]] = None) -> int:
     """Keys, policy and the project's hook entries. `confirm(prompt) -> bool` asks the person; None means
     ask on a terminal and otherwise take no for an answer. `policy` names the starter to record (`strict`,
     `default`, `review`, `session`) or the path of the owner's own rules source or image (`custom_image`); None
     keeps the policy already recorded, starter or not, and records `default` where there is none.
+
+    `accept_loosening` lists the loosening keys the owner accepts when the new policy allows more than the recorded
+    terms (`manifest_home.LOOSENING_KEYS`). Every key in the loosened list, including `unverified` when the recorded
+    manifest did not verify, must be named, or `init` refuses and changes nothing. The accepted keys are signed into
+    the manifest floor and shown by `agent status`.
 
     `reset_floor` is the one way out of a home whose signed manifest floor does not verify (it was damaged, or the
     authority key it was signed with is gone): with `policy` given, and only when the floor does not verify, the floor
@@ -407,7 +412,15 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
     is made before anything in the home is written, so a refused `init` changes nothing."""
     out = out or sys.stdout
     home = config_dir()
+    from prismpath.agent import manifest_home
     from prismpath.agent.policy import DEFAULT_STARTER, STARTERS, Policy, older_starter_of, starter_of, starter_path
+    accepted_list = list(accept_loosening or ())
+    unknown_accepted = [key for key in accepted_list if key not in manifest_home.LOOSENING_KEYS]
+    if unknown_accepted:
+        raise AgentError(
+            f"unknown --accept-loosening key {', '.join(repr(key) for key in unknown_accepted)}; "
+            f"the loosening keys are {', '.join(manifest_home.LOOSENING_KEYS)}, so nothing was changed")
+    accepted_set = set(accepted_list)
     custom: Optional[bytes] = None
     warnings: List[str] = []
     label = None
@@ -426,7 +439,6 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
     from prismpath.ledgers import root_statement
     root_statement.check_separation(root_statement.InstanceKey.load(str(key_paths(home, "instance")[0])),
                                     [key_id(home, "authority")])
-    from prismpath.agent import manifest_home
     try:
         witness = manifest_home.read_floor(home)      # read before anything is written, so a refusal changes nothing
         floor_problem = ""
@@ -438,6 +450,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
                          + ", so nothing was changed")
     if floor_problem and not reset_floor:
         raise AgentError(f"{floor_problem}; nothing was changed")
+    had_policy = (home / POLICY_FILE).exists() or (home / ATTESTATION_FILE).exists()
     try:
         recorded: Optional[bytes] = load_checked(home)[0].image
         recorded_terms = manifest_home.terms(home, recorded)
@@ -459,49 +472,56 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
                                      manifest_sha256="unverified")
     terms = None
     staging = None
-    if policy is not None and policy.endswith(".policy.md"):
-        # the manifest and its files are copied into the home, signed there with the home's authority key and checked
-        # as `policy manifest check` checks it; the image it names is the one recorded (record_manifest)
+    try:
+        if policy is not None and policy.endswith(".policy.md"):
+            # the manifest and its files are copied into the home, signed there with the home's authority key and checked
+            # as `policy manifest check` checks it; the image it names is the one recorded (record_manifest)
+            try:
+                custom, terms, staging = record_manifest(home, Path(policy), witness)
+            except AgentError as exc:
+                raise AgentError(f"{policy} is not a manifest the governed agent can run\n{exc}") from None
+        kept = recorded is not None and (starter_of(recorded) or (older_starter_of(recorded) or (None,))[0] or CUSTOM)
+        if policy is None and recorded_terms.manifest_sha256:
+            terms = recorded_terms                    # a policy recorded from a manifest is kept with its manifest
+        starter = (MANIFEST if terms is not None else CUSTOM) if custom is not None else (policy or kept or DEFAULT_STARTER)
+        if custom is not None:
+            image = custom
+        elif starter == CUSTOM:
+            image = recorded                 # the owner's own policy, recorded before, is kept as it is
+        else:
+            image = Policy.load(starter_path(starter)).image
+        label = label or STARTERS.get(starter, POLICY_FILE)
+        if recorded is None:
+            policy_state = "recorded"
+        else:
+            policy_state = "kept" if recorded == image else "updated"
+        # what the new terms allow beyond the recorded ones, a manifest's or the defaults a starter or rules file runs
+        # under; refused unless the owner names every loosened key with --accept-loosening
+        loosened = manifest_home.loosened(recorded_terms, terms or manifest_home.DEFAULT) \
+            if recorded_terms.manifest_sha256 or (had_policy and terms is not None) else []
+        if recorded_terms.manifest_sha256 == "unverified":
+            loosened = ["unverified", *loosened]      # compared with the copy's terms as it states them, unverified
+        missing = [key for key in loosened if key not in accepted_set]
+        if missing:
+            flags = " ".join(f"--accept-loosening {key}" for key in loosened)
+            detail = (f"by {', '.join(loosened)} (missing: {', '.join(missing)})"
+                      if len(missing) < len(loosened) else f"by {', '.join(missing)}")
+            raise AgentError(f"the policy loosens the recorded terms {detail}; nothing was changed. "
+                             f"Pass `{flags}` to record it")
+        named = terms.manifest_sha256 if terms is not None else ""
+        # a home recorded before 0.3.0 keeps its policy and has its older attestation sealed again as an envelope (L1)
+        older = (home / ATTESTATION_FILE).is_file() and not _is_sealed((home / ATTESTATION_FILE).read_bytes())
         try:
-            custom, terms, staging = record_manifest(home, Path(policy), witness)
-        except AgentError as exc:
-            raise AgentError(f"{policy} is not a manifest the governed agent can run\n{exc}") from None
-    kept = recorded is not None and (starter_of(recorded) or (older_starter_of(recorded) or (None,))[0] or CUSTOM)
-    if policy is None and recorded_terms.manifest_sha256:
-        terms = recorded_terms                    # a policy recorded from a manifest is kept with its manifest
-    starter = (MANIFEST if terms is not None else CUSTOM) if custom is not None else (policy or kept or DEFAULT_STARTER)
-    if custom is not None:
-        image = custom
-    elif starter == CUSTOM:
-        image = recorded                 # the owner's own policy, recorded before, is kept as it is
-    else:
-        image = Policy.load(starter_path(starter)).image
-    label = label or STARTERS.get(starter, POLICY_FILE)
-    if recorded is None:
-        policy_state = "recorded"
-    else:
-        policy_state = "kept" if recorded == image else "updated"
-    # what the new terms allow beyond the recorded ones, a manifest's or the defaults a starter or rules file runs
-    # under; reported, not refused (whether a home refuses a looser manifest is the owner's call)
-    loosened = manifest_home.loosened(recorded_terms, terms or manifest_home.DEFAULT) \
-        if recorded_terms.manifest_sha256 or terms is not None else []
-    if recorded_terms.manifest_sha256 == "unverified":
-        loosened = ["unverified", *loosened]      # compared with the copy's terms as it states them, unverified
-    named = terms.manifest_sha256 if terms is not None else ""
-    # a home recorded before 0.3.0 keeps its policy and has its older attestation sealed again as an envelope (L1)
-    older = (home / ATTESTATION_FILE).is_file() and not _is_sealed((home / ATTESTATION_FILE).read_bytes())
-    try:
-        attested_now = onion_home.attested_state(home) if recorded is not None and not older else None
-    except Exception:  # noqa: BLE001 - an attestation that does not verify is written again
-        attested_now = None
-    # The floor is written when a manifest is put in place, when the home leaves the manifest in force, and after a
-    # reset; each write is a new generation, carried by the attestation written with it.
-    need_floor = staging is not None or reset_floor or (witness is not None and witness.current != named)
-    if need_floor:
-        generation = manifest_home.next_generation(witness, attested_now[1] if attested_now else 1)
-    else:
-        generation = witness.generation if witness is not None else 1
-    try:
+            attested_now = onion_home.attested_state(home) if recorded is not None and not older else None
+        except Exception:  # noqa: BLE001 - an attestation that does not verify is written again
+            attested_now = None
+        # The floor is written when a manifest is put in place, when the home leaves the manifest in force, after a
+        # reset, or when a loosening is accepted; each write is a new generation, carried by the attestation with it.
+        need_floor = staging is not None or reset_floor or bool(loosened) or (witness is not None and witness.current != named)
+        if need_floor:
+            generation = manifest_home.next_generation(witness, attested_now[1] if attested_now else 1)
+        else:
+            generation = witness.generation if witness is not None else 1
         # The image and an attestation that names the manifest (or none) are written first, then the copy is put in
         # place, then a copy no longer named is removed: a crash at any point leaves an attestation and a manifest
         # directory that disagree, which refuses every call (manifest_home.recorded), never other terms.
@@ -523,7 +543,9 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
             manifest_home.forget(home)            # the policy recorded now is no manifest's
         if need_floor:
             stream, seq = _stream_seq(terms) if staging is not None else (None, None)
-            manifest_home.write_floor(home, named, generation, stream, seq, witness)
+            floor_accepted = (tuple(loosened) if loosened else
+                              (witness.accepted_loosening if witness is not None and witness.current == named else ()))
+            manifest_home.write_floor(home, named, generation, stream, seq, witness, accepted_loosening=floor_accepted)
     finally:
         if staging is not None and staging.exists():
             import shutil
@@ -559,8 +581,8 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
         if terms is not None:
             print(f"manifest {terms.path} sha256 {terms.manifest_sha256}, signed by the authority key", file=out)
         if loosened:
-            print(f"warning: the policy recorded now allows more than the terms recorded before, by "
-                  f"{', '.join(loosened)}; it is recorded all the same", file=out)
+            print(f"note: the policy recorded now loosens the terms recorded before by "
+                  f"{', '.join(loosened)}, accepted by the owner and signed in the manifest floor", file=out)
         if custom is not None:
             print("the policy passed the governed agent's checks (reading domain, fields, control files, connections, "
                   "sandbox profile); `prismpath agent rules` shows what it decides", file=out)
@@ -1196,6 +1218,14 @@ def status(project: Path, as_json: bool, out=None) -> int:
         policy["attested"] = True
     except Exception as exc:  # noqa: BLE001
         policy["attested"], policy["problem"] = False, home_detail(exc)
+    from prismpath.agent import manifest_home
+    try:
+        floor = manifest_home.read_floor(home)
+    except manifest_home.ManifestHomeError:
+        floor = None
+    if floor is not None and floor.accepted_loosening:
+        policy["accepted_loosening"] = list(floor.accepted_loosening)
+        policy["floor_generation"] = floor.generation
     runs = []
     for run in session_state.store(home / RUNS_DIR).runs():
         try:
@@ -1237,6 +1267,9 @@ def status(project: Path, as_json: bool, out=None) -> int:
               file=out)
         if policy.get("control", {}).get("refuses_control_changes") is False:
             print(f"warning: {policy['control']['message']}", file=out)
+        if policy.get("accepted_loosening"):
+            print(f"accepted loosening: {', '.join(policy['accepted_loosening'])} "
+                  f"(signed in manifest floor, generation {policy['floor_generation']})", file=out)
         if report.get("manifest_reset"):
             print(f"notice: {report['manifest_reset'].get('said', 'the manifest floor was reset')} (at "
                   f"{report['manifest_reset'].get('reset_at')}; remove {home / RESET_NOTICE} once read)", file=out)

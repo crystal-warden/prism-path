@@ -1,21 +1,51 @@
-# PrismPath: a control plane for autonomous systems
+# PrismPath
 
 [![ci](https://github.com/crystal-warden/prism-path/actions/workflows/ci.yml/badge.svg)](https://github.com/crystal-warden/prism-path/actions/workflows/ci.yml)
 &nbsp;[![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 &nbsp;[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21816125.svg)](https://doi.org/10.5281/zenodo.21816125)
 
-**Define what an autonomous system is allowed to do. Enforce it where the system runs. Change it without
-rebuilding the system. Get a signed receipt for every decision.**
+**PrismPath is a policy-native systems architecture for representing, communicating, governing and
+verifying decisions across heterogeneous computing environments.** Its most tested application is
+governing AI agents, with a signed receipt for every decision.
 
-PrismPath is a control plane for autonomous systems, one of many. What is unusual is the approach. The
-decision structure a person authors is restricted to a decidable, tabular fragment. That fragment produces
-one compiled image that decides identically from a Python process down to a 1.7 KB interpreter on a
-microcontroller or an FPGA fabric, and the image carries a signed worst case bound. The same structure
-induces the decision sufficient representation the telemetry wire carries. The engine is open. The policy
-is inspectable. The decisions are proven before they run and receipted after.
+## Try it
 
-**[Try it in your browser](https://www.crystalwardenlabs.com/playground)** · **[Read the
-architecture](docs/SYSTEM_MAP.md)** · **[Run it](#try-it)**
+```bash
+git clone https://github.com/crystal-warden/prism-path.git && cd prism-path
+pip install -e .                                          # numpy only; embedder is an optional extra
+prismpath validate prismpath/examples/pr_demo/triage.md   # your flow compiles
+prismpath test prismpath/examples/pr_demo/triage.md       # fixture asserted routing, no model
+prismpath --help                                          # commands grouped by who runs them
+```
+
+To put PrismPath in front of Claude Code, follow [the ten minute walkthrough](docs/guides/governed-agent.md).
+
+The base install is numpy only, and a feature that needs more says which extra it needs. Add one with
+`pip install -e ".[embeddings]"` from the clone, or `pip install 'prismpath[embeddings]'` from PyPI:
+
+| Extra | What needs it |
+|---|---|
+| none (numpy only) | `init`, `validate`, `test` on deterministic rows, `graph`, `context`, `capability`, `contract`, `verify`, `portable`, `compile`, `calibrate`, `trail`, `facet`, and `run` on a flow whose edges are all deterministic |
+| `embeddings` | the embedder, so semantic edges can route: `run` on a flow that has one, `lock`, `test` rows that exercise one, `lint`'s semantic checks, `centroids` |
+| `signing` | Ed25519 and the confidentiality layer: every `swap` action (`keygen`, `envelope`, `pack`, `verify`, `swap`, `attest`), both `authorize` actions, `ledger keygen`, `run` and `resume` with `--instance-key` or `--require-authorization`, `compose --require-authorization`, and `trail` on a log that has root statements or a receipt bundle |
+| `control-plane` | Mission Control (`python -m prismpath.mission_control`), the orchestrator and the sprint runner: FastAPI, uvicorn, pydantic and requests |
+| `llm-local` | transformers, for the local model that serves as the LLM fallback in the router and the swarm runner |
+
+Extras combine (`pip install -e ".[embeddings,signing]"`). `prismpath ledger anchor`, `upgrade` and `verify`, and `trail --verify-bundle --anchor-dir`, also call the
+external OpenTimestamps client, `ots`, which is not a Python extra: install it separately
+(`pip install opentimestamps-client`) and keep it on your PATH.
+
+Or skip the terminal: the **[live playground](https://www.crystalwardenlabs.com/playground)** runs the
+portable kernel in your browser; nothing you type leaves the page. **[GETTING_STARTED.md](GETTING_STARTED.md)**
+goes from clone to a real agent driving your own flow in eight steps.
+
+## Other applications
+
+- **Network enforcement.** The same policy runs in the Linux kernel as eBPF, XDP and TC programs.
+- **Devices.** Microcontrollers on four instruction sets and an FPGA fabric run the same signed image.
+- **Telemetry.** The Facet wire sends the decision instead of the raw reading, about 1.5 bytes per decision.
+- **Fleets.** Signed policy updates reach radio nodes behind a quorum, demonstrated in the field.
+- **Compliance.** Controls become machine checkable determinations, exported as OSCAL.
 
 ## The problem
 
@@ -164,37 +194,6 @@ eight properties where no comparator is native on more than two, that OPA reache
 lines of glue nobody ships, and that on the same microcontroller the OPA path needs about 312 KB of RAM
 and a 136 KB module per policy against a 1.7 KB interpreter class and 224 B images. Those are the
 differences the story above rests on, reported straight.
-
-## Try it
-
-```bash
-git clone https://github.com/crystal-warden/prism-path.git && cd prism-path
-pip install -e .                                          # numpy only; embedder is an optional extra
-prismpath validate prismpath/examples/pr_demo/triage.md   # your flow compiles
-prismpath test prismpath/examples/pr_demo/triage.md       # fixture asserted routing, no model
-prismpath --help                                          # commands grouped by who runs them
-```
-
-To put PrismPath in front of Claude Code, follow [the ten minute walkthrough](docs/guides/governed-agent.md).
-
-The base install is numpy only, and a feature that needs more says which extra it needs. Add one with
-`pip install -e ".[embeddings]"` from the clone, or `pip install 'prismpath[embeddings]'` from PyPI:
-
-| Extra | What needs it |
-|---|---|
-| none (numpy only) | `init`, `validate`, `test` on deterministic rows, `graph`, `context`, `capability`, `contract`, `verify`, `portable`, `compile`, `calibrate`, `trail`, `facet`, and `run` on a flow whose edges are all deterministic |
-| `embeddings` | the embedder, so semantic edges can route: `run` on a flow that has one, `lock`, `test` rows that exercise one, `lint`'s semantic checks, `centroids` |
-| `signing` | Ed25519 and the confidentiality layer: every `swap` action (`keygen`, `envelope`, `pack`, `verify`, `swap`, `attest`), both `authorize` actions, `ledger keygen`, `run` and `resume` with `--instance-key` or `--require-authorization`, `compose --require-authorization`, and `trail` on a log that has root statements or a receipt bundle |
-| `control-plane` | Mission Control (`python -m prismpath.mission_control`), the orchestrator and the sprint runner: FastAPI, uvicorn, pydantic and requests |
-| `llm-local` | transformers, for the local model that serves as the LLM fallback in the router and the swarm runner |
-
-Extras combine (`pip install -e ".[embeddings,signing]"`). `prismpath ledger anchor`, `upgrade` and `verify`, and `trail --verify-bundle --anchor-dir`, also call the
-external OpenTimestamps client, `ots`, which is not a Python extra: install it separately
-(`pip install opentimestamps-client`) and keep it on your PATH.
-
-Or skip the terminal: the **[live playground](https://www.crystalwardenlabs.com/playground)** runs the
-portable kernel in your browser; nothing you type leaves the page. **[GETTING_STARTED.md](GETTING_STARTED.md)**
-goes from clone to a real agent driving your own flow in eight steps.
 
 ## Who it is for
 
