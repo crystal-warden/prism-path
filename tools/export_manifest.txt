@@ -62,6 +62,7 @@ prismpath-hotswap-rs/src/root_statement.rs
 prismpath-hotswap-rs/tests/common/dist.rs
 prismpath-hotswap-rs/tests/common/install.rs
 prismpath-hotswap-rs/tests/common/mod.rs
+prismpath-hotswap-rs/tests/explore_replay.rs
 prismpath-hotswap-rs/tests/fixtures/distribution.json
 prismpath-hotswap-rs/tests/fixtures/host_trace.json
 prismpath-hotswap-rs/tests/fixtures/hotswap.json

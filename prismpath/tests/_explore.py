@@ -66,6 +66,7 @@ FAULTABLE_EVENTS: Tuple[str, ...] = (
 )
 
 SEED_ENV = "PRISMPATH_EXPLORE_SEED"
+_ORIG_HOME = os.environ.get("HOME", "")
 
 
 _IMAGE_CACHE: Dict[int, bytes] = {}
@@ -1114,4 +1115,184 @@ def format_findings(seed: Optional[int], findings: Sequence[Tuple[str, List[str]
     lines = [f"{head}{len(findings)} sequence(s) broke an invariant; shortest first:"]
     for seed_name, steps, viols in ordered[:5]:
         lines.append(f"  seed:{seed_name} -> {steps}: {viols[0]}")
+    return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ cross-language replay (C and Rust)
+
+def norm_answer(value: object) -> str:
+    """Normalize refusal text across Python, C and Rust so equivalent refusals compare equal."""
+    text = str(value)
+    if not text.startswith("raised:"):
+        return text
+    for needle, tag in (
+        ("trust-replay", "trust-replay"),
+        ("another domain than", "domain"),
+        ("anchor's domain", "domain"),
+        ("target-mismatch", "domain"),
+        ("no release is kept", "none-kept"),
+        ("K4", "K4"),
+        ("an install or operator key", "K4"),
+        ("an anchor key is an install", "K4"),
+        ("rotation-invalid", "K4"),
+    ):
+        if needle in text:
+            return "raised:" + tag
+    return "raised:" + text[7:47]
+
+
+def c_lines_of(doc: dict, *, fault_event: Optional[int] = None, fault_cmd: Optional[str] = None) -> Tuple[List[str], List[Tuple[str, str, Optional[str]]]]:
+    """Build `(stdin_lines, plan)` for `host_check` from a `mesh` wire document."""
+    from prismpath.tests import test_distribution_c as C
+    lines = [f"machine 0 1 {C.INSTANCE_SEED}", f"domain {doc['doms']['A']}"]
+    plan: List[Tuple[str, str, Optional[str]]] = []
+    ops = [("first", op, -1) for op in doc["first"]] + [
+        (ev["event"], op, idx) for idx, ev in enumerate(doc["events"]) for op in ev["ops"]
+    ]
+    first_start = True
+    injected = False
+    for event, op, index in ops:
+        if fault_event is not None and fault_cmd and index == fault_event and not injected:
+            lines.append(fault_cmd)
+            if fault_cmd.startswith("stop "):
+                plan.append((event, "stop", None))
+            injected = True
+        kind = op["op"]
+        if kind == "start":
+            if first_start:
+                first_start = False
+                continue
+            lines += [f"domain {doc['doms'][op['dom']]}", f"restart {C.N}"]
+            plan.append((event, "start", op.get("py")))
+        elif kind == "lose_blobs":
+            lines += ["drop set_floor", "drop set_fallback", "drop set_ceiling"]
+        elif kind == "lose_record":
+            lines.append("drop install")
+        elif kind == "snap":
+            lines.append("snap")
+        elif kind == "restore_older_install":
+            lines.append("unsnap install")
+        elif kind == "provision":
+            lines += ["anchor_clear", f"anchor_doc {op['anchor']}"]
+            plan.append((event, "anchor", op.get("py")))
+            for sealed, body in op.get("brought", ()):
+                lines.append(f"bring {sealed} {body or '-'}")
+            if str(op.get("py", "")).startswith("raised:"):
+                lines.append(f"provision {C.S} {C.N}")
+                plan.append((event, "confirm", op.get("py")))
+        elif kind == "confirm":
+            lines.append(f"provision {C.S} {C.N}")
+            plan.append((event, "confirm", op.get("py")))
+        elif kind == "stage":
+            lines.append(f"stage {op['sealed']} {op['body'] or '-'} {C.N}")
+            plan.append((event, "stage", op.get("py")))
+        elif kind == "commit":
+            lines.append(f"commit {C.S} {op['seq']} {op['policy']} 0 0 {C.N}")
+            plan.append((event, "commit", op.get("py")))
+        elif kind == "rollback":
+            lines.append(f"rollback {C.N}")
+            plan.append((event, "rollback", op.get("py")))
+    return lines, plan
+
+
+def c_ecs(line: str) -> List[str]:
+    """Decode one `host_check` output line into normalized `event[:cause]` strings."""
+    from prismpath.tests import test_distribution_c as C
+    if line.startswith("records"):
+        return [f"{r['event']}:{r['cause']}" if r["cause"] else r["event"] for r in C._recs(line)]
+    if line.startswith("provision-refused"):
+        code = int(line.split()[1])
+        return ["raised:" + (C.causes.name(code) or str(code))]
+    if line.strip() == "none":
+        return ["raised:no release is kept"]
+    return [line[:60]]
+
+
+def c_run(host_check: Path, lines: Sequence[str]) -> Tuple[Optional[List[str]], Optional[str]]:
+    import subprocess
+    done = subprocess.run(
+        [str(host_check)],
+        input="\n".join([*lines, "done"]) + "\n",
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if done.returncode != 0:
+        return None, done.stderr[-800:]
+    return done.stdout.splitlines(), None
+
+
+def replay_c(host_check: Path, docs: Sequence[dict]) -> List[dict]:
+    """Replay `mesh` wire documents on the C core (`host_check`) and return any step mismatches."""
+    diffs: List[dict] = []
+    for doc in docs:
+        lines, plan = c_lines_of(doc)
+        out, err = c_run(host_check, lines)
+        if out is None:
+            diffs.append({"path": doc["path"], "error": err})
+            continue
+        if len(out) != len(plan):
+            diffs.append({"path": doc["path"], "error": f"{len(out)} lines for {len(plan)} steps"})
+            continue
+        for step_idx, ((event, what, py), raw) in enumerate(zip(plan, out)):
+            if what == "anchor":
+                continue
+            got = [norm_answer(item) for item in c_ecs(raw)]
+            if what == "start":
+                got = ["start[" + ",".join(got) + "]"]
+            expected = norm_answer(py)
+            same = expected in got or (expected.startswith("start[") and got == [expected])
+            if not same:
+                diffs.append({"path": doc["path"], "step": step_idx, "event": event, "op": what,
+                              "py": expected, "c": got})
+                break
+    return diffs
+
+
+def run_rust_replay(repo_root: Path, cargo: str, work: Path, docs: Sequence[dict]) -> List[dict]:
+    """Run `prismpath-hotswap-rs`'s `explore_replay` test binary over `docs` and return parsed JSONL rows."""
+    import subprocess
+    work.mkdir(parents=True, exist_ok=True)
+    wire = work / "wire.jsonl"
+    out = work / "out.jsonl"
+    wire.write_text("\n".join(json.dumps(doc) for doc in docs) + "\n", encoding="utf-8")
+    env_vars = {**os.environ, "PRISMPATH_EXPLORE_WIRE": str(wire), "PRISMPATH_EXPLORE_OUT": str(out)}
+    if _ORIG_HOME:
+        env_vars.setdefault("RUSTUP_HOME", os.path.join(_ORIG_HOME, ".rustup"))
+        env_vars.setdefault("CARGO_HOME", os.path.join(_ORIG_HOME, ".cargo"))
+    done = subprocess.run(
+        [cargo, "test", "-q", "-p", "prismpath-hotswap-rs", "--test", "explore_replay"],
+        cwd=repo_root,
+        env=env_vars,
+        capture_output=True,
+        text=True,
+        timeout=1800,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(done.stdout[-2000:] + done.stderr[-2000:])
+    return [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def replay_rust(repo_root: Path, cargo: str, work: Path, docs: Sequence[dict]) -> List[dict]:
+    """Replay `host` wire documents on the Rust PEP and return any step mismatches."""
+    rows = run_rust_replay(repo_root, cargo, work, docs)
+    diffs: List[dict] = []
+    for row in rows:
+        for step_idx, item in enumerate(row["results"]):
+            expected = norm_answer(item["py"])
+            got = norm_answer(item["rs"])
+            if expected != got:
+                diffs.append({"path": row["path"], "step": step_idx, "event": item["event"],
+                              "op": item["op"], "py": expected, "rs": got})
+                break
+    return diffs
+
+
+def format_diffs(seed: Optional[int], label: str, diffs: Sequence[dict]) -> str:
+    """Format cross-language mismatches with the replay seed and shortest path first."""
+    ordered = sorted(diffs, key=lambda d: len(d.get("path", ())))
+    head = f"{SEED_ENV}={seed} " if seed is not None else ""
+    lines = [f"{head}{label}: {len(diffs)} sequence(s) differed; shortest first:"]
+    for item in ordered[:5]:
+        lines.append(f"  {item}")
     return "\n".join(lines)
