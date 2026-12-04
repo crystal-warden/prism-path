@@ -592,6 +592,18 @@ typedef struct {
     size_t command_len;         /* the command its escalation kept, 0 for none */
     uint8_t command[PP_COMMAND_MAX];
 } pp_answer;
+/* SI2: the witness of the install state, kept in the anchor part on both media and signed by the instance key over
+ * the DSSE encoding of the SHA-256 of the anchor part packed with a signature of zeros. It binds the node, the marks
+ * beside it in the part, the sequence floor of each install kind, which nothing lowers, and the install part held. */
+typedef struct {
+    uint64_t gen;               /* rises with each write of the witness */
+    long long floors[4];        /* the action floor, the fallback policy, the ceiling and the install trust sequence */
+    uint8_t record[32];         /* SHA-256 of the install part as packed, zeros for none */
+    uint8_t prior[32];          /* the install part a write under way replaces, zeros when none is */
+    uint8_t node[32];           /* the instance public key */
+    uint8_t sig[64];
+} pp_witness;
+
 typedef struct {
     int provisioned;            /* the anchor is confirmed (P2) */
     int setting_reads, expiry_hold; /* X10: the expiry response the PEP was provisioned with */
@@ -615,6 +627,7 @@ typedef struct {
     int legacy_all;             /* L2: the older forms are refused on every stream */
     size_t n_legacy;
     uint8_t legacy[PP_LEGACY_STREAMS][16]; /* L2: the stream prefixes a release was committed on */
+    pp_witness witness;         /* SI2: in the anchor part, which no provisioning clears */
     uint32_t floor_answers, floor_overrides; /* H10: saved with the counter, so no count goes down */
     int install_reads;          /* the install record part read */
     int has_install;            /* the PEP holds an install record */

@@ -98,6 +98,11 @@ static void hash32(const char *text, uint8_t out[32]) {
 static uint8_t parts[N_PARTS][2][PP_PART_PACKED_MAX];
 static size_t part_len[N_PARTS][2];
 static int part_kept[N_PARTS][2];
+/* SI1, SI3: a copy of the store taken by `snap`, put back whole or one part by `unsnap`, as a writer of the store
+ * could put back an older copy or another node's */
+static uint8_t snap_parts[N_PARTS][2][PP_PART_PACKED_MAX];
+static size_t snap_len[N_PARTS][2];
+static int snap_kept[N_PARTS][2];
 static size_t written, writes, largest_write;
 static pp_durable saved;
 static long stop_after = -1; /* the writes that still reach the store before a power loss, or -1 for no loss */
@@ -224,6 +229,9 @@ static void print_decision(const pp_decision *d) {
  *                                       policy 1 or 0>"
  *   savetime <now>                      the node's periodic save of its time (pp_pep_save_time)
  *   trustseq                            "trustseq <trust sequence in memory> <trust sequence on the store, or ->"
+ *   snap | unsnap <part or all>         SI3: keep a copy of the store, and put it back whole or one part of it
+ *   seed <text>                         SI3: the next restart is another node, of the instance seed hashed from it
+ *   frozen                              SI7: "frozen <record lost> <ceiling lost> <locked>"
  *
  * print "provision-refused <cause>", "ask ...", "legacy <cause>", "installid <hex>", "anchor <cause> <stream>
  * <target> <fingerprint>" and "check <cause>". */
@@ -487,6 +495,29 @@ static int machine(const char *args, pp_trust *anchor) {
         } else if (strcmp(word, "lostflags") == 0) {
             printf("lostflags %d %d %d record_lost %d ceiling_mark %d\n", pep.set_lost[0], pep.set_lost[1],
                    pep.set_lost[2], pep.record_lost, pep.d.ceiling_mark);
+        } else if (strcmp(word, "snap") == 0) {
+            memcpy(snap_parts, parts, sizeof parts);
+            memcpy(snap_len, part_len, sizeof part_len);
+            memcpy(snap_kept, part_kept, sizeof part_kept);
+            continue;
+        } else if (strcmp(word, "unsnap") == 0) {
+            int k = strcmp(rest, "all") == 0 ? -1 : part_index(rest);
+            if (k < 0 && strcmp(rest, "all") != 0) return 2;
+            for (int j = 0; j < N_PARTS; j++)
+                if (k < 0 || j == k) {
+                    memcpy(parts[j], snap_parts[j], sizeof parts[j]);
+                    memcpy(part_len[j], snap_len[j], sizeof part_len[j]);
+                    memcpy(part_kept[j], snap_kept[j], sizeof part_kept[j]);
+                }
+            continue;
+        } else if (strcmp(word, "seed") == 0) {
+            uint8_t other[32];
+            pp_sha256((const uint8_t *)rest, strlen(rest), other);
+            memcpy(config.instance_seed, other, 32);
+            continue;
+        } else if (strcmp(word, "frozen") == 0) {
+            printf("frozen %d %d %d\n", pep.record_lost, pep.set_lost[PP_SET_CEILING] || (pep.record_lost &&
+                   pep.d.ceiling_mark), pep.locked);
         } else if (strcmp(word, "drop") == 0) {
             int k = part_index(rest);
             if (k < 0) return 2;
