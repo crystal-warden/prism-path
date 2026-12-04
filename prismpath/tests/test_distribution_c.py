@@ -3497,9 +3497,9 @@ def test_case_328_an_older_anchor_on_one_medium_never_wins_over_a_newer_one_on_t
 
 def test_case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_ceiling(host_check, tmp_path, monkeypatch):
     """case_343: P4, CL4, SI5, IS10, the mesh half. An anchor with no install part is refused with dist:target-mismatch
-    while the install record is lost or while the witness or marks say a ceiling was held (ceiling mark set or ceiling
-    floor above 0), whether or not any set is held. A release outside the ceiling stays dist:install-lost before and
-    after a restart."""
+    while the install record is lost or the ceiling is lost, whether or not any set is held. A release outside the
+    ceiling stays dist:install-lost before and after a restart. A healthy node that holds or withdrew a ceiling takes
+    the anchor as on main."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     v1, no_install = _anchor_docs()
     refused = f"provision-refused {causes.NAMES['dist:target-mismatch']}"
@@ -3520,16 +3520,23 @@ def test_case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_c
                               "anchor_clear", f"anchor_doc {no_install.hex()}", f"provision {S} {N}"])
     assert out[3] == refused, out
 
-    # 3. Intact record holding a ceiling, and one whose ceiling was withdrawn (ceiling floor > 0) -> bare anchor refused.
+    # 3. A ceiling part lost on both media with the install part intact: the ceiling is lost, so the anchor is refused.
+    out = _run21(host_check, [*_ceiling_node(), "drop set_ceiling", f"restart {N}", "frozen",
+                              "anchor_clear", f"anchor_doc {no_install.hex()}", f"provision {S} {N}", "frozen"])
+    assert out[5] == "frozen 0 1 0" and out[7] == refused and out[8] == out[5], out
+
+    # 4. An intact record holding a ceiling, then one whose ceiling was withdrawn: the anchor is taken (P4).
     body = _ceiling(RELEASE, BODIES[1])
     withdrawal = _install("install.ceiling", seq=2, widens=True, replaces=canon.sha256_hex(body))
     out = _run21(host_check, [*_ceiling_node(),
-                              "anchor_clear", f"anchor_doc {no_install.hex()}", f"provision {S} {N}",
+                              "anchor_clear", f"anchor_doc {no_install.hex()}", f"provision {S} {N}", "frozen",
                               _stage(withdrawal),
                               "anchor_clear", f"anchor_doc {no_install.hex()}", f"provision {S} {N}"])
-    assert out[5] == refused and out[8] == refused, out
+    assert _last(out[5])["event"] == "provisioned" and out[6] == "frozen 0 0 0", out
+    assert _last(out[7])["event"] == "install-widened", out
+    assert _last(out[9])["event"] == "provisioned", out
 
-    # 4. Control: fresh node with no ceiling and intact record still accepts a bare anchor (P4).
+    # 5. Control: fresh node with no ceiling and intact record still accepts a bare anchor (P4).
     out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}",
                               "anchor_clear", f"anchor_doc {no_install.hex()}", f"provision {S} {N}"])
     assert _last(out[2])["event"] == "provisioned", out
