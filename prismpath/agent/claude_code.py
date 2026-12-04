@@ -86,7 +86,7 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from . import classifier, session_state
 from .policy import DEFAULT_POLICY_PATH, Decision, Policy
@@ -501,6 +501,7 @@ class HookResult:
     call: Dict[str, Any]
     workspace: str
     answer: Dict[str, Any]
+    engine_disagreements: Tuple[Dict[str, Any], ...] = ()
 
 
 def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: Optional[Policy] = None,
@@ -516,16 +517,20 @@ def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: O
     config = classifier.Config.for_workspace(hc.workspace) if point is None \
         else classifier.Config.for_workspace(hc.workspace, zones=point)
     reading = hook_reading(hook_input, hc, config)
+    disagreements: Tuple[Dict[str, Any], ...] = ()
     if reading.get("tool") != "unknown" and any(name in policy.doc["fields"] for name in classifier.CC_FIELDS):
         # a policy that reads the Context Cloud fields reads them off the zone point, with `zone_reach` from the same
         # answer for each path (classifier.zone_evidence); a policy that does not declares no such field, and its
         # reading is what it was
-        reading = {**reading, **classifier.zone_evidence(hc.call, reading, config)}
+        cc_readings, disagreements = classifier.zone_evidence_details(hc.call, reading, config)
+        reading = {**reading, **cc_readings}
+    elif point is not None and isinstance(getattr(point, "stats", None), dict):
+        disagreements = classifier.clean_engine_disagreements(point.stats.get("engine_disagreements"))
     if policy.stateful:
         reading = {**reading, **({name: session[name] for name in session_state.FIELDS} if session is not None
                                  else session_state.RESTRICTIVE)}
     decision = policy.decide(policy.reading_bytes(reading))
-    return HookResult(decision, reading, hc.call, hc.workspace, hook_answer(decision))
+    return HookResult(decision, reading, hc.call, hc.workspace, hook_answer(decision), disagreements)
 
 
 _KIND_TO_PERMISSION = {"allow": "allow", "refuse": "deny", "escalate": "ask"}

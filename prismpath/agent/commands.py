@@ -872,7 +872,8 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             return Proposal(policy.reading_bytes(result.reading), result.decision, run_module.Extras(
                 sandbox_profile=profile.hash() if profile is not None else None,
                 sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
-                tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None))
+                tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None,
+                engine_disagreements=result.engine_disagreements or None))
         governor = Governor(policy, lambda: store.open(session, policy.image), attempts=STATE_ATTEMPTS)
         try:
             outcome = governor.govern(propose, state=(lambda: session_state.read(store, session, launch or ()))

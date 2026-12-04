@@ -105,15 +105,19 @@ class ZoneError(Exception):
 class _Fixed:
     name = "fixed"
     fields = {"zone_reach": ANSWERS, "cc_certainty": contextcloud.CC_CERTAINTY,
-              "cc_engine_agreement": contextcloud.CC_ENGINE_AGREEMENT}
-    restrictive = {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0}
+              "cc_engine_agreement": contextcloud.CC_ENGINE_AGREEMENT,
+              "cc_engine_disagreement": contextcloud.CC_ENGINE_DISAGREEMENT}
+    restrictive = {"zone_reach": "unknown", "cc_certainty": "unknown",
+                   "cc_engine_agreement": 0, "cc_engine_disagreement": contextcloud.MAX_ENGINES}
     control_paths: Tuple[str, ...] = ()
 
     def __init__(self, answer: str, why: str):
-        """`cc_certainty` is `none` exactly when the answer is `none` (a point with no zone to reach), and `unknown`
-        for every other fixed answer, since a fixed point has no Context Cloud answer to report."""
+        """`cc_certainty` is `none` and `cc_engine_disagreement` is 0 exactly when the answer is `none` (a point with
+        no zone to reach), and `unknown` / 63 for every other fixed answer, since a fixed point has no Context Cloud
+        answer to report."""
         self.answer, self.why = answer, why
         self.certainty = "none" if answer == "none" else "unknown"
+        self.disagreement = 0 if answer == "none" else contextcloud.MAX_ENGINES
 
     def reach(self, raw: str, config: Any = None) -> str:
         return self.answer
@@ -123,7 +127,8 @@ class _Fixed:
         return self.answer, frozenset()
 
     def facts(self, change: Change, budget_s: float) -> Evidence:
-        return Evidence({"zone_reach": self.answer, "cc_certainty": self.certainty, "cc_engine_agreement": 0},
+        return Evidence({"zone_reach": self.answer, "cc_certainty": self.certainty,
+                         "cc_engine_agreement": 0, "cc_engine_disagreement": self.disagreement},
                         frozenset(), self.why, {})
 
     def __repr__(self) -> str:
