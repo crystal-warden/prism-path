@@ -465,3 +465,27 @@ fn witness_signature_verifies_and_forgery_freezes() {
     assert!(point.pep.installed.record_lost && point.pep.installed.ceiling_lost);
     assert!(events(&mut point).contains(&("refused", Some("dist:install-lost".to_string()))));
 }
+
+/// case_336: SI10, the Rust half. A stream home's run attests its image with the sealed `policy.core` envelope of
+/// the committed release. Its signatures count at the threshold of the anchor's authority keys and its body is the
+/// run's image, and the same envelope signed by another key does not count. These are the checks the core evidence
+/// example makes of such a run (`check_release_image`), on the attestation the Python home wrote
+/// (tests/fixtures/stream_run.json). `test_distribution_parity.py` runs the example itself on a fresh run.
+#[test]
+fn case_336_a_stream_homes_release_attestation_counts_under_the_anchor_alone() {
+    use prismpath_hotswap_rs::dist::{envelope, trust, ArtifactKind, AUTHORITY};
+    let raw = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/stream_run.json")).unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let field = |name: &str| hex::decode(doc[name].as_str().unwrap()).unwrap();
+    let (anchor, image) = (field("anchor"), field("image"));
+    let store = trust::read_anchor(&anchor).unwrap().store();
+    let counts = |sealed: &[u8]| {
+        let (bytes, entries) = envelope::unseal(sealed).unwrap();
+        let read = envelope::read(bytes).unwrap();
+        assert_eq!(read.artifact, ArtifactKind::PolicyCore);
+        assert_eq!(read.body_sha256.to_string(), prismpath_hotswap_rs::sha256_hex(&image));
+        store.counting(&entries, &envelope::signed_message(bytes), AUTHORITY).cause.is_none()
+    };
+    assert!(counts(&field("sealed")), "the committed release counts under the anchor's keys");
+    assert!(!counts(&field("forged")), "the same envelope signed by another key does not");
+}

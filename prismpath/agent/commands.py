@@ -825,8 +825,11 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                     run.infer_outcomes()    # allowed and asked receipts with no outcome, recorded as such; never blocks the seal
                 except Exception:           # noqa: BLE001
                     pass
-                if not onion_home.is_distributed(home):
-                    run.seal(home)      # a home that follows a stream holds no authority key, so its run stays open (K2)
+                try:
+                    run.seal(home)      # SI10: a home that follows a stream seals with its instance key alone
+                except Exception:       # noqa: BLE001 - a run nothing the anchor signed attests stays open
+                    if not onion_home.is_distributed(home):
+                        raise
             return {}
         if event in OUTCOME_EVENTS:
             return outcome_answer(data, event, store)
@@ -938,11 +941,23 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
     from prismpath.agent.run import RunError
     out = out or sys.stdout
     home = config_dir()
-    require_keys(home)
+    stream = onion_home.is_distributed(home)
+    if stream:          # SI10: a home that follows a stream holds its instance key and its anchor, no authority key
+        for path in onion_home.key_paths(home, "instance"):
+            if not path.is_file():
+                raise AgentError(f"no instance key at {path}; run `prismpath agent init --follow`")
+    else:
+        require_keys(home)
     store = session_state.store(home / RUNS_DIR)
     results: List[Dict[str, Any]] = []
     for run in store.runs():
         row: Dict[str, Any] = {"session": run.session, "dir": run.dir.name}
+        if stream and run.dir.name.startswith(FLOOR_RUN):
+            # a floor run's image is attested by its install statement, which this verifier does not chain; the floor's
+            # answers are held by its receipt chain, verified below (SI11)
+            row.update(verified=None, note="a floor run, left open; its answers are in the floor receipt chain")
+            results.append(row)
+            continue
         try:
             summary = run.summary()
             row["was"] = "open" if summary["open"] else "sealed"
@@ -963,7 +978,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
             row.update(verified=False, error=home_detail(exc))
         results.append(row)
     report: Dict[str, Any] = {"config_dir": str(home), "runs": results,
-                              "verified": all(r["verified"] for r in results)}
+                              "verified": all(r["verified"] is not False for r in results)}
     if tamper_demo:
         report["tamper_demo"] = _tamper_demo(home, [r for r in results if r["verified"] and r.get("receipts")])
     ok = report["verified"] and (not tamper_demo or report["tamper_demo"].get("refused") is True)

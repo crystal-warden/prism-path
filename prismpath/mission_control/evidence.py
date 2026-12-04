@@ -365,8 +365,8 @@ def discover_logs(roots: Optional[Iterable[str]] = None) -> Dict[str, Any]:
                 if is_contained(dirpath, root):
                     runs.append({"path": os.path.realpath(dirpath), "evidence_root": root,
                                  "rel": os.path.relpath(dirpath, root),
-                                 "files": sorted(name for name in core_evidence.FILES if name in filenames),
-                                 "complete": all(name in filenames for name in core_evidence.FILES)})
+                                 "files": sorted(name for name in core_evidence.files_of(dirpath) if name in filenames),
+                                 "complete": all(name in filenames for name in core_evidence.files_of(dirpath))})
                 continue
             if feed.is_feed_dir(filenames):
                 if is_contained(dirpath, root):
@@ -528,7 +528,7 @@ def _run_files(real: str, roots: Optional[Iterable[str]]) -> Dict[str, Tuple[int
     """Each file of the run that exists, confined, regular and within the bound in total: name -> (inode,
     size, mtime_ns), to compare after the verifier has read them."""
     seen, total = {}, 0
-    for name in core_evidence.FILES:
+    for name in core_evidence.files_of(real):         # a stream home's run carries its anchor (SI10)
         full = os.path.join(real, name)
         if not os.path.lexists(full):
             continue                                      # the verifier names a missing file itself

@@ -67,6 +67,7 @@ prismpath-hotswap-rs/tests/fixtures/host_trace.json
 prismpath-hotswap-rs/tests/fixtures/hotswap.json
 prismpath-hotswap-rs/tests/fixtures/install_larger.json
 prismpath-hotswap-rs/tests/fixtures/receipts.json
+prismpath-hotswap-rs/tests/fixtures/stream_run.json
 prismpath-hotswap-rs/tests/parity_dump.rs
 prismpath-hotswap-rs/tests/test_cause_names.rs
 prismpath-hotswap-rs/tests/test_distribution_conformance.rs
@@ -75,6 +76,7 @@ prismpath-hotswap-rs/tests/test_distribution_install.rs
 prismpath-hotswap-rs/tests/test_distribution_larger.rs
 prismpath-hotswap-rs/tests/test_distribution_pep.rs
 prismpath-hotswap-rs/tests/test_distribution_reconciling.rs
+prismpath-hotswap-rs/tests/test_distribution_state_integrity.rs
 prismpath-hotswap-rs/tests/test_distribution_statement.rs
 prismpath-hotswap-rs/tests/test_host_corners.rs
 prismpath-hotswap-rs/tests/test_host_crash.rs
@@ -885,6 +887,7 @@ prismpath/tests/test_distribution_revocation.py
 prismpath/tests/test_distribution_rotation.py
 prismpath/tests/test_distribution_seal.py
 prismpath/tests/test_distribution_state_integrity.py
+prismpath/tests/test_distribution_state_integrity_agent.py
 prismpath/tests/test_distribution_state_record.py
 prismpath/tests/test_distribution_statement.py
 prismpath/tests/test_distribution_table_compare.py

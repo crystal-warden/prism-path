@@ -203,7 +203,12 @@ def verify(home: Path, as_json: bool, out=None) -> int:
     from prismpath.ledgers.run_store import RunStore
     from prismpath.onion import home as onion_home
     out = out or sys.stdout
-    onion_home.require_keys(home)
+    if onion_home.is_distributed(home):     # SI10: a home that follows a stream pins its anchor and instance key
+        for path in onion_home.key_paths(home, "instance"):
+            if not path.is_file():
+                raise onion_home.AgentError(f"no instance key at {path}")
+    else:
+        onion_home.require_keys(home)
     rows = []
     for run in RunStore(home / onion_home.RUNS_DIR).runs():
         row: Dict[str, Any] = {"session": run.session}
