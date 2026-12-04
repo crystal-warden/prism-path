@@ -1,0 +1,274 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Crystal Warden Supply Chain Labs LLC
+"""Anti-rollback and state integrity state-machine explorer tests (spec-policy-distribution.md section 21.8).
+
+On every PR, runs a bounded random sample from a fresh `secrets` seed (printing `PRISMPATH_EXPLORE_SEED=<seed>` so
+any failure replays deterministically when that environment variable is set) in Python, and replays sampled clean
+sequences on the C core (`host_check`) and the Rust host PEP (`explore_replay`), requiring identical answers. On
+the weekly checkpoint run (`-m checkpoint`), explores sequences to length six in all three languages."""
+from __future__ import annotations
+
+import os
+import shutil
+
+import pytest
+
+pytest.importorskip("cryptography")
+
+from prismpath.tests import _explore as E  # noqa: E402
+from prismpath.tests import test_distribution_c as C  # noqa: E402
+from prismpath.tests.test_distribution_c import host_check  # noqa: E402,F401
+
+ROOT = C.ROOT
+CARGO = shutil.which("cargo")
+REQUIRED = bool(os.environ.get("PRISMPATH_REQUIRE_CROSS_LANGUAGE"))
+
+KIND_SALT = {"host": 0, "mesh": 0x517CC1B727220A95}
+CROSS_SALT = {"c": 0x9E3779B97F4A7C15, "rust": 0xBF58476D1CE4E5B9}
+CUT_SALT = {"host": 0x94D049BB133111EB, "mesh": 0xD6E8FEB86659FD93, "c": 0xA0761D6478BD642F, "rust": 0xE7037ED1A0B428DB}
+
+
+@pytest.fixture(autouse=True)
+def _home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+
+def _fail_or_skip(why: str) -> None:
+    if REQUIRED:
+        pytest.fail(f"PRISMPATH_REQUIRE_CROSS_LANGUAGE is set and {why}")
+    pytest.skip(why)
+
+
+@pytest.fixture(scope="module")
+def rust_cargo() -> str:
+    if not (ROOT / "prismpath-hotswap-rs" / "Cargo.toml").exists():
+        _fail_or_skip("the Rust crate prismpath-hotswap-rs is not present in this tree")
+    if CARGO is None:
+        _fail_or_skip("no cargo on this host, so the Rust PEP is not built here")
+    return CARGO
+
+
+# ------------------------------------------------------------------ step 1: Python state machine explorer
+
+@pytest.mark.parametrize("kind", ["host", "mesh"])
+def test_python_state_machine_sample(tmp_path, kind):
+    """PR sample: sequences of install, provision, ceiling, fallback, restart, lost-file, failed-write and
+    power-cut events preserve every anti-rollback and state-integrity invariant in Python."""
+    seed = E.resolve_seed()
+    print(f"{E.SEED_ENV}={seed} kind={kind}", flush=True)
+    docs, findings = E.sample_sequences(
+        tmp_path / f"sample_{kind}",
+        kind,
+        seed=seed ^ KIND_SALT[kind],
+        count=24,
+        min_len=4,
+        max_len=6,
+        events=E.ALL_EVENTS,
+        include_faults=True,
+    )
+    assert len(docs) == 24
+    assert not findings, E.format_findings(seed, findings)
+
+
+@pytest.mark.checkpoint
+@pytest.mark.parametrize("kind", ["host", "mesh"])
+def test_python_state_machine_checkpoint(tmp_path, kind):
+    """Weekly checkpoint: BFS exploration to sequence length six in Python."""
+    stats, findings, _leaves = E.explore_bfs(
+        tmp_path / f"checkpoint_{kind}",
+        kind,
+        max_depth=6,
+        events=E.ALL_EVENTS,
+        max_per_level=24,
+    )
+    assert stats["states"] > 0 and stats["transitions"] > 0
+    assert not findings, E.format_findings(None, findings)
+
+
+# ------------------------------------------------------------------ step 2: cross-language replay (C and Rust)
+
+@pytest.mark.cross_language
+def test_c_replay_sample(host_check, tmp_path):
+    """PR sample: mesh sequences replayed on the C core (`host_check`) answer identically to Python."""
+    seed = E.resolve_seed()
+    print(f"{E.SEED_ENV}={seed} replay=c", flush=True)
+    docs, _findings = E.sample_sequences(
+        tmp_path / "c_sample",
+        "mesh",
+        seed=seed ^ CROSS_SALT["c"],
+        count=20,
+        min_len=4,
+        max_len=6,
+        events=E.CROSS_EVENTS,
+        include_faults=False,
+        restart_after_loss=True,
+    )
+    diffs = E.replay_c(host_check, docs)
+    assert not diffs, E.format_diffs(seed, "C replay", diffs)
+
+
+@pytest.mark.cross_language
+def test_rust_replay_sample(rust_cargo, tmp_path):
+    """PR sample: host sequences replayed on the Rust PEP (`explore_replay`) answer identically to Python."""
+    seed = E.resolve_seed()
+    print(f"{E.SEED_ENV}={seed} replay=rust", flush=True)
+    docs, _findings = E.sample_sequences(
+        tmp_path / "rs_sample",
+        "host",
+        seed=seed ^ CROSS_SALT["rust"],
+        count=20,
+        min_len=4,
+        max_len=6,
+        events=E.ALL_EVENTS,
+        include_faults=False,
+    )
+    diffs = E.replay_rust(ROOT, rust_cargo, tmp_path / "rs_work", docs)
+    assert not diffs, E.format_diffs(seed, "Rust replay", diffs)
+
+
+@pytest.mark.cross_language
+@pytest.mark.xfail(strict=True, reason="C clears its ceiling mark once the empty set is held and Python and Rust keep "
+                   "it, so after a withdrawn ceiling and a lost install part C reads no lost ceiling (IS10, SI5)")
+@pytest.mark.parametrize("steps", [["lose_record", "startB", "prov_disjoint", "fb_new"],
+                                   ["lose_record", "startC", "rollback", "prov_up", "rollback"]])
+def test_c_ceiling_mark_after_a_withdrawal_matches_python(host_check, tmp_path, steps):
+    """Seeds 15 and 28 of the PR sample. A mesh PEP whose ceiling was withdrawn loses its install part, starts and
+    is provisioned again. Python freezes the fallback and rollback as a lost ceiling and C does not."""
+    ctx = E.run_sequence(tmp_path / "mark", "mesh", "withdrawn", steps, probe_end=False)
+    diffs = E.replay_c(host_check, [ctx.wire_document("withdrawn")], known=False)
+    assert not diffs, E.format_diffs(None, "C replay", diffs)
+
+
+@pytest.mark.checkpoint
+@pytest.mark.cross_language
+def test_c_replay_checkpoint(host_check, tmp_path):
+    """Weekly checkpoint: mesh BFS leaves to length six replayed on the C core."""
+    stats, _findings, leaves = E.explore_bfs(
+        tmp_path / "c_ckpt",
+        "mesh",
+        max_depth=6,
+        events=E.CROSS_EVENTS,
+        max_per_level=24,
+        restart_after_loss=True,
+    )
+    assert stats["leaves"] > 0
+    diffs = E.replay_c(host_check, leaves)
+    assert not diffs, E.format_diffs(None, "C checkpoint replay", diffs)
+
+
+@pytest.mark.checkpoint
+@pytest.mark.cross_language
+def test_rust_replay_checkpoint(rust_cargo, tmp_path):
+    """Weekly checkpoint: host BFS leaves to length six replayed on the Rust PEP."""
+    stats, _findings, leaves = E.explore_bfs(
+        tmp_path / "rs_ckpt",
+        "host",
+        max_depth=6,
+        events=E.ALL_EVENTS,
+        max_per_level=24,
+    )
+    assert stats["leaves"] > 0
+    diffs = E.replay_rust(ROOT, rust_cargo, tmp_path / "rs_ckpt_work", leaves)
+    assert not diffs, E.format_diffs(None, "Rust checkpoint replay", diffs)
+
+
+# ------------------------------------------------------------------ step 3: mid-sequence failed writes and power cuts
+
+def _format_mid_findings(seed: int, label: str, findings: list) -> str:
+    ordered = sorted(findings, key=lambda item: (len(item["steps"]), item["where"]))
+    lines = [f"{E.SEED_ENV}={seed} {label}: {len(findings)} mid-sequence fault finding(s); shortest first:"]
+    for item in ordered[:5]:
+        lines.append(f"  seed:{item['seed']} {item['steps']} [{item['where']} / {item['label']}]: {item['what']} ({item['detail']})")
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize("kind", ["host", "mesh"])
+def test_python_mid_sequence_cuts_sample(tmp_path, kind):
+    """PR sample: mid-sequence failed writes and power cuts in Python never leave a state looser than H0 and H1."""
+    seed = E.resolve_seed()
+    print(f"{E.SEED_ENV}={seed} mid_cut={kind}", flush=True)
+    findings = E.run_python_mid_cuts(
+        tmp_path / f"py_mid_{kind}",
+        kind,
+        seed=seed ^ CUT_SALT[kind],
+        count=3,
+        max_cuts=3,
+    )
+    assert not findings, _format_mid_findings(seed, f"Python mid-cut ({kind})", findings)
+
+
+@pytest.mark.cross_language
+def test_c_mid_sequence_cuts_sample(host_check, tmp_path):
+    """PR sample: mid-sequence failed writes (`wfailat`) and power cuts (`stop`) on C (`host_check`)."""
+    seed = E.resolve_seed()
+    print(f"{E.SEED_ENV}={seed} mid_cut=c", flush=True)
+    findings = E.run_c_mid_cuts(
+        host_check,
+        tmp_path / "c_mid",
+        seed=seed ^ CUT_SALT["c"],
+        count=4,
+        max_writes=4,
+    )
+    assert not findings, _format_mid_findings(seed, "C mid-cut", findings)
+
+
+@pytest.mark.cross_language
+def test_rust_mid_sequence_fails_sample(rust_cargo, tmp_path):
+    """PR sample: mid-sequence failed writes (`install::fault::fail_write`) on the Rust host PEP."""
+    seed = E.resolve_seed()
+    print(f"{E.SEED_ENV}={seed} mid_fail=rust", flush=True)
+    findings = E.run_rust_mid_fails(
+        ROOT,
+        rust_cargo,
+        tmp_path / "rs_mid",
+        seed=seed ^ CUT_SALT["rust"],
+        count=2,
+        max_writes=3,
+    )
+    assert not findings, _format_mid_findings(seed, "Rust mid-fail", findings)
+
+
+@pytest.mark.checkpoint
+@pytest.mark.parametrize("kind", ["host", "mesh"])
+def test_python_mid_sequence_cuts_checkpoint(tmp_path, kind):
+    """Weekly checkpoint: deeper sweep of mid-sequence failed writes and power cuts in Python."""
+    seed = E.resolve_seed()
+    findings = E.run_python_mid_cuts(
+        tmp_path / f"py_mid_ckpt_{kind}",
+        kind,
+        seed=seed ^ CUT_SALT[kind],
+        count=20,
+        max_cuts=8,
+    )
+    assert not findings, _format_mid_findings(seed, f"Python mid-cut checkpoint ({kind})", findings)
+
+
+@pytest.mark.checkpoint
+@pytest.mark.cross_language
+def test_c_mid_sequence_cuts_checkpoint(host_check, tmp_path):
+    """Weekly checkpoint: deeper sweep of mid-sequence failed writes and power cuts on C (`host_check`)."""
+    seed = E.resolve_seed()
+    findings = E.run_c_mid_cuts(
+        host_check,
+        tmp_path / "c_mid_ckpt",
+        seed=seed ^ CUT_SALT["c"],
+        count=30,
+        max_writes=12,
+    )
+    assert not findings, _format_mid_findings(seed, "C mid-cut checkpoint", findings)
+
+
+@pytest.mark.checkpoint
+@pytest.mark.cross_language
+def test_rust_mid_sequence_fails_checkpoint(rust_cargo, tmp_path):
+    """Weekly checkpoint: deeper sweep of mid-sequence failed writes on the Rust host PEP."""
+    seed = E.resolve_seed()
+    findings = E.run_rust_mid_fails(
+        ROOT,
+        rust_cargo,
+        tmp_path / "rs_mid_ckpt",
+        seed=seed ^ CUT_SALT["rust"],
+        count=24,
+        max_writes=10,
+    )
+    assert not findings, _format_mid_findings(seed, "Rust mid-fail checkpoint", findings)

@@ -349,3 +349,60 @@ def test_case_335_a_record_whose_counter_write_fails_is_not_sent(tmp_path, monke
     later = [_read(point, one).counter for one in point.pep.drain()]
     later.append(_read(point, point.pep.record("beat")).counter)
     assert min(later) > max(sent)
+
+
+@MAKES
+def test_case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_ceiling(tmp_path, monkeypatch, make):
+    """case_343: P4, CL4, SI5, IS10. An anchor with no install part is refused while the install record is lost or
+    the ceiling is lost, whether or not any set is held. A release outside the ceiling stays `dist:install-lost`
+    before and after a restart. A healthy PEP that holds or withdrew a ceiling takes the anchor as on main."""
+    from prismpath.distribution.pep import PepRefused
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+    # 1. Held ceiling + lose both record copies + restart -> bare anchor refused, release outside ceiling refused.
+    point = _make(make, tmp_path, "lost-ceiling")
+    assert point.send(_list(point, 1, image(5), image(7)))[-1].event == "install-applied"
+    dist = point.state_dir / "dist"
+    _remove(dist / "install" / "record.json", dist / "install-copy" / "record.json")
+    point.pep = point.open()
+    assert point.pep.installed.record_lost and point.pep.installed.ceiling_lost
+    bare = point.anchor(keys=[])
+    with pytest.raises(PepRefused, match="target-mismatch"):
+        point.pep.provision(bare)
+    assert point.pep.installed.record_lost and point.pep.installed.ceiling_lost
+    assert _read(point, point.stage(image(6), 1)).cause == "dist:install-lost"
+    point.pep = point.open()
+    assert _read(point, point.stage(image(6), 1)).cause == "dist:install-lost"
+
+    # 2. Lost record with no ceiling ever held -> bare anchor still refused while record is lost.
+    no_ceil = _make(make, tmp_path, "lost-no-ceiling")
+    dist2 = no_ceil.state_dir / "dist"
+    _remove(dist2 / "install" / "record.json", dist2 / "install-copy" / "record.json")
+    no_ceil.pep = no_ceil.open()
+    assert no_ceil.pep.installed.record_lost and not no_ceil.pep.installed.ceiling_lost
+    with pytest.raises(PepRefused, match="target-mismatch"):
+        no_ceil.pep.provision(no_ceil.anchor(keys=[]))
+
+    # 3. Wiped dist/ with a second medium witness holding a ceiling (SI3.4: the record is not lost, the ceiling is).
+    wiped = _make(make, tmp_path, "wiped-dist", install_copy=tmp_path / "second-medium")
+    assert wiped.send(_list(wiped, 1, image(5), image(7)))[-1].event == "install-applied"
+    _remove(wiped.state_dir / "dist")
+    wiped.pep = _reopen(wiped)
+    assert not wiped.pep.provisioned and not wiped.pep.installed.record_lost and wiped.pep.installed.ceiling_lost
+    with pytest.raises(PepRefused, match="target-mismatch"):
+        wiped.pep.provision(wiped.anchor(keys=[]))
+
+    # 4. An intact record holding a ceiling, then one whose ceiling was withdrawn: the anchor is taken (P4).
+    intact = _make(make, tmp_path, "intact-ceiling")
+    assert intact.send(_list(intact, 1, image(5), image(7)))[-1].event == "install-applied"
+    assert _read(intact, intact.pep.confirm(intact.pep.provision(intact.anchor(keys=[])))).event == "provisioned"
+    assert intact.pep.installed.held(CEILING) is not None and not intact.pep.installed.ceiling_lost
+    held = intact.pep.installed.held(CEILING).policy_sha256
+    assert intact.send(intact.install_set(CEILING, {kinds.NONE: b""}, 2, widens=True, replaces=held))[-1].event \
+        == "install-widened"
+    assert intact.pep.installed.floors()[CEILING] == 2
+    assert _read(intact, intact.pep.confirm(intact.pep.provision(intact.anchor(keys=[])))).event == "provisioned"
+
+    # 5. Control: fresh PEP with no ceiling and intact record still accepts a bare anchor (P4).
+    fresh = _make(make, tmp_path, "fresh-control")
+    assert _read(fresh, fresh.pep.confirm(fresh.pep.provision(fresh.anchor(keys=[])))).event == "provisioned"

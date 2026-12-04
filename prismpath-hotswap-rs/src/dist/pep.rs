@@ -2904,6 +2904,9 @@ impl<A: Adapter> Pep<A> {
             if held.is_some() && self.installed.record_lost {
                 return Err(refused("the install record is of another domain than this PEP is built with, so only an anchor whose install part names this PEP's domain replaces it (P4, CL4)"));
             }
+            if self.installed.record_lost || self.installed.ceiling_lost {
+                return Err(refused("dist:target-mismatch: the install record or its ceiling is lost, so only an anchor with an install part replaces it (P4, CL4, SI5)"));
+            }
             return Ok(());
         };
         let named: BTreeSet<Hex64> = part.keys.keys().chain(part.operators.keys()).cloned().collect();
