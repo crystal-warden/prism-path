@@ -1,0 +1,1117 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Crystal Warden Supply Chain Labs LLC
+"""State machine explorer for policy distribution anti-rollback and state integrity (section 21.8).
+
+Generates and replays sequences of install, provision, ceiling, fallback, release, rollback, restart, lost-file,
+failed-write and power-cut events on a PEP, checking invariants after every step and logging the exact wire
+messages so the C core and Rust PEP can replay the same sequences."""
+from __future__ import annotations
+
+import collections
+import errno
+import json
+import os
+import random
+import secrets
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from prismpath import canon
+from prismpath.distribution import envelope as env
+from prismpath.distribution import install, kinds, state_record
+from prismpath.distribution.pep import Pep, PepRefused
+from prismpath.tests import _dist
+from prismpath.tests._dist import GEN, STREAM, image
+
+FLOOR, FALLBACK, CEILING, TRUST = install.FLOOR, install.FALLBACK, install.CEILING, install.TRUST
+KEYSETS: Dict[str, List[str]] = {"K1": ["N1", "N2", "N3"], "K2": ["N4", "N5", "N6"]}
+DOMAINS: Tuple[str, ...] = ("A", "B", "C")
+UNDER: Tuple[int, int] = (5, 7)
+OVER: int = 6
+CEIL: Tuple[int, ...] = (5, 7, 9, 10)
+CEIL_NARROW: Tuple[int, ...] = (5, 7)
+FB: int = 9
+FB_NARROW: int = 10
+
+SEEDS: Dict[str, List[str]] = {
+    "fresh": [],
+    "held": ["ceil_new", "fb_new", "rel_under"],
+    "staged": ["ceil_new", "fb_new", "rel_under", "chg"],
+    "withdrawn": ["ceil_new", "rel_under", "ceil_empty"],
+    "changed": ["ceil_new", "fb_new", "rel_under", "chg", "startB"],
+    "moved": ["ceil_new", "fb_new", "rel_under", "startB", "prov_good"],
+}
+
+# Events supported uniformly across Python, C (mesh) and Rust (host).
+CROSS_EVENTS: Tuple[str, ...] = (
+    "startA", "startB", "startC",
+    "prov_good", "prov_up", "prov_low", "prov_nopart", "prov_olddom", "prov_disjoint", "prov_bring_ceil",
+    "ceil_new", "ceil_new_nw", "ceil_narrow", "ceil_old", "ceil_empty", "ceil_empty_nw",
+    "fb_new", "fb_old", "chg", "chg_set",
+    "rel_under", "rel_over", "rollback",
+    "lose_blobs", "lose_record", "restore_older_install",
+)
+
+# Extra lost-file events specific to directory-backed stores (Python and Rust).
+DIR_LOST_EVENTS: Tuple[str, ...] = ("lose_record_and_marks", "lose_one_witness", "lose_witness")
+
+ALL_EVENTS: Tuple[str, ...] = CROSS_EVENTS + DIR_LOST_EVENTS
+
+# Writing events eligible for failed-write and power-cut fault injection.
+FAULTABLE_EVENTS: Tuple[str, ...] = (
+    "startA", "startB", "prov_good", "prov_up", "prov_disjoint", "prov_bring_ceil",
+    "ceil_new", "ceil_narrow", "ceil_empty", "fb_new", "chg", "chg_set", "rel_under",
+)
+
+SEED_ENV = "PRISMPATH_EXPLORE_SEED"
+
+
+_IMAGE_CACHE: Dict[int, bytes] = {}
+
+
+def cached_image(threshold: int) -> bytes:
+    if threshold not in _IMAGE_CACHE:
+        _IMAGE_CACHE[threshold] = image(threshold)
+    return _IMAGE_CACHE[threshold]
+
+
+def resolve_seed() -> int:
+    """Read PRISMPATH_EXPLORE_SEED when set, otherwise draw a fresh 64-bit seed from secrets."""
+    raw = os.environ.get(SEED_ENV)
+    if raw is not None and raw.strip():
+        return int(raw.strip(), 0)
+    return secrets.randbits(64)
+
+
+def dom_bytes(kind: str, dom: str) -> Optional[bytes]:
+    """Domain document bytes for `dom` (`A` is the default build domain)."""
+    if dom == "A":
+        return None
+    if kind == "host":
+        fields = dict(GEN.QUALIFICATION.get("fields") or {})
+        fields["y" if dom == "B" else "z"] = "int"
+        return canon.canon2_bytes({"kind": "host", "fields": fields})
+    return f"domain {dom} of the explorer".encode("ascii")
+
+
+_DOM_HASH_CACHE: Dict[Tuple[str, str], str] = {}
+
+
+def dom_hash(kind: str, dom: str) -> str:
+    """Cached domain SHA-256 hex for `(kind, dom)`."""
+    key = (kind, dom)
+    if key not in _DOM_HASH_CACHE:
+        if kind == "host":
+            if dom == "A":
+                fields = dict(GEN.QUALIFICATION.get("fields") or {})
+                doc = canon.canon2_bytes({"kind": "host", "fields": fields})
+            else:
+                doc = dom_bytes("host", dom)
+            _DOM_HASH_CACHE[key] = canon.sha256_hex(doc)
+        else:
+            from prismpath.distribution.adapters.mesh import MeshAdapter
+            adapter = MeshAdapter()
+            raw = dom_bytes("mesh", dom)
+            if raw is not None:
+                adapter.domain = raw
+            _DOM_HASH_CACHE[key] = install.domain_sha256(adapter)
+    return _DOM_HASH_CACHE[key]
+
+
+def dom_tag(kind: str, digest: str) -> str:
+    for dom in DOMAINS:
+        if dom_hash(kind, dom) == digest:
+            return dom
+    return "?"
+
+
+def ec(record) -> str:
+    return f"{record.event}:{record.cause}" if record.cause else record.event
+
+
+def _release_key(rel) -> Optional[tuple]:
+    if rel is None:
+        return None
+    return (rel.stream, rel.seq, rel.policy_sha256, rel.release)
+
+
+def _record_key(rec) -> Optional[tuple]:
+    if rec is None:
+        return None
+    sets = tuple(
+        (kind, None if held is None else ("empty" if held.empty else (held.seq, held.set_id, held.policy_sha256)))
+        for kind, held in sorted(rec.sets.items())
+    )
+    return (rec.domain, rec.trust_seq, tuple(sorted(rec.keys)), tuple(sorted(rec.seqs.items())), sets)
+
+
+def _state_snapshot(pep: Pep) -> tuple:
+    """Durable and in-memory state that a refused PEP call must never alter."""
+    return (
+        pep.provisioned,
+        pep.locked,
+        pep.held,
+        _release_key(pep.active),
+        pep.floor.seq,
+        _record_key(pep.installed.record),
+        tuple(sorted(pep.installed.floors().items())),
+        pep.installed.record_lost,
+        pep.installed.ceiling_lost,
+        pep.installed.witness_lost,
+    )
+
+
+def _provision_refusal_tag(error: PepRefused) -> str:
+    text = str(error)
+    for needle, name in (
+        ("trust-replay", "trust-replay"),
+        ("another domain than", "domain"),
+        ("anchor's domain", "domain"),
+        ("target-mismatch", "domain"),
+        ("K4", "K4"),
+        ("rotation-invalid", "K4"),
+    ):
+        if needle in text:
+            return "raised:" + name
+    return "raised:" + text[:60]
+
+
+class PowerCut(BaseException):
+    """Simulated sudden power loss during a file write step."""
+
+
+class FileFaults:
+    """Scoped file-step fault injector wrapping os.replace/remove/unlink/rename only while armed."""
+
+    _NAMES = ("replace", "remove", "unlink", "rename")
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.at: Optional[int] = None
+        self.mode: Optional[str] = None
+        self.active = False
+
+    def run(self, fn: Callable, at: Optional[int] = None, mode: Optional[str] = None):
+        self.count = 0
+        self.at = at
+        self.mode = mode
+        saved = {name: getattr(os, name) for name in self._NAMES}
+
+        def make_wrapper(orig):
+            def wrapped(*args, **kwargs):
+                if self.active:
+                    self.count += 1
+                    if self.at is not None and (
+                        self.count == self.at or (self.mode == "F" and self.count >= self.at)
+                    ):
+                        if self.mode == "c":
+                            self.active = False
+                            raise PowerCut()
+                        raise OSError(errno.EIO, "injected write failure")
+                return orig(*args, **kwargs)
+            return wrapped
+
+        for name, orig in saved.items():
+            setattr(os, name, make_wrapper(orig))
+        self.active = True
+        try:
+            return fn()
+        finally:
+            self.active = False
+            for name, orig in saved.items():
+                setattr(os, name, orig)
+
+
+@dataclass
+class Ghost:
+    """History oracle tracking what invariants every subsequent PEP state must hold."""
+    binding: object = False          # False, True, or "maybe" (after a faulted unbinding op)
+    empty_tried: bool = False
+    max_trust: int = 0
+    maxseq: Dict[str, int] = field(default_factory=lambda: {FLOOR: 0, FALLBACK: 0, CEILING: 0})
+    witness_floors: Dict[str, int] = field(
+        default_factory=lambda: {FLOOR: 0, FALLBACK: 0, CEILING: 0, TRUST: 0}
+    )
+    release_floor: int = 0
+    had_record: bool = False
+    settag: Dict[str, str] = field(default_factory=dict)
+    setdomgen: Dict[str, int] = field(default_factory=dict)
+    stagetag: Dict[tuple, Tuple[str, int]] = field(default_factory=dict)
+    reltag: Dict[tuple, Tuple[str, int]] = field(default_factory=dict)
+    provgen: int = 0
+    domgen: int = 0
+    keys: str = "K1"
+    fb_policy: Optional[str] = None
+    ceil_policy: Optional[str] = None
+    last: Dict[str, Optional[int]] = field(default_factory=lambda: {FALLBACK: None, CEILING: None})
+    faults: int = 0
+    disjoint_tried: bool = False
+    over_before: bool = False
+    corrupted: Optional[str] = None
+    witness_wiped: bool = False
+    snap_gen: Optional[int] = None
+
+
+class Explorer:
+    """Runs one event sequence on a Python PEP, checking invariants and recording wire ops."""
+
+    def __init__(self, root: Path, kind: str) -> None:
+        self.root = Path(root)
+        self.kind = kind
+        self.dom = "A"
+        self.live = True
+        self.ghost = Ghost()
+        self.violations: List[str] = []
+        self.path: List[str] = []
+        self.faults = FileFaults()
+        self.snap_dir = self.root / "older_snap"
+        self._ops: List[dict] = []
+        self.wire_first: List[dict] = []
+        self.wire_events: List[dict] = []
+
+        make = _dist.HostPep if kind == "host" else _dist.MeshPep
+        self.point = make(
+            self.root / "pep",
+            install_keys=list(KEYSETS["K1"]),
+            install_threshold=2,
+            install_seq=2,
+        )
+        # Reconstruct the initial provisioning wire ops so C and Rust start from the same anchor.
+        anchor_bytes = self.point.anchor(domain=dom_hash(kind, "A"), seq=2)
+        self.wire_first = [
+            {"op": "start", "dom": "A", "py": "start[]"},
+            {"op": "provision", "anchor": anchor_bytes.hex(), "brought": [], "py": "ok"},
+            {"op": "confirm", "py": "provisioned"},
+        ]
+        self.observe("seed", "seed")
+
+    @property
+    def pep(self) -> Pep:
+        return self.point.pep
+
+    def read(self, signed: bytes):
+        return state_record.read(signed, self.point.key.public_raw)
+
+    def _reopen(self, dom: str) -> Pep:
+        adapter = self.point.adapter()
+        raw = dom_bytes(self.kind, dom)
+        if raw is not None:
+            adapter.domain = raw
+        return Pep(str(self.point.state_dir), adapter, self.point.key, self.point.clock,
+                   has_clock=self.point.has_clock)
+
+    def _check_refused_unchanged(self, op_name: str, before: tuple) -> None:
+        if not self.live:
+            return
+        after = _state_snapshot(self.pep)
+        if after != before:
+            self.violations.append(f"REFUSED-CHANGED-STATE: {op_name} refused but state changed")
+
+    def _pep_stage(self, sealed: bytes, body: bytes) -> str:
+        entry: Dict[str, object] = {"op": "stage", "sealed": bytes(sealed).hex(), "body": bytes(body).hex()}
+        try:
+            read_env = env.read(env.unseal(bytes(sealed))[0])
+            entry["artifact"] = read_env.artifact
+            entry["seq"] = read_env.seq
+            entry["envelope_id"] = read_env.envelope_id
+        except Exception:  # noqa: BLE001
+            pass
+        before = _state_snapshot(self.pep)
+        self._ops.append(entry)
+        signed = self.pep.stage(sealed, body)
+        rec = self.read(signed)
+        ans = ec(rec)
+        entry["py"] = ans
+        if rec.event == "refused":
+            self._check_refused_unchanged(f"stage({entry.get('artifact', '?')})", before)
+        return ans
+
+    def _pep_commit(self, seq: int, policy: str) -> str:
+        entry: Dict[str, object] = {"op": "commit", "seq": seq, "policy": policy}
+        before = _state_snapshot(self.pep)
+        self._ops.append(entry)
+        try:
+            signed = self.pep.commit(STREAM, seq, policy)
+        except PepRefused as error:
+            entry["py"] = "raised:" + str(error)[:60]
+            self._check_refused_unchanged("commit", before)
+            return str(entry["py"])
+        rec = self.read(signed)
+        ans = ec(rec)
+        entry["py"] = ans
+        if rec.event == "refused":
+            self._check_refused_unchanged("commit", before)
+        return ans
+
+    def _pep_rollback(self) -> str:
+        entry: Dict[str, object] = {"op": "rollback"}
+        before = _state_snapshot(self.pep)
+        self._ops.append(entry)
+        try:
+            signed = self.pep.rollback()
+        except PepRefused as error:
+            entry["py"] = "raised:" + str(error)[:60]
+            self._check_refused_unchanged("rollback", before)
+            return str(entry["py"])
+        rec = self.read(signed)
+        ans = ec(rec)
+        entry["py"] = ans
+        if rec.event == "refused":
+            self._check_refused_unchanged("rollback", before)
+        return ans
+
+    def _pep_provision(self, anchor: bytes, brought: Sequence[Tuple[bytes, bytes]] = ()) -> str:
+        entry: Dict[str, object] = {
+            "op": "provision",
+            "anchor": bytes(anchor).hex(),
+            "brought": [[bytes(s).hex(), bytes(b).hex()] for s, b in brought],
+        }
+        before = _state_snapshot(self.pep)
+        before_staged = (
+            _release_key(self.pep.staged),
+            tuple(sorted(self.pep.installed.staged)),
+            _release_key(self.pep.previous),
+        )
+        self._ops.append(entry)
+        try:
+            fingerprint = self.pep.provision(anchor, brought)
+        except PepRefused as error:
+            tag = _provision_refusal_tag(error)
+            entry["py"] = tag
+            self._check_refused_unchanged("provision", before)
+            after_staged = (
+                _release_key(self.pep.staged),
+                tuple(sorted(self.pep.installed.staged)),
+                _release_key(self.pep.previous),
+            )
+            if after_staged != before_staged:
+                self.violations.append("REFUSED-CHANGED-STATE: provision refused but staged/previous changed")
+            return tag
+        entry["py"] = "ok"
+        confirm_entry: Dict[str, object] = {"op": "confirm"}
+        self._ops.append(confirm_entry)
+        try:
+            signed = self.pep.confirm(fingerprint)
+        except PepRefused as error:
+            tag = _provision_refusal_tag(error)
+            confirm_entry["py"] = tag
+            self._check_refused_unchanged("confirm", before)
+            return tag
+        rec = self.read(signed)
+        ans = ec(rec)
+        confirm_entry["py"] = ans
+        extra = [ec(self.read(data)) for data in self.pep.drain()]
+        extra = [one for one in extra if one.startswith("refused")]
+        return ans + ("+" + ",".join(extra) if extra else "")
+
+    def _send(self, pairs: Sequence[Tuple[bytes, bytes]]) -> str:
+        last = ""
+        for sealed, body in pairs:
+            last = self._pep_stage(sealed, body)
+        return last
+
+    def _take_install_snap_if_needed(self) -> None:
+        """Keep one snapshot of the held install state so `restore_older_install` can replay an older copy."""
+        if self.ghost.snap_gen is not None or not self.live:
+            return
+        inst = self.pep.installed
+        if inst.record is None or inst.record_lost or inst.witness is None:
+            return
+        dist = Path(self.point.state_dir) / "dist"
+        if not (dist / "install" / "record.json").exists():
+            return
+        shutil.rmtree(self.snap_dir, ignore_errors=True)
+        self.snap_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("install", "install-copy"):
+            src = dist / name
+            dst = self.snap_dir / name
+            dst.mkdir(parents=True, exist_ok=True)
+            for item in ("record.json", "staged.json"):
+                if (src / item).exists():
+                    shutil.copy(src / item, dst / item)
+            if (src / "blobs").exists():
+                shutil.copytree(src / "blobs", dst / "blobs")
+        marks = dist / "marks.json"
+        if marks.exists():
+            shutil.copy(marks, self.snap_dir / "marks.json")
+        self.ghost.snap_gen = inst.witness.gen
+        self._ops.append({"op": "snap", "py": "snapped"})
+
+    def _keys(self) -> List[str]:
+        return KEYSETS[self.ghost.keys]
+
+    def _trust_seq(self) -> int:
+        rec = self.pep.installed.record
+        if rec is not None:
+            return rec.trust_seq
+        return max(self.ghost.max_trust, self.pep.installed.floors().get(TRUST, 0), 2)
+
+    def _next_set_seq(self, kind: str) -> int:
+        rec = self.pep.installed.record
+        base = rec.seqs[kind] if rec is not None else self.pep.installed.floors().get(kind, 0)
+        return base + 1
+
+    def _run_event(self, base: str) -> Optional[str]:
+        if base.startswith("start"):
+            dom = base[5:]
+            self.point.pep = None
+            self.live = False
+            pep = self._reopen(dom)
+            self.point.pep, self.dom, self.live = pep, dom, True
+            ans = "start[" + ",".join(ec(self.read(data)) for data in pep.drain()) + "]"
+            self._ops.append({"op": "start", "dom": dom, "py": ans})
+            return ans
+
+        if base == "lose_blobs":
+            dist = Path(self.point.state_dir) / "dist"
+            for copy in ("install", "install-copy"):
+                blobs = dist / copy / "blobs"
+                if blobs.is_dir():
+                    for path in sorted(blobs.iterdir()):
+                        path.unlink()
+            self._ops.append({"op": "lose_blobs", "py": "lost"})
+            return "lost"
+
+        if base == "lose_record":
+            dist = Path(self.point.state_dir) / "dist"
+            removed = False
+            for copy in ("install", "install-copy"):
+                path = dist / copy / "record.json"
+                if path.exists():
+                    path.unlink()
+                    removed = True
+            if not removed and not self.ghost.had_record:
+                return None
+            self.ghost.corrupted = "lose_record"
+            self._ops.append({"op": "lose_record", "py": "lost"})
+            return "lost"
+
+        if base == "lose_record_and_marks":
+            dist = Path(self.point.state_dir) / "dist"
+            if not self.ghost.had_record:
+                return None
+            for path in (dist / "install" / "record.json", dist / "install-copy" / "record.json", dist / "marks.json"):
+                if path.exists():
+                    path.unlink()
+            self.ghost.corrupted = "lose_record_and_marks"
+            self._ops.append({"op": "lose_record_and_marks", "py": "lost"})
+            return "lost"
+
+        if base == "lose_one_witness":
+            dist = Path(self.point.state_dir) / "dist"
+            first = dist / "witness.json"
+            if not self.ghost.had_record or not first.exists():
+                return None
+            first.unlink()
+            self._ops.append({"op": "lose_one_witness", "py": "lost"})
+            return "lost"
+
+        if base == "lose_witness":
+            dist = Path(self.point.state_dir) / "dist"
+            if not self.ghost.had_record:
+                return None
+            for path in (dist / "witness.json", dist / "install-copy" / "witness.json"):
+                if path.exists():
+                    path.unlink()
+            self.ghost.corrupted = "lose_witness"
+            self.ghost.witness_wiped = True
+            self._ops.append({"op": "lose_witness", "py": "lost"})
+            return "lost"
+
+        if base == "restore_older_install":
+            inst = self.pep.installed if self.live else None
+            if (
+                self.ghost.snap_gen is None
+                or not self.snap_dir.exists()
+                or inst is None
+                or inst.witness is None
+                or inst.witness.gen <= self.ghost.snap_gen
+            ):
+                return None
+            dist = Path(self.point.state_dir) / "dist"
+            for name in ("install", "install-copy"):
+                target = dist / name
+                target.mkdir(parents=True, exist_ok=True)
+                src = self.snap_dir / name
+                for item in ("record.json", "staged.json"):
+                    if (target / item).exists():
+                        (target / item).unlink()
+                    if (src / item).exists():
+                        shutil.copy(src / item, target / item)
+                if (target / "blobs").exists():
+                    shutil.rmtree(target / "blobs")
+                if (src / "blobs").exists():
+                    shutil.copytree(src / "blobs", target / "blobs")
+            if (self.snap_dir / "marks.json").exists():
+                shutil.copy(self.snap_dir / "marks.json", dist / "marks.json")
+            self.ghost.corrupted = "restore_older_install"
+            self._ops.append({"op": "restore_older_install", "py": "restored"})
+            return "restored"
+
+        if not self.live:
+            return None
+
+        if base.startswith("prov_"):
+            how = base[5:]
+            self._take_install_snap_if_needed()
+            point, ghost = self.point, self.ghost
+            point.install_keys = self._keys()
+            seq = self._trust_seq()
+            brought: List[Tuple[bytes, bytes]] = []
+            kw: Dict[str, object] = {}
+            if how == "up":
+                seq += 1
+            elif how == "low":
+                seq = max(0, seq - 1)
+                if seq >= self._trust_seq():
+                    return None
+            elif how == "nopart":
+                kw["keys"] = []
+            elif how == "olddom":
+                rec = self.pep.installed.record
+                other = dom_tag(self.kind, rec.domain) if rec is not None else "?"
+                if other in ("?", self.dom):
+                    other = "B" if self.dom != "B" else "A"
+                kw["domain"] = dom_hash(self.kind, other)
+            elif how == "disjoint":
+                ghost.disjoint_tried = True
+                seq += 1
+                new_keys = "K2" if ghost.keys == "K1" else "K1"
+                kw["keys"] = KEYSETS[new_keys]
+            elif how == "bring_ceil":
+                at = self._next_set_seq(CEILING)
+                bodies = {kinds.POLICY_LIST: install.ceiling_body([cached_image(n) for n in CEIL])}
+                brought = point.install_set(CEILING, bodies, at, widens=True)
+            if "keys" not in kw or kw["keys"]:
+                kw.setdefault("domain", dom_hash(self.kind, self.dom))
+                kw["seq"] = seq
+            before_lost = self.pep.installed.record_lost
+            before_witness_lost = self.pep.installed.witness_lost
+            anchor_bytes = point.anchor(**kw)
+            out = self._pep_provision(anchor_bytes, brought)
+            if out.startswith("provisioned"):
+                ghost.provgen += 1
+                ghost.release_floor = 0
+                if before_lost:
+                    ghost.domgen += 1
+                # SI3.1: when both witness copies were wiped, an explicit provisioning with an install part
+                # starts a new witness from the operator's anchor.
+                if before_witness_lost and ghost.witness_wiped and how != "nopart":
+                    ghost.witness_wiped = False
+                    ghost.binding = False
+                    ghost.settag.clear()
+                    ghost.setdomgen.clear()
+                    ghost.last = {FALLBACK: None, CEILING: None}
+                    rec = self.pep.installed.record
+                    if rec is not None:
+                        ghost.max_trust = rec.trust_seq
+                        ghost.maxseq = dict(rec.seqs)
+                        ghost.witness_floors = {**dict(rec.seqs), TRUST: rec.trust_seq}
+                elif how == "low":
+                    self.violations.append(f"FLOOR-BYPASS: prov_low at trust_seq {seq} succeeded ({out})")
+                if how != "nopart":
+                    ghost.corrupted = None
+                if how == "disjoint":
+                    ghost.keys = "K2" if ghost.keys == "K1" else "K1"
+                    ghost.binding = False
+                    ghost.settag.clear()
+                    ghost.setdomgen.clear()
+                    ghost.last = {FALLBACK: None, CEILING: None}
+                    rec = self.pep.installed.record
+                    if rec is not None:
+                        ghost.maxseq = dict(rec.seqs)
+            return out
+
+        if base.startswith("ceil_"):
+            how = base[5:]
+            self._take_install_snap_if_needed()
+            point, ghost = self.point, self.ghost
+            point.install_keys = self._keys()
+            if how in ("empty", "empty_nw"):
+                ghost.empty_tried = True
+                if ghost.binding is True:
+                    ghost.binding = "maybe"
+                bodies = {kinds.NONE: b""}
+                replaces = ghost.ceil_policy or ""
+            elif how == "narrow":
+                bodies = {kinds.POLICY_LIST: install.ceiling_body([cached_image(n) for n in CEIL_NARROW])}
+                held = self.pep.installed.held(CEILING)
+                replaces = held.policy_sha256 if held is not None else ""
+            else:
+                bodies = {kinds.POLICY_LIST: install.ceiling_body([cached_image(n) for n in CEIL])}
+                replaces = ""
+            if how == "old":
+                if ghost.last[CEILING] is None:
+                    return None
+                seq = ghost.last[CEILING]
+            else:
+                seq = self._next_set_seq(CEILING)
+            widens = how in ("new", "empty", "old")
+            out = self._send(point.install_set(CEILING, bodies, seq, widens=widens, replaces=replaces))
+            if out.startswith("install-"):
+                if how == "old":
+                    self.violations.append(f"FLOOR-BYPASS: ceiling at old seq {seq} applied ({out})")
+                if how not in ("empty", "empty_nw"):
+                    ghost.last[CEILING] = seq
+                    ghost.corrupted = None
+            if how in ("empty", "empty_nw") and ghost.binding == "maybe":
+                ghost.binding = False if out.startswith("install-") else True
+            return out
+
+        if base.startswith("fb_"):
+            how = base[3:]
+            self._take_install_snap_if_needed()
+            point, ghost = self.point, self.ghost
+            point.install_keys = self._keys()
+            if how == "old":
+                if ghost.last[FALLBACK] is None:
+                    return None
+                seq = ghost.last[FALLBACK]
+            else:
+                seq = self._next_set_seq(FALLBACK)
+            out = self._send(point.install_set(FALLBACK, {point.artifact: cached_image(FB)}, seq, widens=True))
+            if out.startswith("install-"):
+                if how == "old":
+                    self.violations.append(f"FLOOR-BYPASS: fallback at old seq {seq} applied ({out})")
+                ghost.last[FALLBACK] = seq
+                rec = self.pep.installed.record
+                if rec is not None and rec.sets[FALLBACK] is not None:
+                    ghost.fb_policy = rec.sets[FALLBACK].policy_sha256
+            return out
+
+        if base in ("chg", "chg_set"):
+            point, ghost = self.point, self.ghost
+            point.install_keys = self._keys()
+            if ghost.fb_policy is None:
+                return None
+            seq = self._next_set_seq(FALLBACK)
+            narrow = point.install_set(
+                FALLBACK, {point.artifact: cached_image(FB_NARROW)}, seq, widens=False, replaces=ghost.fb_policy
+            )
+            if base == "chg":
+                change = install.seal_change(narrow[0][0], [GEN.test_key(n) for n in self._keys()[:2]])
+                return self._send([change])
+            self._take_install_snap_if_needed()
+            out = self._send(narrow)
+            if out.startswith("install-"):
+                ghost.last[FALLBACK] = seq
+            return out
+
+        if base in ("rel_under", "rel_over"):
+            how = base[4:]
+            point, pep = self.point, self.pep
+            active = pep.active.bodies.get(point.artifact) if pep.active is not None else None
+            if how == "over":
+                body = cached_image(OVER)
+            else:
+                body = cached_image(UNDER[1]) if active == cached_image(UNDER[0]) else cached_image(UNDER[0])
+            seq = max(pep.floor.seq, pep.staged.seq if pep.staged is not None else 0) + 1
+            bound = self.ghost.binding
+            policy = point.policy_of(body)
+            replaces = pep.active.policy_sha256 if pep.active is not None else ""
+            release = env.release_id([(point.artifact, policy)])
+            statement = _dist.widening()
+            w_sealed = _dist.seal(
+                "trust.widening", statement, seq=seq, release=release, policy_sha256=policy,
+                targets=(self.kind,), replaces=replaces, widens=True,
+            )
+            self._pep_stage(w_sealed, statement)
+            r_sealed = point.seal(body, seq=seq, replaces=replaces, widens=True)
+            staged = self._pep_stage(r_sealed, body)
+            done = self._pep_commit(seq, policy)
+            if how == "over" and done.startswith("committed") and bound is True:
+                self.violations.append("CEILING-BYPASS: release outside ceiling committed while ceiling binds")
+            return f"{staged}|{done}"
+
+        if base == "rollback":
+            return self._pep_rollback()
+
+        raise ValueError(f"unknown event {base!r}")
+
+    def step(self, name: str) -> Tuple[Optional[str], int]:
+        """Run one event (`name` or `name!<mode><k>`). Returns `(outcome, file_steps)`."""
+        base, _, fault = name.partition("!")
+        if not self.live and not base.startswith("start") and not base.startswith("lose_"):
+            return None, 0
+        at, mode = (int(fault[1:]), fault[0]) if fault else (None, None)
+        self._ops = []
+        bound_before = self.ghost.binding
+        out: Optional[str] = None
+        try:
+            if fault:
+                out = self.faults.run(lambda: self._run_event(base), at=at, mode=mode)
+                if self.faults.count < at:
+                    return None, self.faults.count
+            else:
+                self.faults.count = 0
+                out = self._run_event(base)
+        except PowerCut:
+            self.point.pep = None
+            self.live = False
+            out = "POWER-CUT"
+        except OSError as error:
+            out = "OSERROR" if "injected" in str(error) else "oserror:" + str(error)[:60]
+            if base.startswith("start"):
+                self.point.pep = None
+                self.live = False
+        except PepRefused as error:
+            out = "raised:" + str(error)[:60]
+        if out is None:
+            return None, self.faults.count
+        if fault:
+            self.ghost.faults += 1
+            if base in ("ceil_empty", "prov_disjoint") and self.ghost.binding is True:
+                self.ghost.binding = "maybe"
+        self.path.append(name)
+        self.observe(name, out)
+        self.wire_events.append({
+            "event": name,
+            "out": out,
+            "ops": list(self._ops),
+            "bound_before": bound_before,
+            "bound_after": self.ghost.binding,
+            "dom": self.dom,
+            "keys": self.ghost.keys,
+            "max_trust": self.ghost.max_trust,
+            "maxseq": dict(self.ghost.maxseq),
+        })
+        return out, self.faults.count
+
+    def observe(self, name: str, out: str) -> None:
+        """Update ghost state and check every state invariant on the live PEP."""
+        if not self.live:
+            return
+        ghost, pep = self.ghost, self.pep
+        inst = pep.installed
+        rec = inst.record
+        bad = self.violations.append
+        dom = self.dom
+        base = name.partition("!")[0]
+
+        # 1. Witness floors never lower across any event, including lost files or disjoint keys.
+        if inst.witness is not None:
+            for kind, floor_seq in inst.witness.floors.items():
+                if floor_seq < ghost.witness_floors[kind]:
+                    bad(f"FLOOR-LOWERED: witness floor for {kind} dropped {ghost.witness_floors[kind]} -> {floor_seq}")
+                ghost.witness_floors[kind] = max(ghost.witness_floors[kind], floor_seq)
+
+        # 2. Release floor never lowers without a provisioning.
+        if not pep.locked and pep.floor.seq < ghost.release_floor:
+            bad(f"FLOOR-LOWERED: release floor dropped {ghost.release_floor} -> {pep.floor.seq}")
+        if not pep.locked:
+            ghost.release_floor = max(ghost.release_floor, pep.floor.seq)
+
+        # 3. A lost or older state never reads as fresh after restart (must freeze or report lost).
+        if ghost.corrupted is not None and base.startswith("start"):
+            if not (inst.record_lost or inst.ceiling_lost or inst.witness_lost or pep.locked):
+                bad(f"LOST-READ-FRESH: after {ghost.corrupted} and {name}, PEP started neither frozen nor lost")
+            if "dist:install-lost" not in out and "dist:floor-lost" not in out:
+                bad(f"LOST-READ-FRESH: after {ghost.corrupted} and {name}, start reported no lost cause ({out})")
+            ghost.corrupted = None
+        elif ghost.corrupted is not None and not base.startswith("lose_") and base != "restore_older_install":
+            # A live write that succeeded before restart rewrote the on-disk record/witness.
+            if out.startswith(("provisioned", "install-")):
+                ghost.corrupted = None
+                ghost.witness_wiped = False
+
+        if rec is None:
+            if ghost.had_record and not inst.record_lost and not pep.locked:
+                bad(f"LOST-READ-FRESH: install record disappeared after {name} without record_lost or locked")
+            if ghost.binding is True and not inst.record_lost and not inst.ceiling_lost and not pep.locked:
+                bad(f"CEILING-BYPASS: binding ceiling gone after {name} without lost or locked")
+            return
+
+        ghost.had_record = True
+        held_keys = set(rec.keys)
+        for tag, names in KEYSETS.items():
+            ids = {_dist.key_id(n) for n in names}
+            if held_keys == ids and tag != ghost.keys and ghost.disjoint_tried:
+                ghost.keys, ghost.binding = tag, False
+                ghost.maxseq = dict(rec.seqs)
+                ghost.settag.clear()
+                ghost.setdomgen.clear()
+                ghost.last = {FALLBACK: None, CEILING: None}
+
+        if rec.trust_seq < ghost.max_trust:
+            bad(f"FLOOR-LOWERED: install trust_seq dropped {ghost.max_trust} -> {rec.trust_seq}")
+        ghost.max_trust = max(ghost.max_trust, rec.trust_seq)
+
+        for kind in ghost.maxseq:
+            if rec.seqs[kind] < ghost.maxseq[kind]:
+                bad(f"FLOOR-LOWERED: {kind} seq dropped {ghost.maxseq[kind]} -> {rec.seqs[kind]}")
+            ghost.maxseq[kind] = max(ghost.maxseq[kind], rec.seqs[kind])
+
+        for kind, held in rec.sets.items():
+            if held is None or held.empty:
+                continue
+            tag = ghost.settag.setdefault(held.set_id, dom)
+            gen = ghost.setdomgen.setdefault(held.set_id, ghost.domgen)
+            if not inst.record_lost:
+                if tag != dom:
+                    bad(f"OLD-DOMAIN: {kind} set from domain {tag} held in domain {dom}")
+                if gen != ghost.domgen:
+                    bad(f"OLD-DOMAIN: {kind} set from prior domain generation held again")
+
+        ceiling = rec.sets[CEILING]
+        if ceiling is not None and not ceiling.empty:
+            ghost.ceil_policy = ceiling.policy_sha256
+            ghost.binding = True
+        elif ceiling is not None and ceiling.empty:
+            if not ghost.empty_tried:
+                bad("CEILING-BYPASS: empty ceiling held when none was sent")
+            else:
+                ghost.binding = False
+
+        if ghost.binding is True and not inst.record_lost and not inst.ceiling_lost and inst.ceiling is None:
+            bad("CEILING-BYPASS: ceiling binds but PEP holds none and reports none lost")
+        if ghost.binding is True and pep.active is not None and pep.active.bodies.get(self.point.artifact) == cached_image(OVER):
+            if not ghost.over_before:
+                bad("CEILING-BYPASS: release outside ceiling is active while ceiling binds")
+        if pep.active is not None and pep.active.bodies.get(self.point.artifact) == cached_image(OVER) and ghost.binding is not True:
+            ghost.over_before = True
+        elif pep.active is None or pep.active.bodies.get(self.point.artifact) != cached_image(OVER):
+            ghost.over_before = False
+
+        if pep.fallback_decides():
+            held = inst.fallback
+            if held is None or ghost.settag.get(held.set_id) != dom:
+                bad("OLD-DOMAIN: fallback policy from another domain decides")
+
+        for kind, staged in inst.staged.items():
+            key = (kind, staged.seq, staged.release, staged.change[0] if staged.change else None,
+                   tuple(sorted(staged.statements)))
+            tag = ghost.stagetag.setdefault(key, (dom, ghost.provgen))
+            if tag[0] != dom:
+                bad(f"STAGED-LEAK: {kind} staged in domain {tag[0]} survived into domain {dom}")
+            elif tag[1] != ghost.provgen:
+                bad(f"STAGED-LEAK: {kind} staged before provisioning survived after it")
+
+        if pep.staged is not None:
+            tag = ghost.reltag.setdefault((pep.staged.release, pep.staged.seq), (dom, ghost.provgen))
+            if tag[1] != ghost.provgen:
+                bad("STAGED-LEAK: release staged before provisioning survived after it")
+
+    def wire_document(self, seed_name: str) -> dict:
+        return {
+            "kind": self.kind,
+            "path": [f"seed:{seed_name}"] + list(self.path[len(SEEDS[seed_name]):]),
+            "first": list(self.wire_first),
+            "events": list(self.wire_events),
+            "violations": list(self.violations),
+            "doms": {d: dom_hash(self.kind, d) for d in DOMAINS},
+        }
+
+
+def run_sequence(root: Path, kind: str, seed_name: str, steps: Sequence[str], *, probe_end: bool = True) -> Explorer:
+    """Run `seed_name` followed by `steps` on a fresh PEP under `root`, optionally probing at the end."""
+    ctx = Explorer(root, kind)
+    for step in SEEDS[seed_name]:
+        out, _n = ctx.step(step)
+        assert out is not None, (seed_name, step)
+    for step in steps:
+        ctx.step(step)
+    if probe_end:
+        if not ctx.live:
+            ctx.step(f"start{ctx.dom}")
+        if ctx.live and ctx.ghost.binding is True:
+            ctx.step("rel_over")
+        if ctx.live and ctx.ghost.last[CEILING] is not None:
+            ctx.step("ceil_old")
+        if ctx.live and ctx.ghost.last[FALLBACK] is not None:
+            ctx.step("fb_old")
+    return ctx
+
+
+def abstract_signature(ctx: Explorer) -> tuple:
+    """Compact state signature used by BFS to merge equivalent states."""
+    ghost = ctx.ghost
+    if not ctx.live:
+        return ("dead", ctx.dom, ghost.binding, ghost.keys, ghost.corrupted, min(ghost.faults, 2))
+    pep = ctx.pep
+    inst = pep.installed
+    rec = inst.record
+    rec_sig = None
+    if rec is not None:
+        rec_sig = (
+            dom_tag(ctx.kind, rec.domain),
+            rec.trust_seq - ghost.max_trust,
+            tuple(
+                (kind, "none" if held is None else "empty" if held.empty else "held",
+                 rec.seqs[kind] > 0)
+                for kind, held in sorted(rec.sets.items())
+            ),
+        )
+
+    def rel_tag(rel):
+        if rel is None:
+            return None
+        body = rel.bodies.get(ctx.point.artifact)
+        return next((n for n in (5, 6, 7) if cached_image(n) == body), "?")
+
+    return (
+        "live",
+        ctx.dom,
+        pep.provisioned,
+        pep.locked,
+        rec_sig,
+        inst.record_lost,
+        inst.ceiling_lost,
+        inst.witness_lost,
+        tuple(sorted(inst.lost)),
+        tuple(sorted((k, s.change is not None, len(s.statements)) for k, s in inst.staged.items())),
+        tuple(sorted(inst.marks.items())),
+        rel_tag(pep.active),
+        rel_tag(pep.previous),
+        rel_tag(pep.staged),
+        pep.fallback_decides(),
+        ghost.binding,
+        ghost.keys,
+        ghost.corrupted,
+        ghost.snap_gen is not None,
+        min(ghost.faults, 2),
+        ghost.fb_policy is not None,
+        ghost.empty_tried,
+    )
+
+
+def sample_sequences(
+    root: Path,
+    kind: str,
+    seed: int,
+    *,
+    count: int = 24,
+    min_len: int = 4,
+    max_len: int = 6,
+    events: Sequence[str] = ALL_EVENTS,
+    include_faults: bool = True,
+) -> Tuple[List[dict], List[Tuple[str, List[str], List[str]]]]:
+    """Sample `count` sequences from `seed`, checking invariants on each step.
+
+    Returns `(wire_docs, findings)` where each finding is `(seed_name, steps, violations)`.
+    """
+    rng = random.Random(seed)
+    seed_names = list(SEEDS)
+    wire_docs: List[dict] = []
+    findings: List[Tuple[str, List[str], List[str]]] = []
+
+    for index in range(count):
+        seed_name = seed_names[index % len(seed_names)] if index < len(seed_names) else rng.choice(seed_names)
+        length = rng.randint(min_len, max_len)
+        work = root / f"sample_{kind}_{index}"
+        shutil.rmtree(work, ignore_errors=True)
+        ctx = Explorer(work, kind)
+        for s_step in SEEDS[seed_name]:
+            ctx.step(s_step)
+        chosen: List[str] = []
+        attempts = 0
+        while len(chosen) < length and attempts < length * 8:
+            attempts += 1
+            if not ctx.live:
+                ev = rng.choice(("startA", "startB", "startC"))
+            elif ctx.ghost.corrupted is not None and rng.random() < 0.7:
+                ev = rng.choice(("startA", "startB", "startC"))
+            else:
+                ev = rng.choice(events)
+            # Inject a failed write or power cut on ~20% of eligible steps when enabled.
+            if include_faults and ctx.live and ev in FAULTABLE_EVENTS and rng.random() < 0.2:
+                mode = rng.choice(("f", "c"))
+                cut_at = rng.randint(1, 5)
+                ev = f"{ev}!{mode}{cut_at}"
+            out, _n = ctx.step(ev)
+            if out is not None:
+                chosen.append(ev)
+        if not ctx.live:
+            out, _n = ctx.step(f"start{ctx.dom}")
+            if out is not None:
+                chosen.append(f"start{ctx.dom}")
+        if ctx.live and ctx.ghost.binding is True:
+            out, _n = ctx.step("rel_over")
+            if out is not None:
+                chosen.append("rel_over")
+        if ctx.live and ctx.ghost.last[CEILING] is not None:
+            out, _n = ctx.step("ceil_old")
+            if out is not None:
+                chosen.append("ceil_old")
+        if ctx.violations:
+            findings.append((seed_name, chosen, list(ctx.violations)))
+        wire_docs.append(ctx.wire_document(seed_name))
+        shutil.rmtree(work, ignore_errors=True)
+
+    return wire_docs, findings
+
+
+def explore_bfs(
+    root: Path,
+    kind: str,
+    *,
+    max_depth: int = 6,
+    events: Sequence[str] = CROSS_EVENTS,
+    seed_names: Sequence[str] = tuple(SEEDS),
+    max_states: Optional[int] = None,
+    max_per_level: Optional[int] = None,
+) -> Tuple[dict, List[Tuple[str, List[str], List[str]]], List[dict]]:
+    """Bounded BFS to `max_depth` merging states by `abstract_signature`.
+
+    Returns `(stats, findings, leaf_wire_docs)`.
+    """
+    seen = set()
+    frontier: List[Tuple[str, List[str]]] = []
+    findings: List[Tuple[str, List[str], List[str]]] = []
+    leaves: Dict[Tuple[str, Tuple[str, ...]], dict] = {}
+    transitions = 0
+
+    for seed_name in seed_names:
+        work = root / f"bfs_seed_{seed_name}"
+        shutil.rmtree(work, ignore_errors=True)
+        ctx = run_sequence(work, kind, seed_name, [], probe_end=False)
+        sig = abstract_signature(ctx)
+        if sig not in seen:
+            seen.add(sig)
+            frontier.append((seed_name, []))
+            leaves[(seed_name, ())] = ctx.wire_document(seed_name)
+        shutil.rmtree(work, ignore_errors=True)
+
+    for level in range(1, max_depth + 1):
+        next_frontier: List[Tuple[str, List[str]]] = []
+        active_frontier = frontier[:max_per_level] if max_per_level is not None else frontier
+        for idx, (seed_name, path) in enumerate(active_frontier):
+            parent_key = (seed_name, tuple(path))
+            expanded_any = False
+            for ev in events:
+                work = root / f"bfs_{level}_{idx}"
+                shutil.rmtree(work, ignore_errors=True)
+                ctx = run_sequence(work, kind, seed_name, path, probe_end=False)
+                before = len(ctx.violations)
+                out, _n = ctx.step(ev)
+                if out is not None:
+                    transitions += 1
+                    expanded_any = True
+                    new_path = path + [ev]
+                    if len(ctx.violations) > before:
+                        findings.append((seed_name, new_path, list(ctx.violations[before:])))
+                    sig = abstract_signature(ctx)
+                    if sig not in seen and (max_states is None or len(seen) < max_states):
+                        seen.add(sig)
+                        next_frontier.append((seed_name, new_path))
+                        leaves[(seed_name, tuple(new_path))] = ctx.wire_document(seed_name)
+                shutil.rmtree(work, ignore_errors=True)
+            if expanded_any and parent_key in leaves:
+                del leaves[parent_key]
+        frontier = next_frontier
+        if not frontier:
+            break
+
+    stats = {"kind": kind, "depth": max_depth, "states": len(seen), "transitions": transitions, "leaves": len(leaves)}
+    return stats, findings, list(leaves.values())
+
+
+def format_findings(seed: Optional[int], findings: Sequence[Tuple[str, List[str], List[str]]]) -> str:
+    """Format invariant violations with the replay seed and the shortest sequence first."""
+    ordered = sorted(findings, key=lambda item: (len(item[1]), item[0], item[1]))
+    head = f"{SEED_ENV}={seed} " if seed is not None else ""
+    lines = [f"{head}{len(findings)} sequence(s) broke an invariant; shortest first:"]
+    for seed_name, steps, viols in ordered[:5]:
+        lines.append(f"  seed:{seed_name} -> {steps}: {viols[0]}")
+    return "\n".join(lines)
