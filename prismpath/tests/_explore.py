@@ -880,9 +880,16 @@ class Explorer:
             if held is None or ghost.settag.get(held.set_id) != dom:
                 bad("OLD-DOMAIN: fallback policy from another domain decides")
 
+        # IS4: a statement arrives by message too. The same statement sent again after a provisioning or a domain
+        # change is staged anew, not carried over (CL4: no cut "brings a staged statement back"). One carried over
+        # was already caught at the first step after the provisioning or start, so a send only renews its tag.
+        sent_fallback = base in ("chg", "chg_set")
+        sent_release = base in ("rel_under", "rel_over")
         for kind, staged in inst.staged.items():
             key = (kind, staged.seq, staged.release, staged.change[0] if staged.change else None,
                    tuple(sorted(staged.statements)))
+            if sent_fallback and kind == FALLBACK:
+                ghost.stagetag[key] = (dom, ghost.provgen)
             tag = ghost.stagetag.setdefault(key, (dom, ghost.provgen))
             if tag[0] != dom:
                 bad(f"STAGED-LEAK: {kind} staged in domain {tag[0]} survived into domain {dom}")
@@ -890,6 +897,8 @@ class Explorer:
                 bad(f"STAGED-LEAK: {kind} staged before provisioning survived after it")
 
         if pep.staged is not None:
+            if sent_release:
+                ghost.reltag[(pep.staged.release, pep.staged.seq)] = (dom, ghost.provgen)
             tag = ghost.reltag.setdefault((pep.staged.release, pep.staged.seq), (dom, ghost.provgen))
             if tag[1] != ghost.provgen:
                 bad("STAGED-LEAK: release staged before provisioning survived after it")
