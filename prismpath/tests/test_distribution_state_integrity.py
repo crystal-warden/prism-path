@@ -354,8 +354,8 @@ def test_case_335_a_record_whose_counter_write_fails_is_not_sent(tmp_path, monke
 @MAKES
 def test_case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_ceiling(tmp_path, monkeypatch, make):
     """case_343: P4, CL4, SI5, IS10. An anchor with no install part is refused while the install record is lost or
-    while the witness or marks say a ceiling was held (ceiling mark set or ceiling floor above 0), whether or not any
-    set is held. A release outside the ceiling stays `dist:install-lost` before and after a restart."""
+    the ceiling is lost, whether or not any set is held. A release outside the ceiling stays `dist:install-lost`
+    before and after a restart. A healthy PEP that holds or withdrew a ceiling takes the anchor as on main."""
     from prismpath.distribution.pep import PepRefused
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
 
@@ -383,7 +383,7 @@ def test_case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_c
     with pytest.raises(PepRefused, match="target-mismatch"):
         no_ceil.pep.provision(no_ceil.anchor(keys=[]))
 
-    # 3. Wiped dist/ with second-medium witness holding a ceiling (SI3.4: record_lost is False, marks/floor set).
+    # 3. Wiped dist/ with a second medium witness holding a ceiling (SI3.4: the record is not lost, the ceiling is).
     wiped = _make(make, tmp_path, "wiped-dist", install_copy=tmp_path / "second-medium")
     assert wiped.send(_list(wiped, 1, image(5), image(7)))[-1].event == "install-applied"
     _remove(wiped.state_dir / "dist")
@@ -392,17 +392,16 @@ def test_case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_c
     with pytest.raises(PepRefused, match="target-mismatch"):
         wiped.pep.provision(wiped.anchor(keys=[]))
 
-    # 4. Intact record holding a ceiling, and one whose ceiling was withdrawn (ceiling floor > 0) -> bare anchor refused.
+    # 4. An intact record holding a ceiling, then one whose ceiling was withdrawn: the anchor is taken (P4).
     intact = _make(make, tmp_path, "intact-ceiling")
     assert intact.send(_list(intact, 1, image(5), image(7)))[-1].event == "install-applied"
-    with pytest.raises(PepRefused, match="target-mismatch"):
-        intact.pep.provision(intact.anchor(keys=[]))
+    assert _read(intact, intact.pep.confirm(intact.pep.provision(intact.anchor(keys=[])))).event == "provisioned"
+    assert intact.pep.installed.held(CEILING) is not None and not intact.pep.installed.ceiling_lost
     held = intact.pep.installed.held(CEILING).policy_sha256
     assert intact.send(intact.install_set(CEILING, {kinds.NONE: b""}, 2, widens=True, replaces=held))[-1].event \
         == "install-widened"
     assert intact.pep.installed.floors()[CEILING] == 2
-    with pytest.raises(PepRefused, match="target-mismatch"):
-        intact.pep.provision(intact.anchor(keys=[]))
+    assert _read(intact, intact.pep.confirm(intact.pep.provision(intact.anchor(keys=[])))).event == "provisioned"
 
     # 5. Control: fresh PEP with no ceiling and intact record still accepts a bare anchor (P4).
     fresh = _make(make, tmp_path, "fresh-control")
