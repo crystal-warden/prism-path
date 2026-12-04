@@ -516,9 +516,9 @@ fn case_342_a_floor_answered_runs_attestation_counts_under_the_anchors_install_k
     assert!(!counts(&field("by_other")), "signed by another key it does not");
 }
 
-/// case_343: P4, CL4, SI5, IS10. An anchor with no install part is refused while the install record is lost or while
-/// the witness or marks say a ceiling was held (ceiling mark set or ceiling floor above 0), whether or not any set is
-/// held. A release outside the ceiling stays `dist:install-lost` before and after a restart.
+/// case_343: P4, CL4, SI5, IS10. An anchor with no install part is refused while the install record is lost or the
+/// ceiling is lost, whether or not any set is held. A release outside the ceiling stays `dist:install-lost` before and
+/// after a restart. A healthy PEP that holds or withdrew a ceiling takes the anchor as on main.
 #[test]
 fn case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_ceiling() {
     let bare = anchor2_checked(&["A"], "C", None);
@@ -544,7 +544,7 @@ fn case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_ceiling
     assert!(no_ceil.pep.installed.record_lost && !no_ceil.pep.installed.ceiling_lost);
     assert!(provision(&mut no_ceil, &bare).unwrap_err().contains("target-mismatch"));
 
-    // 3. Wiped dist/ with second-medium witness holding a ceiling (SI3.4: record_lost is false, marks/floor set).
+    // 3. Wiped dist/ with a second medium witness holding a ceiling (SI3.4: the record is not lost, the ceiling is).
     let mut wiped = Installer::with("si_nopart_wiped", &anchor2(&INSTALL_KEYS, 2, &[], 0), &[], true);
     assert_eq!(wiped.send(&list_set(&wiped, 1, &[&image(5), &image(7)], false, None)).event, "install-applied");
     remove_any(&wiped.dist());
@@ -552,17 +552,18 @@ fn case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_ceiling
     assert!(wiped.pep.installed.record.is_none() && !wiped.pep.installed.record_lost && wiped.pep.installed.ceiling_lost);
     assert!(provision(&mut wiped, &bare).unwrap_err().contains("target-mismatch"));
 
-    // 4. Intact record holding a ceiling, and one whose ceiling was withdrawn (ceiling floor > 0) -> bare anchor refused.
+    // 4. An intact record holding a ceiling, then one whose ceiling was withdrawn: the anchor is taken (P4).
     let mut intact = Installer::new("si_nopart_intact", 2);
     assert_eq!(intact.send(&list_set(&intact, 1, &[&image(5), &image(7)], false, None)).event, "install-applied");
-    assert!(provision(&mut intact, &bare).unwrap_err().contains("target-mismatch"));
+    assert_eq!(provision(&mut intact, &bare).unwrap().event, "provisioned");
+    assert!(intact.held(CEILING).is_some() && !intact.pep.installed.ceiling_lost);
     let held = intact.held(CEILING);
     assert_eq!(
         intact.send(&empty_set(CEILING, &SetArgs { seq: 2, widens: true, replaces: held, ..SetArgs::default() })).event,
         "install-widened"
     );
     assert_eq!(intact.pep.installed.floors().set(SetKind::Ceiling), 2);
-    assert!(provision(&mut intact, &bare).unwrap_err().contains("target-mismatch"));
+    assert_eq!(provision(&mut intact, &bare).unwrap().event, "provisioned");
 
     // 5. Control: fresh PEP with no ceiling and intact record still accepts a bare anchor (P4).
     let mut fresh = Installer::new("si_nopart_fresh", 2);
