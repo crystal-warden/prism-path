@@ -159,7 +159,7 @@ def derive_contract(graph) -> Dict[str, Dict[str, dict]]:
         for _target, condition in node.edges:
             if not predicates.is_deterministic(condition):
                 continue
-            expr = predicates._expr_of(condition)
+            expr = predicates.expr_of(condition)
             if expr.lower() in predicates.ALWAYS or expr.lower() in predicates.NEVER:
                 continue
             try:

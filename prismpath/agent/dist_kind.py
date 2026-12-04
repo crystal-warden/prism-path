@@ -271,10 +271,9 @@ def _install_dir(home) -> str:
 
 def held_floor(home, kind: str = "agent"):
     """(the action floor the home's PEP holds, the install part) read as a start reads them (IS10), or (None, part)
-    when it holds none or its install record is lost."""
+    when it holds none or its install record is lost or of another domain than the kind is built with (P4, CL4)."""
     from prismpath.distribution import install
-    installed = install.Installed(os.path.join(str(home), "dist"), reads_meta=kinds.TARGETS[kind].reads_meta)
-    installed.load()
+    installed = install.load_installed(os.path.join(str(home), "dist"), kind)   # P4, CL4: held to the kind's domain
     if installed.record is None or installed.record_lost:
         return None, installed
     return installed.held(install.FLOOR), installed
@@ -288,7 +287,8 @@ def floor_image(home) -> Optional[bytes]:
     return None if held is None else held.bodies.get("policy.core")
 
 
-def ask_floor(home, request: Mapping[str, Any], *, kind: str = "agent", now: Optional[int] = None) -> Optional[dict]:
+def ask_floor(home, request: Mapping[str, Any], *, kind: str = "agent", now: Optional[int] = None,
+              session: Optional[str] = None, tool: Optional[str] = None) -> Optional[dict]:
     """AF1, AF2, AF7, AF8: what the action floor of a distributed home answers `request`, asked by the hook, the egress
     proxy and the MCP proxy before the release, in every state, through the PEP's committed state as the PEP machine
     asks it (`Pep._floor_answer`). None when the home holds no floor or the floor is silent, and then the caller
@@ -296,8 +296,10 @@ def ask_floor(home, request: Mapping[str, Any], *, kind: str = "agent", now: Opt
     is asked too and its answer is `would`; an override, a floor answer whose `would` is not an allow, past the signed
     `rate` of its rule is escalated with `dist:floor-rate`, or leaves the floor silent on a rule that may only allow.
     The count is durable before the caller acts, under the home's floor lock, and the answer is spooled for the PEP's
-    counts of H10. An escalation opens one an operator may answer (OP3). Returns the decision, its cause, the basis
-    `floor`, the floor's policy hash, `would`, the zone it overrode, whether it is an override, and the receipt."""
+    counts of H10. An escalation opens one an operator may answer (OP3). The receipt also names the asking `session`
+    and the reading's `tool` class when the caller gives them, so a receipt says which call it answered. Returns the
+    decision, its cause, the basis `floor`, the floor's policy hash, `would`, the zone it overrode, whether it is an
+    override, and the receipt."""
     if not is_distributed(home):
         return None
     from prismpath.distribution import floor as floors
@@ -339,7 +341,8 @@ def ask_floor(home, request: Mapping[str, Any], *, kind: str = "agent", now: Opt
             handle.flush()
             os.fsync(handle.fileno())
         doc = {"basis": "floor", "cause": cause, "outcome": outcome, "policy_sha256": held.policy_sha256,
-               "would": would.document(would_policy), "zone": answer.zone, "time": now}
+               "would": would.document(would_policy), "zone": answer.zone, "time": now, "session": session,
+               "tool": tool}
         if counted is not None:
             doc.update(rule=answer.rule, window=counted[0], count=counted[1])
         data, digest = floors.receipt(doc)
@@ -483,9 +486,10 @@ def reading_domain():
 
 
 def policy(image: bytes):
-    """The policy an agent home decides with: the kernel's, bound to the agent's domain (`agent.policy.Policy`)."""
-    from prismpath.agent.policy import Policy
-    return Policy(image)
+    """The policy an agent home decides with: the kernel's, bound to the agent's domain (`agent.policy.Policy`) and to
+    the information points the image's evidence fields name (`manifest_home.policy`), none for every starter."""
+    from prismpath.agent import manifest_home
+    return manifest_home.policy(image)
 
 
 def domain_document() -> dict:
@@ -505,11 +509,38 @@ def compile_checks(image: bytes, values, points=()) -> list:
 
 # The side files of a manifest an agent release is made from, and the artifact each one's bytes are (SPEC.md section 10).
 MANIFEST_INPUTS = {"egress_hosts": "egress.hosts", "zones": "agent.zones"}
-# The value keys an agent release carries: none yet. No artifact of a release holds `policy.max_processes`,
-# `policy.timeout_s`, `policy.shell_many`, `policy.toolchain_dirs`, `policy.ro_mounts` or `policy.allowed_remotes`, and
-# the launcher runs values of its own (512 processes, calls of 120 to 600 seconds), so a signed value would read as
-# enforced and not be. The sealing tool refuses each until A4c wires it into what a PEP holds.
-MANIFEST_VALUES: Dict[str, Any] = {}
+def _carried_points(release, written) -> Optional[str]:
+    """`policy.points` is carried by the `policy.core` itself when it names exactly the points the image's evidence
+    fields read: every agent PEP builds the policy with those (`manifest_home.policy`)."""
+    from prismpath.agent import manifest_home
+    implied = manifest_home.implied_points(bytes(release.image))
+    if tuple(sorted(written)) != implied:
+        return (f"names {', '.join(sorted(written)) or 'no point'} and the rules read the fields of "
+                f"{', '.join(implied) or 'no point'}; an agent PEP builds the policy with the points its image reads, so "
+                f"a manifest names exactly those")
+    return None
+
+
+def _carried_protected(release, written) -> Optional[str]:
+    """`policy.cc_protected` is carried when the release's `agent.zones` protects every name it lists: the set in force
+    is the union of the two, and the release holds the union only in its zone file."""
+    zones = release.files.get("zones")
+    held = set(kinds.read_zones(bytes(zones))["protected"]) if zones is not None else set()
+    missing = sorted(set(written) - held)
+    if missing:
+        return (f"{', '.join(missing[:3])} {'is' if len(missing) == 1 else 'are'} not in the release's zone file "
+                f"(policy.zones), and agent.zones is the only artifact that carries protected names; write them there")
+    return None
+
+
+# The value keys an agent release carries. `policy.points` and `policy.cc_protected` are carried by the `policy.core` and
+# the `agent.zones` of the release. The Context Cloud requirements have no artifact, so they are carried only at the
+# values every agent PEP builds its point with, and no release can loosen them. No artifact holds
+# `policy.max_processes`, `policy.timeout_s`, `policy.shell_many`, `policy.toolchain_dirs`, `policy.ro_mounts`,
+# `policy.allowed_remotes` or `policy.local_model`, and the launcher of a home that follows a stream runs values of its
+# own, so a signed value would read as enforced and not be: the sealing tool refuses each.
+MANIFEST_VALUES: Dict[str, Any] = {"points": _carried_points, "cc_protected": _carried_protected,
+                                   "cc_required_certainty": "likely", "cc_engine_agreement": 1}
 NO_HOSTS = canon.canon2_bytes([])                  # `egress.hosts` when the manifest names none: no host is reached
 
 

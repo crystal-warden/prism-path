@@ -110,7 +110,7 @@ def _write_atomically(resolved: str, content: str) -> None:
         raise
 
 
-def _sha256_of_file(path: str):
+def sha256_of_file(path: str):
     """The sha256 of the file's bytes, or None when there is no file yet."""
     try:
         with open(path, "rb") as handle:
@@ -150,9 +150,12 @@ def write_file(req: FileWriteReq, request: Request):
         raise HTTPException(413, f"content exceeds MC_MAX_FILE_BYTES ({core.SETTINGS.max_file_bytes} bytes)")
     with core.FILE_LOCK:                                          # the hash before is the file this write replaces
         intent = {"path": req.path, "kind": file_kind(req.path), "flow": flow_name(req.content),
-                  "bytes": len(content_bytes), "sha256_before": _sha256_of_file(resolved),
+                  "bytes": len(content_bytes), "sha256_before": sha256_of_file(resolved),
                   "sha256_after": hashlib.sha256(content_bytes).hexdigest()}
         with core.audit.audited("file.edit", intent, core.audit.actor(request, "authoring")) as outcome:
             _write_atomically(resolved, req.content)
-            outcome["detail"] = {"sha256": _sha256_of_file(resolved)}
+            outcome["detail"] = {"sha256": sha256_of_file(resolved)}
     return {"ok": True, "mtime": os.stat(resolved).st_mtime}
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_sha256_of_file = sha256_of_file

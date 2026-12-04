@@ -145,9 +145,18 @@ def test_a_kind_registers_once_with_one_row():
         kinds.register_reader("trust.revocation", gateway_kind.read_routes)
 
 
-def test_every_kind_is_checked_against_the_agent_domain_q4():
-    for kind in ("agent", "gateway", "xdp", "cfs", "host", "mesh"):
+def test_each_kind_is_checked_against_its_own_domain_and_the_rest_against_the_agent_s():
+    """9.4, owner answer Q4 as distribution_followup3_open_gaps settles it: `agent` and `gateway` register their own
+    reading domain, and a kind with none of its own is checked against the agent's."""
+    for kind in ("agent", "xdp", "cfs", "host", "mesh"):
         assert kinds.reading_domain(kind) is profile.AGENT_DOMAIN
+    from prismpath.gateway import reading
+    gateway = kinds.reading_domain("gateway")
+    assert gateway.name == "gateway" and gateway.name_field is None and dict(gateway.defaults) == {}
+    assert dict(gateway.categories) == {"method_class": reading.METHOD_CLASSES, "body_class": reading.BODY_CLASSES,
+                                        "content_class": reading.CONTENT_CLASSES, "query": reading.QUERY_CLASSES,
+                                        "grant": reading.GRANT_STATES}
+    assert not {"path_class", reading.WORKLOAD} & set(gateway.categories)      # the owner's classes, listed nowhere
     assert install.built_categories("xdp") == frozenset(profile.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
     assert install.built_categories("agent") == frozenset(profile.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
     from prismpath.gateway import reading
@@ -160,3 +169,15 @@ def test_the_registered_readers_and_comparators_are_the_kinds_own():
     assert widening.COMPARATORS["agent.zones"] is agent_kind.compare_zones
     assert widening.COMPARATORS["identity.map"] is gateway_kind.compare_maps
     assert policy_source.COMPILE_CHECKS["agent"] is agent_kind.compile_checks
+
+
+def test_a_cfs_compile_in_a_tree_without_integrations_refuses_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    from prismpath import cli, kinds_builtin
+    from prismpath.kernel import policy_source
+    monkeypatch.setattr(kinds_builtin, "REPO_DIR", tmp_path / "empty")
+    monkeypatch.delitem(policy_source.COMPILE_CHECKS, "cfs", raising=False)
+    source = tmp_path / "x.rules.md"
+    source.write_text("---\nfield.a: bool\n---\n## core_decision\n-> allow: always\n", encoding="utf-8")
+    out = tmp_path / "out.json"
+    assert cli.main(["policy", "compile", str(source), "--target", "cfs", "-o", str(out)]) == 2
+    assert "no checks of the cfs target are loaded" in capsys.readouterr().err and not out.exists()

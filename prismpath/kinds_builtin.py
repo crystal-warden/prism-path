@@ -5,7 +5,7 @@
 A target kind registers itself when its module is imported (`prismpath.distribution.kinds.register`), and the trust
 path imports no kind. So a process knows the kinds its surface loaded and no other: a PEP of a kind that was never
 loaded is refused with "no enforcement point of kind", and an artifact whose reader was never registered does not
-read. `load` imports the `agent` and `gateway` kinds, and registers the reader of `net.dests` that finds the XDP
+read. `load_cfs` registers the `cfs` kind from a source tree when `policy compile --target cfs` asks for it. `load` imports the `agent` and `gateway` kinds, and registers the reader of `net.dests` that finds the XDP
 edge's own reader (`prismpath-ebpf/net_dist.py`) beside the package when a destination table is first read. That
 module registers its reader and its comparator itself when it is imported. A tree that does not carry it refuses the
 artifact rather than guessing at it.
@@ -40,6 +40,30 @@ def edge_reader():
 def read_dests(body: bytes):
     """`net.dests`, read by the edge's own reader (`net_dist.read_dests`)."""
     return edge_reader().read_dests(body)
+
+
+REPO_DIR = Path(__file__).resolve().parents[1]
+
+
+class CfsUnavailable(RuntimeError):
+    """The tree carries a cFS app that cannot be loaded, so a command that asked for it refuses."""
+
+
+def load_cfs() -> None:
+    """Register the `cfs` kind from `integrations/cfs/dist_kind.py` beside the package, for a command that asks for it
+    (`prismpath policy compile --target cfs`). Only a source tree carries the cFS app, and the kind is not one of the
+    built in kinds `load` registers, so it is loaded when it is asked for and nowhere else. A tree that does not carry
+    it leaves the kind unregistered, and the command that asked refuses rather than check nothing."""
+    if not (REPO_DIR / "integrations" / "cfs" / "dist_kind.py").is_file():
+        return
+    if str(REPO_DIR) not in sys.path:
+        sys.path.insert(0, str(REPO_DIR))
+    try:
+        module = importlib.import_module("integrations.cfs.dist_kind")
+    except ImportError as error:
+        raise CfsUnavailable(f"the cFS app in this tree could not be loaded ({error})") from error
+    if not str(Path(module.__file__).resolve()).startswith(str(REPO_DIR)):
+        raise CfsUnavailable(f"the integrations package found is not this tree's ({module.__file__})")
 
 
 def load() -> None:

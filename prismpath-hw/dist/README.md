@@ -24,9 +24,15 @@ signatures are checked before the scanner reads a byte (V3 before V4). The machi
 durably in one `pp_durable` struct in parts (the anchor, the counter, the trust store, the floor, each release slot
 and a pending intent named by release id and seq), and the caller's `persist` is told which parts changed and
 writes each whole, so a state record writes its 12 byte counter and no more, and it reports every
-transition in a state record signed by the instance key. `persist` answers whether every write took, and the
-machine refuses an override or an operator's `allow` whose count it could not save first with `dist:save-failed`
-(AF8, OP3, OP4).
+transition in a state record signed by the instance key. `persist` answers whether every write took. The
+machine refuses with `dist:save-failed` an override or an operator's `allow` whose count it could not save first
+(AF8, OP3, OP4), and any other step whose write did not take: an install set, a staged install statement or change
+statement, an `install.trust`, a revocation, a rotation, a controller statement, a time floor, a commit, a rollback
+and an abort (SF2). A commit, a rollback or a trust statement whose write did not take locks the PEP until a restart.
+That lock answers `dist:save-failed`, tells the runtime that no release decides, and lets a held fallback policy
+decide (SF3). An install set in force whose set part did not save keeps its event owed until a write of the part
+takes, a provisioning keeps the set, or the next set of its kind is applied. A provisioning that drops the set drops
+the event (SF4).
 
 Section 21 is built for `mesh`. The install record, the rate counts and the held and staged statement of each install
 kind are five more parts, each written to two media by `persist` and read back from the first copy that reads, the

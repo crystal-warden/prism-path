@@ -230,22 +230,35 @@ def check_policy_spiral(_envelope, _body: bytes, _pep) -> Optional[str]:
     return None
 
 
+def kind_policy(kind: str, image: bytes):
+    """The policy a PEP of `kind` decides with, built from `image` (9.4): the kind's own policy object when it
+    registered one (`TargetKind.policy`), which on `agent` is bound to the information points the image's evidence
+    fields name, else the kernel's policy under the kind's reading domain (`reading_domain`). `OutsideDomain` for a
+    value outside that domain, ValueError for an image the policy does not take, and `Refused` when no domain is
+    registered for the kind."""
+    from prismpath.kernel.decision import Policy
+    own = KINDS.get(kind)
+    if own is not None and own.policy is not None:
+        return own.policy(bytes(image))
+    return Policy(bytes(image), reading_domain(kind))
+
+
 def check_policy_core(envelope, body: bytes, pep) -> Optional[str]:
     """`policy.core` (V11): the image loads as the core reads it, with the core's own cause when it does not,
-    the harness knows every target it names, every value a rule names is inside its field's reading domain
-    (`policy:out-of-domain`, 9.4), its SHA-256 is the envelope's `policy_sha256`, and on a PEP with an install part
-    its grammar is inside the scope the held ceiling states, or a ceiling's own inside the built domain (CL4)."""
+    the harness knows every target it names, every value a rule names is inside its field's reading domain, the
+    domain of the policy the PEP's own kind builds from it (`kind_policy`, `policy:out-of-domain`, 9.4), its SHA-256 is
+    the envelope's `policy_sha256`, and on a PEP with an install part its grammar is inside the scope the held ceiling
+    states, or a ceiling's own inside the built domain (CL4)."""
     from prismpath.kernel import core_policy
     refusal = core_policy.load_policy(bytes(body))
     if refusal is not None:
         return refusal[0]
-    from prismpath.kernel.decision import OutsideDomain, Policy
+    from prismpath.kernel.decision import OutsideDomain
+    kind = getattr(pep, "kind", "agent")
     try:
-        domain = reading_domain(getattr(pep, "kind", "agent"))   # the agent's for every kind, as it always has been (Q4)
+        built = kind_policy(kind, bytes(body))
     except Refused as refused:
         return refused.cause
-    try:
-        Policy(bytes(body), domain)
     except OutsideDomain:
         return "policy:out-of-domain"
     except ValueError:
@@ -256,7 +269,7 @@ def check_policy_core(envelope, body: bytes, pep) -> Optional[str]:
     if view is None:
         return None
     from prismpath.distribution import install
-    return install.out_of_scope(pep.kind, envelope.artifact, body, view.ceiling)
+    return install.out_of_scope(kind, envelope.artifact, body, view.ceiling, domain=built.domain)
 
 
 
@@ -682,9 +695,10 @@ def register_target(name: str, target: Target) -> None:
 
 
 def reading_domain(kind: str = "agent"):
-    """The reading domain the `policy.core` of a PEP of `kind` is checked against (9.4): the kind's own when it
-    registered one, else the agent kind's, which every kind is checked against until each has its own (owner answer
-    Q4). `Refused` with `dist:bad-format` when neither is registered, so no policy is checked against a guess."""
+    """The reading domain the kernel's policy of a PEP of `kind` is built under (9.4): the kind's own when it
+    registered one, as `agent` and `gateway` do, else the agent kind's, which a kind with no reading of its own in
+    this package (`xdp`) is still checked against (owner answer Q4). `Refused` with `dist:bad-format` when neither is
+    registered, so no policy is checked against a guess."""
     own = KINDS.get(kind)
     if own is not None and own.domain is not None:
         return own.domain()

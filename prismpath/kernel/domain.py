@@ -24,9 +24,9 @@ document decides a combination of classes as one, by its first values. The profi
 use it.
 
 Each target kind registers its own domain with the kind registry (`prismpath.ports.target.TargetKind.domain`). The
-agent kind's is `prismpath.agent.profile.AGENT_DOMAIN`, and the trust path asks the registry for it
-(`distribution.kinds.reading_domain`), applying it to every kind as it always has (owner answer Q4) until each kind
-has its own.
+agent kind's is `prismpath.agent.profile.AGENT_DOMAIN`, the gateway kind's the classes its reading gives, and the
+trust path asks the registry for the kind's own (`distribution.kinds.reading_domain`), applying the agent kind's to
+a kind that registered none (`xdp`).
 
 Nothing here does I/O.
 """
@@ -98,7 +98,7 @@ def field_values(name: str, text: str, domain: ReadingDomain) -> List[Any]:
 
 
 def _atoms(when, out) -> bool:
-    """Collect every atom of a condition (cmp, in, truthy under and, or, not). False when one is not of a
+    """Collect every atom of a condition (cmp, in, not in, truthy under and, or, not). False when one is not of a
     shape this reads, so the caller enumerates every value instead of grouping them."""
     head = when[0] if isinstance(when, list) and when else None
     if head in ("and", "or"):
@@ -107,7 +107,7 @@ def _atoms(when, out) -> bool:
         return _atoms(when[1], out)
     if head in ("always", "never"):
         return True
-    if head in ("cmp", "in", "truthy"):
+    if head in ("cmp", "in", "not in", "truthy"):
         out.append(when)
         return True
     return False
@@ -117,8 +117,8 @@ def _atom_true(atom, value) -> bool:
     head = atom[0]
     if head == "truthy":
         return bool(value)
-    if head == "in":
-        return value in [const[1] for const in atom[2]]
+    if head in ("in", "not in"):
+        return (value in [const[1] for const in atom[2]]) is (head == "in")
     _cmp, _field, op, (_kind, const) = atom
     return {"==": value == const, "!=": value != const, ">=": value >= const, ">": value > const,
             "<=": value <= const, "<": value < const}[op]
@@ -353,6 +353,8 @@ def outside_domain(doc, domain: ReadingDomain) -> Optional[str]:
             if bounds is None:
                 continue
             for constant in constants:
+                if constant == ["none"]:
+                    continue                    # the absence constant of `== None`, the kernel's to check (policy:none)
                 value = constant[1] if isinstance(constant, list) and len(constant) == 2 else constant
                 if value is None:
                     continue                    # absence is the kernel's to check (policy:none)

@@ -1009,7 +1009,45 @@ fn get(directory: &str, name: &Hex64) -> Option<Vec<u8>> {
     std::fs::read(format!("{directory}/{name}")).ok().filter(|data| Hex64::of(data) == *name)
 }
 
+/// The write of an install file that fails once, for the tests of a failed write at a site a whole file cannot be
+/// made unwritable for, since an earlier write of the same file in the same call has to take. Only with the
+/// `test-support` feature, which the crate's own tests turn on and no build of it does.
+#[cfg(feature = "test-support")]
+pub mod fault {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static ARMED: RefCell<Option<(String, usize)>> = const { RefCell::new(None) };
+    }
+
+    /// The `nth` write from now (1 for the next) of a path that ends with `suffix` fails, once, on this thread.
+    pub fn fail_write(suffix: &str, nth: usize) {
+        ARMED.with(|armed| *armed.borrow_mut() = Some((suffix.to_string(), nth)));
+    }
+
+    pub(super) fn fails(path: &str) -> bool {
+        ARMED.with(|armed| {
+            let mut armed = armed.borrow_mut();
+            match armed.as_mut() {
+                Some((suffix, nth)) if path.ends_with(suffix.as_str()) => {
+                    *nth -= 1;
+                    let now = *nth == 0;
+                    if now {
+                        *armed = None;
+                    }
+                    now
+                }
+                _ => false,
+            }
+        })
+    }
+}
+
 fn write(path: &str, data: &[u8]) -> Result<(), HostError> {
+    #[cfg(feature = "test-support")]
+    if fault::fails(path) {
+        return Err(HostError::Io(format!("{path}: the write fails once")));
+    }
     if let Some(parent) = std::path::Path::new(path).parent() {
         std::fs::create_dir_all(parent).map_err(|error| HostError::Io(format!("{}: {error}", parent.display())))?;
     }
@@ -1029,6 +1067,9 @@ pub struct Installed {
     pub ceiling_lost: bool,
     /// IS10: the ceiling the record names and no copy reads, kept named in the record until a ceiling replaces it.
     pub lost_ceiling: Option<SetDoc>,
+    /// IS6, IS10: every set the record names and no copy reads, by kind, kept named until a set replaces it, as the
+    /// Python machine keeps them, so a set lost at one start is still known lost at the next (round 5 S3).
+    pub lost_named: [Option<SetDoc>; 3],
     pub staged: BTreeMap<SetKind, InstallSet>,
     pub marks: Marks,
 }
@@ -1045,6 +1086,7 @@ impl Installed {
             record_lost: false,
             ceiling_lost: false,
             lost_ceiling: None,
+            lost_named: [None, None, None],
             staged: BTreeMap::new(),
             marks: Marks::default(),
         }
@@ -1095,6 +1137,7 @@ impl Installed {
     pub fn load(&mut self) -> Vec<SetKind> {
         self.read_marks();
         (self.record, self.record_lost, self.ceiling_lost, self.lost_ceiling) = (None, false, false, None);
+        self.lost_named = [None, None, None];
         self.staged.clear();
         let read = self.record_paths().iter().find_map(|path| std::fs::read(path).ok().and_then(|raw| Record::from_bytes(&raw).ok()));
         let Some((mut record, named)) = read else {
@@ -1107,7 +1150,10 @@ impl Installed {
             let Some(doc) = &named[kind.index()] else { continue };
             match self.read_set(kind, doc, true) {
                 Some(set) => record.sets[kind.index()] = Some(set),
-                None => lost.push(kind),
+                None => {
+                    lost.push(kind);
+                    self.lost_named[kind.index()] = Some(doc.clone());
+                }
             }
         }
         if lost.contains(&SetKind::Ceiling) {
@@ -1117,6 +1163,32 @@ impl Installed {
         self.record = Some(record);
         self.read_staged();
         lost
+    }
+
+    /// P4, CL4, IS10 at a start: an install record whose `domain` is not `domain`, the hash of the domain the PEP is
+    /// built with now, does not read for this PEP, since what it holds was checked in another domain. The PEP then
+    /// holds no set, as with a record no copy of which reads (`record_lost`), and the ceiling is lost when it held one.
+    /// The record stays in memory without the sets it held: its install keys, operator keys, retired ids, install
+    /// trust sequence, set sequences and counts, so the provisioning that follows is held to IS6 and K4 as any
+    /// provisioning over a held record is. A dropped set is forgotten, its set id too (`applied`), so it comes back
+    /// only at a new `seq`, and so is a set `load` found lost (`lost`). A kind the empty set withdrew keeps that
+    /// withdrawal. Nothing is removed from disk. True when the record was dropped here.
+    pub fn hold_domain(&mut self, domain: &Hex64, lost: &[SetKind]) -> bool {
+        let Some(record) = self.record.as_mut() else { return false };
+        if &record.domain == domain {
+            return false;
+        }
+        // a ceiling lost already (IS10) stays lost, and so does one held now; a withdrawal cleared the mark
+        self.ceiling_lost |= record.sets[SetKind::Ceiling.index()].is_some();
+        for kind in SetKind::ALL {
+            // a set held, or lost at this start (`lost`, IS10), is forgotten with its set id; a withdrawal is kept
+            if record.sets[kind.index()].take().is_some() || lost.contains(&kind) {
+                record.applied[kind.index()] = None;
+            }
+        }
+        (self.record_lost, self.lost_ceiling, self.lost_named) = (true, None, [None, None, None]);
+        self.staged.clear();
+        true
     }
 
     /// One statement from the first copy whose sealed envelope is the one named, with the signed body hash. The
@@ -1179,8 +1251,9 @@ impl Installed {
         set.doc.statements.insert(name, HeldDoc { body: body_name, envelope_id: envelope.envelope_id(), sealed: sealed_name });
         set.envelopes.insert(name, envelope.clone());
         set.bodies.insert(name, body.to_vec());
-        self.staged.insert(kind, set);
-        self.save_staged()?;
+        let mut staged = self.staged.clone();
+        staged.insert(kind, set);
+        self.save_staged_as(staged)?;
         Ok(&self.staged[&kind])
     }
 
@@ -1194,19 +1267,30 @@ impl Installed {
         let (sealed_name, body_name) = self.put(sealed, body, false)?;
         set.doc.change = Some(HeldDoc { body: body_name, envelope_id: envelope.envelope_id(), sealed: sealed_name });
         set.change_body = Some(body.to_vec());
-        self.staged.insert(kind, set);
-        self.save_staged()
+        let mut staged = self.staged.clone();
+        staged.insert(kind, set);
+        self.save_staged_as(staged)
     }
 
     /// Drop every staged set, as a provisioning does.
     pub fn clear_staged(&mut self) -> Result<(), HostError> {
+        self.save_staged_as(BTreeMap::new())
+    }
+
+    /// The empty staged state written with no removal of blobs: a provisioning writes it before the new record and
+    /// leaves the removal to the `save` that follows, so no cut before the new record removes a blob the record on
+    /// disk still names (P4, IS4).
+    pub fn clear_staged_only(&mut self) -> Result<(), HostError> {
+        Self::write_staged(&self.dir, &BTreeMap::new())?;
         self.staged.clear();
-        self.save_staged()
+        Ok(())
     }
 
     pub fn drop_staged(&mut self, kind: SetKind) -> Result<(), HostError> {
-        if self.staged.remove(&kind).is_some() {
-            self.save_staged()?;
+        if self.staged.contains_key(&kind) {
+            let mut staged = self.staged.clone();
+            staged.remove(&kind);
+            self.save_staged_as(staged)?;
         }
         Ok(())
     }
@@ -1227,38 +1311,56 @@ impl Installed {
     /// crash between the first ceiling's mark and its record is no lost ceiling (Python's `seqs[CEILING]` test). The
     /// empty ceiling clears the mark, and a provisioning with a key set that shares no key starts the sequences again.
     pub fn named_lost(&self, record: &Record) -> bool {
+        // a withdrawal keeps its set id (`applied`) and names no lost set, so it is no lost ceiling whatever order the
+        // mark and the record reached the disk in; a ceiling dropped for another domain keeps no id (`hold_domain`)
         record.held(SetKind::Ceiling).is_none() && self.marks.ceiling && record.seq(SetKind::Ceiling) > 0
+            && (record.applied(SetKind::Ceiling).is_none() || self.lost_named[SetKind::Ceiling.index()].is_some())
     }
 
     pub fn save(&mut self, record: Record) -> Result<(), HostError> {
         let mut doc = record.document();
-        match &self.lost_ceiling {
-            // IS10: still named, and still lost at the next start
-            Some(lost) if record.held(SetKind::Ceiling).is_none() && record.seq(SetKind::Ceiling) == lost.seq => {
-                doc.sets.insert(SetKind::Ceiling.name().to_string(), Some(lost.clone()));
+        // IS10: a lost set stays named, and lost at the next start, until a set replaces it. What stays named is worked
+        // out here and kept only once both copies are written, so a write that fails leaves the PEP as it was
+        let mut named = self.lost_named.clone();
+        for kind in SetKind::ALL {
+            match &named[kind.index()] {
+                Some(lost) if record.held(kind).is_none() && record.seq(kind) == lost.seq => {
+                    doc.sets.insert(kind.name().to_string(), Some(lost.clone()));
+                }
+                _ => named[kind.index()] = None,
             }
-            _ => self.lost_ceiling = None,
         }
         let raw = codec::to_bytes(&doc).map_err(|error| HostError::Canonical(format!("install record: {error}")))?;
         for path in self.record_paths() {
             write(&path, &raw)?;
         }
+        if named[SetKind::Ceiling.index()].is_none() {
+            self.lost_ceiling = None;
+        }
+        self.lost_named = named;
         self.record = Some(record);
         self.record_lost = false;
         self.keep();
         Ok(())
     }
 
-    fn save_staged(&self) -> Result<(), HostError> {
+    /// The staged sets `staged`, written and only then held in memory, so a write that fails leaves the PEP as it was,
+    /// then the removal of every blob nothing names.
+    fn save_staged_as(&mut self, staged: BTreeMap<SetKind, InstallSet>) -> Result<(), HostError> {
+        Self::write_staged(&self.dir, &staged)?;
+        self.staged = staged;
+        self.keep();
+        Ok(())
+    }
+
+    fn write_staged(dir: &str, staged: &BTreeMap<SetKind, InstallSet>) -> Result<(), HostError> {
         let doc = StagedSetsDoc {
             encoding: Canon2Tag,
             format: StagedSetsFormat,
-            sets: self.staged.iter().map(|(kind, set)| (kind.name().to_string(), set.doc.clone())).collect(),
+            sets: staged.iter().map(|(kind, set)| (kind.name().to_string(), set.doc.clone())).collect(),
         };
         let raw = codec::to_bytes(&doc).map_err(|error| HostError::Canonical(format!("staged install sets: {error}")))?;
-        write(&format!("{}/staged.json", self.dir), &raw)?;
-        self.keep();
-        Ok(())
+        write(&format!("{dir}/staged.json"), &raw)
     }
 
     /// Remove every blob neither a held nor a staged statement names. A removal that fails leaves a file nothing
@@ -1290,6 +1392,7 @@ impl Installed {
             }
         }
         (self.record, self.record_lost, self.ceiling_lost, self.lost_ceiling) = (None, false, false, None);
+        self.lost_named = [None, None, None];
         self.staged.clear();
         self.keep();
         Ok(())

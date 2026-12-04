@@ -5,9 +5,11 @@ gateway home, the reverse proxy of `prismpath.gateway.proxy` in front of one ser
 and its `gateway.routes`, and any change of the route table is larger (9.4), so it needs a widening statement.
 
 Importing this module registers the kind (`kinds.register`): its row, the readers and comparators of
-`gateway.routes`, `identity.bundle` and `identity.map`, and the domain it is built with (CL4, P4). It registers no
-reading domain of its own, so its `policy.core` is checked against the agent kind's, as it always has been (owner
-answer Q4), and its policy is the kernel's under that domain (`onion.home.policy_of`).
+`gateway.routes`, `identity.bundle` and `identity.map`, the domain it is built with (CL4, P4) and the checks of
+`prismpath policy compile --target gateway` (`prismpath.gateway.target`). It registers its own reading domain, the
+classes its reading gives (`gateway.target.domain`, the categories `domain_document` names), so its `policy.core` is
+checked at V11 against the domain a gateway decides in, and its policy is the kernel's under that domain
+(`onion.home.policy_of`).
 
 A gateway home has the layout of an agent home. In one that follows a stream the PEP's store is `<home>/dist/`, the
 home holds its instance key and no authority key, and the committed release is read from the store on every load
@@ -242,8 +244,25 @@ def compare_maps(active: bytes, staged: bytes) -> str:
 
 # ------------------------------------------------------------------ the kind
 
+def check_policy_core(envelope, body: bytes, pep) -> Optional[str]:
+    """V11 for a gateway's `policy.core`: the check every kind runs, in the gateway's own domain
+    (`kinds.check_policy_core`), and then the fields of the gateway's reading, the seven or the seven and `workload`
+    (`reading.fields_ok`), which the gateway holds when it loads a policy. A policy with any other field decides no
+    request, so it is `policy:out-of-domain`, as a field outside the gateway's reading is a resource nobody accounted
+    for (9.4)."""
+    cause = kinds.check_policy_core(envelope, body, pep)
+    if cause is not None:
+        return cause
+    from prismpath.gateway import reading
+    from prismpath.kernel import canon2
+    if not reading.fields_ok(canon2.loads(bytes(body))["fields"]):
+        return "policy:out-of-domain"
+    return None
+
+
 ROW = kinds.Target(needs=frozenset({"policy.core", "gateway.routes"}), decides=True,
-                   when_declared=frozenset({"identity.bundle", "identity.map"}))
+                   when_declared=frozenset({"identity.bundle", "identity.map"}),
+                   checks={"policy.core": check_policy_core})
 
 
 def domain_document() -> dict:
@@ -255,10 +274,25 @@ def domain_document() -> dict:
                            "grant": list(reading.GRANT_STATES)}}
 
 
+def reading_domain():
+    """The gateway's reading domain (9.4): the classes of each category its reading gives (`gateway.target.domain`)."""
+    from prismpath.gateway import target
+    return target.domain()
+
+
 def categories() -> frozenset:
     """CL4: the category fields of the domain a gateway PEP is built with, the fields its reading gives."""
     from prismpath.gateway import reading
     return frozenset(reading.FIELDS)
+
+
+def compile_checks(image: bytes, values, points=()) -> list:
+    """`prismpath policy compile --target gateway`: the listed values of the source, then the image's own checks. A
+    gateway reads no information point, so one named with `--point` is refused."""
+    from prismpath.gateway import target
+    if points:
+        return [(None, "a gateway reads no information point, so --point does not apply to it")]
+    return target.compile_checks(image, values)
 
 
 # ------------------------------------------------------------------ sealed from a policy manifest
@@ -296,6 +330,7 @@ KIND = TargetKind(name="gateway", row=ROW,
                            "identity.map": read_identity_map},
                   comparators={"gateway.routes": compare_routes, "identity.bundle": compare_bundles,
                                "identity.map": compare_maps},
-                  domain_document=domain_document, categories=categories, derive=derive,
-                  manifest_inputs=MANIFEST_INPUTS)
+                  domain=reading_domain, domain_document=domain_document, categories=categories,
+                  compile_checks=compile_checks,
+                  derive=derive, manifest_inputs=MANIFEST_INPUTS)
 kinds.register(KIND)

@@ -37,7 +37,6 @@ hashes matched, so a PEP on another policy is filed from the hashes and never fr
 from __future__ import annotations
 
 import base64
-import fcntl
 import hashlib
 import json
 import os
@@ -55,6 +54,8 @@ from prismpath.distribution.kinds import Refused
 from prismpath.distribution.trust import TrustStore, check_drops, read_anchor
 from prismpath.distribution.verify import PepView, verify
 from prismpath.ledgers.audit_log import AuditLog
+from prismpath.onion.dir_store import DirStore
+from prismpath.ports.store import StateStore
 
 FORMAT = "prismpath.dist-controller/1"
 EACH, ALL = "each", "all"
@@ -282,6 +283,7 @@ class Controller(InstallDesk):
         if instance_key is None:
             raise ValueError("a controller needs its own instance key to sign its audit log (F5)")
         self.dir, self.instance_key, self.clock = directory, instance_key, clock
+        self._store: Optional[StateStore] = None
         self._receiving: Optional[bytes] = None
         self.interval, self.stage_window, self.commit_window = interval, stage_window, commit_window
         for name in ("anchors", "blobs"):
@@ -298,6 +300,7 @@ class Controller(InstallDesk):
             raise ValueError(f"{directory} holds no controller state")
         controller = cls.__new__(cls)
         controller.dir, controller.instance_key, controller.clock, controller.audit = directory, None, _time.time, None
+        controller._store = None
         controller._receiving = None
         controller.interval, controller.stage_window, controller.commit_window = INTERVAL, None, None
         controller._load()
@@ -307,6 +310,13 @@ class Controller(InstallDesk):
     @property
     def _state_path(self) -> str:
         return os.path.join(self.dir, "controller.json")
+
+    @property
+    def store(self) -> StateStore:
+        """Where the state document is saved and the lock is kept: the controller's directory."""
+        if self._store is None:
+            self._store = DirStore(self.dir)
+        return self._store
 
     def _load(self) -> None:
         self.members: Dict[str, Member] = {}
@@ -338,8 +348,7 @@ class Controller(InstallDesk):
                "groups": self.groups, "rollouts": [one.document() for one in self.rollouts], "chain": self.chain,
                "stored": self.stored, "unknown": self.unknown[-MAX_UNKNOWN:], "epochs": self.epochs, "epoch_at": self.epoch_at,
                "anchors": self.anchors, "install": self._install_doc()}
-        canon.atomic_write_bytes(self._state_path, json.dumps(_plain(doc), sort_keys=True).encode("utf-8"))
-        canon.fsync_dir(self.dir)
+        self.store.write_bytes("controller.json", json.dumps(_plain(doc), sort_keys=True).encode("utf-8"))
 
     def _audit_size(self) -> int:
         try:
@@ -351,18 +360,14 @@ class Controller(InstallDesk):
     def locked(self) -> Iterator["Controller"]:
         """Hold the directory's lock, with the state and the audit log as the last writer left them, which may
         be another process (a command beside `serve`), and save the state after."""
-        with open(os.path.join(self.dir, "lock"), "a+b") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
-            try:
-                if os.path.exists(self._state_path):
-                    self._load()
-                if self._audit_size() != self._audit_seen:
-                    self.audit = AuditLog(self.audit.path, instance_key=self.instance_key, sign_appends=True)
-                yield self
-                self.save()
-                self._audit_seen = self._audit_size()
-            finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+        with self.store.locked():
+            if os.path.exists(self._state_path):
+                self._load()
+            if self._audit_size() != self._audit_seen:
+                self.audit = AuditLog(self.audit.path, instance_key=self.instance_key, sign_appends=True)
+            yield self
+            self.save()
+            self._audit_seen = self._audit_size()
 
     def _log(self, action: str, **data) -> None:
         self.audit.append("controller", action, _plain(data))
@@ -412,8 +417,9 @@ class Controller(InstallDesk):
     # ------------------------------------------------------------------ F1: store
     def put(self, sealed: bytes, body: bytes) -> env.Envelope:
         """F1: verify `sealed` and `body` for every kind and stream the controller serves that the envelope names,
-        reading `meta` in full, and store them. A trust statement is the next one of the trust chain (R1) and a
-        revocation list drops nothing no floor has passed (R8). `Refused` with the first cause, and nothing
+        reading `meta` in full, and store them. A trust statement is the next one of the trust chain (R1), a
+        revocation list drops nothing no floor has passed (R8), and a `policy.core` uses only the grammar the ceiling
+        the controller holds for its stream states (CL4). `Refused` with the first cause, and nothing
         is stored or offered."""
         sealed, body = bytes(sealed), bytes(body)
         try:
@@ -434,6 +440,12 @@ class Controller(InstallDesk):
                     raise Refused(verdict.cause, f"for the {anchor['target']} stream {anchor['stream']}")
                 if verdict.unchanged:
                     raise Refused("dist:trust-replay" if chained else "dist:seq-replay", "already stored")
+                if envelope.artifact == "policy.core":           # CL4: the grammar the held ceiling states
+                    cause = install.out_of_scope(anchor["target"], envelope.artifact, body,
+                                                 self.offered_set(anchor["stream"], install.CEILING))
+                    if cause is not None:
+                        raise Refused(cause, f"for the {anchor['target']} stream {anchor['stream']}, the policy uses "
+                                             f"grammar outside the scope its ceiling states (CL4)")
                 checked += 1
             if not checked and envelope.artifact not in kinds.INSTALL_ARTIFACTS:
                 raise Refused("dist:target-mismatch", "the controller serves no kind and stream this envelope names")

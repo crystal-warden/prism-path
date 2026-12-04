@@ -1801,6 +1801,45 @@ static int pp_persist(pp_pep_machine *pep, int parts) {
     return pep->config.persist ? pep->config.persist(pep->config.context, &pep->d, parts) : 0;
 }
 
+static void pp_emit_about(pp_pep_machine *pep, uint8_t event, uint8_t cause, uint8_t subject);
+static const uint8_t *pp_statement_body(const pp_statement *st, size_t *len);
+
+/* RC4, IS12: the event of a set now in force whose apply did not make it, after its set part is durable: the applied
+ * hook, then install-widened for a set that stands out and install-applied otherwise. */
+static void pp_report_applied(pp_pep_machine *pep, int kind, int stands_out) {
+    const pp_statement *st = &pep->d.sets[kind].held;
+    if (pep->config.applied && pep->d.sets[kind].has_held) {
+        size_t body_len = 0;
+        const uint8_t *body = pp_statement_body(st, &body_len);
+        pep->config.applied(pep->config.context, st->sealed, st->sealed_len, body, body_len);
+    }
+    pep->stood_out |= stands_out;
+    pp_emit_about(pep, stands_out ? PP_EV_INSTALL_WIDENED : PP_EV_INSTALL_APPLIED,
+                  stands_out ? PP_CAUSE_INSTALL_WIDENED : 0, (uint8_t)(kind + 1));
+}
+
+/* RC4, IS12: write the set part of `kind`, 0 when it took. A set in force whose event its apply owed (`unreported`)
+ * has the event made here, whichever write of the set part takes first: the resend of its statement, the staging of
+ * another statement or change statement of its kind, the clean up of a refused set, or a start. */
+static int pp_persist_set(pp_pep_machine *pep, int kind) {
+    if (pp_persist(pep, pp_set_part(kind)) != 0) return 1;
+    if (pep->unreported[kind]) {
+        int stands_out = pep->unreported[kind] == 2;
+        pep->unreported[kind] = 0;
+        pp_report_applied(pep, kind, stands_out); /* the event its apply owed, now that the set is durable */
+    }
+    return 0;
+}
+
+/* IS10: the record names no ceiling at a seq above 0 and no withdrawal either: the slot of a ceiling dropped for
+ * another domain keeps only its seq (P4, CL4), while the slot the empty set withdrew keeps its envelope id (IS6). With
+ * the mark, that is a ceiling lost, whatever order the mark and the install part reached the store in. */
+static int pp_ceiling_named_lost(const pp_durable *d) {
+    static const uint8_t zero[32];
+    const pp_install_slot *slot = &d->install.sets[PP_SET_CEILING];
+    return d->ceiling_mark && !slot->held && slot->seq > 0 && memcmp(slot->envelope_id, zero, 32) == 0;
+}
+
 /* The install record the PEP decides with: held and read (IS10). */
 static int pp_has_record(const pp_pep_machine *pep) { return pep->d.has_install && !pep->record_lost; }
 
@@ -2102,6 +2141,37 @@ uint8_t pp_pep_legacy(const pp_pep_machine *pep, const char *stream) {
     return PP_CAUSE_NONE;
 }
 
+/* The one rule for a failed write: the machine acts on no state the store does not hold. A write whose state is too
+ * large to put back from a snapshot the node has room for (a flip, the trust store) locks the node, with
+ * dist:save-failed as the cause of everything it refuses until a start reads the store again. A restart is all this
+ * lock needs: no provisioning. No release decides while it holds, and the fallback policy decides where one is held
+ * (FB1), and the runtime is told so at once. */
+static void pp_lock_unsaved(pp_pep_machine *pep) {
+    pep->locked = 1;
+    pep->lock_cause = PP_CAUSE_SAVE_FAILED;
+    pp_runtime(pep);
+}
+
+/* The trust part, written unless the PEP is locked by a failed write. That lock holds in memory a trust store the
+ * store refused (a revocation, a rotation, a controller statement), and no later write may put it there before a
+ * restart reads the store again (SF3). Memory is then ahead of the store only by a time floor, which is stricter. */
+static int pp_persist_trust(pp_pep_machine *pep) {
+    return pep->lock_cause ? 0 : pp_persist(pep, PP_PART_TRUST);
+}
+
+/* The cause a locked PEP answers: dist:save-failed for the lock of a failed write, dist:floor-lost otherwise (Q5). */
+static uint8_t pp_locked_cause(const pp_pep_machine *pep) {
+    return pep->lock_cause ? pep->lock_cause : PP_CAUSE_FLOOR_LOST;
+}
+
+/* C4: a flip whose write does not take locks the node (pp_lock_unsaved), and the start finishes or abandons the flip by
+ * its intent record. */
+static int pp_flip_failed(pp_pep_machine *pep) {
+    pp_lock_unsaved(pep);
+    pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED);
+    return 1;
+}
+
 static void pp_flip(pp_pep_machine *pep, int rollback) {
     pp_durable *d = &pep->d;
     if (!rollback) pp_mark_legacy(pep);
@@ -2110,12 +2180,16 @@ static void pp_flip(pp_pep_machine *pep, int rollback) {
     d->pending_rollback = rollback;
     memcpy(d->pending_release, next->release, 32);
     d->pending_seq = next->seq;
-    pp_persist(pep, PP_PART_PENDING);
+    if (pp_persist(pep, PP_PART_PENDING) != 0) {
+        d->has_pending = 0; /* nothing of the flip was written: the machine is as it was */
+        pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED);
+        return;
+    }
     if (!rollback) {
         d->floor_seq = d->staged.seq;
         d->n_floor_ids = d->staged.n;
         for (size_t k = 0; k < d->staged.n; k++) memcpy(d->floor_ids[k], d->staged.held[k].envelope.envelope_id, 32);
-        pp_persist(pep, PP_PART_FLOOR);
+        if (pp_persist(pep, PP_PART_FLOOR) != 0 && pp_flip_failed(pep)) return;
         d->has_previous = d->has_active;
         if (d->has_active) d->previous = d->active;
         d->active = d->staged;
@@ -2126,16 +2200,20 @@ static void pp_flip(pp_pep_machine *pep, int rollback) {
     }
     d->has_active = 1;
     pep->held = 0;
-    pp_persist(pep, PP_PART_PREVIOUS);
-    pp_persist(pep, PP_PART_ACTIVE);
-    pp_persist(pep, PP_PART_STAGED);
+    if ((pp_persist(pep, PP_PART_PREVIOUS) != 0 || pp_persist(pep, PP_PART_ACTIVE) != 0) && pp_flip_failed(pep))
+        return;
+    /* C4: the flip is durable once its active part is written. A staged part that does not take leaves the release
+     * staged beside the active one on the store, which a start drops, so the commit stands and is answered */
+    (void)pp_persist(pep, PP_PART_STAGED);
     pp_runtime(pep);
     d->has_pending = 0;
     pp_persist(pep, PP_PART_PENDING);
     pp_emit(pep, rollback ? PP_EV_ROLLED_BACK : PP_EV_COMMITTED, 0);
 }
 
-/* IS10 at a start: an install record no copy of which reads is lost, and the PEP holds no set; each set the record
+/* IS10 at a start: an install record no copy of which reads is lost, and the PEP holds no set; so is one whose domain
+ * is not the hash of the domain the PEP is built with now (P4, CL4), since what it holds was checked in another
+ * domain, and a provisioning of the PEP's own domain replaces it. Each set the record
  * names is the statement of the set part whose envelope id it names, held or, after a power loss between the record
  * and the set part, still staged, and its body has the signed hash (pp_durable_unpack held it to that). A set
  * no copy holds is lost: event refused with dist:install-lost, and it leaves the install id. */
@@ -2147,14 +2225,39 @@ static void pp_open_install(pp_pep_machine *pep) {
         pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_INSTALL_LOST);
         return;
     }
+    if (d->has_install && (!pep->config.has_domain || memcmp(d->install.domain, pep->config.domain_sha256, 32) != 0)) {
+        /* P4, CL4: the record is kept in memory without its sets, so the next provisioning is held to IS6 and K4 */
+        pep->record_lost = pep->domain_lost = 1;
+        /* a held ceiling is lost, never open, and so is one lost already: the mark says one was held and the record
+         * names none at a seq above 0 (IS10); a withdrawal cleared the mark */
+        pep->set_lost[PP_SET_CEILING] = d->install.sets[PP_SET_CEILING].held || pp_ceiling_named_lost(d);
+        for (int k = 0; k < PP_SETS; k++) { /* a dropped set is forgotten, ids and all, and keeps only its seq (IS6) */
+            d->sets[k].has_staged = d->sets[k].has_change = 0; /* IS4: nothing staged in the old domain is staged */
+            pp_install_slot *slot = &d->install.sets[k];
+            if (!slot->held) continue;       /* a kind the empty set withdrew keeps that withdrawal */
+            long long seq = slot->seq;
+            memset(slot, 0, sizeof *slot);
+            slot->seq = seq;
+        }
+        pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_INSTALL_LOST);
+        return;
+    }
     if (!d->has_install) return;
     for (int k = 0; k < PP_SETS; k++) {
         const pp_install_slot *slot = &d->install.sets[k];
         pp_install_set *set = &d->sets[k];
+        if (k == PP_SET_CEILING && pp_ceiling_named_lost(d))
+            pep->set_lost[k] = 1; /* IS10: the mark says a ceiling was held and the record names none */
         if (!slot->held) {
             if (set->has_held) { /* a withdrawal cut off after its record */
+                int owed = set->has_staged && memcmp(set->staged.envelope.envelope_id, slot->envelope_id, 32) == 0;
+                int widens = owed && set->staged.envelope.widens;
                 set->has_held = 0;
-                pp_persist(pep, pp_set_part(k));
+                if (owed) {
+                    set->has_staged = 0;
+                    pep->unreported[k] = (uint8_t)(widens ? 2 : 1); /* its event, owed (RC4) */
+                }
+                (void)pp_persist_set(pep, k);
             }
             continue;
         }
@@ -2163,7 +2266,8 @@ static void pp_open_install(pp_pep_machine *pep) {
             set->held = set->staged; /* an apply cut off between the record and the set part */
             set->has_held = 1;
             set->has_staged = 0;
-            pp_persist(pep, pp_set_part(k));
+            pep->unreported[k] = (uint8_t)(set->held.envelope.widens ? 2 : 1); /* its event, owed (RC4) */
+            (void)pp_persist_set(pep, k);
             continue;
         }
         pep->set_lost[k] = 1;
@@ -2262,9 +2366,15 @@ static int pp_key_in(const uint8_t (*keys)[32], size_t n, const uint8_t id[32]) 
 /* P2 step 3, P4, K4: the anchor's keys are apart from each other, from the instance key and from what the PEP holds
  * in another role or retired (pep._check_roles), and its install member is of its form and for the domain the PEP
  * was built with. */
+/* The install record a provisioning is held to (IS6, K4): the one the PEP decides with, or one of another domain it
+ * keeps without its sets (P4, CL4). */
+static const pp_install *pp_kept_record(const pp_pep_machine *pep) {
+    return pp_has_record(pep) || (pep->domain_lost && pep->d.has_install) ? &pep->d.install : NULL;
+}
+
 static uint8_t pp_check_anchor(const pp_pep_machine *pep, const pp_trust *anchor, const pp_install_anchor *in) {
     const pp_durable *d = &pep->d;
-    const pp_install *held = pp_has_record(pep) ? &d->install : NULL;
+    const pp_install *held = pp_kept_record(pep);
     uint8_t instance[32];
     pp_sha256(pep->instance_public, 32, instance);
     size_t controllers = 0;
@@ -2276,7 +2386,8 @@ static uint8_t pp_check_anchor(const pp_pep_machine *pep, const pp_trust *anchor
         controllers += anchor->keys[k].role == PP_ROLE_CONTROLLER;
     }
     if (controllers > 1 || anchor->fresh < 0) return PP_CAUSE_BAD_FORMAT; /* K6, P4 */
-    if (in == NULL || !in->present) return PP_CAUSE_NONE;
+    if (in == NULL || !in->present) /* P4, CL4: a record of another domain is replaced only by one of this domain */
+        return pep->domain_lost ? PP_CAUSE_TARGET_MISMATCH : PP_CAUSE_NONE;
     if (in->n_keys < 1 || in->n_keys > PP_INSTALL_KEYS || in->n_operators > PP_OPERATOR_KEYS || in->threshold < 1 ||
         in->threshold > (long long)in->n_keys || in->seq < 0)
         return PP_CAUSE_BAD_FORMAT;
@@ -2305,7 +2416,7 @@ static uint8_t pp_check_anchor(const pp_pep_machine *pep, const pp_trust *anchor
  * held sets. The install trust id becomes the anchor's fingerprint. *keeps says the held sets stay. */
 static uint8_t pp_next_record(const pp_pep_machine *pep, const pp_install_anchor *in, pp_install *out, int *has,
                               int *keeps) {
-    const pp_install *held = pp_has_record(pep) ? &pep->d.install : NULL;
+    const pp_install *held = pp_kept_record(pep);
     *keeps = 1;
     if (in == NULL || !in->present) {
         *has = held != NULL;
@@ -2445,8 +2556,10 @@ static uint8_t pp_precheck(const pp_pep_machine *pep, const pp_trust *anchor, co
         held_sets[k] = held ? &sets[k] : NULL;
         has_pending[k] = has_change[k] = 0;
     }
-    /* IS10: the provisioning keeps a lost ceiling lost while the record it leaves still names it */
-    int ceiling_lost = keeps && pep->set_lost[PP_SET_CEILING] && record->sets[PP_SET_CEILING].held;
+    /* IS10: the provisioning keeps a lost ceiling lost while the record it leaves still names it: a ceiling lost with its part, or one dropped for another domain, which the record names by its seq alone
+     * (P4, CL4), as the provisioning itself reads it (ceiling_dropped) */
+    int ceiling_lost = keeps && pep->set_lost[PP_SET_CEILING] &&
+                       (record->sets[PP_SET_CEILING].held || record->sets[PP_SET_CEILING].seq > 0);
     for (size_t k = 0; k < n_brought; k++) {
         memset(view, 0, sizeof *view);
         memset(iview, 0, sizeof *iview);
@@ -2542,6 +2655,7 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
     uint8_t cause = pp_check_anchor(pep, anchor, install);
     if (!cause) cause = pp_next_record(pep, install, &next, &has, &keeps);
     if (cause) return cause;
+    int over_another_domain = pep->domain_lost; /* P4: a provisioning over a record of another domain */
     cause = pp_precheck(pep, anchor, stream, &next, has, keeps, brought, n_brought, now);
     if (cause) return cause;
     if (n_brought) (void)pp_next_record(pep, install, &next, &has, &keeps); /* the precheck walked it: built again */
@@ -2586,26 +2700,45 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
     memcpy(d->rate_count, rate_count, sizeof rate_count);
     d->has_install = has;
     if (has) d->install = next;
-    pep->record_lost = 0;
+    pep->record_lost = pep->domain_lost = 0;
     for (int k = 0; k < PP_SETS; k++) {
         pep->set_lost[k] = has && keeps ? lost[k] && next.sets[k].held : 0;
         if (has && !keeps) memset(&d->install.sets[k], 0, sizeof d->install.sets[k]);
     }
-    d->ceiling_mark = has && d->install.sets[PP_SET_CEILING].held;
+    /* IS10: a ceiling dropped for another domain stays lost after a provisioning that keeps the record, as
+     * Installed.named_lost reads it, until a ceiling at a new seq is applied */
+    int ceiling_dropped = has && keeps && lost[PP_SET_CEILING] && !next.sets[PP_SET_CEILING].held &&
+                          next.sets[PP_SET_CEILING].seq > 0;
+    if (ceiling_dropped) pep->set_lost[PP_SET_CEILING] = 1;
+    d->ceiling_mark = has && (d->install.sets[PP_SET_CEILING].held || ceiling_dropped);
     pep->locked = pep->held = 0;
+    pep->lock_cause = 0; /* a provisioning that does not save locks the PEP with dist:floor-lost, as Q5 does, and a
+                          * restart reads what the store holds */
     pep->commit_due = 0;
     pep->epoch = 0;      /* H15, P3 */
     pep->time_taken = 0; /* H16: the kept statement went with the parts cleared above */
     pp_runtime(pep);
-    if (pp_persist(pep, PP_PARTS) != 0) {
+    /* P4, IS4: over a record of another domain the set parts, with nothing staged, are written before the install
+     * part, so no statement staged in the old domain is read beside the new record after a cut */
+    int sets_first = over_another_domain ? pp_persist(pep, PP_PART_SET_FLOOR | PP_PART_SET_FALLBACK | PP_PART_SET_CEILING)
+                                         : 0;
+    if (sets_first != 0 || pp_persist(pep, PP_PARTS) != 0) {
         /* AF8, OP3, P1: a provisioning whose state did not save is not acted on. What the store holds is not what
          * the PEP now holds, so it is locked, stages nothing it brought, and the cause says why */
         pep->locked = 1;
         return PP_CAUSE_SAVE_FAILED;
     }
+    /* RC4, IS12, SF4: the provisioning wrote every set part. A set the new record keeps is in force and its owed event
+     * is made now, and the owed event of a set it drops is owed no more */
+    for (int k = 0; k < PP_SETS; k++) {
+        if (!pep->unreported[k]) continue;
+        int stands_out = pep->unreported[k] == 2;
+        pep->unreported[k] = 0;
+        if (has && keeps) pp_report_applied(pep, k, stands_out);
+    }
     pep->message = 0;
-    size_t kept = 0; /* P3: provisioning reports as its own event, and a statement it brought that was refused keeps its
-                      * record, the last one its staging made */
+    size_t kept = pep->n_out; /* P3: provisioning reports as its own event, and a statement it brought that was
+                               * refused keeps its record, the last one its staging made, after any owed event */
     for (size_t k = 0; k < n_brought; k++) {
         pep->n_out = kept;
         if (pp_stage_one(pep, brought[k].sealed, brought[k].sealed_len, brought[k].body, brought[k].body_len) &&
@@ -2665,7 +2798,10 @@ static uint8_t pp_apply_revocation(pp_pep_machine *pep, const pp_envelope *e, co
     t->trust_seq = e->seq;
     memcpy(t->trust_id, e->envelope_id, 32);
     t->has_trust_id = 1;
-    pp_persist(pep, PP_PART_TRUST);
+    if (pp_persist(pep, PP_PART_TRUST) != 0) {
+        pp_lock_unsaved(pep); /* the store in memory is not the one written, and too large to put back (B2, R3) */
+        return PP_CAUSE_SAVE_FAILED;
+    }
     return 0;
 }
 
@@ -2702,7 +2838,7 @@ static void pp_apply_rotation(pp_pep_machine *pep, const pp_envelope *e, const u
     t->trust_seq = e->seq;
     memcpy(t->trust_id, e->envelope_id, 32);
     t->has_trust_id = 1;
-    pp_persist(pep, PP_PART_TRUST);
+    if (pp_persist(pep, PP_PART_TRUST) != 0) pp_lock_unsaved(pep); /* as a revocation that did not save (B2, R3) */
 }
 
 /* trust.apply_controller: the store after a verified `trust.controller` at the next trust sequence (K7). The key
@@ -2741,7 +2877,7 @@ static void pp_apply_controller(pp_pep_machine *pep, const pp_envelope *e, const
     t->trust_seq = e->seq;
     memcpy(t->trust_id, e->envelope_id, 32);
     t->has_trust_id = 1;
-    pp_persist(pep, PP_PART_TRUST);
+    if (pp_persist(pep, PP_PART_TRUST) != 0) pp_lock_unsaved(pep); /* as a revocation that did not save (B2, R3) */
     pep->epoch = 0;
 }
 
@@ -2976,7 +3112,7 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
                                    pp_ceiling_lost(pep), &larger);
     if (cause) {
         set->has_staged = set->has_change = 0;
-        pp_persist(pep, pp_set_part(kind));
+        (void)pp_persist_set(pep, kind);
         pp_emit_about(pep, PP_EV_REFUSED, cause, subject);
         return cause;
     }
@@ -2985,9 +3121,20 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
     int lapses = kind == PP_SET_CEILING && !empty && pp_active_hash(pep, active_hash) && !pp_on_list(st, active_hash);
     int stands_out = e->widens || larger; /* IS12: only a set that extends or enlarges scope */
     int before = pp_fallback_decides(pep);
+    /* RC4, IS4: the set is durable before its event. Every write is checked, and one that does not take refuses the
+     * apply with dist:save-failed and no install event, as the Python machine raises and the Rust one returns its
+     * error. Before the install part is written the machine is left as it was. After it, the record names the set and
+     * its set part may not hold it, which is the set lost of IS10, so the machine holds it lost, as a start would. */
+    static pp_install_slot saved_slot; /* off the stack, which a node has less of than static memory */
+    saved_slot = r->sets[kind];
+    int saved_install_mark = d->install_mark, saved_ceiling_mark = d->ceiling_mark, failed = 0;
     if (!d->install_mark) { /* IS9: before the first install statement is applied */
         d->install_mark = 1;
-        pp_persist(pep, PP_PART_ANCHOR);
+        failed = pp_persist(pep, PP_PART_ANCHOR) != 0;
+    }
+    if (!failed && kind == PP_SET_CEILING && !empty && !d->ceiling_mark) { /* IS10: marked before the ceiling is held */
+        d->ceiling_mark = 1;
+        failed = pp_persist(pep, PP_PART_ANCHOR) != 0;
     }
     pp_install_slot *slot = &r->sets[kind];
     slot->seq = e->seq;
@@ -2996,27 +3143,49 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
     pp_sha256(e->envelope_id, 32, slot->set_id); /* IS1: the set id over its one envelope id */
     memcpy(slot->policy_sha256, e->policy_sha256, 32);
     memcpy(slot->body_sha256, e->body_sha256, 32);
-    pp_persist(pep, PP_PART_INSTALL);
+    if (!failed) failed = pp_persist(pep, PP_PART_INSTALL) != 0;
+    if (failed) {
+        r->sets[kind] = saved_slot;
+        d->install_mark = saved_install_mark;
+        d->ceiling_mark = saved_ceiling_mark;
+        pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, subject);
+        return PP_CAUSE_SAVE_FAILED;
+    }
+    if (pep->unreported[kind]) { /* RC4: the set this one replaces was in force and its event is still owed */
+        int stood = pep->unreported[kind] == 2;
+        pep->unreported[kind] = 0;
+        pp_report_applied(pep, kind, stood);
+    }
     if (!empty) set->held = *st;
     set->has_held = !empty;
     set->has_staged = set->has_change = 0;
-    pp_persist(pep, pp_set_part(kind));
+    /* A set part that does not take leaves the store with the install part naming the set and the set part holding it
+     * staged, which a start holds (pp_open_install). The machine holds it the same way, reports dist:save-failed and
+     * no install event yet. The event is owed (`unreported`) and made by the next write of the set part that takes
+     * (pp_persist_set), or as the next set of the kind is applied, so it is never lost. */
+    int part_failed = pp_persist(pep, pp_set_part(kind)) != 0;
+    if (!part_failed && kind == PP_SET_CEILING && empty && d->ceiling_mark) { /* cleared once the withdrawal is held */
+        d->ceiling_mark = 0;
+        (void)pp_persist(pep, PP_PART_ANCHOR); /* a mark left set beside the withdrawn slot reads as no lost ceiling */
+    }
     pep->set_lost[kind] = 0;
-    if (pep->config.applied) { /* RC4: durable, and before its event */
-        size_t body_len = 0;
-        const uint8_t *body = pp_statement_body(st, &body_len);
-        pep->config.applied(pep->config.context, st->sealed, st->sealed_len, body, body_len);
+    pep->unreported[kind] = 0;
+    if (part_failed) {
+        pep->unreported[kind] = (uint8_t)(stands_out ? 2 : 1); /* its event is made once the set part is written */
+        pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, subject);
+    } else {
+        if (pep->config.applied) { /* RC4: durable, and before its event */
+            size_t body_len = 0;
+            const uint8_t *body = pp_statement_body(st, &body_len);
+            pep->config.applied(pep->config.context, st->sealed, st->sealed_len, body, body_len);
+        }
+        pep->stood_out |= stands_out;
+        pp_emit_about(pep, stands_out ? PP_EV_INSTALL_WIDENED : PP_EV_INSTALL_APPLIED,
+                      stands_out ? PP_CAUSE_INSTALL_WIDENED : 0, subject);
     }
-    if (kind == PP_SET_CEILING && d->ceiling_mark != !empty) { /* IS10: the mark of a ceiling held */
-        d->ceiling_mark = !empty;
-        pp_persist(pep, PP_PART_ANCHOR);
-    }
-    pep->stood_out |= stands_out;
-    pp_emit_about(pep, stands_out ? PP_EV_INSTALL_WIDENED : PP_EV_INSTALL_APPLIED,
-                  stands_out ? PP_CAUSE_INSTALL_WIDENED : 0, subject);
     if (lapses) pp_lapse(pep, PP_CAUSE_ABOVE_CEILING); /* CL3, as under R5 */
     else if (kind == PP_SET_FALLBACK && (before || pp_fallback_decides(pep))) pp_runtime(pep); /* FB8 */
-    return PP_CAUSE_NONE;
+    return part_failed ? PP_CAUSE_SAVE_FAILED : PP_CAUSE_NONE;
 }
 
 /* IS11: apply a verified install.trust at once, durably before its event. Its keys, operators and threshold replace
@@ -3066,19 +3235,32 @@ static void pp_install_take_trust(pp_install *r, const pp_envelope *e, const uin
     memcpy(r->trust_id, e->envelope_id, 32);
 }
 
-static void pp_apply_install_trust(pp_pep_machine *pep, const pp_envelope *e, const uint8_t *sealed,
-                                   size_t sealed_len, const uint8_t *body, size_t len, int widened) {
-    pp_install_take_trust(&pep->d.install, e, body, len);
+static uint8_t pp_apply_install_trust(pp_pep_machine *pep, const pp_envelope *e, const uint8_t *sealed,
+                                      size_t sealed_len, const uint8_t *body, size_t len, int widened) {
+    int failed = 0;
     if (!pep->d.install_mark) {
         pep->d.install_mark = 1;
-        pp_persist(pep, PP_PART_ANCHOR);
+        failed = pp_persist(pep, PP_PART_ANCHOR) != 0;
     }
-    pp_persist(pep, PP_PART_INSTALL);
+    if (failed) {
+        pep->d.install_mark = 0; /* nothing of the statement was written: the machine is as it was */
+        pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, PP_SUBJECT_TRUST);
+        return PP_CAUSE_SAVE_FAILED;
+    }
+    pp_install_take_trust(&pep->d.install, e, body, len);
+    if (pp_persist(pep, PP_PART_INSTALL) != 0) {
+        /* the keys in memory are the statement's and the store's may not be, and the record is too large to put
+         * back: the install record reads as lost (IS10) until a start reads the store again */
+        pep->record_lost = 1;
+        pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, PP_SUBJECT_TRUST);
+        return PP_CAUSE_SAVE_FAILED;
+    }
     if (pep->config.applied) pep->config.applied(pep->config.context, sealed, sealed_len, body, len); /* RC4 */
     widened |= e->widens;
     pep->stood_out |= widened;
     pp_emit_about(pep, widened ? PP_EV_INSTALL_WIDENED : PP_EV_INSTALL_APPLIED, widened ? PP_CAUSE_INSTALL_WIDENED : 0,
                   PP_SUBJECT_TRUST);
+    return PP_CAUSE_NONE;
 }
 
 /* IS15: an install change statement is staged before the set it carries, durably, with event staged whose subject is
@@ -3101,7 +3283,11 @@ static uint8_t pp_stage_change(pp_pep_machine *pep, const pp_verdict *v) {
     memcpy(set->change.release, e->release, 32);
     memcpy(set->change.from, v->change_from, 32);
     memcpy(set->change.envelope_id, e->envelope_id, 32);
-    pp_persist(pep, pp_set_part(kind));
+    if (pp_persist_set(pep, kind) != 0) { /* not staged in memory unless it is on the store */
+        set->has_change = 0;
+        pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, subject);
+        return PP_CAUSE_SAVE_FAILED;
+    }
     pp_emit_about(pep, PP_EV_STAGED, 0, subject);
     return PP_CAUSE_NONE;
 }
@@ -3112,10 +3298,8 @@ static uint8_t pp_stage_change(pp_pep_machine *pep, const pp_verdict *v) {
 static uint8_t pp_stage_install(pp_pep_machine *pep, const pp_verdict *v, const uint8_t *sealed, size_t sealed_len,
                                 const uint8_t *body, size_t body_len) {
     const pp_envelope *e = &v->envelope;
-    if (e->artifact == PP_ART_INSTALL_TRUST) {
-        pp_apply_install_trust(pep, e, sealed, sealed_len, body, body_len, v->install_widens);
-        return PP_CAUSE_NONE;
-    }
+    if (e->artifact == PP_ART_INSTALL_TRUST)
+        return pp_apply_install_trust(pep, e, sealed, sealed_len, body, body_len, v->install_widens);
     if (e->artifact == PP_ART_INSTALL_CHANGE) return pp_stage_change(pep, v);
     int kind = pp_set_of(e->artifact);
     pp_install_set *set = &pep->d.sets[kind];
@@ -3134,7 +3318,11 @@ static uint8_t pp_stage_install(pp_pep_machine *pep, const pp_verdict *v, const 
         memcpy(st->body, body, body_len); /* V5 held it to the table bound */
     }
     set->has_staged = 1;
-    pp_persist(pep, pp_set_part(kind));
+    if (pp_persist_set(pep, kind) != 0) { /* not staged in memory unless it is on the store */
+        set->has_staged = 0;
+        pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, (uint8_t)(kind + 1));
+        return PP_CAUSE_SAVE_FAILED;
+    }
     pp_emit_about(pep, PP_EV_STAGED, 0, (uint8_t)(kind + 1));
     uint8_t release[32];
     pp_release_of_one(pp_as_name(e->as), e->body_sha256, release);
@@ -3255,8 +3443,8 @@ static uint8_t pp_stage_one(pp_pep_machine *pep, const uint8_t *sealed, size_t s
     pp_durable *d = &pep->d;
     if (!d->provisioned) { pp_refuse(pep, PP_CAUSE_UNKNOWN_KEY); return PP_CAUSE_UNKNOWN_KEY; }
     if (pep->locked && !pp_has_record(pep) && !pep->record_lost) {
-        pp_refuse(pep, PP_CAUSE_FLOOR_LOST);
-        return PP_CAUSE_FLOOR_LOST;
+        pp_refuse(pep, pp_locked_cause(pep));
+        return pp_locked_cause(pep);
     }
     pp_pep *view = &pp_check_view; /* shared with the precheck (B-0020) */
     pp_verdict *verdict = &pp_check_verdict;
@@ -3273,16 +3461,27 @@ static uint8_t pp_stage_one(pp_pep_machine *pep, const uint8_t *sealed, size_t s
     }
     if (pep->record_lost && (e == NULL || !pp_on_trust_stream(e->artifact))) cause = PP_CAUSE_INSTALL_LOST; /* IS10 */
     else if (pep->locked && !installing && !answer)
-        cause = PP_CAUSE_FLOOR_LOST; /* Q5: a locked PEP still takes install statements and answers */
+        cause = pp_locked_cause(pep); /* Q5: a locked PEP still takes install statements and answers */
     else if (pp_ceiling_lost(pep) && e && !pp_on_trust_stream(e->artifact) && e->artifact != PP_ART_INSTALL_CEILING &&
              e->artifact != PP_ART_INSTALL_TRUST && e->artifact != PP_ART_OPERATOR_ANSWER)
         cause = PP_CAUSE_INSTALL_LOST; /* IS10: frozen until a ceiling is held again */
     else if (verdict->has_time_floor && d->trust_reads && verdict->time_floor > d->trust.time_floor) {
-        d->trust.time_floor = verdict->time_floor; /* V13, T1 */
-        pp_persist(pep, PP_PART_TRUST);
+        long long before = d->trust.time_floor;
+        d->trust.time_floor = verdict->time_floor; /* V13, T1, held once it is written */
+        if (pp_persist_trust(pep) != 0) {
+            d->trust.time_floor = before;
+            cause = PP_CAUSE_SAVE_FAILED;
+        }
     }
     if (cause) { pp_emit_about(pep, PP_EV_REFUSED, cause, subject); return cause; }
-    if (verdict->unchanged) { pp_emit(pep, PP_EV_BEAT, 0); return PP_CAUSE_NONE; } /* Q3, R1, IS6 */
+    if (verdict->unchanged) { /* Q3, R1, IS6; the held set's part is written again, in case its last write failed */
+        int k = installing ? pp_set_of(e->artifact) : -1;
+        int owed = k >= 0 && pep->unreported[k];
+        if (k >= 0 && (pp_held_set(pep, k) || owed) && pp_persist_set(pep, k) == 0 && owed)
+            return PP_CAUSE_NONE; /* the event its apply owed is the answer, now that the set is durable */
+        pp_emit(pep, PP_EV_BEAT, 0);
+        return PP_CAUSE_NONE;
+    }
     if (installing) return pp_stage_install(pep, verdict, sealed, sealed_len, body, body_len);
     if (answer) return pp_apply_answer(pep, e, body, body_len);
     if (e->artifact == PP_ART_TRUST_REVOCATION) {
@@ -3295,12 +3494,14 @@ static uint8_t pp_stage_one(pp_pep_machine *pep, const uint8_t *sealed, size_t s
     }
     if (e->artifact == PP_ART_TRUST_ROTATION) {
         pp_apply_rotation(pep, e, body, body_len); /* B2, O3: applied when it verifies, durable before reported */
+        if (pep->locked) { pp_refuse(pep, PP_CAUSE_SAVE_FAILED); return PP_CAUSE_SAVE_FAILED; }
         pp_drop_fallen_staged(pep);                /* S5: a staged release needs a counting signature */
         pp_emit(pep, PP_EV_TRUST_APPLIED, 0);
         return PP_CAUSE_NONE;
     }
     if (e->artifact == PP_ART_TRUST_CONTROLLER) {
         pp_apply_controller(pep, e, body, body_len); /* B2, K7: applied when it verifies, durable before reported */
+        if (pep->locked) { pp_refuse(pep, PP_CAUSE_SAVE_FAILED); return PP_CAUSE_SAVE_FAILED; }
         pp_check_expiry(pep);
         pp_emit(pep, PP_EV_TRUST_APPLIED, 0);
         return PP_CAUSE_NONE;
@@ -3425,7 +3626,7 @@ static uint8_t pp_commit_cause(const pp_pep_machine *pep, const char *stream, lo
     const pp_durable *d = &pep->d;
     *drops = 0;
     if (pep->record_lost || pp_ceiling_lost(pep)) return PP_CAUSE_INSTALL_LOST; /* IS10 */
-    if (pep->locked) return PP_CAUSE_FLOOR_LOST;
+    if (pep->locked) return pp_locked_cause(pep);
     if (!d->trust_reads) return PP_CAUSE_UNKNOWN_KEY;
     if (!d->has_staged || !pp_names(&d->staged, stream, seq, policy)) return PP_CAUSE_NOT_STAGED;
     int has_table = 0;
@@ -3496,7 +3697,11 @@ void pp_pep_abort(pp_pep_machine *pep, const char *stream, long long seq, const 
         return;
     }
     pep->d.has_staged = 0;
-    pp_persist(pep, PP_PART_STAGED);
+    if (pp_persist(pep, PP_PART_STAGED) != 0) { /* still staged on the store, so still staged here */
+        pep->d.has_staged = 1;
+        pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED);
+        return;
+    }
     pp_emit(pep, PP_EV_ABORTED, 0);
 }
 
@@ -3507,7 +3712,7 @@ static uint8_t pp_rollback_cause(const pp_pep_machine *pep, int *drops) {
     *drops = 0;
     if (pep->held) return PP_CAUSE_HELD; /* X9 */
     if (pep->record_lost || pp_ceiling_lost(pep)) return PP_CAUSE_INSTALL_LOST; /* IS10 */
-    if (pep->locked) return PP_CAUSE_FLOOR_LOST;
+    if (pep->locked) return pp_locked_cause(pep);
     if (!d->trust_reads) return PP_CAUSE_UNKNOWN_KEY;
     if (!d->has_previous) return PP_CAUSE_NOT_STAGED;
     uint8_t cause = pp_still_valid(pep, &d->previous, 1); /* RB2: what a commit checks, as it is active anew */
@@ -3561,7 +3766,7 @@ void pp_pep_record(pp_pep_machine *pep, uint8_t event, long long now) {
 void pp_pep_save_time(pp_pep_machine *pep, long long now) {
     if (!pep->d.provisioned || !pep->d.trust_reads || now <= pep->d.trust.time_floor) return;
     pep->d.trust.time_floor = now;
-    pp_persist(pep, PP_PART_TRUST);
+    (void)pp_persist_trust(pep);
 }
 
 /* ------------------------------------------------------------------ the controller statement (H9, H16) */
@@ -3625,7 +3830,7 @@ static void pp_freshen(pp_pep_machine *pep, const pp_controller_statement *st, c
         pep->time_taken = 1; /* once per start, from no other statement */
         if (expires - t->fresh > t->time_floor) {
             t->time_floor = expires - t->fresh;
-            pp_persist(pep, PP_PART_TRUST);
+            (void)pp_persist_trust(pep);
         }
     }
     long long time = pp_time(pep);
@@ -3658,7 +3863,7 @@ uint8_t pp_pep_decide(pp_pep_machine *pep, int *held_mark, long long now) {
     pp_begin(pep, now);
     *held_mark = 0;
     if (pp_fallback_decides(pep)) return PP_CAUSE_NONE; /* FB1: the fallback policy decides */
-    if (pep->locked) return PP_CAUSE_FLOOR_LOST;
+    if (pep->locked) return pp_locked_cause(pep);
     if (pp_state(pep) != PP_ST_ACTIVE) return PP_CAUSE_POLICY_LAPSED;
     *held_mark = pep->held;
     return PP_CAUSE_NONE;
@@ -3715,7 +3920,7 @@ void pp_pep_ask(pp_pep_machine *pep, const uint8_t *regs, size_t regs_len, const
         policy = fallback->envelope.policy_sha256;
         basis = PP_BASIS_FALLBACK;
     }
-    uint8_t outcome = PP_OUT_REFUSE, cause = pep->locked ? PP_CAUSE_FLOOR_LOST : PP_CAUSE_POLICY_LAPSED;
+    uint8_t outcome = PP_OUT_REFUSE, cause = pep->locked ? pp_locked_cause(pep) : PP_CAUSE_POLICY_LAPSED;
     int decided = table ? pp_table_answer(kind, table, table_len, regs, regs_len, &outcome, &cause) : -1;
     out->held_mark = basis == PP_BASIS_RELEASE && pep->held;
     /* AF1, AF2: the action floor first. It allows, on cfs it also escalates with its rule's cause, and it is silent

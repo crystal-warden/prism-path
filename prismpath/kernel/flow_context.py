@@ -20,7 +20,7 @@ import ast
 from typing import Dict, List
 
 from prismpath.kernel import predicates
-from prismpath.kernel.analysis import _parse, _reachable, analyze
+from prismpath.kernel.analysis import parse, reachable, analyze
 from prismpath.kernel.model_check import capability_report, check_reach, flow_level_m
 
 
@@ -41,10 +41,10 @@ def _fields_in(cond: str) -> set:
     """Field names read by a deterministic condition (empty for semantic/keyword edges)."""
     if not predicates.is_deterministic(cond):
         return set()
-    expr = predicates._expr_of(cond)
+    expr = predicates.expr_of(cond)
     if expr.lower() in predicates.ALWAYS or expr.lower() in predicates.NEVER:
         return set()
-    tree = _parse(cond)
+    tree = parse(cond)
     if tree is None:
         return set()
     return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}

@@ -1277,11 +1277,11 @@ def test_case_163_236_the_roles_are_apart_at_the_anchor_and_after(host_check):
                           release=env.release_id([("policy.ppt", canon.sha256_hex(RELEASE))]), targets=("mesh",),
                           widens=True, signer="J")
     revocation = _dist.trust_statement("trust.revocation", _dist.revocation(), seq=1, signers=("J",), targets=("mesh",))
-    rotation = _dist.trust_statement("trust.rotation", _dist.rotation(_pub("B").hex()), seq=1, signers=("J", "B"),
+    rotation = _dist.trust_statement("trust.rotation", _dist.rotation("B"), seq=1, signers=("J", "B"),
                                      targets=("mesh",))
-    adds_install = _dist.trust_statement("trust.rotation", _dist.rotation(_pub("K").hex()), seq=1, signers=("A", "K"),
+    adds_install = _dist.trust_statement("trust.rotation", _dist.rotation("K"), seq=1, signers=("A", "K"),
                                          targets=("mesh",))
-    adds_retired = _dist.trust_statement("trust.rotation", _dist.rotation(_pub("L").hex()), seq=1, signers=("A", "L"),
+    adds_retired = _dist.trust_statement("trust.rotation", _dist.rotation("L"), seq=1, signers=("A", "L"),
                                          targets=("mesh",))
     drop_l = _install("install.trust", _trust_body(("J", "K"), 2), seq=1, signers=("J", "K", "L"), widens=False)
     out = _run21(host_check, [
@@ -1292,10 +1292,10 @@ def test_case_163_236_the_roles_are_apart_at_the_anchor_and_after(host_check):
         *_anchor(("J", "K", "L")), f"provision {S} {N}",
         f"stage {release.hex()} {RELEASE.hex()} {N}", f"stage {widening.hex()} {statement.hex()} {N}",
         f"stage {revocation.hex()} {_dist.revocation().hex()} {N}",
-        f"stage {rotation.hex()} {_dist.rotation(_pub('B').hex()).hex()} {N}",
+        f"stage {rotation.hex()} {_dist.rotation('B').hex()} {N}",
         _stage(drop_l),
-        f"stage {adds_install.hex()} {_dist.rotation(_pub('K').hex()).hex()} {N}",
-        f"stage {adds_retired.hex()} {_dist.rotation(_pub('L').hex()).hex()} {N}"])
+        f"stage {adds_install.hex()} {_dist.rotation('K').hex()} {N}",
+        f"stage {adds_retired.hex()} {_dist.rotation('L').hex()} {N}"])
     assert out[:4] == [f"provision-refused {causes.NAMES['dist:rotation-invalid']}"] * 4
     assert _last(out[4])["event"] == "provisioned"
     assert [_refused(line)[0] for line in out[5:9]] == ["dist:unknown-key"] * 4
@@ -1470,9 +1470,9 @@ def test_case_221_224_233_operator_keys_are_kept_apart_and_never_used_on_a_mesh_
     install provisioning drops an operator key, and an answer that key signs is dist:target-mismatch."""
     floor = _install("install.floor", FLOOR, seq=1, signers=("O",))
     release = _dist.seal("policy.ppt", RELEASE, seq=1, targets=("mesh",), widens=True, signer="O")
-    adds_op = _dist.trust_statement("trust.rotation", _dist.rotation(_pub("O").hex()), seq=1, signers=("A", "O"),
+    adds_op = _dist.trust_statement("trust.rotation", _dist.rotation("O"), seq=1, signers=("A", "O"),
                                     targets=("mesh",))
-    adds_retired_op = _dist.trust_statement("trust.rotation", _dist.rotation(_pub("P").hex()), seq=1,
+    adds_retired_op = _dist.trust_statement("trust.rotation", _dist.rotation("P"), seq=1,
                                             signers=("A", "P"), targets=("mesh",))
     both = canon.canon2_bytes({"encoding": "canon/2", "format": "prismpath.dist-install-trust/1",
                                "keys": sorted([_pub("J").hex(), _pub("K").hex(), _pub("Q").hex()]),
@@ -1486,10 +1486,10 @@ def test_case_221_224_233_operator_keys_are_kept_apart_and_never_used_on_a_mesh_
         _stage(_install("install.trust", _trust_body(("J", "K", "L"), 2, ("O", "P")), seq=1, signers=("J", "K", "P"))),
         _stage(_install("install.trust", _trust_body(("J", "L"), 2, ("K", "O", "P")), seq=2, signers=("J", "L"))),
         _stage(floor), f"stage {release.hex()} {RELEASE.hex()} {N}",
-        f"stage {adds_op.hex()} {_dist.rotation(_pub('O').hex()).hex()} {N}",
+        f"stage {adds_op.hex()} {_dist.rotation('O').hex()} {N}",
         _stage(_install("install.trust", _trust_body(("J", "K", "L"), 2, ("O",)), seq=2, signers=("J", "K"),
                         widens=False)),
-        f"stage {adds_retired_op.hex()} {_dist.rotation(_pub('P').hex()).hex()} {N}",
+        f"stage {adds_retired_op.hex()} {_dist.rotation('P').hex()} {N}",
         _stage(_install("install.trust", both, seq=3, signers=("J", "K", "Q"))),
         _stage(_install("install.trust", _trust_body(("J", "K"), 2, ("O",)), seq=3, signers=("J", "K"), widens=False)),
         _stage(_install("install.trust", _trust_body(("J", "K"), 2, ("L", "O")), seq=4, signers=("J", "K", "L"))),
@@ -1595,6 +1595,470 @@ def test_case_230_the_anchor_brings_the_install_keys_to_the_install_record(host_
     out = _run21(host_check, [*_node(), "anchor_clear", f"anchor_doc {good.hex()}", f"provision {S} {N}",
                               _stage(_install("install.fallback", FALLBACK, seq=1))])
     assert _last(out[2])["event"] == "install-widened"
+
+
+def test_case_322_a_node_built_with_another_domain_holds_no_install_record_of_the_old_one(host_check):
+    """case_322: P4, CL4, IS10, IS6, K4, H10, the mesh half. A node provisioned at install trust sequence 2 with an
+    action floor and a release answers two requests on the floor and restarts built with the domain it was
+    provisioned with, keeping both with nothing refused. Built with another domain it reports refused with
+    dist:install-lost, an install id of zeros and the counts 2 and 0, holds no install set, keeps deciding under its
+    release and takes no release. The record it keeps without its sets holds the next provisioning to IS6: an anchor
+    of the new domain at install trust sequence 1 is dist:trust-replay, an anchor with no install part is refused, one
+    at 2 provisions with the counts kept, the floor at its old seq 1 is then dist:seq-replay and one at 2 applies, and
+    a start reports nothing refused. Built with the old domain once more it loses that record the same way."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    floor = _install("install.floor", _floor_table((7, 3)))
+    release = _dist.seal("policy.ppt", BODIES[1], seq=2, targets=("mesh",), widens=True)
+    out = _run21(host_check, [
+        *_node(), *_anchor(seq=2, bring=[floor]), f"provision {S} {N}", *_release_steps21(RELEASE, 1),
+        f"ask {N} {_regs(7)} -", f"ask {N} {_regs(7)} -", f"restart {N}",
+        f"domain {other}", f"restart {N}", "installid", f"ask {N} {_regs(7)} -",
+        f"stage {release.hex()} {BODIES[1].hex()} {N}",
+        *_anchor(seq=1, domain=other), f"provision {S} {N}", *_anchor(keys=None), f"provision {S} {N}",
+        *_anchor(seq=2, domain=other), f"provision {S} {N}",
+        _stage(floor), _stage(_install("install.floor", _floor_table((7, 3)), seq=2)), f"restart {N}",
+        f"domain {DOMAIN}", f"restart {N}", "installid"])
+    assert _last(out[0])["event"] == "provisioned" and _last(out[3])["event"] == "committed"
+    assert _ask(out[4])["basis"] == _ask(out[5])["basis"] == "floor"
+    assert all(one["event"] != "refused" for one in _recs(out[6]))
+    lost = _recs(out[7])[-1]
+    assert (lost["event"], lost["cause"], lost["install_id"], lost["answers"]) == \
+        ("refused", "dist:install-lost", "0" * 32, 2)
+    assert out[8] == f"installid {'0' * 32}"
+    assert _ask(out[9])["basis"] == "release"
+    assert _refused(out[10])[0] == "dist:install-lost"
+    assert out[11] == f"provision-refused {causes.NAMES['dist:trust-replay']}"
+    assert out[12] == f"provision-refused {causes.NAMES['dist:target-mismatch']}"     # no install part, no domain
+    provisioned = _last(out[13])
+    assert provisioned["event"] == "provisioned" and provisioned["answers"] == 2
+    assert _refused(out[14])[0] == "dist:seq-replay"           # a dropped set is forgotten and comes back at a new seq
+    assert _last(out[15])["event"] == "install-widened"
+    assert all(one["event"] != "refused" for one in _recs(out[16]))
+    assert [(one["event"], one["cause"]) for one in _recs(out[17])][-1:] == [("refused", "dist:install-lost")]
+    assert out[18] == f"installid {'0' * 32}"
+
+
+def test_case_322_a_ceiling_is_lost_across_a_domain_change_and_comes_back_only_as_a_widening(host_check):
+    """case_322: P4, CL4, IS10, IS12, the ceiling rows, the mesh half. A node holds a ceiling list and a release inside
+    it. Built with another domain the ceiling is lost and a release is dist:install-lost, before and after the
+    provisioning of the new domain. The old ceiling sent again at a new seq with widens false is
+    dist:widening-unsigned, and with widens true it is applied, after which a release inside it stages and a start
+    reports nothing refused. A node whose ceiling was withdrawn with the empty set before the change holds no lost
+    ceiling after it and stages a release once provisioned."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    body = _ceiling(RELEASE, BODIES[1])
+    ceiling = _install("install.ceiling", body)
+    release = _dist.seal("policy.ppt", BODIES[1], seq=2, targets=("mesh",), widens=True)
+    out = _run21(host_check, [
+        *_node(), *_anchor(bring=[ceiling]), f"provision {S} {N}", *_release_steps21(RELEASE, 1),
+        f"domain {other}", f"restart {N}", f"stage {release.hex()} {BODIES[1].hex()} {N}",
+        *_anchor(domain=other), f"provision {S} {N}", f"stage {release.hex()} {BODIES[1].hex()} {N}",
+        _stage(_install("install.ceiling", body, seq=2, widens=False, replaces=canon.sha256_hex(body))),
+        _stage(_install("install.ceiling", body, seq=2, widens=True)),
+        *_release_steps21(BODIES[1], 2, replaces=canon.sha256_hex(RELEASE))[:2], f"restart {N}"])
+    assert _last(out[0])["event"] == "provisioned" and _last(out[3])["event"] == "committed"
+    assert _recs(out[4])[-1]["cause"] == "dist:install-lost"
+    assert _refused(out[5])[0] == "dist:install-lost"
+    assert _last(out[6])["event"] == "provisioned" and _refused(out[7])[0] == "dist:install-lost"
+    assert _refused(out[8])[0] == "dist:widening-unsigned"
+    assert _last(out[9])["event"] == "install-widened"
+    assert _last(out[10])["event"] == _last(out[11])["event"] == "staged"
+    assert all(one["event"] != "refused" for one in _recs(out[12]))
+    out = _run21(host_check, [
+        *_node(), *_anchor(bring=[ceiling]), f"provision {S} {N}",
+        _stage(_install("install.ceiling", seq=2, widens=True, replaces=canon.sha256_hex(body))),
+        f"domain {other}", f"restart {N}", *_anchor(domain=other), f"provision {S} {N}", f"restart {N}",
+        *_release_steps21(RELEASE, 1)])
+    assert _last(out[1])["event"] == "install-widened"
+    assert _recs(out[2])[-1]["cause"] == "dist:install-lost"
+    assert _last(out[3])["event"] == "provisioned"
+    assert all(one["event"] != "refused" for one in _recs(out[4]))
+    assert _last(out[7])["event"] == "committed"
+
+
+def test_case_322_a_lost_ceiling_stays_lost_through_every_later_domain_change(host_check):
+    """case_322: P4, CL4, IS10, a ceiling already lost, the mesh half. A node holds a ceiling of two tables and a
+    release inside it. Through two domain changes, old then new then old again, each provisioned and restarted, and
+    through one domain change after the ceiling's set part is gone, the ceiling stays lost: a release of a third table
+    is dist:install-lost at every try and never commits, until a ceiling at a new seq is applied, under which it is
+    dist:above-ceiling."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    body = _ceiling(RELEASE, BODIES[1])
+    outside = _release_steps21(BODIES[2], 2, replaces=canon.sha256_hex(RELEASE))
+    for how in ("two_domain_changes", "part_lost_then_domain_change"):
+        script = [*_node(), *_anchor(bring=[_install("install.ceiling", body)]), f"provision {S} {N}",
+                  *_release_steps21(RELEASE, 1)]
+        tries = []
+        if how == "part_lost_then_domain_change":
+            script += ["drop set_ceiling", f"restart {N}"]
+            tries.append(len(script))
+            script += outside
+            domains = (other,)
+        else:
+            domains = (other, DOMAIN)
+        for domain in domains:
+            script += [f"domain {domain}", f"restart {N}"]
+            for step in ([*_anchor(domain=domain), f"provision {S} {N}"], [f"restart {N}"], []):
+                tries.append(len(script))
+                script += outside + step
+        script += [_stage(_install("install.ceiling", body, seq=2, widens=True))]
+        tries.append(len(script))
+        script += outside
+        out = _run21(host_check, script)
+        lines = [line for line in script if not line.startswith(("machine", "domain", "layout", "field", "anchor_clear",
+                                                                 "akey", "ikey", "iop", "install ", "bring", "drop"))]
+        assert len(lines) == len(out), (len(lines), len(out))
+        index = {position: k for k, position in enumerate(k for k, line in enumerate(script) if line in lines)}
+        for n, at in enumerate(tries):
+            staged, committed = out[index[at] + 1], out[index[at] + 2]
+            expected = "dist:above-ceiling" if n == len(tries) - 1 else "dist:install-lost"
+            assert _refused(staged)[0] == expected, (how, n, _recs(staged))
+            assert all(one["event"] != "committed" for one in _recs(committed)), (how, n)
+
+
+def test_case_322_a_cut_provisioning_after_a_domain_change_keeps_nothing_of_the_old_domain(host_check):
+    """case_322: P4, CL4, IS4, IS10, a cut provisioning, the mesh half. A node holds an action floor and has an install
+    change statement staged that carries a narrower floor, and restarts built with another domain. Its provisioning
+    with an anchor of that domain is cut by a power loss after each count of part writes in turn, and the node then
+    starts as the new build. Whatever the cut, no set part holds a statement staged in the old domain, no old floor is
+    held, and the narrower floor at seq 2 with widens false is never applied."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    floor = _install("install.floor", FLOOR)
+    narrow = _install("install.floor", NARROW_FLOOR, seq=2, widens=False, replaces=canon.sha256_hex(FLOOR))
+    built = [*_node(), *_anchor(), f"provision {S} {N}", _stage(floor),
+             _stage(_change("install.floor", NARROW_FLOOR, 2, canon.sha256_hex(FLOOR))), "isets"]
+    base = _run21(host_check, built)
+    assert base[-1] == "isets 01 00 00"                      # the change statement is staged with nothing else
+    for writes in range(0, 24):
+        out = _run21(host_check, built + [
+            f"domain {other}", f"restart {N}", f"stop {writes}", *_anchor(domain=other), f"provision {S} {N}",
+            f"restart {N}", "isets", "held", _stage(narrow)])
+        assert out[-3] == "isets 00 00 00", (writes, out[-3])
+        assert out[-2] == "held - - -", (writes, out[-2])
+        assert not any(one["event"].startswith("install-") for one in _recs(out[-1])), (writes, out[-1])
+
+
+def test_case_322_a_ceiling_that_did_not_save_is_not_applied(host_check):
+    """case_322: IS4, RC4, IS10, a failed write of the set apply, the mesh half. A node holding a release is sent a
+    ceiling while no write takes. The apply is refused with dist:save-failed, no install event is sent and no ceiling
+    is held. Once writes take again the ceiling is applied, a release outside it is dist:above-ceiling, and after a
+    restart, and after a domain change and its provisioning, the release outside it never commits."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    body = _ceiling(RELEASE, BODIES[1])
+    ceiling = _install("install.ceiling", body)
+    outside = _release_steps21(BODIES[2], 2, replaces=canon.sha256_hex(RELEASE))
+    for tail in ([f"restart {N}"], [f"domain {other}", f"restart {N}", *_anchor(domain=other), f"provision {S} {N}"]):
+        out = _run21(host_check, [
+            *_node(), *_anchor(), f"provision {S} {N}", *_release_steps21(RELEASE, 1),
+            "wfail 1", _stage(ceiling), "wfail 0", "held", _stage(ceiling), *outside, *tail, *outside])
+        records = _recs(out[4])
+        assert all(not one["event"].startswith("install-") for one in records), records
+        assert records[-1]["event"] == "refused" and records[-1]["cause"] == "dist:save-failed"
+        assert out[5] == "held - - -"
+        assert _last(out[6])["event"] == "install-applied"
+        assert _refused(out[8])[0] == "dist:above-ceiling"
+        assert all(one["event"] != "committed" for line in out[-3:] if line.startswith("records")
+                   for one in _recs(line)), tail
+        assert _refused(out[-2])[0] in ("dist:above-ceiling", "dist:install-lost"), tail
+
+
+def test_case_322_a_provisioning_that_brings_a_dropped_ceiling_unsigned_is_refused_whole(host_check):
+    """case_322: P4, CL4, IS10, IS12, the precheck, the mesh half. A node holding a ceiling restarts built with another
+    domain and is provisioned with an anchor of that domain that brings the old ceiling at a new seq with widens false.
+    The provisioning is refused whole with dist:widening-unsigned, as in Python and Rust, the record stays lost, and a
+    restart reports dist:install-lost again."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    body = _ceiling(RELEASE, BODIES[1])
+    unsigned = _install("install.ceiling", body, seq=2, widens=False, replaces="")
+    out = _run21(host_check, [
+        *_node(), *_anchor(bring=[_install("install.ceiling", body)]), f"provision {S} {N}",
+        f"domain {other}", f"restart {N}", *_anchor(domain=other, bring=[unsigned]), f"provision {S} {N}",
+        f"restart {N}"])
+    assert out[2] == f"provision-refused {causes.NAMES['dist:widening-unsigned']}", out[2]
+    assert _recs(out[3])[-1]["cause"] == "dist:install-lost"
+
+
+def _ceiling_frozen(line: str) -> bool:
+    words = line.split()
+    assert words[0] == "lostflags", line
+    return words[3] == "1"
+
+
+def test_case_322_a_withdrawal_or_a_ceiling_after_one_cut_at_any_write_never_freezes_the_node(host_check):
+    """case_322: IS6, IS10, cuts of a withdrawal and of the ceiling after it, the mesh half. A node holds a release and
+    a ceiling. Its withdrawal with the empty set, and then a ceiling sent after a withdrawal, are each cut by a power
+    loss after every count of part writes in turn. At the next start the node holds no lost ceiling, since a withdrawn
+    slot keeps the empty set's envelope id and only a slot dropped for another domain names no set, and a release
+    inside the old ceiling commits."""
+    body = _ceiling(RELEASE, BODIES[1])
+    held = canon.sha256_hex(body)
+    built = [*_node(), *_anchor(bring=[_install("install.ceiling", body)]), f"provision {S} {N}",
+             *_release_steps21(RELEASE, 1)]
+    withdrawal = _install("install.ceiling", seq=2, widens=True, replaces=held)
+    again = _install("install.ceiling", body, seq=3, widens=True)
+    for before, cut in (([], withdrawal), ([_stage(withdrawal)], again)):
+        for writes in range(0, 10):
+            out = _run21(host_check, built + before + [f"stop {writes}", _stage(cut), f"restart {N}", "lostflags",
+                                                       *_release_steps21(BODIES[1], 2, replaces=canon.sha256_hex(RELEASE))])
+            assert not _ceiling_frozen(out[-4]), (writes, out[-4])
+            assert _last(out[-1])["event"] == "committed", (writes, _recs(out[-1]))
+
+
+def test_case_322_a_set_part_that_did_not_save_is_held_as_a_start_holds_it(host_check):
+    """case_322: IS4, IS10, RC4, a failed set part write, the mesh half. A node holding a release is sent its first
+    ceiling, and each write call of the apply in turn fails once. Whatever write failed, the running node is not
+    frozen: it holds the ceiling as a start would, or holds none when the install part did not take. The same statement
+    sent again leaves the ceiling held, a release inside it commits and one outside it is dist:above-ceiling, and so
+    after a restart."""
+    body = _ceiling(RELEASE, BODIES[1])
+    ceiling = _install("install.ceiling", body)
+    inside = _release_steps21(BODIES[1], 2, replaces=canon.sha256_hex(RELEASE))
+    outside = _release_steps21(BODIES[2], 3, replaces=canon.sha256_hex(BODIES[1]))
+    for call in range(1, 8):
+        out = _run21(host_check, [
+            *_node(), *_anchor(), f"provision {S} {N}", *_release_steps21(RELEASE, 1), f"wfailat {call}",
+            _stage(ceiling), "lostflags", _stage(ceiling), "held", *inside, *outside, f"restart {N}", "held"])
+        assert not _ceiling_frozen(out[5]), (call, out[5])
+        assert out[7].split()[3] != "-", (call, out[7])                  # the ceiling is held after the resend
+        assert _last(out[10])["event"] == "committed", (call, _recs(out[10]))
+        assert _refused(out[12])[0] == "dist:above-ceiling", (call, _recs(out[12]))
+        assert out[-1].split()[3] != "-", (call, out[-1])
+
+
+def test_case_322_a_set_in_force_after_a_failed_write_always_has_its_install_event(host_check):
+    """case_322: RC4, IS12, a failed write and the record of what is in force, the mesh half (round 6 S1). A node
+    holding a release and a ceiling is sent a withdrawal, and then a wider ceiling, with each write call of the apply in
+    turn failing once. The statement is sent again, a release outside the old ceiling is tried, and the node restarts
+    and is sent the statement once more. Whenever the set is in force, so the release commits, an install-applied or
+    install-widened record has been made for it by the end."""
+    body = _ceiling(RELEASE, BODIES[1])
+    held = canon.sha256_hex(body)
+    withdrawal = _install("install.ceiling", seq=2, widens=True, replaces=held)
+    wider = _install("install.ceiling", _ceiling(RELEASE, BODIES[1], BODIES[2]), seq=2, widens=True)
+    outside = _release_steps21(BODIES[2], 2, replaces=canon.sha256_hex(RELEASE))
+    head = [*_node(), *_anchor(bring=[_install("install.ceiling", body)]), f"provision {S} {N}",
+            *_release_steps21(RELEASE, 1)]
+    for name, statement in (("withdrawal", withdrawal), ("wider ceiling", wider)):
+        for call in range(1, 9):
+            out = _run21(host_check, [*head, f"wfailat {call}", _stage(statement), _stage(statement), *outside,
+                                      f"restart {N}", _stage(statement)])
+            steps = [out[4], out[5], out[-2], out[-1]]
+            events = [one["event"] for line in steps if line.startswith("records") for one in _recs(line)]
+            in_force = any(one["event"] == "committed" for one in _recs(out[8]))
+            assert not in_force or any(event.startswith("install-") for event in events), (name, call, events)
+    # round 7 S1: the event stays owed when another write of the set part takes first. A wider fallback policy whose
+    # set part does not save, then the change statement of a narrower one staged, then a restart; and a withdrawal
+    # whose set part does not save, then a ceiling with widens false.
+    narrowest = _ppt([[0]], atoms=[(0, GE, INT, 300)])
+    listed = _ceiling(RELEASE, BODIES[1], FALLBACK, FALLBACK_B, narrowest)
+    head = [*_node(), *_anchor(bring=[_install("install.ceiling", listed)]), f"provision {S} {N}",
+            _stage(_install("install.fallback", FALLBACK)), *_release_steps21(RELEASE, 1)]
+    wider_fallback = _install("install.fallback", FALLBACK_B, seq=2, widens=True)
+    change = _change("install.fallback", narrowest, 3, canon.sha256_hex(FALLBACK_B))
+    withdrawal = _install("install.ceiling", seq=2, widens=True, replaces=canon.sha256_hex(listed))
+    again = _install("install.ceiling", listed, seq=3, widens=False)
+    seen = set()
+    for call in range(1, 9):
+        out = _run21(host_check, [*head, f"wfailat {call}", _stage(wider_fallback), "held", _stage(change),
+                                  f"restart {N}", _stage(wider_fallback)])
+        events = [one["event"] for line in (out[-5], out[-3], out[-2], out[-1]) if line.startswith("records")
+                  for one in _recs(line)]
+        if "dist:save-failed" in _causes(out[-5]) and out[-4].split()[2] == _envelope_id(wider_fallback[0]):
+            seen.add("fallback")
+            assert "install-widened" in events, (call, events)
+        out = _run21(host_check, [*head, f"wfailat {call}", _stage(withdrawal), "held", _stage(again)])
+        if "dist:save-failed" in _causes(out[-3]) and out[-2].split()[3] == "-":
+            seen.add("withdrawal")
+            events = [one["event"] for line in (out[-3], out[-1]) for one in _recs(line)]
+            assert events.count("install-widened") == 1 and "install-applied" in events, (call, events)
+    assert seen == {"fallback", "withdrawal"}, seen
+    # round 8 S1: a provisioning writes the set parts too. With the same anchor it makes the owed event once, and with
+    # a key set that shares no key it drops the set and the event with it, so the new key set's first fallback policy
+    # has its own event alone
+    other = _anchor(("L", "M"), seq=1, fingerprint=hashlib.sha256(b"second anchor").hexdigest())
+    first_of_new = _install("install.fallback", FALLBACK, seq=1, signers=("L", "M"))
+    seen = set()
+    for call in range(1, 9):
+        out = _run21(host_check, [*head, f"wfailat {call}", _stage(wider_fallback), "held", *_anchor(),
+                                  f"provision {S} {N}", f"restart {N}", _stage(wider_fallback)])
+        if "dist:save-failed" in _causes(out[-5]) and out[-4].split()[2] == _envelope_id(wider_fallback[0]):
+            seen.add("same anchor")
+            events = [one["event"] for line in (out[-5], out[-3], out[-2], out[-1]) if line.startswith("records")
+                      for one in _recs(line)]
+            assert events.count("install-widened") == 1, (call, events)
+        out = _run21(host_check, [*head, f"wfailat {call}", _stage(wider_fallback), "held", *other,
+                                  f"provision {S} {N}", _stage(first_of_new)])
+        if "dist:save-failed" in _causes(out[-4]) and out[-3].split()[2] == _envelope_id(wider_fallback[0]):
+            seen.add("disjoint keys")
+            events = [one["event"] for one in _recs(out[-2]) + _recs(out[-1])]
+            assert events.count("install-widened") == 1, (call, events)
+    assert seen == {"same anchor", "disjoint keys"}, seen
+
+
+def _causes(line: str) -> list:
+    return [one["cause"] for one in _recs(line)] if line.startswith("records") else []
+
+
+def test_case_322_a_rotation_or_an_install_trust_that_did_not_save_is_not_acted_on(host_check):
+    """case_322: B2, R3, IS11, the one rule for a failed write, the mesh half. A rotation that adds the key B, and an
+    install trust statement that lowers the install threshold to 1, are each sent while one write call in turn fails.
+    Where the statement is refused with dist:save-failed, the node acts on nothing it brought: a release signed by B
+    alone is not taken on B's signature, a floor signed by one install key is not applied, and after a restart the store
+    holds neither statement."""
+    rotation = _dist.trust_statement("trust.rotation", _dist.rotation("B"), seq=1, signers=("A", "B"),
+                                     targets=("mesh",))
+    by_b = _dist.seal("policy.ppt", BODIES[1], seq=1, targets=("mesh",), widens=True, signer="B")
+    lower = _install("install.trust", _trust_body(("J", "K"), 1), seq=1, signers=("J", "K"), widens=True)
+    one_key = _install("install.floor", FLOOR, signers=("J",))
+    seen = set()
+    for call in range(1, 5):
+        out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", f"wfailat {call}",
+                                  f"stage {rotation.hex()} {_dist.rotation('B').hex()} {N}",
+                                  f"stage {by_b.hex()} {BODIES[1].hex()} {N}", f"restart {N}",
+                                  f"stage {by_b.hex()} {BODIES[1].hex()} {N}"])
+        if "dist:save-failed" in _causes(out[1]):
+            locked = _recs(out[1])[-1]["state"] == "locked"   # the trust part write, not the time floor before it
+            seen.add("rotation locked" if locked else "rotation")
+            assert _causes(out[2])[-1] == ("dist:save-failed" if locked else "dist:unknown-key"), (call, _causes(out[2]))
+            assert _causes(out[-1])[-1] == "dist:unknown-key", (call, _causes(out[-1]))
+        out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", f"wfailat {call}", _stage(lower),
+                                  _stage(one_key), f"restart {N}", _stage(one_key)])
+        if "dist:save-failed" in _causes(out[1]):
+            seen.add("install trust")
+            assert all(not one["event"].startswith("install-") for one in _recs(out[2])), (call, _recs(out[2]))
+            assert all(not one["event"].startswith("install-") for one in _recs(out[-1])), (call, _recs(out[-1]))
+    assert seen == {"rotation", "rotation locked", "install trust"}, seen
+
+
+def test_case_322_a_staging_an_abort_or_a_commit_that_did_not_save_leaves_the_node_as_the_store_is(host_check):
+    """case_322: G1, A1, C4, the one rule for a failed write, the mesh half. A release is staged, aborted and committed
+    while one write call in turn fails. A staging refused with dist:save-failed stages nothing, an abort refused that
+    way leaves the release staged, and a commit refused that way locks the node. No release decides until a restart
+    reads the store and finds the release active or still staged, and the node holds no fallback policy here, so
+    nothing decides."""
+    staged = _release_steps21(BODIES[1], 1)[:2]
+    policy = canon.sha256_hex(BODIES[1])
+    seen = set()
+    for call in range(1, 4):
+        out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", f"wfailat {call}", *staged, "state"])
+        if any("dist:save-failed" in _causes(line) for line in out[1:3]):
+            assert out[-1].split()[3] == "-" or "dist:save-failed" not in _causes(out[2]), (call, out)
+        out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", *staged, f"wfailat {call}",
+                                  f"abort {S} 1 {policy} {N}", "state"])
+        if "dist:save-failed" in _causes(out[3]):
+            seen.add("abort")
+            assert out[-1].split()[3] == "1", (call, out[-1])
+        out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", *staged, f"wfailat {call}",
+                                  f"commit {S} 1 {policy} 0 0 {N}", f"decide {N}", f"restart {N}", "state"])
+        if "dist:save-failed" in _causes(out[3]):
+            seen.add("commit")
+            assert out[4].split()[1] != "0", (call, out[4])
+            assert out[-1].split()[1] in ("1", "-") and out[-1].split()[3] in ("1", "-"), (call, out[-1])
+    assert seen == {"abort", "commit"}, seen
+
+
+def _commit_head() -> list:
+    """A node with a ceiling, a fallback policy and release 1, and release 2 staged."""
+    listed = _ceiling(RELEASE, BODIES[1], BODIES[2], FALLBACK)
+    return [*_node(), *_anchor(bring=[_install("install.ceiling", listed)]), f"provision {S} {N}",
+            _stage(_install("install.fallback", FALLBACK)), *_release_steps21(RELEASE, 1),
+            *_release_steps21(BODIES[1], 2, replaces=canon.sha256_hex(RELEASE))[:2]]
+
+
+def test_case_322_a_commit_whose_active_part_took_is_committed_whatever_write_fails_after_it(host_check):
+    """case_322: C4, the one rule for a failed write, the mesh half (round 7 S2). Release 2 is committed while each
+    write call of the commit in turn fails once. The commit is answered `committed` exactly when the store holds release
+    2 active, as a start then finds it, and a commit answered so leaves the node active, not locked. A staged part
+    that does not take after the active part did leaves the release staged beside it, which a start drops."""
+    policy = canon.sha256_hex(BODIES[1])
+    seen = set()
+    for call in range(1, 12):
+        out = _run21(host_check, [*_commit_head(), f"wfailat {call}", f"commit {S} 2 {policy} 0 0 {N}", "state",
+                                  f"restart {N}", "state"])
+        records = _recs(out[-4])
+        committed = any(one["event"] == "committed" for one in records)
+        stored, started = out[-3].split(), out[-1].split()
+        assert committed == (stored[1] == "2") == (started[1] == "2"), (call, records, stored, started)
+        if committed:
+            seen.add("committed")
+            assert "dist:save-failed" not in _causes(out[-4]) and records[-1]["state"] == "active", (call, records)
+            if stored[3] == "2":
+                seen.add("staged left")
+                assert started[3] == "-", (call, started)
+        else:
+            seen.add("refused")
+    assert seen == {"committed", "staged left", "refused"}, seen
+
+
+def _trust_steps() -> dict:
+    """A rotation that adds B, a revocation of the key R and a controller statement that names D, each one step."""
+    added = _dist.rotation("B")
+    rotation = _dist.trust_statement("trust.rotation", added, seq=1, signers=("A", "B"), targets=("mesh",))
+    revoked = _revoke(1, N, keys=[_dist.key_id("R")])
+    named = _dist.controller_key("D")
+    controller = _dist.trust_statement("trust.controller", named, seq=1, signers=("A",), targets=("mesh",))
+    return {"rotation": f"stage {rotation.hex()} {added.hex()} {N}", "revocation": f"stage {revoked[1]} {revoked[2]} {N}",
+            "controller statement": f"stage {controller.hex()} {named.hex()} {N}"}
+
+
+def _lock_heads(fallback: bool) -> dict:
+    """Each way a failed write locks a C node, as (the steps before, the step whose write fails)."""
+    policy = canon.sha256_hex(BODIES[1])
+    head = _commit_head() if fallback else [
+        *_node(), *_anchor(), f"provision {S} {N}", *_release_steps21(RELEASE, 1),
+        *_release_steps21(BODIES[1], 2, replaces=canon.sha256_hex(RELEASE))[:2]]
+    commit = f"commit {S} 2 {policy} 0 0 {N}"
+    return {"commit": (head, commit), "rollback": (head + [commit], f"rollback {N}"),
+            **{name: (head, step) for name, step in _trust_steps().items()}}
+
+
+def test_case_322_a_node_locked_by_a_failed_write_says_so_and_a_restart_clears_it(host_check):
+    """case_322: Q5, C4, FB1, the lock of a failed write, the mesh half (round 7 S3, round 8 S3). A commit, a rollback,
+    a rotation, a revocation and a controller statement whose write does not take each lock the node. Every refusal
+    until a restart is dist:save-failed, never dist:floor-lost, which only a provisioning clears. No release decides:
+    the runtime is told so at once, and the fallback policy decides where one is held. A restart reads the store and
+    the node takes releases again."""
+    policy = canon.sha256_hex(BODIES[1])
+    outside = _release_steps21(BODIES[2], 3, replaces=policy)[:2]
+    seen = set()
+    for fallback in (True, False):
+        for name, (head, step) in _lock_heads(fallback).items():
+            for call in range(1, 12):
+                out = _run21(host_check, [*head, f"wfailat {call}", step, "wfailat 0", "runtime", f"decide {N}",
+                                          *outside, f"restart {N}", "runtime", *outside])
+                records = _recs(out[-9])
+                if records[-1]["state"] != "locked":
+                    continue
+                seen.add((name, fallback))
+                assert _causes(out[-9]) == ["dist:save-failed"], (name, fallback, call, records)
+                assert out[-8] == ("runtime - 1" if fallback else "runtime - 0"), (name, fallback, call, out[-8])
+                assert out[-7] == ("decide 0 0" if fallback else f"decide {causes.NAMES['dist:save-failed']} 0"), \
+                    (name, fallback, call, out[-7])
+                assert set(_causes(out[-6]) + _causes(out[-5])) == {"dist:save-failed"}, (name, fallback, call)
+                assert out[-3].split()[1] in ("1", "2"), (name, fallback, call, out[-3])
+                assert "dist:floor-lost" not in _causes(out[-4]) + _causes(out[-2]) + _causes(out[-1]), (name, call)
+                assert _last(out[-1])["event"] == "staged", (name, fallback, call, _recs(out[-1]))
+    assert seen == {(name, fallback) for name in _lock_heads(True) for fallback in (True, False)}, seen
+
+
+def test_case_322_a_trust_statement_refused_by_a_failed_write_never_reaches_the_store(host_check):
+    """case_322: B2, R3, O1, K7, SF3, the mesh half (round 8 S2). A rotation, a revocation and a controller statement
+    each have their trust part write fail, which locks the node with the refused trust store in memory. The node then
+    saves its time, as its tick does. The store still holds the trust sequence before the statement, a restart reads
+    it, and the statement sent again is applied with its own trust-applied record."""
+    seen = set()
+    for name, step in _trust_steps().items():
+        for call in range(1, 5):
+            out = _run21(host_check, [*_commit_head(), f"wfailat {call}", step, "wfailat 0", "trustseq",
+                                      f"savetime {N + 5}", "trustseq", f"restart {N}", "trustseq", step])
+            if _recs(out[-6])[-1]["state"] != "locked":
+                continue
+            seen.add(name)
+            assert out[-5] == "trustseq 1 0", (name, call, out[-5])        # memory holds what the store refused
+            assert out[-4] == "trustseq 1 0", (name, call, out[-4])        # and the time save does not write it
+            assert out[-2] == "trustseq 0 0", (name, call, out[-2])
+            assert [one["event"] for one in _recs(out[-1])] == ["trust-applied"], (name, call, _recs(out[-1]))
+    assert seen == set(_trust_steps()), seen
 
 
 def test_case_235_an_anchor_without_an_install_part_leaves_the_install_record(host_check):
@@ -1865,12 +2329,12 @@ def test_case_172_the_authority_s_revocation_never_reaches_an_install_statement(
     floor = _install("install.floor", FLOOR, seq=1)
     body = _dist.revocation(keys=[_kid("J")], envelopes=[_envelope_id(floor[0])], policies=[canon.sha256_hex(FLOOR)])
     revocation = _dist.trust_statement("trust.revocation", body, seq=1, signers=("A",), targets=("mesh",))
-    rotation = _dist.trust_statement("trust.rotation", _dist.rotation(_pub("B").hex(), _kid("K")), seq=2,
+    rotation = _dist.trust_statement("trust.rotation", _dist.rotation("B", "K"), seq=2,
                                      signers=("A", "B"), targets=("mesh",))
     out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", _stage(floor),
                               f"stage {revocation.hex()} {body.hex()} {N}", f"ask {N} {_regs(3)} -",
                               _stage(_install("install.fallback", FALLBACK, seq=1)),
-                              f"stage {rotation.hex()} {_dist.rotation(_pub('B').hex(), _kid('K')).hex()} {N}"])
+                              f"stage {rotation.hex()} {_dist.rotation('B', 'K').hex()} {N}"])
     assert _last(out[2])["event"] == "trust-applied"
     assert _ask(out[3])["basis"] == "floor"
     assert _last(out[4])["event"] == "install-widened"

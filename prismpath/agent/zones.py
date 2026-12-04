@@ -231,12 +231,12 @@ def sign(home: Path, doc: Dict[str, Any]) -> None:
     from prismpath.agent import commands
     from prismpath.onion import keys as onion_keys
     from prismpath.kernel import canon2
-    key_path = commands._key_paths(home, "authority")[0]
+    key_path = commands.key_paths(home, "authority")[0]
     if not key_path.is_file():
         raise ZoneError(f"no authority key at {key_path}; run `prismpath agent init`")
     data = canon2.dumps(doc) + b"\n"
     signer = onion_keys.load_signer(str(key_path))
-    statement = canon2.dumps({"format": ATTESTATION_FORMAT, "key_id": commands._key_id(home, "authority"),
+    statement = canon2.dumps({"format": ATTESTATION_FORMAT, "key_id": commands.key_id(home, "authority"),
                               "sig": signer.sign(ZONE_DOMAIN + data).hex(), "zones_sha256": _sha256(data)}) + b"\n"
     for name, content in ((ZONES_FILE, data), (ATTESTATION_FILE, statement)):
         target = home / name
@@ -263,7 +263,7 @@ def load(home: Path, policy_image: bytes, workspace: Optional[Path] = None) -> O
     try:
         data = path.read_bytes()
         statement = canon2.loads(attestation.read_bytes().rstrip(b"\n"))
-        authority, authority_id = policy_pack.load_public(str(commands._key_paths(home, "authority")[1]))
+        authority, authority_id = policy_pack.load_public(str(commands.key_paths(home, "authority")[1]))
         if (not isinstance(statement, dict) or statement.get("format") != ATTESTATION_FORMAT
                 or statement.get("key_id") != authority_id or statement.get("zones_sha256") != _sha256(data)):
             raise ZoneError("the zone file's attestation does not name this file and the authority key")
@@ -376,22 +376,41 @@ def rebuild_index_after_signing(home: Path, doc: Dict[str, Any], sign_now, env: 
                         f"({' '.join(done.stderr.split())[:200]}); run it")
 
 
-def information_point(home: Path, policy_image: bytes, workspace: Path, env: Optional[Mapping[str, str]] = None):
+def information_point(home: Path, policy_image: bytes, workspace: Path, env: Optional[Mapping[str, str]] = None,
+                      terms=None):
     """The point the hook gives the classifier: no zone file is NO_ZONES; a zone file that does not verify, or
-    without Context Cloud or its index, is a point that says `unknown`; otherwise the Context Cloud adapter."""
+    without Context Cloud or its index, is a point that says `unknown`; otherwise the Context Cloud adapter.
+
+    The point is built with the terms the home runs `policy_image` under (`manifest_home.terms`, or `terms` when the
+    caller holds them): the Context Cloud requirements, and the protected names a manifest adds, which join the zone
+    file's (the union of every signed list). Every caller builds it here, the hook and the action floor alike, so no
+    path reads a zone with requirements other than the release's. Terms that do not verify, or names a manifest
+    protects with no zone file to say where the project and its index are, read `unknown`."""
+    if terms is None:
+        from prismpath.agent import manifest_home
+        try:
+            terms = manifest_home.terms(home, policy_image)
+        except Exception as exc:   # noqa: BLE001 - terms that do not verify say nothing, which is unknown
+            return unusable(f"the home's policy manifest does not verify ({type(exc).__name__}: {exc})")
     try:
         doc = load(home, policy_image, workspace)
     except ZoneError as exc:
         return unusable(str(exc))
     if doc is None:
+        if terms.protected:
+            return unusable("the policy manifest protects names and no zone file says where the project and its index "
+                            "are; run `prismpath agent zones set`")
         return NO_ZONES
+    if terms.protected:
+        doc = {**doc, "protected": sorted(set(doc["protected"]) | set(terms.protected))}
     held = control_paths_of(doc)
     exe = contextcloud_executable(env)
     if exe is None:
         return unusable("Context Cloud is not installed (no `contextcloud` on the PATH and no $CONTEXTCLOUD)", held)
     if not Path(doc["index"]).is_file():
         return unusable(f"no Context Cloud index at {doc['index']}; run `contextcloud index`", held)
-    return ContextCloudZones(doc, home, exe, host_write=_host_write(home, policy_image))
+    return ContextCloudZones(doc, home, exe, host_write=profile_writes_host(home, policy_image),
+                             required_certainty=terms.required_certainty, engine_agreement=terms.engine_agreement)
 
 
 def _agent_unconfined() -> bool:
@@ -400,7 +419,7 @@ def _agent_unconfined() -> bool:
     return not sandbox_hook.supported()
 
 
-def _host_write(home: Path, policy_image: bytes) -> bool:
+def profile_writes_host(home: Path, policy_image: bytes) -> bool:
     """Whether the recorded policy's per call sandbox profile writes the host; True when that cannot be told."""
     try:
         from prismpath.agent import sandbox_hook
@@ -438,3 +457,6 @@ def status(home: Path, policy_image: bytes, workspace: Path, env: Optional[Mappi
     if point.why:
         out.update(point="unknown", detail=point.why)
     return out
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_host_write = profile_writes_host

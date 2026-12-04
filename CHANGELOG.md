@@ -8,6 +8,17 @@ spec stable.
 
 ## [Unreleased]
 
+### Changed: the action floor's rate escalation, the floor receipt and the guard's decision flow rule (2026-12-02)
+
+- **The MCP proxy answers an escalation past the action floor's signed rate on the floor's receipt alone, as the hook does (AF8, OP2, RC4).** It writes no line of the floor run `floor-<session>`, whose image allows the reading, so the floor run replays whole under `Run.verify`. Its tool error names the floor receipt's SHA-256, the hash an operator's answer binds to. Every other floor answer is still a line of `floor-<session>`, and the MCP proxy's tool error now names that run rather than the session's own.
+- **A floor receipt names the session and the tool class it answered (RC1).** `dist/install/floor-receipts.jsonl` gains `session` and `tool` on every answer of the hook, the MCP proxy and the egress proxy (`connect`). Its other members and its format are unchanged.
+- **The egress proxy's floor allow has one receipt, the floor's, and a test says so.** The floor decides it from its `egress.hosts`, which no run image decides, so it is not a line of any run.
+- **`tools/arch_guard.py` follows a decision made outside the onion (`decision_flows`).** It follows the decision through its names and the package's functions to a journal append, to any other write, or to an act it steers that no receipt follows. A receiver is the governor only when the code makes it one. The `decision_flow` section of the baseline has one numbered line per site, so a decision or a write added to a listed function fails the guard. The shapes it misses are tests that assert the miss.
+
+### Added: `policy compile --target gateway` and `--target cfs` (2026-11-28)
+
+- **The gateway and the cFS app check a compiled image as the agent does.** Each registers its checks with the target registry, and `prismpath/gateway/target.py` and `integrations/cfs/target.py` name each problem on the line of its field or rule. The shipped gateway and cFS rules sources pass their own check, and the images they compile to are unchanged.
+
 ### Added: a one pass verifier for the smallest enforcement points, and a radio relay that holds no key (2026-11-27)
 
 - **`pp_dist.c` built with `PP_DIST_PROFILE_MIN` is the constrained profile of B12.** It is a `mesh` PEP on one stream behind an ordered link (B11). It checks one Ed25519 signature in one pass as the sealed envelope arrives, with Monocypher's `crypto_sha512_update`, `crypto_eddsa_reduce` and `crypto_eddsa_check_equation`, reads the envelope with a streaming scanner whose answer waits for V3, and reads a trust body as it arrives. It keeps one authority key, the trust sequence, the time floor, the floor and the active and staged releases by their hashes, and sends signed state records with no Facet body. The default build is unchanged byte for byte.

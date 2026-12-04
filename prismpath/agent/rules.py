@@ -139,13 +139,14 @@ def _run_time(directory: Path, seal: str) -> float:
 
 def _read_runs(home: Path, policy, since: Optional[datetime]) -> Dict[str, Any]:
     """Count the receipts of every run that verifies, on scratch copies. Returns the tallies."""
+    from prismpath.agent import session_state
     from prismpath.agent.run import IMAGE, JOURNAL, RunStore
     from prismpath.kernel import canon2
     tally: Dict[str, Any] = {"hits": {}, "last": {}, "core": {}, "core_last": {}, "counted": 0, "not_verified": 0,
                              "other_policy": 0, "runs_counted": 0, "skipped": [], "outcome": {}, "approved": {}}
     scratch = Path(tempfile.mkdtemp(prefix="prismpath-rules-"))
     try:
-        for n, run in enumerate(RunStore(home / "runs").runs()):
+        for n, run in enumerate(RunStore(home / "runs", fold=session_state.FOLD).runs()):
             def skip(reason, count, key):
                 tally[key] += count
                 tally["skipped"].append({"session": run.session, "receipts": count, "reason": reason})
@@ -154,7 +155,7 @@ def _read_runs(home: Path, policy, since: Optional[datetime]) -> Dict[str, Any]:
             copy = scratch / str(n)
             shutil.copytree(run.dir, copy)
             from prismpath.agent.run import Run
-            work = Run(copy, run.session)
+            work = Run(copy, run.session, session_state.FOLD)
             try:
                 summary = work.summary()
             except Exception as exc:  # noqa: BLE001
@@ -292,7 +293,7 @@ def unreachable(policy) -> Dict[str, Any]:
 
 # -------------------------------------------------------------------------------------------- the command
 def report(home: Path, policy, name: Optional[str], image: Optional[str], since: Optional[datetime]) -> Dict[str, Any]:
-    from prismpath.agent.commands import _sha256_hex
+    from prismpath.agent.commands import sha256_hex
     from prismpath.kernel import causes
     rows = _rule_rows(policy)
     tally = _read_runs(home, policy, since)
@@ -304,7 +305,7 @@ def report(home: Path, policy, name: Optional[str], image: Optional[str], since:
     core_names = list(CORE_REFUSALS) + sorted(c for c in tally["core"] if c not in CORE_REFUSALS)
     core = [{"cause": c, "code": causes.code(c), "hits": tally["core"].get(c, 0),
              "last_hit": _iso(tally["core_last"].get(c)), "refused": tally["core"].get(c, 0)} for c in core_names]
-    return {"config_dir": str(home), "policy": {"name": name, "image": image, "sha256": _sha256_hex(policy.image)},
+    return {"config_dir": str(home), "policy": {"name": name, "image": image, "sha256": sha256_hex(policy.image)},
             "since": since.strftime("%Y-%m-%dT%H:%M:%SZ") if since else None,
             "receipts": {"counted": tally["counted"], "not_verified": tally["not_verified"],
                          "other_policy": tally["other_policy"], "runs_counted": tally["runs_counted"],
@@ -417,7 +418,7 @@ def approvals_command(since: Optional[str], minimum: int, as_json: bool, out=Non
         raise RulesError("--min must be at least 1")
     when = _parse_time(since) if since else None
     home = commands.config_dir()
-    commands._require_keys(home)
+    commands.require_keys(home)
     policy, _store = commands.load_checked(home)
     data = approvals(home, policy, minimum, when)
     out.write(json.dumps(data, indent=2) + "\n" if as_json else render_approvals(data))
@@ -431,7 +432,7 @@ def rules(since: Optional[str], as_json: bool, out=None) -> int:
     out = out or sys.stdout
     when = _parse_time(since) if since else None
     home = commands.config_dir()
-    commands._require_keys(home)
+    commands.require_keys(home)
     policy, _store = commands.load_checked(home)
     name = starter_of(policy.image) or "custom"
     data = report(home, policy, name, STARTERS.get(name), when)

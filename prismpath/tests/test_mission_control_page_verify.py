@@ -9,7 +9,7 @@ browser). And in a real headless browser on loopback, the receipt card shows two
 lean on each other: a log whose receipt was edited is `console: invalid` and `page: invalid`, and a
 console that lies about a receipt (the fixture below rewrites its answer in flight) still says
 `console: signed-unpinned` while the page, from the bytes and the key pinned in the page, says
-`page: invalid`. The browser check skips without Playwright and its Chromium, which CI does not install."""
+`page: invalid`. The browser check skips without Playwright and its Chromium. CI's mission_control_browser job installs both and fails on a skip."""
 import base64
 import json
 import os
@@ -120,7 +120,10 @@ def console(tmp_path):
         else:
             pytest.fail("the console did not start: " + (tmp_path / "console.log").read_text())
         public = Path(made["public"]).read_bytes()
-        yield {"url": url, "pin": {"label": "instance", "hex": public.hex(),
+        printed = (tmp_path / "console.log").read_text()
+        launch_file = printed.split("open file://", 1)[1].split()[0]       # the owner only page the launch prints
+        assert oct(os.stat(launch_file).st_mode & 0o777) == "0o600"
+        yield {"url": "file://" + launch_file, "pin": {"label": "instance", "hex": public.hex(),
                                    "keyId": root_statement.key_id_of(public)}}
     finally:
         server.terminate()
@@ -129,7 +132,10 @@ def console(tmp_path):
 
 def _receipt_card(page, console, log_name, index):
     """Open the Trails screen, pick the log, open one receipt and wait for the page's own verdict."""
-    page.goto(console["url"])
+    if page.url == "about:blank":                      # the launch file is good once; later cards reuse the tab's session
+        page.goto(console["url"])
+    page.wait_for_url(re.compile(r"^http://127\.0\.0\.1:\d+/$"))      # the launch file sent the browser on, the code was traded
+    page.wait_for_function("() => !!sessionStorage.getItem('prismpath.session')")
     page.evaluate("pin => sessionStorage.setItem('prismpath.pinned-keys', JSON.stringify([pin]))", console["pin"])
     page.click('[data-interface="auditing"].iface')
     page.click('[data-screen="trails"]')

@@ -176,11 +176,11 @@ def readable_target(target: str) -> str:
 def cause_rows(include_all: bool = False) -> List[Tuple[int, str, str, str]]:
     """(code, name, class, description) of every registered cause a rule names, in code order; with
     `include_all`, every registered cause."""
-    return [entry for entry in sorted(causes._REGISTRY) if include_all or entry[2] in RULE_CLASSES]
+    return [entry for entry in sorted(causes.REGISTRY) if include_all or entry[2] in RULE_CLASSES]
 
 
 def _cause_hint(name: str) -> str:
-    near = difflib.get_close_matches(name, [entry[1] for entry in causes._REGISTRY], n=1, cutoff=0.6)
+    near = difflib.get_close_matches(name, [entry[1] for entry in causes.REGISTRY], n=1, cutoff=0.6)
     return f"; did you mean {near[0]}?" if near else ""
 
 
@@ -833,9 +833,11 @@ def add_parser(subparsers):
     compile_parser.add_argument('--point', action='append', default=[], metavar='NAME',
                                 help='an information point the policy is built with, so a field only it supplies '
                                      '(tests_pass, edit_kind, touches_protected ...) may be declared; with --target')
-    compile_parser.add_argument('--target', choices=('agent',), default=None,
+    compile_parser.add_argument('--target', choices=('agent', 'cfs', 'gateway'), default=None,
                                 help='also run the checks of what will enforce the image: agent is the governed agent '
-                                     '(reading domain, fields, control files, connections, sandbox profile)')
+                                     '(reading domain, fields, control files, connections, sandbox profile), gateway '
+                                     'is the reverse proxy (its reading\'s fields and classes), cfs is the flight '
+                                     'software app (its field layout and the table\'s bounds)')
     render_parser = actions.add_parser('render', help='write the rules source of a prismpath.core/1 image')
     render_parser.add_argument('image', help='the image (.core.json, or any canon/2 spelling of it)')
     render_parser.add_argument('-o', '--out', default=None, help='write the source here (default standard output)')

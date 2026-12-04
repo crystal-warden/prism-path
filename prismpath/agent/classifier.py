@@ -62,7 +62,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -124,8 +124,8 @@ PRIVILEGE = frozenset({"sudo", "su", "doas", "pkexec", "chroot", "nsenter", "uns
 INSTALLERS = {"pip": ("install", "download", "wheel"), "pip3": ("install", "download", "wheel"),
               "npm": ("install", "i", "add", "ci", "update"), "yarn": ("add", "install"), "pnpm": ("add", "install", "i"),
               "cargo": ("install", "fetch", "update", "search", "publish"), "gem": ("install",), "go": ("get", "install")}
-_FIND_EFFECTS = ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls")
-_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+FIND_EFFECTS = ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls")
+URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 WRAPPERS = frozenset({"sh", "bash", "zsh", "dash", "env", "timeout", "nohup", "nice", "xargs", "python", "python3",
                       "perl", "ruby", "node", "sudo", "doas", "su", "watch", "setsid", "stdbuf", "chroot"})
 # ASCII word boundaries: every boundary Unicode \b finds, ASCII \b finds too, so this flags at least as much
@@ -343,12 +343,12 @@ def hook_programs(config: Config) -> List[str]:
     return out
 
 
-def _fold(path: str) -> str:
+def fold(path: str) -> str:
     import unicodedata
     return unicodedata.normalize("NFC", path).casefold()
 
 
-def _walk_names(top: str) -> List[str]:
+def walk_names(top: str) -> List[str]:
     """Every file or directory below `top` whose name is one of CONTROL_NAMES, examining at most WALK_LIMIT
     entries and not entering WALK_SKIP directories met on the way. Past the limit it stops."""
     found: List[str] = []
@@ -358,7 +358,7 @@ def _walk_names(top: str) -> List[str]:
             dirs[:] = [d for d in dirs if d not in WALK_SKIP]
             for name in dirs + files:
                 seen += 1
-                if _fold(name) in CONTROL_NAMES:
+                if fold(name) in CONTROL_NAMES:
                     found.append(os.path.join(here, name))
             if seen > WALK_LIMIT:
                 break
@@ -379,12 +379,12 @@ def zone_control_paths(config: Config) -> List[str]:
 def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] = ()):
     """(control test, holder test) on a path: the path-name part of what is control, and of what holds control.
     `extra` are the zone index paths, which are control paths wherever they are, with what is below them."""
-    ws = _fold(str(workspace))
-    hooks = [_fold(os.path.normpath(p)) for p in programs]
-    zone = [_fold(p) for p in extra]
+    ws = fold(str(workspace))
+    hooks = [fold(os.path.normpath(p)) for p in programs]
+    zone = [fold(p) for p in extra]
 
     def parts_of(path: str):
-        folded = _fold(path)
+        folded = fold(path)
         if folded == ws:
             return folded, []
         if not folded.startswith(ws.rstrip("/") + "/"):
@@ -426,7 +426,7 @@ def _control_inodes(config: Config, programs: List[str]) -> set:
     for tree in [str(config.workspace / t) for t in CONTROL_TREES] + zone_control_paths(config):
         for here, _dirs, names in os.walk(tree):
             files.extend(os.path.join(here, name) for name in names)
-    files.extend(_walk_names(str(config.workspace)))
+    files.extend(walk_names(str(config.workspace)))
     out = set()
     for name in files:
         try:
@@ -453,7 +453,7 @@ def _control_facts(resolved: str, normal: str, config: Config) -> Tuple[bool, bo
         return is_control, is_holder
     import stat as _stat
     if _stat.S_ISDIR(st.st_mode):
-        if not is_holder and _under(resolved, config.workspace) and _walk_names(resolved):
+        if not is_holder and _under(resolved, config.workspace) and walk_names(resolved):
             is_holder = True
     elif not is_control and st.st_nlink > 1 and (st.st_dev, st.st_ino) in _control_inodes(config, programs):
         is_control = True
@@ -537,13 +537,13 @@ def command_class(argv: List[str]) -> str:
         return "unknown"
     if base == "git":
         return "git"               # git_facts reads what it does, a URL included
-    if base in NETWORK or any(_URL.search(arg) for arg in argv[1:]):
+    if base in NETWORK or any(URL.search(arg) for arg in argv[1:]):
         return "network"
     if base in INSTALLERS and any(arg in INSTALLERS[base] for arg in argv[1:2]):
         return "network"
     if base in ("python", "python3") and argv[1:3] == ["-m", "pip"]:
         return "network"
-    if base == "find" and any(arg in _FIND_EFFECTS for arg in argv[1:]):
+    if base == "find" and any(arg in FIND_EFFECTS for arg in argv[1:]):
         return "mutating"
     if base in READ_ONLY:
         return "read_only"
@@ -614,7 +614,7 @@ def git_facts(subcommand: Any, args: Any, config: Config) -> Tuple[str, str, Lis
         words = [arg for arg in args if not arg.startswith("-")]
         remote = words[0] if words else "origin"
         return "push", ("allowed" if remote in config.allowed_remotes else "other"), []
-    if any(_URL.search(arg) for arg in args) or subcommand in GIT_NETWORK:
+    if any(URL.search(arg) for arg in args) or subcommand in GIT_NETWORK:
         return "network", "none", []
     if subcommand == "remote":
         return ("local_read" if all(arg in ("-v", "--verbose") for arg in args) else "unknown"), "none", []
@@ -731,6 +731,55 @@ def zone_reach(call: Any, reading: Dict[str, Any], config: Config) -> str:
     return "protected" if "protected" in answers else ("unknown" if "unknown" in answers else "none")
 
 
+CC_FIELDS = ("cc_certainty", "cc_engine_agreement")      # the Context Cloud point's evidence fields
+_CC_RANK = {"none": 0, "likely": 1, "certain": 2}       # the closed list of answers besides `unknown`
+
+
+def zone_evidence(call: Any, reading: Dict[str, Any], config: Config) -> Dict[str, Any]:
+    """`zone_reach`, `cc_certainty` and `cc_engine_agreement` of a call that was read, for a policy that reads the
+    Context Cloud fields: every path `zone_reach` asks about is asked once, through the point's `facts`, so the three
+    come from one answer per path and never from two calls that could disagree. Over several paths `zone_reach`
+    combines as `zone_reach` does, and `cc_certainty` and `cc_engine_agreement` are the paths' common answer, or their
+    restrictive values (`unknown`, 0) when the paths disagree. A call that changes no file reads `none`, `none` and 0; one whose paths cannot be
+    asked, a point with no `facts`, an answer outside the closed lists, or an error read `unknown`, `unknown` and 0."""
+    tool, args = reading["tool"], call.get("args", {}) if isinstance(call, dict) else {}
+    unknown = {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0}
+    args = args if isinstance(args, dict) else {}
+    if tool in ("write_file", "delete_path"):
+        raws = [args.get("path", ".")]
+    elif tool == "run_command" and reading.get("command_class") == "mutating":
+        if not isinstance(args.get("argv"), list):
+            return unknown      # a reading the hazard scan made of a command the classifier could not split
+        raws = _path_like_args(args["argv"][1:])
+    else:
+        return {"zone_reach": "none", "cc_certainty": "none", "cc_engine_agreement": 0}
+    queried = [raw for raw in raws if path_ok(raw)]
+    point = config.zones
+    if not queried or point is None or not hasattr(point, "facts"):
+        return unknown
+    from prismpath.ports.information import Change
+    reaches, certainties, agreements = [], [], []
+    for raw in queried:
+        try:
+            readings = point.facts(Change(raw, config), getattr(point, "budget_s", 0.1)).readings
+            reach, certainty, agreement = (readings.get("zone_reach"), readings.get("cc_certainty"),
+                                           readings.get("cc_engine_agreement"))
+        except Exception:   # noqa: BLE001 - a point that fails says nothing
+            return unknown
+        if reach not in ("none", "protected", "unknown") or certainty not in (*_CC_RANK, "unknown") \
+                or isinstance(agreement, bool) or not isinstance(agreement, int) or not 0 <= agreement <= 63:
+            return unknown
+        reaches.append(reach)
+        certainties.append(certainty)
+        agreements.append(agreement)
+    reach = "protected" if "protected" in reaches else ("unknown" if "unknown" in reaches else "none")
+    # Paths that disagree read the restrictive values: the dominance check orders only the restrictive value below the
+    # others, so a combined answer that is any other value could be decided more permissively than one of its paths
+    certainty = certainties[0] if len(set(certainties)) == 1 else "unknown"
+    agreement = agreements[0] if len(set(agreements)) == 1 else 0
+    return {"zone_reach": reach, "cc_certainty": certainty, "cc_engine_agreement": agreement}
+
+
 def zone_of(call: Any, reading: Dict[str, Any], config: Config) -> Tuple[str, str]:
     """(`zone_reach`, `zone_name`) of a call for the action floor (spec-policy-distribution.md, AF1): `zone_name` is
     the one protected name the call reaches, empty when it reaches none. A call that reaches more than one name, or
@@ -754,6 +803,8 @@ def zone_of(call: Any, reading: Dict[str, Any], config: Config) -> Tuple[str, st
                                                                                                     frozenset())
         except Exception:   # noqa: BLE001 - a point that fails says nothing
             return "unknown", ""
+        if fact == "unknown":
+            return "unknown", ""                  # a path whose reach is not known could reach a zone no rule names
         if fact == "protected":
             if not reached:
                 return reach, ""                  # protected, and the point cannot say by which name
@@ -809,3 +860,9 @@ def _classify_base(call: Any, config: Config) -> Dict[str, Any]:
     else:
         _merge_paths(reading, [path_facts(arg, config) for arg in _path_like_args(argv[1:])])
     return reading
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_FIND_EFFECTS = FIND_EFFECTS
+_fold = fold
+_walk_names = walk_names
+_URL = URL

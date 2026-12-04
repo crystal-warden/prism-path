@@ -133,7 +133,7 @@ def test_prove_audit_says_when_this_install_cannot_check_signatures(console, mon
     log = audit_log.AuditLog(console["log"].path, instance_key=key, sign_appends=True)
     log.append("operator", "sprint.start", {})
     monkeypatch.setattr(core.audit, "LOG", audit_log.AuditLog(log.path))
-    monkeypatch.setattr(rs, "_verify_signature", lambda statement: (_ for _ in ()).throw(MissingExtra("signing", "cryptography")))
+    monkeypatch.setattr(rs, "verify_signature", lambda statement: (_ for _ in ()).throw(MissingExtra("signing", "cryptography")))
     audit = console["client"].get(API_V1 + "/prove/audit").json()
     assert audit["signing"]["status"] == "unchecked" and "pip install" in audit["signing"]["reason"]
     assert audit["valid"] is True

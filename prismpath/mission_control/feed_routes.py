@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import evidence, feed, feed_client
-from .auditing import _refusal
+from .auditing import refusal
 
 router = APIRouter(tags=["operating"])
 evidence_router = APIRouter(prefix="/evidence", tags=["auditing"])
@@ -101,4 +101,4 @@ def evidence_feed(req: FeedReq):
     try:
         return feed.feed_report(req.path, segment=req.segment)
     except evidence.EvidenceRefused as refused:
-        return _refusal(refused)
+        return refusal(refused)

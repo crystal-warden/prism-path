@@ -28,7 +28,8 @@ from typing import Iterable, Optional, Tuple
 
 from prismpath.agent import classifier
 from prismpath.agent.profile import Profile
-from prismpath.agent.run import Extras
+from prismpath.ledgers.run_store import Extras
+from prismpath.onion.governor import Governor
 
 PROXY_CLASSES = {"none": (), "proxy_model": ("model_api",), "proxy_allow": ("model_api", "allowed_host")}
 
@@ -60,13 +61,24 @@ class PolicyGate:
         self.policy, self.store, self.session, self.profile = policy, store, session, profile
         self.home = home        # a home that follows a stream is told each reading, for its heartbeat
         self.follow = follow
-        self.run = None         # opened by the first receipt, so a run with no connection leaves no run behind
+        self._run = None        # opened by the first receipt, so a run with no connection leaves no run behind
         self.workspace = Path(workspace)
         self._hosts = tuple(allowed_hosts)
         self.config = classifier.Config.for_workspace(self.workspace, allowed_hosts=self._hosts)
         self.profile_sha256 = profile.hash()
         self.hosts_sha256 = hosts_digest(allowed_hosts)
         self._lock = threading.Lock()
+
+    @property
+    def run(self):
+        """The run of this proxy's receipts, or None before the first receipt."""
+        return self._run
+
+    def _open(self):
+        """Open the run at the first receipt (the governor calls this with the lock held)."""
+        if self._run is None:
+            self._run = self.store.open(self.session, self.policy.image)
+        return self._run
 
     def reading(self, authority: str) -> dict:
         host, port = split_authority(authority)
@@ -97,7 +109,7 @@ class PolicyGate:
             return False
         from prismpath.agent import dist_kind as agent_home
         host, _port = split_authority(authority)
-        answered = agent_home.ask_floor(self.home, {"host": host.lower()})
+        answered = agent_home.ask_floor(self.home, {"host": host.lower()}, session=self.session, tool="connect")
         return answered is not None and answered["decision"] == "allow"
 
     def __call__(self, authority: str) -> Tuple[bool, str]:
@@ -111,16 +123,27 @@ class PolicyGate:
                 refused = self._follow()
                 if refused is not None:
                     return False, refused
+            elif self.home is not None:
+                # a home that holds its key: the check the hook runs on every call (keys, attestation, the policy
+                # still the one this run decides with, the manifest's terms), at every connection
+                from prismpath.agent import manifest_home
+                try:
+                    manifest_home.check_home(self.home, self.policy.image)
+                except Exception:  # noqa: BLE001
+                    return False, "policy-lapsed"
             reading = self.reading(authority)
-            raw = self.policy.reading_bytes(reading)
-            decision = self.policy.decide(raw)
-            if self.home is not None:
-                from prismpath.agent import dist_kind as agent_home
-                agent_home.note(self.home, reading)
-            with self._lock:
-                if self.run is None:
-                    self.run = self.store.open(self.session, self.policy.image)
-                self.run.append(raw, decision.verdict, extras=Extras(sandbox_profile=self.profile_sha256, hosts_sha256=self.hosts_sha256))
+
+            def decided(_decision):
+                if self.home is not None:
+                    from prismpath.agent import dist_kind as agent_home
+                    agent_home.note(self.home, reading)
+            # the governor decides, then writes the receipt with the lock held; a receipt that is not durable is a refusal
+            outcome = Governor(self.policy, self._open, lock=self._lock).decide(
+                reading, decided=decided,
+                extras=lambda _decision: Extras(sandbox_profile=self.profile_sha256, hosts_sha256=self.hosts_sha256))
+            if outcome.failure is not None:
+                return False, "receipt-error"
+            decision = outcome.decision
         except Exception:  # noqa: BLE001 - no receipt, no tunnel
             return False, "receipt-error"
         if decision.kind == "allow":

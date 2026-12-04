@@ -191,7 +191,7 @@ class SignerDaemon:
         with self.lock:
             if message.startswith(rs.SIGNING_DOMAIN):
                 body = self._parse(message, rs.SIGNING_DOMAIN)
-                if set(body) != set(rs._BODY_FIELDS) or body["format"] != rs.STATEMENT_FORMAT:
+                if set(body) != set(rs.BODY_FIELDS) or body["format"] != rs.STATEMENT_FORMAT:
                     raise SignerRefused("bad_body", f"not a {rs.STATEMENT_FORMAT} body")
                 head = self.heads.get(body["log"])
                 want_seq = 0 if head is None else head["seq"] + 1

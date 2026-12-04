@@ -66,6 +66,8 @@ from prismpath.distribution.kinds import Refused
 from prismpath.distribution.trust import TrustStore, read_anchor
 from prismpath.distribution.verify import SKEW, Floor, InstallView, PepView, Staged, verify
 from prismpath.ledgers.audit_log import AuditLog
+from prismpath.onion.dir_store import DirStore
+from prismpath.ports.store import StateStore
 
 REFUSE, HOLD = "refuse", "hold"
 RECONCILING, POLICY_LAPSED, FLOOR_LOST, EXPIRED, REVOKED = (
@@ -92,7 +94,32 @@ def _signed_by_a_held_key(trust: TrustStore, entries, message: bytes) -> bool:
     return False
 
 
-def read_release(store: "_Store", trust: TrustStore, reads_meta: bool, doc: Optional[dict]) -> Optional["Release"]:
+TRUST_FILE = "trust.json"
+
+
+def load_trust(store: StateStore, path: Optional[str] = None) -> TrustStore:
+    """The trust store the state store holds. A missing, unreadable or malformed one is a store that counts nothing
+    (K1), as `TrustStore.load` reads a file."""
+    try:
+        raw = store.read_bytes(TRUST_FILE)
+        if raw is None:
+            raise OSError(TRUST_FILE)
+        return TrustStore.from_bytes(raw, path=path)
+    except (OSError, Refused):
+        return TrustStore(readable=False, path=path)
+
+
+def save_trust(store: StateStore, trust: TrustStore) -> TrustStore:
+    """`TrustStore.save` through the state store: the old file or the new one, never a torn one, with the contents
+    and the rename synced, so a crash after it returns cannot bring back an older trust.json and its lower
+    `time_floor` (T1)."""
+    if not trust.readable:
+        raise ValueError("an unreadable trust store is not saved; provision the enforcement point again")
+    store.write_bytes(TRUST_FILE, trust.to_bytes())
+    return trust
+
+
+def read_release(store: StateStore, trust: TrustStore, reads_meta: bool, doc: Optional[dict]) -> Optional["Release"]:
     """A release document read back with every blob it names, or `Refused` when one is missing, not its name's, or
     no longer carries a signature by a key the store holds. Nothing the record does not name is ever read (C4)."""
     if doc is None:
@@ -172,8 +199,7 @@ def read_fallback(state_dir: str, kind: str) -> Optional["Release"]:
     is the one the install record names, or None. On `agent` its `agent.zones` is the fallback's names and the
     ceiling's, and the last committed release's where the ceiling has none. The reader of a home reads the copies at
     their default place, where a home keeps them."""
-    installed = install.Installed(os.path.join(state_dir, "dist"), reads_meta=kinds.TARGETS[kind].reads_meta)
-    installed.load()
+    installed = install.load_installed(os.path.join(state_dir, "dist"), kind)     # P4, CL4: as the PEP's start does
     held = installed.fallback if not installed.record_lost else None
     if held is None:
         return None
@@ -185,6 +211,13 @@ def read_fallback(state_dir: str, kind: str) -> Optional["Release"]:
     return release
 
 
+def _anchor_bytes(store: StateStore, name: str) -> bytes:
+    raw = store.read_bytes(name)
+    if raw is None:
+        raise OSError(name)
+    return raw
+
+
 def read_release_in_force(state_dir: str, kind: str, now: int) -> "Release":
     """The release the PEP over `state_dir` has active, read as a restart reads them and held to the
     tests the machine holds it to on every entry point, for a reader in another process (the agent home's hook and
@@ -192,15 +225,14 @@ def read_release_in_force(state_dir: str, kind: str, now: int) -> "Release":
     since the PEP is then locked (Q5); `dist:unknown-key` when the trust store does not read (K1);
     `dist:policy-lapsed` with nothing active; and the cause of `standing` when the release no longer decides. A
     HOLD past expiry is the machine's to mark, so a reader refuses an expired release."""
-    store = _Store(os.path.join(state_dir, "dist"))
+    store = DirStore(os.path.join(state_dir, "dist"))
     if not store.exists("anchor.json"):
         raise Refused("dist:policy-lapsed", "the PEP is not provisioned")
-    trust = TrustStore.load(store.path("trust.json"))
+    trust = load_trust(store, store.path(TRUST_FILE))
     if not trust.readable:
         raise Refused("dist:unknown-key", "the trust store cannot be read")
     try:
-        with open(store.path("anchor.json"), "rb") as handle:
-            stream = read_anchor(handle.read()).stream
+        stream = read_anchor(_anchor_bytes(store, "anchor.json")).stream
         counter = store.read("counter.json", _COUNTER)["counter"]
         floor = store.read("floor.json", _FLOOR)
         store.read("setting.json", _SETTING)["expiry"]
@@ -261,6 +293,11 @@ class Release:
     paths: Dict[str, str] = field(default_factory=dict)
     basis: str = "release"                         # RC1: `fallback` for a fallback set read in its place (FB1)
 
+    def copy(self) -> "Release":
+        """The same release with its own maps, to change before the change is written."""
+        return replace(self, held=dict(self.held), envelopes=dict(self.envelopes), bodies=dict(self.bodies),
+                       paths=dict(self.paths))
+
     def document(self) -> dict:
         return {"stream": self.stream, "seq": self.seq, "policy_sha256": self.policy_sha256, "release": self.release,
                 "replaces": self.replaces, "widens": self.widens,
@@ -273,82 +310,6 @@ class Release:
 
     def names(self, stream: str, seq: int, policy_sha256: str) -> bool:
         return (self.stream, self.seq, self.policy_sha256) == (stream, seq, policy_sha256)
-
-
-class _Store:
-    """The PEP's directory: whole canon/2 documents and content addressed blobs, each write synced."""
-
-    def __init__(self, directory: str):
-        self.dir = directory
-        self.blobs = os.path.join(directory, "blobs")
-        os.makedirs(self.blobs, exist_ok=True)
-
-    def path(self, name: str) -> str:
-        return os.path.join(self.dir, name)
-
-    def exists(self, name: str) -> bool:
-        return os.path.exists(self.path(name))
-
-    def read(self, name: str, form: str) -> dict:
-        """The document `name` of format `form`, or `Refused` when it is missing or does not read."""
-        try:
-            with open(self.path(name), "rb") as handle:
-                doc = kinds.load_canonical(handle.read(), name)
-        except OSError:
-            raise Refused(kinds.BAD_FORMAT, f"{name} cannot be read") from None
-        if not isinstance(doc, dict) or doc.get("format") != form or doc.get(canon.ENCODING_KEY) != canon.CANON2:
-            raise Refused(kinds.BAD_FORMAT, f"{name} is not {form}")
-        return doc
-
-    def write(self, name: str, form: str, doc: dict) -> None:
-        canon.atomic_write_bytes(self.path(name), canon.canon2_bytes({**doc, "format": form,
-                                                                     canon.ENCODING_KEY: canon.CANON2}))
-        canon.fsync_dir(self.dir)
-
-    def write_bytes(self, name: str, data: bytes) -> None:
-        canon.atomic_write_bytes(self.path(name), data)
-        canon.fsync_dir(self.dir)
-
-    def remove(self, name: str) -> None:
-        try:
-            os.remove(self.path(name))
-        except FileNotFoundError:
-            return
-        canon.fsync_dir(self.dir)
-
-    def put(self, data: bytes) -> str:
-        name = canon.sha256_hex(data)
-        path = os.path.join(self.blobs, name)
-        if not os.path.exists(path) or self.get(name) is None:
-            canon.atomic_write_bytes(path, data)
-            canon.fsync_dir(self.blobs)
-        return name
-
-    def get(self, name: str) -> Optional[bytes]:
-        """The blob `name`, or None when it is missing or its bytes are not its name's."""
-        try:
-            with open(os.path.join(self.blobs, name), "rb") as handle:
-                data = handle.read()
-        except OSError:
-            return None
-        return data if canon.sha256_hex(data) == name else None
-
-    def blob_path(self, name: str) -> str:
-        return os.path.join(self.blobs, name)
-
-    def keep_only(self, names: Iterable[str]) -> None:
-        """Remove every blob not in `names`. A removal that fails leaves a file nothing reads."""
-        keep = set(names)
-        removed = False
-        for name in os.listdir(self.blobs):
-            if name not in keep:
-                try:
-                    os.remove(os.path.join(self.blobs, name))
-                    removed = True
-                except OSError:
-                    pass
-        if removed:
-            canon.fsync_dir(self.blobs)
 
 
 def _change_subject(body: bytes) -> str:
@@ -368,7 +329,8 @@ class Pep:
 
     def __init__(self, state_dir: str, adapter, instance_key, clock: Callable[[], int], *,
                  expiry_response: str = REFUSE, has_clock: bool = True,
-                 monotonic: Callable[[], float] = _time.monotonic, install_copy: Optional[str] = None):
+                 monotonic: Callable[[], float] = _time.monotonic, install_copy: Optional[str] = None,
+                 store: Optional[StateStore] = None):
         target = kinds.TARGETS.get(adapter.kind)
         if target is None:
             raise PepRefused(f"no enforcement point of kind {adapter.kind!r} is built")
@@ -380,10 +342,11 @@ class Pep:
             raise PepRefused("a PEP needs its own instance key (K2)")
         self.adapter, self.target, self.instance_key, self.clock = adapter, target, instance_key, clock
         self.expiry_response, self.has_clock = expiry_response, has_clock
-        self.store = _Store(os.path.join(state_dir, "dist"))
-        self.audit = AuditLog(self.store.path("audit.log"), instance_key=instance_key, sign_appends=True)
+        self.dir = os.path.join(state_dir, "dist")        # the audit log and the install record keep their own files here
+        self.store: StateStore = store if store is not None else DirStore(self.dir)
+        self.audit = AuditLog(os.path.join(self.dir, "audit.log"), instance_key=instance_key, sign_appends=True)
         # IS10: the install part, its second copy on `install_copy`, a second medium where the deployment gives one
-        self.installed = install.Installed(self.store.dir, install_copy, reads_meta=target.reads_meta)
+        self.installed = install.Installed(self.dir, install_copy, reads_meta=target.reads_meta)
         self.printed: Optional[dict] = None                          # P2 step 4: what the PEP printed
         self.epoch = 0                                               # H15: in memory only, 0 at every start
         self.time_taken = False                                      # H16: a clockless PEP takes time once a start
@@ -423,7 +386,9 @@ class Pep:
         if not self.provisioned:
             return                                                  # P1: nothing to believe yet
         self.lost = self.installed.load()                           # apart from the store Q5 can lose (IS10)
-        self.trust = TrustStore.load(self.store.path("trust.json"))
+        if self.installed.hold_domain(install.domain_sha256(self.adapter)):
+            self.lost = []                                           # P4, CL4: a record of another domain holds no set
+        self.trust = load_trust(self.store, os.path.join(self.dir, TRUST_FILE))
         try:                                                         # H3: the counter is kept apart from the floor
             counter = self.store.read("counter.json", _COUNTER)["counter"]
             if not kinds.is_int(counter, 0, 2 ** 64 - 1):
@@ -434,8 +399,7 @@ class Pep:
             # from its time in microseconds, above any counter it can have sent one record at a time.
             self.counter, self.locked = self.time() * 1_000_000, True
         try:
-            with open(self.store.path("anchor.json"), "rb") as handle:
-                anchor = read_anchor(handle.read())
+            anchor = read_anchor(_anchor_bytes(self.store, "anchor.json"))
             self.stream, self.fresh = anchor.stream, anchor.fresh
             floor = self.store.read("floor.json", _FLOOR)
             if floor["stream"] != self.stream or not kinds.is_int(floor["seq"], 0, kinds.MAX_SEQ):
@@ -499,7 +463,7 @@ class Pep:
             depth = os.path.relpath(directory, home).count(os.sep) + (directory != home)
             subdirectories[:] = [] if depth >= 2 else [
                 name for name in subdirectories
-                if os.path.join(directory, name) != self.store.dir and name not in K2_SKIP]
+                if os.path.join(directory, name) != self.dir and name not in K2_SKIP]
             for name in files:
                 looked += 1
                 if looked > K2_SCAN:
@@ -707,6 +671,15 @@ class Pep:
         record = self.installed.record
         if record is None and not self.installed.record_lost:
             return b""
+        if self.installed.record_lost:
+            # IS10, H10: a record that is lost, or of another domain (P4), names no set and no install trust state, and
+            # the counts it held go on, since a lost record loses nothing
+            return state_record.InstallEntry(
+                install_id=b"\x00" * 16, trust_seq=0,
+                subject=(subject if event in ("staged", "refused", "answered", "install-applied", "install-widened")
+                         else None) or "none",
+                answers=record.answers if record is not None else 0,
+                overrides=record.overrides if record is not None else 0).extension()
         if record is not None and hasattr(self.adapter, "floor_counts"):
             answers, overrides = self.adapter.floor_counts()         # AF7: answered in another process of the home
             if answers:
@@ -798,17 +771,18 @@ class Pep:
         if kept is not None and read.expires <= kept["expires"]:
             return
         if not self.has_clock and not self.time_taken:
-            self.time_taken = True                                    # once per start, from no other statement
             floor = read.expires - self.fresh
             if floor > self.trust.time_floor:
-                self.trust = replace(self.trust, time_floor=floor).save()
+                self.trust = save_trust(self.store, replace(self.trust, time_floor=floor))
+            self.time_taken = True                                    # once per start, and only once it is written
         time = self.time()
         if read.expires - time > self.fresh + SKEW:
             return
         if kept is not None and time - kept["at"] < (kept["expires"] - kept["at"]) / 2:
             return                                                    # the kept one has not used half its life
-        self.kept = {"statement": data.hex(), "expires": read.expires, "at": time}
-        self.store.write("fresh.json", _FRESH, dict(self.kept))
+        kept = {"statement": data.hex(), "expires": read.expires, "at": time}
+        self.store.write("fresh.json", _FRESH, dict(kept))
+        self.kept = kept                                              # held once it is written
 
     def _read_fresh(self) -> Optional[dict]:
         """The kept fresh statement (H16), or None. One that does not read is none, so the PEP lapses at its next
@@ -877,7 +851,7 @@ class Pep:
                 and envelope.artifact not in (install.CEILING, install.TRUST, kinds.ANSWER)):
             return self._refuse(install.INSTALL_LOST, envelope_id=envelope_id, subject=subject)   # IS10: frozen
         if verdict.time_floor is not None and self.trust.readable and verdict.time_floor > self.trust.time_floor:
-            self.trust = replace(self.trust, time_floor=verdict.time_floor).save()      # V13, T1
+            self.trust = save_trust(self.store, replace(self.trust, time_floor=verdict.time_floor))      # V13, T1
         if not verdict.ok:
             return self._refuse(verdict.cause, envelope_id=envelope_id, subject=subject)
         if verdict.unchanged:
@@ -910,6 +884,8 @@ class Pep:
         if staged is None or staged.seq != envelope.seq:
             staged = Release(envelope.stream, envelope.seq, envelope.policy_sha256, envelope.release,
                              envelope.replaces, envelope.widens)
+        else:
+            staged = staged.copy()                # changed in memory only once staged.json is written
         names = Held(envelope_id, self.store.put(bytes(sealed)), self.store.put(bytes(body)))
         staged.held[envelope.artifact] = names
         staged.envelopes[envelope.artifact], staged.bodies[envelope.artifact] = envelope, bytes(body)
@@ -961,11 +937,12 @@ class Pep:
         if staged is None or staged.seq != envelope.seq:
             staged = install.Staged(kind, envelope.seq, envelope.policy_sha256, envelope.release, envelope.replaces,
                                     envelope.widens)
+        else:
+            staged = install.copy_staged(staged)  # changed in memory only once staged.json is written
         names = self.installed.put(sealed, body, both=False)
         staged.statements[named] = (envelope.envelope_id, *names)
         staged.envelopes[named], staged.bodies[named] = envelope, bytes(body)
-        self.installed.staged[kind] = staged
-        self.installed.save_staged()
+        self.installed.save_staged({**self.installed.staged, kind: staged})
         self.audit.append("distribution", "staged", {"envelope_id": envelope.envelope_id, "artifact": kind,
                                                      "as": named, "seq": envelope.seq, "release": envelope.release,
                                                      "result": "staged"})
@@ -986,17 +963,17 @@ class Pep:
         if staged is None or staged.seq != envelope.seq:
             staged = install.Staged(kind, envelope.seq, envelope.policy_sha256, envelope.release, envelope.replaces,
                                     envelope.widens)
+        else:
+            staged = install.copy_staged(staged)  # changed in memory only once staged.json is written
         staged.change, staged.change_body = (envelope.envelope_id, *self.installed.put(sealed, body, both=False)), body
-        self.installed.staged[kind] = staged
-        self.installed.save_staged()
+        self.installed.save_staged({**self.installed.staged, kind: staged})
         self.audit.append("distribution", "staged", {"envelope_id": envelope.envelope_id, "artifact": install.CHANGE,
                                                      "set": kind, "seq": envelope.seq, "release": envelope.release,
                                                      "result": "staged"})
         return self._record("staged", subject=kind)
 
     def _drop_install_staged(self, kind: str) -> None:
-        self.installed.staged.pop(kind, None)
-        self.installed.save_staged()
+        self.installed.save_staged({one: staged for one, staged in self.installed.staged.items() if one != kind})
 
     def _apply_set(self, staged: "install.Staged") -> bytes:
         """IS4, IS6, IS12, CL3: apply a whole set. It is held to its `seq` again, to the kind's own checks over the whole
@@ -1024,11 +1001,10 @@ class Pep:
             self.installed.put(sealed, staged.bodies[name], both=True)
         sets, seqs = dict(record.sets), dict(record.seqs)
         sets[kind], seqs[kind] = new, staged.seq
-        self.installed.staged.pop(kind, None)
         self.installed.save(replace(record, sets=sets, seqs=seqs))
-        self.installed.save_staged()
         if kind == install.CEILING:
-            self.installed.ceiling_lost = False
+            self.installed.ceiling_lost = False                      # IS10: the record that holds the ceiling is written
+        self.installed.save_staged({one: held for one, held in self.installed.staged.items() if one != kind})
         event = "install-widened" if stands_out else "install-applied"
         detail = {"artifact": kind, "seq": staged.seq, "set_id": new.set_id,
                   "envelopes": self.installed.statement_ids(), "result": event}
@@ -1143,7 +1119,7 @@ class Pep:
     # ------------------------------------------------------------------ B2: the trust statements
     def _adopt(self, envelope, store: TrustStore) -> None:
         """Make the store a verified trust statement leaves durable before anything reports it (B2, R3)."""
-        self.trust = store.save()
+        self.trust = save_trust(self.store, store)
         self.audit.append("distribution", "trust-applied", {"envelope_id": envelope.envelope_id, "seq": envelope.seq,
                                                            "artifact": envelope.artifact, "result": "applied"})
 
@@ -1183,8 +1159,8 @@ class Pep:
 
     # ------------------------------------------------------------------ C1 to C5: commit
     def _drop_staged(self) -> None:
+        self.store.remove("staged.json")          # the file first, so a removal that fails leaves the PEP as it was
         self.staged = None
-        self.store.remove("staged.json")
         self._keep_blobs()
 
     def _keep_blobs(self) -> None:
@@ -1726,9 +1702,9 @@ class Pep:
         if cause is None and kept.seq < self.trust.floors.get(kept.stream, 0):
             cause = "dist:seq-replay"                                 # R4: below a floor a revocation raised
         if cause is None and not install.inside(self.adapter.kind, self.installed.ceiling, kept.bodies):
-            self.previous = None                                      # CL2: the kept release is dropped
             self.store.write("active.json", _ACTIVE, {"release": self.active.document() if self.active else None,
                                                      "previous": None})
+            self.previous = None                                      # CL2: the kept release is dropped, once written
             self._keep_blobs()
             return self._refuse(install.ABOVE_CEILING, seq=kept.seq)
         if cause is not None:
@@ -1782,6 +1758,9 @@ class Pep:
         if held is not None and authority & held.ids:
             raise PepRefused("an anchor key is an install or an operator key the PEP holds or retired (K4)")
         if part is None:
+            if held is not None and self.installed.record_lost:
+                raise PepRefused("the install record is of another domain than this PEP is built with, so only an "
+                                 "anchor whose install part names this PEP's domain replaces it (P4, CL4)")
             return
         named = set(part.keys) | set(part.operators)
         if self.instance_key.key_id in named:
@@ -1831,8 +1810,7 @@ class Pep:
         refuses the provisioning), and the `provisioned` record carries `dist:install-widened` when a set it brought
         stands out (H13)."""
         try:
-            with open(self.store.path("anchor.pending"), "rb") as handle:
-                raw = handle.read()
+            raw = _anchor_bytes(self.store, "anchor.pending")
         except OSError:
             raise PepRefused("no anchor is waiting to be confirmed") from None
         read = read_anchor(raw)
@@ -1857,7 +1835,7 @@ class Pep:
             self.installed.mark_stream(self.stream)                 # L2: a stream committed on before the mark was kept
         for name in ("active.json", "staged.json", "pending.json", "fresh.json"):
             self.store.remove(name)
-        self.trust = store.save(self.store.path("trust.json"))
+        self.trust = save_trust(self.store, replace(store, path=os.path.join(self.dir, TRUST_FILE)))
         self.store.write("floor.json", _FLOOR, {"stream": read.stream, "seq": 0, "ids": []})
         self.store.write("counter.json", _COUNTER, {"counter": self.counter})
         self.store.write("setting.json", _SETTING, {"expiry": self.expiry_response})
@@ -1873,9 +1851,8 @@ class Pep:
             self.installed.clear()
         else:
             self.installed.mark(install=True)                        # IS9: before the first statement is applied
-            self.installed.staged = {}
+            self.installed.save_staged({}, keep=False)  # P4, IS4: no statement staged before is read beside the new record
             self.installed.save(new_record)
-            self.installed.save_staged()
             # IS10: a provisioning that keeps the install sequences keeps a lost ceiling lost (P4, IS6)
             self.installed.ceiling_lost = self.installed.ceiling_lost and self.installed.named_lost(new_record)
         sent = len(self.outbox)

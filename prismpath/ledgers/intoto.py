@@ -150,7 +150,7 @@ def _find_instance_key(run: Path, keys: Any = None, instance_key: Any = None) ->
 
 def _build_predicate(run: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     try:
-        core_evidence._check(run, None, None)
+        core_evidence.check(run, None, None)
     except core_evidence.Bad as exc:
         raise Bad(str(exc)) from None
     except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
@@ -158,7 +158,7 @@ def _build_predicate(run: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
 
     manifest = canon2.loads((run / "run.json").read_bytes().rstrip(b"\n"))
     statement = canon2.loads((run / "receipts.roots.jsonl").read_bytes().rstrip(b"\n"))
-    image_rows = [canon2.loads(line) for line in core_evidence._lines(run / "images.jsonl")]
+    image_rows = [canon2.loads(line) for line in core_evidence.evidence_lines(run / "images.jsonl")]
     unique_images = {row["image_sha256"] for row in image_rows}
     image_sha256 = next(iter(unique_images)) if len(unique_images) == 1 else manifest["images_sha256"]
 
@@ -220,7 +220,7 @@ def open_statement(envelope: Any, public_raw: bytes, predicate_type: str) -> Dic
     sigs = envelope["signatures"]
     if not isinstance(sigs, list) or not sigs:
         raise Bad("the DSSE envelope carries no signatures")
-    core_evidence._public_key(bytes(public_raw), "signer")
+    core_evidence.public_key(bytes(public_raw), "signer")
     public = bytes(public_raw)
     onion_keys.require()
     message = pae(PAYLOAD_TYPE, payload_bytes)
@@ -261,7 +261,7 @@ def _read_pub_bytes(value: Any, what: str) -> bytes:
     elif isinstance(value, (bytes, bytearray, memoryview)):
         raw = bytes(value)
     elif isinstance(value, (Path, str)):
-        if isinstance(value, str) and core_evidence._hex_of(value, 32) and not Path(value).exists():
+        if isinstance(value, str) and core_evidence.hex_of(value, 32) and not Path(value).exists():
             raw = bytes.fromhex(value)
         else:
             path = Path(value)
@@ -270,7 +270,7 @@ def _read_pub_bytes(value: Any, what: str) -> bytes:
             raw = path.read_bytes()
     else:
         raise Bad(f"pinned {what} key is not a path or 32-byte Ed25519 public key")
-    core_evidence._public_key(raw, what)
+    core_evidence.public_key(raw, what)
     return raw
 
 
@@ -350,7 +350,7 @@ def _verify_one(
     for entry in sigs:
         if not isinstance(entry, dict) or set(entry) != {"keyid", "sig"}:
             raise Bad("each DSSE signature must have keyid and sig")
-        if not core_evidence._hex_of(entry["keyid"], 32):
+        if not core_evidence.hex_of(entry["keyid"], 32):
             raise Bad("the DSSE signature keyid is not a 32-byte lowercase hex SHA-256 digest")
         sig_raw = _b64_decode(entry["sig"], "signature")
         if len(sig_raw) != 64:
@@ -363,8 +363,8 @@ def _verify_one(
 
     authority_raw = (run / "authority.pub").read_bytes()
     instance_raw = (run / "instance.pub").read_bytes()
-    core_evidence._public_key(authority_raw, "authority")
-    core_evidence._public_key(instance_raw, "instance")
+    core_evidence.public_key(authority_raw, "authority")
+    core_evidence.public_key(instance_raw, "instance")
 
     if auth_pin is not None and auth_pin != authority_raw:
         raise Bad("the run's authority key is not the pinned authority key")
@@ -373,7 +373,7 @@ def _verify_one(
 
     verify_raw = inst_pin if inst_pin is not None else instance_raw
     verify_key_id = core_evidence.sha256_hex(verify_raw)
-    core_evidence._public_key(verify_raw, "instance")
+    core_evidence.public_key(verify_raw, "instance")
     verify_pub = bytes(verify_raw)
     onion_keys.require()
 
@@ -409,7 +409,7 @@ def _verify_one(
         digest = item["digest"]
         if not isinstance(name, str) or name not in core_evidence.FILES:
             raise Bad(f"the in-toto subject names an unexpected file: {name!r}")
-        if not isinstance(digest, dict) or set(digest) != {"sha256"} or not core_evidence._hex_of(digest["sha256"], 32):
+        if not isinstance(digest, dict) or set(digest) != {"sha256"} or not core_evidence.hex_of(digest["sha256"], 32):
             raise Bad(f"the in-toto subject for {name} does not carry a valid sha256 digest")
         actual_sha256 = core_evidence.sha256_hex((run / name).read_bytes())
         if actual_sha256 != digest["sha256"]:
@@ -538,11 +538,11 @@ def export_root_statements(statements_path: Union[Path, str], instance_key: Any)
         raise Bad(f"{statements_path} holds a statement that does not read")
     out = []
     for statement in statements:
-        if not root_statement._well_formed(statement, statement.get("log")):
+        if not root_statement.well_formed(statement, statement.get("log")):
             raise Bad(f"statement {statement.get('seq')!r} is not a well formed {root_statement.STATEMENT_FORMAT}")
         if statement["key_id"] != signer.key_id:
             raise Bad(f"statement {statement['seq']} is signed by another key than the one given")
-        if not root_statement._verify_signature(statement):
+        if not root_statement.verify_signature(statement):
             raise Bad(f"statement {statement['seq']}'s own signature does not verify")
         envelope_statement = {
             "_type": STATEMENT_TYPE,
@@ -570,7 +570,7 @@ def verify_root_statements(envelopes: List[Dict[str, Any]], statements_path: Uni
         raise Bad(f"{len(envelopes)} envelope(s) for {len(statements)} statement(s)")
     pinned_ids = {core_evidence.sha256_hex(_read_pub_bytes(p, "instance")) for p in pinned} if pinned else set()
     for index, (envelope, held) in enumerate(zip(envelopes, statements)):
-        if not held or not root_statement._well_formed(held, held.get("log")):
+        if not held or not root_statement.well_formed(held, held.get("log")):
             raise Bad(f"statement {index} of the file does not read")
         public_raw = bytes.fromhex(held["public_key"])
         if pinned_ids and held["key_id"] not in pinned_ids:
@@ -583,7 +583,7 @@ def verify_root_statements(envelopes: List[Dict[str, Any]], statements_path: Uni
         want = [{"name": _statement_subject_name(held), "digest": {"sha256": root_statement.statement_hash(held)}}]
         if subject != want:
             raise Bad(f"envelope {index}'s subject does not name statement {index} by its hash")
-        if root_statement.key_id_of(public_raw) != held["key_id"] or not root_statement._verify_signature(held):
+        if root_statement.key_id_of(public_raw) != held["key_id"] or not root_statement.verify_signature(held):
             raise Bad(f"statement {index}'s own signature does not verify")
     return {"statements": len(statements), "pinned": bool(pinned_ids),
             "last_statement_sha256": root_statement.statement_hash(statements[-1])}
@@ -603,7 +603,7 @@ def to_bundle(envelope: Dict[str, Any]) -> Dict[str, Any]:
         raise Bad("the DSSE envelope must be an object with payloadType, payload and signatures")
     sigs = envelope["signatures"]
     if not isinstance(sigs, list) or len(sigs) != 1 or not isinstance(sigs[0], dict) \
-            or set(sigs[0]) != {"keyid", "sig"} or not core_evidence._hex_of(sigs[0]["keyid"], 32):
+            or set(sigs[0]) != {"keyid", "sig"} or not core_evidence.hex_of(sigs[0]["keyid"], 32):
         raise Bad("a bundle carries a DSSE envelope with exactly one signature and a key id")
     return {
         "mediaType": BUNDLE_MEDIA_TYPE,

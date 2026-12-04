@@ -202,6 +202,30 @@ def read_set_dir(directory: str):
                            bodies)
 
 
+def check_scope(target: str, artifact: str, body: bytes, ceiling) -> None:
+    """CL4 before the sealing tool signs: a `policy.core` that is a ceiling's (`artifact` `install.ceiling`) states only
+    grammar in the domain a PEP of `target` is built with, and one of a release or an install set under the held
+    ceiling `ceiling` (a held set, or None) uses only the grammar that ceiling states, as the PEP checks it at V11
+    (`install.out_of_scope`). Any other body is not checked here. `Refused` with `policy:out-of-domain`."""
+    from prismpath.distribution import install
+    from prismpath.kernel.decision import OutsideDomain
+    if artifact == install.CEILING:
+        try:
+            domain = kinds.kind_policy(target, bytes(body)).domain
+        except OutsideDomain:
+            raise Refused(install.OUT_OF_DOMAIN, f"the ceiling's policy.core names a value outside the {target} "
+                                                 f"domain (9.4)") from None
+        except ValueError:
+            raise Refused("policy:unreadable", f"the ceiling's policy.core is not a {target} policy") from None
+    else:
+        domain = None
+    cause = install.out_of_scope(target, artifact, bytes(body), ceiling, domain=domain)
+    if cause is not None:
+        raise Refused(cause, "the ceiling's policy.core states grammar a PEP of this kind was not built with (CL4)"
+                      if artifact == install.CEILING else
+                      "the policy.core uses grammar outside the scope the held ceiling states (CL4)")
+
+
 @dataclass(frozen=True)
 class SealedRelease:
     """What `seal_release` returns. `change` is the (sealed, body) change statement, or None."""
@@ -221,7 +245,8 @@ def seal_release(artifact: str, body: bytes, *, stream: str, seq: int, targets: 
                  confirm: Optional[Callable[[object, str], bool]] = None) -> SealedRelease:
     """The sealed envelope for `body`, and the change statement when the release allows nothing more than the one it
     replaces. `meta` is the meta object; for a `policy.ppt` with none, `qualification` (the qualification envelope's
-    fields) gives it. `ceiling` is an install set directory the release must stay inside (CL2). `held` is a controller
+    fields) gives it. `ceiling` is an install set directory the release must stay inside (CL2), its `policy.core` using
+    only the grammar that ceiling states (CL4). `held` is a controller
     directory, for the release this one replaces, and for R8. `replaces` names the policy hash to replace (default the
     latest one held below `seq`). `confirm(comparison, replaces)` is asked before a change statement is signed, and
     None is a no. `not_before` defaults to now. A refusal raises `Refused`."""
@@ -231,7 +256,10 @@ def seal_release(artifact: str, body: bytes, *, stream: str, seq: int, targets: 
         meta = policy_meta(body, qualification)
     if ceiling:
         from prismpath.distribution import install
-        inside = install.inside(targets[0], read_set_dir(ceiling), {artifact: body}, whole=False)
+        held_ceiling = read_set_dir(ceiling)
+        if artifact == "policy.core":
+            check_scope(targets[0], artifact, body, held_ceiling)          # CL4 comes before CL1
+        inside = install.inside(targets[0], held_ceiling, {artifact: body}, whole=False)
         if not inside:
             raise Refused(install.ABOVE_CEILING, "the release is above the ceiling (CL2)")
     previous_hash, previous = replaced(held, artifact, stream, seq, replaces)
@@ -309,10 +337,13 @@ def _registered(manifest) -> Dict[str, object]:
     return found
 
 
-def _carried(manifest, registered: Dict[str, object]) -> None:
+def _carried(release, registered: Dict[str, object]) -> None:
     """Every side file and value key the manifest writes reaches a release, or `Refused`: a signed key no PEP holds would
     read as enforced and be dropped. A side file is read by a target that lists it in `manifest_inputs`. A value key is
-    carried by a target that lists it in `manifest_values`, at that value only, by every target that lists it."""
+    carried by a target that lists it in `manifest_values`, at that value only, by every target that lists it. A kind
+    whose carried value depends on the release lists a function of (release, written value) instead, which answers
+    None when the release carries the value and the reason otherwise."""
+    manifest = release.manifest
     from prismpath.kernel import policy_manifest
     inputs = {key for kind in registered.values() for key in kind.manifest_inputs}
     for key in sorted(manifest.files):
@@ -327,7 +358,11 @@ def _carried(manifest, registered: Dict[str, object]) -> None:
             raise Refused(kinds.BAD_FORMAT, f"policy.{key}: no PEP holds this yet, no artifact of a "
                                             f"{', '.join(manifest.targets)} release carries it, so it is not sealed")
         for name, value in carriers:
-            if not _same_value(manifest.values[key], value):
+            if callable(value):
+                why = value(release, manifest.values[key])
+                if why is not None:
+                    raise Refused(kinds.BAD_FORMAT, f"policy.{key}: {why}")
+            elif not _same_value(manifest.values[key], value):
                 raise Refused(kinds.BAD_FORMAT, f"policy.{key} is not the value a {name} release carries; no artifact "
                                                 f"of a release holds another value yet, so it is not sealed")
 
@@ -377,7 +412,30 @@ def _view(target: str):
     return SimpleNamespace(kind=target, install=None, qualification=None)
 
 
-def seal_manifest(release, signers: List[Signer], *, held: Optional[str] = None) -> ManifestSealed:
+def _manifest_ceiling(ceiling: Optional[str], bodies: Dict[str, Dict[str, bytes]]) -> None:
+    """CL4 then CL2 for a release sealed from a manifest under the install set directory `ceiling`: each target's
+    release that the ceiling is for uses only the grammar the ceiling states and is inside it, as `seal_release` holds
+    the flag form. A ceiling for none of the manifest's targets is `dist:target-mismatch`. `Refused` with the cause."""
+    if not ceiling:
+        return
+    from prismpath.distribution import install
+    held_ceiling = read_set_dir(ceiling)
+    if held_ceiling.kind != install.CEILING:
+        raise Refused(kinds.BAD_FORMAT, f"{ceiling} holds an {held_ceiling.kind}, not a ceiling")
+    named = {target for envelope in held_ceiling.envelopes.values() for target in envelope.targets}
+    under = sorted(target for target in bodies if target in named)
+    if not under:
+        raise Refused("dist:target-mismatch", f"the ceiling in {ceiling} is for none of the manifest's targets")
+    for target in under:
+        derived = bodies[target]
+        if "policy.core" in derived:
+            check_scope(target, "policy.core", derived["policy.core"], held_ceiling)       # CL4 comes before CL1
+        if not install.inside(target, held_ceiling, derived, whole=True):     # the whole release, as the PEP commits it
+            raise Refused(install.ABOVE_CEILING, f"the {target} release is above the ceiling (CL2)")
+
+
+def seal_manifest(release, signers: List[Signer], *, held: Optional[str] = None,
+                  ceiling: Optional[str] = None) -> ManifestSealed:
     """The envelopes of a verified policy manifest (`policy_manifest.verify`, a `Release`), one release per target and
     one envelope per artifact of it, made by the target kind's `derive` from the bytes the check verified and nothing
     read again (SPEC.md section 10). Each release carries the manifest's stream, seq, not_before and end, and every
@@ -390,11 +448,13 @@ def seal_manifest(release, signers: List[Signer], *, held: Optional[str] = None)
     `widens: yes` seals a widening, which needs its own widening statement (`dist widen`): the tool never signs one.
     `replaces` is the manifest's, else the policy hash of the release `held` holds below this seq, else none, and it
     must be one hash for every target. A release is sealed per target because a PEP computes the release id over the
-    artifacts staged for it (E10, C2). `Refused` with the first cause, and nothing is returned."""
+    artifacts staged for it (E10, C2). `ceiling` is an install set directory holding the held ceiling: a release for a
+    target it names uses only the grammar it states (CL4) and is inside it (CL2). `Refused` with the first cause, and
+    nothing is returned."""
     from prismpath.distribution import widening
     manifest = release.manifest
     registered = _registered(manifest)
-    _carried(manifest, registered)
+    _carried(release, registered)
     bodies = {}
     for target, kind in registered.items():
         derived = dict(kind.derive(release))
@@ -405,6 +465,7 @@ def seal_manifest(release, signers: List[Signer], *, held: Optional[str] = None)
         if unused:
             raise Refused(kinds.BAD_FORMAT, f"a {target} release does not carry {', '.join(sorted(unused))}")
         bodies[target] = derived
+    _manifest_ceiling(ceiling, bodies)
     policy = manifest.image_sha256
     controller = held_controller(held) if held is not None else None
     previous = {target: _previous(controller, target, manifest.stream, manifest.seq, manifest.replaces or None)

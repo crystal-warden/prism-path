@@ -76,7 +76,7 @@ DEFAULT_KEY_NAME = "instance"
 LOG_AUDIT = "audit-log"
 LOG_EPOCH_CHAIN = "epoch-chain"
 
-_BODY_FIELDS = ("format", "encoding", "log", "seq", "root", "leaves", "prev", "time_us", "trigger",
+BODY_FIELDS = ("format", "encoding", "log", "seq", "root", "leaves", "prev", "time_us", "trigger",
                 "key_id", "public_key", "policy")
 
 # Findings that make a chain invalid. `interrupted_statement` (a torn final line from a crash mid
@@ -339,7 +339,7 @@ def verify_consistency(old_count: int, new_count: int, old_root: str, new_root: 
 
 def signed_bytes(statement: dict) -> bytes:
     """The bytes the signature covers: the domain prefix, then every field but `sig` in canon/2."""
-    return SIGNING_DOMAIN + canon.canon2_bytes({key: statement[key] for key in _BODY_FIELDS})
+    return SIGNING_DOMAIN + canon.canon2_bytes({key: statement[key] for key in BODY_FIELDS})
 
 
 def statement_hash(statement: dict) -> str:
@@ -359,7 +359,7 @@ def _link_hash(statement: dict) -> str:
         return "unreadable"
 
 
-def _now_us() -> int:
+def now_us() -> int:
     import time as _time
     return _time.time_ns() // 1000
 
@@ -368,7 +368,7 @@ def make_statement(key: keys.Signer, *, log: str, seq: int, root: str, leaves: i
                    trigger: str, policy: Optional[dict] = None, time_us: Optional[int] = None) -> dict:
     body = {"format": STATEMENT_FORMAT, canon.ENCODING_KEY: canon.CANON2, "log": log, "seq": int(seq),
             "root": root, "leaves": int(leaves), "prev": prev,
-            "time_us": int(time_us) if time_us is not None else _now_us(), "trigger": trigger,
+            "time_us": int(time_us) if time_us is not None else now_us(), "trigger": trigger,
             "key_id": key.key_id, "public_key": key.public_raw.hex(), "policy": policy}
     body["sig"] = key.sign(signed_bytes(body)).hex()
     return body
@@ -443,7 +443,7 @@ class RootSigner:
         if head is None:
             return
         held = head(self.log)
-        if not held or held.get("seq") != self._seq or held.get("prev") != self._prev                 or held.get("key_id") != self.key.key_id or not _well_formed(held, self.log) or not _verify_signature(held):
+        if not held or held.get("seq") != self._seq or held.get("prev") != self._prev                 or held.get("key_id") != self.key.key_id or not well_formed(held, self.log) or not verify_signature(held):
             return
         with open(self.path, "a", encoding="utf-8") as handle:
             handle.write(canon.canon2_bytes(held).decode("utf-8") + "\n")
@@ -466,7 +466,7 @@ class RootSigner:
         return statement
 
 
-def _verify_signature(statement: dict) -> bool:
+def verify_signature(statement: dict) -> bool:
     keys.require()
     try:
         public_raw, signature = bytes.fromhex(statement["public_key"]), bytes.fromhex(statement["sig"])
@@ -476,10 +476,10 @@ def _verify_signature(statement: dict) -> bool:
     return keys.verify(public_raw, signature, message)
 
 
-def _well_formed(statement: dict, log: str) -> bool:
+def well_formed(statement: dict, log: str) -> bool:
     if statement.get("format") != STATEMENT_FORMAT or statement.get("log") != log:
         return False
-    if any(key not in statement for key in _BODY_FIELDS + ("sig",)) or len(statement) != len(_BODY_FIELDS) + 1:
+    if any(key not in statement for key in BODY_FIELDS + ("sig",)) or len(statement) != len(BODY_FIELDS) + 1:
         return False
     if (statement["encoding"] != canon.CANON2 or not isinstance(statement["time_us"], int)
             or isinstance(statement["time_us"], bool)):
@@ -516,7 +516,7 @@ def verify_chain(statements: List[dict], read_findings: List[dict], root_at: Cal
         # statement of the wrong shape is reported here. Either way it stays in the chain as a link, with
         # the hash of what is there (nothing, for a line that could not be read), so the next statement's
         # `prev` is compared with the truth and a chain cannot be mended by deleting the damaged link.
-        if not statement or not _well_formed(statement, log):
+        if not statement or not well_formed(statement, log):
             if statement and statement.get("format") in OLD_SCHEME_FORMATS:
                 findings.append({"finding": "old_merkle_scheme", "statement": index, "format": statement["format"]})
             elif statement:
@@ -528,7 +528,7 @@ def verify_chain(statements: List[dict], read_findings: List[dict], root_at: Cal
         # (under that key), so a statement that names one key and was signed by another is one finding, not two.
         if key_id_of(bytes.fromhex(statement["public_key"])) != statement["key_id"]:
             findings.append({"finding": "key_id_mismatch", "statement": seq})
-        elif not _verify_signature(statement):
+        elif not verify_signature(statement):
             findings.append({"finding": "bad_signature", "statement": seq})
         if pinned_ids and statement["key_id"] not in pinned_ids:
             findings.append({"finding": "unpinned_key", "statement": seq,
@@ -641,10 +641,10 @@ def verify_receipt_bundle(bundle: dict, pinned: Optional[Iterable[bytes]] = None
               "index": bundle["receipt"].get("idx") == bundle["index"],
               "inclusion": merkle.verify_leaf(bundle["leaf"], [tuple(step) for step in bundle["path"]],
                                               statement.get("root", "")),
-              "well_formed": _well_formed(statement, LOG_AUDIT)}
+              "well_formed": well_formed(statement, LOG_AUDIT)}
     checks["covered"] = checks["well_formed"] and 0 <= bundle["index"] < statement["leaves"]
     checks["key_id"] = checks["well_formed"] and key_id_of(bytes.fromhex(statement["public_key"])) == statement["key_id"]
-    checks["signature"] = checks["key_id"] and _verify_signature(statement)
+    checks["signature"] = checks["key_id"] and verify_signature(statement)
     pinned_ids = {key_id_of(raw) for raw in pinned} if pinned else set()
     checks["pinned"] = (statement.get("key_id") in pinned_ids) if pinned_ids else None
     ok = all(value for name, value in checks.items() if name != "pinned") and checks["pinned"] is not False
@@ -662,3 +662,9 @@ def authority_key_ids_in(events: Iterable[dict]) -> List[str]:
         if isinstance(data, dict) and event.get("action") == "swap" and data.get("key_id"):
             found[str(data["key_id"])] = None
     return list(found)
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_BODY_FIELDS = BODY_FIELDS
+_now_us = now_us
+_verify_signature = verify_signature
+_well_formed = well_formed

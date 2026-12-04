@@ -73,7 +73,6 @@ def monotone(loaded, bound) -> List[Tuple[Where, str]]:
     field at its restrictive value too, else a rule that refuses only on `false` lets an unrun test through. Walks the
     policy's finite domain by classes of values, as `profile.needs_all` does. One finding for each field and value,
     on the field's declaration."""
-    import itertools
 
     from prismpath.kernel import domain as kdomain
     found: List[Tuple[Where, str]] = []
@@ -83,24 +82,17 @@ def monotone(loaded, bound) -> List[Tuple[Where, str]]:
         if not have.no_evidence:
             continue
         try:
-            names, constant, groups = kdomain.domain_classes([doc], domain, (name,))
-        except kdomain.DomainError:
+            kdomain.domain_classes([doc], domain, (name,))
+        except kdomain.DomainError as error:
+            found.append((name, UNBOUNDED.format(name=name, error=error)))
             continue
-        others = [(n, g) for n, g in zip(names, groups) if n != name]
-        bad = set()
-        for combo in itertools.product(*(g for _n, g in others)):
-            reading = {n: members[0] for (n, _g), members in zip(others, combo)}
-            reading.update(constant)
-            for value in have.no_evidence:
-                if value in bad:
-                    continue
-                chosen = {n: members for (n, _g), members in zip(others, combo)}
-                full = tuple(chosen[n] if n != name else [value] for n in names)
-                if profile_unproduced(names, full):
-                    continue
-                if loaded.decide(loaded.reading_bytes({**reading, name: value})).runs \
-                        and not loaded.decide(loaded.reading_bytes({**reading, name: have.restrictive})).runs:
-                    bad.add(value)
+        fast = [counterexample(loaded, name, value, have.restrictive,
+                                lambda at_value, at_other: at_value == "allow" and at_other != "allow")
+                for value in have.no_evidence]
+        if any(one is NotImplemented for one in fast):
+            found.append((name, UNREADABLE.format(name=name)))
+            continue
+        bad = {value for value, one in zip(have.no_evidence, fast) if one is not None}
         for value in sorted(bad, key=str):
             found.append((name, f"{name} read as {value!r} allows a reading that {name} read as {have.restrictive!r} "
                                 f"refuses, so a point that gave no evidence would get past a rule written for failing "
@@ -109,6 +101,122 @@ def monotone(loaded, bound) -> List[Tuple[Where, str]]:
 
 
 ORDER = {"refuse": 0, "escalate": 1, "allow": 2}
+_UNKNOWN = object()
+UNBOUNDED = ("the rules over {name} cannot be checked because a field of this policy has no finite domain to check them "
+             "over ({error}); declare each field with the values the classifier gives (an int with a range of at most 64)")
+UNREADABLE = ("a rule of this policy has a condition form the check of the rules over {name} cannot read, so it is "
+              "refused rather than walked over every reading; write the condition with ==, !=, in, not in, the order "
+              "operators on numbers, and, or and not")
+
+
+
+def _holds(when, assign):
+    """A rule condition's truth under a partial reading: True, False, or `_UNKNOWN` when a field it needs is not yet
+    assigned. Raises KeyError for a form this does not read, which the caller refuses."""
+    head = when[0]
+    if head == "always":
+        return True
+    if head == "never":
+        return False
+    if head == "not":
+        inner = _holds(when[1], assign)
+        return inner if inner is _UNKNOWN else not inner
+    if head in ("and", "or"):
+        unknown = False
+        for part in when[1:]:
+            value = _holds(part, assign)
+            if value is _UNKNOWN:
+                unknown = True
+            elif value is (head == "or"):
+                return value
+        return _UNKNOWN if unknown else head == "and"
+    if head not in ("cmp", "in", "not in", "truthy") or when[1] not in assign:
+        if head in ("cmp", "in", "not in", "truthy"):
+            return _UNKNOWN
+        raise KeyError(head)
+    value = assign[when[1]]
+    if head == "truthy":
+        return bool(value)
+    if head in ("in", "not in"):
+        return (value in [const[1] for const in when[2]]) is (head == "in")
+    _cmp, _field, op, (_kind, const) = when
+    return {"==": value == const, "!=": value != const, ">=": value >= const, ">": value > const,
+            "<=": value <= const, "<": value < const}[op]
+
+
+def _first(rules, assign):
+    """The kind of the first rule that holds under a partial reading, `refuse` when none can, or (`_UNKNOWN`, the
+    first rule whose truth is not yet known)."""
+    for when, kind in rules:
+        value = _holds(when, assign)
+        if value is _UNKNOWN:
+            return _UNKNOWN, when
+        if value:
+            return kind, None
+    return "refuse", None
+
+
+def counterexample(loaded, name, value, other, worse):
+    """A reading of the policy's finite domain, as {field: value}, at which `worse(kind at value, kind at other)` holds
+    for the field `name`, each kind confirmed by `Policy.decide`, or None when there is none. A search over the classes
+    of the other fields that branches only on a field a rule still needs and stops when both kinds are known, so a
+    policy the size of a starter is answered in a fraction of a second, not by walking a million readings. Returns
+    `NotImplemented` when a rule has a form the search does not read, which the caller refuses (`UNREADABLE`) rather
+    than walk every class, so no load of a policy starts a walk of a million readings."""
+    from prismpath.kernel import domain as kdomain
+    from prismpath.kernel.decision import target_decision
+    doc, domain = loaded.doc, loaded.domain
+    names, constant, groups = kdomain.domain_classes([doc], domain, (name,))
+    classes = {n: g for n, g in zip(names, groups) if n != name}
+    rules = []
+    for rule in doc["rules"]:
+        decided = target_decision(rule["target"])
+        if decided is None:
+            return NotImplemented
+        rules.append((rule["when"], decided[0]))
+
+    gated = {f for row in domain.unproduced for f in (row[0], row[2])}    # the fields `unproduced` reads
+
+    def complete(assign):
+        """A produced completion of `assign` (field -> class) whose kinds `Policy.decide` confirms, or None. The kinds
+        are already fixed by `assign`, so only the fields `unproduced` reads are enumerated, and every other field takes
+        its first class."""
+        import itertools
+        rest = [n for n in classes if n not in assign]
+        varied = [n for n in rest if n in gated]
+        fixed = {n: classes[n][0] for n in rest if n not in gated}
+        for combo in itertools.product(*(classes[n] for n in varied)):
+            chosen = {**assign, **fixed, **dict(zip(varied, combo))}
+            full = {n: members[0] for n, members in chosen.items()}
+            if kdomain.unproduced(list(chosen) + [name], tuple(list(chosen.values()) + [[value]]), domain):
+                continue                    # the rows come from one place, the policy's own domain
+            reading = {**constant, **full}
+            at_value = loaded.decide(loaded.reading_bytes({**reading, name: value})).kind
+            at_other = loaded.decide(loaded.reading_bytes({**reading, name: other})).kind
+            if worse(at_value, at_other):
+                return {**reading, name: value}
+        return None
+
+    def search(assign):
+        if kdomain.unproduced(list(assign) + [name], tuple(list(assign.values()) + [[value]]), domain):
+            return None                     # no reading the classifier gives lies below this branch
+        at = {n: members[0] for n, members in assign.items()}
+        kind_value, need_value = _first(rules, {**at, name: value})
+        kind_other, need_other = _first(rules, {**at, name: other})
+        if kind_value is not _UNKNOWN and kind_other is not _UNKNOWN:
+            return complete(assign) if worse(kind_value, kind_other) else None
+        need = need_value if kind_value is _UNKNOWN else need_other
+        field = next(n for n in sorted(kdomain.names_read(need, doc["fields"])) if n in classes and n not in assign)
+        for members in classes[field]:
+            found = search({**assign, field: members})
+            if found is not None:
+                return found
+        return None
+
+    try:
+        return search({})
+    except (KeyError, StopIteration, TypeError, ValueError, IndexError):
+        return NotImplemented
 
 
 def dominance(loaded, bound) -> List[Tuple[Where, str]]:
@@ -119,7 +227,6 @@ def dominance(loaded, bound) -> List[Tuple[Where, str]]:
     through. Rules over an evidence field must therefore be written as allows (`allow when cc_certainty == "none"`).
     Walks the policy's finite domain by classes of values, as `monotone` does. One finding for each field, on the
     field's declaration, naming the first value that is treated more strictly."""
-    import itertools
 
     from prismpath.kernel import domain as kdomain
     found: List[Tuple[Where, str]] = []
@@ -127,30 +234,21 @@ def dominance(loaded, bound) -> List[Tuple[Where, str]]:
     for name in sorted(bound):
         have = bound[name]
         try:
-            names, constant, groups = kdomain.domain_classes([doc], domain, (name,))
-        except kdomain.DomainError:
+            names, _constant, groups = kdomain.domain_classes([doc], domain, (name,))
+        except kdomain.DomainError as error:
+            found.append((name, UNBOUNDED.format(name=name, error=error)))
             continue
         if name not in names:
             continue
-        others = [(n, g) for n, g in zip(names, groups) if n != name]
         values = [members[0] for members in groups[list(names).index(name)]]
         bad = None
-        for combo in itertools.product(*(g for _n, g in others)):
-            reading = {n: members[0] for (n, _g), members in zip(others, combo)}
-            reading.update(constant)
-            chosen = {n: members for (n, _g), members in zip(others, combo)}
-            at_restrictive = ORDER[loaded.decide(loaded.reading_bytes({**reading, name: have.restrictive})).kind]
-            for value in values:
-                if value == have.restrictive:
-                    continue
-                full = tuple(chosen[n] if n != name else [value] for n in names)
-                if profile_unproduced(names, full):
-                    continue
-                if ORDER[loaded.decide(loaded.reading_bytes({**reading, name: value})).kind] < at_restrictive:
-                    bad = value
-                    break
-            if bad is not None:
-                break
+        fast = [(value, counterexample(loaded, name, value, have.restrictive,
+                                        lambda at_value, at_other: ORDER[at_value] < ORDER[at_other]))
+                for value in values if value != have.restrictive]
+        if any(one is NotImplemented for _v, one in fast):
+            found.append((name, UNREADABLE.format(name=name)))
+            continue
+        bad = next((value for value, one in fast if one is not None), None)
         if bad is not None:
             found.append((name, f"{name} read as {have.restrictive!r} is decided more permissively than {name} read as "
                                 f"{bad!r}, so a point that cannot answer would get past a rule written for its answers; "

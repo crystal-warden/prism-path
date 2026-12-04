@@ -54,22 +54,23 @@ def compare_policies(active: bytes, staged: bytes) -> str:
     """W1 for `policy.core`: walk the finite reading domain once for both images, a class at a time, and find
     the first reading the staged policy treats more permissively. A combination the classifier never gives
     (`domain.unproduced`) is walked too, so a release that allows more there is larger, and one that refuses
-    more there is a tightening (9.4). The domain is the agent kind's for every kind, as it always has been (Q4), asked
-    of the kind registry, and a process with no agent kind loaded cannot decide."""
+    more there is a tightening (9.4). Each image is read as the agent kind builds its policy (`kinds.kind_policy`),
+    so an image that declares evidence fields is walked in the domain of the information points it reads, every value
+    of each of their categories and the bounds of each int, as the classifier's fields are. A kind with no domain of
+    its own walks the agent's, as it always has (Q4), and a process with no agent kind loaded cannot decide."""
     from prismpath.kernel import domain
-    from prismpath.kernel.decision import Policy, kind_of
+    from prismpath.kernel.decision import kind_of
     if active == staged:
         return NOT_LARGER
     try:
-        reading_domain = kinds.reading_domain("agent")
-    except Refused:
-        return CANNOT_DECIDE
-    try:
-        old, new = Policy(active, reading_domain), Policy(staged, reading_domain)
-    except ValueError:
+        old, new = kinds.kind_policy("agent", active), kinds.kind_policy("agent", staged)
+    except (Refused, ValueError):
         return CANNOT_DECIDE
     if old.doc["fields"] != new.doc["fields"]:
         return LARGER                                  # 9.4: two policies without the same fields
+    reading_domain = old.domain
+    if new.domain.name != reading_domain.name:
+        return CANNOT_DECIDE                           # the same fields always name the same points; never a guess
     try:
         names, constant, groups = domain.domain_classes([old.doc, new.doc], reading_domain, boundary_ints=True)
     except domain.DomainError:

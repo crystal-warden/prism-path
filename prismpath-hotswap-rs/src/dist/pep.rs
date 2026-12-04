@@ -938,6 +938,9 @@ impl<A: Adapter> Pep<A> {
             return Ok(()); // P1: nothing to believe yet
         }
         self.lost = self.installed.load(); // apart from the store Q5 can lose (IS10)
+        if self.installed.hold_domain(&install::domain_sha256(self.adapter.qualification().as_ref()), &self.lost) {
+            self.lost.clear(); // P4, CL4: a record of another domain holds no set
+        }
         self.trust = TrustStore::load(&self.trust_path());
         // H3: the counter is kept apart from the floor. One that cannot be read must still never repeat: the PEP
         // locks, and its records count on from its time in microseconds, above any counter it can have sent one
@@ -1421,17 +1424,20 @@ impl<A: Adapter> Pep<A> {
 
     /// H10: the install entry of a PEP that holds an install record or held one it lost, None otherwise.
     fn install_entry(&self, event: &str, subject: Option<&'static str>) -> Option<state_record::InstallEntry> {
-        let record = self.installed.record.as_ref().filter(|_| !self.installed.record_lost);
+        let kept = self.installed.record.as_ref();
+        let record = kept.filter(|_| !self.installed.record_lost);
         if record.is_none() && !self.installed.record_lost {
             return None;
         }
         let about = ["staged", "refused", "answered", "install-applied", "install-widened"].contains(&event).then_some(subject).flatten();
+        // IS10, H10: a record that is lost, or of another domain (P4), names no set and no install trust state, and the
+        // counts it held go on, since a lost record loses nothing
         Some(state_record::InstallEntry {
             install_id: record.map_or([0; 16], Record::install_id),
             trust_seq: record.map_or(0, |record| u64::try_from(record.trust_seq).unwrap_or(0)),
             subject: about.unwrap_or("none"),
-            answers: record.map_or(0, |record| record.answers),
-            overrides: record.map_or(0, |record| record.overrides),
+            answers: kept.map_or(0, |record| record.answers),
+            overrides: kept.map_or(0, |record| record.overrides),
         })
     }
 
@@ -1523,12 +1529,14 @@ impl<A: Adapter> Pep<A> {
             return Ok(());
         }
         if !self.has_clock && !self.time_taken {
-            self.time_taken = true; // once per start, from no other statement
             let floor = expires - self.fresh;
             if floor > self.trust.time_floor {
-                self.trust.time_floor = floor; // T1
-                self.trust.save(&self.trust_path())?;
+                let mut trust = self.trust.clone();
+                trust.time_floor = floor; // T1, held once it is written
+                trust.save(&self.trust_path())?;
+                self.trust = trust;
             }
+            self.time_taken = true; // once per start, and only once it is written
         }
         let time = self.time();
         if i128::from(expires) - i128::from(time) > i128::from(self.fresh) + i128::from(SKEW) {
@@ -1639,8 +1647,10 @@ impl<A: Adapter> Pep<A> {
         }
         if let Some(time_floor) = verdict.time_floor {
             if self.trust.is_readable() && time_floor > self.trust.time_floor {
-                self.trust.time_floor = time_floor; // V13, T1
-                self.trust.save(&self.trust_path())?;
+                let mut trust = self.trust.clone();
+                trust.time_floor = time_floor; // V13, T1, held once it is written
+                trust.save(&self.trust_path())?;
+                self.trust = trust;
             }
         }
         let envelope_id = id_of(&verdict);
@@ -1837,7 +1847,10 @@ impl<A: Adapter> Pep<A> {
         let mut staged = staged;
         (staged.doc.change, staged.change_body) = (None, None); // the change statement is no member of the set held
         let before = self.fallback_decides();
-        let ceiling_mark = (kind == SetKind::Ceiling).then_some(!empty);
+        // IS9, IS10: the install mark and the mark of a ceiling held go to disk before the set, and the empty ceiling
+        // clears the mark only once its record is written, so a write that fails never leaves a ceiling held in
+        // memory and on disk with no mark beside it
+        let ceiling_mark = (kind == SetKind::Ceiling && !empty).then_some(true);
         self.installed.mark(true, false, ceiling_mark)?; // IS9: before the first install statement is applied
         self.installed.keep_both(&staged)?;
         let mut next = record.clone();
@@ -1845,10 +1858,14 @@ impl<A: Adapter> Pep<A> {
         next.seqs[kind as usize] = seq;
         next.applied[kind as usize] = Some(staged.set_id());
         self.installed.save(next)?;
-        self.installed.drop_staged(kind)?;
-        if kind == SetKind::Ceiling {
-            self.installed.ceiling_lost = false;
+        if kind == SetKind::Ceiling && empty {
+            // the withdrawal is on disk and held; a mark this write leaves set beside it reads as no lost ceiling
+            self.installed.mark(false, false, Some(false)).ok();
         }
+        if kind == SetKind::Ceiling {
+            self.installed.ceiling_lost = false; // IS10: the record that holds the ceiling is written
+        }
+        self.installed.drop_staged(kind)?;
         let event = if stands_out { "install-widened" } else { "install-applied" };
         let mut details = vec![
             ("artifact", json!(kind.name())),
@@ -2026,8 +2043,8 @@ impl<A: Adapter> Pep<A> {
 
     // ------------------------------------------------------------------ C1 to C5: commit
     fn drop_staged(&mut self) -> Result<(), PepError> {
+        self.store.remove("staged.json")?; // the file first, so a removal that fails leaves the PEP as it was
         self.staged = None;
-        self.store.remove("staged.json")?;
         self.keep_blobs();
         Ok(())
     }
@@ -2686,9 +2703,9 @@ impl<A: Adapter> Pep<A> {
             cause = Some(SEQ_REPLAY.to_string()); // R4: below a floor a revocation raised
         }
         if cause.is_none() && !self.inside_ceiling(&kept) {
-            // CL2: the kept release is dropped
-            self.previous = None;
+            // CL2: the kept release is dropped, once written
             self.write_active(self.active.as_ref(), None)?;
+            self.previous = None;
             self.keep_blobs();
             return self.refuse(ABOVE_CEILING, vec![("seq", json!(kept.seq))]);
         }
@@ -2777,7 +2794,12 @@ impl<A: Adapter> Pep<A> {
         if held.is_some_and(|held| !authority.is_disjoint(&held.ids())) {
             return Err(refused("an anchor key is an install or an operator key the PEP holds or retired (K4)"));
         }
-        let Some(part) = &read.install else { return Ok(()) };
+        let Some(part) = &read.install else {
+            if held.is_some() && self.installed.record_lost {
+                return Err(refused("the install record is of another domain than this PEP is built with, so only an anchor whose install part names this PEP's domain replaces it (P4, CL4)"));
+            }
+            return Ok(());
+        };
         let named: BTreeSet<Hex64> = part.keys.keys().chain(part.operators.keys()).cloned().collect();
         if named.contains(&self.instance_key_id) {
             return Err(refused("an install or operator key of the anchor is the PEP's instance key (K4)"));
@@ -3009,11 +3031,12 @@ impl<A: Adapter> Pep<A> {
                 // empty ceiling, which cleared the mark, and a key set that shares no key, which starts them again,
                 // leave no ceiling to hold
                 let still_lost = self.installed.named_lost(&record);
-                self.installed.ceiling_lost = self.installed.ceiling_lost && still_lost;
+                let ceiling_lost = self.installed.ceiling_lost && still_lost;
                 let held_ceiling = record.held(SetKind::Ceiling).is_some() || still_lost;
+                self.installed.clear_staged_only()?; // P4, IS4: no statement staged before is read beside the new record
                 self.installed.save(record)?;
+                self.installed.ceiling_lost = ceiling_lost; // only once the record is written
                 self.installed.mark(false, false, Some(held_ceiling))?;
-                self.installed.clear_staged()?;
             }
         }
         let sent = self.outbox.len();

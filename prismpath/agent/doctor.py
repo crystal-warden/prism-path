@@ -38,8 +38,8 @@ from typing import Any, Dict, List, Optional
 
 from prismpath.agent import commands
 from prismpath.agent import policy as policy_mod
-from prismpath.agent.commands import (ATTESTATION_FILE, KEY_ROLES, POLICY_FILE, RUNS_DIR, _detail, _is_ours,
-                                      _key_paths, _sha256_hex)
+from prismpath.agent.commands import (ATTESTATION_FILE, KEY_ROLES, POLICY_FILE, RUNS_DIR, home_detail, is_ours,
+                                      key_paths, sha256_hex)
 
 BUDGET_MS = 150
 OPEN_RUN_DAYS = 1
@@ -90,7 +90,7 @@ def _check_permissions(home: Path) -> List[Dict[str, Any]]:
         rows.append(_check("config-dir", "ok", f"{home} is mode {mode:04o}", mode=f"{mode:04o}"))
     loose, missing = [], []
     for role in KEY_ROLES:
-        for path in _key_paths(home, role):
+        for path in key_paths(home, role):
             if not path.exists():
                 missing.append(path)
             elif _mode(path) & 0o077:
@@ -112,7 +112,7 @@ def _nonce() -> bytes:
 
 def _check_key_pair(home: Path, role: str) -> Dict[str, Any]:
     name = f"{role}-key"
-    key, pub = _key_paths(home, role)
+    key, pub = key_paths(home, role)
     if not key.is_file() or not pub.is_file():
         return _check(name, "fail", f"the {role} key pair is not complete in {home}", "prismpath agent init")
     try:
@@ -127,7 +127,7 @@ def _check_key_pair(home: Path, role: str) -> Dict[str, Any]:
         nonce = _nonce()
         verifier.verify(signer.sign(nonce), nonce)
     except Exception as exc:  # noqa: BLE001 - any failure to read, sign or verify is the finding
-        return _check(name, "fail", f"{role}.key does not match {role}.pub, or one does not read ({_detail(exc)})",
+        return _check(name, "fail", f"{role}.key does not match {role}.pub, or one does not read ({home_detail(exc)})",
                       f"move both {role} files aside and run `prismpath agent init`; a policy and runs signed "
                       f"under the old key must then be recorded again")
     return _check(name, "ok", f"{role}.key signs what {role}.pub verifies (key {key_id[:16]})", key_id=key_id)
@@ -139,7 +139,7 @@ def _check_control(home: Path) -> Dict[str, Any]:
     try:
         result = policy_mod.control_check((home / POLICY_FILE).read_bytes())
     except Exception as exc:  # noqa: BLE001
-        return _check("policy-control", "fail", f"the recorded policy could not be checked for control files: {_detail(exc)}",
+        return _check("policy-control", "fail", f"the recorded policy could not be checked for control files: {home_detail(exc)}",
                       "prismpath agent init", refuses_control_changes=None)
     if result["refuses_control_changes"]:
         return _check("policy-control", "ok", "the recorded policy refuses every change to the agent's own control files",
@@ -154,9 +154,9 @@ def _check_policy(home: Path) -> Dict[str, Any]:
     try:
         commands.load_checked(home)
     except Exception as exc:  # noqa: BLE001
-        return _check("policy", "fail", f"the recorded policy is not usable: {_detail(exc)}", fix)
+        return _check("policy", "fail", f"the recorded policy is not usable: {home_detail(exc)}", fix)
     image = (home / POLICY_FILE).read_bytes()
-    recorded = _sha256_hex(image)
+    recorded = sha256_hex(image)
     starter = starter_of(image)
     if starter is not None:
         return _check("policy", "ok", f"the {starter} starter ({STARTERS[starter]}) {recorded[:16]} is attested by the "
@@ -178,7 +178,7 @@ def _entries(settings: Any, event: str) -> List[str]:
     out = []
     for group in groups if isinstance(groups, list) else []:
         for hook in group.get("hooks", []) if isinstance(group, dict) and isinstance(group.get("hooks"), list) else []:
-            if isinstance(hook, dict) and _is_ours(hook.get("command")):
+            if isinstance(hook, dict) and is_ours(hook.get("command")):
                 out.append(hook["command"])
     return out
 
@@ -197,7 +197,7 @@ def _can_import(interpreter: str, project: Path) -> Optional[str]:
         done = subprocess.run([interpreter, "-c", "import prismpath"], capture_output=True, timeout=60,
                               cwd=str(project) if project.is_dir() else None)
     except Exception as exc:  # noqa: BLE001
-        return _detail(exc)
+        return home_detail(exc)
     if done.returncode == 0:
         return None
     lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
@@ -217,7 +217,7 @@ def _check_hooks(project: Path):
     except FileNotFoundError:
         return [_check(f"hook-{e}", _bad(e), f"{path} does not exist", fix) for e in EVENTS], None
     except Exception as exc:  # noqa: BLE001
-        return [_check(f"hook-{e}", _bad(e), f"{path} does not read as JSON ({_detail(exc)})",
+        return [_check(f"hook-{e}", _bad(e), f"{path} does not read as JSON ({home_detail(exc)})",
                        f"fix {_q(path)} by hand, then {fix}") for e in EVENTS], None
     rows, usable, imports = [], None, {}
     for event in EVENTS:
@@ -264,12 +264,12 @@ def _check_dry_run(home: Path, project: Path, interpreter: Optional[str], budget
         done = subprocess.run([interpreter, "-c", _DRY_RUN, str(home)], input=json.dumps(sample).encode(),
                               capture_output=True, timeout=60, cwd=str(project) if project.is_dir() else None)
     except Exception as exc:  # noqa: BLE001
-        return _check(name, "fail", f"the dry run did not finish ({_detail(exc)})", "prismpath agent status", budget_ms=budget_ms)
+        return _check(name, "fail", f"the dry run did not finish ({home_detail(exc)})", "prismpath agent status", budget_ms=budget_ms)
     elapsed = (time.perf_counter() - start) * 1000
     answer = done.stdout.decode("utf-8", "replace").strip()
     if done.returncode != 0 or answer != "allow":
         why = answer or (done.stderr.decode("utf-8", "replace").strip().splitlines() or ["no answer"])[-1]
-        return _check(name, "fail", f"a Read of a file in the project did not answer allow ({_detail(Exception(why))})",
+        return _check(name, "fail", f"a Read of a file in the project did not answer allow ({home_detail(Exception(why))})",
                       "prismpath agent init", budget_ms=budget_ms, elapsed_ms=round(elapsed, 1))
     if elapsed > budget_ms:
         return _check(name, "warn", f"a Read of a file in the project answered allow in {elapsed:.0f} ms, over the "
@@ -282,12 +282,12 @@ def _check_dry_run(home: Path, project: Path, interpreter: Optional[str], budget
 
 # -------------------------------------------------------------------------------------------- runs
 def _check_runs(home: Path, now: float) -> Dict[str, Any]:
-    from prismpath.agent import run as runmod
-    store = runmod.RunStore(home / RUNS_DIR)
+    from prismpath.agent import run as runmod, session_state
+    store = runmod.RunStore(home / RUNS_DIR, fold=session_state.FOLD)
     try:
         runs = store.runs()
     except Exception as exc:  # noqa: BLE001
-        return _check("runs", "fail", f"the runs directory does not read ({_detail(exc)})", "prismpath agent verify")
+        return _check("runs", "fail", f"the runs directory does not read ({home_detail(exc)})", "prismpath agent verify")
     if not runs:
         return _check("runs", "ok", "no runs yet", runs=0)
     failed, stale, opened = [], [], 0
@@ -297,7 +297,7 @@ def _check_runs(home: Path, now: float) -> Dict[str, Any]:
             try:
                 copy = scratch / str(index)
                 shutil.copytree(original.dir, copy)
-                run = runmod.Run(copy, original.session)
+                run = runmod.Run(copy, original.session, session_state.FOLD)
                 summary = run.summary()
                 if summary["receipts"]:
                     run.verify(home, seal=summary["seal"] != "diverged")
@@ -308,7 +308,7 @@ def _check_runs(home: Path, now: float) -> Dict[str, Any]:
                     if age > OPEN_RUN_DAYS * 86400:
                         stale.append(f"{original.session} ({age / 86400:.0f} days)")
             except Exception as exc:  # noqa: BLE001 - the run that does not verify is the finding
-                failed.append(f"{original.session}: {_detail(exc)}")
+                failed.append(f"{original.session}: {home_detail(exc)}")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     if failed:

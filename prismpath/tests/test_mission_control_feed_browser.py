@@ -6,8 +6,8 @@ reading a fake collector on a Unix socket, and headless Chromium opening the pag
 The live feed screen shows the decisions and the console's verdict over the collector's unsigned seals,
 the cause monitor reads the live source, and the auditing card checks the kept session again. Every
 request the page makes goes to the console's own loopback origin, and the page logs no error. The test
-binds 127.0.0.1 only and skips when Playwright, its Chromium or uvicorn is not installed (CI's jobs install
-none of them; it runs where a developer has them, with PRISMPATH_CHROMIUM naming a Chromium binary when
+binds 127.0.0.1 only and skips when Playwright, its Chromium or uvicorn is not installed (CI's mission_control_browser
+job installs all three and fails on a skip; elsewhere PRISMPATH_CHROMIUM can name a Chromium binary when
 Playwright's own is not downloaded)."""
 import os
 import socket
@@ -53,7 +53,7 @@ def served(short_dir, tmp_path, monkeypatch):
     thread.start()
     assert _wait(lambda: server.started, 20), "the console starts on loopback"
     try:
-        yield f"http://127.0.0.1:{port}", root
+        yield f"http://127.0.0.1:{port}", root, application.state.session.code
     finally:
         server.should_exit = True
         thread.join(10)
@@ -61,7 +61,7 @@ def served(short_dir, tmp_path, monkeypatch):
 
 
 def test_the_feed_screens_in_a_headless_browser(served):
-    origin, _root = served
+    origin, _root, token = served      # token is the one time launch code
     with sync_api.sync_playwright() as playwright:
         # PRISMPATH_CHROMIUM names a Chromium binary when the one this Playwright release expects is not
         # downloaded; nothing is downloaded by the test.
@@ -79,7 +79,9 @@ def test_the_feed_screens_in_a_headless_browser(served):
             page.on("request", lambda request: None if request.url.startswith(origin + "/") else foreign.append(request.url))
             failed = []
             page.on("response", lambda response: failed.append(response.url) if response.status >= 400 else None)
-            page.goto(origin + "/")
+            page.goto(f"{origin}/#code={token}")
+            page.wait_for_function("() => !location.hash")            # the page stripped the code from the address
+            assert page.evaluate("() => !!sessionStorage.getItem('prismpath.session')")
             page.click('[data-interface="operating"]')
             page.click('[data-screen="live"]')
             sync_api.expect(page.locator("#lv-out")).to_contain_text("console: intact", timeout=15000)
