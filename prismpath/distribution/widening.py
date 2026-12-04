@@ -101,7 +101,6 @@ def compare_gateway_policies(active: bytes, staged: bytes, routes: bytes) -> str
     policy meets. The set's policy may define fewer fields than the ceiling's (CL4), and then decides alike whatever
     the others hold. A category with no classes of its own, such as a workload field, takes the values either policy
     names and one neither does (`_named`)."""
-    from prismpath.gateway import target
     from prismpath.kernel.decision import Policy, OutsideDomain
     from prismpath.kernel.domain import ReadingDomain
     if active == staged:
@@ -109,7 +108,7 @@ def compare_gateway_policies(active: bytes, staged: bytes, routes: bytes) -> str
     try:
         table = kinds.read("gateway.routes", routes)
         classes = tuple(sorted({name for _base, _prefix, name in table.entries} | {"other", "unknown"}))
-        categories = {**dict(target.CLASSES), "path_class": classes}
+        categories = {**dict(kinds.reading_domain("gateway").categories), "path_class": classes}
         docs = [canon2.loads(bytes(active)), canon2.loads(bytes(staged))]
         if any(docs[0]["fields"].get(name) != text for name, text in docs[1]["fields"].items()):
             return LARGER                              # 9.4, CL4: a field the ceiling does not define as it does
