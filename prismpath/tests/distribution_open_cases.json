@@ -18,7 +18,6 @@
   "331": "owner only file modes (SI6) are not built in Python or Rust",
   "332": "frozen and locked beats and the status install member (SI7) are not built in Python, Rust or the C core",
   "333": "the owed install event (SI8) is not built in Python or Rust",
-  "334": "the Python provisioning that clears memory first (SI7) is not built",
   "335": "no record after a failed counter write (SI9) is not built in the C core",
   "336": "RC4 sealing of stream home runs (SI10) is not built in Python or Rust",
   "337": "chained floor receipts (SI11) are not built",

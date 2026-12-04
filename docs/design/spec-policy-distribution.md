@@ -2915,9 +2915,9 @@ core keeps the same members in its anchor part, which is on both media already. 
 
 | member | what it holds |
 |---|---|
-| `node` | the key id of the PEP's instance key |
+| `node` | the PEP's instance public key, 64 hex digits |
 | `gen` | a number that rises by one with each write of the witness |
-| `marks` | the marks of IS9, IS10 and L2, `install`, `ceiling` and `streams` |
+| `marks` | the marks of IS9, IS10 and L2, as the implementation keeps them in its marks file |
 | `floors` | the highest install sequence the PEP has applied or been provisioned at, for `install.floor`, `install.fallback`, `install.ceiling` and `install.trust` |
 | `record` | the SHA-256 of the install record as the PEP stores it, empty for none |
 | `prior` | the SHA-256 of the record a write under way replaces, empty when none is under way |
@@ -2996,8 +2996,9 @@ under a release the anchor's keys did not sign fails. No authority key is writte
 Evidence layer and are held as any run's receipts are. These rules apply.
 
 1. Each line carries `index` and `prev`, the SHA-256 of the line before or 64 zeros for the first, so a line that
-   is edited, removed or added out of place breaks the chain. A run is sealed at the end of a session with the chain
-   head in its root statement, signed as SI10 or RC4 says, and a verifier reads the file and checks the chain.
+   is edited, removed or added out of place breaks the chain. At the end of each session the home signs the chain
+   head, its count and the hash of its last line, with its instance key, and `prismpath agent verify` checks the
+   chain and that the signed head is still in it.
 2. A receipt is durable before anything is spent. The floor writes the receipt, then spends the rate of AF8, then
    writes the spool of H10. A receipt that does not write spends nothing and refuses the call (item 6). A spend that
    does not take after the receipt is durable refuses the call too, and a second line names the first `void`.

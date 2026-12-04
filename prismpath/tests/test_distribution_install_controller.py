@@ -1069,6 +1069,11 @@ def test_case_215_a_lost_ceiling_holds_everything_until_a_ceiling_comes_again(tm
     assert state_record.read(second.stage(image(5), 2, widens=False, replaces=H(image(5))),
                              second.key.public_raw).cause == "dist:install-lost"
     second.pep.confirm(second.pep.provision(second.anchor()))
+    # SI5: the provisioning starts the ceiling's sequence at the witness's floor, so the ceiling the mark names stays
+    # lost until a ceiling at a higher seq arrives
+    assert state_record.read(second.stage(image(5), 2), second.key.public_raw).cause == "dist:install-lost"
+    again = second.install_set(CEILING, {kinds.POLICY_LIST: install.ceiling_body([image(5)])}, 2, widens=True)
+    assert second.send(again)[-1].event == "install-widened"
     assert state_record.read(second.stage(image(5), 2), second.key.public_raw).event == "staged"
 
 

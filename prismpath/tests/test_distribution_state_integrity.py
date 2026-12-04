@@ -1,0 +1,351 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Crystal Warden Supply Chain Labs LLC
+"""The state integrity of a PEP (spec-policy-distribution.md section 21.8) in the Python machine, on `host` and
+`mesh`: the witness that binds the install state to the node (SI2, SI3), the sequence floor a lost record does not
+lower (SI5), owner only file modes (SI6), what a frozen or locked PEP reports (SI7), the owed install event (SI8)
+and the counter write (SI9). Each test names the conformance case of section 20 it covers."""
+import os
+import shutil
+import stat
+
+import pytest
+
+pytest.importorskip("cryptography")
+
+from prismpath import canon  # noqa: E402
+from prismpath.distribution import install, kinds, state_record  # noqa: E402
+from prismpath.distribution.pep import Pep  # noqa: E402
+from prismpath.tests import _dist  # noqa: E402
+from prismpath.tests._dist import image  # noqa: E402
+
+KEYS = ["N1", "N2", "N3"]
+FALLBACK, CEILING = install.FALLBACK, install.CEILING
+
+
+def _read(point, signed):
+    return state_record.read(signed, point.key.public_raw)
+
+
+def _make(make, tmp_path, name, **settings):
+    settings.setdefault("install_keys", KEYS)
+    settings.setdefault("install_threshold", 2)
+    return make(tmp_path / name, **settings)
+
+
+def _list(point, seq, *tables, widens=False, replaces=None):
+    if replaces is None:
+        held = point.pep.installed.record.sets[CEILING] if point.pep.installed.record else None
+        replaces = held.policy_sha256 if held is not None and not held.empty else ""
+    return point.install_set(CEILING, {kinds.POLICY_LIST: install.ceiling_body(tables)}, seq, widens=widens,
+                             replaces=replaces)
+
+
+def _events(point, pep=None):
+    return [(one.event, one.cause) for one in (_read(point, data) for data in (pep or point.pep).drain())]
+
+
+def _reopen(point, domain=None):
+    adapter = point.adapter()
+    if domain is not None:
+        adapter.domain = domain
+    return Pep(str(point.state_dir), adapter, point.key, point.clock, has_clock=point.has_clock,
+               install_copy=str(point.install_copy) if point.install_copy else None)
+
+
+def _remove(*paths):
+    for path in paths:
+        if path.is_dir():
+            shutil.rmtree(path)
+        elif path.exists():
+            path.unlink()
+
+
+MAKES = pytest.mark.parametrize("make", [_dist.HostPep, _dist.MeshPep], ids=["host", "mesh"])
+
+
+@MAKES
+def test_case_326_a_pep_whose_record_and_marks_are_removed_is_frozen_not_new(tmp_path, make):
+    """case_326: SI3, IS10, P1. A PEP holding a ceiling and a release loses both copies of its install record and its
+    marks file. It starts `dist:install-lost` and frozen, and a release outside the old ceiling never commits. Before
+    the witness it started as a PEP that never held an install part, and that release committed."""
+    point = _make(make, tmp_path, "pep")
+    assert point.send(_list(point, 1, image(5), image(6)))[-1].event == "install-applied"
+    point.commit(image(5))
+    dist = point.state_dir / "dist"
+    _remove(dist / "install" / "record.json", dist / "install-copy" / "record.json", dist / "marks.json")
+    point.pep = point.open()
+    assert ("refused", "dist:install-lost") in _events(point)
+    assert point.pep.installed.record_lost and point.pep.installed.ceiling_lost
+    assert _read(point, point.stage(image(8), 2)).cause == "dist:install-lost"
+    assert point.pep.active.bodies[point.artifact] == image(5)
+
+
+@MAKES
+def test_case_327_a_removed_marks_file_keeps_a_ceiling_lost_by_a_domain_change_lost(tmp_path, make):
+    """case_327: SI3, IS10, P4. A ceiling lost by a domain change is known only by its mark. Removing the marks file
+    after the provisioning, and before it, leaves the ceiling lost, and a release outside it is `dist:install-lost`."""
+    for when in ("after", "before"):
+        point = _make(make, tmp_path, f"pep-{when}")
+        assert point.send(_list(point, 1, image(5), image(6)))[-1].event == "install-applied"
+        point.commit(image(5))
+        other = b"another domain this PEP is built with"
+        point.pep = _reopen(point, other)
+        if when == "before":
+            _remove(point.state_dir / "dist" / "marks.json")
+        point.pep.confirm(point.pep.provision(point.anchor(domain=canon.sha256_hex(other))))
+        if when == "after":
+            _remove(point.state_dir / "dist" / "marks.json")
+        point.pep = _reopen(point, other)
+        assert point.pep.installed.ceiling_lost
+        assert ("refused", "dist:install-lost") in _events(point)
+        assert _read(point, point.stage(image(8), 2)).cause == "dist:install-lost"
+
+
+@MAKES
+def test_case_328_an_older_install_part_is_found_and_a_whole_older_copy_is_the_named_limit(tmp_path, make):
+    """case_328: SI1, SI3. The install part copied while the ceiling was withdrawn, put back after a narrower
+    ceiling was applied, is not the record the witness names: `dist:install-lost` and frozen, so the release outside
+    the ceiling never commits. The whole state copied with its witness on every medium is taken, the limit SI1
+    names, which the controller's counter check catches."""
+    point = _make(make, tmp_path, "pep")
+    assert point.send(_list(point, 1, image(5), image(6)))[-1].event == "install-applied"
+    held = point.pep.installed.held(CEILING).policy_sha256
+    assert point.send(point.install_set(CEILING, {kinds.NONE: b""}, 2, widens=True, replaces=held))[-1].event \
+        == "install-widened"
+    dist = point.state_dir / "dist"
+    older = tmp_path / "older"
+    shutil.copytree(dist, older / "dist")
+    assert point.send(_list(point, 3, image(5), widens=True))[-1].event == "install-widened"
+    for name in ("install", "install-copy"):
+        _remove(dist / name)
+        shutil.copytree(older / "dist" / name, dist / name)
+    shutil.copy(older / "dist" / "marks.json", dist / "marks.json")
+    point.pep = point.open()
+    assert ("refused", "dist:install-lost") in _events(point)
+    assert point.pep.installed.record_lost
+    assert _read(point, point.stage(image(8), 1)).cause == "dist:install-lost"
+    _remove(dist)
+    shutil.copytree(older / "dist", dist)                           # the whole older state, the witness with it
+    point.pep = point.open()
+    assert not point.pep.installed.record_lost and point.pep.installed.ceiling is None
+    assert _read(point, point.stage(image(8), 1)).event == "staged"
+
+
+@MAKES
+def test_case_329_another_nodes_state_is_not_taken(tmp_path, make):
+    """case_329: SI2, SI3. Node X starts over node Y's install part, and over Y's whole state. Y's record is not the
+    one X's witness names and Y's witness names another node, so X is `dist:install-lost`, frozen, every mark set."""
+    for part in ("install", "whole"):
+        x = _make(make, tmp_path, f"x-{part}")
+        y = _make(make, tmp_path, f"y-{part}", key=_dist.instance_key("Y"))
+        for point in (x, y):
+            assert point.send(_list(point, 1, image(5), image(6)))[-1].event == "install-applied"
+        held = y.pep.installed.held(CEILING).policy_sha256
+        assert y.send(y.install_set(CEILING, {kinds.NONE: b""}, 2, widens=True, replaces=held))[-1].event \
+            == "install-widened"
+        names = ("install", "install-copy") if part == "install" else ("",)
+        for name in names:
+            source, target = y.state_dir / "dist" / name, x.state_dir / "dist" / name
+            _remove(target)
+            shutil.copytree(source, target)
+        x.pep = x.open()
+        assert ("refused", "dist:install-lost") in _events(x)
+        assert x.pep.installed.record_lost and x.pep.installed.marks == {"ceiling": True, "install": True}
+        assert _read(x, x.stage(image(8), 1)).cause == "dist:install-lost"
+
+
+@MAKES
+def test_case_330_a_provisioning_over_a_lost_record_starts_at_the_sequence_floor(tmp_path, make):
+    """case_330: SI5, IS6, IS10, IS12, the known gap N2. A PEP holds a ceiling at seq 2 that replaced a wider one at
+    seq 1, and a fallback policy at seq 3. Both copies of its record are lost and it is provisioned with the same
+    install keys. Each install sequence starts at the witness's floor, so the old ceilings are `dist:seq-replay`, the
+    ceiling stays lost and a release outside it is `dist:install-lost`, and a new ceiling at seq 3 stands out. Before
+    the floor the sequences started at 0 and the ceiling at seq 1 applied again."""
+    point = _make(make, tmp_path, "pep")
+    wide = _list(point, 1, image(5), image(6), image(8))
+    assert point.send(wide)[-1].event == "install-applied"
+    assert point.send(_list(point, 2, image(5), image(6)))[-1].event == "install-applied"
+    assert point.send(point.install_set(FALLBACK, {point.artifact: image(5)}, 3, widens=True))[-1].event \
+        == "install-widened"
+    dist = point.state_dir / "dist"
+    for path in (dist / "install" / "record.json", dist / "install-copy" / "record.json"):
+        path.write_bytes(b"gone")
+    point.pep = point.open()
+    assert point.pep.installed.record_lost
+    point.pep.confirm(point.pep.provision(point.anchor()))
+    record = point.pep.installed.record
+    assert record.seqs == {install.FLOOR: 0, FALLBACK: 3, CEILING: 2}
+    assert point.pep.installed.ceiling_lost
+    assert point.send(wide)[-1].cause == "dist:seq-replay"
+    assert point.send(_list(point, 2, image(5), image(6), replaces=""))[-1].cause == "dist:seq-replay"
+    assert _read(point, point.stage(image(8), 1)).cause == "dist:install-lost"
+    assert point.send(_list(point, 3, image(5), image(6), widens=True, replaces=""))[-1].event == "install-widened"
+    assert _read(point, point.stage(image(8), 1)).cause == "dist:above-ceiling"
+
+
+def test_case_330_a_trust_sequence_below_the_floor_is_refused_over_a_lost_record(tmp_path):
+    """case_330: SI5. Over a lost record, an anchor whose install trust sequence is below the witness's floor is
+    `dist:trust-replay`."""
+    point = _make(_dist.HostPep, tmp_path, "pep", install_seq=2)
+    dist = point.state_dir / "dist"
+    for path in (dist / "install" / "record.json", dist / "install-copy" / "record.json"):
+        path.write_bytes(b"gone")
+    point.pep = point.open()
+    with pytest.raises(Exception, match="trust-replay"):
+        point.pep.provision(point.anchor(seq=1))
+
+
+def _mode(path):
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_case_331_the_state_is_owner_only_and_an_exposed_one_locks(tmp_path):
+    """case_331: SI6, Q5. A new PEP's directories are 0700 and its files 0600. A start over a `dist/` the group can
+    write, and over a second medium others can write, is locked with `dist:floor-lost` and its install record lost,
+    and a provisioning sets the modes again and unlocks it."""
+    point = _make(_dist.HostPep, tmp_path, "pep", install_copy=tmp_path / "second")
+    assert point.send(point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True))[-1].event \
+        == "install-widened"
+    point.commit(image(5))
+    for top in (point.state_dir / "dist", tmp_path / "second"):
+        for directory, subdirectories, files in os.walk(top):
+            assert _mode(directory) == 0o700, directory
+            for name in files:
+                if name != "audit.log" and not name.endswith(".tmp"):
+                    assert _mode(os.path.join(directory, name)) == 0o600, name
+    for exposed in (point.state_dir / "dist", tmp_path / "second"):
+        os.chmod(exposed, 0o770)
+        point.pep = point.open()
+        events = _events(point)
+        assert ("refused", "dist:install-lost") in events
+        assert point.pep.state() == "locked" and point.pep.installed.record_lost
+        assert point.pep.install_status()["exposed"] == [str(exposed)]
+        assert _read(point, point.pep.record("beat")).cause == "dist:floor-lost"
+        point.pep.confirm(point.pep.provision(point.anchor()))
+        assert _mode(exposed) == 0o700 and point.pep.state() != "locked"
+        point.pep = point.open()
+        assert point.pep.state() != "locked" and not point.pep.installed.record_lost
+
+
+@MAKES
+def test_case_332_a_frozen_or_locked_pep_says_so_in_every_beat_and_in_status(tmp_path, make):
+    """case_332: SI7, H1, H10. A PEP whose ceiling is lost beats with `dist:install-lost` and subject 3, one whose
+    record is lost with subject 0, one that is locked with `dist:floor-lost`, each beat as long as a plain one. Status
+    says frozen with the lost kinds."""
+    from prismpath.distribution.cli import _status
+    plain = _make(make, tmp_path, "plain")
+    assert plain.send(_list(plain, 1, image(5), image(6)))[-1].event == "install-applied"
+    normal = plain.pep.record("beat")
+    assert _read(plain, normal).cause is None
+
+    ceiling = _make(make, tmp_path, "ceiling")
+    assert ceiling.send(_list(ceiling, 1, image(5), image(6)))[-1].event == "install-applied"
+    for name in ("install", "install-copy"):
+        for blob in (ceiling.state_dir / "dist" / name / "blobs").iterdir():
+            blob.write_bytes(b"gone")
+    ceiling.pep = ceiling.open()
+    beat = ceiling.pep.record("beat")
+    read = _read(ceiling, beat)
+    assert (read.event, read.cause, read.install.subject) == ("beat", "dist:install-lost", CEILING)
+    assert len(beat) == len(normal)
+    status = _status(ceiling.pep)
+    assert status["install"]["frozen"] and status["install"]["lost"] == [CEILING]
+
+    lost = _make(make, tmp_path, "lost")
+    assert lost.send(_list(lost, 1, image(5), image(6)))[-1].event == "install-applied"
+    for path in (lost.state_dir / "dist" / "install" / "record.json",
+                 lost.state_dir / "dist" / "install-copy" / "record.json"):
+        path.write_bytes(b"gone")
+    lost.pep = lost.open()
+    beat = lost.pep.record("beat")
+    read = _read(lost, beat)
+    assert (read.event, read.cause, read.install.subject) == ("beat", "dist:install-lost", "none")
+    assert len(beat) == len(normal) and _status(lost.pep)["install"]["record_lost"]
+
+    locked = _make(make, tmp_path, "locked")
+    assert locked.send(_list(locked, 1, image(5), image(6)))[-1].event == "install-applied"
+    (locked.state_dir / "dist" / "floor.json").write_bytes(b"gone")
+    locked.pep = locked.open()
+    beat = locked.pep.record("beat")
+    assert _read(locked, beat).cause == "dist:floor-lost" and len(beat) == len(normal)
+
+
+@MAKES
+@pytest.mark.parametrize("then", ["resend", "restart"])
+def test_case_333_a_set_in_force_after_a_late_failed_write_makes_its_event(tmp_path, monkeypatch, make, then):
+    """case_333: SI8, SF4, IS12. The apply of a fallback policy that widens fails at the write after its record. The
+    set is in force, and the resend of its statement, or the next start, makes `install-widened` once, never a beat
+    for it."""
+    point = _make(make, tmp_path, "pep")
+    pairs = point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True)
+    real = install.Installed.save_staged
+    calls = {"n": 0}
+
+    def failing(self, *args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:                 # the first stages the statement, the second follows the record
+            raise OSError("the disk is full")
+        return real(self, *args, **kwargs)
+    monkeypatch.setattr(install.Installed, "save_staged", failing)
+    with pytest.raises(OSError):
+        point.send(pairs)
+    monkeypatch.setattr(install.Installed, "save_staged", real)
+    assert point.pep.installed.held(FALLBACK) is not None
+    point.pep.drain()
+    if then == "restart":
+        point.pep = point.open()
+        assert ("install-widened", "dist:install-widened") in _events(point)
+    else:
+        assert point.send(pairs[-1:])[-1].event == "install-widened"
+    assert point.send(pairs[-1:])[-1].event == "beat"
+    point.pep = point.open()
+    assert all(event != "install-widened" for event, _cause in _events(point))
+
+
+def test_case_334_a_python_provisioning_whose_file_step_fails_says_no_policy(tmp_path, monkeypatch):
+    """case_334: SI7, P5. A provisioning over a committed release whose file steps fail one at a time leaves the PEP
+    `no-policy`, as its runtime is withdrawn, never `active`."""
+    from prismpath.onion import dir_store
+    real = dir_store.DirStore.write_bytes
+    for step in ("floor.json", "counter.json", "setting.json", "anchor.json"):
+        point = _make(_dist.HostPep, tmp_path, f"pep-{step.split('.')[0]}")
+        point.commit(image(5))
+        assert point.pep.state() == "active"
+        fingerprint = point.pep.provision(point.anchor(seq=1))
+
+        def failing(self, name, data, _step=step):
+            if name == _step:
+                raise OSError("the disk is full")
+            return real(self, name, data)
+        monkeypatch.setattr(dir_store.DirStore, "write_bytes", failing)
+        with pytest.raises(OSError):
+            point.pep.confirm(fingerprint)
+        monkeypatch.setattr(dir_store.DirStore, "write_bytes", real)
+        assert point.pep.state() == "no-policy", step
+
+
+@MAKES
+def test_case_335_a_record_whose_counter_write_fails_is_not_sent(tmp_path, monkeypatch, make):
+    """case_335: SI9, H3. The counter write of a record fails: no record is sent. After a restart every counter sent
+    is above every counter sent before."""
+    from prismpath.onion import dir_store
+    point = _make(make, tmp_path, "pep")
+    sent = [_read(point, one).counter for one in point.pep.drain()]
+    sent.append(_read(point, point.pep.record("beat")).counter)
+    point.pep.drain()
+    real = dir_store.DirStore.write_bytes
+
+    def failing(self, name, data):
+        if name == "counter.json":
+            raise OSError("the disk is full")
+        return real(self, name, data)
+    monkeypatch.setattr(dir_store.DirStore, "write_bytes", failing)
+    with pytest.raises(OSError):
+        point.pep.record("beat")
+    assert point.pep.drain() == []
+    monkeypatch.setattr(dir_store.DirStore, "write_bytes", real)
+    point.pep = point.open()
+    later = [_read(point, one).counter for one in point.pep.drain()]
+    later.append(_read(point, point.pep.record("beat")).counter)
+    assert min(later) > max(sent)

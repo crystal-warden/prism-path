@@ -1133,7 +1133,8 @@ def _status(pep) -> dict:
     return {"state": record.state, "stream": pep.stream, "active_seq": record.active_seq,
             "active_policy": pep.active.policy_sha256 if pep.active else None, "floor": record.floor,
             "staged_seq": record.staged_seq if record.staged else None, "trust_seq": record.trust_seq,
-            "held": record.held, "pep_id": record.pep_id.hex(), "refusal": pep.refusal()}
+            "held": record.held, "pep_id": record.pep_id.hex(), "refusal": pep.refusal(),
+            "install": pep.install_status()}
 
 
 def pep_cmd(args) -> int:
