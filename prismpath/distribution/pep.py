@@ -199,8 +199,7 @@ def read_fallback(state_dir: str, kind: str) -> Optional["Release"]:
     is the one the install record names, or None. On `agent` its `agent.zones` is the fallback's names and the
     ceiling's, and the last committed release's where the ceiling has none. The reader of a home reads the copies at
     their default place, where a home keeps them."""
-    installed = install.Installed(os.path.join(state_dir, "dist"), reads_meta=kinds.TARGETS[kind].reads_meta)
-    installed.load()
+    installed = install.load_installed(os.path.join(state_dir, "dist"), kind)     # P4, CL4: as the PEP's start does
     held = installed.fallback if not installed.record_lost else None
     if held is None:
         return None
@@ -294,6 +293,11 @@ class Release:
     paths: Dict[str, str] = field(default_factory=dict)
     basis: str = "release"                         # RC1: `fallback` for a fallback set read in its place (FB1)
 
+    def copy(self) -> "Release":
+        """The same release with its own maps, to change before the change is written."""
+        return replace(self, held=dict(self.held), envelopes=dict(self.envelopes), bodies=dict(self.bodies),
+                       paths=dict(self.paths))
+
     def document(self) -> dict:
         return {"stream": self.stream, "seq": self.seq, "policy_sha256": self.policy_sha256, "release": self.release,
                 "replaces": self.replaces, "widens": self.widens,
@@ -342,7 +346,12 @@ class Pep:
         self.store: StateStore = store if store is not None else DirStore(self.dir)
         self.audit = AuditLog(os.path.join(self.dir, "audit.log"), instance_key=instance_key, sign_appends=True)
         # IS10: the install part, its second copy on `install_copy`, a second medium where the deployment gives one
-        self.installed = install.Installed(self.dir, install_copy, reads_meta=target.reads_meta)
+        self.installed = install.Installed(self.dir, install_copy, reads_meta=target.reads_meta, signer=instance_key)
+        # SI6: a store others can write, or another user owns, cannot be believed until a provisioning
+        self.exposed = install.exposed([self.dir, *[one for one in (getattr(self.store, "blobs", None),)
+                                                    if isinstance(one, str)], self.installed.dir, self.installed.copy,
+                                        os.path.join(self.installed.dir, "blobs"),
+                                        os.path.join(self.installed.copy, "blobs")])
         self.printed: Optional[dict] = None                          # P2 step 4: what the PEP printed
         self.epoch = 0                                               # H15: in memory only, 0 at every start
         self.time_taken = False                                      # H16: a clockless PEP takes time once a start
@@ -358,12 +367,20 @@ class Pep:
         self.operator_receipts: list = []                            # OP3: the receipts of the answers applied
         self._load()
         self._check_setting()
+        if self.exposed:                                             # SI6: locked, and the install record lost
+            self.locked = True
+            self.installed.lose_all()
+            self.lost = []
         self._check_separation(self.trust)
         self._recover()
         for kind in self.lost:                                       # IS10: a set no copy of which reads
             self._refuse(install.INSTALL_LOST, subject=kind)
         if self.installed.record_lost:
             self._refuse(install.INSTALL_LOST)
+        elif self.installed.ceiling_lost and install.CEILING not in self.lost:
+            self._refuse(install.INSTALL_LOST, subject=install.CEILING)   # SI7, case 322: a ceiling lost by its mark
+        for kind in sorted(self.installed.owed):                    # SI8: a set in force whose event is owed
+            self._report_owed(kind)
 
     # ------------------------------------------------------------------ the durable state
     def _load(self) -> None:
@@ -380,8 +397,14 @@ class Pep:
         self.provisioned = self.store.exists("anchor.json")
         self.lost = []
         if not self.provisioned:
-            return                                                  # P1: nothing to believe yet
+            # P1: nothing to believe yet but a witness on the second medium, whose floors and marks a provisioning
+            # keeps (SI3 item 4, SI5)
+            self.installed.read_witness()
+            self.installed.ceiling_lost = self.installed.witness is not None and self.installed.marks["ceiling"]
+            return
         self.lost = self.installed.load()                           # apart from the store Q5 can lose (IS10)
+        if self.installed.hold_domain(install.domain_sha256(self.adapter)):
+            self.lost = []                                           # P4, CL4: a record of another domain holds no set
         self.trust = load_trust(self.store, os.path.join(self.dir, TRUST_FILE))
         try:                                                         # H3: the counter is kept apart from the floor
             counter = self.store.read("counter.json", _COUNTER)["counter"]
@@ -591,6 +614,16 @@ class Pep:
             return FLOOR_LOST
         return None if self.active is not None and self.trust.readable else POLICY_LAPSED
 
+    def install_status(self) -> dict:
+        """SI7: what the install part holds and whether it froze the PEP, for status."""
+        installed = self.installed
+        lost = sorted(set(self.lost) | ({install.CEILING} if installed.ceiling_lost else set()))
+        record = installed.record
+        return {"frozen": bool(installed.record_lost or installed.ceiling_lost), "record_lost": installed.record_lost,
+                "ceiling_lost": installed.ceiling_lost, "lost": lost, "witness_lost": installed.witness_lost,
+                "exposed": list(self.exposed),
+                "install_id": record.install_id().hex() if record is not None and not installed.record_lost else None}
+
     def running(self) -> Optional[Release]:
         """C10: the release the runtime may still run while the withdrawal has not worked, else None."""
         state = self.reconciling
@@ -627,7 +660,15 @@ class Pep:
 
     def _record(self, event: str, cause: Optional[str] = None, subject: Optional[str] = None) -> bytes:
         """Make one record, its counter durable first (H3), and put it in the outbox. The active fields name the
-        held release in every state, and a reconciling PEP's record carries the entry of H14."""
+        held release in every state, and a reconciling PEP's record carries the entry of H14. A beat of a frozen PEP
+        carries `dist:install-lost` and the lost kind, and one of a locked PEP its lock cause (SI7)."""
+        if event == "beat" and cause is None:
+            if self.locked:
+                cause = FLOOR_LOST
+            elif self.installed.record_lost:
+                cause, subject = install.INSTALL_LOST, None
+            elif self.installed.ceiling_lost:
+                cause, subject = install.INSTALL_LOST, install.CEILING
         self.counter += 1
         if self.provisioned:
             self.store.write("counter.json", _COUNTER, {"counter": self.counter})
@@ -665,13 +706,23 @@ class Pep:
         record = self.installed.record
         if record is None and not self.installed.record_lost:
             return b""
+        if self.installed.record_lost:
+            # IS10, H10: a record that is lost, or of another domain (P4), names no set and no install trust state, and
+            # the counts it held go on, since a lost record loses nothing
+            return state_record.InstallEntry(
+                install_id=b"\x00" * 16, trust_seq=0,
+                subject=(subject if event in ("staged", "refused", "answered", "install-applied", "install-widened",
+                                              "beat") else None) or "none",
+                answers=record.answers if record is not None else 0,
+                overrides=record.overrides if record is not None else 0).extension()
         if record is not None and hasattr(self.adapter, "floor_counts"):
             answers, overrides = self.adapter.floor_counts()         # AF7: answered in another process of the home
             if answers:
                 record = replace(record, answers=min(record.answers + answers, 2 ** 32 - 1),
                                  overrides=min(record.overrides + overrides, 2 ** 32 - 1))
                 self.installed.save(record)
-        about = subject if event in ("staged", "refused", "answered", "install-applied", "install-widened") else None
+        about = subject if event in ("staged", "refused", "answered", "install-applied", "install-widened", "beat") \
+            else None
         return state_record.InstallEntry(
             install_id=record.install_id() if record is not None else b"\x00" * 16,
             trust_seq=record.trust_seq if record is not None else 0, subject=about or "none",
@@ -756,17 +807,18 @@ class Pep:
         if kept is not None and read.expires <= kept["expires"]:
             return
         if not self.has_clock and not self.time_taken:
-            self.time_taken = True                                    # once per start, from no other statement
             floor = read.expires - self.fresh
             if floor > self.trust.time_floor:
                 self.trust = save_trust(self.store, replace(self.trust, time_floor=floor))
+            self.time_taken = True                                    # once per start, and only once it is written
         time = self.time()
         if read.expires - time > self.fresh + SKEW:
             return
         if kept is not None and time - kept["at"] < (kept["expires"] - kept["at"]) / 2:
             return                                                    # the kept one has not used half its life
-        self.kept = {"statement": data.hex(), "expires": read.expires, "at": time}
-        self.store.write("fresh.json", _FRESH, dict(self.kept))
+        kept = {"statement": data.hex(), "expires": read.expires, "at": time}
+        self.store.write("fresh.json", _FRESH, dict(kept))
+        self.kept = kept                                              # held once it is written
 
     def _read_fresh(self) -> Optional[dict]:
         """The kept fresh statement (H16), or None. One that does not read is none, so the PEP lapses at its next
@@ -839,6 +891,8 @@ class Pep:
         if not verdict.ok:
             return self._refuse(verdict.cause, envelope_id=envelope_id, subject=subject)
         if verdict.unchanged:
+            if installing and envelope.artifact in self.installed.owed:
+                return self._report_owed(envelope.artifact)          # SI8: the resend makes the owed event
             return self._record("beat")                               # Q3, R1, IS6: changes nothing, reports its state
         if installing:
             return self._stage_install(envelope, bytes(sealed), bytes(body))
@@ -868,6 +922,8 @@ class Pep:
         if staged is None or staged.seq != envelope.seq:
             staged = Release(envelope.stream, envelope.seq, envelope.policy_sha256, envelope.release,
                              envelope.replaces, envelope.widens)
+        else:
+            staged = staged.copy()                # changed in memory only once staged.json is written
         names = Held(envelope_id, self.store.put(bytes(sealed)), self.store.put(bytes(body)))
         staged.held[envelope.artifact] = names
         staged.envelopes[envelope.artifact], staged.bodies[envelope.artifact] = envelope, bytes(body)
@@ -919,11 +975,12 @@ class Pep:
         if staged is None or staged.seq != envelope.seq:
             staged = install.Staged(kind, envelope.seq, envelope.policy_sha256, envelope.release, envelope.replaces,
                                     envelope.widens)
+        else:
+            staged = install.copy_staged(staged)  # changed in memory only once staged.json is written
         names = self.installed.put(sealed, body, both=False)
         staged.statements[named] = (envelope.envelope_id, *names)
         staged.envelopes[named], staged.bodies[named] = envelope, bytes(body)
-        self.installed.staged[kind] = staged
-        self.installed.save_staged()
+        self.installed.save_staged({**self.installed.staged, kind: staged})
         self.audit.append("distribution", "staged", {"envelope_id": envelope.envelope_id, "artifact": kind,
                                                      "as": named, "seq": envelope.seq, "release": envelope.release,
                                                      "result": "staged"})
@@ -944,17 +1001,17 @@ class Pep:
         if staged is None or staged.seq != envelope.seq:
             staged = install.Staged(kind, envelope.seq, envelope.policy_sha256, envelope.release, envelope.replaces,
                                     envelope.widens)
+        else:
+            staged = install.copy_staged(staged)  # changed in memory only once staged.json is written
         staged.change, staged.change_body = (envelope.envelope_id, *self.installed.put(sealed, body, both=False)), body
-        self.installed.staged[kind] = staged
-        self.installed.save_staged()
+        self.installed.save_staged({**self.installed.staged, kind: staged})
         self.audit.append("distribution", "staged", {"envelope_id": envelope.envelope_id, "artifact": install.CHANGE,
                                                      "set": kind, "seq": envelope.seq, "release": envelope.release,
                                                      "result": "staged"})
         return self._record("staged", subject=kind)
 
     def _drop_install_staged(self, kind: str) -> None:
-        self.installed.staged.pop(kind, None)
-        self.installed.save_staged()
+        self.installed.save_staged({one: staged for one, staged in self.installed.staged.items() if one != kind})
 
     def _apply_set(self, staged: "install.Staged") -> bytes:
         """IS4, IS6, IS12, CL3: apply a whole set. It is held to its `seq` again, to the kind's own checks over the whole
@@ -982,12 +1039,13 @@ class Pep:
             self.installed.put(sealed, staged.bodies[name], both=True)
         sets, seqs = dict(record.sets), dict(record.seqs)
         sets[kind], seqs[kind] = new, staged.seq
-        self.installed.staged.pop(kind, None)
-        self.installed.save(replace(record, sets=sets, seqs=seqs))
-        self.installed.save_staged()
-        if kind == install.CEILING:
-            self.installed.ceiling_lost = False
         event = "install-widened" if stands_out else "install-applied"
+        self.installed.save(replace(record, sets=sets, seqs=seqs), owed={kind: event})   # SI8: owed until it is made
+        if kind == install.CEILING:
+            self.installed.ceiling_lost = False                      # IS10: the record that holds the ceiling is written
+        self.installed.save_staged({one: held for one, held in self.installed.staged.items() if one != kind})
+        if kind == install.FLOOR and bodies:
+            floors.Book.begin(self._book_paths())        # SI11: a book no copy of which reads later was lost
         detail = {"artifact": kind, "seq": staged.seq, "set_id": new.set_id,
                   "envelopes": self.installed.statement_ids(), "result": event}
         if staged.change is not None and not stands_out:
@@ -996,8 +1054,22 @@ class Pep:
         owed = (event, install.WIDENED if stands_out else None, kind)
         if lapses:
             applied = self._record(*owed)
+            self.installed.settle(kind)
             self.lapse(install.ABOVE_CEILING)                        # CL3, as under R5
             return applied
+        made = self._apply_runtime(kind, owed, before, floor_before)
+        self.installed.settle(kind)                                  # SI8: the event is made
+        return made
+
+    def _report_owed(self, kind: str) -> bytes:
+        """SI8: make the event owed for the set of `kind` in force, then clear it in the witness."""
+        event = self.installed.owed[kind]
+        made = self._record(event, install.WIDENED if event == "install-widened" else None, kind)
+        self.installed.settle(kind)
+        return made
+
+    def _apply_runtime(self, kind: str, owed: Tuple[str, Optional[str], str], before: bool, floor_before: str) -> bytes:
+        """FB8, C6: the runtime step after an install set is applied, which makes the set's record."""
         # FB8, C6: a set the runtime runs, a fallback policy, or an action floor where the runtime holds it (`xdp`)
         in_runtime = kind == install.FALLBACK or (kind == install.FLOOR
                                                   and getattr(self.adapter, "floor_in_runtime", False))
@@ -1141,8 +1213,8 @@ class Pep:
 
     # ------------------------------------------------------------------ C1 to C5: commit
     def _drop_staged(self) -> None:
+        self.store.remove("staged.json")          # the file first, so a removal that fails leaves the PEP as it was
         self.staged = None
-        self.store.remove("staged.json")
         self._keep_blobs()
 
     def _keep_blobs(self) -> None:
@@ -1656,8 +1728,10 @@ class Pep:
 
     def book(self) -> "floors.Book":
         """AF8, OP3, OP4: the rate counts and the open escalations, beside the install record in both copies."""
-        return floors.Book.load((os.path.join(self.installed.dir, "rates.json"),
-                                os.path.join(self.installed.copy, "rates.json")))
+        return floors.Book.load(self._book_paths())
+
+    def _book_paths(self) -> Tuple[str, str]:
+        return os.path.join(self.installed.dir, "rates.json"), os.path.join(self.installed.copy, "rates.json")
 
     # ------------------------------------------------------------------ RB1, RB2, X9: rollback
     def rollback(self) -> bytes:
@@ -1684,9 +1758,9 @@ class Pep:
         if cause is None and kept.seq < self.trust.floors.get(kept.stream, 0):
             cause = "dist:seq-replay"                                 # R4: below a floor a revocation raised
         if cause is None and not install.inside(self.adapter.kind, self.installed.ceiling, kept.bodies):
-            self.previous = None                                      # CL2: the kept release is dropped
             self.store.write("active.json", _ACTIVE, {"release": self.active.document() if self.active else None,
                                                      "previous": None})
+            self.previous = None                                      # CL2: the kept release is dropped, once written
             self._keep_blobs()
             return self._refuse(install.ABOVE_CEILING, seq=kept.seq)
         if cause is not None:
@@ -1740,6 +1814,9 @@ class Pep:
         if held is not None and authority & held.ids:
             raise PepRefused("an anchor key is an install or an operator key the PEP holds or retired (K4)")
         if part is None:
+            if held is not None and self.installed.record_lost:
+                raise PepRefused("the install record is of another domain than this PEP is built with, so only an "
+                                 "anchor whose install part names this PEP's domain replaces it (P4, CL4)")
             return
         named = set(part.keys) | set(part.operators)
         if self.instance_key.key_id in named:
@@ -1763,7 +1840,12 @@ class Pep:
             return held
         part = replace(part, trust_id=read.fingerprint)
         if held is None:
-            return part
+            # SI5: over a record no copy of which is taken, each install sequence starts at the witness's floor
+            floors = self.installed.floors()
+            if part.trust_seq < floors[install.TRUST]:
+                raise PepRefused("dist:trust-replay: the anchor's install trust sequence is below the PEP's sequence "
+                                 "floor (SI5)")
+            return replace(part, seqs={kind: max(part.seqs[kind], floors[kind]) for kind in install.SET_KINDS})
         if part.trust_seq < held.trust_seq:
             raise PepRefused("dist:trust-replay: the anchor's install trust sequence is below the PEP's (IS6)")
         same = (dict(part.keys), dict(part.operators), part.threshold) == (dict(held.keys), dict(held.operators),
@@ -1809,7 +1891,11 @@ class Pep:
             self.adapter.deactivate(POLICY_LAPSED)
         except Exception as error:  # noqa: BLE001 - P5: never provisioned over a runtime that still runs a release
             raise PepRefused(f"the runtime does not withdraw, so the PEP is not provisioned over it (P5): {error}") from None
+        # SI7: the runtime runs nothing now, so memory holds no release before any file step that may fail
+        self.active = self.previous = self.staged = None
         self.reconciling, self.retry_runtime, self.due = None, False, None
+        install.make_private([self.dir, self.installed.copy])        # SI6: a provisioning sets the modes again
+        self.exposed = []
         if self.stream and self.floor.seq > 0:
             self.installed.mark_stream(self.stream)                 # L2: a stream committed on before the mark was kept
         for name in ("active.json", "staged.json", "pending.json", "fresh.json"):
@@ -1830,9 +1916,8 @@ class Pep:
             self.installed.clear()
         else:
             self.installed.mark(install=True)                        # IS9: before the first statement is applied
-            self.installed.staged = {}
+            self.installed.save_staged({}, keep=False)  # P4, IS4: no statement staged before is read beside the new record
             self.installed.save(new_record)
-            self.installed.save_staged()
             # IS10: a provisioning that keeps the install sequences keeps a lost ceiling lost (P4, IS6)
             self.installed.ceiling_lost = self.installed.ceiling_lost and self.installed.named_lost(new_record)
         sent = len(self.outbox)

@@ -365,12 +365,20 @@ def atomic_write(path, data: str, encoding: str = "utf-8") -> None:
     os.replace(tmp, path)
 
 
-def atomic_write_bytes(path, data: bytes) -> None:
-    """`atomic_write` for bytes: the old file or the new one, never a torn one."""
+def atomic_write_bytes(path, data: bytes, mode: Optional[int] = None) -> None:
+    """`atomic_write` for bytes: the old file or the new one, never a torn one. `mode` given, the file has that mode
+    from before its first byte is written, whatever the umask."""
     path = os.fspath(path)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     tmp = f"{path}.tmp"
-    with open(tmp, "wb") as f:
+    if mode is None:
+        handle = open(tmp, "wb")
+    else:
+        descriptor = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        if os.name != "nt":
+            os.fchmod(descriptor, mode)
+        handle = os.fdopen(descriptor, "wb")
+    with handle as f:
         f.write(data)
         f.flush()
         os.fsync(f.fileno())

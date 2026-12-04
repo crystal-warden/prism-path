@@ -428,6 +428,10 @@ fixed_string!(
 fixed_string!(StagedSetsFormat = "prismpath.dist-install-staged/1");
 fixed_string!(MarksFormat = "prismpath.dist-marks/1");
 fixed_string!(
+    /// SI2: the signed witness of the install state.
+    WitnessFormat = "prismpath.dist-witness/1"
+);
+fixed_string!(
     /// AF10: the layout document a table kind is built with, and AF8 the rate counts (`floor`).
     LayoutFormat = "prismpath.dist-layout/1"
 );

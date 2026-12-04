@@ -702,6 +702,7 @@ class Book:
     rules: Dict[str, List[int]] = field(default_factory=dict)
     answers: List[int] = field(default_factory=lambda: [0, 0])
     open: List[dict] = field(default_factory=list)
+    lost: bool = False              # SI11, AF8: no copy reads, so every window starts spent, as in the C core
 
     @classmethod
     def load(cls, paths: Tuple[str, str]) -> "Book":
@@ -715,7 +716,14 @@ class Book:
                            [dict(one) for one in doc["open"]])
             except (OSError, Refused, KeyError, TypeError, ValueError):
                 continue
-        return cls(paths)
+        return cls(paths, lost=True)
+
+    @classmethod
+    def begin(cls, paths: Tuple[str, str]) -> None:
+        """SI11: the first book of a PEP, written when its action floor is applied and none is there, so a book no copy
+        of which reads later is one that was lost and starts spent."""
+        if not any(os.path.exists(path) for path in paths):
+            cls(paths).save()
 
     def save(self) -> None:
         data = canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": RATES_FORMAT, "answers": self.answers,
@@ -734,18 +742,30 @@ class Book:
             return [now, 0]
         return [start, count]
 
-    def spend(self, rule: str, rate: Mapping[str, int], now: int) -> Optional[Tuple[int, int]]:
-        """AF8: count one override of `rule` under `rate`, durably, and answer (window start, count after it), or None
-        when the rate is spent and nothing was counted."""
+    def count(self, rule: str, rate: Mapping[str, int], now: int) -> Optional[Tuple[int, int]]:
+        """AF8: count one override of `rule` under `rate` in memory, and answer (window start, count after it), or None
+        when the rate is spent. A lost book starts each window spent at `now` (SI11 item 4). `save` makes it durable,
+        which the floor does after its receipt is (SI11 item 2)."""
+        if self.lost and rule not in self.rules:
+            self.rules[rule] = [now, rate["allows"]]
         start, count = self._window(self.rules.get(rule, [0, 0]), rate, now)
         if count >= rate["allows"]:
             return None
         self.rules[rule] = [start, count + 1]
-        self.save()
         return start, count + 1
+
+    def spend(self, rule: str, rate: Mapping[str, int], now: int) -> Optional[Tuple[int, int]]:
+        """AF8: count one override of `rule` under `rate`, durably, and answer (window start, count after it), or None
+        when the rate is spent and nothing was counted."""
+        counted = self.count(rule, rate, now)
+        if counted is not None:
+            self.save()
+        return counted
 
     def spend_answer(self, rate: Mapping[str, int], now: int) -> Optional[Tuple[int, int]]:
         """OP4: count one operator `allow` for the whole PEP, durably, or None past the rate."""
+        if self.lost and self.answers == [0, 0]:
+            self.answers = [now, rate["allows"]]                       # SI11: a lost book starts spent
         start, count = self._window(self.answers, rate, now)
         if count >= rate["allows"]:
             return None

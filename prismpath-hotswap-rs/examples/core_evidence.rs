@@ -44,6 +44,52 @@ const ROOT_DOMAIN: &[u8] = b"prismpath.core-run-root/2\x00";
 const OLD_ROOT_FORMATS: [&str; 1] = ["prismpath.core-run-root/1"];
 const ROOT_MEMBERS: [&str; 10] = ["format", "log", "root", "leaves", "time_us", "trigger", "key_id", "public_key", "policy", "sig"];
 const FILES: [&str; 7] = ["run.json", "cases.jsonl", "images.jsonl", "receipts.jsonl", "receipts.roots.jsonl", "authority.pub", "instance.pub"];
+/// SI10: a run of a home that follows a stream carries the home's trust anchor in place of authority.pub, and each image
+/// attestation is the sealed `policy.core` envelope the anchor's authority keys signed.
+const STREAM_FILES: [&str; 7] = ["run.json", "cases.jsonl", "images.jsonl", "receipts.jsonl", "receipts.roots.jsonl", "anchor.json", "instance.pub"];
+const RELEASE_IMAGE_FORMAT: &str = "prismpath.core-image-release/1";
+/// SI10, RC4: a floor answered run's attestation, the action floor's install statement.
+const INSTALL_IMAGE_FORMAT: &str = "prismpath.core-image-install/1";
+
+/// SI10: the attestation is a sealed `policy.core` envelope over `image`, signed at the anchor's threshold by its
+/// authority keys.
+fn check_release_image(case_id: &str, image: &[u8], attestation: &Doc, anchor_raw: &[u8]) -> Result<(), String> {
+    use prismpath_hotswap_rs::dist::{envelope, install, trust, ArtifactKind, AUTHORITY};
+    let format = str_of(attestation, "format")?;
+    if (format != RELEASE_IMAGE_FORMAT && format != INSTALL_IMAGE_FORMAT) || str_of(attestation, "case")? != case_id
+        || str_of(attestation, "image_sha256")? != sha256_hex(image)
+    {
+        return Err(format!("case {case_id}: the image attestation does not match the image"));
+    }
+    let sealed = unhex(str_of(attestation, "sealed")?)?;
+    let (envelope_bytes, entries) = envelope::unseal(&sealed).map_err(|refused| format!("case {case_id}: {refused}"))?;
+    let read = envelope::read(envelope_bytes).map_err(|refused| format!("case {case_id}: {refused}"))?;
+    if read.body_sha256.to_string() != sha256_hex(image) {
+        return Err(format!("case {case_id}: the sealed envelope is not the release of this image"));
+    }
+    let anchor = trust::read_anchor(anchor_raw).map_err(|refused| format!("anchor.json: {refused}"))?;
+    if format == INSTALL_IMAGE_FORMAT {
+        // the action floor's install statement, signed at the install threshold by the install keys the anchor pins
+        let floor_core = read.artifact == ArtifactKind::InstallFloor
+            && install::install_meta(&read).is_some_and(|meta| meta.as_name == install::AsName::Artifact(ArtifactKind::PolicyCore));
+        if !floor_core {
+            return Err(format!("case {case_id}: the sealed envelope is not the action floor of this image"));
+        }
+        let signed = anchor.install.as_ref().is_some_and(|part| part.counting(&entries, &envelope::signed_message(envelope_bytes)).cause.is_none());
+        if !signed {
+            return Err(format!("case {case_id}: the image is not signed by the anchor's install keys"));
+        }
+        return Ok(());
+    }
+    if read.artifact != ArtifactKind::PolicyCore {
+        return Err(format!("case {case_id}: the sealed envelope is not the release of this image"));
+    }
+    let store = anchor.store();
+    if store.counting(&entries, &envelope::signed_message(envelope_bytes), AUTHORITY).cause.is_some() {
+        return Err(format!("case {case_id}: the image is not signed by the anchor's authority keys"));
+    }
+    Ok(())
+}
 
 struct Case {
     id: String,
@@ -1271,7 +1317,8 @@ fn normal(decision: &serde_json::Value) -> Vec<String> {
 }
 
 fn verify(run: &Path, options: &Options) -> Result<String, String> {
-    for name in FILES {
+    let stream = run.join("anchor.json").exists() && !run.join("authority.pub").exists();
+    for name in if stream { STREAM_FILES } else { FILES } {
         if !run.join(name).exists() {
             return Err(format!("the run has no {name}"));
         }
@@ -1286,7 +1333,7 @@ fn verify(run: &Path, options: &Options) -> Result<String, String> {
     let decider = str_of(&manifest, "decider")?.to_string();
 
     // the keys: pinned when the reader names them, else the ones the run carries
-    let (authority_raw, instance_raw) = (read("authority.pub")?, read("instance.pub")?);
+    let (authority_raw, instance_raw) = (read(if stream { "anchor.json" } else { "authority.pub" })?, read("instance.pub")?);
     for (pin, raw, role) in [(&options.pin_authority, &authority_raw, "authority"), (&options.pin_instance, &instance_raw, "instance")] {
         if let Some(pin) = pin {
             if &std::fs::read(pin).map_err(|error| error.to_string())? != raw {
@@ -1327,6 +1374,13 @@ fn verify(run: &Path, options: &Options) -> Result<String, String> {
     }
     for (case, line) in cases.iter().zip(&image_lines) {
         let attestation = canon2::read(line).map_err(|error| format!("images.jsonl: {error}"))?;
+        if stream {
+            if canon2::write(&attestation).ok().as_deref() != Some(*line) {
+                return Err(format!("case {}: the image attestation does not match the image", case.id));
+            }
+            check_release_image(&case.id, &case.image, &attestation, &authority_raw)?;
+            continue;
+        }
         let mut signed = IMAGE_DOMAIN.to_vec();
         signed.extend(&case.image);
         let sound = canon2::write(&attestation).ok().as_deref() == Some(*line)

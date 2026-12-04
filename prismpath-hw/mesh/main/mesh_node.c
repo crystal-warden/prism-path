@@ -68,6 +68,23 @@ static void mesh_read_parts(mesh_node *node) {
         char name[8];
         mesh_name(name, part);
         int held = 0, read = 0;
+        if (part == PP_PART_ANCHOR) { /* SI3: the copy whose witness counts with the highest gen, not the first */
+            static uint8_t copies[2][PP_PART_PACKED_MAX];
+            const uint8_t *bytes[2] = {NULL, NULL};
+            size_t lens[2] = {0, 0};
+            for (int medium = 0; medium < 2; medium++) {
+                size_t n = PP_PART_PACKED_MAX;
+                int got = node->store.get(node->store.context, medium, name, copies[medium], &n);
+                if (got == 1) continue;
+                held = 1;
+                if (got == 0) bytes[medium] = copies[medium], lens[medium] = n;
+                else bytes[medium] = (const uint8_t *)"", lens[medium] = 0;
+            }
+            if (held) read = pp_durable_unpack_anchor(d, bytes, lens, 2, node->config.instance_seed) == 0;
+            if (!held) pp_durable_unpack(d, part, NULL, 0);
+            if (held) parts_held |= part;
+            continue;
+        }
         for (int medium = 0; medium < ((part & PP_PART_COPIED) ? 2 : 1) && !read; medium++) {
             size_t n = PP_PART_PACKED_MAX;
             int got = node->store.get(node->store.context, medium, name, node->packed, &n);

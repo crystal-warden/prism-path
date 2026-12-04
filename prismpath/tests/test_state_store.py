@@ -214,8 +214,9 @@ def test_a_whole_life_of_a_pep_syncs_as_it_always_did(tmp_path, syncs):
     """Provisioning and two commits on a host PEP, every write of the PEP counted together (documents, blobs,
     the trust store, the audit log, the host's own files)."""
     counts, point = _measure(syncs, lambda: _dist.HostPep(tmp_path))
-    assert counts == (12, 10), "provisioning"
-    assert _measure(syncs, lambda: point.commit(_dist.image(5), seq=1))[0] == (26, 21), "first commit"
+    # SI2, SI4: provisioning writes the witness in two copies, twice, and the first commit marks the stream in it
+    assert counts == (16, 14), "provisioning"
+    assert _measure(syncs, lambda: point.commit(_dist.image(5), seq=1))[0] == (28, 23), "first commit"
     assert _measure(syncs, lambda: point.commit(_dist.image(7), seq=2))[0] == (23, 19), "second commit"
 
 

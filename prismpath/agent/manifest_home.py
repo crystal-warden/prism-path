@@ -34,8 +34,8 @@ never loosen them. A home that follows a stream runs `DEFAULT` with the points i
 
 A requirement stricter than the default moves `zone_reach` from `protected` to `unknown`, which narrows only a policy
 that decides `unknown` no more permissively than `protected` (`zone_dominance`); `init` refuses one that does not.
-`loosened` names what one set of terms allows that another does not, for `init` to say when it records a manifest
-whose terms are wider than the recorded ones.
+`loosened` names what one set of terms allows that another does not; `init` refuses a non empty list unless the owner
+names each key with `--accept-loosening`, and records the accepted keys in the signed manifest floor.
 """
 from __future__ import annotations
 
@@ -196,14 +196,16 @@ def refusals(manifest, files: Dict[str, bytes], image: bytes, *, held: Tuple[str
 
 
 RANK = {"likely": 0, "certain": 1}
+LOOSENING_KEYS = ("unverified", "cc_required_certainty", "cc_engine_agreement", "cc_protected",
+                  "egress_hosts", "max_processes", "local_model", "points")
 
 
 def loosened(old: Terms, new: Terms) -> List[str]:
     """What `new` allows that `old` does not, by key: a weaker required certainty or fewer engines (a protected answer
     that read `unknown` reads `protected` again, which widens a policy that decides `protected` more permissively), a
     protected name dropped, a host added, a higher process limit or none where there was one, a local model route that
-    is new or another, other points. An empty list when `new` allows nothing more. `init` reports it and records the new
-    terms all the same: whether a home refuses a looser manifest is the owner's call, not this function's."""
+    is new or another, other points. An empty list when `new` allows nothing more. `init` refuses a non empty list
+    unless the owner names every key with `--accept-loosening`."""
     found = []
     if RANK.get(new.required_certainty, 1) < RANK.get(old.required_certainty, 1):
         found.append("cc_required_certainty")
@@ -253,16 +255,19 @@ def recorded_path(home: Path) -> Optional[Path]:
 FLOOR_FILE = "manifest.floor.json"
 FLOOR_FORMAT = "prismpath.manifest-floor/1"
 FLOOR_DOMAIN = b"prismpath.manifest-floor/1\x00"
+FLOOR_KEYS = frozenset({"format", "streams", "generation", "current", "sig"})
 
 
 @dataclass(frozen=True)
 class Floor:
     """The home's witness of its manifests, signed with its authority key (`FLOOR_FILE`): the highest seq recorded for
-    each stream, a generation every write raises, and the `manifest_sha256` in force, "" once the home moved on to a
-    policy that is no manifest's. A home that holds one has held a manifest."""
+    each stream, a generation every write raises, the `manifest_sha256` in force ("" once the home moved on to a
+    policy that is no manifest's), and any loosening keys the owner accepted when recording it. A home that holds one
+    has held a manifest."""
     streams: Dict[str, int]
     generation: int
     current: str
+    accepted_loosening: Tuple[str, ...] = ()
 
 
 def read_floor(home: Path) -> Optional[Floor]:
@@ -276,13 +281,17 @@ def read_floor(home: Path) -> Optional[Floor]:
     try:
         doc = canon2.loads(path.read_bytes().rstrip(b"\n"))
         body = {k: v for k, v in doc.items() if k != "sig"}
-        if doc.get("format") != FLOOR_FORMAT or set(doc) != {"format", "streams", "generation", "current", "sig"}:
+        if doc.get("format") != FLOOR_FORMAT or not (FLOOR_KEYS <= set(doc) <= FLOOR_KEYS | {"accepted_loosening"}):
             raise ValueError("not a manifest floor")
         authority, _key_id = policy_pack.load_public(_authority(home)[1])
         authority.verify(bytes.fromhex(doc["sig"]), FLOOR_DOMAIN + canon2.dumps(body))
         streams, generation, current = doc["streams"], doc["generation"], doc["current"]
+        accepted = doc.get("accepted_loosening", [])
         if not (isinstance(streams, dict) and all(isinstance(k, str) and type(v) is int for k, v in streams.items())
-                and type(generation) is int and isinstance(current, str)):
+                and type(generation) is int and isinstance(current, str)
+                and isinstance(accepted, list) and all(isinstance(k, str) and k in LOOSENING_KEYS for k in accepted)
+                and len(accepted) == len(set(accepted))
+                and ("accepted_loosening" not in doc or len(accepted) > 0)):
             raise ValueError("a member of the wrong form")
     except ManifestHomeError:
         raise
@@ -290,7 +299,7 @@ def read_floor(home: Path) -> Optional[Floor]:
         raise ManifestHomeError(f"the home's manifest floor {path} does not verify ({type(error).__name__}), so "
                                 f"nothing the home holds can be told current; record a policy with `prismpath agent "
                                 f"init --policy FILE --reset-floor`, which discards the floor") from None
-    return Floor(dict(streams), generation, current)
+    return Floor(dict(streams), generation, current, tuple(accepted))
 
 
 def floor(home: Path) -> Dict[str, int]:
@@ -307,20 +316,26 @@ def next_generation(held: Optional[Floor], attested_generation: int = 1) -> int:
 
 
 def write_floor(home: Path, current: str, generation: int, stream: Optional[str] = None, seq: Optional[int] = None,
-                held: Optional[Floor] = None) -> Floor:
+                held: Optional[Floor] = None, accepted_loosening: Tuple[str, ...] = ()) -> Floor:
     """Write the floor, signed with the home's authority key: `current` in force at `generation` (the attestation
-    written just before carries the same), the stream's seq raised to `seq` (it never falls). `held` is the floor it
-    replaces, read before any write; none after a reset."""
+    written just before carries the same), the stream's seq raised to `seq` (it never falls), and any
+    `accepted_loosening` keys the owner acknowledged for this write. `held` is the floor it replaces, read before any
+    write; none after a reset."""
     from prismpath.kernel import canon2
     from prismpath.onion import keys as onion_keys
     streams = dict(held.streams) if held is not None else {}
     if stream is not None and seq is not None and streams.get(stream, 0) < seq:
         streams[stream] = seq
-    body = {"current": current, "format": FLOOR_FORMAT, "generation": generation, "streams": streams}
+    accepted = tuple(dict.fromkeys(accepted_loosening))
+    if any(key not in LOOSENING_KEYS for key in accepted):
+        raise ManifestHomeError("unknown loosening key in manifest floor")
+    body: Dict[str, object] = {"current": current, "format": FLOOR_FORMAT, "generation": generation, "streams": streams}
+    if accepted:
+        body["accepted_loosening"] = list(accepted)
     signer = onion_keys.load_signer(_authority(home)[0])
     doc = {**body, "sig": signer.sign(FLOOR_DOMAIN + canon2.dumps(body)).hex()}
     _atomic(Path(home) / FLOOR_FILE, canon2.dumps(doc) + b"\n")
-    return Floor(streams, generation, current)
+    return Floor(streams, generation, current, accepted)
 
 
 def held_manifest(home: Path) -> bool:
@@ -594,7 +609,8 @@ def write_zones(home: Path, image: bytes, names: List[str]) -> Path:
         generation = next_generation(held)
         attest(home, image, new.sha256, generation)
         final = install(home, staging)
-        write_floor(home, new.sha256, generation, new.stream, new.seq, held)   # the copy from before is refused
+        write_floor(home, new.sha256, generation, new.stream, new.seq, held,
+                    accepted_loosening=held.accepted_loosening if held is not None else ())   # the copy from before is refused
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)

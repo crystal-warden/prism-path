@@ -35,7 +35,8 @@ DEFAULT_RULES = (POLICY / "agent_default.rules.md").read_text(encoding="utf-8")
 SIGNERS = [_dist.GEN.test_key("A")]
 WRITE_ALLOW = '-> allow: when tool in ["list_dir", "read_file", "write_file", "delete_path"] and path_scope == "workspace"'
 CC_FIELDS = ("field.cc_certainty: category none|likely|certain|unknown\n"
-             "field.cc_engine_agreement: int min=0 max=63\n")
+             "field.cc_engine_agreement: int min=0 max=63\n"
+             "field.cc_engine_disagreement: int min=0 max=63\n")
 
 
 def variant(fields: str = "", write_when: str = "", before: str = "") -> str:
@@ -197,9 +198,10 @@ def home(tmp_path, monkeypatch):
     return tmp_path
 
 
-def init(home, policy=None):
+def init(home, policy=None, accept_loosening=None):
     out = __import__("io").StringIO()
-    code = commands.init(home / "ws", yes=True, as_json=True, out=out, policy=None if policy is None else str(policy))
+    code = commands.init(home / "ws", yes=True, as_json=True, out=out, policy=None if policy is None else str(policy),
+                         accept_loosening=accept_loosening)
     assert code == 0
     return json.loads(out.getvalue())
 
@@ -284,7 +286,7 @@ def test_recording_a_starter_after_a_manifest_forgets_the_manifest(home):
 
 def test_init_says_what_a_new_manifest_loosens(home):
     init(home, write_manifest(home / "src", cc_engine_agreement="2"))
-    report = init(home, write_manifest(home / "src2"))
+    report = init(home, write_manifest(home / "src2"), accept_loosening=["cc_engine_agreement"])
     assert report["manifest"]["loosened"] == ["cc_engine_agreement"]
 
 
@@ -337,7 +339,8 @@ class FakeCloud:
 
     def facts(self, change, budget_s):
         reach, names = self.reach_names(change.raw_path)
-        return Evidence({"zone_reach": reach, "cc_certainty": "likely", "cc_engine_agreement": 0}, names, "", {})
+        return Evidence({"zone_reach": reach, "cc_certainty": "likely", "cc_engine_agreement": 0,
+                         "cc_engine_disagreement": 0}, names, "", {})
 
 
 @pytest.fixture
@@ -348,7 +351,7 @@ def fake_cloud(monkeypatch, tmp_path):
            "policy_sha256": ""}
     monkeypatch.setattr(zones, "load", lambda home, image, workspace=None: dict(doc))
     monkeypatch.setattr(zones, "contextcloud_executable", lambda env=None: "/bin/true")
-    monkeypatch.setattr(zones, "_host_write", lambda home, image: False)
+    monkeypatch.setattr(zones, "profile_writes_host", lambda home, image: False)
     monkeypatch.setattr(zones, "ContextCloudZones", FakeCloud)
     FakeCloud.built = []
     return FakeCloud
@@ -371,7 +374,7 @@ def test_the_floor_reads_a_zone_with_the_releases_requirements_and_cannot_overri
     asked = []
     image = policy_source.read_image_bytes((POLICY / "agent_default.core.json").read_bytes())
     monkeypatch.setattr(agent_home, "floor_image", lambda home: image)
-    monkeypatch.setattr(agent_home, "ask_floor", lambda home, request: asked.append(request) or None)
+    monkeypatch.setattr(agent_home, "ask_floor", lambda home, request, **_named: asked.append(request) or None)
     call = {"tool": "write_file", "args": {"path": str(home / "ws" / "keys.py"), "content": "x"}}
     for terms, want in ((manifest_home.DEFAULT, ("protected", "keys")),
                         (manifest_home.Terms(engine_agreement=2), ("unknown", "")),
@@ -393,8 +396,11 @@ class Answers:
 
     def facts(self, change, budget_s):
         self.calls.append(change.raw_path)
-        reach, certainty, agreement = self.table[Path(change.raw_path).name]
-        return Evidence({"zone_reach": reach, "cc_certainty": certainty, "cc_engine_agreement": agreement},
+        row = self.table[Path(change.raw_path).name]
+        reach, certainty, agreement = row[:3]
+        disagreement = row[3] if len(row) > 3 else 0
+        return Evidence({"zone_reach": reach, "cc_certainty": certainty, "cc_engine_agreement": agreement,
+                         "cc_engine_disagreement": disagreement},
                         frozenset(), "", {})
 
     def reach(self, raw, config=None):
@@ -407,33 +413,37 @@ def _write(ws, name):
 
 
 def test_the_classifier_reads_the_cc_fields_off_the_point(tmp_path):
-    point = Answers({"a.py": ("none", "none", 0), "b.py": ("protected", "certain", 1)})
+    point = Answers({"a.py": ("none", "none", 0, 0), "b.py": ("protected", "certain", 1, 0)})
     policy = Policy(policy_source.compile_full(CC_RULES).image, ("contextcloud",))
     allowed = claude_code.evaluate(_write(tmp_path, "a.py"), {}, policy, point)
-    assert (allowed.reading["cc_certainty"], allowed.reading["cc_engine_agreement"]) == ("none", 0)
+    assert (allowed.reading["cc_certainty"], allowed.reading["cc_engine_agreement"],
+            allowed.reading["cc_engine_disagreement"]) == ("none", 0, 0)
     assert allowed.decision.kind == "allow"
     held = claude_code.evaluate(_write(tmp_path, "b.py"), {}, policy, point)
     assert (held.reading["zone_reach"], held.reading["cc_certainty"]) == ("protected", "certain")
     assert held.decision.kind != "allow"
     starter = Policy(policy_source.read_image_bytes((POLICY / "agent_default.core.json").read_bytes()))
     plain = claude_code.evaluate(_write(tmp_path, "a.py"), {}, starter, point)
-    assert "cc_certainty" not in plain.reading and "cc_engine_agreement" not in plain.reading
+    assert "cc_certainty" not in plain.reading and "cc_engine_agreement" not in plain.reading \
+        and "cc_engine_disagreement" not in plain.reading
 
 
 def test_zone_evidence_asks_each_path_once_and_combines_toward_unknown(tmp_path):
     config = classifier.Config.for_workspace(str(tmp_path), zones=Answers({
-        "a": ("none", "none", 3), "b": ("protected", "likely", 1), "c": ("unknown", "unknown", 0)}))
+        "a": ("none", "none", 3, 0), "b": ("protected", "likely", 1, 0), "c": ("unknown", "unknown", 0, 63)}))
     reading = {"tool": "run_command", "command_class": "mutating"}
     both = classifier.zone_evidence({"tool": "run_command", "args": {"argv": ["rm", "a", "b"]}}, reading, config)
-    assert both == {"zone_reach": "protected", "cc_certainty": "unknown", "cc_engine_agreement": 0}   # they disagree
+    assert both == {"zone_reach": "protected", "cc_certainty": "unknown", "cc_engine_agreement": 0,
+                    "cc_engine_disagreement": 0}   # agreement/certainty disagree, disagreement agrees (0)
     assert config.zones.calls == ["a", "b"]
     three = classifier.zone_evidence({"tool": "run_command", "args": {"argv": ["rm", "a", "b", "c"]}}, reading, config)
-    assert three == {"zone_reach": "protected", "cc_certainty": "unknown", "cc_engine_agreement": 0}
+    assert three == {"zone_reach": "protected", "cc_certainty": "unknown", "cc_engine_agreement": 0,
+                     "cc_engine_disagreement": 63}
     assert classifier.zone_evidence({"tool": "read_file", "args": {"path": "a"}}, {"tool": "read_file"}, config) == \
-        {"zone_reach": "none", "cc_certainty": "none", "cc_engine_agreement": 0}
-    broken = classifier.Config.for_workspace(str(tmp_path), zones=Answers({"a": ("none", "nonsense", 0)}))
+        {"zone_reach": "none", "cc_certainty": "none", "cc_engine_agreement": 0, "cc_engine_disagreement": 0}
+    broken = classifier.Config.for_workspace(str(tmp_path), zones=Answers({"a": ("none", "nonsense", 0, 0)}))
     assert classifier.zone_evidence({"tool": "write_file", "args": {"path": "a"}}, {"tool": "write_file"}, broken) == \
-        {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0}
+        {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0, "cc_engine_disagreement": 63}
 
 
 # ------------------------------------------------------------------------------------------- the run flags and the mark
@@ -544,7 +554,7 @@ def test_a_crash_between_the_attestation_and_the_copy_refuses(home, monkeypatch)
                                                                                       cc_engine_agreement="2")))
     monkeypatch.setattr(manifest_home, "install", real_install)    # not monkeypatch.undo, which undoes the home too
     assert _denied(home)
-    init(home, home / "b" / "m.policy.md")                                    # recording it again mends the home
+    init(home, home / "b" / "m.policy.md", accept_loosening=["unverified"])      # recording it again mends the home
     assert not _denied(home)
     (agent / manifest_home.MANIFEST_DIR).rename(agent / (manifest_home.MANIFEST_DIR + ".old"))   # between the renames
     assert _denied(home)
@@ -565,9 +575,9 @@ def test_plain_init_in_a_home_whose_manifest_ended_changes_nothing(home, monkeyp
 
 
 def test_a_starter_over_a_manifest_names_what_it_loosens(home):
-    """S4: recording a starter drops the manifest's terms, and init says which."""
+    """S4: recording a starter drops the manifest's terms, and init refuses until each key is accepted."""
     init(home, write_manifest(home / "src", cc_engine_agreement="2", max_processes="8"))
-    report = init(home, "strict")
+    report = init(home, "strict", accept_loosening=["cc_engine_agreement", "max_processes"])
     assert report["policy"]["loosened"] == ["cc_engine_agreement", "max_processes"]
     assert "manifest" not in report
 
@@ -708,7 +718,7 @@ def test_a_starter_recorded_during_a_run_stops_the_proxy_and_the_gate(home):
     init(home, write_manifest(home / "src", cc_protected="keys"))
     agent = commands.config_dir()
     governor, gate = _governor_and_gate(home, agent)
-    init(home, "strict")
+    init(home, "strict", accept_loosening=["cc_protected"])
     outcome = governor.decide(WRITE)
     assert outcome.kind == "refuse" and "another policy" in outcome.failure
     assert gate("api.example.com:443") == (False, "policy-lapsed")
@@ -744,7 +754,7 @@ def test_the_floor_is_a_signed_witness(home):
     with pytest.raises(commands.AgentError) as raised:
         commands.load_checked(agent)
     assert "signed floor" in str(raised.value) and _denied(home)
-    init(home, starter / "agent_default.policy.md")                          # mended
+    init(home, starter / "agent_default.policy.md", accept_loosening=["unverified"])     # mended
     # B1f: the copy and attestation from before a zones set, at the same seq
     before = agent.parent / "before-zones"
     shutil.copytree(agent / manifest_home.MANIFEST_DIR, before / "manifest")
@@ -761,7 +771,7 @@ def test_the_floor_is_a_signed_witness(home):
 
 def test_a_home_that_left_its_manifest_on_purpose_runs_its_starter(home):
     init(home, write_manifest(home / "src", cc_engine_agreement="2"))
-    init(home, "strict")
+    init(home, "strict", accept_loosening=["cc_engine_agreement"])
     agent = commands.config_dir()
     assert manifest_home.read_floor(agent).current == ""
     assert manifest_home.terms(agent, commands.load_checked(agent)[0].image) == manifest_home.DEFAULT
@@ -832,7 +842,7 @@ def test_replacing_a_manifest_that_ended_says_what_it_loosens(home, monkeypatch)
     init(home, write_manifest(home / "src", valid_days="1", cc_engine_agreement="2", max_processes="4"))
     later = __import__("time").time() + 3 * 86400
     monkeypatch.setattr(manifest_home.time, "time", lambda: later)
-    report = init(home, "default")
+    report = init(home, "default", accept_loosening=["unverified", "cc_engine_agreement", "max_processes"])
     assert report["policy"]["loosened"] == ["unverified", "cc_engine_agreement", "max_processes"]
 
 
@@ -861,8 +871,13 @@ def test_a_floor_that_does_not_verify_changes_nothing_until_it_is_reset(home, ca
     with pytest.raises(commands.AgentError):                       # a reset needs a policy named
         commands.init(home / "ws", yes=True, as_json=True, reset_floor=True)
     assert _files(agent) == before
+    with pytest.raises(commands.AgentError) as raised:              # reset still refuses unaccepted loosening
+        commands.init(home / "ws", yes=True, as_json=True, policy="default", reset_floor=True)
+    assert "--accept-loosening unverified" in str(raised.value) and "--accept-loosening cc_engine_agreement" in str(raised.value)
+    assert _files(agent) == before
     out = __import__("io").StringIO()
-    assert commands.init(home / "ws", yes=True, as_json=True, out=out, policy="default", reset_floor=True) == 0
+    assert commands.init(home / "ws", yes=True, as_json=True, out=out, policy="default", reset_floor=True,
+                         accept_loosening=["unverified", "cc_engine_agreement"]) == 0
     assert json.loads(out.getvalue())["policy"]["loosened"][0] == "unverified"
     assert not _denied(home)
     assert manifest_home.read_floor(agent).current == ""
@@ -953,7 +968,8 @@ def test_no_producer_gives_a_reading_the_never_produced_rows_exclude(tmp_path):
                 raise RuntimeError("x")
             return Evidence({"zone_reach": rng.choice(["none", "protected", "unknown", "x"]),
                              "cc_certainty": rng.choice(["none", "likely", "certain", "unknown", "x"]),
-                             "cc_engine_agreement": rng.choice([0, 1, 2, 63, 64, True])}, frozenset(), "", {})
+                             "cc_engine_agreement": rng.choice([0, 1, 2, 63, 64, True]),
+                             "cc_engine_disagreement": rng.choice([0, 1, 2, 63, 64, True])}, frozenset(), "", {})
     words = ["ls", "cat", "rm", "-rf", "a.py", "d", "../x", "/etc/passwd", "git", "push", "status", "commit", "curl",
              "http://e.com", "pip", "install", "pkill", "python", "kill", "1", "make", "bash", "-c", ">", "|", "&&",
              ";", "$(", ")", "*", "mv", "cp", "touch", "sed", "-i", "find", "-delete", "tee", "chmod", "env", "xargs",
@@ -1015,3 +1031,202 @@ def test_no_producer_gives_a_reading_the_never_produced_rows_exclude(tmp_path):
                 for field, empty, gate, values in rows
                 if field in reading and gate in reading and reading[field] != empty and reading[gate] not in values]
     assert excluded == [] and len(produced) > 1000
+
+
+# ------------------------------------------------------------------------------------------- B-0029: refuse looser terms
+def _tree(agent):
+    return (_files(agent), sorted(p.relative_to(agent).as_posix() for p in agent.rglob("*")))
+
+
+def test_init_refuses_a_looser_manifest_without_accept_loosening_and_changes_nothing(home):
+    """A looser manifest is refused unless every loosened key is named, and a refusal leaves the home byte for byte unchanged."""
+    init(home, write_manifest(home / "m1", cc_engine_agreement="2", max_processes="8", cc_protected="keys"))
+    agent = commands.config_dir()
+    before = _tree(agent)
+    looser = write_manifest(home / "m2", seq=2, cc_protected="keys")
+    # nothing accepted: refused, names both missing keys and exact flags
+    with pytest.raises(commands.AgentError) as raised:
+        commands.init(home / "ws", yes=True, as_json=True, policy=str(looser))
+    msg = str(raised.value)
+    assert "cc_engine_agreement" in msg and "max_processes" in msg
+    assert "--accept-loosening cc_engine_agreement --accept-loosening max_processes" in msg
+    assert "nothing was changed" in msg
+    assert _tree(agent) == before
+    # partial acceptance: still refused, names missing key and exact flags
+    with pytest.raises(commands.AgentError) as raised:
+        commands.init(home / "ws", yes=True, as_json=True, policy=str(looser),
+                      accept_loosening=["cc_engine_agreement"])
+    msg = str(raised.value)
+    assert "missing: max_processes" in msg
+    assert "--accept-loosening cc_engine_agreement --accept-loosening max_processes" in msg
+    assert _tree(agent) == before
+    # wrong key: still refused
+    with pytest.raises(commands.AgentError):
+        commands.init(home / "ws", yes=True, as_json=True, policy=str(looser),
+                      accept_loosening=["cc_protected"])
+    assert _tree(agent) == before
+    # unknown key: refused before touching the home
+    with pytest.raises(commands.AgentError) as raised:
+        commands.init(home / "ws", yes=True, as_json=True, policy=str(looser),
+                      accept_loosening=["bogus_key"])
+    assert "bogus_key" in str(raised.value) and _tree(agent) == before
+    # both keys accepted (in reverse order): succeeds and signs acceptance in manifest floor
+    report = init(home, looser, accept_loosening=["max_processes", "cc_engine_agreement"])
+    assert report["manifest"]["loosened"] == ["cc_engine_agreement", "max_processes"]
+    floor = manifest_home.read_floor(agent)
+    assert floor is not None and floor.accepted_loosening == ("cc_engine_agreement", "max_processes")
+    # status shows the signed acceptance in both JSON and text
+    out_json = __import__("io").StringIO()
+    assert commands.status(home / "ws", as_json=True, out=out_json) == 0
+    status_doc = json.loads(out_json.getvalue())
+    assert status_doc["policy"]["accepted_loosening"] == ["cc_engine_agreement", "max_processes"]
+    assert status_doc["policy"]["floor_generation"] == floor.generation
+    out_text = __import__("io").StringIO()
+    assert commands.status(home / "ws", as_json=False, out=out_text) == 0
+    assert "accepted loosening: cc_engine_agreement, max_processes" in out_text.getvalue()
+    # a later different loosening is not covered by the earlier acceptance
+    later = write_manifest(home / "m3", seq=3)
+    before_later = _tree(agent)
+    with pytest.raises(commands.AgentError) as raised:
+        commands.init(home / "ws", yes=True, as_json=True, policy=str(later),
+                      accept_loosening=["cc_engine_agreement", "max_processes"])
+    assert "cc_protected" in str(raised.value) and "--accept-loosening cc_protected" in str(raised.value)
+    assert _tree(agent) == before_later
+    # tampering accepted_loosening in the floor breaks signature verification and refuses the hook
+    floor_path = agent / manifest_home.FLOOR_FILE
+    raw_floor = floor_path.read_bytes()
+    floor_path.write_bytes(raw_floor.replace(b'"max_processes"', b'"cc_protected"'))
+    with pytest.raises(manifest_home.ManifestHomeError):
+        manifest_home.read_floor(agent)
+    assert _denied(home)
+    floor_path.write_bytes(raw_floor)
+    assert not _denied(home)
+
+
+def test_init_refuses_a_looser_starter_over_a_manifest_and_keeps_acceptance_visible(home):
+    """Leaving a manifest for a starter refuses without --accept-loosening and records the acceptance in the floor."""
+    init(home, write_manifest(home / "m1", cc_engine_agreement="2", max_processes="8"))
+    agent = commands.config_dir()
+    before = _tree(agent)
+    with pytest.raises(commands.AgentError) as raised:
+        commands.init(home / "ws", yes=True, as_json=True, policy="strict")
+    assert "--accept-loosening cc_engine_agreement --accept-loosening max_processes" in str(raised.value)
+    assert _tree(agent) == before
+    init(home, "strict", accept_loosening=["cc_engine_agreement", "max_processes"])
+    floor = manifest_home.read_floor(agent)
+    assert floor is not None and floor.current == "" and floor.accepted_loosening == ("cc_engine_agreement", "max_processes")
+    # plain init keeps the starter and keeps the signed acceptance visible
+    init(home)
+    assert manifest_home.read_floor(agent).accepted_loosening == ("cc_engine_agreement", "max_processes")
+    out = __import__("io").StringIO()
+    assert commands.status(home / "ws", as_json=True, out=out) == 0
+    assert json.loads(out.getvalue())["policy"]["accepted_loosening"] == ["cc_engine_agreement", "max_processes"]
+
+
+def test_init_requires_unverified_to_be_named_when_replacing_an_unverified_manifest(home, monkeypatch):
+    """An expired manifest requires `unverified` even when the new manifest has the same terms."""
+    init(home, write_manifest(home / "m1", valid_days="1", cc_engine_agreement="2"))
+    agent = commands.config_dir()
+    later = __import__("time").time() + 3 * 86400
+    monkeypatch.setattr(manifest_home.time, "time", lambda: later)
+    before = _tree(agent)
+    renewal = write_manifest(home / "m2", seq=2, valid_days="30", cc_engine_agreement="2")
+    with pytest.raises(commands.AgentError) as raised:
+        commands.init(home / "ws", yes=True, as_json=True, policy=str(renewal))
+    assert "--accept-loosening unverified" in str(raised.value)
+    assert _tree(agent) == before
+    # replacing with a looser starter without naming unverified is refused
+    with pytest.raises(commands.AgentError) as raised:
+        commands.init(home / "ws", yes=True, as_json=True, policy="default",
+                      accept_loosening=["cc_engine_agreement"])
+    assert "missing: unverified" in str(raised.value)
+    assert "--accept-loosening unverified --accept-loosening cc_engine_agreement" in str(raised.value)
+    assert _tree(agent) == before
+    # naming both unverified and cc_engine_agreement succeeds and signs both in the floor
+    init(home, "default", accept_loosening=["unverified", "cc_engine_agreement"])
+    assert manifest_home.read_floor(agent).accepted_loosening == ("unverified", "cc_engine_agreement")
+
+
+def test_init_refuses_a_manifest_that_loosens_a_recorded_starters_terms(home):
+    """A manifest that adds egress hosts over a recorded starter requires --accept-loosening egress_hosts."""
+    init(home)
+    agent = commands.config_dir()
+    before = _tree(agent)
+    hosts = canon.canon2_bytes(["api.example.com"])
+    wider = write_manifest(home / "m1", side={"egress_hosts": hosts})
+    with pytest.raises(commands.AgentError) as raised:
+        commands.init(home / "ws", yes=True, as_json=True, policy=str(wider))
+    assert "--accept-loosening egress_hosts" in str(raised.value)
+    assert _tree(agent) == before
+    init(home, wider, accept_loosening=["egress_hosts"])
+    assert manifest_home.read_floor(agent).accepted_loosening == ("egress_hosts",)
+
+
+def test_zones_set_and_rerecord_keep_accepted_loosening_until_a_new_non_looser_manifest(home):
+    """Writing zones or re-recording the same manifest preserves accepted_loosening; a tighter manifest clears it."""
+    init(home, write_manifest(home / "m1", cc_engine_agreement="2"))
+    m2 = write_manifest(home / "m2", seq=2)
+    init(home, m2, accept_loosening=["cc_engine_agreement"])
+    agent = commands.config_dir()
+    assert manifest_home.read_floor(agent).accepted_loosening == ("cc_engine_agreement",)
+    init(home, m2)
+    assert manifest_home.read_floor(agent).accepted_loosening == ("cc_engine_agreement",)
+    manifest_home.write_zones(agent, commands.load_checked(agent)[0].image, ["keys"])
+    assert manifest_home.read_floor(agent).accepted_loosening == ("cc_engine_agreement",)
+    m3 = write_manifest(home / "m3", seq=3, cc_engine_agreement="2", cc_protected="keys")
+    init(home, m3)
+    assert manifest_home.read_floor(agent).accepted_loosening == ()
+    assert "accepted_loosening" not in json.loads((agent / manifest_home.FLOOR_FILE).read_text(encoding="utf-8"))
+
+
+def test_cli_init_accept_loosening_and_status_end_to_end(home):
+    """Repeatable --accept-loosening works through the CLI and agent status displays the signed acceptance."""
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+    from prismpath import cli
+
+    def run(*argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                code = cli.main(list(argv))
+            except SystemExit as exit_:
+                code = exit_.code
+        return code, out.getvalue(), err.getvalue()
+
+    m1 = write_manifest(home / "m1", cc_engine_agreement="2", max_processes="8")
+    m2 = write_manifest(home / "m2", seq=2)
+    code, _out, err = run("agent", "init", "--project", str(home / "ws"), "--yes", "--policy", str(m1))
+    assert code == 0, err
+    agent = commands.config_dir()
+    before = _tree(agent)
+    code, _out, err = run("agent", "init", "--project", str(home / "ws"), "--yes", "--policy", str(m2))
+    assert code != 0
+    assert "--accept-loosening cc_engine_agreement --accept-loosening max_processes" in err
+    assert _tree(agent) == before
+    code, out, err = run("agent", "init", "--project", str(home / "ws"), "--yes", "--policy", str(m2),
+                         "--accept-loosening", "cc_engine_agreement", "--accept-loosening", "max_processes")
+    assert code == 0, err
+    assert "accepted by the owner" in out
+    code, out, err = run("agent", "status", "--project", str(home / "ws"))
+    assert code == 0, err
+    assert "accepted loosening: cc_engine_agreement, max_processes" in out
+    code, out, err = run("agent", "status", "--project", str(home / "ws"), "--json")
+    assert code == 0, err
+    assert json.loads(out)["policy"]["accepted_loosening"] == ["cc_engine_agreement", "max_processes"]
+    code, _out, err = run("agent", "init", "--project", str(home / "ws"), "--follow", "demo",
+                          "--accept-loosening", "max_processes")
+    assert code != 0 and "--follow" in err
+
+
+def test_init_refuses_a_mixed_agent_and_gateway_manifest_and_changes_nothing(home):
+    """A mixed agent and gateway manifest is refused by `agent init` and leaves the home unchanged."""
+    init(home)
+    agent = commands.config_dir()
+    before = _tree(agent)
+    routes = canon.canon2_bytes({"routes": [{"match": "/api/*", "class": "api"}]})
+    mixed = write_manifest(home / "mixed", targets="agent | gateway", side={"routes": routes})
+    with pytest.raises(commands.AgentError) as raised:
+        commands.init(home / "ws", yes=True, as_json=True, policy=str(mixed))
+    assert "target-check" in str(raised.value) or "agent target alone" in str(raised.value)
+    assert _tree(agent) == before

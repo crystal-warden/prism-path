@@ -220,6 +220,78 @@ pub(crate) fn atomic_write_bytes(path: &str, data: &[u8]) -> Result<(), HostErro
     fsync_parent(path)
 }
 
+/// SI6: make `path` and any missing parent directories owner-only (mode 0700). Existing directories keep
+/// their mode so a start can still detect one that group or others can write.
+pub(crate) fn make_private_dirs(path: &std::path::Path) -> Result<(), HostError> {
+    let mut missing = Vec::new();
+    let mut current = path.to_path_buf();
+    while !current.as_os_str().is_empty() && !current.is_dir() {
+        missing.push(current.clone());
+        let Some(parent) = current.parent() else { break };
+        if parent == current {
+            break;
+        }
+        current = parent.to_path_buf();
+    }
+    for one in missing.into_iter().rev() {
+        match std::fs::create_dir(&one) {
+            Ok(()) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&one, std::fs::Permissions::from_mode(0o700))
+                        .map_err(|error| HostError::Io(format!("{}: {error}", one.display())))?;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(HostError::Io(format!("{}: {error}", one.display()))),
+        }
+    }
+    Ok(())
+}
+
+/// SI6: `atomic_write_bytes` creating missing parent directories mode 0700 and writing the file mode 0600.
+pub(crate) fn atomic_write_private_bytes(path: &str, data: &[u8]) -> Result<(), HostError> {
+    #[cfg(feature = "test-support")]
+    if crate::dist::install::fault::fails(path) {
+        return Err(HostError::Io(format!("{path}: the write fails once")));
+    }
+    let io = |error: std::io::Error| HostError::Io(io_text(path, &error));
+    if let Some(dir) = std::path::Path::new(path).parent() {
+        if !dir.as_os_str().is_empty() {
+            make_private_dirs(dir)?;
+        }
+    }
+    let tmp = format!("{path}.tmp");
+    let mut file = {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let handle = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)
+                .map_err(|error| HostError::Io(io_text(&tmp, &error)))?;
+            handle
+                .set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|error| HostError::Io(io_text(&tmp, &error)))?;
+            handle
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::File::create(&tmp).map_err(|error| HostError::Io(io_text(&tmp, &error)))?
+        }
+    };
+    file.write_all(data).map_err(io)?;
+    file.flush().map_err(io)?;
+    file.sync_all().map_err(io)?;
+    drop(file);
+    std::fs::rename(&tmp, path).map_err(io)?;
+    fsync_parent(path)
+}
+
 /// Make a rename or removal in `dir` durable. Windows cannot open a directory, so there it is a no-op.
 pub(crate) fn fsync_dir(dir: &str) -> Result<(), HostError> {
     #[cfg(unix)]

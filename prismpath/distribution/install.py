@@ -30,6 +30,10 @@ Files, under the PEP's `dist/` directory and its second medium (`copy`), each wr
     install/zones.json    the protected names of the last committed `agent` release (FB9), and at `<copy>/zones.json`
     marks.json            the marks of the anchor part: an install statement was held (IS9), a ceiling was (IS10),
                           and the streams a release was committed on (L2)
+    witness.json          SI2: the witness, signed by the instance key, here and at `<copy>/witness.json`. It names the
+                          node, the record held, the marks and the sequence floor of each install kind
+
+Every directory of the install part is owner only and every file it writes is too (SI6).
 """
 from __future__ import annotations
 
@@ -42,14 +46,18 @@ from prismpath.distribution import envelope as env
 from prismpath.distribution import kinds
 from prismpath.distribution.adapters import CANNOT_DECIDE, LARGER, NOT_LARGER
 from prismpath.distribution.kinds import Refused, Verdict, is_hex64, is_int
+from prismpath.onion.dir_store import PRIVATE_DIR, PRIVATE_FILE, make_private_dirs
 
 RECORD_FORMAT = "prismpath.dist-install/1"
 STAGED_FORMAT = "prismpath.dist-install-staged/1"
 ZONES_FORMAT = "prismpath.dist-install-zones/1"
 MARKS_FORMAT = "prismpath.dist-marks/1"
+WITNESS_FORMAT = "prismpath.dist-witness/1"
+WITNESS_PAYLOAD = "application/vnd.prismpath.dist-witness"
 MAX_RETIRED = 8                                    # IS10: the retired install and operator key ids remembered
 FLOOR, FALLBACK, CEILING, TRUST = "install.floor", "install.fallback", "install.ceiling", "install.trust"
 SET_KINDS = (FLOOR, FALLBACK, CEILING)             # H10: the order of the install id
+FLOOR_KINDS = (FLOOR, FALLBACK, CEILING, TRUST)    # SI2: the install kinds the witness keeps a sequence floor for
 SUBJECT = {FLOOR: 1, FALLBACK: 2, CEILING: 3, TRUST: 4, "operator.answer": 5}       # H10
 CHANGE = kinds.INSTALL_CHANGE                         # IS14: an install change statement
 BUILT = frozenset({FLOOR, FALLBACK, CEILING, TRUST, CHANGE})   # the install kinds this version admits
@@ -348,22 +356,62 @@ def domain_sha256(adapter) -> str:
     return canon.sha256_hex(domain_document(adapter))
 
 
+def kind_domain_sha256(kind: str) -> Optional[str]:
+    """P4, CL4: the hash of the domain a PEP of `kind` is built with, for a reader with no adapter in hand, as
+    `domain_sha256` gives it for an adapter that names no domain of its own. None for a kind whose domain is its
+    adapter's (`host`, `mesh`, `xdp`), which only the PEP's own process knows."""
+    registered = kinds.KINDS.get(kind)
+    if registered is None or registered.domain_document is None:
+        return None
+    from types import SimpleNamespace
+    return domain_sha256(SimpleNamespace(kind=kind))
+
+
+def load_installed(dist_dir: str, kind: str, copy: Optional[str] = None, *,
+                   domain: Optional[str] = None, node: Optional[bytes] = None) -> "Installed":
+    """The install part over `dist_dir` read as a start reads it (IS10) and held to the domain a PEP of `kind` is
+    built with (P4, CL4, `Installed.hold_domain`): `domain`, else the kind's own (`kind_domain_sha256`). Every reader
+    of the install record outside the PEP machine goes through this, so none asks a set the PEP no longer holds. A
+    kind whose domain is its adapter's (`host`, `mesh`, `xdp`) must be given `domain`, so no reader reads unchecked."""
+    domain = domain if domain is not None else kind_domain_sha256(kind)
+    if domain is None:
+        raise ValueError(f"a reader of a {kind} PEP's install record names the domain the PEP is built with (P4)")
+    if node is None:
+        node = _home_node(dist_dir)
+    installed = Installed(dist_dir, copy, reads_meta=kinds.TARGETS[kind].reads_meta, node=node)
+    installed.load()
+    installed.hold_domain(domain)
+    return installed
+
+
+def _home_node(dist_dir: str) -> Optional[bytes]:
+    """SI3: the instance public key a home keeps beside its `dist/` (`instance.pub`, 32 raw bytes), so a reader in
+    another process takes only this node's witness. None where there is none."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(dist_dir)), "instance.pub"), "rb") as handle:
+            raw = handle.read(64)
+    except OSError:
+        return None
+    return raw if len(raw) == 32 else None
+
+
 # ------------------------------------------------------------------ CL4: the grammar the ceiling states
 
 OUT_OF_DOMAIN = "policy:out-of-domain"
 BOUNDED = ("int", "fixed")                         # the field kinds whose floor and ceiling are `min` and `max`
 
 
-def built_categories(kind: str) -> FrozenSet[str]:
+def built_categories(kind: str, domain=None) -> FrozenSet[str]:
     """CL4, P4: the category fields of the domain a PEP of `kind` was built with, as `domain_document` names them. A
     kind that registered its own names them (`TargetKind.categories`): on `gateway` the fields its reading gives. On
     every other kind, `agent` and `xdp` among them, they are the categories of the reading domain its policy is checked
-    against (`kinds.reading_domain`), the ones the classifier produces, and its name field `zone_name`, the one
-    category of the reading whose values are the names of the zones (AF1)."""
+    against, `domain` when the caller built the policy (`kinds.kind_policy`) and else `kinds.reading_domain`: the ones
+    the classifier produces, on `agent` with those of the information points the policy reads, and its name field
+    `zone_name`, the one category of the reading whose values are the names of the zones (AF1)."""
     registered = kinds.KINDS.get(kind)
     if registered is not None and registered.categories is not None:
         return frozenset(registered.categories())
-    domain = kinds.reading_domain(kind)
+    domain = kinds.reading_domain(kind) if domain is None else domain
     return frozenset(domain.categories) | ({domain.name_field} if domain.name_field else frozenset())
 
 
@@ -391,16 +439,17 @@ def _within(stated: Tuple[dict, Dict[str, str]], used: Tuple[dict, Dict[str, str
     return True
 
 
-def out_of_scope(kind: str, artifact: str, body: bytes, ceiling: Optional[HeldSet]) -> Optional[str]:
+def out_of_scope(kind: str, artifact: str, body: bytes, ceiling: Optional[HeldSet], *, domain=None) -> Optional[str]:
     """CL4: `policy:out-of-domain` when the `policy.core` `body` of `artifact` uses grammar outside its scope, or None.
     A ceiling states the grammar its PEP may be sent. Each of its fields is in the domain the PEP was built with, a
     category the PEP reads, and an int or a fixed field states its `min` and `max`. A release or an install set under a
     held ceiling uses only fields the ceiling's `policy.core` defines, each defined as the ceiling defines it, and an
     int or a fixed field within the ceiling's bounds. A category's values are the built ones, and no ceiling narrows
-    them. With no ceiling, or a ceiling in another form, the built domain alone is the scope (9.4)."""
+    them. With no ceiling, or a ceiling in another form, the built domain alone is the scope (9.4). `domain` is the
+    reading domain of the policy the PEP's kind builds from `body` (`kinds.kind_policy`), when the caller built it."""
     used = _definitions(body)
     if artifact == CEILING:
-        categories = built_categories(kind)
+        categories = built_categories(kind, domain)
         for name, (definition, options) in sorted(used.items()):
             if definition["kind"] == "category" and name not in categories:
                 return OUT_OF_DOMAIN
@@ -617,9 +666,129 @@ def changes_set(change: Optional[bytes], install_kind: str, held_policy: Optiona
 # ------------------------------------------------------------------ the PEP's install part on disk
 
 def _write(path: str, data: bytes) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    make_private_dirs(os.path.dirname(path))
     canon.atomic_write_bytes(path, data)
+    if os.name != "nt":
+        os.chmod(path, PRIVATE_FILE)                 # SI6: owner only, inside a directory that is owner only too
     canon.fsync_dir(os.path.dirname(path))
+
+
+def exposed(paths: Iterable[str]) -> List[str]:
+    """SI6: the directories of `paths` that are there and that the group or others can write, or that another user
+    owns. A store in one of them cannot be believed. Nothing is exposed where the system has no such modes."""
+    if os.name == "nt":
+        return []
+    found = []
+    for path in paths:
+        try:
+            info = os.stat(path)
+        except OSError:
+            continue
+        if info.st_mode & 0o022 or info.st_uid != os.geteuid():
+            found.append(path)
+    return found
+
+
+def make_private(paths: Iterable[str]) -> None:
+    """SI6: every directory under `paths` owner only and every file in them too. A provisioning does this."""
+    if os.name == "nt":
+        return
+    for top in paths:
+        if not os.path.isdir(top):
+            continue
+        os.chmod(top, PRIVATE_DIR)
+        for directory, subdirectories, files in os.walk(top):
+            for name in subdirectories:
+                os.chmod(os.path.join(directory, name), PRIVATE_DIR)
+            for name in files:
+                try:
+                    os.chmod(os.path.join(directory, name), PRIVATE_FILE)
+                except OSError:
+                    pass
+
+
+@dataclass(frozen=True)
+class Witness:
+    """SI2: the witness of the install state, signed by the instance key. `node` is that key's 32 public bytes as hex,
+    `gen` rises with each write, `floors` is the sequence floor of each install kind, `record` the SHA-256 of the
+    install record held ("" for none), `prior` the one a write under way replaces, and `owed` the events owed (SI8)."""
+    node: str
+    gen: int = 0
+    marks: Mapping[str, bool] = field(default_factory=lambda: {"ceiling": False, "install": False})
+    streams: Tuple[str, ...] = ()
+    floors: Mapping[str, int] = field(default_factory=lambda: {kind: 0 for kind in FLOOR_KINDS})
+    record: str = ""
+    prior: str = ""
+    owed: Mapping[str, str] = field(default_factory=dict)
+
+    def document(self) -> dict:
+        return {canon.ENCODING_KEY: canon.CANON2, "format": WITNESS_FORMAT, "floors": dict(self.floors),
+                "gen": self.gen, "marks": {"ceiling": bool(self.marks["ceiling"]), "install": bool(self.marks["install"]),
+                                           "streams": sorted(self.streams)},
+                "node": self.node, "owed": dict(self.owed), "prior": self.prior, "record": self.record}
+
+    def signed(self, signer) -> bytes:
+        from prismpath.ledgers.intoto import pae
+        doc = self.document()
+        signature = signer.sign(pae(WITNESS_PAYLOAD, canon.canon2_bytes(doc)))
+        return canon.canon2_bytes({**doc, "sig": signature.hex()})
+
+    @classmethod
+    def read(cls, raw: bytes, node: Optional[bytes]) -> Optional["Witness"]:
+        """The witness in `raw` when it reads, names `node` (any node for None) and its signature verifies under the
+        key it names, else None."""
+        from prismpath.ledgers.intoto import pae
+        from prismpath.onion import keys
+        try:
+            doc = kinds.load_canonical(raw, "witness")
+        except Refused:
+            return None
+        members = {"encoding", "format", "floors", "gen", "marks", "node", "owed", "prior", "record", "sig"}
+        if not (isinstance(doc, dict) and set(doc) == members and doc["format"] == WITNESS_FORMAT
+                and is_hex64(doc["node"]) and isinstance(doc["sig"], str) and len(doc["sig"]) == 128
+                and is_int(doc["gen"], 0, 2 ** 63 - 1)
+                and isinstance(doc["floors"], dict) and set(doc["floors"]) == set(FLOOR_KINDS)
+                and all(is_int(one, 0, kinds.MAX_SEQ) for one in doc["floors"].values())
+                and isinstance(doc["marks"], dict) and set(doc["marks"]) == {"ceiling", "install", "streams"}
+                and isinstance(doc["marks"]["ceiling"], bool) and isinstance(doc["marks"]["install"], bool)
+                and isinstance(doc["marks"]["streams"], list)
+                and all(isinstance(one, str) for one in doc["marks"]["streams"])
+                and all(one == "" or is_hex64(one) for one in (doc["record"], doc["prior"]))
+                and isinstance(doc["owed"], dict) and set(doc["owed"]) <= set(SET_KINDS)
+                and all(one in ("install-applied", "install-widened") for one in doc["owed"].values())):
+            return None
+        public = bytes.fromhex(doc["node"])
+        if node is not None and public != bytes(node):
+            return None
+        try:
+            signature = bytes.fromhex(doc.pop("sig"))
+        except ValueError:
+            return None
+        if not keys.verify(public, signature, pae(WITNESS_PAYLOAD, canon.canon2_bytes(doc))):
+            return None
+        return cls(node=doc["node"], gen=doc["gen"], marks={"ceiling": doc["marks"]["ceiling"],
+                                                              "install": doc["marks"]["install"]},
+                   streams=tuple(doc["marks"]["streams"]), floors=dict(doc["floors"]), record=doc["record"],
+                   prior=doc["prior"], owed=dict(doc["owed"]))
+
+
+def read_witness(paths: Sequence[str], node: Optional[bytes]) -> Tuple[Optional[Witness], bool]:
+    """SI3: (the copy of the witness at `paths` that counts with the highest `gen`, whether any copy is there at all)."""
+    best, there = None, False
+    for path in paths:
+        try:
+            with open(path, "rb") as handle:
+                raw = handle.read()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            there = True
+            continue
+        there = True
+        one = Witness.read(raw, node)
+        if one is not None and (best is None or one.gen > best.gen):
+            best = one
+    return best, there
 
 
 def _get(directory: str, name: str) -> Optional[bytes]:
@@ -672,16 +841,30 @@ class Staged:
                        dict(self.envelopes), dict(self.bodies))
 
 
+def copy_staged(staged: Staged) -> Staged:
+    """The same staged set with its own maps, to change before the change is written."""
+    return replace(staged, statements=dict(staged.statements), envelopes=dict(staged.envelopes),
+                   bodies=dict(staged.bodies))
+
+
 class Installed:
     """The install part of one PEP over its `dist/` directory, the second copies at `copy` (IS10). `load` reads it as a
     start does and answers the install kinds whose set was lost. `record` is None when the PEP holds no install
-    record; `record_lost` is true when it held one and no copy reads."""
+    record; `record_lost` is true when it held one and no copy reads, or the copy it reads is not the one the witness
+    names (SI3). `signer` is the PEP's instance key, which signs the witness, and `node` its public bytes. A reader in
+    another process gives neither or only `node`, and writes nothing."""
 
-    def __init__(self, dist_dir: str, copy: Optional[str] = None, *, reads_meta: bool = True):
+    def __init__(self, dist_dir: str, copy: Optional[str] = None, *, reads_meta: bool = True, signer=None,
+                 node: Optional[bytes] = None):
         self.dist = dist_dir
         self.dir = os.path.join(dist_dir, "install")
         self.copy = copy or os.path.join(dist_dir, "install-copy")
         self.reads_meta = reads_meta
+        self.signer = signer
+        self.node = bytes(signer.public_raw) if signer is not None else (bytes(node) if node is not None else None)
+        self.witness: Optional[Witness] = None
+        self.witness_lost = False                          # SI3: a provisioned PEP with no witness that counts
+        self.owed: Dict[str, str] = {}                     # SI8: {kind: event} owed for a set in force
         self.record: Optional[Record] = None
         self.record_lost = False
         self.ceiling_lost = False
@@ -696,48 +879,131 @@ class Installed:
         self.marks, self.streams, _readable = read_marks(self.dist)
 
     def mark(self, **marks: bool) -> None:
-        """Set marks of the anchor part. A mark is never cleared (IS9)."""
-        changed = {name: self.marks[name] or value for name, value in marks.items()}
-        if all(self.marks[name] == changed[name] for name in changed):
+        """Set marks of the anchor part. A mark is never cleared (IS9). The marks are written before they are kept in
+        memory, the witness first (SI4), so a write that fails leaves memory as the disk is and the next call writes
+        them again."""
+        changed = {**self.marks, **{name: self.marks[name] or value for name, value in marks.items()}}
+        if changed == self.marks:
             return
-        self.marks.update(changed)
-        self._write_marks()
+        self.write_witness(marks=changed)
+        self._write_marks(changed, self.streams)
+        self.marks = changed
 
     def mark_stream(self, stream: str) -> None:
         """L2: a release was committed on `stream`, so the older forms stay refused on it whatever provisioning
-        follows. Set before the commit's floor is written, and never cleared."""
+        follows. Set before the commit's floor is written, and never cleared. Written before it is kept in memory."""
         if stream in self.streams:
             return
-        self.streams = self.streams | {stream}
-        self._write_marks()
+        streams = self.streams | {stream}
+        self.write_witness(streams=streams)
+        self._write_marks(self.marks, streams)
+        self.streams = streams
 
-    def _write_marks(self) -> None:
+    def _write_marks(self, marks: Dict[str, bool], streams: FrozenSet[str]) -> None:
         _write(os.path.join(self.dist, "marks.json"),
-               canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": MARKS_FORMAT, **self.marks,
-                                   "streams": sorted(self.streams)}))
+               canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": MARKS_FORMAT, **marks,
+                                   "streams": sorted(streams)}))
+
+    # ------------------------------------------------------------------ SI2 to SI5: the witness
+    def witness_paths(self) -> Tuple[str, str]:
+        return os.path.join(self.dist, "witness.json"), os.path.join(self.copy, "witness.json")
+
+    def read_witness(self) -> bool:
+        """SI3: read the witness that counts into `witness`, and take its marks beside the marks file's. True when a
+        copy of the witness is there, whether or not it counts."""
+        self.witness, there = read_witness(self.witness_paths(), self.node)
+        if self.witness is not None:
+            self.marks = {name: self.marks[name] or self.witness.marks[name] for name in self.marks}
+            self.streams = self.streams | frozenset(self.witness.streams)
+        return there
+
+    def floors(self) -> Dict[str, int]:
+        """SI2: the sequence floor of each install kind, 0 where no witness counts."""
+        return dict(self.witness.floors) if self.witness is not None else {kind: 0 for kind in FLOOR_KINDS}
+
+    def write_witness(self, *, marks: Optional[Dict[str, bool]] = None, streams: Optional[FrozenSet[str]] = None,
+                      record: Optional[str] = None, prior: Optional[str] = None,
+                      seqs: Optional[Mapping[str, int]] = None, owed: Optional[Mapping[str, str]] = None) -> None:
+        """SI4: write both copies of the witness, its `gen` one above, the floors raised to `seqs` and never lowered.
+        A PEP with no instance key here (a reader) writes nothing. Kept in memory once both copies are written."""
+        if self.signer is None:
+            return
+        old = self.witness or Witness(node=self.node.hex())
+        floors = dict(old.floors)
+        for kind, seq in (seqs or {}).items():
+            floors[kind] = max(floors[kind], seq)
+        marks = marks if marks is not None else self.marks
+        new = Witness(node=self.node.hex(), gen=old.gen + 1,
+                      marks={name: bool(marks[name] or old.marks[name]) for name in ("ceiling", "install")},
+                      streams=tuple(sorted(set(old.streams) | set(streams if streams is not None else self.streams))),
+                      floors=floors, record=old.record if record is None else record,
+                      prior=old.prior if prior is None else prior, owed=dict(old.owed if owed is None else owed))
+        data = new.signed(self.signer)
+        for path in self.witness_paths():
+            _write(path, data)
+        self.witness = new
+
+    def settle(self, kind: str) -> None:
+        """SI8: the owed event of `kind` was made, so the witness no longer owes it. A write that fails leaves it owed,
+        and a start makes it again."""
+        if kind not in self.owed and (self.witness is None or kind not in self.witness.owed):
+            return
+        self.owed.pop(kind, None)
+        try:
+            self.write_witness(owed={one: event for one, event in (self.witness.owed if self.witness else {}).items()
+                                     if one != kind})
+        except OSError:
+            pass
+
+    def lose_all(self) -> None:
+        """SI3, SI6: the witness is lost or the store is exposed. Every mark is set and the record is lost (IS10), and
+        the PEP holds no install set until it is provisioned."""
+        self.marks = {"ceiling": True, "install": True}
+        self.record, self.record_lost, self.ceiling_lost, self.lost, self.staged = None, True, True, {}, {}
+        self.owed = {}
+
+    def provisioned_dir(self) -> bool:
+        return os.path.exists(os.path.join(self.dist, "anchor.json"))
 
     # ------------------------------------------------------------------ load
     def _paths(self) -> Tuple[str, str]:
         return os.path.join(self.dir, "record.json"), os.path.join(self.copy, "record.json")
 
     def load(self) -> List[str]:
-        """IS10: read the record from the first copy that reads, and each held statement from the first copy that is
-        the one the record names with the signed body hash. A set none of whose copies passes is lost and left out.
-        Returns the install kinds lost this start. A record no copy reads is lost when a mark says one was held."""
+        """IS10, SI3: read the witness, then the record from the first copy that reads and that the witness names, and
+        each held statement from the first copy that is the one the record names with the signed body hash. A set
+        none of whose copies passes is lost and left out. Returns the install kinds lost this start. A record no copy
+        reads is lost when a mark says one was held, and so is one the witness does not name. A provisioned PEP with
+        no witness that counts has lost it: every mark is set and the record is lost."""
         self._read_marks()
         self.record, self.record_lost, self.ceiling_lost, lost = None, False, False, []
-        self.lost = {}
+        self.lost, self.owed = {}, {}
+        there = self.read_witness()
+        if self.witness is None and (there or self.provisioned_dir()):
+            self.witness_lost = True
+            self.lose_all()
+            return []
+        self.witness_lost = False
+        named = {self.witness.record, self.witness.prior} - {""} if self.witness is not None else set()
+        taken = ""
         for path in self._paths():
             try:
                 with open(path, "rb") as handle:
-                    self.record = Record.from_bytes(handle.read())
+                    raw = handle.read()
+                if self.witness is not None and canon.sha256_hex(raw) not in named:
+                    continue                                 # SI3: a record the witness does not name is never held
+                self.record = Record.from_bytes(raw)
+                taken = canon.sha256_hex(raw)
                 break
             except (OSError, Refused):
                 continue
         if self.record is None:
-            self.record_lost = self.marks["install"] or any(os.path.exists(path) for path in self._paths())
+            self.record_lost = (self.marks["install"] or any(os.path.exists(path) for path in self._paths())
+                                or bool(named))
             self.ceiling_lost = self.record_lost and self.marks["ceiling"]
             return []
+        if self.witness is not None and taken == self.witness.record:
+            self.owed = dict(self.witness.owed)              # SI8: owed only for the record the witness names now
         sets = dict(self.record.sets)
         for kind in SET_KINDS:
             held = sets[kind]
@@ -755,6 +1021,26 @@ class Installed:
         self._read_staged()
         self._read_zones()
         return lost
+
+    def hold_domain(self, domain: Optional[str]) -> bool:
+        """P4, CL4, IS10 at a start: an install record whose `domain` is not `domain`, the hash of the domain the PEP is
+        built with now, does not read for this PEP, since what it holds was checked in another domain. The PEP then
+        holds no set, as with a record no copy of which reads (`record_lost`), and the ceiling is lost when it held
+        one. The record stays in memory without the sets it held: its install keys, operator keys, retired ids,
+        install trust sequence, set sequences and counts, so the provisioning that follows is held to IS6 and K4 as any
+        provisioning over a held record is. A dropped set is not named anywhere, not even as a lost one, so no write of
+        the record can bring it back, and it comes back only at a new `seq`. A kind the empty set withdrew stays
+        withdrawn, since the empty set allows nothing in any domain. Nothing is removed from disk. None for `domain`
+        checks nothing. True when the record was dropped here."""
+        if domain is None or self.record is None or self.record.domain == domain:
+            return False
+        held = self.record.sets
+        # a ceiling lost already (IS10) stays lost, and so does one held now; only a withdrawn one is not
+        self.ceiling_lost = self.ceiling_lost or (held[CEILING] is not None and not held[CEILING].empty)
+        self.record = replace(self.record, sets={kind: one if one is not None and one.empty else None
+                                                 for kind, one in held.items()})
+        self.record_lost, self.lost, self.staged = True, {}, {}
+        return True
 
     def named_lost(self, record: Record) -> bool:
         """IS10: `record` holds no ceiling while the mark says one was held and its ceiling sequence is not 0. A
@@ -833,10 +1119,12 @@ class Installed:
         lost = self.lost.get(CEILING)
         return lost[1] if lost is not None else None
 
-    def save(self, record: Record) -> None:
-        """Both copies of the record, the first then the second, each whole. Every statement it names is already in
-        both copies (`put`). A set lost at start that nothing has replaced stays named, at its `seq`, so the same
-        statement sent again changes nothing after a restart too (IS6), as the C core's record slot keeps it."""
+    def save(self, record: Record, owed: Optional[Mapping[str, str]] = None) -> None:
+        """Both copies of the record, the first then the second, each whole, between two writes of the witness (SI4):
+        the first names the new record, the one it replaces, the floors raised to its sequences and any event `owed`
+        (SI8), and the second clears the one it replaced. Every statement it names is already in both copies (`put`).
+        A set lost at start that nothing has replaced stays named, at its `seq`, so the same statement sent again
+        changes nothing after a restart too (IS6), as the C core's record slot keeps it."""
         sets = dict(record.sets)
         for kind, (seq, held) in list(self.lost.items()):
             if sets[kind] is None and record.seqs[kind] == seq:
@@ -844,16 +1132,33 @@ class Installed:
             else:
                 del self.lost[kind]
         data = replace(record, sets=sets).to_bytes()
+        digest = canon.sha256_hex(data)
+        old = self.witness.record if self.witness is not None else ""
+        owing = {**(self.witness.owed if self.witness is not None else {}), **(owed or {})}
+        self.write_witness(record=digest, prior=old if old != digest else "", owed=owing,
+                           seqs={**{kind: record.seqs[kind] for kind in SET_KINDS}, TRUST: record.trust_seq})
         for path in self._paths():
             _write(path, data)
         self.record, self.record_lost = record, False
+        self.owed = dict(owing)
+        try:
+            self.write_witness(prior="")
+        except OSError:
+            pass                                             # SI4: the prior record stays named until the next write
         self.keep()
 
-    def save_staged(self) -> None:
+    def save_staged(self, staged: Optional[Dict[str, Staged]] = None, *, keep: bool = True) -> None:
+        """The staged sets `staged` (by default those held now), written and only then held in memory, so a write that
+        fails leaves the PEP as it was. Then, unless `keep` is false, the removal of every blob nothing names (`keep`).
+        A provisioning writes its empty staged state with `keep` false before the new record, and leaves the removal to
+        the `save` that follows, so no cut before the new record removes a blob the record on disk still names."""
+        staged = dict(self.staged if staged is None else staged)
         _write(os.path.join(self.dir, "staged.json"), canon.canon2_bytes({
             canon.ENCODING_KEY: canon.CANON2, "format": STAGED_FORMAT,
-            "sets": {kind: staged.document() for kind, staged in sorted(self.staged.items())}}))
-        self.keep()
+            "sets": {kind: one.document() for kind, one in sorted(staged.items())}}))
+        self.staged = staged
+        if keep:
+            self.keep()
 
     def keep(self) -> None:
         """Remove every blob neither a held nor a staged statement names."""
@@ -879,14 +1184,20 @@ class Installed:
                         pass
 
     def clear(self) -> None:
-        """A provisioning that holds no install part: nothing is held, and the marks stay (IS9)."""
+        """A provisioning that holds no install part: nothing is held, and the marks and the floors stay (IS9, SI2)."""
+        old = self.witness.record if self.witness is not None else ""
+        self.write_witness(record="", prior=old, owed={})
         for path in self._paths() + (os.path.join(self.dir, "staged.json"),):
             try:
                 os.remove(path)
             except OSError:
                 pass
         self.record, self.record_lost, self.ceiling_lost, self.staged = None, False, False, {}
-        self.lost = {}
+        self.lost, self.owed = {}, {}
+        try:
+            self.write_witness(prior="")
+        except OSError:
+            pass
         self.keep()
 
     # ------------------------------------------------------------------ FB9: the last committed zones
@@ -942,9 +1253,35 @@ class Installed:
         return sorted(one for held in self.record.sets.values() if held is not None for one in held.envelope_ids)
 
 
+def _witness_marks(dist_dir: str) -> Optional[Tuple[Dict[str, bool], FrozenSet[str]]]:
+    """The marks any copy of the witness under `dist_dir` names, read without its signature. A witness only adds
+    marks, so an unchecked one can make a reader refuse more and never less (SI3)."""
+    try:
+        with open(os.path.join(dist_dir, "witness.json"), "rb") as handle:
+            doc = kinds.load_canonical(handle.read(), "witness")
+        marks = doc["marks"]
+        return ({"ceiling": marks["ceiling"] is True, "install": marks["install"] is True},
+                frozenset(one for one in marks["streams"] if isinstance(one, str)))
+    except (OSError, Refused, KeyError, TypeError):
+        return None
+
+
 def read_marks(dist_dir: str) -> Tuple[Dict[str, bool], FrozenSet[str], bool]:
     """The marks of the anchor part under `dist_dir`: ({ceiling, install}, the streams committed on, readable). A
-    file that does not read is taken as every mark set, so a lost file never reopens anything (IS9, IS10, L2)."""
+    file that does not read is taken as every mark set, so a lost file never reopens anything (IS9, IS10, L2). The
+    witness's marks count beside the file's, and a provisioned PEP with neither has lost them (SI3)."""
+    marks, streams, readable = _read_marks_file(dist_dir)
+    witnessed = _witness_marks(dist_dir)
+    if witnessed is not None:
+        marks = {name: marks[name] or witnessed[0][name] for name in marks}
+        streams = streams | witnessed[1]
+    elif readable and not os.path.exists(os.path.join(dist_dir, "marks.json")) \
+            and os.path.exists(os.path.join(dist_dir, "anchor.json")):
+        return {"ceiling": True, "install": True}, streams, False
+    return marks, streams, readable
+
+
+def _read_marks_file(dist_dir: str) -> Tuple[Dict[str, bool], FrozenSet[str], bool]:
     path = os.path.join(dist_dir, "marks.json")
     try:
         with open(path, "rb") as handle:

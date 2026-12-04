@@ -86,6 +86,60 @@ IMAGE_DOMAIN = b"prismpath.core-image/1\x00"
 LOG_CORE_RUN = "core-run"
 FILES = ("run.json", "cases.jsonl", "images.jsonl", "receipts.jsonl", "receipts.roots.jsonl",
          "authority.pub", "instance.pub")
+# SI10: a run of a home that follows a stream holds no authority key. It carries the home's trust anchor in place
+# of authority.pub, and each image attestation is the signature block of the committed `policy.core` envelope, which
+# the anchor's authority keys signed at its threshold.
+STREAM_FILES = ("run.json", "cases.jsonl", "images.jsonl", "receipts.jsonl", "receipts.roots.jsonl",
+                "anchor.json", "instance.pub")
+RELEASE_IMAGE_FORMAT = "prismpath.core-image-release/1"
+INSTALL_IMAGE_FORMAT = "prismpath.core-image-install/1"   # SI10: a floor run's image, its install statement
+
+
+def files_of(run: Path):
+    """The files a run holds: a stream home's (SI10) when it carries an anchor and no authority key."""
+    run = Path(run)
+    return STREAM_FILES if (run / "anchor.json").exists() and not (run / "authority.pub").exists() else FILES
+
+
+def release_attestation(case_id: str, image: bytes, sealed: bytes, install: bool = False) -> bytes:
+    """SI10: the image attestation of a stream home's run, the sealed `policy.core` envelope whose body is `image`: a
+    release the authority signed, or for a floor answered run (`install`) the action floor's install statement."""
+    return canon2.dumps({"format": INSTALL_IMAGE_FORMAT if install else RELEASE_IMAGE_FORMAT, "case": case_id,
+                         "image_sha256": sha256_hex(image), "sealed": sealed.hex()}) + b"\n"
+
+
+def _check_release_image(case, line: bytes, anchor_raw: bytes) -> None:
+    """SI10: the attestation is a sealed `policy.core` envelope over this image, signed at the anchor's threshold by
+    its authority keys."""
+    from prismpath.distribution import envelope as env
+    from prismpath.distribution.kinds import Refused
+    from prismpath.distribution.trust import read_anchor
+    attestation = canon2.loads(line)
+    install = attestation.get("format") == INSTALL_IMAGE_FORMAT
+    if canon2.dumps(attestation) != line or attestation.get("format") not in (RELEASE_IMAGE_FORMAT, INSTALL_IMAGE_FORMAT) \
+            or attestation.get("case") != case["id"] or attestation.get("image_sha256") != sha256_hex(case["image"]):
+        raise Bad(f"case {case['id']}: the image attestation does not match the image")
+    try:
+        envelope_bytes, entries = env.unseal(bytes.fromhex(attestation["sealed"]))
+        envelope = env.read(envelope_bytes)
+        store = read_anchor(anchor_raw).store()
+    except (Refused, ValueError, KeyError, TypeError):
+        raise Bad(f"case {case['id']}: the image attestation is not a sealed release envelope") from None
+    if envelope.body_sha256 != sha256_hex(case["image"]):
+        raise Bad(f"case {case['id']}: the sealed envelope is not the release of this image")
+    if install:
+        # SI10, RC4: a floor answered run is attested by the action floor's install statement, signed at the install
+        # threshold by the install keys the anchor pins, as a cFS core run's floor case is
+        part = read_anchor(anchor_raw).install
+        if envelope.artifact != "install.floor" or (envelope.meta or {}).get("as") != "policy.core":
+            raise Bad(f"case {case['id']}: the sealed envelope is not the action floor of this image")
+        if part is None or part.counting(entries, env.signed_message(envelope_bytes)).cause is not None:
+            raise Bad(f"case {case['id']}: the image is not signed by the anchor's install keys")
+        return
+    if envelope.artifact != "policy.core":
+        raise Bad(f"case {case['id']}: the sealed envelope is not the release of this image")
+    if store.counting(entries, env.signed_message(envelope_bytes)).cause is not None:
+        raise Bad(f"case {case['id']}: the image is not signed by the anchor's authority keys")
 INSTALL_FILES = ("install.jsonl", "rates.jsonl")   # RC4: in a run whose run.json names them
 ANSWER_LIFE = 600                                   # OP2, OP3: an answer's and an escalation's life
 BASES = ("release", "floor", "fallback", "operator")   # RC1, RC4: a case's basis; `release` when none is named
@@ -102,7 +156,7 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _lines(path: Path):
+def evidence_lines(path: Path):
     text = Path(path).read_bytes()
     lines = text.split(b"\n")
     if lines and lines[-1] == b"":
@@ -117,7 +171,7 @@ def read_cases(path: Path):
     rendering, recomputed from the image; whether the stored flow is the image's rendering is `flow_problem`'s
     question, which the verifier asks of every case."""
     cases = []
-    for line in _lines(path):
+    for line in evidence_lines(path):
         row = canon2.loads(line)
         image = bytes.fromhex(row["image"])
         cases.append({"id": row["case"], "image": image, "flow": row["flow"],
@@ -197,7 +251,7 @@ def _decision(verdict) -> dict:
 # The public names of the two helpers the receipt journal and the episode writer use (prismpath/ledgers/run_store.py,
 # prismpath/ledgers/evidence.py), so a receipt they write is built by the same code as a receipt this module writes.
 receipt_decision = _decision
-read_lines = _lines
+read_lines = evidence_lines
 
 
 def _reference_row(case, row):
@@ -232,11 +286,23 @@ def python_decisions(cases):
 
 
 # ----------------------------------------------------------------- producing a run
+class NoAuthorityHere(Exception):
+    """The keys directory is a home that follows a policy stream, which holds no authority key
+    (spec-policy-distribution.md K2), so nothing there signs a run's image and no key is made there."""
+
+
+STREAM_HOME_MARK = ("dist", "trust.json")   # the PEP store's trust store, as `onion.home.is_distributed` reads it
+
+
 def ensure_keys(keys: Path):
     """The authority key (which says which policy may run) and the instance key (which attests what the run
-    recorded), generated here when absent: test keys, never a deployment's."""
+    recorded), generated here when absent: test keys, never a deployment's. A home that follows a stream is refused
+    with NoAuthorityHere before anything is written, whether or not a key is there, since such a home holds none."""
     from prismpath.hotswap import policy_pack
     keys = Path(keys)
+    if keys.joinpath(*STREAM_HOME_MARK).is_file():
+        raise NoAuthorityHere(f"{keys} follows a stream and holds no authority key (K2), so no run is sealed there; "
+                              f"its receipts stay in the run's journal")
     keys.mkdir(parents=True, exist_ok=True)
     if not (keys / "authority.key").exists():
         policy_pack.keygen(str(keys), "authority")
@@ -356,11 +422,11 @@ def make_root_statement(instance, root: str, leaves: int, manifest_bytes: bytes,
     return statement
 
 
-def _hex_of(value, size: int) -> bool:
+def hex_of(value, size: int) -> bool:
     return isinstance(value, str) and len(value) == 2 * size and all(char in "0123456789abcdef" for char in value)
 
 
-def _public_key(raw: bytes, what: str):
+def public_key(raw: bytes, what: str):
     """An Ed25519 public key from a run's raw 32 bytes, or Bad naming which key does not read."""
     try:
         return onion_keys.public_key(raw)
@@ -393,12 +459,12 @@ def verify_root_statement(data: bytes, leaves, manifest_bytes: bytes, instance_r
     for key in ("leaves", "time_us"):
         if type(statement[key]) is not int or statement[key] < 0:
             raise Bad(f"the root statement's {key} is not a nonnegative integer")
-    if not isinstance(statement["root"], str) or not _hex_of(statement["key_id"], 32) \
-            or not _hex_of(statement["public_key"], 32) or not _hex_of(statement["sig"], 64):
+    if not isinstance(statement["root"], str) or not hex_of(statement["key_id"], 32) \
+            or not hex_of(statement["public_key"], 32) or not hex_of(statement["sig"], 64):
         raise Bad("the root statement's root, key or signature is malformed")
     if statement["public_key"] != instance_raw.hex() or statement["key_id"] != sha256_hex(instance_raw):
         raise Bad("the root statement is not signed with the run's instance key")
-    _public_key(instance_raw, "instance")
+    public_key(instance_raw, "instance")
     public = bytes(instance_raw)
     try:
         signature, message = bytes.fromhex(statement["sig"]), root_signed_bytes(statement)
@@ -424,7 +490,7 @@ def _norm(verdict) -> tuple:
 
 
 def verify(run: Path, *, sample=200, seed=0, pin_authority=None, pin_instance=None, replay=None,
-           pin_install=None) -> dict:
+           pin_install=None, pin_anchor=None) -> dict:
     """Every check of a run, or Bad naming the first that fails. Returns a summary.
 
     `sample` is how many receipts to replay (None for every one), chosen with `seed`; `pin_authority` and
@@ -432,9 +498,13 @@ def verify(run: Path, *, sample=200, seed=0, pin_authority=None, pin_instance=No
     pass is refused with `dist:hatch-refused`, except in a dev build, where the root statement is `signed-unpinned`. `replay` decides the chosen receipts again, `replay_through_reference` when None;
     the research tool passes its replay through the Lean oracle. A file that does not read as its format is
     refused like any other failed check. `pin_install` names the reader's copy of the install key set the run's PEP
-    started from, the `install` part of its anchor, which a run with a `floor` or `fallback` case needs (RC4)."""
+    started from, the `install` part of its anchor, which a run with a `floor` or `fallback` case needs (RC4).
+    `pin_anchor` names the reader's copy of the trust anchor of a stream home's run (SI10), which stands where the
+    authority key does."""
+    if pin_anchor is not None:
+        pin_authority = pin_anchor
     try:
-        summary, receipts = _check(Path(run), pin_authority, pin_instance, pin_install)
+        summary, receipts = check(Path(run), pin_authority, pin_instance, pin_install)
     except (KeyError, TypeError, ValueError, AttributeError, IndexError) as error:   # a malformed part of the run
         raise Bad(f"the run does not read as a core run ({type(error).__name__}: {error})") from None
     # every decision, or a sample, decided again; an operator's answer was checked against the answer itself (OP3)
@@ -456,10 +526,11 @@ def verify(run: Path, *, sample=200, seed=0, pin_authority=None, pin_instance=No
     return {**summary, **counts}
 
 
-def _check(run: Path, pin_authority, pin_instance, pin_install=None):
+def check(run: Path, pin_authority, pin_instance, pin_install=None):
     """Every check of a run but the replay: the summary so far and the receipts, each with its case and
     reading index, or Bad."""
-    for name in FILES:
+    stream = files_of(run) is STREAM_FILES
+    for name in files_of(run):
         if not (run / name).exists():
             raise Bad(f"the run has no {name}")
     manifest_bytes = (run / "run.json").read_bytes().rstrip(b"\n")
@@ -473,11 +544,12 @@ def _check(run: Path, pin_authority, pin_instance, pin_install=None):
         raise Bad("run.json is not in its canonical canon/2 spelling")
 
     # the keys: pinned when the reader names them, else the ones the run carries
-    authority_raw = (run / "authority.pub").read_bytes()
+    authority_raw = (run / ("anchor.json" if stream else "authority.pub")).read_bytes()
     instance_raw = (run / "instance.pub").read_bytes()
     pinned = pin_authority is not None and pin_instance is not None
     if pin_authority is not None and Path(pin_authority).read_bytes() != authority_raw:
-        raise Bad("the run's authority key is not the pinned authority key")
+        raise Bad("the run's anchor is not the pinned anchor" if stream
+                  else "the run's authority key is not the pinned authority key")
     if pin_instance is not None and Path(pin_instance).read_bytes() != instance_raw:
         raise Bad("the run's instance key is not the pinned instance key")
     authority_id, instance_id = sha256_hex(authority_raw), sha256_hex(instance_raw)
@@ -487,7 +559,7 @@ def _check(run: Path, pin_authority, pin_instance, pin_install=None):
         raise Bad("the instance key is also the authority key")
 
     # the root statement over the receipts, and the manifest it binds
-    receipt_lines = _lines(run / "receipts.jsonl")
+    receipt_lines = evidence_lines(run / "receipts.jsonl")
     leaves = [sha256_hex(line) for line in receipt_lines]
     statement = verify_root_statement((run / "receipts.roots.jsonl").read_bytes(), leaves, manifest_bytes, instance_raw)
     if manifest["receipts"] != len(leaves):
@@ -506,15 +578,19 @@ def _check(run: Path, pin_authority, pin_instance, pin_install=None):
         if problem is not None:
             raise Bad(problem)
     onion_keys.require()
-    _public_key(authority_raw, "authority")
+    if not stream:
+        public_key(authority_raw, "authority")
     authority = bytes(authority_raw)
-    image_lines = _lines(run / "images.jsonl")
+    image_lines = evidence_lines(run / "images.jsonl")
     if len(image_lines) != len(cases):
         raise Bad("images.jsonl does not hold one attestation per case")
     sets = _install_chain(run, manifest, cases, pin_install)
     for case, line in zip(cases, image_lines):
         if case["basis"] != "release":
             _check_install_image(case, canon2.loads(line), line, sets)
+            continue
+        if stream:
+            _check_release_image(case, line, authority)
             continue
         attestation = canon2.loads(line)
         if canon2.dumps(attestation) != line or attestation.get("format") != IMAGE_FORMAT \
@@ -602,7 +678,7 @@ def _install_chain(run: Path, manifest: dict, cases, pin_install):
     except (Refused, ValueError, UnicodeDecodeError) as error:
         raise Bad(f"the pinned install key set does not read ({error})") from None
     sets, answers, start = {}, {}, record.trust_seq
-    for number, line in enumerate(_lines(run / "install.jsonl")):
+    for number, line in enumerate(evidence_lines(run / "install.jsonl")):
         row = canon2.loads(line)
         sealed, body = bytes.fromhex(row["sealed"]), bytes.fromhex(row["body"])
         try:
@@ -688,7 +764,7 @@ def _check_install_receipts(run: Path, cases, receipts, sets) -> None:
         raise Bad("a reading the floor decided has no not enacted line of the release that records `would` (AF7)")
     by_leaf = {sha256_hex(canon2.dumps(receipt)): (case, receipt) for case, _index, receipt in receipts}
     last = {}
-    for number, line in enumerate(_lines(run / "rates.jsonl")):
+    for number, line in enumerate(evidence_lines(run / "rates.jsonl")):
         row = canon2.loads(line)
         if canon2.dumps(row) != line or set(row) != {"count", "receipt_sha256", "rule", "window"} or not all(
                 type(row[key]) is int and row[key] >= 0 for key in ("count", "rule", "window")):
@@ -728,7 +804,7 @@ def _check_operator_receipts(run: Path, cases, receipts, sets) -> None:
             sha256_hex((run / "escalations.jsonl").read_bytes()) != _manifest(run).get("escalations_sha256"):
         raise Bad("escalations.jsonl is not the file run.json names")
     escalations = {}
-    for line in _lines(run / "escalations.jsonl"):
+    for line in evidence_lines(run / "escalations.jsonl"):
         doc = canon2.loads(line)
         if canon2.dumps(doc) != line or not isinstance(doc, dict) or doc.get("format") != ESCALATION_FORMAT:
             raise Bad("an escalations.jsonl line is not an escalation document")
@@ -793,3 +869,9 @@ def replay_through_reference(chosen) -> dict:
                 counts["disagree"] += 1
                 counts["first"] = counts["first"] or {"case": sub["id"], "receipt": receipt, "reference": reference}
     return counts
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_hex_of = hex_of
+_check = check
+_public_key = public_key
+_lines = evidence_lines

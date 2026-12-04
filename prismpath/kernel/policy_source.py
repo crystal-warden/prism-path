@@ -176,11 +176,11 @@ def readable_target(target: str) -> str:
 def cause_rows(include_all: bool = False) -> List[Tuple[int, str, str, str]]:
     """(code, name, class, description) of every registered cause a rule names, in code order; with
     `include_all`, every registered cause."""
-    return [entry for entry in sorted(causes._REGISTRY) if include_all or entry[2] in RULE_CLASSES]
+    return [entry for entry in sorted(causes.REGISTRY) if include_all or entry[2] in RULE_CLASSES]
 
 
 def _cause_hint(name: str) -> str:
-    near = difflib.get_close_matches(name, [entry[1] for entry in causes._REGISTRY], n=1, cutoff=0.6)
+    near = difflib.get_close_matches(name, [entry[1] for entry in causes.REGISTRY], n=1, cutoff=0.6)
     return f"; did you mean {near[0]}?" if near else ""
 
 

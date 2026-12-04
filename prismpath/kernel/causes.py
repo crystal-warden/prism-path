@@ -22,7 +22,7 @@ CAUSE_NONE = 0
 
 # (code, canonical name, class, description)
 # Classes: authority | envelope | routing | wire | state
-_REGISTRY: Tuple[Tuple[int, str, str, str], ...] = (
+REGISTRY: Tuple[Tuple[int, str, str, str], ...] = (
     # -- authority: the signature chain and the signed manifest (verify_pack, loader) --------
     (1,  "sig:missing",                  "authority", "pack, or flow when authorization is required, carries no signature"),
     (2,  "sig:invalid",                  "authority", "signature fails verification"),
@@ -215,12 +215,12 @@ _REGISTRY: Tuple[Tuple[int, str, str, str], ...] = (
     (167, "dist:floor-broad",            "envelope",  "an action floor with a default or catch all, a rule that names no one action or lacks a required test, a test of a field that is not independent, or more rules or entries than its bound"),
     (168, "dist:answer-unbound",         "authority", "an operator's signed answer that names no open escalation of this enforcement point, or one already answered"),
     (169, "dist:reconciling",            "state",     "a decision the action floor and the fallback policy leave, a commit or a rollback asked of an enforcement point whose runtime may not run what it holds, after the runtime step of a commit, a rollback, a lapse, an install set or a start failed; marked in every state record while it lasts and filed by the controller"),
-    (170, "dist:save-failed",            "state",     "an action floor override or an operator's answer allow refused because the write that saves its count or its answered mark before the enforcement point acts did not take; the override is not allowed and the escalation stays open"),
+    (170, "dist:save-failed",            "state",     "a step refused because a write the enforcement point makes before it acts did not take, which is an action floor override or an operator's answer allow whose count or answered mark did not save, the override not allowed and the escalation left open, and in the C core also an install set, a staged install statement or install change statement, an install trust statement, a revocation, a rotation, a controller statement, a time floor, a commit, a rollback or an abort; a C enforcement point locked by such a write answers it until a restart"),
 )
 
 CODES: Dict[int, Tuple[str, str, str]] = {cause_code: (canonical_name, class_name, description)
-                                          for cause_code, canonical_name, class_name, description in _REGISTRY}
-NAMES: Dict[str, int] = {canonical_name: cause_code for cause_code, canonical_name, _k, _d in _REGISTRY}
+                                          for cause_code, canonical_name, class_name, description in REGISTRY}
+NAMES: Dict[str, int] = {canonical_name: cause_code for cause_code, canonical_name, _k, _d in REGISTRY}
 
 # The engine's stop vocabulary (engine.py `stopped`), mapped onto the registry. 'terminal'
 # and 'waiting' are clean outcomes and deliberately have no cause code.
@@ -256,5 +256,8 @@ def registry_sha256() -> str:
     """A stable hash over (code, name, class) triples — the frozen-value anchor the tests pin.
     Descriptions may be edited for clarity; codes, names, and classes may not."""
     blob = "\n".join(f"{cause_code}|{canonical_name}|{class_name}"
-                     for cause_code, canonical_name, class_name, _d in _REGISTRY).encode()
+                     for cause_code, canonical_name, class_name, _d in REGISTRY).encode()
     return hashlib.sha256(blob).hexdigest()
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_REGISTRY = REGISTRY

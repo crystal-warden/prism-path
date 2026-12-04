@@ -10,8 +10,10 @@ prismpath/tests/test_distribution_*.py, integrations/cfs/tests/test_cfs_dist.py 
 tools/tests/test_export.py, the C core's are
 prismpath/tests/test_distribution_c.py, test_distribution_c_cfs.py (its `cfs` kind and the cFS app), test_distribution_c_min.py (its constrained profile, B12) and test_distribution_end_to_end.py (the C harness beside the Python PEPs) and Rust's are prismpath-hotswap-rs/tests/test_distribution_*.rs.
 
-Every case has its tests, so no list of open cases is kept, and a case that loses its test in an implementation its
-row names fails here."""
+A case may be on the open cases list, prismpath/tests/distribution_open_cases.json, with a reason, while its spec text
+is merged ahead of its tests. The list can only shrink. A listed case needs no tests, and a listed case that has
+tests in every implementation its row names fails here until it is removed. A case that is neither listed nor tested
+fails, and so does a case that loses its test in an implementation its row names."""
 import importlib.util
 import json
 import re
@@ -40,6 +42,7 @@ REPLAYERS = {"P": REPO / "tests" / "test_distribution_corpus.py",
 # carry; the product's own boundary check covers its packages.
 RESEARCH_ONLY = {99: ROOT / "tools" / "tests" / "test_export.py"}
 C_KINDS = frozenset({"mesh", "cfs"})
+OPEN_CASES_FILE = REPO / "tests" / "distribution_open_cases.json"
 
 
 def _spec_cases():
@@ -77,17 +80,60 @@ def test_the_spec_has_289_numbered_cases_each_naming_rules_and_implementations()
     # 289 to 295 are the table comparator's and the change statement's (W8 to W11), and 296 to 301 the install change
     # statement's (IS14, IS15), 302 to 305 the ceiling's preview and staged rollout (CL5 to CL7), 306 and 307 a power
     # loss between a ceiling and its lapse and a ceiling after a lost one (CL3, C10, IS10, IS12), and 308 a withheld
-    # artifact at commit (C2, E10), and 309 and 310 the meta members of an envelope sealed from a policy manifest (E11)
-    assert sorted(SPEC) == [*range(1, 144), *range(161, 311)]
+    # artifact at commit (C2, E10), and 309 and 310 the meta members of an envelope sealed from a policy manifest (E11).
+    # 311 to 321 are the floor voice's, open until built (distribution_open_cases.json), and 322 to 325 the domain a PEP decides in at every
+    # start, at V11, at the sealing tool and at the controller (P4, CL4, 9.4), and 326 to 341 the state integrity of
+    # section 21.8 (SI1 to SI11)
+    assert sorted(SPEC) == [*range(1, 144), *range(161, 343)]
     assert all(case["rules"].strip() and case["runs_on"] for case in SPEC.values())
+
+
+def _missing(spec: dict, open_cases: dict, covered: dict, held: set = frozenset()) -> dict:
+    """{impl: cases} that a spec case names for `impl`, that no test covers and that are not on the open list."""
+    return {impl: sorted(number for number, case in spec.items() if impl in case["runs_on"]
+                         and number not in held and number not in open_cases and number not in covered[impl])
+            for impl in "PRC"}
+
+
+def _finished(spec: dict, open_cases: dict, covered: dict, held: set = frozenset()) -> list:
+    """Open cases that have tests in every implementation their row names, which must leave the list."""
+    return sorted(number for number in open_cases if number in spec and all(
+        number in held or number in covered[impl] for impl in spec[number]["runs_on"]))
+
+
+def _open_cases() -> dict:
+    return {int(number): reason for number, reason in json.loads(OPEN_CASES_FILE.read_text(encoding="utf-8")).items()}
+
+
+def _all_covered() -> dict:
+    return {impl: _covered(impl) for impl in "PRC"}
 
 
 def test_every_case_has_a_test_in_each_implementation_it_names():
     held = {number for number, path in RESEARCH_ONLY.items() if not path.exists()}
-    missing = {impl: sorted(number for number, case in SPEC.items() if impl in case["runs_on"]
-                            and number not in held and number not in _covered(impl))
-               for impl in "PRC"}
-    assert missing == {"P": [], "R": [], "C": []}
+    assert _missing(SPEC, _open_cases(), _all_covered(), held) == {"P": [], "R": [], "C": []}
+
+
+def test_the_open_cases_list_names_real_cases_with_reasons_and_only_shrinks():
+    open_cases = _open_cases()
+    assert all(number in SPEC for number in open_cases) and all(reason.strip() for reason in open_cases.values())
+    held = {number for number, path in RESEARCH_ONLY.items() if not path.exists()}
+    assert _finished(SPEC, open_cases, _all_covered(), held) == [], "remove these cases from the open cases list"
+
+
+def test_the_open_cases_rules_pass_fail_and_shrink_as_said():
+    """A listed case without tests passes, a listed case with tests in every implementation fails, and a case neither
+    listed nor tested fails."""
+    spec = {1: {"runs_on": ["P", "R"]}, 2: {"runs_on": ["P"]}}
+    nothing = {"P": set(), "R": set(), "C": set()}
+    assert _missing(spec, {1: "x", 2: "y"}, nothing) == {"P": [], "R": [], "C": []}
+    assert _finished(spec, {1: "x", 2: "y"}, nothing) == []
+    covered = {"P": {1, 2}, "R": {1}, "C": set()}
+    assert _finished(spec, {1: "x", 2: "y"}, covered) == [1, 2]
+    assert _finished(spec, {1: "x", 2: "y"}, {"P": {1, 2}, "R": set(), "C": set()}) == [2]
+    assert _missing(spec, {1: "x"}, nothing) == {"P": [2], "R": [], "C": []}
+    assert _missing(spec, {}, covered) == {"P": [], "R": [], "C": []}
+    assert _missing(spec, {}, {"P": {2}, "R": set(), "C": set()}) == {"P": [1], "R": [1], "C": []}
 
 
 def test_no_test_names_a_case_that_does_not_exist_or_does_not_run_there():

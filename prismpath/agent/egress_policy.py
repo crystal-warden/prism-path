@@ -109,15 +109,15 @@ class PolicyGate:
             return False
         from prismpath.agent import dist_kind as agent_home
         host, _port = split_authority(authority)
-        answered = agent_home.ask_floor(self.home, {"host": host.lower()})
+        answered = agent_home.ask_floor(self.home, {"host": host.lower()}, session=self.session, tool="connect")
         return answered is not None and answered["decision"] == "allow"
 
     def __call__(self, authority: str) -> Tuple[bool, str]:
         try:
             if self._floor(authority):
                 return True, "floor-allow"
-        except Exception:  # noqa: BLE001 - a floor that cannot be asked is silent; the release decides
-            pass
+        except Exception:  # noqa: BLE001 - SI11: a floor that cannot be asked or receipted refuses, never silent
+            return False, "floor-unreceipted"
         try:
             if self.follow is not None:
                 refused = self._follow()

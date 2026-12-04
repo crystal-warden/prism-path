@@ -255,7 +255,8 @@ def test_the_nvs_partitions_hold_the_largest_durable_state_the_core_allows(binar
         fleet.close()
     copied = [sizes[part] for part in (1, 256, 512, 1024, 2048, 4096)]      # PP_PART_COPIED
     main = [*sizes.values(), 32]
-    assert (len(sizes), sum(main), sum(copied), sizes[2]) == (14, 69930, 28641, 20)
+    # the anchor part holds the witness of SI2, 200 bytes more than before it
+    assert (len(sizes), sum(main), sum(copied), sizes[2]) == (14, 70130, 28841, 20)
     table = sim.partitions(MESH / "partitions.csv")
     assert table["nvs"][3] == 0x20000 and table["nvs_copy"][3] == 0x10000
     assert sim.nvs_pages(main, extra_entries=sim.nvs_entries(1904) + 1) <= table["nvs"][3] // sim.NVS_PAGE

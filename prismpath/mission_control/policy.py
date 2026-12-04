@@ -106,7 +106,7 @@ def active_report(state_dir: str, label: str, last: int = 50) -> dict:
                        "since": record.get("since"), "unsigned": record.get("unsigned"),
                        "envelope_id": record.get("envelope_id"), "overlay_of": record.get("overlay_of"),
                        "image_file": name})
-        if name != policy_host.LEGACY_IMAGE and not (isinstance(name, str) and policy_host._IMAGE_FILE.fullmatch(name)):
+        if name != policy_host.LEGACY_IMAGE and not (isinstance(name, str) and policy_host.IMAGE_FILE.fullmatch(name)):
             report["image_ok"], report["reason"] = False, "record:image-file-invalid"
         else:
             try:

@@ -8,6 +8,38 @@ spec stable.
 
 ## [Unreleased]
 
+### Changed: the state integrity of an enforcement point (2026-12-04)
+
+- **A PEP keeps a witness of its install state, signed by its instance key (SI2, SI3).** It names the node, the
+  install record held, the marks and a sequence floor per install kind, in two copies (`dist/witness.json` and the
+  second medium; the anchor part on both media in C). A removed, older, damaged or other node's record or marks file
+  is `dist:install-lost` and frozen, never a PEP that held nothing. A whole older copy of every part is the one change
+  a node cannot see itself.
+- **A provisioning over a lost install record starts each install sequence at the witness's floor (SI5, B-0026).** An
+  old ceiling or fallback policy is `dist:seq-replay`, and a ceiling the mark names stays lost until a ceiling at a
+  higher `seq` comes. Python and Rust state directories made before the witness read as lost once and need one
+  provisioning.
+- **The state directory is owner only (SI6).** Directories 0700 and files 0600, and a start over one others can
+  write is locked with `dist:floor-lost` and its install record lost until it is provisioned.
+- **Every frozen or locked state shows (SI7).** A beat carries `dist:install-lost` with the lost kind, or the lock
+  cause, in the bytes every record has. `prismpath dist pep status` gains `install`. A start reports a ceiling lost
+  only by its mark (case 322). Python and Rust owe a set's install event until it is made (SI8). The C core sends no
+  record whose counter write failed (SI9).
+- **A home that follows a stream seals its runs (SI10).** The instance key signs the root statement and the committed
+  `policy.core` envelope is the image attestation, checked against the anchor's keys by `core_evidence.verify`, the
+  Rust example, `prismpath agent verify` and `prismpath gateway verify`. No authority key is written there.
+- **The action floor's receipts are chained and sealed (SI11).** `prismpath.ledgers.floor_log` writes them, each line
+  with `index` and `prev`, a cut fragment removed before the next line, the head signed at SessionEnd. The receipt is
+  durable before the rate and the spool are spent, it names its host, a lost rate book starts spent, a floor replaced
+  in a session answers in its own run, and a floor that cannot be asked or receipted refuses the call.
+
+### Changed: the action floor's rate escalation, the floor receipt and the guard's decision flow rule (2026-12-02)
+
+- **The MCP proxy answers an escalation past the action floor's signed rate on the floor's receipt alone, as the hook does (AF8, OP2, RC4).** It writes no line of the floor run `floor-<session>`, whose image allows the reading, so the floor run replays whole under `Run.verify`. Its tool error names the floor receipt's SHA-256, the hash an operator's answer binds to. Every other floor answer is still a line of `floor-<session>`, and the MCP proxy's tool error now names that run rather than the session's own.
+- **A floor receipt names the session and the tool class it answered (RC1).** `dist/install/floor-receipts.jsonl` gains `session` and `tool` on every answer of the hook, the MCP proxy and the egress proxy (`connect`). Its other members and its format are unchanged.
+- **The egress proxy's floor allow has one receipt, the floor's, and a test says so.** The floor decides it from its `egress.hosts`, which no run image decides, so it is not a line of any run.
+- **`tools/arch_guard.py` follows a decision made outside the onion (`decision_flows`).** It follows the decision through its names and the package's functions to a journal append, to any other write, or to an act it steers that no receipt follows. A receiver is the governor only when the code makes it one. The `decision_flow` section of the baseline has one numbered line per site, so a decision or a write added to a listed function fails the guard. The shapes it misses are tests that assert the miss.
+
 ### Added: `policy compile --target gateway` and `--target cfs` (2026-11-28)
 
 - **The gateway and the cFS app check a compiled image as the agent does.** Each registers its checks with the target registry, and `prismpath/gateway/target.py` and `integrations/cfs/target.py` name each problem on the line of its field or rule. The shipped gateway and cFS rules sources pass their own check, and the images they compile to are unchanged.

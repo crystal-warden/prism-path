@@ -69,6 +69,7 @@ import sys
 import threading
 import time
 import uuid
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Sequence
 
@@ -82,7 +83,7 @@ META_VERSION = "io.modelcontextprotocol/protocolVersion"
 PARSE_ERROR, INVALID_REQUEST = -32700, -32600
 
 
-class _Repeated(ValueError):
+class Repeated(ValueError):
     pass
 
 
@@ -90,7 +91,7 @@ def _pairs(pairs):
     out = {}
     for key, value in pairs:
         if key in out:
-            raise _Repeated(key)
+            raise Repeated(key)
         out[key] = value
     return out
 
@@ -98,6 +99,15 @@ def _pairs(pairs):
 def parse_message(line: bytes) -> Any:
     """The JSON value of one line, strict: UTF-8, one value, no repeated key in any object. Raises ValueError."""
     return json.loads(line.decode("utf-8"), object_pairs_hook=_pairs)
+
+
+@dataclass(frozen=True)
+class FloorOutcome(Outcome):
+    """An answer of the action floor whose only receipt is the floor's own (`dist_kind.ask_floor`), named by its
+    SHA-256: an escalation past the floor's signed rate (AF8), which no line of the floor run records. Or an answer of
+    the action floor that the floor run records, with `run` the floor run's session (`floor-<session>`)."""
+    floor_receipt: Optional[str] = None
+    run: Optional[str] = None
 
 
 class Governor:
@@ -131,20 +141,32 @@ class Governor:
 
     def _floor(self, params: Any) -> Optional[Outcome]:
         """AF1: the action floor of a home that follows a stream is asked first, in every state, also when no release
-        loads. When it answers, nothing else decides and the decision is a receipt of the floor's own run."""
+        loads. When it answers, nothing else decides and the decision is a receipt of the floor's own run, except an
+        escalation past the floor's signed rate, whose one receipt is the floor's own (`FloorOutcome`)."""
         from prismpath.agent import commands
         try:
             call = mcp_map.classifier_call(params, self.server_cwd)
-            floored = commands.floor_decide(self.home, call, self.workspace,
+            floored = commands.floor_decide(self.home, call, self.workspace, session=self.session,
                                             policy_image=self.policy.image if self.policy is not None else None)
-        except Exception:   # noqa: BLE001 - a floor that cannot be asked is silent
-            return None
+        except Exception as error:   # noqa: BLE001 - SI11: a floor that cannot be asked refuses the call, never silent
+            return onion_governor.refused(f"the action floor could not be asked or receipted: {error}", error)
         if floored is None:
             return None
-        decision, raw, _answered = floored
+        decision, raw, answered = floored
+        if answered["cause"] == "dist:floor-rate":
+            # past the signed rate (AF8) the receipt is the floor's own, which an operator's answer names (OP2), and the
+            # floor run's image would not decide the reading so, so as at the hook it is not a line of that run (RC4)
+            return FloorOutcome(decision.kind, decision.cause, decision.cause_code, decision=decision, reading=raw,
+                                floor_receipt=answered["receipt_sha256"])
         # never forward a call whose receipt is not durable: a floor run that does not open or append is a refusal
-        return onion_governor.Governor(None, lambda: commands.floor_run(self.home, self.session, self.runs)).govern(
+        opened = []
+        outcome = onion_governor.Governor(None, lambda: opened.append(commands.floor_run(self.home, self.session,
+                                                                                         self.runs)) or opened[-1]).govern(
             lambda _state: onion_governor.Proposal(raw, decision))
+        if outcome.failure is not None:
+            return outcome
+        return FloorOutcome(**{one.name: getattr(outcome, one.name) for one in fields(Outcome)},
+                            run=opened[-1].session if opened else commands.floor_session(self.session))
 
     def decide(self, params: Any) -> Outcome:
         floored = self._floor(params)
@@ -172,24 +194,31 @@ class Governor:
         try:
             from prismpath.agent import zones as zone_module
             # the zone point the hook reads, with the manifest's protected names and Context Cloud requirements
-            config = classifier.Config.for_workspace(
-                self.workspace, zones=zone_module.information_point(self.home, self.policy.image, self.workspace))
+            point = zone_module.information_point(self.home, self.policy.image, self.workspace)
+            config = classifier.Config.for_workspace(self.workspace, zones=point)
             call = mcp_map.classifier_call(params, self.server_cwd)
             reading = classifier.classify(call, config)
+            disagreements = classifier.clean_engine_disagreements(
+                point.stats.get("engine_disagreements") if isinstance(getattr(point, "stats", None), dict) else None)
         except Exception as exc:   # noqa: BLE001
             return Outcome("refuse", failure=f"the call could not be decided ({type(exc).__name__}: {exc})")
-        from prismpath.agent import dist_kind as agent_home
+        from prismpath.agent import dist_kind as agent_home, run as run_module
         # the governor decides and writes the receipt before anything is forwarded; a receipt that is not durable is a
         # refusal. A home that follows a stream is told the reading for its heartbeat, after the decision.
         return onion_governor.Governor(self.policy, self.run).decide(
-            reading, decided=lambda _decision: agent_home.note(self.home, reading), subject="call")
+            reading, extras=run_module.Extras(engine_disagreements=disagreements) if disagreements else None,
+            decided=lambda _decision: agent_home.note(self.home, reading), subject="call")
 
     def text(self, outcome: Outcome) -> str:
         if outcome.failure:
             return (f"PrismPath refused this call because {outcome.failure}. It was not sent to the server. "
                     f"No receipt was written.")
         cause = f"{outcome.cause} ({outcome.code})" if outcome.code is not None else f"{outcome.cause}"
-        receipt = f"Receipt {outcome.receipt} of run {self.session}."
+        if isinstance(outcome, FloorOutcome) and outcome.floor_receipt is not None:
+            receipt = f"Floor receipt {outcome.floor_receipt}."
+        else:
+            run = outcome.run if isinstance(outcome, FloorOutcome) else self.session
+            receipt = f"Receipt {outcome.receipt} of run {run}."
         if outcome.kind == "escalate":
             return (f"PrismPath holds this call for the person's approval: cause {cause}. The proxy cannot ask "
                     f"the person through MCP, so the call was not sent to the server. {receipt}")
@@ -209,7 +238,7 @@ def rpc_error(code: int, message: str) -> Dict[str, Any]:
     return {"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}}
 
 
-def _encode(message: Any) -> bytes:
+def encode_message(message: Any) -> bytes:
     return json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
 
 
@@ -246,18 +275,18 @@ class Proxy:
         body = line.rstrip(b"\r\n")
         try:
             message = parse_message(body)
-        except _Repeated:
-            self.to_client(_encode(rpc_error(INVALID_REQUEST, "a message with a repeated key is not forwarded")))
+        except Repeated:
+            self.to_client(encode_message(rpc_error(INVALID_REQUEST, "a message with a repeated key is not forwarded")))
             return
         except ValueError:
-            self.to_client(_encode(rpc_error(PARSE_ERROR, "the line is not one JSON value in UTF-8")))
+            self.to_client(encode_message(rpc_error(PARSE_ERROR, "the line is not one JSON value in UTF-8")))
             return
         if isinstance(message, dict):
             if _is_call(message):
                 answer = self._withheld(message)
                 if answer is not None:
                     if answer:
-                        self.to_client(_encode(answer))
+                        self.to_client(encode_message(answer))
                     return
             self.to_child(line if line.endswith(b"\n") else line + b"\n")
             return
@@ -275,11 +304,11 @@ class Proxy:
             if len(forward) == len(message):
                 self.to_child(line if line.endswith(b"\n") else line + b"\n")
             elif forward:
-                self.to_child(_encode(forward))
+                self.to_child(encode_message(forward))
             if answers:
-                self.to_client(_encode(answers))
+                self.to_client(encode_message(answers))
             return
-        self.to_client(_encode(rpc_error(INVALID_REQUEST, "the message is not a JSON-RPC object or batch")))
+        self.to_client(encode_message(rpc_error(INVALID_REQUEST, "the message is not a JSON-RPC object or batch")))
 
 
 def _relay(source: BinaryIO, proxy: Proxy, done: threading.Event) -> None:
@@ -358,6 +387,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if governor.failure:
         sys.stderr.write(f"prismpath mcp proxy: every tools/call will be refused: {governor.failure}\n")
     return serve(command, governor, sys.stdin.buffer, sys.stdout.buffer, args.keys)
+
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_Repeated = Repeated
+_encode = encode_message
 
 
 if __name__ == "__main__":

@@ -1,0 +1,13 @@
+{
+  "311": "floor voice (AF12, AF13) is not built in Python or Rust",
+  "312": "floor voice event count (AF13) is not built in Python or Rust",
+  "313": "floor voice on cfs and mesh (AF12, AF13) is not built in Python or the C core",
+  "314": "floor rule purpose (AF11) is not built in Python",
+  "315": "ceiling trigger logging (CL8) is not built in Python, Rust or the C core",
+  "316": "reconcile deadline and contained status (C14, C15, C17) are not built in Python or Rust",
+  "317": "reconcile reset retry (C15) is not built in Python or Rust",
+  "318": "agent reset (C15) is not built in Python",
+  "319": "xdp reset (C15) is not built in Python",
+  "320": "reconcile deadline across a restart (C14) is not built in Python or Rust",
+  "321": "leaving contained (C16) is not built in Python or Rust"
+}

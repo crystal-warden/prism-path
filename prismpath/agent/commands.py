@@ -79,16 +79,16 @@ def hook_command() -> str:
     return " ".join(shlex.quote(word) for word in argv) + " || exit 2"
 
 
-_sha256_hex = onion_home.sha256_hex
-_key_paths = onion_home.key_paths
-_key_id = onion_home.key_id
+sha256_hex = onion_home.sha256_hex
+key_paths = onion_home.key_paths
+key_id = onion_home.key_id
 _make_dir = onion_home.make_dir
 _ensure_key = onion_home.ensure_key
 _attestation = onion_home.attestation
 _is_sealed = onion_home.is_sealed
 _check_sealed = onion_home.check_sealed
-_detail = onion_home.detail
-_require_keys = onion_home.require_keys
+home_detail = onion_home.detail
+require_keys = onion_home.require_keys
 
 
 def hosts_of(home: Path):
@@ -112,7 +112,7 @@ def load_checked(home: Path):
 
 
 # --------------------------------------------------------------------------------------------- settings
-def _is_ours(command: Any) -> bool:
+def is_ours(command: Any) -> bool:
     if not isinstance(command, str):
         return False
     words = command.replace('"', " ").replace("'", " ").split()
@@ -136,7 +136,7 @@ def merged_settings(settings: Dict[str, Any], command: str) -> Dict[str, Any]:
         found = False
         for group in groups:
             for hook in (group.get("hooks") if isinstance(group, dict) and isinstance(group.get("hooks"), list) else []):
-                if isinstance(hook, dict) and _is_ours(hook.get("command")):
+                if isinstance(hook, dict) and is_ours(hook.get("command")):
                     hook["command"], hook["type"], found = command, "command", True
         if not found:
             entry: Dict[str, Any] = {"hooks": [{"type": "command", "command": command}]}
@@ -146,7 +146,7 @@ def merged_settings(settings: Dict[str, Any], command: str) -> Dict[str, Any]:
     return out
 
 
-def _settings_text(settings: Dict[str, Any]) -> str:
+def settings_text(settings: Dict[str, Any]) -> str:
     return json.dumps(settings, indent=2) + "\n"
 
 
@@ -164,7 +164,7 @@ def _write_hook_entries(project, yes: bool, as_json: bool, confirm, out):
     if not isinstance(before, dict):
         raise AgentError(f"{path} does not hold a JSON object; it is left as it is")
     after = merged_settings(before, hook_command())
-    after_text = _settings_text(after)
+    after_text = settings_text(after)
     diff = "" if after == before else "".join(difflib.unified_diff(
         before_text.splitlines(True) if before_text else [], after_text.splitlines(True),
         fromfile=str(path) if before_text else "/dev/null", tofile=str(path)))
@@ -206,10 +206,10 @@ def follow(project: Path, stream: str, anchor: Optional[Path], fingerprint: Opti
     out = out or sys.stdout
     home = config_dir()
     _make_dir(home)
-    if any(path.exists() for path in _key_paths(home, "authority")):
+    if any(path.exists() for path in key_paths(home, "authority")):
         raise AgentError(f"{home} holds an authority key; a home that follows a stream holds none, so move it aside")
     _ensure_key(home, "instance")
-    instance = root_statement.InstanceKey.load(str(_key_paths(home, "instance")[0]))
+    instance = root_statement.InstanceKey.load(str(key_paths(home, "instance")[0]))
     try:
         pep = Pep(str(home), AgentHomeAdapter(home), instance, lambda: int(_time.time()))
         if fingerprint is None:
@@ -318,7 +318,7 @@ def record_manifest(home: Path, source: Path, witness=None):
     from prismpath.distribution import manifest_cli
     from prismpath.hotswap import flow_authority
     from prismpath.kernel import policy_manifest
-    priv, pub = (str(path) for path in _key_paths(home, "authority"))
+    priv, pub = (str(path) for path in key_paths(home, "authority"))
     staging = Path(tempfile.mkdtemp(prefix=manifest_home.MANIFEST_DIR + ".", dir=home))
     try:
         os.chmod(staging, 0o700)
@@ -395,11 +395,16 @@ def _where(where, doc) -> str:
 
 
 def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy: Optional[str] = None,
-         reset_floor: bool = False) -> int:
+         reset_floor: bool = False, accept_loosening: Optional[List[str]] = None) -> int:
     """Keys, policy and the project's hook entries. `confirm(prompt) -> bool` asks the person; None means
     ask on a terminal and otherwise take no for an answer. `policy` names the starter to record (`strict`,
     `default`, `review`, `session`) or the path of the owner's own rules source or image (`custom_image`); None
     keeps the policy already recorded, starter or not, and records `default` where there is none.
+
+    `accept_loosening` lists the loosening keys the owner accepts when the new policy allows more than the recorded
+    terms (`manifest_home.LOOSENING_KEYS`). Every key in the loosened list, including `unverified` when the recorded
+    manifest did not verify, must be named, or `init` refuses and changes nothing. The accepted keys are signed into
+    the manifest floor and shown by `agent status`.
 
     `reset_floor` is the one way out of a home whose signed manifest floor does not verify (it was damaged, or the
     authority key it was signed with is gone): with `policy` given, and only when the floor does not verify, the floor
@@ -407,7 +412,15 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
     is made before anything in the home is written, so a refused `init` changes nothing."""
     out = out or sys.stdout
     home = config_dir()
+    from prismpath.agent import manifest_home
     from prismpath.agent.policy import DEFAULT_STARTER, STARTERS, Policy, older_starter_of, starter_of, starter_path
+    accepted_list = list(accept_loosening or ())
+    unknown_accepted = [key for key in accepted_list if key not in manifest_home.LOOSENING_KEYS]
+    if unknown_accepted:
+        raise AgentError(
+            f"unknown --accept-loosening key {', '.join(repr(key) for key in unknown_accepted)}; "
+            f"the loosening keys are {', '.join(manifest_home.LOOSENING_KEYS)}, so nothing was changed")
+    accepted_set = set(accepted_list)
     custom: Optional[bytes] = None
     warnings: List[str] = []
     label = None
@@ -418,12 +431,14 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
         if not policy.endswith(".policy.md"):
             custom, warnings = custom_image(Path(policy))      # checked before the home is touched
         label = Path(policy).name
+    if onion_home.is_distributed(home):
+        raise AgentError(f"{home} follows a stream, so its policy is the release its PEP commits and none is recorded "
+                         f"here; nothing was changed")
     _make_dir(home)
     keys = {role: _ensure_key(home, role) for role in KEY_ROLES}
     from prismpath.ledgers import root_statement
-    root_statement.check_separation(root_statement.InstanceKey.load(str(_key_paths(home, "instance")[0])),
-                                    [_key_id(home, "authority")])
-    from prismpath.agent import manifest_home
+    root_statement.check_separation(root_statement.InstanceKey.load(str(key_paths(home, "instance")[0])),
+                                    [key_id(home, "authority")])
     try:
         witness = manifest_home.read_floor(home)      # read before anything is written, so a refusal changes nothing
         floor_problem = ""
@@ -435,6 +450,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
                          + ", so nothing was changed")
     if floor_problem and not reset_floor:
         raise AgentError(f"{floor_problem}; nothing was changed")
+    had_policy = (home / POLICY_FILE).exists() or (home / ATTESTATION_FILE).exists()
     try:
         recorded: Optional[bytes] = load_checked(home)[0].image
         recorded_terms = manifest_home.terms(home, recorded)
@@ -442,7 +458,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
         if policy is None and (_holds_manifest(home) or witness is not None):
             # a home that recorded a manifest is never moved to the default starter because its manifest stopped
             # verifying (its release ended, a file changed): that would replace the owner's terms by a timer
-            raise AgentError(f"the home's policy manifest does not verify ({_detail(exc)}); nothing was changed. Record "
+            raise AgentError(f"the home's policy manifest does not verify ({home_detail(exc)}); nothing was changed. Record "
                              f"it again with `prismpath agent init --policy NAME.policy.md`, or record a starter or "
                              f"rules file with `--policy`") from None
         from dataclasses import replace
@@ -456,49 +472,56 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
                                      manifest_sha256="unverified")
     terms = None
     staging = None
-    if policy is not None and policy.endswith(".policy.md"):
-        # the manifest and its files are copied into the home, signed there with the home's authority key and checked
-        # as `policy manifest check` checks it; the image it names is the one recorded (record_manifest)
+    try:
+        if policy is not None and policy.endswith(".policy.md"):
+            # the manifest and its files are copied into the home, signed there with the home's authority key and checked
+            # as `policy manifest check` checks it; the image it names is the one recorded (record_manifest)
+            try:
+                custom, terms, staging = record_manifest(home, Path(policy), witness)
+            except AgentError as exc:
+                raise AgentError(f"{policy} is not a manifest the governed agent can run\n{exc}") from None
+        kept = recorded is not None and (starter_of(recorded) or (older_starter_of(recorded) or (None,))[0] or CUSTOM)
+        if policy is None and recorded_terms.manifest_sha256:
+            terms = recorded_terms                    # a policy recorded from a manifest is kept with its manifest
+        starter = (MANIFEST if terms is not None else CUSTOM) if custom is not None else (policy or kept or DEFAULT_STARTER)
+        if custom is not None:
+            image = custom
+        elif starter == CUSTOM:
+            image = recorded                 # the owner's own policy, recorded before, is kept as it is
+        else:
+            image = Policy.load(starter_path(starter)).image
+        label = label or STARTERS.get(starter, POLICY_FILE)
+        if recorded is None:
+            policy_state = "recorded"
+        else:
+            policy_state = "kept" if recorded == image else "updated"
+        # what the new terms allow beyond the recorded ones, a manifest's or the defaults a starter or rules file runs
+        # under; refused unless the owner names every loosened key with --accept-loosening
+        loosened = manifest_home.loosened(recorded_terms, terms or manifest_home.DEFAULT) \
+            if recorded_terms.manifest_sha256 or (had_policy and terms is not None) else []
+        if recorded_terms.manifest_sha256 == "unverified":
+            loosened = ["unverified", *loosened]      # compared with the copy's terms as it states them, unverified
+        missing = [key for key in loosened if key not in accepted_set]
+        if missing:
+            flags = " ".join(f"--accept-loosening {key}" for key in loosened)
+            detail = (f"by {', '.join(loosened)} (missing: {', '.join(missing)})"
+                      if len(missing) < len(loosened) else f"by {', '.join(missing)}")
+            raise AgentError(f"the policy loosens the recorded terms {detail}; nothing was changed. "
+                             f"Pass `{flags}` to record it")
+        named = terms.manifest_sha256 if terms is not None else ""
+        # a home recorded before 0.3.0 keeps its policy and has its older attestation sealed again as an envelope (L1)
+        older = (home / ATTESTATION_FILE).is_file() and not _is_sealed((home / ATTESTATION_FILE).read_bytes())
         try:
-            custom, terms, staging = record_manifest(home, Path(policy), witness)
-        except AgentError as exc:
-            raise AgentError(f"{policy} is not a manifest the governed agent can run\n{exc}") from None
-    kept = recorded is not None and (starter_of(recorded) or (older_starter_of(recorded) or (None,))[0] or CUSTOM)
-    if policy is None and recorded_terms.manifest_sha256:
-        terms = recorded_terms                    # a policy recorded from a manifest is kept with its manifest
-    starter = (MANIFEST if terms is not None else CUSTOM) if custom is not None else (policy or kept or DEFAULT_STARTER)
-    if custom is not None:
-        image = custom
-    elif starter == CUSTOM:
-        image = recorded                 # the owner's own policy, recorded before, is kept as it is
-    else:
-        image = Policy.load(starter_path(starter)).image
-    label = label or STARTERS.get(starter, POLICY_FILE)
-    if recorded is None:
-        policy_state = "recorded"
-    else:
-        policy_state = "kept" if recorded == image else "updated"
-    # what the new terms allow beyond the recorded ones, a manifest's or the defaults a starter or rules file runs
-    # under; reported, not refused (whether a home refuses a looser manifest is the owner's call)
-    loosened = manifest_home.loosened(recorded_terms, terms or manifest_home.DEFAULT) \
-        if recorded_terms.manifest_sha256 or terms is not None else []
-    if recorded_terms.manifest_sha256 == "unverified":
-        loosened = ["unverified", *loosened]      # compared with the copy's terms as it states them, unverified
-    named = terms.manifest_sha256 if terms is not None else ""
-    # a home recorded before 0.3.0 keeps its policy and has its older attestation sealed again as an envelope (L1)
-    older = (home / ATTESTATION_FILE).is_file() and not _is_sealed((home / ATTESTATION_FILE).read_bytes())
-    try:
-        attested_now = onion_home.attested_state(home) if recorded is not None and not older else None
-    except Exception:  # noqa: BLE001 - an attestation that does not verify is written again
-        attested_now = None
-    # The floor is written when a manifest is put in place, when the home leaves the manifest in force, and after a
-    # reset; each write is a new generation, carried by the attestation written with it.
-    need_floor = staging is not None or reset_floor or (witness is not None and witness.current != named)
-    if need_floor:
-        generation = manifest_home.next_generation(witness, attested_now[1] if attested_now else 1)
-    else:
-        generation = witness.generation if witness is not None else 1
-    try:
+            attested_now = onion_home.attested_state(home) if recorded is not None and not older else None
+        except Exception:  # noqa: BLE001 - an attestation that does not verify is written again
+            attested_now = None
+        # The floor is written when a manifest is put in place, when the home leaves the manifest in force, after a
+        # reset, or when a loosening is accepted; each write is a new generation, carried by the attestation with it.
+        need_floor = staging is not None or reset_floor or bool(loosened) or (witness is not None and witness.current != named)
+        if need_floor:
+            generation = manifest_home.next_generation(witness, attested_now[1] if attested_now else 1)
+        else:
+            generation = witness.generation if witness is not None else 1
         # The image and an attestation that names the manifest (or none) are written first, then the copy is put in
         # place, then a copy no longer named is removed: a crash at any point leaves an attestation and a manifest
         # directory that disagree, which refuses every call (manifest_home.recorded), never other terms.
@@ -520,7 +543,9 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
             manifest_home.forget(home)            # the policy recorded now is no manifest's
         if need_floor:
             stream, seq = _stream_seq(terms) if staging is not None else (None, None)
-            manifest_home.write_floor(home, named, generation, stream, seq, witness)
+            floor_accepted = (tuple(loosened) if loosened else
+                              (witness.accepted_loosening if witness is not None and witness.current == named else ()))
+            manifest_home.write_floor(home, named, generation, stream, seq, witness, accepted_loosening=floor_accepted)
     finally:
         if staging is not None and staging.exists():
             import shutil
@@ -536,8 +561,8 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
 
     path, settings_state, diff = _write_hook_entries(project, yes, as_json, confirm, out)
     report = {"config_dir": str(home),
-              "keys": {role: {"id": _key_id(home, role), "state": keys[role]} for role in KEY_ROLES},
-              "policy": {"name": starter, "image": label, "sha256": _sha256_hex(image),
+              "keys": {role: {"id": key_id(home, role), "state": keys[role]} for role in KEY_ROLES},
+              "policy": {"name": starter, "image": label, "sha256": sha256_hex(image),
                          "state": policy_state, "warnings": warnings,
                          **({"loosened": loosened} if loosened else {})},
               **({"manifest": {"path": terms.path, "sha256": terms.manifest_sha256, "points": list(terms.points),
@@ -556,8 +581,8 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
         if terms is not None:
             print(f"manifest {terms.path} sha256 {terms.manifest_sha256}, signed by the authority key", file=out)
         if loosened:
-            print(f"warning: the policy recorded now allows more than the terms recorded before, by "
-                  f"{', '.join(loosened)}; it is recorded all the same", file=out)
+            print(f"note: the policy recorded now loosens the terms recorded before by "
+                  f"{', '.join(loosened)}, accepted by the owner and signed in the manifest floor", file=out)
         if custom is not None:
             print("the policy passed the governed agent's checks (reading domain, fields, control files, connections, "
                   "sandbox profile); `prismpath agent rules` shows what it decides", file=out)
@@ -640,6 +665,27 @@ def outcome_answer(data: Dict[str, Any], event: str, store) -> Dict[str, Any]:
 FLOOR_RUN = "floor-"                               # RC4: the floor's decisions are a run of their own, under its image
 
 
+def _seal_floor_runs(store, home: Path, session: str) -> None:
+    """SI10: every floor answered run of `session`, sealed with the floor's install statement as its attestation. A
+    run whose floor the home no longer holds stays open, and `prismpath agent verify` says so."""
+    prefix = floor_session(session)
+    for run in store.runs():
+        if run.dir.name == prefix or run.dir.name.startswith(prefix + "-"):
+            try:
+                run.seal(home)
+            except Exception:   # noqa: BLE001 - nothing the anchor's install keys signed attests it
+                pass
+
+
+def _seal_floor_receipts(home: Path) -> None:
+    """SI11: the action floor's receipt chain sealed by the home's instance key at the end of a session."""
+    from prismpath.agent import dist_kind as agent_home
+    from prismpath.ledgers import root_statement
+    key = Path(home) / "instance.key"
+    if key.is_file():
+        agent_home.floor_receipts(home).seal(root_statement.InstanceKey.load(str(key)))
+
+
 def floor_session(session: str) -> str:
     return FLOOR_RUN + session
 
@@ -652,15 +698,31 @@ def floor_run(home: Path, session: str, runs: Optional[Path] = None):
     image = agent_home.floor_image(home)
     if image is None:
         raise AgentError("the home holds no action floor")
-    return session_state.store(Path(runs) if runs is not None else Path(home) / RUNS_DIR).open(floor_session(session), image)
+    store = session_state.store(Path(runs) if runs is not None else Path(home) / RUNS_DIR)
+    return store.open(floor_session_of(store, session, image), image)
+
+
+def floor_session_of(store, session: str, image: bytes) -> str:
+    """SI11 item 5: the floor run of `session` under `image`. A floor replaced in the middle of a session answers in a
+    run of its own, named by the new floor's image hash, so the floor answers in every state (AF1)."""
+    from prismpath.ledgers import core_evidence
+    name = floor_session(session)
+    try:
+        held = store.get(name)
+        if (held.dir / "image.bin").read_bytes() == image:
+            return name
+    except Exception:  # noqa: BLE001 - no run of that name yet
+        return name
+    return f"{name}-{core_evidence.sha256_hex(image)[:16]}"
 
 
 def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str, str]] = None,
-                 policy_image: Optional[bytes] = None, hook_input: Any = None):
+                 policy_image: Optional[bytes] = None, hook_input: Any = None, session: Optional[str] = None):
     """AF1: the action floor's decision on one call in a home that follows a stream, asked before the release, or None
     when the home holds no floor or the floor is silent. The call is read as the release reads it, with the zone point
     of the policy in force (`policy_image`, or none when no release or fallback decides, which reads `unknown`), and
-    `zone_name` beside `zone_reach` (`classifier.zone_of`). Returns (decision, reading bytes, the floor's answer)."""
+    `zone_name` beside `zone_reach` (`classifier.zone_of`). `session`, the asking session, is named on the floor's
+    receipt with the reading's tool. Returns (decision, reading bytes, the floor's answer)."""
     from prismpath.agent import claude_code, classifier, zones as zone_module
     from prismpath.agent.policy import Decision, Policy
     from prismpath.agent import dist_kind as agent_home
@@ -683,7 +745,7 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
         reading = classifier.classify(call, config)
     reach, name = classifier.zone_of(call, reading, config)
     request = {"reading": {**reading, "zone_reach": reach, "zone_name": name}}
-    answered = agent_home.ask_floor(Path(home), request)
+    answered = agent_home.ask_floor(Path(home), request, session=session, tool=request["reading"].get("tool"))
     if answered is None:
         return None
     floor = Policy(image)
@@ -709,7 +771,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
     except AgentError:
         in_force = None
     floored = floor_decide(home, None, claude_code.hook_call(data, env).workspace, env=env, policy_image=in_force,
-                           hook_input=data)
+                           session=session, hook_input=data)
     if floored is None:
         return None
     decision, raw, answered = floored
@@ -722,7 +784,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
             profile = sandbox_hook.sandbox_profile_for_call(data, home, in_force or agent_home.floor_image(home), nested,
                                                             floor=agent_home.floor_image(home))
         except sandbox_hook.SandboxRefused as exc:
-            return deny_answer(_detail(exc), SANDBOX_ERROR)
+            return deny_answer(home_detail(exc), SANDBOX_ERROR)
     hc = claude_code.hook_call(data, env)
     if answered["cause"] == "dist:floor-rate":
         # past the signed rate (AF8): its receipt is the floor's own, which an operator's answer names (OP2), and the
@@ -744,7 +806,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
     answer = claude_code.hook_answer(decision)
     if profile is not None:
         from prismpath.ledgers import core_evidence
-        observe = {"session": floor_session(session), "receipt": index, "profile_sha256": profile.hash(),
+        observe = {"session": run.session, "receipt": index, "profile_sha256": profile.hash(),
                    "image_sha256": core_evidence.sha256_hex(agent_home.floor_image(home))}
         if nested is None:
             observe["run_dir"] = str(run.dir)
@@ -755,7 +817,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
                                              runner=nested.runner if nested else None,
                                              backend=nested.backend if nested else "bwrap")
         answer = claude_code.hook_answer(decision, updated)
-    return claude_code.fill_receipt(answer, receipt_id(floor_session(session), index))
+    return claude_code.fill_receipt(answer, receipt_id(run.session, index))
 
 
 def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
@@ -799,7 +861,15 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                     run.infer_outcomes()    # allowed and asked receipts with no outcome, recorded as such; never blocks the seal
                 except Exception:           # noqa: BLE001
                     pass
-                run.seal(home)
+                try:
+                    run.seal(home)      # SI10: a home that follows a stream seals with its instance key alone
+                except Exception:       # noqa: BLE001 - a run nothing the anchor signed attests stays open
+                    if not onion_home.is_distributed(home):
+                        raise
+            if onion_home.is_distributed(home):
+                _seal_floor_runs(store, home, session)
+            if onion_home.is_distributed(home):
+                _seal_floor_receipts(home)
             return {}
         if event in OUTCOME_EVENTS:
             return outcome_answer(data, event, store)
@@ -807,7 +877,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             try:
                 return observation_answer(data, home, store)
             except Exception as exc:    # noqa: BLE001
-                return {"recorded": False, "systemMessage": f"the observation was not recorded: {_detail(exc)}"}
+                return {"recorded": False, "systemMessage": f"the observation was not recorded: {home_detail(exc)}"}
         if event != "PreToolUse":
             raise AgentError(f"the hook was called for {event!r}; it answers PreToolUse and SessionEnd")
         from prismpath.agent import claude_code
@@ -845,13 +915,14 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             return Proposal(policy.reading_bytes(result.reading), result.decision, run_module.Extras(
                 sandbox_profile=profile.hash() if profile is not None else None,
                 sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
-                tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None))
+                tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None,
+                engine_disagreements=result.engine_disagreements or None))
         governor = Governor(policy, lambda: store.open(session, policy.image), attempts=STATE_ATTEMPTS)
         try:
             outcome = governor.govern(propose, state=(lambda: session_state.read(store, session, launch or ()))
                                       if policy.stateful else None)
         except sandbox_hook.SandboxRefused as exc:
-            return deny_answer(_detail(exc), SANDBOX_ERROR)
+            return deny_answer(home_detail(exc), SANDBOX_ERROR)
         if outcome.failure is not None:
             raise outcome.error if outcome.error is not None else AgentError(outcome.failure)
         result, profile, points, index, run = made["result"], made["profile"], made["points"], outcome.receipt, governor.journal
@@ -877,10 +948,10 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
     except BaseException as exc:  # noqa: BLE001 - fail closed on everything, never allow
         if event == "SessionEnd":
             return {"systemMessage": f"PrismPath could not seal this session's run: cause {HOOK_ERROR} "
-                                     f"({_detail(exc)}). `prismpath agent verify` seals it later."}
+                                     f"({home_detail(exc)}). `prismpath agent verify` seals it later."}
         if event in OUTCOME_EVENTS:     # the call already ran: there is nothing to deny, and nothing changes
-            return {"systemMessage": f"PrismPath could not record this outcome ({_detail(exc)}). Nothing was changed."}
-        return deny_answer(_detail(exc))
+            return {"systemMessage": f"PrismPath could not record this outcome ({home_detail(exc)}). Nothing was changed."}
+        return deny_answer(home_detail(exc))
 
 
 def hook_main() -> int:
@@ -888,7 +959,7 @@ def hook_main() -> int:
     try:
         raw = sys.stdin.buffer.read()
     except BaseException as exc:  # noqa: BLE001
-        answer = deny_answer(_detail(exc))
+        answer = deny_answer(home_detail(exc))
     else:
         answer = hook(raw)
     try:
@@ -910,7 +981,13 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
     from prismpath.agent.run import RunError
     out = out or sys.stdout
     home = config_dir()
-    _require_keys(home)
+    stream = onion_home.is_distributed(home)
+    if stream:          # SI10: a home that follows a stream holds its instance key and its anchor, no authority key
+        for path in onion_home.key_paths(home, "instance"):
+            if not path.is_file():
+                raise AgentError(f"no instance key at {path}; run `prismpath agent init --follow`")
+    else:
+        require_keys(home)
     store = session_state.store(home / RUNS_DIR)
     results: List[Dict[str, Any]] = []
     for run in store.runs():
@@ -932,10 +1009,15 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                            outcomes=result.get("outcomes", 0), bound=result.get("bound", {}),
                            verified=result["disagree"] == 0 and result["root_statement"] == "signed")
         except (RunError, Exception) as exc:  # noqa: BLE001 - one bad run does not stop the others
-            row.update(verified=False, error=_detail(exc))
+            row.update(verified=False, error=home_detail(exc))
         results.append(row)
     report: Dict[str, Any] = {"config_dir": str(home), "runs": results,
-                              "verified": all(r["verified"] for r in results)}
+                              "verified": all(r["verified"] is not False for r in results)}
+    if stream:          # SI11: the floor's own receipts, chained and sealed by the instance key
+        from prismpath.agent import dist_kind as agent_home
+        floor = agent_home.floor_receipts(home).verify((home / "instance.pub").read_bytes())
+        report["floor_receipts"] = floor
+        report["verified"] = report["verified"] and not floor["problems"]
     if tamper_demo:
         report["tamper_demo"] = _tamper_demo(home, [r for r in results if r["verified"] and r.get("receipts")])
     ok = report["verified"] and (not tamper_demo or report["tamper_demo"].get("refused") is True)
@@ -993,7 +1075,7 @@ def _tamper_demo(home: Path, verified_rows) -> Dict[str, Any]:
                                  pin_instance=home / "instance.pub")
         except Exception as exc:  # noqa: BLE001 - the refusal is the point of the demo
             return {"session": row["session"], "file": "receipts.jsonl", "offset": offset, "refused": True,
-                    "reason": _detail(exc)}
+                    "reason": home_detail(exc)}
         return {"session": row["session"], "file": "receipts.jsonl", "offset": offset, "refused": False,
                 "reason": "the tampered copy verified, which must never happen"}
     finally:
@@ -1101,7 +1183,7 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
                                       "and `zones set` records where it is")
             program = zones.find_program(exe, home)
             from prismpath.agent import sandbox_hook
-            confined = sandbox_hook.supported() and not zones._host_write(home, image)
+            confined = sandbox_hook.supported() and not zones.profile_writes_host(home, image)
             problem = zones.package_tree_problem(program["package"], project, confined)
             if problem:
                 raise zones.ZoneError(problem)
@@ -1117,7 +1199,7 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
                                       "and `zones set` records where it is")
             program = zones.find_program(exe, home)
             from prismpath.agent import sandbox_hook
-            confined = sandbox_hook.supported() and not zones._host_write(home, image)
+            confined = sandbox_hook.supported() and not zones.profile_writes_host(home, image)
             problem = zones.package_tree_problem(program["package"], project, confined)
             if problem:
                 raise zones.ZoneError(problem)
@@ -1173,11 +1255,11 @@ def status(project: Path, as_json: bool, out=None) -> int:
     from prismpath.agent import session_state
     out = out or sys.stdout
     home = config_dir()
-    keys = {role: {"present": all(p.is_file() for p in _key_paths(home, role)), "id": _key_id(home, role)}
+    keys = {role: {"present": all(p.is_file() for p in key_paths(home, role)), "id": key_id(home, role)}
             for role in KEY_ROLES}
     policy: Dict[str, Any] = {"path": str(home / POLICY_FILE)}
     if (home / POLICY_FILE).is_file():
-        policy["sha256"] = _sha256_hex((home / POLICY_FILE).read_bytes())
+        policy["sha256"] = sha256_hex((home / POLICY_FILE).read_bytes())
         image = (home / POLICY_FILE).read_bytes()
         older = older_starter_of(image)
         policy["name"] = starter_of(image) or (f"{older[0]} (before {older_date(image)})" if older else "custom")
@@ -1185,12 +1267,20 @@ def status(project: Path, as_json: bool, out=None) -> int:
         try:
             policy["control"] = control_check(image)
         except Exception as exc:  # noqa: BLE001 - an image that does not load is reported by `attested` below
-            policy["control"] = {"refuses_control_changes": None, "reason": _detail(exc)}
+            policy["control"] = {"refuses_control_changes": None, "reason": home_detail(exc)}
     try:
         load_checked(home)
         policy["attested"] = True
     except Exception as exc:  # noqa: BLE001
-        policy["attested"], policy["problem"] = False, _detail(exc)
+        policy["attested"], policy["problem"] = False, home_detail(exc)
+    from prismpath.agent import manifest_home
+    try:
+        floor = manifest_home.read_floor(home)
+    except manifest_home.ManifestHomeError:
+        floor = None
+    if floor is not None and floor.accepted_loosening:
+        policy["accepted_loosening"] = list(floor.accepted_loosening)
+        policy["floor_generation"] = floor.generation
     runs = []
     for run in session_state.store(home / RUNS_DIR).runs():
         try:
@@ -1199,12 +1289,12 @@ def status(project: Path, as_json: bool, out=None) -> int:
                          "state": "open" if summary["open"] else "sealed", "outcomes": run.outcome_counts(),
                          **({"uncovered": summary["uncovered"]} if summary.get("uncovered") else {})})
         except Exception as exc:  # noqa: BLE001
-            runs.append({"session": run.session, "receipts": None, "state": "corrupt", "problem": _detail(exc)})
+            runs.append({"session": run.session, "receipts": None, "state": "corrupt", "problem": home_detail(exc)})
     settings_path = Path(project) / ".claude" / "settings.json"
     try:
         settings = json.loads(settings_path.read_text(encoding="utf-8"))
         hooks = settings.get("hooks", {}) if isinstance(settings, dict) else {}
-        installed = {event: any(_is_ours(h.get("command")) for g in hooks.get(event, []) if isinstance(g, dict)
+        installed = {event: any(is_ours(h.get("command")) for g in hooks.get(event, []) if isinstance(g, dict)
                                 for h in g.get("hooks", []) if isinstance(h, dict))
                      for event, _matcher in HOOK_EVENTS}
     except Exception:  # noqa: BLE001
@@ -1232,6 +1322,9 @@ def status(project: Path, as_json: bool, out=None) -> int:
               file=out)
         if policy.get("control", {}).get("refuses_control_changes") is False:
             print(f"warning: {policy['control']['message']}", file=out)
+        if policy.get("accepted_loosening"):
+            print(f"accepted loosening: {', '.join(policy['accepted_loosening'])} "
+                  f"(signed in manifest floor, generation {policy['floor_generation']})", file=out)
         if report.get("manifest_reset"):
             print(f"notice: {report['manifest_reset'].get('said', 'the manifest floor was reset')} (at "
                   f"{report['manifest_reset'].get('reset_at')}; remove {home / RESET_NOTICE} once read)", file=out)
@@ -1250,3 +1343,12 @@ def status(project: Path, as_json: bool, out=None) -> int:
             print("outcomes are records of what became of a call (PostToolUse, the sandbox runner, the end of the "
                   "session); outside the signed root, they decide nothing", file=out)
     return 0 if ready else 1
+
+# The old private names stay importable. Patching one of them does not reach this module's own readers.
+_is_ours = is_ours
+_settings_text = settings_text
+_key_id = key_id
+_key_paths = key_paths
+_require_keys = require_keys
+_sha256_hex = sha256_hex
+_detail = home_detail

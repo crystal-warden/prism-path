@@ -19,11 +19,40 @@ except ImportError:                                     # pragma: no cover - Win
     fcntl = None
 
 
+PRIVATE_DIR, PRIVATE_FILE = 0o700, 0o600          # SI6: a store is its owner's alone
+
+
+def make_private_dirs(path: str) -> None:
+    """Make `path` and the directories above it that do not exist yet, each owner only (SI6). A directory that is
+    there already keeps its mode, so a start can still see one that others could write."""
+    path = os.path.abspath(path)
+    missing = []
+    while path and not os.path.isdir(path):
+        missing.append(path)
+        parent = os.path.dirname(path)
+        if parent == path:
+            break
+        path = parent
+    for one in reversed(missing):
+        try:
+            os.mkdir(one, PRIVATE_DIR)
+        except FileExistsError:
+            continue
+        if os.name != "nt":
+            os.chmod(one, PRIVATE_DIR)
+
+
+def _private_file(path: str) -> None:
+    """SI6: a file of the store is its owner's alone. Its directory is already, so this is the second guard."""
+    if os.name != "nt":
+        os.chmod(path, PRIVATE_FILE)
+
+
 class DirStore:
     def __init__(self, directory: str):
         self.dir = directory
         self.blobs = os.path.join(directory, "blobs")
-        os.makedirs(self.blobs, exist_ok=True)
+        make_private_dirs(self.blobs)
 
     def path(self, name: str) -> str:
         return os.path.join(self.dir, name)
@@ -58,6 +87,7 @@ class DirStore:
 
     def write_bytes(self, name: str, data: bytes) -> None:
         canon.atomic_write_bytes(self.path(name), data)
+        _private_file(self.path(name))
         canon.fsync_dir(self.dir)
 
     def remove(self, name: str) -> None:
@@ -72,6 +102,7 @@ class DirStore:
         path = os.path.join(self.blobs, name)
         if not os.path.exists(path) or self.get(name) is None:
             canon.atomic_write_bytes(path, data)
+            _private_file(path)
             canon.fsync_dir(self.blobs)
         return name
 

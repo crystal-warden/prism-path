@@ -134,7 +134,7 @@ def stage(settings: dict, credential: Optional[str], base: str = STAGE_BASE) -> 
         config = root / "config"
         config.mkdir(mode=0o700)
         path = config / "settings.json"
-        path.write_text(commands._settings_text(settings))
+        path.write_text(commands.settings_text(settings))
         os.chmod(path, 0o444)
         client = config / HOOK_CLIENT_NAME
         shutil.copyfile(hook_client.__file__, client)
@@ -287,7 +287,7 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
         if on_start:
             on_start(proc.pid)
         if follow is not None:                   # C6: a lapse or a revocation of the home's release ends it
-            agent_home.register_session(home_dir, proc.pid, commands._sha256_hex(policy.image))
+            agent_home.register_session(home_dir, proc.pid, commands.sha256_hex(policy.image))
         try:
             status = _wait(proc)
         finally:
@@ -359,9 +359,13 @@ def _seal(run, home: Path) -> None:
     """Seal the run the proxy's receipts went to, if it has any; a failure is said and does not change the exit status."""
     if run is None:
         return
+    from prismpath.ledgers import core_evidence
     try:
         if run.is_open():
             run.seal(home)
+    except core_evidence.NoAuthorityHere:
+        sys.stderr.write(f"PrismPath left the egress run {run.session} open: this home follows a stream and holds no "
+                         f"authority key, so the run stays open with its receipts in its journal\n")
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"PrismPath could not seal the egress run {run.session} ({exc}); `prismpath agent verify` seals it later\n")
 

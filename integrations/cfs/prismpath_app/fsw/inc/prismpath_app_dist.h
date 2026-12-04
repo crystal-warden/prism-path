@@ -78,7 +78,7 @@ enum
 };
 #define PP_APP_SET_BYTES  (12 + 2 * (8 + PP_MAX_SEALED + PP_INSTALL_BODY_MAX)) /* a set, held and staged */
 #define PP_APP_RATES_BYTES 1536 /* the rate counts of AF8 and OP4 and the eight open escalations of OP3 */
-#define PP_APP_ANCHOR_BYTES 256
+#define PP_APP_ANCHOR_BYTES 512 /* with the witness of SI2 */
 #define PP_APP_COPY_BYTES (1024 + PP_APP_RATES_BYTES + 3 * PP_APP_SET_BYTES + PP_APP_ANCHOR_BYTES)
 
 /** The record: the run, and the core's parts the store Q5 can lose. Plain data. It is kept in two copies, in the

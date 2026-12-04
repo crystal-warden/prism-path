@@ -129,15 +129,15 @@ def main() -> int:
     att["manifest_hash"] = canon.manifest_hash(att)
 
     # ---- join-policy grid: the composer's REAL threshold/event functions, frozen ----
-    from prismpath.workers.composer import _join_event, _quorum_threshold
+    from prismpath.workers.composer import join_event, quorum_threshold
     join_grid = []
     for join in ["all_done", "any", "quorum:2", "quorum:0.6", "quorum:5", "quorum:oops"]:
         for done in ([True, True, True], [True, True, False], [True, False, False],
                      [False, False, False], [True], [False]):
             join_grid.append({
                 "join": join, "done": done,
-                "threshold": _quorum_threshold(join, len(done)) if join.startswith("quorum") else None,
-                "event": _join_event({"join": join}, list(done)),
+                "threshold": quorum_threshold(join, len(done)) if join.startswith("quorum") else None,
+                "event": join_event({"join": join}, list(done)),
             })
 
     # ---- spawn/join fan-out through the reference resume(event=...) path ----

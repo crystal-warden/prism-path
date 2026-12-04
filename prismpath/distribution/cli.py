@@ -44,9 +44,9 @@ from prismpath import canon
 from prismpath.distribution import envelope as env
 from prismpath.distribution import kinds, state_record
 from prismpath.distribution.kinds import Refused
-from prismpath.distribution.seal import (NOT_CONFIRMED, build_sealed, change_sealed, policy_meta, read_set_dir, replaced,
-                                         scope_mark, seal_release, table_comparison, widening_sealed, held_controller,
-                                         replaced_in)
+from prismpath.distribution.seal import (NOT_CONFIRMED, build_sealed, change_sealed, check_scope, policy_meta,
+                                         read_set_dir, replaced, scope_mark, seal_release, table_comparison,
+                                         widening_sealed, held_controller, replaced_in)
 
 DEFAULT_LISTEN = "127.0.0.1:8471"
 ROLLOUT_SUFFIX = ".rollout.json"                     # CL7: an unsigned rollout option in the inbox
@@ -425,7 +425,7 @@ def _said_yes(args, question: str) -> bool:
 
 FLAG_FORM = ("--artifact", "--body", "--stream", "--seq", "--target")
 FLAG_ONLY = ("artifact", "body", "stream", "seq", "target", "not_before", "expires", "release", "policy", "replaces",
-             "meta", "qualification", "ceiling")
+             "meta", "qualification")         # `--ceiling` is taken by both forms (CL2, CL4)
 DEPRECATED = ("note: the flag form of dist seal is deprecated; write the release in a signed policy manifest and seal "
               "it with dist seal --manifest FILE.policy.md (SPEC.md section 10)")
 
@@ -480,7 +480,7 @@ def seal_manifest_cmd(args) -> int:
             print(finding.render(args.manifest), file=sys.stderr)
         return _fail(kinds.BAD_FORMAT, "the manifest does not hold, so nothing is sealed")
     try:
-        result = seal_manifest(done.release, _authority(args.key), held=args.held)
+        result = seal_manifest(done.release, _authority(args.key), held=args.held, ceiling=args.ceiling)
     except Refused as refused:
         return _fail(refused.cause, str(refused))
     except ValueError as error:                      # a --held directory that holds no controller state
@@ -858,7 +858,8 @@ def _show_preview(preview: dict, args) -> None:
 def install_cmd(args) -> int:
     """The sealing tool's install set (section 21). It compares the set with the one it follows and refuses one it
     computes as larger whose `widens` is false, on a `cfs` table by the core image inside it (IS12, H13), and holds
-    a fallback policy to the held ceiling (CL3). On `host` and `mesh` it compares an action floor's or a fallback
+    a fallback policy to the held ceiling (CL3), a set's `policy.core` to the grammar that ceiling states and a
+    ceiling's to the domain the PEP is built with (CL4). On `host` and `mesh` it compares an action floor's or a fallback
     policy's table by W8, shows the engineer the answer, and for a table that allows nothing more signs an install
     change statement beside a set whose `widens` is false only on the engineer's yes, at the terminal or with `--yes`
     (IS15). It never signs one for a table W8 finds larger or cannot decide. A ceiling is signed only after its lapse
@@ -880,6 +881,9 @@ def install_cmd(args) -> int:
         follows = read_set_dir(args.follows) if args.follows else None
         ceiling = read_set_dir(args.ceiling) if args.ceiling else None
         real = {name: body for name, body in bodies.items() if name != kinds.NONE}
+        if "policy.core" in real:                     # CL4, before CL1: the grammar a ceiling states and a set uses
+            check_scope(args.target, kind if kind == install.CEILING else "policy.core", real["policy.core"],
+                        None if kind == install.CEILING else ceiling)
         if kind != install.CEILING and real and not install.inside(args.target, ceiling, real,
                                                                   whole=kind != install.FLOOR):
             return _fail(install.ABOVE_CEILING, "the set is above the held ceiling (CL3)")
@@ -1129,7 +1133,8 @@ def _status(pep) -> dict:
     return {"state": record.state, "stream": pep.stream, "active_seq": record.active_seq,
             "active_policy": pep.active.policy_sha256 if pep.active else None, "floor": record.floor,
             "staged_seq": record.staged_seq if record.staged else None, "trust_seq": record.trust_seq,
-            "held": record.held, "pep_id": record.pep_id.hex(), "refusal": pep.refusal()}
+            "held": record.held, "pep_id": record.pep_id.hex(), "refusal": pep.refusal(),
+            "install": pep.install_status()}
 
 
 def pep_cmd(args) -> int:

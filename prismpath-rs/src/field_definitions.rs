@@ -991,7 +991,7 @@ fn parse_surface(expr: &str) -> Option<Surface> {
 }
 
 /// `a < b < c` -> `a < b and b < c`, recursively: the one desugaring (the reference's
-/// `level_m._desugar_chains`).
+/// `level_m.desugar_chains`).
 fn desugar(node: Surface) -> Surface {
     match node {
         Surface::And(values) => Surface::And(values.into_iter().map(desugar).collect()),

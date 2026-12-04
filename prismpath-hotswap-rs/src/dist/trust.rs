@@ -209,7 +209,7 @@ impl TrustStore {
             )));
         }
         let bytes = self.to_bytes().map_err(|refused| HostError::Io(format!("{path}: {refused}")))?;
-        crate::host::atomic_write_bytes(path, &bytes)
+        crate::host::atomic_write_private_bytes(path, &bytes)
     }
 
     /// S3 to S5. An entry counts when its key id names a key the store holds in `role`, that key is

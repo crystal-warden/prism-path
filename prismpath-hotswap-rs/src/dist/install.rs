@@ -33,6 +33,7 @@
 //! install/rates.json    the rate counts of AF8, and the same document at <copy>/rates.json
 //! marks.json            the marks of the anchor part: an install statement was held (IS9), a ceiling is held
 //!                       (IS10) and a release was committed (L2)
+//! witness.json          SI2: the signed witness of the install state, here and at <copy>/witness.json
 //! ```
 
 use super::envelope::{self as env, Entry, Envelope};
@@ -40,14 +41,18 @@ use super::pep::HeldDoc;
 use super::trust::TrustStore;
 use super::{
     load, require, ArtifactKind, Canon2Tag, CeilingFormat, ChangeBasis, Hex64, InstallChangeFormat, InstallTrustFormat, MarksFormat, MaybeHex64, Meta, PepView,
-    RecordFormat, Refused, SortedSet, StagedSetsFormat, Verdict, BAD_FORMAT, MAX_SEQ, ROTATION_INVALID, SIG_INVALID, SIG_REVOKED_KEY, TOO_LARGE, UNKNOWN_KEY, WIDENING_UNSIGNED,
+    RecordFormat, Refused, SortedSet, StagedSetsFormat, Verdict, WitnessFormat, BAD_FORMAT, MAX_SEQ, ROTATION_INVALID, SIG_INVALID, SIG_REVOKED_KEY, TOO_LARGE, UNKNOWN_KEY, WIDENING_UNSIGNED,
 };
-use crate::host::{atomic_write_bytes, HostError};
+use crate::host::{atomic_write_private_bytes, HostError};
+use ed25519_dalek::{Signer, SigningKey};
 use prismpath_rs::canon2::{codec, Doc};
 use serde::de;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// SI2: the DSSE payload type of the install state witness.
+pub const WITNESS_PAYLOAD: &str = "application/vnd.prismpath.dist-witness";
 
 /// IS10: the retired install and operator key ids a record remembers.
 pub const MAX_RETIRED: usize = 8;
@@ -996,58 +1001,445 @@ pub struct Marks {
     pub legacy: bool,
 }
 
-/// L2, IS9: whether the older signed forms are closed in the state directory whose `dist/` is `dist`: a release
-/// was committed or an install statement held there, or the marks do not read, which is answered the same way.
+/// L2, IS9, SI3: whether the older signed forms are closed in the state directory whose `dist/` is `dist`: a release
+/// was committed or an install statement held there, or the marks do not read, which is answered the same way. The
+/// witness's marks count beside `marks.json`, and a provisioned directory with neither fails closed.
 pub fn older_forms_closed(dist: &str) -> bool {
-    match std::fs::read(format!("{dist}/marks.json")) {
-        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
-        Ok(raw) => load::<Marks>(&raw, "marks").map_or(true, |marks| marks.install || marks.legacy),
+    let (mut install, mut legacy, marks_exists) = match std::fs::read(format!("{dist}/marks.json")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (false, false, false),
+        Err(_) => return true,
+        Ok(raw) => match load::<Marks>(&raw, "marks") {
+            Ok(marks) => (marks.install, marks.legacy, true),
+            Err(_) => return true,
+        },
+    };
+    if let Some(witnessed) = witness_marks_unchecked(dist) {
+        install |= witnessed.install;
+        legacy |= witnessed.legacy;
+        return install || legacy;
     }
+    if !marks_exists && std::path::Path::new(&format!("{dist}/anchor.json")).exists() {
+        return true;
+    }
+    install || legacy
+}
+
+/// SI3: the marks `dist/witness.json` names, read without checking its signature. A witness only adds marks, so an
+/// unchecked one can make a reader refuse more and never less.
+fn witness_marks_unchecked(dist: &str) -> Option<WitnessMarks> {
+    let raw = std::fs::read(format!("{dist}/witness.json")).ok()?;
+    let doc: WitnessDoc = load(&raw, "witness").ok()?;
+    Some(doc.marks)
+}
+
+// ------------------------------------------------------------------ SI2, SI3, SI6: witness and modes
+
+/// SI2: the sequence floor of each install kind kept in the witness, never lowered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Floors {
+    pub sets: [i64; 3],
+    pub trust: i64,
+}
+
+impl Floors {
+    pub fn set(&self, kind: SetKind) -> i64 {
+        self.sets[kind.index()]
+    }
+}
+
+/// SI2: the marks stored in the witness document.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WitnessMarks {
+    pub ceiling: bool,
+    pub install: bool,
+    pub legacy: bool,
+}
+
+impl From<Marks> for WitnessMarks {
+    fn from(marks: Marks) -> WitnessMarks {
+        WitnessMarks { ceiling: marks.ceiling, install: marks.install, legacy: marks.legacy }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WitnessUnsignedDoc {
+    encoding: Canon2Tag,
+    floors: BTreeMap<String, i64>,
+    format: WitnessFormat,
+    gen: i64,
+    marks: WitnessMarks,
+    node: Hex64,
+    owed: BTreeMap<String, String>,
+    prior: MaybeHex64,
+    record: MaybeHex64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WitnessDoc {
+    encoding: Canon2Tag,
+    floors: BTreeMap<String, i64>,
+    format: WitnessFormat,
+    gen: i64,
+    marks: WitnessMarks,
+    node: Hex64,
+    owed: BTreeMap<String, String>,
+    prior: MaybeHex64,
+    record: MaybeHex64,
+    sig: String,
+}
+
+fn witness_pae(unsigned: &[u8]) -> Vec<u8> {
+    let mut out = format!("DSSEv1 {} {WITNESS_PAYLOAD} {} ", WITNESS_PAYLOAD.len(), unsigned.len()).into_bytes();
+    out.extend_from_slice(unsigned);
+    out
+}
+
+fn is_hex128(text: &str) -> bool {
+    text.len() == 128 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn owed_event_name(name: &str) -> Option<&'static str> {
+    match name {
+        "install-applied" => Some("install-applied"),
+        "install-widened" => Some("install-widened"),
+        _ => None,
+    }
+}
+
+/// SI2: the witness of the install state, signed by the PEP's instance key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Witness {
+    pub node: Hex64,
+    pub gen: i64,
+    pub marks: WitnessMarks,
+    pub floors: Floors,
+    pub record: Option<Hex64>,
+    pub prior: Option<Hex64>,
+    pub owed: BTreeMap<SetKind, &'static str>,
+}
+
+impl Witness {
+    pub fn empty(node: Hex64) -> Witness {
+        Witness {
+            node,
+            gen: 0,
+            marks: WitnessMarks::default(),
+            floors: Floors::default(),
+            record: None,
+            prior: None,
+            owed: BTreeMap::new(),
+        }
+    }
+
+    fn unsigned_doc(&self) -> WitnessUnsignedDoc {
+        let mut floors = BTreeMap::new();
+        floors.insert(ArtifactKind::InstallCeiling.name().to_string(), self.floors.set(SetKind::Ceiling));
+        floors.insert(ArtifactKind::InstallFallback.name().to_string(), self.floors.set(SetKind::Fallback));
+        floors.insert(ArtifactKind::InstallFloor.name().to_string(), self.floors.set(SetKind::Floor));
+        floors.insert(ArtifactKind::InstallTrust.name().to_string(), self.floors.trust);
+        let owed = self.owed.iter().map(|(kind, event)| (kind.name().to_string(), (*event).to_string())).collect();
+        WitnessUnsignedDoc {
+            encoding: Canon2Tag,
+            floors,
+            format: WitnessFormat,
+            gen: self.gen,
+            marks: self.marks,
+            node: self.node.clone(),
+            owed,
+            prior: MaybeHex64(self.prior.clone()),
+            record: MaybeHex64(self.record.clone()),
+        }
+    }
+
+    /// SI2: canon/2 bytes of the witness with `sig` signed by `signer` over the DSSE PAE of the unsigned document.
+    pub fn signed(&self, signer: &SigningKey) -> Result<Vec<u8>, HostError> {
+        let unsigned = self.unsigned_doc();
+        let unsigned_bytes = codec::to_bytes(&unsigned).map_err(|error| HostError::Canonical(format!("witness: {error}")))?;
+        let signature = signer.sign(&witness_pae(&unsigned_bytes));
+        let doc = WitnessDoc {
+            encoding: unsigned.encoding,
+            floors: unsigned.floors,
+            format: unsigned.format,
+            gen: unsigned.gen,
+            marks: unsigned.marks,
+            node: unsigned.node,
+            owed: unsigned.owed,
+            prior: unsigned.prior,
+            record: unsigned.record,
+            sig: hex::encode(signature.to_bytes()),
+        };
+        codec::to_bytes(&doc).map_err(|error| HostError::Canonical(format!("witness: {error}")))
+    }
+
+    /// SI3: the witness in `raw` when it parses strictly, names `node` (any node for None) and its signature verifies
+    /// under the key it names, else None.
+    pub fn read(raw: &[u8], node: Option<&[u8; 32]>) -> Option<Witness> {
+        let doc: WitnessDoc = load(raw, "witness").ok()?;
+        if !(0..=MAX_SEQ).contains(&doc.gen) || !is_hex128(&doc.sig) {
+            return None;
+        }
+        let expected_floors: BTreeSet<&str> = [
+            ArtifactKind::InstallCeiling.name(),
+            ArtifactKind::InstallFallback.name(),
+            ArtifactKind::InstallFloor.name(),
+            ArtifactKind::InstallTrust.name(),
+        ]
+        .into_iter()
+        .collect();
+        let got_floors: BTreeSet<&str> = doc.floors.keys().map(String::as_str).collect();
+        if got_floors != expected_floors || !doc.floors.values().all(|seq| (0..=MAX_SEQ).contains(seq)) {
+            return None;
+        }
+        let mut owed = BTreeMap::new();
+        for (name, event) in &doc.owed {
+            let kind = ArtifactKind::from_name(name).and_then(SetKind::of)?;
+            let event = owed_event_name(event)?;
+            owed.insert(kind, event);
+        }
+        let public = doc.node.raw();
+        if let Some(expected) = node {
+            if public != *expected {
+                return None;
+            }
+        }
+        let sig_bytes = hex::decode(&doc.sig).ok()?;
+        let unsigned = WitnessUnsignedDoc {
+            encoding: doc.encoding,
+            floors: doc.floors.clone(),
+            format: doc.format,
+            gen: doc.gen,
+            marks: doc.marks,
+            node: doc.node.clone(),
+            owed: doc.owed.clone(),
+            prior: doc.prior.clone(),
+            record: doc.record.clone(),
+        };
+        let unsigned_bytes = codec::to_bytes(&unsigned).ok()?;
+        if !crate::verify_ed25519(&public, &witness_pae(&unsigned_bytes), &sig_bytes) {
+            return None;
+        }
+        let floors = Floors {
+            sets: [
+                doc.floors[ArtifactKind::InstallFloor.name()],
+                doc.floors[ArtifactKind::InstallFallback.name()],
+                doc.floors[ArtifactKind::InstallCeiling.name()],
+            ],
+            trust: doc.floors[ArtifactKind::InstallTrust.name()],
+        };
+        Some(Witness {
+            node: doc.node,
+            gen: doc.gen,
+            marks: doc.marks,
+            floors,
+            record: doc.record.0,
+            prior: doc.prior.0,
+            owed,
+        })
+    }
+}
+
+/// SI3: (the copy of the witness at `paths` that counts with the highest `gen`, whether any copy exists at all).
+pub fn read_witness(paths: &[String], node: Option<&[u8; 32]>) -> (Option<Witness>, bool) {
+    let mut best: Option<Witness> = None;
+    let mut there = false;
+    for path in paths {
+        match std::fs::read(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => {
+                there = true;
+                continue;
+            }
+            Ok(raw) => {
+                there = true;
+                if let Some(one) = Witness::read(&raw, node) {
+                    if best.as_ref().is_none_or(|current| one.gen > current.gen) {
+                        best = Some(one);
+                    }
+                }
+            }
+        }
+    }
+    (best, there)
+}
+
+/// SI6: the directories of `paths` that exist and are group or other writable, or not owned by the effective uid.
+pub fn exposed(paths: &[String]) -> Vec<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: POSIX geteuid() has no preconditions and never fails.
+        let euid = unsafe {
+            extern "C" {
+                fn geteuid() -> u32;
+            }
+            geteuid()
+        };
+        let mut found = Vec::new();
+        for path in paths {
+            let Ok(meta) = std::fs::metadata(path) else { continue };
+            if meta.mode() & 0o022 != 0 || meta.uid() != euid {
+                found.push(path.clone());
+            }
+        }
+        found
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = paths;
+        Vec::new()
+    }
+}
+
+/// SI6: set every directory under `paths` to mode 0700 and every file in them to mode 0600 recursively.
+pub fn make_private(paths: &[&str]) -> Result<(), HostError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fn walk(dir: &std::path::Path) -> Result<(), HostError> {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+                .map_err(|error| HostError::Io(format!("{}: {error}", dir.display())))?;
+            let entries = std::fs::read_dir(dir).map_err(|error| HostError::Io(format!("{}: {error}", dir.display())))?;
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Ok(file_type) = entry.file_type() else { continue };
+                if file_type.is_dir() {
+                    walk(&path)?;
+                } else if file_type.is_file() {
+                    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+                }
+            }
+            Ok(())
+        }
+        for top in paths {
+            let path = std::path::Path::new(top);
+            if path.is_dir() {
+                walk(path)?;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = paths;
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct WitnessPatch {
+    marks: Option<WitnessMarks>,
+    floors: Option<Floors>,
+    record: Option<Option<Hex64>>,
+    prior: Option<Option<Hex64>>,
+    owed: Option<BTreeMap<SetKind, &'static str>>,
 }
 
 fn get(directory: &str, name: &Hex64) -> Option<Vec<u8>> {
     std::fs::read(format!("{directory}/{name}")).ok().filter(|data| Hex64::of(data) == *name)
 }
 
-fn write(path: &str, data: &[u8]) -> Result<(), HostError> {
-    if let Some(parent) = std::path::Path::new(path).parent() {
-        std::fs::create_dir_all(parent).map_err(|error| HostError::Io(format!("{}: {error}", parent.display())))?;
+/// The write of an install file that fails once, for the tests of a failed write at a site a whole file cannot be
+/// made unwritable for, since an earlier write of the same file in the same call has to take. Only with the
+/// `test-support` feature, which the crate's own tests turn on and no build of it does.
+#[cfg(feature = "test-support")]
+pub mod fault {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static ARMED: RefCell<Option<(String, usize)>> = const { RefCell::new(None) };
     }
-    atomic_write_bytes(path, data)
+
+    /// The `nth` write from now (1 for the next) of a path that ends with `suffix` fails, once, on this thread.
+    pub fn fail_write(suffix: &str, nth: usize) {
+        ARMED.with(|armed| *armed.borrow_mut() = Some((suffix.to_string(), nth)));
+    }
+
+    pub(crate) fn fails(path: &str) -> bool {
+        ARMED.with(|armed| {
+            let mut armed = armed.borrow_mut();
+            match armed.as_mut() {
+                Some((suffix, nth)) if path.ends_with(suffix.as_str()) => {
+                    *nth -= 1;
+                    let now = *nth == 0;
+                    if now {
+                        *armed = None;
+                    }
+                    now
+                }
+                _ => false,
+            }
+        })
+    }
+}
+
+fn write(path: &str, data: &[u8]) -> Result<(), HostError> {
+    atomic_write_private_bytes(path, data)
 }
 
 /// The install part of one PEP over its `dist/` directory, the second copies at `copy` (IS10). `load` reads it as
 /// a start does and answers the install kinds whose set was lost. `record` is None when the PEP holds no install
-/// record, and `record_lost` is true when it held one and no copy reads.
+/// record, and `record_lost` is true when it held one and no copy reads or the copy it reads is not named by the
+/// witness (SI3).
 #[derive(Debug)]
 pub struct Installed {
     dist: String,
     dir: String,
     copy: String,
+    signer: Option<SigningKey>,
+    node: Option<[u8; 32]>,
+    pub witness: Option<Witness>,
+    /// SI3: a provisioned PEP with no witness that counts.
+    pub witness_lost: bool,
+    /// SI8: `{kind: event}` owed for a set in force.
+    pub owed: BTreeMap<SetKind, &'static str>,
     pub record: Option<Record>,
     pub record_lost: bool,
     pub ceiling_lost: bool,
     /// IS10: the ceiling the record names and no copy reads, kept named in the record until a ceiling replaces it.
     pub lost_ceiling: Option<SetDoc>,
+    /// IS6, IS10: every set the record names and no copy reads, by kind, kept named until a set replaces it, as the
+    /// Python machine keeps them, so a set lost at one start is still known lost at the next (round 5 S3).
+    pub lost_named: [Option<SetDoc>; 3],
     pub staged: BTreeMap<SetKind, InstallSet>,
     pub marks: Marks,
 }
 
 impl Installed {
-    pub fn new(dist: &str, copy: Option<&str>) -> Installed {
+    pub fn new(dist: &str, copy: Option<&str>, signer: Option<SigningKey>, node: Option<[u8; 32]>) -> Installed {
         let dir = format!("{dist}/install");
         let copy = copy.map_or_else(|| format!("{dist}/install-copy"), str::to_string);
+        let node = signer.as_ref().map(|key| key.verifying_key().to_bytes()).or(node);
         Installed {
             dist: dist.to_string(),
             dir,
             copy,
+            signer,
+            node,
+            witness: None,
+            witness_lost: false,
+            owed: BTreeMap::new(),
             record: None,
             record_lost: false,
             ceiling_lost: false,
             lost_ceiling: None,
+            lost_named: [None, None, None],
             staged: BTreeMap::new(),
             marks: Marks::default(),
         }
+    }
+
+    pub fn dir(&self) -> &str {
+        &self.dir
+    }
+
+    pub fn copy_dir(&self) -> &str {
+        &self.copy
+    }
+
+    pub fn witness_paths(&self) -> [String; 2] {
+        [format!("{}/witness.json", self.dist), format!("{}/witness.json", self.copy)]
     }
 
     fn record_paths(&self) -> [String; 2] {
@@ -1063,6 +1455,91 @@ impl Installed {
         [format!("{}/{name}", self.dir), format!("{}/{name}", self.copy)]
     }
 
+    /// SI3: read the witness that counts into `witness` and OR its marks into `marks`. True when any witness file
+    /// exists, whether or not it counts.
+    pub fn read_witness(&mut self) -> bool {
+        let (best, there) = read_witness(&self.witness_paths(), self.node.as_ref());
+        self.witness = best;
+        if let Some(witness) = &self.witness {
+            self.marks.ceiling |= witness.marks.ceiling;
+            self.marks.install |= witness.marks.install;
+            self.marks.legacy |= witness.marks.legacy;
+        }
+        there
+    }
+
+    /// SI2: the sequence floors held in the witness, or zeros where no witness counts.
+    pub fn floors(&self) -> Floors {
+        self.witness.as_ref().map_or_else(Floors::default, |witness| witness.floors)
+    }
+
+    fn write_witness(&mut self, patch: WitnessPatch) -> Result<(), HostError> {
+        let Some(signer) = &self.signer else { return Ok(()) };
+        let node = Hex64::from_raw(&signer.verifying_key().to_bytes());
+        let old = self.witness.clone().unwrap_or_else(|| Witness::empty(node.clone()));
+        let mut floors = old.floors;
+        if let Some(raised) = patch.floors {
+            for index in 0..3 {
+                floors.sets[index] = floors.sets[index].max(raised.sets[index]);
+            }
+            floors.trust = floors.trust.max(raised.trust);
+        }
+        let marks = match patch.marks {
+            Some(marks) => WitnessMarks {
+                ceiling: marks.ceiling,
+                install: marks.install || old.marks.install,
+                legacy: marks.legacy || old.marks.legacy,
+            },
+            None => WitnessMarks {
+                ceiling: self.marks.ceiling,
+                install: self.marks.install || old.marks.install,
+                legacy: self.marks.legacy || old.marks.legacy,
+            },
+        };
+        let new = Witness {
+            node,
+            gen: old.gen + 1,
+            marks,
+            floors,
+            record: patch.record.unwrap_or(old.record),
+            prior: patch.prior.unwrap_or(old.prior),
+            owed: patch.owed.unwrap_or(old.owed),
+        };
+        let data = new.signed(signer)?;
+        for path in self.witness_paths() {
+            write(&path, &data)?;
+        }
+        self.witness = Some(new);
+        self.witness_lost = false;
+        Ok(())
+    }
+
+    /// SI8: the owed event of `kind` was made, so clear it in memory and in the witness. A write failure leaves it
+    /// owed on disk, and the next start makes it again.
+    pub fn settle(&mut self, kind: SetKind) {
+        let in_witness = self.witness.as_ref().is_some_and(|witness| witness.owed.contains_key(&kind));
+        if self.owed.remove(&kind).is_none() && !in_witness {
+            return;
+        }
+        let mut owed = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
+        owed.remove(&kind);
+        let _ = self.write_witness(WitnessPatch { owed: Some(owed), ..WitnessPatch::default() });
+    }
+
+    /// SI3, SI6: the witness is lost or the store is exposed. Every mark is set and the record is lost (IS10), and
+    /// the PEP holds no install set until it is provisioned.
+    pub fn lose_all(&mut self) {
+        self.marks = Marks { ceiling: true, install: true, legacy: true, ..Marks::default() };
+        (self.record, self.record_lost, self.ceiling_lost, self.lost_ceiling) = (None, true, true, None);
+        self.lost_named = [None, None, None];
+        self.staged.clear();
+        self.owed.clear();
+    }
+
+    fn provisioned_dir(&self) -> bool {
+        std::path::Path::new(&format!("{}/anchor.json", self.dist)).exists()
+    }
+
     fn read_marks(&mut self) {
         self.marks = match std::fs::read(format!("{}/marks.json", self.dist)) {
             Err(_) => Marks::default(),
@@ -1071,8 +1548,8 @@ impl Installed {
         };
     }
 
-    /// Set the marks of the anchor part, durably before anything they guard (IS9, L2), and the ceiling's mark to
-    /// whether a ceiling is held (IS10).
+    /// Set the marks of the anchor part, durably before anything they guard (IS9, L2, SI4: witness first), and the
+    /// ceiling's mark to whether a ceiling is held (IS10).
     pub fn mark(&mut self, install: bool, legacy: bool, ceiling: Option<bool>) -> Result<(), HostError> {
         let marks = Marks {
             install: self.marks.install || install,
@@ -1080,43 +1557,114 @@ impl Installed {
             ceiling: ceiling.unwrap_or(self.marks.ceiling),
             ..self.marks
         };
-        if marks == self.marks && std::path::Path::new(&format!("{}/marks.json", self.dist)).exists() {
+        let witness_marks = WitnessMarks::from(marks);
+        let witness_matches = self.witness.as_ref().is_some_and(|witness| witness.marks == witness_marks);
+        if marks == self.marks && witness_matches && std::path::Path::new(&format!("{}/marks.json", self.dist)).exists() {
             return Ok(());
         }
+        self.write_witness(WitnessPatch { marks: Some(witness_marks), ..WitnessPatch::default() })?;
         let raw = codec::to_bytes(&marks).map_err(|error| HostError::Canonical(format!("marks: {error}")))?;
         write(&format!("{}/marks.json", self.dist), &raw)?;
         self.marks = marks;
         Ok(())
     }
 
-    /// IS10: the record from the first copy that reads, and each held statement from the first copy that is the one
-    /// the record names with the signed body hash. A set none of whose copies passes is lost and left out. Returns
-    /// the install kinds lost this start. A record no copy reads is lost when a mark says one was held.
+    /// IS10, SI3: read the witness, then the record from the first copy that reads and that the witness names, and
+    /// each held statement from the first copy that is the one the record names with the signed body hash. A set
+    /// none of whose copies passes is lost and left out. Returns the install kinds lost this start. A record no copy
+    /// reads is lost when a mark says one was held, and so is one the witness does not name.
     pub fn load(&mut self) -> Vec<SetKind> {
         self.read_marks();
         (self.record, self.record_lost, self.ceiling_lost, self.lost_ceiling) = (None, false, false, None);
+        self.lost_named = [None, None, None];
         self.staged.clear();
-        let read = self.record_paths().iter().find_map(|path| std::fs::read(path).ok().and_then(|raw| Record::from_bytes(&raw).ok()));
-        let Some((mut record, named)) = read else {
-            self.record_lost = self.marks.install || self.record_paths().iter().any(|path| std::path::Path::new(path).exists());
+        self.owed.clear();
+        let there = self.read_witness();
+        if self.witness.is_none() && (there || self.provisioned_dir()) {
+            self.witness_lost = true;
+            self.lose_all();
+            return Vec::new();
+        }
+        self.witness_lost = false;
+        let mut named: Vec<Hex64> = Vec::new();
+        if let Some(witness) = &self.witness {
+            if let Some(record) = &witness.record {
+                named.push(record.clone());
+            }
+            if let Some(prior) = &witness.prior {
+                named.push(prior.clone());
+            }
+        }
+        let mut taken: Option<Hex64> = None;
+        let mut read = None;
+        for path in self.record_paths() {
+            let Ok(raw) = std::fs::read(&path) else { continue };
+            let digest = Hex64::of(&raw);
+            if self.witness.is_some() && !named.contains(&digest) {
+                continue; // SI3: a record the witness does not name is never held
+            }
+            if let Ok(parsed) = Record::from_bytes(&raw) {
+                read = Some(parsed);
+                taken = Some(digest);
+                break;
+            }
+        }
+        let Some((mut record, named_sets)) = read else {
+            self.record_lost = self.marks.install
+                || self.record_paths().iter().any(|path| std::path::Path::new(path).exists())
+                || !named.is_empty();
             self.ceiling_lost = self.record_lost && self.marks.ceiling;
             return Vec::new();
         };
+        if let (Some(witness), Some(taken)) = (&self.witness, &taken) {
+            if witness.record.as_ref() == Some(taken) {
+                self.owed = witness.owed.clone(); // SI8: owed only for the record the witness names now
+            }
+        }
         let mut lost = Vec::new();
         for kind in SetKind::ALL {
-            let Some(doc) = &named[kind.index()] else { continue };
+            let Some(doc) = &named_sets[kind.index()] else { continue };
             match self.read_set(kind, doc, true) {
                 Some(set) => record.sets[kind.index()] = Some(set),
-                None => lost.push(kind),
+                None => {
+                    lost.push(kind);
+                    self.lost_named[kind.index()] = Some(doc.clone());
+                }
             }
         }
         if lost.contains(&SetKind::Ceiling) {
-            self.lost_ceiling = named[SetKind::Ceiling.index()].clone();
+            self.lost_ceiling = named_sets[SetKind::Ceiling.index()].clone();
         }
         self.ceiling_lost = lost.contains(&SetKind::Ceiling) || self.named_lost(&record);
         self.record = Some(record);
         self.read_staged();
         lost
+    }
+
+    /// P4, CL4, IS10 at a start: an install record whose `domain` is not `domain`, the hash of the domain the PEP is
+    /// built with now, does not read for this PEP, since what it holds was checked in another domain. The PEP then
+    /// holds no set, as with a record no copy of which reads (`record_lost`), and the ceiling is lost when it held one.
+    /// The record stays in memory without the sets it held: its install keys, operator keys, retired ids, install
+    /// trust sequence, set sequences and counts, so the provisioning that follows is held to IS6 and K4 as any
+    /// provisioning over a held record is. A dropped set is forgotten, its set id too (`applied`), so it comes back
+    /// only at a new `seq`, and so is a set `load` found lost (`lost`). A kind the empty set withdrew keeps that
+    /// withdrawal. Nothing is removed from disk. True when the record was dropped here.
+    pub fn hold_domain(&mut self, domain: &Hex64, lost: &[SetKind]) -> bool {
+        let Some(record) = self.record.as_mut() else { return false };
+        if &record.domain == domain {
+            return false;
+        }
+        // a ceiling lost already (IS10) stays lost, and so does one held now; a withdrawal cleared the mark
+        self.ceiling_lost |= record.sets[SetKind::Ceiling.index()].is_some();
+        for kind in SetKind::ALL {
+            // a set held, or lost at this start (`lost`, IS10), is forgotten with its set id; a withdrawal is kept
+            if record.sets[kind.index()].take().is_some() || lost.contains(&kind) {
+                record.applied[kind.index()] = None;
+            }
+        }
+        (self.record_lost, self.lost_ceiling, self.lost_named) = (true, None, [None, None, None]);
+        self.staged.clear();
+        true
     }
 
     /// One statement from the first copy whose sealed envelope is the one named, with the signed body hash. The
@@ -1179,8 +1727,9 @@ impl Installed {
         set.doc.statements.insert(name, HeldDoc { body: body_name, envelope_id: envelope.envelope_id(), sealed: sealed_name });
         set.envelopes.insert(name, envelope.clone());
         set.bodies.insert(name, body.to_vec());
-        self.staged.insert(kind, set);
-        self.save_staged()?;
+        let mut staged = self.staged.clone();
+        staged.insert(kind, set);
+        self.save_staged_as(staged)?;
         Ok(&self.staged[&kind])
     }
 
@@ -1194,19 +1743,30 @@ impl Installed {
         let (sealed_name, body_name) = self.put(sealed, body, false)?;
         set.doc.change = Some(HeldDoc { body: body_name, envelope_id: envelope.envelope_id(), sealed: sealed_name });
         set.change_body = Some(body.to_vec());
-        self.staged.insert(kind, set);
-        self.save_staged()
+        let mut staged = self.staged.clone();
+        staged.insert(kind, set);
+        self.save_staged_as(staged)
     }
 
     /// Drop every staged set, as a provisioning does.
     pub fn clear_staged(&mut self) -> Result<(), HostError> {
+        self.save_staged_as(BTreeMap::new())
+    }
+
+    /// The empty staged state written with no removal of blobs: a provisioning writes it before the new record and
+    /// leaves the removal to the `save` that follows, so no cut before the new record removes a blob the record on
+    /// disk still names (P4, IS4).
+    pub fn clear_staged_only(&mut self) -> Result<(), HostError> {
+        Self::write_staged(&self.dir, &BTreeMap::new())?;
         self.staged.clear();
-        self.save_staged()
+        Ok(())
     }
 
     pub fn drop_staged(&mut self, kind: SetKind) -> Result<(), HostError> {
-        if self.staged.remove(&kind).is_some() {
-            self.save_staged()?;
+        if self.staged.contains_key(&kind) {
+            let mut staged = self.staged.clone();
+            staged.remove(&kind);
+            self.save_staged_as(staged)?;
         }
         Ok(())
     }
@@ -1227,38 +1787,90 @@ impl Installed {
     /// crash between the first ceiling's mark and its record is no lost ceiling (Python's `seqs[CEILING]` test). The
     /// empty ceiling clears the mark, and a provisioning with a key set that shares no key starts the sequences again.
     pub fn named_lost(&self, record: &Record) -> bool {
+        // a withdrawal keeps its set id (`applied`) and names no lost set, so it is no lost ceiling whatever order the
+        // mark and the record reached the disk in; a ceiling dropped for another domain keeps no id (`hold_domain`)
         record.held(SetKind::Ceiling).is_none() && self.marks.ceiling && record.seq(SetKind::Ceiling) > 0
+            && (record.applied(SetKind::Ceiling).is_none() || self.lost_named[SetKind::Ceiling.index()].is_some())
     }
 
     pub fn save(&mut self, record: Record) -> Result<(), HostError> {
+        self.save_owed(record, None)
+    }
+
+    /// SI4, SI8: write the witness (record=new digest, prior=old digest, floors raised, owed merged), then both copies
+    /// of the record, then the witness again with prior empty (ignoring a failure of that last write).
+    pub fn save_owed(&mut self, record: Record, owed: Option<(SetKind, &'static str)>) -> Result<(), HostError> {
+        let mut owing = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
+        if let Some((kind, event)) = owed {
+            owing.insert(kind, event);
+        }
+        self.save_with(record, owing)
+    }
+
+    /// SI4, SI8: save a provisioned record, dropping any owed event whose set was dropped by the provisioning.
+    pub fn save_provisioned(&mut self, record: Record) -> Result<(), HostError> {
+        let mut owing = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
+        owing.retain(|kind, _| record.applied(*kind).is_some());
+        self.save_with(record, owing)
+    }
+
+    fn save_with(&mut self, record: Record, owing: BTreeMap<SetKind, &'static str>) -> Result<(), HostError> {
         let mut doc = record.document();
-        match &self.lost_ceiling {
-            // IS10: still named, and still lost at the next start
-            Some(lost) if record.held(SetKind::Ceiling).is_none() && record.seq(SetKind::Ceiling) == lost.seq => {
-                doc.sets.insert(SetKind::Ceiling.name().to_string(), Some(lost.clone()));
+        // IS10: a lost set stays named, and lost at the next start, until a set replaces it. What stays named is worked
+        // out here and kept only once both copies are written, so a write that fails leaves the PEP as it was
+        let mut named = self.lost_named.clone();
+        for kind in SetKind::ALL {
+            match &named[kind.index()] {
+                Some(lost) if record.held(kind).is_none() && record.seq(kind) == lost.seq => {
+                    doc.sets.insert(kind.name().to_string(), Some(lost.clone()));
+                }
+                _ => named[kind.index()] = None,
             }
-            _ => self.lost_ceiling = None,
         }
         let raw = codec::to_bytes(&doc).map_err(|error| HostError::Canonical(format!("install record: {error}")))?;
+        let digest = Hex64::of(&raw);
+        let old = self.witness.as_ref().and_then(|witness| witness.record.clone());
+        let prior = old.filter(|old| *old != digest);
+        self.write_witness(WitnessPatch {
+            record: Some(Some(digest)),
+            prior: Some(prior),
+            floors: Some(Floors { sets: record.seqs, trust: record.trust_seq }),
+            owed: Some(owing.clone()),
+            ..WitnessPatch::default()
+        })?;
         for path in self.record_paths() {
             write(&path, &raw)?;
         }
+        if named[SetKind::Ceiling.index()].is_none() {
+            self.lost_ceiling = None;
+        }
+        self.lost_named = named;
         self.record = Some(record);
         self.record_lost = false;
+        self.owed = owing;
+        // SI4: clear prior; a failure leaves the prior record named until the next write
+        let _ = self.write_witness(WitnessPatch { prior: Some(None), ..WitnessPatch::default() });
         self.keep();
         Ok(())
     }
 
-    fn save_staged(&self) -> Result<(), HostError> {
+    /// The staged sets `staged`, written and only then held in memory, so a write that fails leaves the PEP as it was,
+    /// then the removal of every blob nothing names.
+    fn save_staged_as(&mut self, staged: BTreeMap<SetKind, InstallSet>) -> Result<(), HostError> {
+        Self::write_staged(&self.dir, &staged)?;
+        self.staged = staged;
+        self.keep();
+        Ok(())
+    }
+
+    fn write_staged(dir: &str, staged: &BTreeMap<SetKind, InstallSet>) -> Result<(), HostError> {
         let doc = StagedSetsDoc {
             encoding: Canon2Tag,
             format: StagedSetsFormat,
-            sets: self.staged.iter().map(|(kind, set)| (kind.name().to_string(), set.doc.clone())).collect(),
+            sets: staged.iter().map(|(kind, set)| (kind.name().to_string(), set.doc.clone())).collect(),
         };
         let raw = codec::to_bytes(&doc).map_err(|error| HostError::Canonical(format!("staged install sets: {error}")))?;
-        write(&format!("{}/staged.json", self.dir), &raw)?;
-        self.keep();
-        Ok(())
+        write(&format!("{dir}/staged.json"), &raw)
     }
 
     /// Remove every blob neither a held nor a staged statement names. A removal that fails leaves a file nothing
@@ -1280,8 +1892,15 @@ impl Installed {
         }
     }
 
-    /// A provisioning that leaves no install part: nothing is held, and the marks stay (IS9).
+    /// A provisioning that leaves no install part: nothing is held, and the marks and floors stay (IS9, SI2, SI4).
     pub fn clear(&mut self) -> Result<(), HostError> {
+        let old = self.witness.as_ref().and_then(|witness| witness.record.clone());
+        self.write_witness(WitnessPatch {
+            record: Some(None),
+            prior: Some(old),
+            owed: Some(BTreeMap::new()),
+            ..WitnessPatch::default()
+        })?;
         for path in self.record_paths().into_iter().chain([format!("{}/staged.json", self.dir)]) {
             match std::fs::remove_file(&path) {
                 Ok(()) => {}
@@ -1290,7 +1909,10 @@ impl Installed {
             }
         }
         (self.record, self.record_lost, self.ceiling_lost, self.lost_ceiling) = (None, false, false, None);
+        self.lost_named = [None, None, None];
         self.staged.clear();
+        self.owed.clear();
+        let _ = self.write_witness(WitnessPatch { prior: Some(None), ..WitnessPatch::default() });
         self.keep();
         Ok(())
     }

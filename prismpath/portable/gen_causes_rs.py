@@ -54,7 +54,7 @@ def _literal(text: str) -> str:
 
 
 def build_rust() -> str:
-    rows = causes._REGISTRY
+    rows = causes.REGISTRY
     constants = [_constant(row[1]) for row in rows]
     assert len(set(constants)) == len(constants), "two cause names collapse to one Rust constant"
     for _code, _name, cause_class, _description in rows:
@@ -161,7 +161,7 @@ def build_rust() -> str:
 
 
 def build_lean() -> str:
-    rows = causes._REGISTRY
+    rows = causes.REGISTRY
     out = ["-- SPDX-License-Identifier: Apache-2.0",
            "-- Copyright 2026 Crystal Warden Supply Chain Labs LLC",
            "/-!",
@@ -189,7 +189,7 @@ def build_lean() -> str:
 
 
 def build_c() -> str:
-    rows = causes._REGISTRY
+    rows = causes.REGISTRY
     out = ["/* SPDX-License-Identifier: Apache-2.0 */",
            "/* Copyright 2026 Crystal Warden Supply Chain Labs LLC */",
            "",
@@ -231,7 +231,7 @@ def build_corpus() -> dict:
                    "prismpath-rs/tests/test_causes.rs replays this file. Appending a row regenerates it.",
         "registry_sha256": causes.registry_sha256(),
         "registry": [{"code": cause_code, "name": cause_name, "class": cause_class, "description": description}
-                     for cause_code, cause_name, cause_class, description in causes._REGISTRY],
+                     for cause_code, cause_name, cause_class, description in causes.REGISTRY],
         "engine_stop_to_cause": dict(causes.ENGINE_STOP_TO_CAUSE),
         "clean_stops": ["terminal", "waiting"],
         "by_code": [{"code": cause_code, "name": causes.name(cause_code), "class": causes.cause_class(cause_code)}

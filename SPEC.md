@@ -241,6 +241,17 @@ identity, under the same Ed25519 key a pack is signed with.
 
 A pack, a table or a flow also travels to the machines that enforce it in a distribution envelope. What is built in each implementation is in the status table of [`docs/design/spec-policy-distribution.md`](docs/design/spec-policy-distribution.md) section 19.1.
 
+An enforcement point keeps its state where a writer could change it, so its state carries its own integrity
+(section 21.8 of the distribution spec). A witness signed by the node's instance key names the node, the install
+record it holds, the marks and a sequence floor per install kind that nothing lowers, so a removed, older, damaged or
+other node's part is reported as `dist:install-lost` and freezes the node, never reopening what it bound. A
+provisioning over a lost record starts each install sequence at that floor. The state directory is owner only and a
+start over one that others can write locks. Every frozen, locked or held state shows in status and in the cause and
+subject bytes of every beat. A home that follows a stream seals its runs with its instance key, with the committed
+release's signature block as the image attestation, and the action floor's receipts are chained and sealed through
+the Evidence layer. A whole older copy of every part on every medium is the one change the node cannot see itself,
+and the controller's counter check catches it.
+
 **Grammar.** A definition is a kind word followed by `option=value` pairs separated by spaces, in any
 order. Each option may appear once. An unknown kind, an unknown option, an option the kind does not
 take, a repeated option, or a value that does not parse makes the whole flow invalid.
@@ -648,40 +659,52 @@ Normatively, as follows.
   holds and by `policy.cc_freshness_s`.
 - **Information points.** `policy.points` (list of word) names the information points the rules are built with. A rules
   source that declares a field only a point supplies (`tests_pass`, `edit_kind`, `behaviour_preserving`,
-  `touches_protected`, `adds_protected_reference`, `cc_certainty`, `cc_engine_agreement`) is a `points` finding unless the point that supplies it is named,
+  `touches_protected`, `adds_protected_reference`, `cc_certainty`, `cc_engine_agreement`, `cc_engine_disagreement`) is a `points` finding unless the point that supplies it is named,
   and `prismpath policy compile --target agent` refuses it, on the line of the field, unless it is given `--point`. A policy
   that allows a reading with `tests_pass` at `not_run` that it refuses at `false` is refused too. `tests_pass` true is never enough
   alone, and the five facts were proven together with `reaches_protected` and `unknown_reason`, so a policy that reads them should also
-  require `zone_reach == "none"`. `policy.points` names exactly the points whose fields the rules declare: the agent
+  require `zone_reach == "none"`. For `tests_pass` to read `true`, the edit may not touch a test file or test configuration, and the
+  runner puts a secret failing canary test in the scratch copy. The run must exit 1 with only the canary failed, pass the exact test
+  ids collected on the unedited copy, and match a junit xml file in the scratch directory against the summary line and exit code. The
+  code under test runs in the same process, so these checks raise the cost of a forgery and do not remove it. An edit that special
+  cases a test's exact inputs is not caught either. `policy.points` names exactly the points whose fields the rules declare: the agent
   kind builds every policy with the points its image's evidence fields name, so the `policy.core` itself carries them,
   and the sealing tool and an agent home refuse a manifest whose `policy.points` names more or fewer. A policy built so
   from its image alone is held to the same check of its rules over evidence fields (below) as the compile holds it.
-- **Context Cloud certainty.** The `contextcloud` point supplies two fields besides `zone_reach`. `cc_certainty` is
+- **Context Cloud certainty.** The `contextcloud` point supplies three fields besides `zone_reach`. `cc_certainty` is
   `none`, `likely`, `certain` or `unknown`: Context Cloud's strongest answer over the file's functions (`certain` for a
   file that defines protected code). It reads `unknown` on every error, a missing or stale index, an untrusted program
   or index, a bad requirement, and when the answer is incomplete: a function timed out or errored and no function was
   `certain`, which includes a `likely` beside a function that did not answer (that function could have been `certain`).
   `zone_reach` still reads such a `likely` as `likely` does, so the default is unchanged, and only a complete answer is
   cached. `cc_engine_agreement` is `int min=0 max=63`, the number of engines other than Context Cloud that agree with
-  the answer, as Context Cloud reports it. It reads 0 on every path today, since `contextcloud reaches --json` names no
-  engine beside its own and the point does not read the other engines' answers in the index. A requirement of N
+  the answer (`engines_agree` from `contextcloud reaches --json`), taking the minimum over the file's functions and
+  reading 0 when an older Context Cloud omits the keys or on any error. `cc_engine_disagreement` is `int min=0 max=63`,
+  the number of engines other than Context Cloud that disagree with the answer (`engines_disagree`), taking the maximum
+  over the file's functions, reading 0 when omitted and 63 as its restrictive value on any error so a failed point never
+  reads as fewer disagreements than it might have. When `cc_engine_disagreement` is above 0 on a definite answer,
+  `cc_certainty` reads `unknown` for the decision and so `zone_reach` reads `unknown` unless the answer was `none`.
+  Neither side is erased: `cc_engine_agreement` and `cc_engine_disagreement` keep their counts, and the point carries
+  each disagreeing engine and the edges it disagrees on in its evidence stats so the receipt's journal line records
+  them. A requirement of N
   engines (`policy.cc_engine_agreement`, 1 to 64) is met by Context Cloud and N - 1 others, so 1 means Context Cloud
-  alone and 64 needs the field's top value of 63. Rules over these two fields, and over every evidence field, must be
+  alone and 64 needs the field's top value of 63. Rules over these three fields, and over every evidence field, must be
   written as allows (`allow when cc_certainty == "none"`): the compile refuses a policy that decides a field's
   restrictive value, the value it reads when its point cannot answer, more permissively than another value of it
   (refuse < escalate < allow), as `refuse when cc_certainty == "certain"` does, with a finding on the field's line.
   The two requirements can only move a `protected` reading of `zone_reach` to `unknown`, never to `none`
   (`policy.cc_required_certainty` `certain`: a `likely` answer reads `unknown`; `policy.cc_engine_agreement` above 1:
-  every `certain` and `likely` answer reads `unknown` until Context Cloud reports that many engines). That narrows
+  a `certain` or `likely` answer reads `unknown` unless Context Cloud reports at least N - 1 agreeing engines). That narrows
   the decision only for a policy that treats `zone_reach` `unknown` at least as strictly as `protected`; a policy that
   refuses `protected` and escalates `unknown` is loosened by a stricter requirement, so a release that carries a
   requirement must hold that condition (the dominance check applied to `zone_reach`), and an agent home refuses a
   manifest with a stricter requirement whose policy does not. The defaults, `likely` and 1, are what the point always
   read. The point reads the requirements as constructor arguments, read only afterwards, and every caller builds it
-  from the terms of the policy in force, the action floor's point included. The classifier reads `cc_certainty` and
-  `cc_engine_agreement` off the point for a policy that declares them, with `zone_reach` from the same answer for each
-  path: over several paths each of the two is the paths' common answer, and its restrictive value (`unknown`, 0) when
-  the paths disagree, since the dominance check orders only the restrictive value below the others. No artifact of a release carries a requirement, so the sealing tool carries them only at the
+  from the terms of the policy in force, the action floor's point included. The classifier reads `cc_certainty`,
+  `cc_engine_agreement` and `cc_engine_disagreement` off the point for a policy that declares them, with `zone_reach`
+  from the same answer for each path: over several paths each of the three is the paths' common answer, and its
+  restrictive value (`unknown`, 0, 63) when the paths disagree, since the dominance check orders only the restrictive
+  value below the others. No artifact of a release carries a requirement, so the sealing tool carries them only at the
   defaults every agent PEP runs, and a release can never loosen one.
 - **Domain.** `policy.domain` is reserved, and written it is an error. The domain of a release is the rules
   source's own typed `field.<name>:` lines, which `policy.rules_sha256` already signs, so a second statement of it
@@ -786,14 +809,16 @@ set` signs, `policy.egress_hosts` as the hosts `agent run` allows, and `policy.m
 for `agent run`. Every other value key, `policy.cc_index` and `policy.cc_freshness_s` are refused, since nothing in
 the home holds them. A policy that declares an evidence field is recorded only from a manifest. `agent zones set` in
 such a home also writes the protected names as the manifest's zone file and signs the copy again. Recording a starter or
-a rules file afterwards removes the manifest. `init` names the keys the new policy loosens against the recorded
-terms (a manifest's, or the defaults a starter or rules file runs under), and records it all the same: the list is
-information only, and refusing a looser manifest is left to the owner. The copy is bound to the home: the attestation of
+a rules file afterwards removes the manifest. `init` refuses a policy that loosens the recorded terms (a manifest's, or
+the defaults a starter or rules file runs under) unless the owner names every loosened key with repeatable
+`--accept-loosening KEY`. A refusal names the missing keys and the flags to pass, and changes nothing. The copy is bound
+to the home: the attestation of
 the image names the copy's sha256 (`meta.manifest_sha256` of its `policy.core` envelope), so a copy that is missing,
 put back from before or half written, and a copy no attestation names, each refuse every call and never read as the
 default terms. The home also keeps a floor, `manifest.floor.json`, signed with its authority key: the highest seq it
-recorded for each stream, a generation, and the manifest in force ("" once the home records a starter or rules file
-over its manifest). Every write of the floor is a new generation, and the attestation written with it carries the same
+recorded for each stream, a generation, the manifest in force ("" once the home records a starter or rules file
+over its manifest), and `accepted_loosening` when the owner accepted a loosening for that write. `agent status` shows
+an accepted loosening read from the verified floor. Every write of the floor is a new generation, and the attestation written with it carries the same
 generation (its envelope's `seq`; 1 for a home that never held a manifest). Once the floor exists the home has held a
 manifest, and an attestation that is missing, does not verify, is of another generation or names another manifest
 than the floor's, a copy that is missing or whose seq is not the floor's, and a changed policy file each refuse every
@@ -810,8 +835,9 @@ Neither needs the authority key, only write access to the home and its own older
 held outside the home, for example the last generation reported to the distribution controller and checked against
 it, which this version does not build. A plain `agent init` in a
 home that holds or has held a manifest whose terms no longer verify (its release ended, a file changed, a file is
-missing) changes nothing and says to run `agent init --policy` again; a policy recorded over such a manifest reports
-`unverified` and what it loosens against the copy's terms as they read. The MCP proxy and the egress gate of `agent
+missing) changes nothing and says to run `agent init --policy` again; recording a policy over such a manifest puts
+`unverified` at the head of its loosened list alongside what it loosens against the copy's terms as they read, so it
+requires `--accept-loosening unverified` and each loosened key. The MCP proxy and the egress gate of `agent
 run` run the hook's check for every call (the keys, the attestation, the recorded policy is still the one the run
 decides with, and the manifest's terms), and the MCP proxy reads the same zone point. What `agent run` fixes at launch
 is not read again: the agent sandbox's process limit, the hosts the egress gate allows, the local model route, the

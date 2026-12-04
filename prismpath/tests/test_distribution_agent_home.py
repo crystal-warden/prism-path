@@ -3,6 +3,7 @@
 """An agent home that follows a policy stream (spec-policy-distribution.md, section 3, the `agent` target): the
 PEP machine over `AgentHomeAdapter`, with the hook, the egress proxy and the zone point reading the committed
 release through `commands.load_checked`. Each test names the conformance case of section 20 it covers."""
+import io
 import json
 import os
 from dataclasses import dataclass
@@ -599,6 +600,183 @@ def test_case_187_the_real_home_asks_its_floor_first_in_the_hook_the_proxies_and
     assert expected != compile_profile(release, "bash") and "/" in expected.ro_mounts
     record = state_record.read(point.pep.record("beat"), point.key.public_raw)
     assert record.install.answers == 3 and record.install.overrides == 3
+
+
+def _floor_home(tmp_path, monkeypatch, floor_rule='-> allow: when tool == "read_file" and path_scope == "workspace"',
+                **seal_args):
+    """An `agent` home whose release refuses `read_file` and whose action floor answers it in the workspace by
+    `floor_rule` (an allow unless given) and lists the host floor.example.com, sealed with `seal_args` (a `rate`).
+    HOME is the temporary directory."""
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(commands.sys, "platform", "linux")
+    monkeypatch.setattr(agent_home.onion_home, "clock", lambda: _dist.NOW)
+    home_dir = commands.config_dir()
+    point = HomePep(home_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
+    assert point.release(NO_READS, 1)[-1].event == "committed"
+    floor = _floor_core(floor_rule)
+    hosts = canon.canon2_bytes(["floor.example.com"])
+    sent = point.send(point.install_set("install.floor", {"policy.core": floor, "egress.hosts": hosts}, 1, widens=True,
+                                        **seal_args))
+    assert sent[-1].event == "install-widened", sent[-1]
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "a.txt").write_text("x\n")
+    return home_dir, floor, project
+
+
+def _floor_receipts(home_dir):
+    path = home_dir / "dist" / "install" / agent_home.FLOOR_RECEIPTS
+    return [json.loads(line) for line in path.read_bytes().splitlines()] if path.exists() else []
+
+
+def _floor_run_lines(runs_root, session):
+    from prismpath.agent.run import RunStore
+    store = RunStore(runs_root)
+    if commands.floor_session(session) not in store.sessions():
+        return []
+    journal = store.get(commands.floor_session(session)).dir / "journal.jsonl"
+    return [json.loads(line) for line in journal.read_bytes().splitlines()] if journal.exists() else []
+
+
+def _replays(lines, image):
+    """Each floor run line's verdict is the one the floor's image gives its reading, as `core_evidence.verify`
+    replays each receipt of a run under its image (RC4). `_run_verify` runs that verifier itself."""
+    from prismpath.agent.policy import Policy
+    from prismpath.ledgers import core_evidence
+    policy = Policy(image)
+    return all(core_evidence.receipt_decision(policy.decide(bytes.fromhex(line["reading"])).verdict).items()
+               <= line["receipt"].items() for line in lines)
+
+
+def test_an_egress_floor_allow_opens_on_the_floor_receipt_alone(tmp_path, monkeypatch):
+    """AF1, AF2, RC1, RC3. The egress proxy's floor allow is decided by the floor's `egress.hosts`, not by any policy
+    image, so its one receipt is the floor's own: one durable line of the floor receipts with basis `floor`,
+    `dist:floor-allowed`, the floor's policy hash and `would`. No run line is written, since no image the run could
+    replay decides the connection so: the floor's `policy.core` does not allow it. A floor receipt that cannot be
+    written refuses the tunnel (SI11)."""
+    from prismpath.agent import egress_policy
+    from prismpath.agent.policy import Policy
+    from prismpath.distribution import floor as floors
+    home_dir, floor, project = _floor_home(tmp_path, monkeypatch)
+    policy, store = commands.load_checked(home_dir)
+    gate = egress_policy.PolicyGate(policy, store, "egress-s", project, compile_profile(policy, "agent"),
+                                    commands.hosts_of(home_dir), home=home_dir, follow=commands.Committed(home_dir))
+    assert gate("floor.example.com:443") == (True, "floor-allow")
+    receipts = _floor_receipts(home_dir)
+    assert len(receipts) == 1
+    receipt = receipts[0]
+    held, _installed = agent_home.held_floor(home_dir)
+    assert (receipt["basis"], receipt["outcome"], receipt["cause"]) == ("floor", "allow", floors.ALLOWED)
+    assert receipt["policy_sha256"] == held.policy_sha256 and receipt["would"]["outcome"] == "refuse"
+    assert gate.run is None and _floor_run_lines(home_dir / commands.RUNS_DIR, "egress-s") == []
+    reading = gate.reading("floor.example.com:443")
+    floor_policy = Policy(floor)
+    assert floor_policy.decide(floor_policy.reading_bytes(reading)).kind != "allow"   # so no floor run line replays
+    path = home_dir / "dist" / "install" / agent_home.FLOOR_RECEIPTS
+    path.unlink()
+    path.mkdir()                                               # the floor receipt cannot be written
+    allowed, reason = gate("floor.example.com:443")
+    assert (allowed, reason) == (False, "floor-unreceipted")   # SI11: a floor that cannot receipt refuses, never silent
+
+
+def test_a_floor_escalation_past_its_rate_is_the_floor_receipt_alone_at_the_hook_and_the_mcp_proxy(tmp_path,
+                                                                                                    monkeypatch):
+    """AF8, OP2, RC4. Past the floor's signed rate the hook and the MCP proxy both escalate with `dist:floor-rate`
+    and basis `floor`, name the floor receipt an operator's answer binds to, and write no line of the floor run, whose
+    image would allow the reading. Every floor run line the two write replays under the floor's image."""
+    from prismpath.agent import mcp_proxy
+    home_dir, floor, project = _floor_home(tmp_path, monkeypatch, rate={"allows": 1, "window": 60},
+                                           answer_rate={"allows": 1, "window": 600})
+    data = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Read",
+            "tool_input": {"file_path": str(project / "a.txt")}, "cwd": str(project)}
+    env = {"HOME": str(tmp_path), "CLAUDE_PROJECT_DIR": str(project)}
+    first = commands.hook(json.dumps(data).encode(), env)
+    assert first["hookSpecificOutput"]["permissionDecision"] == "allow", first
+    second = commands.hook(json.dumps(data).encode(), env)
+    assert second["hookSpecificOutput"]["permissionDecision"] == "ask", second
+    receipts = _floor_receipts(home_dir)
+    assert [(r["outcome"], r["cause"]) for r in receipts] == [("allow", "dist:floor-allowed"), ("escalate", "dist:floor-rate")]
+    from prismpath.ledgers import core_evidence
+    escalation = core_evidence.sha256_hex((home_dir / "dist" / "install" / agent_home.FLOOR_RECEIPTS)
+                                          .read_bytes().splitlines()[1])
+    assert escalation in second["hookSpecificOutput"]["permissionDecisionReason"]
+    hook_lines = _floor_run_lines(home_dir / commands.RUNS_DIR, "s1")
+    assert len(hook_lines) == 1 and _replays(hook_lines, floor)
+    governor = mcp_proxy.Governor(home_dir, tmp_path / "runs", "m1", project, str(project))
+    outcome = governor.decide({"name": "read_file", "arguments": {"path": str(project / "a.txt")}})
+    assert (outcome.kind, outcome.cause, outcome.receipt) == ("escalate", "dist:floor-rate", None)
+    assert isinstance(outcome, mcp_proxy.FloorOutcome) and outcome.floor_receipt == _floor_receipt_digest(home_dir, 2)
+    assert f"Floor receipt {outcome.floor_receipt}." in governor.text(outcome)
+    assert _floor_run_lines(tmp_path / "runs", "m1") == []
+    assert [r["cause"] for r in _floor_receipts(home_dir)][2:] == ["dist:floor-rate"]
+
+
+def _run_verify(runs_root, session, keys):
+    """`Run.verify` of the floor run of `session`: sealed with the keys in `keys`, then `core_evidence.verify` with every
+    receipt replayed under the run's image. A home that follows a stream holds no authority key, so `prismpath agent
+    verify` refuses before it reads a run there, and its floor run is never sealed, so `prismpath evidence verify` has
+    nothing to read. This function is what checks a floor run today."""
+    from prismpath.agent.run import RunStore
+    return RunStore(runs_root).get(commands.floor_session(session)).verify(keys)
+
+
+def test_a_floor_run_verifies_after_a_rate_escalation_at_the_mcp_proxy_and_agent_verify_reports_it(
+        tmp_path, monkeypatch):
+    """RC4, AF8. The MCP proxy allows on its floor, then escalates past the rate. Its floor run holds the allow alone,
+    which replays with no disagreement. `prismpath agent verify` (`commands.verify`) runs in this home
+    (SI10), seals the floor run with the floor's install statement as its attestation and reports it verified."""
+    from prismpath.agent import mcp_proxy
+    home_dir, floor, project = _floor_home(tmp_path, monkeypatch, rate={"allows": 1, "window": 60},
+                                           answer_rate={"allows": 1, "window": 600})
+    governor = mcp_proxy.Governor(home_dir, None, "m1", project, str(project))
+    call = {"name": "read_file", "arguments": {"path": str(project / "a.txt")}}
+    assert governor.decide(call).kind == "allow"
+    assert governor.decide(call).cause == "dist:floor-rate"
+    out = io.StringIO()                         # SI10: agent verify now runs in a home that follows a stream
+    assert commands.verify(True, out=out) == 0, out.getvalue()
+    floor_rows = [row for row in json.loads(out.getvalue())["runs"] if row["dir"].startswith(commands.FLOOR_RUN)]
+    assert [(row["verified"], row["receipts"], row["disagree"]) for row in floor_rows] == [(True, 1, 0)]
+
+
+def test_the_mcp_proxy_names_the_floor_run_a_floor_answer_is_a_receipt_of(tmp_path, monkeypatch):
+    """AF2. A floor whose own rule escalates answers the MCP proxy with a line of the run `floor-<session>`, and the
+    tool error names that run, as the hook's answer does."""
+    from prismpath.agent import mcp_proxy
+    home_dir, floor, project = _floor_home(tmp_path, monkeypatch, rate={"allows": 1, "window": 60},
+                                           answer_rate={"allows": 1, "window": 600}, floor_rule=(
+                                               '-> escalate agent:change-asked: when tool == "read_file" and '
+                                               'path_scope == "workspace"'))
+    governor = mcp_proxy.Governor(home_dir, None, "m1", project, str(project))
+    outcome = governor.decide({"name": "read_file", "arguments": {"path": str(project / "a.txt")}})
+    assert (outcome.kind, outcome.receipt, outcome.run) == ("escalate", 0, "floor-m1")
+    assert "Receipt 0 of run floor-m1." in governor.text(outcome)
+    assert len(_floor_run_lines(home_dir / commands.RUNS_DIR, "m1")) == 1
+
+
+def test_every_floor_receipt_names_the_session_and_the_tool_it_answered(tmp_path, monkeypatch):
+    """RC1. The floor's receipt of a hook call, an MCP call and an egress connection names the asking session and the
+    reading's tool class, so the receipt an operator's answer binds to says which call it was."""
+    from prismpath.agent import egress_policy, mcp_proxy
+    home_dir, floor, project = _floor_home(tmp_path, monkeypatch)
+    data = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Read",
+            "tool_input": {"file_path": str(project / "a.txt")}, "cwd": str(project)}
+    answer = commands.hook(json.dumps(data).encode(), {"HOME": str(tmp_path), "CLAUDE_PROJECT_DIR": str(project)})
+    assert answer["hookSpecificOutput"]["permissionDecision"] == "allow"
+    governor = mcp_proxy.Governor(home_dir, None, "m1", project, str(project))
+    assert governor.decide({"name": "read_file", "arguments": {"path": str(project / "a.txt")}}).kind == "allow"
+    policy, store = commands.load_checked(home_dir)
+    gate = egress_policy.PolicyGate(policy, store, "egress-s", project, compile_profile(policy, "agent"),
+                                    commands.hosts_of(home_dir), home=home_dir, follow=commands.Committed(home_dir))
+    assert gate("floor.example.com:443") == (True, "floor-allow")
+    assert [(r["session"], r["tool"]) for r in _floor_receipts(home_dir)] == [
+        ("s1", "read_file"), ("m1", "read_file"), ("egress-s", "connect")]
+
+
+def _floor_receipt_digest(home_dir, index):
+    from prismpath.ledgers import core_evidence
+    line = (home_dir / "dist" / "install" / agent_home.FLOOR_RECEIPTS).read_bytes().splitlines()[index]
+    return core_evidence.sha256_hex(line)
 
 
 def test_the_classifier_names_the_one_zone_a_change_reaches(tmp_path):
