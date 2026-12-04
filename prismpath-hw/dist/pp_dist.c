@@ -2545,8 +2545,12 @@ static uint8_t pp_check_anchor(const pp_pep_machine *pep, const pp_trust *anchor
         controllers += anchor->keys[k].role == PP_ROLE_CONTROLLER;
     }
     if (controllers > 1 || anchor->fresh < 0) return PP_CAUSE_BAD_FORMAT; /* K6, P4 */
-    if (in == NULL || !in->present) /* P4, CL4: a record of another domain is replaced only by one of this domain */
-        return pep->domain_lost ? PP_CAUSE_TARGET_MISMATCH : PP_CAUSE_NONE;
+    if (in == NULL || !in->present) { /* P4, CL4, SI5: never replace a lost record or a ceiling with a bare anchor */
+        if (pep->domain_lost || pep->record_lost || pep->set_lost[PP_SET_CEILING] || d->ceiling_mark ||
+            d->witness.floors[PP_SET_CEILING] > 0)
+            return PP_CAUSE_TARGET_MISMATCH;
+        return PP_CAUSE_NONE;
+    }
     if (in->n_keys < 1 || in->n_keys > PP_INSTALL_KEYS || in->n_operators > PP_OPERATOR_KEYS || in->threshold < 1 ||
         in->threshold > (long long)in->n_keys || in->seq < 0)
         return PP_CAUSE_BAD_FORMAT;
@@ -2845,6 +2849,7 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
      * held stays lost while its sequence starts at a floor above 0 */
     pp_witness witness = d->witness;
     int over_lost = pp_kept_record(pep) == NULL, ceiling_marked = d->ceiling_mark;
+    int saved_record_lost = pep->record_lost, saved_domain_lost = pep->domain_lost;
     memset(d, 0, offsetof(pp_durable, sets)); /* the held statements, the last member, stay where they are */
     d->witness = witness;
     d->provisioned = d->setting_reads = d->trust_reads = d->floor_reads = d->counter_reads = 1;
@@ -2867,23 +2872,31 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
     memcpy(d->rate_start, rate_start, sizeof rate_start);
     memcpy(d->rate_count, rate_count, sizeof rate_count);
     d->has_install = has;
-    if (has) d->install = next;
-    pep->record_lost = pep->domain_lost = 0;
-    for (int k = 0; k < PP_SETS; k++) {
-        pep->set_lost[k] = has && keeps ? lost[k] && next.sets[k].held : 0;
-        if (has && !keeps) {
-            long long floor = over_lost ? next.sets[k].seq : 0;
-            memset(&d->install.sets[k], 0, sizeof d->install.sets[k]);
-            d->install.sets[k].seq = floor; /* SI5: from the witness's floor, 0 after a key set that shares none */
+    if (has) {
+        d->install = next;
+        pep->record_lost = pep->domain_lost = 0;
+        for (int k = 0; k < PP_SETS; k++) {
+            pep->set_lost[k] = keeps ? lost[k] && next.sets[k].held : 0;
+            if (!keeps) {
+                long long floor = over_lost ? next.sets[k].seq : 0;
+                memset(&d->install.sets[k], 0, sizeof d->install.sets[k]);
+                d->install.sets[k].seq = floor; /* SI5: from the witness's floor, 0 after a key set that shares none */
+            }
         }
+        /* IS10: a ceiling dropped for another domain stays lost after a provisioning that keeps the record, as
+         * Installed.named_lost reads it, until a ceiling at a new seq is applied */
+        int ceiling_dropped = (keeps && lost[PP_SET_CEILING] && !next.sets[PP_SET_CEILING].held &&
+                               next.sets[PP_SET_CEILING].seq > 0) ||
+                              (over_lost && ceiling_marked && d->install.sets[PP_SET_CEILING].seq > 0);
+        if (ceiling_dropped) pep->set_lost[PP_SET_CEILING] = 1;
+        d->ceiling_mark = d->install.sets[PP_SET_CEILING].held || ceiling_dropped;
+    } else {
+        /* P4, SI5: a provisioning with no install part never clears a ceiling mark or lost flags */
+        pep->record_lost = saved_record_lost;
+        pep->domain_lost = saved_domain_lost;
+        for (int k = 0; k < PP_SETS; k++) pep->set_lost[k] = lost[k];
+        d->ceiling_mark = ceiling_marked;
     }
-    /* IS10: a ceiling dropped for another domain stays lost after a provisioning that keeps the record, as
-     * Installed.named_lost reads it, until a ceiling at a new seq is applied */
-    int ceiling_dropped = (has && keeps && lost[PP_SET_CEILING] && !next.sets[PP_SET_CEILING].held &&
-                           next.sets[PP_SET_CEILING].seq > 0) ||
-                          (has && over_lost && ceiling_marked && d->install.sets[PP_SET_CEILING].seq > 0);
-    if (ceiling_dropped) pep->set_lost[PP_SET_CEILING] = 1;
-    d->ceiling_mark = has && (d->install.sets[PP_SET_CEILING].held || ceiling_dropped);
     pep->locked = pep->held = 0;
     pep->lock_cause = 0; /* a provisioning that does not save locks the PEP with dist:floor-lost, as Q5 does, and a
                           * restart reads what the store holds */
