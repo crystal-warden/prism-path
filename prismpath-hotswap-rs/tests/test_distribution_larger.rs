@@ -2,7 +2,7 @@
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
 //! Rust's replay of `tests/fixtures/install_larger.json`, a byte identical copy of the IS12 table
 //! (`prismpath/portable/conformance/install_larger.json`, spec-policy-distribution.md IS10, IS12, AF8, OP4). Every row
-//! runs on a `host` PEP: the set the row holds is applied, withdrawn or lost first, then the row's set is sent and the
+//! runs on a `host` PEP: the set the row holds is applied or lost first, then the row's set is sent and the
 //! PEP's state record must carry the row's event and cause. Python replays the same rows on `host` and `mesh`, and the
 //! C core on `mesh`.
 
@@ -39,7 +39,8 @@ fn rate(value: &Value) -> Option<(i64, i64)> {
     value.as_array().map(|pair| (pair[0].as_i64().unwrap(), pair[1].as_i64().unwrap()))
 }
 
-/// The statements of the set `spec` of `kind` at `seq`.
+/// The statements of the set `spec` of `kind` at `seq`. The empty set is sealed by hand, since the writer refuses the
+/// empty set of an action floor or a ceiling (IS6).
 fn statements(kind: ArtifactKind, spec: &Value, seq: i64, widens: bool, replaces: Option<Hex64>) -> Vec<(Vec<u8>, Vec<u8>)> {
     let args = SetArgs { widens, replaces, ..installs::seq(seq) };
     if spec == "empty" {
@@ -70,11 +71,6 @@ fn replay(row: &Value) -> Value {
         assert!(["install-applied", "install-widened"].contains(&first.event), "{name}: {:?}", first.cause);
         held = point.pep.installed.record.as_ref().and_then(|record| record.held(set_kind)).map(|set| set.policy_sha256().clone());
         seq = 2;
-    }
-    if before == "withdrawn" {
-        let withdrawn = point.send(&statements(kind, &json!("empty"), 2, kind == CEILING, held.clone()));
-        assert!(["install-applied", "install-widened"].contains(&withdrawn.event), "{name}: {:?}", withdrawn.cause);
-        seq = 3;
     }
     if before == "lost" {
         for dir in ["install/blobs", "install-copy/blobs"] {

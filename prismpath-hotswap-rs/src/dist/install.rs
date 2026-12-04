@@ -41,7 +41,7 @@ use super::pep::HeldDoc;
 use super::trust::TrustStore;
 use super::{
     load, require, ArtifactKind, Canon2Tag, CeilingFormat, ChangeBasis, Hex64, InstallChangeFormat, InstallTrustFormat, MarksFormat, MaybeHex64, Meta, PepView,
-    RecordFormat, Refused, SortedSet, StagedSetsFormat, Verdict, WitnessFormat, BAD_FORMAT, MAX_SEQ, ROTATION_INVALID, SIG_INVALID, SIG_REVOKED_KEY, TOO_LARGE, UNKNOWN_KEY, WIDENING_UNSIGNED,
+    RecordFormat, Refused, SortedSet, StagedSetsFormat, TargetKind, Verdict, WitnessFormat, BAD_FORMAT, MAX_SEQ, ROTATION_INVALID, SIG_INVALID, SIG_REVOKED_KEY, TOO_LARGE, UNKNOWN_KEY, WIDENING_UNSIGNED,
 };
 use crate::host::{atomic_write_private_bytes, HostError};
 use ed25519_dalek::{Signer, SigningKey};
@@ -244,10 +244,10 @@ pub fn set_id<'a>(envelope_ids: impl IntoIterator<Item = &'a Hex64>) -> Hex64 {
 }
 
 /// IS1, IS11, OP2: an install statement's and an answer's own members, which E1's forms do not carry. A set names
-/// exactly one kind and the PEP's stream. The empty set has `as` `none`, an empty body, 64 zeros for its policy hash
-/// and the release id of `[none, the hash of no bytes]`. A policy list is a ceiling's, and its policy hash is the
-/// list's. An `install.trust` carries 64 zeros for its policy hash and release, no `replaces` and no `meta`. An
-/// answer lives at most 600 seconds, at `seq` 1, with no release, no `replaces`, `widens` false and one target.
+/// exactly one kind and the PEP's stream. The empty set, of the fallback policy alone (IS6), has `as` `none`, an
+/// empty body, 64 zeros for its policy hash and the release id of `[none, the hash of no bytes]`. A policy list is a
+/// ceiling's, and its policy hash is the list's. An `install.trust` carries 64 zeros for its policy hash and release,
+/// no `replaces` and no `meta`. An answer lives at most 600 seconds, at `seq` 1, with no release, no `replaces`, `widens` false and one target.
 pub fn check_envelope(envelope: &Envelope) -> Result<(), Refused> {
     let on_trust = envelope.stream == env::TRUST_STREAM;
     match envelope.artifact {
@@ -278,7 +278,10 @@ pub fn check_envelope(envelope: &Envelope) -> Result<(), Refused> {
             let meta = install_meta(envelope).ok_or_else(|| Refused::new(BAD_FORMAT, "an install statement names its artifact in as"))?;
             match meta.as_name {
                 AsName::None => require(
-                    envelope.body_size == 0
+                    // IS1, IS6: only the fallback policy has an empty set, since an action floor and a ceiling are
+                    // never withdrawn
+                    envelope.artifact == ArtifactKind::InstallFallback
+                        && envelope.body_size == 0
                         && envelope.policy_sha256 == Hex64::zero()
                         && envelope.release == install_release_id(&[(AsName::None, empty_sha256())])?,
                     "the empty set (IS1)",
@@ -516,7 +519,7 @@ impl InstallSet {
 
 /// IS3: the `as` a set of `kind` may hold on a `host` PEP. An action floor and a fallback policy are a
 /// `policy.ppt`, with a `policy.spiral` when it declares packing, and a ceiling is one policy list (CL1). The
-/// empty set is allowed of every kind.
+/// empty set reads only for a fallback policy (`check_envelope`).
 pub fn allowed_as(kind: SetKind, name: AsName) -> bool {
     match (kind, name) {
         (_, AsName::None) => true,
@@ -524,6 +527,12 @@ pub fn allowed_as(kind: SetKind, name: AsName) -> bool {
         (_, AsName::Artifact(ArtifactKind::PolicyPpt | ArtifactKind::PolicySpiral)) => true,
         _ => false,
     }
+}
+
+/// IS3, AF9: whether a PEP of `kind` built with the layout `layout` can hold an action floor. A table kind built with
+/// no layout that labels a command field cannot, so it needs only a ceiling.
+pub fn takes_floor(kind: TargetKind, layout: Option<&[u8]>) -> bool {
+    !matches!(kind, TargetKind::Host | TargetKind::Mesh | TargetKind::Cfs) || layout.is_some()
 }
 
 // ------------------------------------------------------------------ the install record (IS10)
@@ -1915,6 +1924,16 @@ impl Installed {
         let _ = self.write_witness(WitnessPatch { prior: Some(None), ..WitnessPatch::default() });
         self.keep();
         Ok(())
+    }
+
+    /// IS10: an action floor the PEP held and no longer holds. Nothing withdraws one (IS6), so a record whose floor
+    /// sequence is above 0 and that holds no floor lost it, whether its copies did not read or a domain change
+    /// dropped it. A record no copy of which reads is `record_lost` instead.
+    pub fn floor_lost(&self) -> bool {
+        !self.record_lost
+            && self.record.as_ref().is_some_and(|record| {
+                record.seq(SetKind::Floor) > 0 && record.held(SetKind::Floor).is_none_or(InstallSet::is_empty_set)
+            })
     }
 
     /// The held set of `kind`, None when none is held or the record is lost.

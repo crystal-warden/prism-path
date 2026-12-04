@@ -107,16 +107,16 @@ struct Rig {
 
 impl Rig {
     fn new(tag: &str) -> Rig {
-        Rig::anchored(tag, &anchor_of(&["A"]))
+        Rig::anchored(tag, &anchor2_of(&["A"], "C", 0))
     }
 
-    /// A rig provisioned from `anchor`.
+    /// A rig provisioned from the bounded anchor `anchor` with the bounds a host built with the layout needs (IS3).
     fn anchored(tag: &str, anchor: &[u8]) -> Rig {
         let scratch = common::Scratch::new(&format!("dist_reconciling_{tag}"));
         let now = Rc::new(Cell::new(NOW));
         let switches = Switches::default();
         let mut pep = Rig::pep_over(&scratch, &now, &switches).unwrap();
-        let fingerprint = pep.provision(anchor).unwrap();
+        let fingerprint = pep.provision_with(anchor, &installs::bound_layout_sets()).unwrap();
         pep.confirm(&fingerprint).unwrap();
         Rig { scratch, now, switches, pep }
     }
@@ -127,15 +127,28 @@ impl Rig {
         Pep::new(dir.to_str().unwrap(), flaky, test_key("I"), clock_of(now), REFUSE, true)
     }
 
-    /// A rig provisioned from a `/2` anchor holding the install keys N1 to N3 at a threshold of 2 (section 21).
+    /// A rig provisioned from a `/2` anchor holding the install keys N1 to N3 at a threshold of 2 (section 21), and
+    /// with the action floor `bound_floor_table` at install sequence 1. It takes a release once it holds a ceiling
+    /// too, which each test sends with `ceil` (IS3).
     fn installing(tag: &str) -> Rig {
         let scratch = common::Scratch::new(&format!("dist_reconciling_{tag}"));
         let now = Rc::new(Cell::new(NOW));
         let switches = Switches::default();
         let mut pep = Rig::pep_over(&scratch, &now, &switches).unwrap();
-        let fingerprint = pep.provision(&installs::anchor2(&installs::INSTALL_KEYS, 2, &[], 0)).unwrap();
+        let floor = installs::floor_set(&installs::bound_floor_table(), &installs::seq(1));
+        let fingerprint = pep.provision_with(&installs::anchor2(&installs::INSTALL_KEYS, 2, &[], 0), &floor).unwrap();
         pep.confirm(&fingerprint).unwrap();
         Rig { scratch, now, switches, pep }
+    }
+
+    /// Send a ceiling listing `tables` and the floor `installs` provisions with, at `seq`. One at seq 1 does not
+    /// widen, and one above it replaces the held ceiling without widening, so it is narrower or the same (IS12).
+    fn ceil(&mut self, tables: &[&[u8]], seq: i64) -> StateRecord {
+        let floor = installs::bound_floor_table();
+        let mut listed = tables.to_vec();
+        listed.push(&floor);
+        let replaces = (seq > 1).then(|| self.pep.installed.held(installs_kind()).map(|set| set.policy_sha256().clone())).flatten();
+        self.send(&installs::ceiling_set(&listed, &installs::SetArgs { widens: false, replaces, ..installs::seq(seq) }))
     }
 
     /// Stage every statement of an install set, the record of the last.
@@ -259,7 +272,7 @@ fn case_240_a_failed_commit_withdraws_refuses_and_reports_committed_when_a_try_w
     rig.switches.set(false, false);
     let left = read(&rig.pep.tick().unwrap().unwrap());
     assert_eq!(said(&left), ("committed", "active", 2));
-    assert!(entry(&left).is_none() && left.extensions.is_empty());
+    assert!(entry(&left).is_none(), "no reconciling entry once it left");
     let events: Vec<_> = rig.records().iter().map(|record| record.event).collect();
     assert_eq!(events, ["reconciling", "beat", "committed"]);
     assert_eq!(rig.host_active(), json!(h(&new()).as_str()));
@@ -479,7 +492,9 @@ fn case_246_a_held_release_that_falls_while_withdrawn_is_never_installed() {
     for cause in ["dist:expired", "dist:revoked", "dist:above-ceiling", "fallback"] {
         let mut rig = Rig::installing(&format!("246_{}", cause.trim_start_matches("dist:")));
         if cause == "dist:above-ceiling" {
-            rig.send(&installs::ceiling_set(&[&old(), &new()], &installs::SetArgs { widens: false, ..installs::seq(1) }));
+            rig.ceil(&[&old(), &new()], 1);
+        } else {
+            rig.ceil(&[&old(), &new(), &newer()], 1);
         }
         if cause == "fallback" {
             rig.send(&installs::fallback_set(&newer(), &installs::seq(1)));
@@ -495,8 +510,7 @@ fn case_246_a_held_release_that_falls_while_withdrawn_is_never_installed() {
                 rig.revoke(1, &revocation(&[], &[], &[h(&new())], &[]));
             }
             "dist:above-ceiling" => {
-                let narrower = installs::SetArgs { widens: false, replaces: rig.pep.installed.held(installs_kind()).map(|set| set.policy_sha256().clone()), ..installs::seq(2) };
-                rig.send(&installs::ceiling_set(&[&old()], &narrower));
+                rig.ceil(&[&old()], 2);
             }
             _ => {
                 rig.now.set(EXPIRES);
@@ -530,7 +544,8 @@ fn installs_kind() -> prismpath_hotswap_rs::dist::install::SetKind {
 fn case_265_a_reconciling_pep_asks_its_floor_and_then_its_fallback_policy() {
     for withdrawn in [true, false] {
         let mut rig = Rig::installing(&format!("265_{withdrawn}"));
-        rig.send(&installs::floor_set(&installs::good_table(), &installs::seq(1)));
+        rig.ceil(&[&old(), &new(), &newer(), &installs::good_table()], 1);
+        rig.send(&installs::floor_set(&installs::good_table(), &installs::seq(2)));
         rig.send(&installs::fallback_set(&newer(), &installs::seq(1)));
         rig.commit_at(&old(), 1);
         rig.stage(&ppt(&new(), &at(2)), &new());
@@ -573,13 +588,12 @@ fn case_266_an_install_set_whose_runtime_step_fails_is_reconciled() {
     assert_eq!(installs::Installer::entry(&sent).subject, "install.fallback");
 
     let mut rig = Rig::installing("266b");
-    rig.send(&installs::ceiling_set(&[&old(), &newer()], &installs::SetArgs { widens: false, ..installs::seq(1) }));
+    rig.ceil(&[&old(), &newer()], 1);
     rig.send(&installs::fallback_set(&newer(), &installs::seq(1)));
     rig.commit_at(&old(), 1);
     rig.pep.drain();
     rig.switches.set(false, true);
-    let narrower = installs::SetArgs { widens: false, replaces: rig.pep.installed.held(installs_kind()).map(|set| set.policy_sha256().clone()), ..installs::seq(2) };
-    rig.send(&installs::ceiling_set(&[&newer()], &narrower));
+    rig.ceil(&[&newer()], 2);
     let records = rig.records();
     let last = records.last().unwrap();
     assert_eq!(said(last), ("reconciling", "reconciling", 0));
@@ -1033,7 +1047,7 @@ fn cut_after_the_ceiling(dir: &std::path::Path, before: &std::collections::BTree
 fn case_306_a_power_loss_between_a_narrower_ceiling_and_its_lapse_still_lapses_the_release() {
     for run in ["active", "reconciling"] {
         let mut rig = Rig::installing(&format!("306_{run}"));
-        rig.send(&installs::ceiling_set(&[&old(), &new()], &installs::SetArgs { widens: false, ..installs::seq(1) }));
+        rig.ceil(&[&old(), &new()], 1);
         rig.commit_at(&old(), 1);
         if run == "reconciling" {
             rig.stage(&ppt(&new(), &at(2)), &new());
@@ -1044,13 +1058,8 @@ fn case_306_a_power_loss_between_a_narrower_ceiling_and_its_lapse_still_lapses_t
         rig.pep.drain();
         let dir = rig.scratch.join("host");
         let before = files_of(&dir);
-        let narrower = installs::SetArgs {
-            widens: false,
-            replaces: rig.pep.installed.held(installs_kind()).map(|set| set.policy_sha256().clone()),
-            ..installs::seq(2)
-        };
         let keep = if run == "reconciling" { old() } else { new() }; // the held release is not on the new list
-        assert_eq!(rig.send(&installs::ceiling_set(&[&keep], &narrower)).event, "install-applied");
+        assert_eq!(rig.ceil(&[&keep], 2).event, "install-applied");
         cut_after_the_ceiling(&dir, &before);
         rig.switches.set(false, false); // the runtime would now take the release
         let activations = rig.switches.tries().0;

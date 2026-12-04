@@ -67,15 +67,17 @@ pub const FALLBACK: &str = "dist:fallback";
 pub const FLOOR_ALLOWED: &str = "dist:floor-allowed";
 pub const FLOOR_RATE: &str = "dist:floor-rate";
 pub const FLOOR_BROAD: &str = "dist:floor-broad";
+/// IS3: a release on a PEP that does not hold both bounds.
+pub const BOUNDS_MISSING: &str = "dist:bounds-missing";
 /// D2: a dev build is the cargo feature `dev-hatches`, off by default, and no environment or setting makes one.
 pub const DEV_BUILD: bool = cfg!(feature = "dev-hatches");
 /// Every cause this module reports itself, each a registered name (`tests` checks the registry).
-pub const CAUSES: [&str; 33] = [
+pub const CAUSES: [&str; 34] = [
     BAD_FORMAT, NOT_CANONICAL, UNKNOWN_KEY, TARGET_MISMATCH, BODY_MISMATCH, SEQ_REPLAY, NOT_YET_VALID,
     EXPIRED, REVOKED, TRUST_REPLAY, TOO_LARGE, INCOMPLETE, SIG_INVALID, SIG_REVOKED_KEY, ROTATION_INVALID,
     HATCH_REFUSED, NOT_STAGED, POLICY_LAPSED, FLOOR_LOST, HELD, WIDENING_UNSIGNED, LEGACY_REFUSED, STATE_INVALID,
     SIDECAR_MISSING, SIDECAR_MISMATCH, RECONCILING, INSTALL_LOST, INSTALL_WIDENED, ABOVE_CEILING, FALLBACK, FLOOR_ALLOWED,
-    FLOOR_RATE, FLOOR_BROAD,
+    FLOOR_RATE, FLOOR_BROAD, BOUNDS_MISSING,
 ];
 
 /// E1 `seq`, and every integer the format carries: canon/2's exact range.

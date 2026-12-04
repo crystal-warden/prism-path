@@ -15,7 +15,6 @@ mod dist;
 mod installs;
 
 use dist::*;
-use installs::*;
 use prismpath_hotswap_rs::dist::install::{self, SetKind};
 use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, PepError, REFUSE};
 use prismpath_hotswap_rs::dist::state_record::{self, StateRecord};
@@ -49,7 +48,9 @@ fn dom_qualification(dom: &str) -> Value {
 
 fn open_dom(dir: &Path, dom: &str, now: &Rc<Cell<i64>>, key: &ed25519_dalek::SigningKey) -> Result<Pep<HostAdapter>, PepError> {
     let host = prismpath_hotswap_rs::host::PolicyHost::new(dir.to_str().unwrap(), Vec::new(), dom_qualification(dom), Vec::new())?;
-    let adapter = HostAdapter::with_layout(host, layout());
+    // built with no layout, as the Python explorer's host is, so it takes no action floor and a release needs only a
+    // ceiling (IS3, AF9)
+    let adapter = HostAdapter::new(host);
     Pep::with_install_copy(dir.to_str().unwrap(), adapter, key.clone(), clock_of(now), REFUSE, true, None)
 }
 
