@@ -1160,7 +1160,7 @@ def norm_answer(value: object) -> str:
     return "raised:" + text[7:47]
 
 
-def c_lines_of(doc: dict, *, fault_event: Optional[int] = None, fault_cmd: Optional[str] = None) -> Tuple[List[str], List[Tuple[str, str, Optional[str]]]]:
+def c_lines_of(doc: dict, *, fault_event: Optional[int] = None, fault_cmd: Optional[str] = None) -> Tuple[List[str], List[Tuple[str, str, Optional[str], int]]]:
     """Build `(stdin_lines, plan)` for `host_check` from a `mesh` wire document."""
     from prismpath.tests import test_distribution_c as C
     lines = [f"machine 0 1 {C.INSTANCE_SEED}", f"domain {doc['doms']['A']}"]
@@ -1174,7 +1174,7 @@ def c_lines_of(doc: dict, *, fault_event: Optional[int] = None, fault_cmd: Optio
         if fault_event is not None and fault_cmd and index == fault_event and not injected:
             lines.append(fault_cmd)
             if fault_cmd.startswith("stop "):
-                plan.append((event, "stop", None))
+                plan.append((event, "stop", None, index))
             injected = True
         kind = op["op"]
         if kind == "start":
@@ -1182,7 +1182,7 @@ def c_lines_of(doc: dict, *, fault_event: Optional[int] = None, fault_cmd: Optio
                 first_start = False
                 continue
             lines += [f"domain {doc['doms'][op['dom']]}", f"restart {C.N}"]
-            plan.append((event, "start", op.get("py")))
+            plan.append((event, "start", op.get("py"), index))
         elif kind == "lose_blobs":
             lines += ["drop set_floor", "drop set_fallback", "drop set_ceiling"]
         elif kind == "lose_record":
@@ -1193,24 +1193,24 @@ def c_lines_of(doc: dict, *, fault_event: Optional[int] = None, fault_cmd: Optio
             lines.append("unsnap install")
         elif kind == "provision":
             lines += ["anchor_clear", f"anchor_doc {op['anchor']}"]
-            plan.append((event, "anchor", op.get("py")))
+            plan.append((event, "anchor", op.get("py"), index))
             for sealed, body in op.get("brought", ()):
                 lines.append(f"bring {sealed} {body or '-'}")
             if str(op.get("py", "")).startswith("raised:"):
                 lines.append(f"provision {C.S} {C.N}")
-                plan.append((event, "confirm", op.get("py")))
+                plan.append((event, "confirm", op.get("py"), index))
         elif kind == "confirm":
             lines.append(f"provision {C.S} {C.N}")
-            plan.append((event, "confirm", op.get("py")))
+            plan.append((event, "confirm", op.get("py"), index))
         elif kind == "stage":
             lines.append(f"stage {op['sealed']} {op['body'] or '-'} {C.N}")
-            plan.append((event, "stage", op.get("py")))
+            plan.append((event, "stage", op.get("py"), index))
         elif kind == "commit":
             lines.append(f"commit {C.S} {op['seq']} {op['policy']} 0 0 {C.N}")
-            plan.append((event, "commit", op.get("py")))
+            plan.append((event, "commit", op.get("py"), index))
         elif kind == "rollback":
             lines.append(f"rollback {C.N}")
-            plan.append((event, "rollback", op.get("py")))
+            plan.append((event, "rollback", op.get("py"), index))
     return lines, plan
 
 
@@ -1241,8 +1241,25 @@ def c_run(host_check: Path, lines: Sequence[str]) -> Tuple[Optional[List[str]], 
     return done.stdout.splitlines(), None
 
 
-def replay_c(host_check: Path, docs: Sequence[dict]) -> List[dict]:
-    """Replay `mesh` wire documents on the C core (`host_check`) and return any step mismatches."""
+def c_mark_after_withdrawal(doc: dict, upto: int, py: str, got: Sequence[str]) -> bool:
+    """A known C difference, held by an xfail(strict=True) test in test_distribution_explore.py. The C core clears its
+    ceiling mark once the empty set is held, Python and Rust keep it (IS10 "knows it had a ceiling by a mark"). So
+    after a withdrawn ceiling and a lost or restored install part, Python reads the ceiling lost and C does not."""
+    withdrew = lost = False
+    for ev in doc["events"][:max(upto, 0)]:
+        base = ev["event"].partition("!")[0]
+        if base in ("ceil_empty", "ceil_empty_nw") and str(ev["out"]).startswith("install-"):
+            withdrew, lost = True, False
+        elif base in ("ceil_new", "ceil_new_nw", "ceil_narrow", "prov_bring_ceil") and "install-" in str(ev["out"]):
+            withdrew = lost = False
+        elif withdrew and base in ("lose_record", "restore_older_install"):
+            lost = True
+    return withdrew and lost and "install-lost" in py and not any("install-lost" in one for one in got)
+
+
+def replay_c(host_check: Path, docs: Sequence[dict], *, known: bool = True) -> List[dict]:
+    """Replay `mesh` wire documents on the C core (`host_check`) and return any step mismatches. With `known` a
+    difference `c_mark_after_withdrawal` names is left out."""
     diffs: List[dict] = []
     for doc in docs:
         lines, plan = c_lines_of(doc)
@@ -1253,7 +1270,7 @@ def replay_c(host_check: Path, docs: Sequence[dict]) -> List[dict]:
         if len(out) != len(plan):
             diffs.append({"path": doc["path"], "error": f"{len(out)} lines for {len(plan)} steps"})
             continue
-        for step_idx, ((event, what, py), raw) in enumerate(zip(plan, out)):
+        for step_idx, ((event, what, py, index), raw) in enumerate(zip(plan, out)):
             if what == "anchor":
                 continue
             got = [norm_answer(item) for item in c_ecs(raw)]
@@ -1262,8 +1279,9 @@ def replay_c(host_check: Path, docs: Sequence[dict]) -> List[dict]:
             expected = norm_answer(py)
             same = expected in got or (expected.startswith("start[") and got == [expected])
             if not same:
-                diffs.append({"path": doc["path"], "step": step_idx, "event": event, "op": what,
-                              "py": expected, "c": got})
+                if not (known and c_mark_after_withdrawal(doc, index, expected, got)):
+                    diffs.append({"path": doc["path"], "step": step_idx, "event": event, "op": what,
+                                  "py": expected, "c": got})
                 break
     return diffs
 

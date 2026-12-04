@@ -126,6 +126,19 @@ def test_rust_replay_sample(rust_cargo, tmp_path):
     assert not diffs, E.format_diffs(seed, "Rust replay", diffs)
 
 
+@pytest.mark.cross_language
+@pytest.mark.xfail(strict=True, reason="C clears its ceiling mark once the empty set is held and Python and Rust keep "
+                   "it, so after a withdrawn ceiling and a lost install part C reads no lost ceiling (IS10, SI5)")
+@pytest.mark.parametrize("steps", [["lose_record", "startB", "prov_disjoint", "fb_new"],
+                                   ["lose_record", "startC", "rollback", "prov_up", "rollback"]])
+def test_c_ceiling_mark_after_a_withdrawal_matches_python(host_check, tmp_path, steps):
+    """Seeds 15 and 28 of the PR sample. A mesh PEP whose ceiling was withdrawn loses its install part, starts and
+    is provisioned again. Python freezes the fallback and rollback as a lost ceiling and C does not."""
+    ctx = E.run_sequence(tmp_path / "mark", "mesh", "withdrawn", steps, probe_end=False)
+    diffs = E.replay_c(host_check, [ctx.wire_document("withdrawn")], known=False)
+    assert not diffs, E.format_diffs(None, "C replay", diffs)
+
+
 @pytest.mark.checkpoint
 @pytest.mark.cross_language
 def test_c_replay_checkpoint(host_check, tmp_path):
