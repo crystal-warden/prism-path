@@ -246,6 +246,7 @@ fn run_op(
                 Err(error) => format!("raised:{error}"),
             }
         }
+        "state" => serde_json::to_string(&state_summary(pep.as_ref())).unwrap(),
         other => panic!("unknown wire op {other}"),
     }
 }

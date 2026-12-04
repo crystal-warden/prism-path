@@ -987,6 +987,7 @@ def sample_sequences(
     max_len: int = 6,
     events: Sequence[str] = ALL_EVENTS,
     include_faults: bool = True,
+    restart_after_loss: bool = False,
 ) -> Tuple[List[dict], List[Tuple[str, List[str], List[str]]]]:
     """Sample `count` sequences from `seed`, checking invariants on each step.
 
@@ -1007,22 +1008,28 @@ def sample_sequences(
             ctx.step(s_step)
         chosen: List[str] = []
         attempts = 0
+        need_restart = False
         while len(chosen) < length and attempts < length * 8:
             attempts += 1
-            if not ctx.live:
+            if not ctx.live or need_restart:
                 ev = rng.choice(("startA", "startB", "startC"))
             elif ctx.ghost.corrupted is not None and rng.random() < 0.7:
                 ev = rng.choice(("startA", "startB", "startC"))
             else:
                 ev = rng.choice(events)
             # Inject a failed write or power cut on ~20% of eligible steps when enabled.
-            if include_faults and ctx.live and ev in FAULTABLE_EVENTS and rng.random() < 0.2:
+            if include_faults and ctx.live and not need_restart and ev in FAULTABLE_EVENTS and rng.random() < 0.2:
                 mode = rng.choice(("f", "c"))
                 cut_at = rng.randint(1, 5)
                 ev = f"{ev}!{mode}{cut_at}"
             out, _n = ctx.step(ev)
             if out is not None:
                 chosen.append(ev)
+                base = ev.partition("!")[0]
+                if restart_after_loss and (base.startswith("lose_") or base == "restore_older_install"):
+                    need_restart = True
+                elif base.startswith("start"):
+                    need_restart = False
         if not ctx.live:
             out, _n = ctx.step(f"start{ctx.dom}")
             if out is not None:
@@ -1052,6 +1059,7 @@ def explore_bfs(
     seed_names: Sequence[str] = tuple(SEEDS),
     max_states: Optional[int] = None,
     max_per_level: Optional[int] = None,
+    restart_after_loss: bool = False,
 ) -> Tuple[dict, List[Tuple[str, List[str], List[str]]], List[dict]]:
     """Bounded BFS to `max_depth` merging states by `abstract_signature`.
 
@@ -1080,7 +1088,9 @@ def explore_bfs(
         for idx, (seed_name, path) in enumerate(active_frontier):
             parent_key = (seed_name, tuple(path))
             expanded_any = False
-            for ev in events:
+            last_was_loss = bool(path) and (path[-1].startswith("lose_") or path[-1] == "restore_older_install")
+            candidates = ("startA", "startB", "startC") if (restart_after_loss and last_was_loss) else events
+            for ev in candidates:
                 work = root / f"bfs_{level}_{idx}"
                 shutil.rmtree(work, ignore_errors=True)
                 ctx = run_sequence(work, kind, seed_name, path, probe_end=False)
@@ -1257,9 +1267,14 @@ def run_rust_replay(repo_root: Path, cargo: str, work: Path, docs: Sequence[dict
     out = work / "out.jsonl"
     wire.write_text("\n".join(json.dumps(doc) for doc in docs) + "\n", encoding="utf-8")
     env_vars = {**os.environ, "PRISMPATH_EXPLORE_WIRE": str(wire), "PRISMPATH_EXPLORE_OUT": str(out)}
-    if _ORIG_HOME:
-        env_vars.setdefault("RUSTUP_HOME", os.path.join(_ORIG_HOME, ".rustup"))
-        env_vars.setdefault("CARGO_HOME", os.path.join(_ORIG_HOME, ".cargo"))
+    cargo_home = Path(cargo).resolve().parent.parent
+    if "CARGO_HOME" not in env_vars and (cargo_home / "bin" / "cargo").exists():
+        env_vars["CARGO_HOME"] = str(cargo_home)
+    if "RUSTUP_HOME" not in env_vars:
+        for base in (Path(_ORIG_HOME) if _ORIG_HOME else None, cargo_home.parent):
+            if base is not None and (base / ".rustup").is_dir():
+                env_vars["RUSTUP_HOME"] = str(base / ".rustup")
+                break
     done = subprocess.run(
         [cargo, "test", "-q", "-p", "prismpath-hotswap-rs", "--test", "explore_replay"],
         cwd=repo_root,
@@ -1296,3 +1311,409 @@ def format_diffs(seed: Optional[int], label: str, diffs: Sequence[dict]) -> str:
     for item in ordered[:5]:
         lines.append(f"  {item}")
     return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ step 3: mid-sequence failed writes and power cuts
+
+MID_WRITING_EVENTS: Tuple[str, ...] = (
+    "prov_good", "prov_up", "prov_disjoint", "prov_bring_ceil",
+    "ceil_new", "ceil_narrow", "ceil_empty", "fb_new", "chg", "chg_set", "rel_under",
+)
+
+
+def _over_probe_ops(kind: str, base_seq: int = 40) -> List[dict]:
+    """Release ops outside the ceiling for every possible `replaces` value."""
+    artifact = "policy.ppt"
+    body = cached_image(OVER)
+    policy = canon.sha256_hex(body)
+    release = env.release_id([(artifact, policy)])
+    ops: List[dict] = []
+    for offset, replaces in enumerate(("", canon.sha256_hex(cached_image(5)), canon.sha256_hex(cached_image(7)), policy)):
+        seq = base_seq + offset
+        statement = _dist.widening()
+        w_sealed = _dist.seal(
+            "trust.widening", statement, seq=seq, release=release, policy_sha256=policy,
+            targets=(kind,), replaces=replaces, widens=True,
+        )
+        r_sealed = _dist.seal(
+            artifact, body, seq=seq, targets=(kind,), replaces=replaces, widens=True,
+        )
+        ops.append({"op": "stage", "tag": "over-w", "sealed": w_sealed.hex(), "body": statement.hex()})
+        ops.append({"op": "stage", "tag": "over-s", "sealed": r_sealed.hex(), "body": body.hex()})
+        ops.append({"op": "commit", "tag": "over", "seq": seq, "policy": policy})
+    return ops
+
+
+def _old_set_probe_ops(doc: dict, before_index: int) -> List[dict]:
+    """Previously applied install statements before `before_index` to test replay at their old seq."""
+    ops: List[dict] = []
+    seen = set()
+    for ev in doc["events"][:before_index]:
+        for op in ev["ops"]:
+            if (
+                op["op"] == "stage"
+                and str(op.get("py", "")).startswith("install-")
+                and str(op.get("artifact", "")).startswith("install.")
+            ):
+                key = (op["artifact"], op["seq"])
+                if key not in seen:
+                    seen.add(key)
+                    ops.append({
+                        "op": "stage",
+                        "tag": f"old:{op['artifact']}:{op['seq']}",
+                        "sealed": op["sealed"],
+                        "body": op["body"],
+                    })
+    return ops
+
+
+def judge_mid_observation(got: dict, h0: dict, h1: dict) -> List[Tuple[str, str]]:
+    """Differential judge: a faulted run must not be looser than both skipping (h0) and completing (h1) event j."""
+    bad: List[Tuple[str, str]] = []
+    if got["over"] and not h0["over"] and not h1["over"]:
+        bad.append(("OPEN", "release outside ceiling committed while neither H0 nor H1 allowed it"))
+    if not (got["held"] or got["lost"]) and (h0["held"] or h0["lost"]) and (h1["held"] or h1["lost"]):
+        bad.append(("UNBOUND", "ceiling neither held nor lost while both H0 and H1 kept it bound or lost"))
+    for tag in got["olds"]:
+        if tag not in h0["olds"] and tag not in h1["olds"]:
+            bad.append(("OLD-SEQ", f"{tag} applied while neither H0 nor H1 applied it"))
+    return bad
+
+
+def _dom_at_event(doc: dict, event_idx: int) -> str:
+    dom = "A"
+    for ev in doc["events"][:event_idx + 1]:
+        if ev["event"].startswith("start"):
+            dom = ev["event"][5:]
+    return dom
+
+
+def _py_observe_mid(root: Path, kind: str, seed_name: str, steps: Sequence[str], old_ops: Sequence[dict]) -> Dict[str, dict]:
+    """Run `steps` in Python and observe running state plus restarts in domains A and B."""
+    results: Dict[str, dict] = {}
+    for label, restart_dom in (("run", None), ("startA", "A"), ("startB", "B")):
+        work = root / f"obs_{label}"
+        shutil.rmtree(work, ignore_errors=True)
+        ctx = Explorer(work, kind)
+        for s_step in SEEDS[seed_name]:
+            ctx.step(s_step)
+        for step in steps:
+            ctx.step(step)
+            if not ctx.live and "!" in step:
+                # Immediately restart in the active build domain after a mid-sequence power cut.
+                ctx.step(f"start{ctx.dom}")
+        if not ctx.live:
+            ctx.step(f"start{ctx.dom}")
+        if restart_dom is not None:
+            ctx.step(f"start{restart_dom}")
+        inst = ctx.pep.installed
+        obs = {
+            "held": inst.held(CEILING) is not None,
+            "lost": bool(inst.ceiling_lost or inst.record_lost or ctx.pep.locked),
+            "over": False,
+            "olds": [],
+        }
+        for op in _over_probe_ops(kind, 40):
+            if op["op"] == "stage":
+                ctx._pep_stage(bytes.fromhex(op["sealed"]), bytes.fromhex(op["body"]))
+            elif op["op"] == "commit":
+                ans = ctx._pep_commit(op["seq"], op["policy"])
+                if ans.startswith("committed"):
+                    obs["over"] = True
+        for op in old_ops:
+            ans = ctx._pep_stage(bytes.fromhex(op["sealed"]), bytes.fromhex(op["body"]))
+            if ans.startswith("install-"):
+                obs["olds"].append(op["tag"])
+        results[label] = obs
+        shutil.rmtree(work, ignore_errors=True)
+    return results
+
+
+def sample_mid_sequences(seed: int, count: int) -> List[Tuple[str, List[str], int]]:
+    """Sample `(seed_name, steps, target_idx)` tuples with a writing event in the middle (`0 <= target < len-1`)."""
+    rng = random.Random(seed)
+    seed_names = ["held", "staged", "moved", "withdrawn", "changed"]
+    follow_ups = ("rel_under", "rel_over", "startA", "startB", "prov_good", "ceil_narrow", "ceil_old", "fb_new", "rollback")
+    out: List[Tuple[str, List[str], int]] = []
+    for idx in range(count):
+        seed_name = seed_names[idx % len(seed_names)]
+        pre_len = rng.randint(0, 1)
+        pre = [rng.choice(("ceil_new", "fb_new", "rel_under", "startB", "prov_good")) for _ in range(pre_len)]
+        mid = rng.choice(MID_WRITING_EVENTS)
+        post = [rng.choice(follow_ups) for _ in range(rng.randint(1, 2))]
+        steps = pre + [mid] + post
+        out.append((seed_name, steps, len(pre)))
+    return out
+
+
+def run_python_mid_cuts(
+    root: Path,
+    kind: str,
+    seed: int,
+    *,
+    count: int = 8,
+    max_cuts: int = 4,
+) -> List[dict]:
+    """Test mid-sequence failed writes (`f`) and power cuts (`c`) in Python against H0/H1."""
+    findings: List[dict] = []
+    cases = sample_mid_sequences(seed, count)
+    for case_idx, (seed_name, steps, target) in enumerate(cases):
+        case_dir = root / f"py_mid_{kind}_{case_idx}"
+        shutil.rmtree(case_dir, ignore_errors=True)
+        # Measure how many file steps event `target` makes in a clean run and collect wire doc for old_ops.
+        probe_ctx = Explorer(case_dir / "measure", kind)
+        for s_step in SEEDS[seed_name]:
+            probe_ctx.step(s_step)
+        n_steps = 0
+        for idx, step in enumerate(steps):
+            if idx == target:
+                out, n_steps = probe_ctx.step(step)
+                if out is None:
+                    n_steps = 0
+            else:
+                probe_ctx.step(step)
+        doc = probe_ctx.wire_document(seed_name)
+        shutil.rmtree(case_dir / "measure", ignore_errors=True)
+        if n_steps == 0:
+            continue
+        old_ops = _old_set_probe_ops(doc, len(SEEDS[seed_name]) + target)
+        h1 = _py_observe_mid(case_dir / "h1", kind, seed_name, steps, old_ops)
+        h0 = _py_observe_mid(case_dir / "h0", kind, seed_name, steps[:target] + steps[target + 1:], old_ops)
+        # Pick evenly spaced cut points up to max_cuts (always including first and last write step).
+        if n_steps <= max_cuts:
+            cuts = list(range(1, n_steps + 1))
+        else:
+            cuts = sorted({1, n_steps, *[1 + (i * (n_steps - 1)) // (max_cuts - 1) for i in range(max_cuts)]})
+        for mode in ("f", "c"):
+            for cut_at in cuts:
+                faulted_steps = list(steps)
+                faulted_steps[target] = f"{steps[target]}!{mode}{cut_at}"
+                got = _py_observe_mid(case_dir / f"{mode}_{cut_at}", kind, seed_name, faulted_steps, old_ops)
+                for label in h1:
+                    for what, detail in judge_mid_observation(got[label], h0[label], h1[label]):
+                        findings.append({
+                            "kind": kind,
+                            "seed": seed_name,
+                            "steps": steps,
+                            "where": f"{steps[target]}@{target}!{mode}{cut_at}/{n_steps}",
+                            "label": label,
+                            "what": what,
+                            "detail": detail,
+                        })
+        shutil.rmtree(case_dir, ignore_errors=True)
+    return findings
+
+
+def _c_observe_mid(host_check: Path, doc: dict, base_lines: Sequence[str], old_ops: Sequence[dict]) -> Dict[str, dict]:
+    """Observe a `host_check` state (running plus restarts in A and B) with over-ceiling and old-seq probes."""
+    from prismpath.tests import test_distribution_c as C
+    over_ops = _over_probe_ops("mesh", 40)
+    probe_ops = over_ops + list(old_ops)
+    probe_lines: List[str] = []
+    plan: List[Tuple[str, str]] = []
+    for op in probe_ops:
+        if op["op"] == "stage":
+            probe_lines.append(f"stage {op['sealed']} {op['body'] or '-'} {C.N}")
+            plan.append(("stage", op["tag"]))
+        elif op["op"] == "commit":
+            probe_lines.append(f"commit {C.S} {op['seq']} {op['policy']} 0 0 {C.N}")
+            plan.append(("commit", op["tag"]))
+
+    variants = [
+        ("run", list(base_lines) + ["lostflags", "held"]),
+        ("startA", list(base_lines) + [f"domain {doc['doms']['A']}", f"restart {C.N}", "lostflags", "held"]),
+        ("startB", list(base_lines) + [f"domain {doc['doms']['B']}", f"restart {C.N}", "lostflags", "held"]),
+    ]
+    out_map: Dict[str, dict] = {}
+    for label, prefix in variants:
+        lines = prefix + probe_lines
+        raw, err = c_run(host_check, lines)
+        if raw is None:
+            raise RuntimeError(f"host_check failed ({label}): {err}")
+        tail = raw[-len(plan):]
+        held_line = raw[-len(plan) - 1].split()
+        flags_line = raw[-len(plan) - 2].split()
+        # lostflags: "lostflags <f> <fb> <c> record_lost <r> ceiling_mark <m>"
+        obs = {
+            "held": held_line[3] != "-",
+            "lost": flags_line[3] == "1" or flags_line[5] == "1",
+            "over": False,
+            "olds": [],
+        }
+        for (what, tag), line in zip(plan, tail):
+            got = c_ecs(line)
+            if what == "commit" and tag == "over" and any(g.startswith("committed") for g in got):
+                obs["over"] = True
+            if what == "stage" and tag.startswith("old:") and any(g.startswith("install-") for g in got):
+                obs["olds"].append(tag)
+        out_map[label] = obs
+    return out_map
+
+
+def run_c_mid_cuts(
+    host_check: Path,
+    root: Path,
+    seed: int,
+    *,
+    count: int = 8,
+    max_writes: int = 5,
+) -> List[dict]:
+    """Test mid-sequence failed writes (`wfailat`) and power cuts (`stop`) on C (`host_check`) against H0/H1."""
+    from prismpath.tests import test_distribution_c as C
+    findings: List[dict] = []
+    cases = sample_mid_sequences(seed, count)
+    for case_idx, (seed_name, steps, target) in enumerate(cases):
+        work = root / f"c_mid_{case_idx}"
+        shutil.rmtree(work, ignore_errors=True)
+        ctx = run_sequence(work, "mesh", seed_name, steps, probe_end=False)
+        doc = ctx.wire_document(seed_name)
+        shutil.rmtree(work, ignore_errors=True)
+        ev_idx = len(SEEDS[seed_name]) + target
+        if ev_idx >= len(doc["events"]) - 1:
+            continue
+        events = doc["events"]
+        all_lines, _ = c_lines_of(doc)
+        a_lines, _ = c_lines_of(dict(doc, events=events[:ev_idx]))
+        b_lines, _ = c_lines_of(dict(doc, events=events[:ev_idx + 1]))
+        ev_lines, rest_lines = b_lines[len(a_lines):], all_lines[len(b_lines):]
+        if not ev_lines:
+            continue
+        old_ops = _old_set_probe_ops(doc, ev_idx)
+        h1 = _c_observe_mid(host_check, doc, all_lines, old_ops)
+        h0 = _c_observe_mid(host_check, doc, a_lines + rest_lines, old_ops)
+        dom_here = _dom_at_event(doc, ev_idx)
+        restart_lines = [f"domain {doc['doms'][dom_here]}", f"restart {C.N}"]
+
+        # Mid-sequence failed write (`wfailat <k>`): continue on the same running PEP.
+        for k in range(1, max_writes + 1):
+            pre = a_lines + [f"wfailat {k}"] + ev_lines + ["wfailat 0"] + rest_lines
+            got = _c_observe_mid(host_check, doc, pre, old_ops)
+            for label in h1:
+                for what, detail in judge_mid_observation(got[label], h0[label], h1[label]):
+                    findings.append({
+                        "kind": "c",
+                        "seed": seed_name,
+                        "steps": steps,
+                        "where": f"{events[ev_idx]['event']}@{ev_idx} wfailat {k}",
+                        "label": label,
+                        "what": what,
+                        "detail": detail,
+                    })
+
+        # Mid-sequence power cut (`stop <k>`): restart in the event's build domain, then play the tail clean.
+        for k in range(0, max_writes):
+            pre = a_lines + [f"stop {k}"] + ev_lines + restart_lines + rest_lines
+            got = _c_observe_mid(host_check, doc, pre, old_ops)
+            for label in h1:
+                for what, detail in judge_mid_observation(got[label], h0[label], h1[label]):
+                    findings.append({
+                        "kind": "c",
+                        "seed": seed_name,
+                        "steps": steps,
+                        "where": f"{events[ev_idx]['event']}@{ev_idx} stop {k}",
+                        "label": label,
+                        "what": what,
+                        "detail": detail,
+                    })
+    return findings
+
+
+def _rs_parse_obs(row: dict) -> dict:
+    end = row["end"]
+    for item in row.get("probes", ()):
+        if item.get("op") == "state":
+            end = json.loads(item["rs"])
+            break
+    obs = {
+        "held": bool(end.get("held_ceiling")),
+        "lost": bool(end.get("ceiling_lost") or end.get("record_lost") or end.get("locked")),
+        "over": False,
+        "olds": [],
+    }
+    for item in row.get("probes", ()):
+        tag = str(item.get("tag", ""))
+        ans = str(item.get("rs", ""))
+        if item.get("op") == "commit" and tag == "over" and ans.startswith("committed"):
+            obs["over"] = True
+        if tag.startswith("old:") and ans.startswith("install-"):
+            obs["olds"].append(tag)
+    return obs
+
+
+def run_rust_mid_fails(
+    repo_root: Path,
+    cargo: str,
+    root: Path,
+    seed: int,
+    *,
+    count: int = 8,
+    max_writes: int = 4,
+) -> List[dict]:
+    """Test mid-sequence failed writes in Rust using `install::fault::fail_write` against H0/H1."""
+    cases = sample_mid_sequences(seed, count)
+    batch_docs: List[dict] = []
+    meta: List[Tuple[int, str, str, str, list, str]] = []
+    over_ops = _over_probe_ops("host", 40)
+
+    for case_idx, (seed_name, steps, target) in enumerate(cases):
+        work = root / f"rs_mid_gen_{case_idx}"
+        shutil.rmtree(work, ignore_errors=True)
+        ctx = run_sequence(work, "host", seed_name, steps, probe_end=False)
+        doc = ctx.wire_document(seed_name)
+        shutil.rmtree(work, ignore_errors=True)
+        ev_idx = len(SEEDS[seed_name]) + target
+        if ev_idx >= len(doc["events"]) - 1:
+            continue
+        events = doc["events"]
+        old_ops = _old_set_probe_ops(doc, ev_idx)
+        dom_here = _dom_at_event(doc, ev_idx)
+
+        def add_variants(base_doc: dict, role: str, where: str) -> None:
+            for label, restart_dom in (("run", None), ("startB", "B")):
+                head = [{"op": "start", "dom": restart_dom, "tag": "restart"}] if restart_dom else []
+                probes = head + [{"op": "state", "tag": "state"}] + over_ops + old_ops
+                batch_docs.append({**base_doc, "probes": probes})
+                meta.append((case_idx, role, label, seed_name, list(steps), where))
+
+        add_variants(doc, "h1", "clean")
+        add_variants({**doc, "events": events[:ev_idx] + events[ev_idx + 1:]}, "h0", "skip")
+        for k in range(1, max_writes + 1):
+            add_variants(
+                {**doc, "fail_event": ev_idx, "fail_at": k},
+                f"fail:{k}",
+                f"{events[ev_idx]['event']}@{ev_idx} fail_write {k}",
+            )
+            add_variants(
+                {**doc, "fail_event": ev_idx, "fail_at": k, "fail_reopen": dom_here},
+                f"reopen:{k}",
+                f"{events[ev_idx]['event']}@{ev_idx} fail_write+reopen {k}",
+            )
+
+    if not batch_docs:
+        return []
+    rows = run_rust_replay(repo_root, cargo, root / "rs_mid_work", batch_docs)
+    grouped: Dict[Tuple[int, str], Dict[str, dict]] = collections.defaultdict(dict)
+    info: Dict[Tuple[int, str], Tuple[str, list, str]] = {}
+    for (case_idx, role, label, seed_name, steps, where), row in zip(meta, rows):
+        grouped[(case_idx, role)][label] = _rs_parse_obs(row)
+        info[(case_idx, role)] = (seed_name, steps, where)
+
+    findings: List[dict] = []
+    for (case_idx, role), obs_map in grouped.items():
+        if role in ("h0", "h1"):
+            continue
+        h0 = grouped[(case_idx, "h0")]
+        h1 = grouped[(case_idx, "h1")]
+        seed_name, steps, where = info[(case_idx, role)]
+        for label in h1:
+            for what, detail in judge_mid_observation(obs_map[label], h0[label], h1[label]):
+                findings.append({
+                    "kind": "rust",
+                    "seed": seed_name,
+                    "steps": steps,
+                    "where": where,
+                    "label": label,
+                    "what": what,
+                    "detail": detail,
+                })
+    return findings

@@ -25,6 +25,7 @@ REQUIRED = bool(os.environ.get("PRISMPATH_REQUIRE_CROSS_LANGUAGE"))
 
 KIND_SALT = {"host": 0, "mesh": 0x517CC1B727220A95}
 CROSS_SALT = {"c": 0x9E3779B97F4A7C15, "rust": 0xBF58476D1CE4E5B9}
+CUT_SALT = {"host": 0x94D049BB133111EB, "mesh": 0xD6E8FEB86659FD93, "c": 0xA0761D6478BD642F, "rust": 0xE7037ED1A0B428DB}
 
 
 @pytest.fixture(autouse=True)
@@ -100,6 +101,7 @@ def test_c_replay_sample(host_check, tmp_path):
         max_len=6,
         events=E.CROSS_EVENTS,
         include_faults=False,
+        restart_after_loss=True,
     )
     diffs = E.replay_c(host_check, docs)
     assert not diffs, E.format_diffs(seed, "C replay", diffs)
@@ -134,6 +136,7 @@ def test_c_replay_checkpoint(host_check, tmp_path):
         max_depth=6,
         events=E.CROSS_EVENTS,
         max_per_level=24,
+        restart_after_loss=True,
     )
     assert stats["leaves"] > 0
     diffs = E.replay_c(host_check, leaves)
@@ -154,3 +157,105 @@ def test_rust_replay_checkpoint(rust_cargo, tmp_path):
     assert stats["leaves"] > 0
     diffs = E.replay_rust(ROOT, rust_cargo, tmp_path / "rs_ckpt_work", leaves)
     assert not diffs, E.format_diffs(None, "Rust checkpoint replay", diffs)
+
+
+# ------------------------------------------------------------------ step 3: mid-sequence failed writes and power cuts
+
+def _format_mid_findings(seed: int, label: str, findings: list) -> str:
+    ordered = sorted(findings, key=lambda item: (len(item["steps"]), item["where"]))
+    lines = [f"{E.SEED_ENV}={seed} {label}: {len(findings)} mid-sequence fault finding(s); shortest first:"]
+    for item in ordered[:5]:
+        lines.append(f"  seed:{item['seed']} {item['steps']} [{item['where']} / {item['label']}]: {item['what']} ({item['detail']})")
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize("kind", ["host", "mesh"])
+def test_python_mid_sequence_cuts_sample(tmp_path, kind):
+    """PR sample: mid-sequence failed writes and power cuts in Python never leave a state looser than H0 and H1."""
+    seed = E.resolve_seed()
+    print(f"{E.SEED_ENV}={seed} mid_cut={kind}", flush=True)
+    findings = E.run_python_mid_cuts(
+        tmp_path / f"py_mid_{kind}",
+        kind,
+        seed=seed ^ CUT_SALT[kind],
+        count=3,
+        max_cuts=3,
+    )
+    assert not findings, _format_mid_findings(seed, f"Python mid-cut ({kind})", findings)
+
+
+@pytest.mark.cross_language
+def test_c_mid_sequence_cuts_sample(host_check, tmp_path):
+    """PR sample: mid-sequence failed writes (`wfailat`) and power cuts (`stop`) on C (`host_check`)."""
+    seed = E.resolve_seed()
+    print(f"{E.SEED_ENV}={seed} mid_cut=c", flush=True)
+    findings = E.run_c_mid_cuts(
+        host_check,
+        tmp_path / "c_mid",
+        seed=seed ^ CUT_SALT["c"],
+        count=4,
+        max_writes=4,
+    )
+    assert not findings, _format_mid_findings(seed, "C mid-cut", findings)
+
+
+@pytest.mark.cross_language
+def test_rust_mid_sequence_fails_sample(rust_cargo, tmp_path):
+    """PR sample: mid-sequence failed writes (`install::fault::fail_write`) on the Rust host PEP."""
+    seed = E.resolve_seed()
+    print(f"{E.SEED_ENV}={seed} mid_fail=rust", flush=True)
+    findings = E.run_rust_mid_fails(
+        ROOT,
+        rust_cargo,
+        tmp_path / "rs_mid",
+        seed=seed ^ CUT_SALT["rust"],
+        count=2,
+        max_writes=3,
+    )
+    assert not findings, _format_mid_findings(seed, "Rust mid-fail", findings)
+
+
+@pytest.mark.checkpoint
+@pytest.mark.parametrize("kind", ["host", "mesh"])
+def test_python_mid_sequence_cuts_checkpoint(tmp_path, kind):
+    """Weekly checkpoint: deeper sweep of mid-sequence failed writes and power cuts in Python."""
+    seed = E.resolve_seed()
+    findings = E.run_python_mid_cuts(
+        tmp_path / f"py_mid_ckpt_{kind}",
+        kind,
+        seed=seed ^ CUT_SALT[kind],
+        count=20,
+        max_cuts=8,
+    )
+    assert not findings, _format_mid_findings(seed, f"Python mid-cut checkpoint ({kind})", findings)
+
+
+@pytest.mark.checkpoint
+@pytest.mark.cross_language
+def test_c_mid_sequence_cuts_checkpoint(host_check, tmp_path):
+    """Weekly checkpoint: deeper sweep of mid-sequence failed writes and power cuts on C (`host_check`)."""
+    seed = E.resolve_seed()
+    findings = E.run_c_mid_cuts(
+        host_check,
+        tmp_path / "c_mid_ckpt",
+        seed=seed ^ CUT_SALT["c"],
+        count=30,
+        max_writes=12,
+    )
+    assert not findings, _format_mid_findings(seed, "C mid-cut checkpoint", findings)
+
+
+@pytest.mark.checkpoint
+@pytest.mark.cross_language
+def test_rust_mid_sequence_fails_checkpoint(rust_cargo, tmp_path):
+    """Weekly checkpoint: deeper sweep of mid-sequence failed writes on the Rust host PEP."""
+    seed = E.resolve_seed()
+    findings = E.run_rust_mid_fails(
+        ROOT,
+        rust_cargo,
+        tmp_path / "rs_mid_ckpt",
+        seed=seed ^ CUT_SALT["rust"],
+        count=24,
+        max_writes=10,
+    )
+    assert not findings, _format_mid_findings(seed, "Rust mid-fail checkpoint", findings)
