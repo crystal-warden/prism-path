@@ -232,11 +232,23 @@ def python_decisions(cases):
 
 
 # ----------------------------------------------------------------- producing a run
+class NoAuthorityHere(Exception):
+    """The keys directory is a home that follows a policy stream, which holds no authority key
+    (spec-policy-distribution.md K2), so nothing there signs a run's image and no key is made there."""
+
+
+STREAM_HOME_MARK = ("dist", "trust.json")   # the PEP store's trust store, as `onion.home.is_distributed` reads it
+
+
 def ensure_keys(keys: Path):
     """The authority key (which says which policy may run) and the instance key (which attests what the run
-    recorded), generated here when absent: test keys, never a deployment's."""
+    recorded), generated here when absent: test keys, never a deployment's. A home that follows a stream is refused
+    with NoAuthorityHere before anything is written, whether or not a key is there, since such a home holds none."""
     from prismpath.hotswap import policy_pack
     keys = Path(keys)
+    if keys.joinpath(*STREAM_HOME_MARK).is_file():
+        raise NoAuthorityHere(f"{keys} follows a stream and holds no authority key (K2), so no run is sealed there; "
+                              f"its receipts stay in the run's journal")
     keys.mkdir(parents=True, exist_ok=True)
     if not (keys / "authority.key").exists():
         policy_pack.keygen(str(keys), "authority")

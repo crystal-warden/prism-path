@@ -359,9 +359,13 @@ def _seal(run, home: Path) -> None:
     """Seal the run the proxy's receipts went to, if it has any; a failure is said and does not change the exit status."""
     if run is None:
         return
+    from prismpath.ledgers import core_evidence
     try:
         if run.is_open():
             run.seal(home)
+    except core_evidence.NoAuthorityHere:
+        sys.stderr.write(f"PrismPath left the egress run {run.session} open: this home follows a stream and holds no "
+                         f"authority key, so the run stays open with its receipts in its journal\n")
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"PrismPath could not seal the egress run {run.session} ({exc}); `prismpath agent verify` seals it later\n")
 
