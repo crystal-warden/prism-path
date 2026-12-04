@@ -525,3 +525,12 @@ def test_a_controller_stores_both_releases_of_a_mixed_manifest_at_one_seq(owner,
     assert sorted((one.targets[0], one.artifact) for one in stored) == [
         ("agent", "egress.hosts"), ("agent", "policy.core"), ("gateway", "gateway.routes"), ("gateway", "policy.core")]
     assert {one.seq for one in stored} == {1} and len({one.release for one in stored}) == 2
+
+
+def test_the_command_refuses_a_mixed_agent_and_gateway_manifest_and_writes_nothing(owner, tmp_path):
+    """A manifest naming both agent and gateway is refused by `dist seal --manifest` and writes nothing."""
+    routes = canon.canon2_bytes({"routes": [{"match": "/api/*", "class": "api"}]})
+    path = owner.write(1, targets="agent | gateway", side={"egress_hosts": HOSTS, "routes": routes})
+    code, _printed, err = run("dist", "seal", "--manifest", str(path), "--pub", owner.pub, "--key",
+                              _signer_pem(tmp_path), "--out", str(tmp_path / "out"), "--state-dir", str(tmp_path / "s"))
+    assert code == 1 and "target-check" in err and not (tmp_path / "out").exists()

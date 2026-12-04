@@ -645,3 +645,26 @@ def test_case_322_a_ceiling_mark_that_failed_to_write_is_written_again(tmp_path,
     assert _read(point, point.stage(image(6), 1)).cause == "dist:install-lost"
     point.pep = _reopen(point, other)
     assert point.pep.installed.ceiling_lost
+
+
+def test_case_322_a_domain_change_holds_every_old_domain_set_as_lost_together(tmp_path):
+    """case_322: a single PEP holding a ceiling, a fallback policy and an action floor loses every old domain set
+    together after a domain change, reporting `dist:install-lost`."""
+    from prismpath.tests.test_distribution_agent_home import _floor_core
+    point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
+    policy_body = _floor_core('-> allow: when tool == "read_file" and path_scope == "workspace"')
+    assert point.send(point.install_set(CEILING, {"policy.core": policy_body, "egress.hosts": HOSTS}, 1))[-1].event \
+        == "install-applied"
+    assert point.send(point.install_set(FALLBACK, {"policy.core": policy_body, "egress.hosts": HOSTS}, 1,
+                                        widens=True))[-1].event == "install-widened"
+    assert point.send(point.install_set(install.FLOOR, {"policy.core": policy_body, "egress.hosts": HOSTS}, 1,
+                                        widens=True))[-1].event == "install-widened"
+    assert all(point.pep.installed.held(kind) is not None for kind in (CEILING, FALLBACK, install.FLOOR))
+    other = b"another domain after holding all three sets"
+    point.pep = _reopen(point, other)
+    assert ("refused", "dist:install-lost") in _drained(point, point.pep)
+    installed = point.pep.installed
+    assert installed.record_lost and installed.ceiling_lost
+    assert all(installed.held(kind) is None for kind in (CEILING, FALLBACK, install.FLOOR))
+    assert installed.fallback is None and not point.pep.fallback_decides()
+    assert _read(point, point.stage(policy_body, 1)).cause == "dist:install-lost"

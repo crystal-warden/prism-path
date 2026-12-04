@@ -1207,3 +1207,16 @@ def test_cli_init_accept_loosening_and_status_end_to_end(home):
     code, _out, err = run("agent", "init", "--project", str(home / "ws"), "--follow", "demo",
                           "--accept-loosening", "max_processes")
     assert code != 0 and "--follow" in err
+
+
+def test_init_refuses_a_mixed_agent_and_gateway_manifest_and_changes_nothing(home):
+    """A mixed agent and gateway manifest is refused by `agent init` and leaves the home unchanged."""
+    init(home)
+    agent = commands.config_dir()
+    before = _tree(agent)
+    routes = canon.canon2_bytes({"routes": [{"match": "/api/*", "class": "api"}]})
+    mixed = write_manifest(home / "mixed", targets="agent | gateway", side={"routes": routes})
+    with pytest.raises(commands.AgentError) as raised:
+        commands.init(home / "ws", yes=True, as_json=True, policy=str(mixed))
+    assert "target-check" in str(raised.value) or "agent target alone" in str(raised.value)
+    assert _tree(agent) == before
