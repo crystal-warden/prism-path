@@ -269,6 +269,12 @@ def _install_dir(home) -> str:
     return os.path.join(str(home), "dist", "install")
 
 
+def floor_receipts(home):
+    """SI11: the action floor's receipts of the home, chained and sealed by the evidence layer."""
+    from prismpath.ledgers.floor_log import FloorLog
+    return FloorLog(os.path.join(_install_dir(home), FLOOR_RECEIPTS))
+
+
 def held_floor(home, kind: str = "agent"):
     """(the action floor the home's PEP holds, the install part) read as a start reads them (IS10), or (None, part)
     when it holds none or its install record is lost or of another domain than the kind is built with (P4, CL4)."""
@@ -328,7 +334,7 @@ def ask_floor(home, request: Mapping[str, Any], *, kind: str = "agent", now: Opt
         book = floors.Book.load((os.path.join(installed.dir, "rates.json"), os.path.join(installed.copy, "rates.json")))
         outcome, cause, counted = answer.outcome, answer.cause, None
         if outcome == floors.ALLOW and override and meta.get("rate") is not None:
-            counted = book.spend(answer.rule, meta["rate"], now)
+            counted = book.count(answer.rule, meta["rate"], now)     # in memory until the receipt is durable
             if counted is None:
                 if answer.allow_only or kind not in floors.ESCALATING:
                     return None                                       # AF8: past the rate the release decides
@@ -336,22 +342,28 @@ def ask_floor(home, request: Mapping[str, Any], *, kind: str = "agent", now: Opt
         if outcome == floors.ALLOW:
             cause = floors.ALLOWED                                     # RC3
         from prismpath.kernel import canon2
-        with open(os.path.join(_install_dir(home), FLOOR_SPOOL), "ab") as handle:
-            handle.write(canon2.dumps({"override": override}) + b"\n")
-            handle.flush()
-            os.fsync(handle.fileno())
         doc = {"basis": "floor", "cause": cause, "outcome": outcome, "policy_sha256": held.policy_sha256,
                "would": would.document(would_policy), "zone": answer.zone, "time": now, "session": session,
-               "tool": tool}
+               "tool": tool, "rule": answer.rule, "host": request.get("host")}     # SI11 item 6: the host it names
         if counted is not None:
-            doc.update(rule=answer.rule, window=counted[0], count=counted[1])
-        data, digest = floors.receipt(doc)
-        with open(os.path.join(_install_dir(home), FLOOR_RECEIPTS), "ab") as handle:
-            handle.write(data + b"\n")                                 # RC1: every floor answer's receipt, durably
-            handle.flush()
-            os.fsync(handle.fileno())
-        if outcome == floors.ESCALATE:
-            book.escalated(digest, held.policy_sha256, now)            # OP3
+            doc.update(window=counted[0], count=counted[1])
+        # SI11: the receipt is chained and durable first; only then is the rate spent and the answer spooled. A spend
+        # that does not take after it refuses the call, and a second line names the first void
+        log = floor_receipts(home)
+        data, digest = log.append(doc, floors.receipt)
+        try:
+            if counted is not None:
+                book.save()
+            if outcome == floors.ESCALATE:
+                book.escalated(digest, held.policy_sha256, now)        # OP3
+            with open(os.path.join(_install_dir(home), FLOOR_SPOOL), "ab") as handle:
+                handle.write(canon2.dumps({"override": override}) + b"\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+        except OSError:
+            log.append({"basis": "floor", "outcome": "refuse", "void": digest, "time": now, "session": session},
+                       floors.receipt)
+            raise
     return {"decision": outcome, "cause": cause, "basis": "floor", "policy_sha256": held.policy_sha256,
             "would": would.document(would_policy), "zone": answer.zone, "override": override, "receipt": data,
             "receipt_sha256": digest, **({"rule": answer.rule, "window": counted[0], "count": counted[1]}

@@ -665,6 +665,27 @@ def outcome_answer(data: Dict[str, Any], event: str, store) -> Dict[str, Any]:
 FLOOR_RUN = "floor-"                               # RC4: the floor's decisions are a run of their own, under its image
 
 
+def _seal_floor_runs(store, home: Path, session: str) -> None:
+    """SI10: every floor answered run of `session`, sealed with the floor's install statement as its attestation. A
+    run whose floor the home no longer holds stays open, and `prismpath agent verify` says so."""
+    prefix = floor_session(session)
+    for run in store.runs():
+        if run.dir.name == prefix or run.dir.name.startswith(prefix + "-"):
+            try:
+                run.seal(home)
+            except Exception:   # noqa: BLE001 - nothing the anchor's install keys signed attests it
+                pass
+
+
+def _seal_floor_receipts(home: Path) -> None:
+    """SI11: the action floor's receipt chain sealed by the home's instance key at the end of a session."""
+    from prismpath.agent import dist_kind as agent_home
+    from prismpath.ledgers import root_statement
+    key = Path(home) / "instance.key"
+    if key.is_file():
+        agent_home.floor_receipts(home).seal(root_statement.InstanceKey.load(str(key)))
+
+
 def floor_session(session: str) -> str:
     return FLOOR_RUN + session
 
@@ -677,7 +698,22 @@ def floor_run(home: Path, session: str, runs: Optional[Path] = None):
     image = agent_home.floor_image(home)
     if image is None:
         raise AgentError("the home holds no action floor")
-    return session_state.store(Path(runs) if runs is not None else Path(home) / RUNS_DIR).open(floor_session(session), image)
+    store = session_state.store(Path(runs) if runs is not None else Path(home) / RUNS_DIR)
+    return store.open(floor_session_of(store, session, image), image)
+
+
+def floor_session_of(store, session: str, image: bytes) -> str:
+    """SI11 item 5: the floor run of `session` under `image`. A floor replaced in the middle of a session answers in a
+    run of its own, named by the new floor's image hash, so the floor answers in every state (AF1)."""
+    from prismpath.ledgers import core_evidence
+    name = floor_session(session)
+    try:
+        held = store.get(name)
+        if (held.dir / "image.bin").read_bytes() == image:
+            return name
+    except Exception:  # noqa: BLE001 - no run of that name yet
+        return name
+    return f"{name}-{core_evidence.sha256_hex(image)[:16]}"
 
 
 def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str, str]] = None,
@@ -770,7 +806,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
     answer = claude_code.hook_answer(decision)
     if profile is not None:
         from prismpath.ledgers import core_evidence
-        observe = {"session": floor_session(session), "receipt": index, "profile_sha256": profile.hash(),
+        observe = {"session": run.session, "receipt": index, "profile_sha256": profile.hash(),
                    "image_sha256": core_evidence.sha256_hex(agent_home.floor_image(home))}
         if nested is None:
             observe["run_dir"] = str(run.dir)
@@ -781,7 +817,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
                                              runner=nested.runner if nested else None,
                                              backend=nested.backend if nested else "bwrap")
         answer = claude_code.hook_answer(decision, updated)
-    return claude_code.fill_receipt(answer, receipt_id(floor_session(session), index))
+    return claude_code.fill_receipt(answer, receipt_id(run.session, index))
 
 
 def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
@@ -825,8 +861,15 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                     run.infer_outcomes()    # allowed and asked receipts with no outcome, recorded as such; never blocks the seal
                 except Exception:           # noqa: BLE001
                     pass
-                if not onion_home.is_distributed(home):
-                    run.seal(home)      # a home that follows a stream holds no authority key, so its run stays open (K2)
+                try:
+                    run.seal(home)      # SI10: a home that follows a stream seals with its instance key alone
+                except Exception:       # noqa: BLE001 - a run nothing the anchor signed attests stays open
+                    if not onion_home.is_distributed(home):
+                        raise
+            if onion_home.is_distributed(home):
+                _seal_floor_runs(store, home, session)
+            if onion_home.is_distributed(home):
+                _seal_floor_receipts(home)
             return {}
         if event in OUTCOME_EVENTS:
             return outcome_answer(data, event, store)
@@ -938,7 +981,13 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
     from prismpath.agent.run import RunError
     out = out or sys.stdout
     home = config_dir()
-    require_keys(home)
+    stream = onion_home.is_distributed(home)
+    if stream:          # SI10: a home that follows a stream holds its instance key and its anchor, no authority key
+        for path in onion_home.key_paths(home, "instance"):
+            if not path.is_file():
+                raise AgentError(f"no instance key at {path}; run `prismpath agent init --follow`")
+    else:
+        require_keys(home)
     store = session_state.store(home / RUNS_DIR)
     results: List[Dict[str, Any]] = []
     for run in store.runs():
@@ -963,7 +1012,12 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
             row.update(verified=False, error=home_detail(exc))
         results.append(row)
     report: Dict[str, Any] = {"config_dir": str(home), "runs": results,
-                              "verified": all(r["verified"] for r in results)}
+                              "verified": all(r["verified"] is not False for r in results)}
+    if stream:          # SI11: the floor's own receipts, chained and sealed by the instance key
+        from prismpath.agent import dist_kind as agent_home
+        floor = agent_home.floor_receipts(home).verify((home / "instance.pub").read_bytes())
+        report["floor_receipts"] = floor
+        report["verified"] = report["verified"] and not floor["problems"]
     if tamper_demo:
         report["tamper_demo"] = _tamper_demo(home, [r for r in results if r["verified"] and r.get("receipts")])
     ok = report["verified"] and (not tamper_demo or report["tamper_demo"].get("refused") is True)

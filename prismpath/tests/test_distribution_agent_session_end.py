@@ -125,19 +125,19 @@ def test_session_end_in_a_joined_home_writes_no_authority_key_and_the_next_call_
     commands.load_checked(home)                   # the home still loads as a home that follows a stream
 
 
-def test_the_run_of_a_joined_home_keeps_its_receipts_open_in_the_journal(joined):
-    """The fail closed choice while the design is silent: the run is not sealed in a home that follows a stream,
-    since nothing there may sign its image, and its receipts stay whole and durable in the journal."""
+def test_case_336_the_run_of_a_joined_home_is_sealed_with_no_authority_key(joined):
+    """case_336: SI10, owner decision of 2026-12-03. The run of a home that follows a stream is sealed at SessionEnd
+    the RC4 way, the root statement by the instance key and the image attested by the committed release's signature
+    block, and no authority key is written into the home."""
     from prismpath.agent import session_state
     home, env_vars = joined["home"], joined["env"]
     _hook(_read_call(joined), env_vars)
     _hook({"session_id": "s1", "hook_event_name": "SessionEnd", "cwd": str(joined["project"])}, env_vars)
     run = session_state.store(home / "runs").get("s1")
     summary = run.summary()
-    assert summary["receipts"] == 1 and summary["seal"] == "unsealed"
-    with pytest.raises(core_evidence.NoAuthorityHere):
-        run.seal(home)
-    assert not (home / "authority.key").exists() and run.summary() == summary
+    assert summary["receipts"] == 1 and summary["seal"] == "sealed"
+    assert (run.dir / "anchor.json").exists() and not (run.dir / "authority.pub").exists()
+    assert not (home / "authority.key").exists() and not (home / "authority.pub").exists()
 
 
 def test_ensure_keys_never_makes_an_authority_key_in_a_home_that_follows_a_stream(joined):
@@ -150,28 +150,29 @@ def test_ensure_keys_never_makes_an_authority_key_in_a_home_that_follows_a_strea
 
 
 def test_agent_verify_and_agent_init_write_no_key_into_a_joined_home(joined):
-    """`prismpath agent verify` refuses a home without an authority key before it seals anything, and `prismpath
-    agent init` refuses a home that follows a stream before it makes a key, as `prismpath gateway init` does."""
+    """`prismpath agent verify` seals and verifies a joined home's run against its anchor and instance key and writes
+    no key (SI10), and `prismpath agent init` refuses a home that follows a stream before it makes a key, as
+    `prismpath gateway init` does."""
     home, env_vars = joined["home"], joined["env"]
     _hook(_read_call(joined), env_vars)
     verified = _cli("agent", "verify", "--json", env_vars=env_vars)
-    assert verified.returncode != 0
+    assert verified.returncode == 0, verified.stdout
     init = _cli("agent", "init", "--project", str(joined["project"]), "--yes", "--json", env_vars=env_vars)
     assert init.returncode != 0 and b"follows a stream" in init.stderr, init.stderr
     assert not (home / "authority.key").exists() and not (home / "authority.pub").exists()
     commands.load_checked(home)
 
 
-def test_the_egress_and_mcp_proxies_seal_no_run_in_a_joined_home(joined, capsys):
+def test_the_egress_and_mcp_proxies_seal_a_joined_homes_run_with_no_key(joined, capsys):
     """The egress proxy's run is sealed by the launcher when the agent exits, and the MCP proxy's when it ends. In a
-    home that follows a stream neither makes a key, and each says on stderr that the run stays open."""
+    home that follows a stream each seals it with the instance key alone (SI10) and neither makes a key."""
     from prismpath.agent import launcher, mcp_proxy
     from prismpath.agent import session_state
     home, env_vars = joined["home"], joined["env"]
     _hook(_read_call(joined), env_vars)
     run = session_state.store(home / "runs").get("s1")
     launcher._seal(run, home)
-    assert "stays open" in capsys.readouterr().err
+    assert capsys.readouterr().err == "" and run.summary()["seal"] == "sealed"
     governor = mcp_proxy.Governor(home, home / "runs", "s1", joined["project"], str(joined["project"]))
     governor.run = run
     import io

@@ -990,10 +990,8 @@ fn case_322_a_lost_ceiling_stays_lost_through_every_later_domain_change() {
 /// install change statement staged, and restarts built with another domain. Its provisioning with an anchor of that
 /// domain is cut where the second copy of the new record cannot be written. At the next start of the new build no
 /// statement staged in the old domain is staged, no old set is held, and the fallback policy does not decide.
-#[cfg(unix)]
 #[test]
 fn case_322_a_cut_provisioning_after_a_domain_change_keeps_nothing_of_the_old_domain() {
-    use std::os::unix::fs::PermissionsExt;
     let mut point = Installer::with("322cut", &anchor2(&INSTALL_KEYS, 2, &[], 2), &[], false);
     assert_eq!(point.send(&fallback_set(&image(9), &seq(1))).event, "install-widened");
     let old = h(&image(9));
@@ -1002,10 +1000,9 @@ fn case_322_a_cut_provisioning_after_a_domain_change_keeps_nothing_of_the_old_do
     let other = other_qualification(1);
     let domain = install::domain_sha256(Some(&other));
     point.pep = open_built_with(&point, other.clone());
-    let copy = point.dist().join("install-copy");
-    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o500)).unwrap();
+    // SI6: provisioning restores directory modes before writing, so fail the second record copy write directly
+    install::fault::fail_write("install-copy/record.json", 1);
     let cut = provision(&mut point, &anchor2_checked(&["A"], "C", Some((&INSTALL_KEYS, 2, &[], 2, domain))), &[]);
-    std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(cut.is_err(), "the second record copy could not be written");
     point.pep = open_built_with(&point, other);
     assert!(point.pep.installed.staged.is_empty());
@@ -1359,6 +1356,10 @@ fn case_215_a_lost_ceiling_never_fails_open() {
     assert!(point.pep.installed.ceiling_lost);
     assert_eq!(point.send(&[(ppt(&image(7), &at(2)), image(7))]).cause.as_deref(), Some("dist:install-lost"));
     provision(&mut point, &anchor2(&INSTALL_KEYS, 2, &[], 0), &[]).unwrap();
+    // SI5: the provisioning starts the ceiling's sequence at the witness's floor, so the ceiling the mark names stays
+    // lost until a ceiling at a higher seq arrives
+    assert_eq!(point.send(&[covering_statement(&ppt(&image(7), &at(2))).unwrap(), (ppt(&image(7), &at(2)), image(7))]).cause.as_deref(), Some("dist:install-lost"));
+    assert_eq!(point.send(&ceiling_set(&tables, &SetArgs { widens: true, ..seq(2) })).event, "install-widened");
     assert_eq!(point.send(&[covering_statement(&ppt(&image(7), &at(2))).unwrap(), (ppt(&image(7), &at(2)), image(7))]).event, "staged");
 }
 

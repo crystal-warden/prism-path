@@ -634,6 +634,25 @@ int PP_AppDist_Start(PP_AppDist_t *D, const PP_AppDistConfig_t *Cfg, int Record,
     {
         int     read = 0, present = 0;
         int32_t n    = D->Store.ReadFile(D->Store.Ctx, PP_AppDistFiles[3 + k], s_File, sizeof(s_File));
+        int     second = Copy == PP_APP_STORE_READ && D->Copy.Len[k] > 0u && D->Copy.Len[k] <= k_CopyCap[k];
+        if (k_CopyPart[k] == PP_PART_ANCHOR)
+        {
+            /* SI3: the anchor copy whose witness counts with the highest gen, never merely the first that reads */
+            const uint8_t *copies[2] = {n > 0 ? s_File : NULL, second ? D->Copy.Bytes + CopyAt(k) : NULL};
+            size_t         lens[2]   = {n > 0 ? (size_t)n : 0u, second ? D->Copy.Len[k] : 0u};
+            present                  = n >= 0 || Copy != PP_APP_STORE_ABSENT;
+            if (copies[0] != NULL || copies[1] != NULL)
+            {
+                read = pp_durable_unpack_anchor(&s_Saved, copies, lens, 2, Cfg->InstanceSeed) == 0;
+            }
+            if (!read)
+            {
+                (void)pp_durable_unpack(&s_Saved, k_CopyPart[k], present ? k_Garbage : NULL,
+                                        present ? sizeof(k_Garbage) : 0);
+            }
+            held |= present ? k_CopyPart[k] : 0;
+            continue;
+        }
         if (n >= 0)
         {
             present = 1;
@@ -643,7 +662,7 @@ int PP_AppDist_Start(PP_AppDist_t *D, const PP_AppDistConfig_t *Cfg, int Record,
         {
             present = 1;
         }
-        if (Copy == PP_APP_STORE_READ && D->Copy.Len[k] > 0u && D->Copy.Len[k] <= k_CopyCap[k])
+        if (second)
         {
             ReadPart(D, k_CopyPart[k], D->Copy.Bytes + CopyAt(k), D->Copy.Len[k], &read);
         }

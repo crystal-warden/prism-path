@@ -1728,7 +1728,8 @@ def test_a_save_that_did_not_take_refuses_the_override_and_the_answer_it_was_for
     lost = ask(out[7])
     assert (lost["outcome"], lost["cause"], lost["basis"], lost["counted"], lost["rate_escalated"]) == (
         REFUSE, "dist:save-failed", "floor", False, False)                   # a fresh window, but its count not saved
-    assert _refused(out[8]) == ("dist:save-failed", 5) and out[9] == "answer 0"
+    # SI9: while no write takes, the refusal's own counter write does not take either, so no record is sent for it
+    assert out[8] == "records" and out[9] == "answer 0"
     assert _last(out[10])["event"] == "answered" and out[11].startswith("answer 1 1 ")
 
 
@@ -1831,5 +1832,5 @@ def test_a_cfs_app_whose_store_write_did_not_take_acts_on_no_override_and_no_ans
     assert (last["basis"], last["escalated"], last["cause"]) == (2, 0, causes.code("dist:save-failed"))
     events = [(one["event"], one["cause"], one.get("subject")) for records, _flags in steps(out) for one in records
               if one["event"] in ("answered", "refused")]
-    assert events == [("refused", "dist:save-failed", 5), ("answered", None, 5)]
+    assert events == [("answered", None, 5)]           # SI9: the refusal's counter write did not take, so not sent
     assert len(_answered(out)) == 1

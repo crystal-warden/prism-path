@@ -814,7 +814,9 @@ def test_case_226_a_host_with_one_file_system_loses_both_copies_of_its_install_r
     assert _read(point, point.stage(image(6), 2)).cause == "dist:install-lost"
     point.pep.confirm(point.pep.provision(point.anchor()))
     assert point.pep.installed.record is not None and not point.pep.installed.record_lost
-    assert point.send(_fallback(point, image(8), 1))[-1].event == "install-widened"
+    # SI5: the provisioning starts the sequence at the witness's floor, so the set at seq 1 never applies again
+    assert point.send(_fallback(point, image(8), 1))[-1].cause == "dist:seq-replay"
+    assert point.send(_fallback(point, image(8), 2))[-1].event == "install-widened"
 
 
 def test_case_226_a_host_with_a_second_medium_keeps_its_sets(tmp_path):

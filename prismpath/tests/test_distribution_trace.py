@@ -82,8 +82,9 @@ def test_the_spec_has_289_numbered_cases_each_naming_rules_and_implementations()
     # loss between a ceiling and its lapse and a ceiling after a lost one (CL3, C10, IS10, IS12), and 308 a withheld
     # artifact at commit (C2, E10), and 309 and 310 the meta members of an envelope sealed from a policy manifest (E11).
     # 311 to 321 are the floor voice's, open until built (distribution_open_cases.json), and 322 to 325 the domain a PEP decides in at every
-    # start, at V11, at the sealing tool and at the controller (P4, CL4, 9.4)
-    assert sorted(SPEC) == [*range(1, 144), *range(161, 326)]
+    # start, at V11, at the sealing tool and at the controller (P4, CL4, 9.4), and 326 to 341 the state integrity of
+    # section 21.8 (SI1 to SI11)
+    assert sorted(SPEC) == [*range(1, 144), *range(161, 343)]
     assert all(case["rules"].strip() and case["runs_on"] for case in SPEC.values())
 
 

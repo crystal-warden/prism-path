@@ -241,6 +241,17 @@ identity, under the same Ed25519 key a pack is signed with.
 
 A pack, a table or a flow also travels to the machines that enforce it in a distribution envelope. What is built in each implementation is in the status table of [`docs/design/spec-policy-distribution.md`](docs/design/spec-policy-distribution.md) section 19.1.
 
+An enforcement point keeps its state where a writer could change it, so its state carries its own integrity
+(section 21.8 of the distribution spec). A witness signed by the node's instance key names the node, the install
+record it holds, the marks and a sequence floor per install kind that nothing lowers, so a removed, older, damaged or
+other node's part is reported as `dist:install-lost` and freezes the node, never reopening what it bound. A
+provisioning over a lost record starts each install sequence at that floor. The state directory is owner only and a
+start over one that others can write locks. Every frozen, locked or held state shows in status and in the cause and
+subject bytes of every beat. A home that follows a stream seals its runs with its instance key, with the committed
+release's signature block as the image attestation, and the action floor's receipts are chained and sealed through
+the Evidence layer. A whole older copy of every part on every medium is the one change the node cannot see itself,
+and the controller's counter check catches it.
+
 **Grammar.** A definition is a kind word followed by `option=value` pairs separated by spaces, in any
 order. Each option may appear once. An unknown kind, an unknown option, an option the kind does not
 take, a repeated option, or a value that does not parse makes the whole flow invalid.

@@ -148,8 +148,8 @@ class Governor:
             call = mcp_map.classifier_call(params, self.server_cwd)
             floored = commands.floor_decide(self.home, call, self.workspace, session=self.session,
                                             policy_image=self.policy.image if self.policy is not None else None)
-        except Exception:   # noqa: BLE001 - a floor that cannot be asked is silent
-            return None
+        except Exception as error:   # noqa: BLE001 - SI11: a floor that cannot be asked refuses the call, never silent
+            return onion_governor.refused(f"the action floor could not be asked or receipted: {error}", error)
         if floored is None:
             return None
         decision, raw, answered = floored
@@ -159,12 +159,14 @@ class Governor:
             return FloorOutcome(decision.kind, decision.cause, decision.cause_code, decision=decision, reading=raw,
                                 floor_receipt=answered["receipt_sha256"])
         # never forward a call whose receipt is not durable: a floor run that does not open or append is a refusal
-        outcome = onion_governor.Governor(None, lambda: commands.floor_run(self.home, self.session, self.runs)).govern(
+        opened = []
+        outcome = onion_governor.Governor(None, lambda: opened.append(commands.floor_run(self.home, self.session,
+                                                                                         self.runs)) or opened[-1]).govern(
             lambda _state: onion_governor.Proposal(raw, decision))
         if outcome.failure is not None:
             return outcome
         return FloorOutcome(**{one.name: getattr(outcome, one.name) for one in fields(Outcome)},
-                            run=commands.floor_session(self.session))
+                            run=opened[-1].session if opened else commands.floor_session(self.session))
 
     def decide(self, params: Any) -> Outcome:
         floored = self._floor(params)

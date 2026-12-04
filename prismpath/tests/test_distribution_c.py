@@ -1753,7 +1753,7 @@ def test_case_322_a_ceiling_that_did_not_save_is_not_applied(host_check):
             "wfail 1", _stage(ceiling), "wfail 0", "held", _stage(ceiling), *outside, *tail, *outside])
         records = _recs(out[4])
         assert all(not one["event"].startswith("install-") for one in records), records
-        assert records[-1]["event"] == "refused" and records[-1]["cause"] == "dist:save-failed"
+        assert records == []                    # SI9: no write takes, the record's counter neither, so none is sent
         assert out[5] == "held - - -"
         assert _last(out[6])["event"] == "install-applied"
         assert _refused(out[8])[0] == "dist:above-ceiling"
@@ -1978,6 +1978,10 @@ def test_case_322_a_commit_whose_active_part_took_is_committed_whatever_write_fa
         records = _recs(out[-4])
         committed = any(one["event"] == "committed" for one in records)
         stored, started = out[-3].split(), out[-1].split()
+        if not records:
+            seen.add("unsent")                  # SI9: the failed call was the record's own counter, so none is sent
+            assert stored[1] == started[1], (call, stored, started)
+            continue
         assert committed == (stored[1] == "2") == (started[1] == "2"), (call, records, stored, started)
         if committed:
             seen.add("committed")
@@ -1987,7 +1991,7 @@ def test_case_322_a_commit_whose_active_part_took_is_committed_whatever_write_fa
                 assert started[3] == "-", (call, started)
         else:
             seen.add("refused")
-    assert seen == {"committed", "staged left", "refused"}, seen
+    assert seen == {"committed", "staged left", "refused", "unsent"}, seen
 
 
 def _trust_steps() -> dict:
@@ -2027,8 +2031,8 @@ def test_case_322_a_node_locked_by_a_failed_write_says_so_and_a_restart_clears_i
                 out = _run21(host_check, [*head, f"wfailat {call}", step, "wfailat 0", "runtime", f"decide {N}",
                                           *outside, f"restart {N}", "runtime", *outside])
                 records = _recs(out[-9])
-                if records[-1]["state"] != "locked":
-                    continue
+                if not records or records[-1]["state"] != "locked":
+                    continue                    # SI9: no record when the failed call is the record's own counter
                 seen.add((name, fallback))
                 assert _causes(out[-9]) == ["dist:save-failed"], (name, fallback, call, records)
                 assert out[-8] == ("runtime - 1" if fallback else "runtime - 0"), (name, fallback, call, out[-8])
@@ -2051,8 +2055,8 @@ def test_case_322_a_trust_statement_refused_by_a_failed_write_never_reaches_the_
         for call in range(1, 5):
             out = _run21(host_check, [*_commit_head(), f"wfailat {call}", step, "wfailat 0", "trustseq",
                                       f"savetime {N + 5}", "trustseq", f"restart {N}", "trustseq", step])
-            if _recs(out[-6])[-1]["state"] != "locked":
-                continue
+            if not _recs(out[-6]) or _recs(out[-6])[-1]["state"] != "locked":
+                continue                        # SI9: no record when the failed call is the record's own counter
             seen.add(name)
             assert out[-5] == "trustseq 1 0", (name, call, out[-5])        # memory holds what the store refused
             assert out[-4] == "trustseq 1 0", (name, call, out[-4])        # and the time save does not write it
@@ -2281,8 +2285,8 @@ def test_a_provisioning_whose_save_did_not_take_is_refused_and_locks_the_pep(hos
     kept."""
     out = _run21(host_check, [
         *_node(), *_anchor(), f"provision {S} {N}", "installid", "wfail 1",
-        *_anchor(bring=[_install("install.fallback", FALLBACK, seq=1)]), f"provision {S} {N}", f"record 0 {N}",
-        "wfail 0", f"restart {N}", "installid"])
+        *_anchor(bring=[_install("install.fallback", FALLBACK, seq=1)]), f"provision {S} {N}", "wfail 0",
+        f"record 0 {N}", f"restart {N}", "installid"])
     assert out[2] == f"provision-refused {causes.NAMES['dist:save-failed']}"
     assert _last(out[3])["state"] == "locked"
     assert out[5] == out[1]
@@ -3319,3 +3323,173 @@ def test_case_307_every_row_of_the_is12_table_answers_on_the_c_core_as_it_says(h
             if got != row["expect"]:
                 wrong.append((row["name"], got, row["expect"]))
     assert wrong == []
+
+
+# ------------------------------------------------------------------ section 21.8: state integrity (SI1 to SI9)
+
+def _outside_steps() -> list:
+    """A release of a table outside a ceiling of RELEASE and BODIES[1]."""
+    return _release_steps21(BODIES[2], 2, replaces=canon.sha256_hex(RELEASE))
+
+
+def _never_commits(out: list, at: int) -> None:
+    """The three steps of `_outside_steps` from `at`: the release is refused and nothing commits."""
+    records = [one for line in out[at:at + 3] for one in _recs(line)]
+    assert _refused(out[at + 1])[0] in ("dist:install-lost", "dist:floor-lost"), records
+    assert all(one["event"] != "committed" for one in records), records
+
+
+def _ceiling_node(*extra) -> list:
+    body = _ceiling(RELEASE, BODIES[1])
+    return [*_node(), *_anchor(bring=[_install("install.ceiling", body)]), f"provision {S} {N}",
+            *_release_steps21(RELEASE, 1), *extra]
+
+
+def test_case_326_a_node_whose_install_and_anchor_parts_are_gone_is_frozen_not_new(host_check):
+    """case_326: SI3, IS10, P1, the mesh half. A node holding a ceiling and a release loses its install part and its
+    anchor part on both media. It starts locked with dist:install-lost, never as a node that held no install part,
+    and a release outside the old ceiling never commits."""
+    out = _run21(host_check, [*_ceiling_node(), "drop install", "drop anchor", f"restart {N}", "frozen",
+                              *_outside_steps()])
+    assert ("refused", "dist:install-lost") in [(one["event"], one["cause"]) for one in _recs(out[4])]
+    assert out[5] == "frozen 1 1 1"
+    _never_commits(out, 6)
+
+
+def test_case_327_a_lost_anchor_part_keeps_a_ceiling_lost_by_a_domain_change_lost(host_check):
+    """case_327: SI3, IS10, P4, the mesh half. A ceiling lost by a domain change is known by the mark in the anchor
+    part. With that part gone, or not reading, the node is locked with every mark set, and a release outside the old
+    ceiling never commits."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    for how in ("drop anchor", "lose anchor"):
+        out = _run21(host_check, [*_ceiling_node(), f"domain {other}", f"restart {N}", *_anchor(domain=other),
+                                  f"provision {S} {N}", how, f"restart {N}", "frozen", *_outside_steps()])
+        assert _last(out[5])["event"] == "provisioned"
+        assert out[7].split()[2] == "1", out[7]                    # the ceiling is lost
+        _never_commits(out, 8)
+
+
+def test_case_328_an_older_install_part_is_found_and_a_whole_older_copy_is_the_named_limit(host_check):
+    """case_328: SI1, SI3, the mesh half. The install part copied while the ceiling was withdrawn and put back alone
+    after a narrower ceiling is not the one the witness names: dist:install-lost, and a release outside the ceiling
+    never commits. The whole older store, the anchor part and its witness with it, is taken, the limit SI1 names."""
+    body = _ceiling(RELEASE, BODIES[1])
+    withdrawal = _install("install.ceiling", seq=2, widens=True, replaces=canon.sha256_hex(body))
+    narrower = _install("install.ceiling", _ceiling(RELEASE), seq=3, widens=True)
+    out = _run21(host_check, [*_ceiling_node(_stage(withdrawal)), "snap", _stage(narrower), "unsnap install",
+                              f"restart {N}", *_outside_steps(), "unsnap all", f"restart {N}", *_outside_steps()])
+    assert _last(out[4])["event"] == "install-widened" and _last(out[5])["event"] == "install-widened"
+    assert ("refused", "dist:install-lost") in [(one["event"], one["cause"]) for one in _recs(out[6])]
+    _never_commits(out, 7)
+    assert all(one["event"] != "refused" for one in _recs(out[10]))
+    assert _last(out[13])["event"] == "committed"
+
+
+def _raw21(item: str) -> dict:
+    raw = bytes.fromhex(item)
+    return {"event": EVENTS21[raw[5]], "cause": causes.name(raw[7]) if raw[7] else None,
+            "counter": int.from_bytes(raw[24:32], "little")}
+
+
+def test_case_329_another_nodes_store_is_not_taken(host_check):
+    """case_329: SI2, SI3, the mesh half. A node of another instance key opened over this node's store finds a witness
+    that names another node: locked with dist:install-lost and every mark set, and a release outside the ceiling never
+    commits."""
+    out = _run21(host_check, [*_ceiling_node(), "seed another node", f"restart {N}", "frozen", *_outside_steps()])
+    started = [_raw21(item) for item in out[4].split()[1:]]
+    assert ("refused", "dist:install-lost") in [(one["event"], one["cause"]) for one in started]
+    assert out[5] == "frozen 1 1 1"
+    for line in out[6:9]:
+        assert all(_raw21(item)["event"] != "committed" for item in line.split()[1:])
+
+
+def test_case_330_a_provisioning_over_a_lost_install_part_starts_at_the_sequence_floor(host_check):
+    """case_330: SI5, IS6, IS10, IS12, the known gap N2, the mesh half. A node holds a ceiling at seq 2 that replaced
+    a wider one at seq 1 and a fallback policy at seq 3, loses its install part and is provisioned with the same
+    install keys. The old ceilings are dist:seq-replay, the ceiling stays lost and a release outside it is
+    dist:install-lost, and a new ceiling at seq 3 stands out."""
+    wide = _install("install.ceiling", _ceiling(RELEASE, BODIES[1], BODIES[2]))
+    narrow = _install("install.ceiling", _ceiling(RELEASE, BODIES[1]), seq=2,
+                      replaces=canon.sha256_hex(_ceiling(RELEASE, BODIES[1], BODIES[2])))
+    fallback = _install("install.fallback", RELEASE, seq=3)
+    out = _run21(host_check, [
+        *_node(), *_anchor(bring=[wide]), f"provision {S} {N}", _stage(narrow), _stage(fallback), "drop install",
+        f"restart {N}", *_anchor(), f"provision {S} {N}", _stage(wide), _stage(narrow), *_outside_steps(),
+        _stage(_install("install.ceiling", _ceiling(RELEASE, BODIES[1]), seq=3, widens=True)), *_outside_steps()])
+    assert _last(out[1])["event"] == "install-applied" and _last(out[2])["event"] == "install-widened"
+    assert _last(out[4])["event"] == "provisioned"
+    assert _refused(out[5])[0] == _refused(out[6])[0] == "dist:seq-replay"
+    assert _refused(out[8])[0] == "dist:install-lost"
+    assert _last(out[10])["event"] == "install-widened"
+    assert _refused(out[12])[0] == "dist:above-ceiling"
+
+
+def test_case_332_a_frozen_or_locked_node_says_so_in_every_beat(host_check):
+    """case_332: SI7, H1, H10, the mesh half. A node whose ceiling is lost beats with dist:install-lost and subject 3,
+    one whose install part is lost with subject 0, and one that is locked with dist:floor-lost, each beat as long as
+    a plain one."""
+    out = _run21(host_check, [*_ceiling_node(), f"record 0 {N}", "drop set_ceiling", f"restart {N}", f"record 0 {N}",
+                              "drop install", f"restart {N}", f"record 0 {N}", "lose floor", f"restart {N}",
+                              f"record 0 {N}"])
+    plain = _last(out[4])
+    assert plain["cause"] is None
+    ceiling = _last(out[6])
+    assert (ceiling["event"], ceiling["cause"], ceiling["subject"], ceiling["size"]) == \
+        ("beat", "dist:install-lost", 3, plain["size"])
+    lost = _last(out[8])
+    assert (lost["event"], lost["cause"], lost["subject"], lost["size"]) == \
+        ("beat", "dist:install-lost", 0, plain["size"])
+    locked = _last(out[10])
+    assert (locked["cause"], locked["size"]) == ("dist:floor-lost", plain["size"])
+
+
+def test_case_333_a_set_in_force_after_a_failed_set_part_write_makes_its_event_once(host_check):
+    """case_333: SI8, SF4, IS12, the mesh half. The apply of a fallback policy that widens, with each write in turn
+    failing once, then the statement sent again and a restart: the fallback policy is held at the end and
+    install-widened is made exactly once over the three steps."""
+    fallback = _install("install.fallback", RELEASE)
+    for at in range(1, 9):
+        out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", f"wfailat {at}", _stage(fallback),
+                                  _stage(fallback), f"restart {N}", "held"])
+        events = [one["event"] for line in out[1:4] for one in _recs(line)]
+        assert events.count("install-widened") == 1, (at, events)
+        assert out[4].split()[2] == _envelope_id(fallback[0]), (at, out[4])
+
+
+def test_case_335_a_record_whose_counter_write_fails_is_not_sent(host_check):
+    """case_335: SI9, H3, the mesh half. A beat whose counter write fails is not sent, and after a restart every
+    counter sent is above every counter sent before."""
+    out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", f"record 0 {N}", "wfailat 1",
+                              f"record 0 {N}", f"restart {N}", f"record 0 {N}"])
+    before = [_raw21(item)["counter"] for line in out[0:2] for item in line.split()[1:]]
+    assert out[2] == "records"
+    after = [_raw21(item)["counter"] for line in out[3:5] for item in line.split()[1:]]
+    assert after and min(after) > max(before)
+
+
+def test_case_322_a_start_reports_a_ceiling_lost_only_by_its_mark(host_check):
+    """case_322: SI7, IS10, the mesh half. A ceiling lost by a domain change is known only by its mark after the
+    provisioning of the new domain, and every start reports it with refused, dist:install-lost and subject 3."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    out = _run21(host_check, [*_ceiling_node(), f"domain {other}", f"restart {N}", *_anchor(domain=other),
+                              f"provision {S} {N}", f"restart {N}", f"restart {N}"])
+    for line in out[6:8]:
+        assert ("refused", "dist:install-lost", 3) in [(one["event"], one["cause"], one["subject"])
+                                                       for one in _recs(line)], _recs(line)
+
+
+def test_case_328_an_older_anchor_on_one_medium_never_wins_over_a_newer_one_on_the_other(host_check):
+    """case_328: SI2, SI3, the mesh half. The anchor part copied while the ceiling was withdrawn is put back on the
+    first medium alone, after a narrower ceiling was applied, so the second medium holds the newer one. A start takes
+    the copy whose witness counts with the highest gen: the newer anchor, so nothing is lost or refused, the narrower
+    ceiling holds and a release outside it is dist:above-ceiling. Taking the first copy that reads would take the older
+    one, whose witness names an install part the store no longer holds, and freeze the node."""
+    body = _ceiling(RELEASE, BODIES[1])
+    withdrawal = _install("install.ceiling", seq=2, widens=True, replaces=canon.sha256_hex(body))
+    narrower = _install("install.ceiling", _ceiling(RELEASE), seq=3, widens=True)
+    out = _run21(host_check, [*_ceiling_node(_stage(withdrawal)), "snap", _stage(narrower), "unsnap1 anchor",
+                              f"restart {N}", "frozen", *_outside_steps()])
+    assert _last(out[5])["event"] == "install-widened"
+    assert all(one["event"] != "refused" for one in _recs(out[6])), _recs(out[6])
+    assert out[7] == "frozen 0 0 0"
+    assert _refused(out[9])[0] == "dist:above-ceiling"

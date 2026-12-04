@@ -116,8 +116,8 @@ class PolicyGate:
         try:
             if self._floor(authority):
                 return True, "floor-allow"
-        except Exception:  # noqa: BLE001 - a floor that cannot be asked is silent; the release decides
-            pass
+        except Exception:  # noqa: BLE001 - SI11: a floor that cannot be asked or receipted refuses, never silent
+            return False, "floor-unreceipted"
         try:
             if self.follow is not None:
                 refused = self._follow()

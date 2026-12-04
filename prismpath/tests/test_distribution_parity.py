@@ -150,3 +150,51 @@ def test_case_104_the_corpus_gives_the_same_results_in_python_rust_and_the_c_cor
 
     assert sum(compared.values()) >= 250, compared                  # the corpora were really run
     assert differing == [], f"{len(differing)} rows differ (compared {compared}):\n" + "\n".join(differing)
+
+
+def test_the_rust_core_evidence_verifier_takes_a_stream_homes_run(tmp_path, monkeypatch):
+    """SI10, the Rust half of its case. A run of a home that follows a stream, sealed by the Python home with its instance
+    key and the committed release's signature block, verifies in the Rust core evidence example against the anchor and
+    the instance key, and a run whose attestation another key signed, sealed again whole with the instance key, does
+    not."""
+    from prismpath.tests import test_core_evidence as CORE
+    from prismpath.tests.test_distribution_state_integrity_agent import _hook, _release_home
+    CORE._oracle()                              # the Rust verifier replays through the Lean oracle, as its own tests do
+    rust = CORE._rust_example()
+    home_dir, _point, project = _release_home(tmp_path, monkeypatch)
+    _hook(home_dir, tmp_path, project, "s1")
+    _hook(home_dir, tmp_path, project, "s1", "SessionEnd")
+    run_dir = home_dir / "runs" / "s1"
+    pins = ["--pin-authority", str(home_dir / "dist" / "anchor.json"), "--pin-instance", str(home_dir / "instance.pub"),
+            "--oracle", str(CORE.core_diff.ORACLE)]
+    done = subprocess.run([str(rust), "verify", str(run_dir), "--sample", "all", *pins], capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    forged = tmp_path / "forged"
+    from prismpath.tests.test_distribution_state_integrity_agent import forge_attestation
+    forge_attestation(run_dir, forged, home_dir)
+    done = subprocess.run([str(rust), "verify", str(forged), "--sample", "all", *pins], capture_output=True, text=True)
+    assert done.returncode != 0 and "anchor's authority keys" in done.stdout + done.stderr, done.stdout + done.stderr
+
+
+def test_the_rust_core_evidence_verifier_takes_a_stream_homes_floor_run(tmp_path, monkeypatch):
+    """SI10, RC4, the Rust half of its case. A floor answered run of a home that follows a stream, sealed by the Python
+    home with the floor's install statement as its attestation, verifies in the Rust core evidence example, and a copy
+    whose statement the authority key signed, sealed again whole with the instance key, does not."""
+    from prismpath.agent import commands
+    from prismpath.tests import test_core_evidence as CORE
+    from prismpath.tests.test_distribution_agent_home import _floor_home
+    from prismpath.tests.test_distribution_state_integrity_agent import _hook, forge_attestation
+    CORE._oracle()
+    rust = CORE._rust_example()
+    home_dir, _floor, project = _floor_home(tmp_path, monkeypatch)
+    _hook(home_dir, tmp_path, project, "s1")
+    _hook(home_dir, tmp_path, project, "s1", "SessionEnd")
+    run_dir = home_dir / commands.RUNS_DIR / commands.floor_session("s1")
+    pins = ["--pin-authority", str(home_dir / "dist" / "anchor.json"), "--pin-instance", str(home_dir / "instance.pub"),
+            "--oracle", str(CORE.core_diff.ORACLE)]
+    done = subprocess.run([str(rust), "verify", str(run_dir), "--sample", "all", *pins], capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    forge_attestation(run_dir, tmp_path / "forged", home_dir, "A")
+    done = subprocess.run([str(rust), "verify", str(tmp_path / "forged"), "--sample", "all", *pins], capture_output=True,
+                          text=True)
+    assert done.returncode != 0 and "install keys" in done.stdout + done.stderr, done.stdout + done.stderr

@@ -57,6 +57,54 @@ static void pp_sha256_block(uint32_t h[8], const uint8_t block[64]) {
     h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += k;
 }
 
+#ifndef PP_DIST_PROFILE_MIN
+/* SHA-256 over bytes given in pieces, for a part hashed as it is packed (SI2). */
+typedef struct {
+    uint32_t h[8];
+    uint8_t block[64];
+    size_t fill;
+    uint64_t len;
+} pp_sha_stream;
+
+static void pp_sha_stream_init(pp_sha_stream *s) {
+    static const uint32_t iv[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                                   0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+    memcpy(s->h, iv, sizeof iv);
+    s->fill = 0;
+    s->len = 0;
+}
+
+static void pp_sha_stream_update(pp_sha_stream *s, const uint8_t *data, size_t len) {
+    s->len += len;
+    while (len) {
+        size_t take = 64 - s->fill < len ? 64 - s->fill : len;
+        memcpy(s->block + s->fill, data, take);
+        s->fill += take;
+        data += take;
+        len -= take;
+        if (s->fill == 64) {
+            pp_sha256_block(s->h, s->block);
+            s->fill = 0;
+        }
+    }
+}
+
+static void pp_sha_stream_final(pp_sha_stream *s, uint8_t out[32]) {
+    uint64_t bits = s->len * 8;
+    uint8_t pad = 0x80, zero = 0, length[8];
+    pp_sha_stream_update(s, &pad, 1);
+    while (s->fill != 56) pp_sha_stream_update(s, &zero, 1);
+    for (int b = 0; b < 8; b++) length[b] = (uint8_t)(bits >> (8 * (7 - b)));
+    pp_sha_stream_update(s, length, 8);
+    for (int b = 0; b < 8; b++) {
+        out[4 * b] = (uint8_t)(s->h[b] >> 24);
+        out[4 * b + 1] = (uint8_t)(s->h[b] >> 16);
+        out[4 * b + 2] = (uint8_t)(s->h[b] >> 8);
+        out[4 * b + 3] = (uint8_t)s->h[b];
+    }
+}
+#endif
+
 void pp_sha256(const uint8_t *data, size_t len, uint8_t out[32]) {
     uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
     uint8_t block[64];
@@ -1797,11 +1845,86 @@ static int pp_state(const pp_pep_machine *pep) {
 static int pp_set_part(int kind) { return PP_PART_SET_FLOOR << kind; }
 
 /* 0 when every write of `parts` took (AF8, OP3, H3). */
-static int pp_persist(pp_pep_machine *pep, int parts) {
+static int pp_persist_raw(pp_pep_machine *pep, int parts) {
     return pep->config.persist ? pep->config.persist(pep->config.context, &pep->d, parts) : 0;
 }
 
-static void pp_emit_about(pp_pep_machine *pep, uint8_t event, uint8_t cause, uint8_t subject);
+static void pp_part_digest(pp_durable *d, int part, uint8_t out[32]);
+static void pp_part_lost(pp_durable *d, int part, int absent);
+static const char pp_witness_head[] = "DSSEv1 38 application/vnd.prismpath.dist-witness 32 ";
+
+/* SI2: the witness signed again, one generation on, by the instance key. */
+static void pp_witness_sign(pp_pep_machine *pep) {
+    pp_witness *w = &pep->d.witness;
+    uint8_t message[sizeof pp_witness_head - 1 + 32];
+    w->gen++;
+    memcpy(w->node, pep->instance_public, 32);
+    memcpy(message, pp_witness_head, sizeof pp_witness_head - 1);
+    pp_part_digest(&pep->d, PP_PART_ANCHOR, message + sizeof pp_witness_head - 1);
+    crypto_ed25519_sign(w->sig, pep->instance_secret, message, sizeof message);
+}
+
+/* SI3: the witness in `d` names the node of `public_key` and its signature verifies under it. */
+static int pp_witness_counts_for(pp_durable *d, const uint8_t public_key[32]) {
+    pp_witness *w = &d->witness;
+    uint8_t message[sizeof pp_witness_head - 1 + 32];
+    if (memcmp(w->node, public_key, 32) != 0) return 0;
+    memcpy(message, pp_witness_head, sizeof pp_witness_head - 1);
+    pp_part_digest(d, PP_PART_ANCHOR, message + sizeof pp_witness_head - 1);
+    return crypto_ed25519_check(w->sig, public_key, message, sizeof message) == 0;
+}
+
+static int pp_witness_counts(pp_pep_machine *pep) { return pp_witness_counts_for(&pep->d, pep->instance_public); }
+
+/* SI2, SI4: the install part a write names, zeros for none. */
+static void pp_install_digest(pp_durable *d, uint8_t out[32]) {
+    if (!d->has_install) {
+        memset(out, 0, 32);
+        return;
+    }
+    pp_part_digest(d, PP_PART_INSTALL, out);
+}
+
+/* Write `parts`, the anchor part with its witness signed again (SI2). A write of the install part is between two
+ * writes of the witness (SI4): the first names the new install part, the one it replaces and the floors raised to its
+ * sequences, and the second clears the one it replaced. A witness write that does not take leaves the witness in
+ * memory as the store holds it. */
+static int pp_persist(pp_pep_machine *pep, int parts) {
+    pp_durable *d = &pep->d;
+    if (!(parts & (PP_PART_ANCHOR | PP_PART_INSTALL)) || !d->provisioned || !d->setting_reads)
+        return pp_persist_raw(pep, parts);
+    pp_witness before = d->witness;
+    if (!(parts & PP_PART_INSTALL)) {
+        pp_witness_sign(pep);
+        if (pp_persist_raw(pep, parts) == 0) return 0;
+        d->witness = before;
+        return 1;
+    }
+    uint8_t digest[32];
+    pp_install_digest(d, digest);
+    if (memcmp(digest, d->witness.record, 32) != 0) {
+        memcpy(d->witness.prior, d->witness.record, 32);
+        memcpy(d->witness.record, digest, 32);
+    }
+    if (d->has_install) {
+        for (int k = 0; k < PP_SETS; k++)
+            if (d->install.sets[k].seq > d->witness.floors[k]) d->witness.floors[k] = d->install.sets[k].seq;
+        if (d->install.trust_seq > d->witness.floors[3]) d->witness.floors[3] = d->install.trust_seq;
+    }
+    pp_witness_sign(pep);
+    if (pp_persist_raw(pep, PP_PART_ANCHOR) != 0) {
+        d->witness = before;
+        return 1;
+    }
+    if (pp_persist_raw(pep, parts & ~PP_PART_ANCHOR) != 0) return 1; /* the prior install part stays named */
+    memset(d->witness.prior, 0, 32);
+    before = d->witness;
+    pp_witness_sign(pep);
+    if (pp_persist_raw(pep, PP_PART_ANCHOR) != 0) d->witness = before;
+    return 0;
+}
+
+static int pp_emit_about(pp_pep_machine *pep, uint8_t event, uint8_t cause, uint8_t subject);
 static const uint8_t *pp_statement_body(const pp_statement *st, size_t *len);
 
 /* RC4, IS12: the event of a set now in force whose apply did not make it, after its set part is durable: the applied
@@ -1814,8 +1937,9 @@ static void pp_report_applied(pp_pep_machine *pep, int kind, int stands_out) {
         pep->config.applied(pep->config.context, st->sealed, st->sealed_len, body, body_len);
     }
     pep->stood_out |= stands_out;
-    pp_emit_about(pep, stands_out ? PP_EV_INSTALL_WIDENED : PP_EV_INSTALL_APPLIED,
-                  stands_out ? PP_CAUSE_INSTALL_WIDENED : 0, (uint8_t)(kind + 1));
+    if (!pp_emit_about(pep, stands_out ? PP_EV_INSTALL_WIDENED : PP_EV_INSTALL_APPLIED,
+                       stands_out ? PP_CAUSE_INSTALL_WIDENED : 0, (uint8_t)(kind + 1)))
+        pep->unreported[kind] = (uint8_t)(stands_out ? 2 : 1); /* SI8, SI9: not sent, so still owed */
 }
 
 /* RC4, IS12: write the set part of `kind`, 0 when it took. A set in force whose event its apply owed (`unreported`)
@@ -1879,16 +2003,24 @@ void pp_pep_install_id(const pp_pep_machine *pep, uint8_t out[16]) {
 
 /* Make one signed record, its counter durable first (H3), and put it in the outbox. A PEP that holds an install
  * record, or lost the one it held, carries the type 3 entry of H10, with `subject` on the events it names. */
-static void pp_emit_about(pp_pep_machine *pep, uint8_t event, uint8_t cause, uint8_t subject);
+static int pp_emit_about(pp_pep_machine *pep, uint8_t event, uint8_t cause, uint8_t subject);
 static void pp_emit(pp_pep_machine *pep, uint8_t event, uint8_t cause) { pp_emit_about(pep, event, cause, 0); }
 
-static void pp_emit_about(pp_pep_machine *pep, uint8_t event, uint8_t cause, uint8_t subject) {
+static uint8_t pp_locked_cause(const pp_pep_machine *pep);
+static int pp_ceiling_lost(const pp_pep_machine *pep);
+
+static int pp_emit_about(pp_pep_machine *pep, uint8_t event, uint8_t cause, uint8_t subject) {
     static const char head[] = "DSSEv1 36 application/vnd.prismpath.dist-state ";
     uint8_t r[PP_RECORD_MAX], message[sizeof head + 8 + PP_RECORD_MAX];
+    if (event == PP_EV_BEAT && cause == 0) { /* SI7: a frozen or locked PEP says so in every beat, in its two bytes */
+        if (pep->locked) cause = pp_locked_cause(pep);
+        else if (pep->record_lost) cause = PP_CAUSE_INSTALL_LOST, subject = 0;
+        else if (pp_ceiling_lost(pep)) cause = PP_CAUSE_INSTALL_LOST, subject = PP_SET_CEILING + 1;
+    }
     pep->d.counter++;
     if (pep->d.provisioned) {
         pep->d.counter_reads = 1;
-        pp_persist(pep, PP_PART_COUNTER);
+        if (pp_persist(pep, PP_PART_COUNTER) != 0) return 0; /* SI9, H3: no record on a counter the store may not hold */
     }
     const pp_durable *d = &pep->d;
     uint8_t stream_hash[32];
@@ -1930,7 +2062,7 @@ static void pp_emit_about(pp_pep_machine *pep, uint8_t event, uint8_t cause, uin
         entry[19] = (uint8_t)low;
         entry[20] = (uint8_t)(low >> 8);
         int about = event == PP_EV_STAGED || event == PP_EV_REFUSED || event == PP_EV_ANSWERED ||
-                    event == PP_EV_INSTALL_APPLIED || event == PP_EV_INSTALL_WIDENED;
+                    event == PP_EV_INSTALL_APPLIED || event == PP_EV_INSTALL_WIDENED || event == PP_EV_BEAT;
         entry[21] = about ? subject : 0;
         for (int k = 0; k < 4; k++) {
             entry[22 + k] = (uint8_t)(d->floor_answers >> (8 * k));
@@ -1952,6 +2084,7 @@ static void pp_emit_about(pp_pep_machine *pep, uint8_t event, uint8_t cause, uin
         memcpy(pep->out[pep->n_out], r, signed_len + 64);
         pep->out_len[pep->n_out++] = signed_len + 64;
     }
+    return 1;
 }
 
 /* ------------------------------------------------------------------ the machine (pep.py) */
@@ -2246,8 +2379,10 @@ static void pp_open_install(pp_pep_machine *pep) {
     for (int k = 0; k < PP_SETS; k++) {
         const pp_install_slot *slot = &d->install.sets[k];
         pp_install_set *set = &d->sets[k];
-        if (k == PP_SET_CEILING && pp_ceiling_named_lost(d))
+        if (k == PP_SET_CEILING && pp_ceiling_named_lost(d)) {
             pep->set_lost[k] = 1; /* IS10: the mark says a ceiling was held and the record names none */
+            pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_INSTALL_LOST, (uint8_t)(k + 1)); /* SI7, case 322 */
+        }
         if (!slot->held) {
             if (set->has_held) { /* a withdrawal cut off after its record */
                 int owed = set->has_staged && memcmp(set->staged.envelope.envelope_id, slot->envelope_id, 32) == 0;
@@ -2272,6 +2407,29 @@ static void pp_open_install(pp_pep_machine *pep) {
         }
         pep->set_lost[k] = 1;
         pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_INSTALL_LOST, (uint8_t)(k + 1));
+    }
+}
+
+/* SI3: an anchor part whose witness does not count (another node's, or one no instance key signed) is one the PEP
+ * lost: locked, every mark set, nothing of it believed. An install part that is not the one the witness names, or that
+ * is gone while the witness names one, is a record lost (IS10). */
+static void pp_open_witness(pp_pep_machine *pep) {
+    pp_durable *d = &pep->d;
+    static const uint8_t zero[32];
+    if (d->setting_reads && !pp_witness_counts(pep)) {
+        pp_part_lost(d, PP_PART_ANCHOR, 0);
+        memset(&d->witness, 0, sizeof d->witness);
+        d->install_reads = d->has_install = 0; /* nothing the witness does not name is believed */
+    }
+    if (!d->setting_reads) return;
+    uint8_t digest[32];
+    pp_install_digest(d, digest);
+    int named = memcmp(digest, d->witness.record, 32) == 0 ||
+                (memcmp(d->witness.prior, zero, 32) != 0 && memcmp(digest, d->witness.prior, 32) == 0);
+    if (!d->install_reads && memcmp(d->witness.record, zero, 32) != 0) d->install_mark = 1;
+    if (d->install_reads && !named) {
+        d->install_reads = d->has_install = 0;
+        d->install_mark = 1;
     }
 }
 
@@ -2305,6 +2463,7 @@ int pp_pep_open(pp_pep_machine *pep, const pp_config *config, const pp_durable *
         pep->d.n_floor_ids = 0;
     }
     if (pep->locked) pep->d.has_active = pep->d.has_previous = pep->d.has_staged = pep->d.has_pending = 0;
+    pp_open_witness(pep);
     if (!pep->d.setting_reads) pep->locked = 1;
     else if (pep->d.expiry_hold != config->expiry_hold) return -1; /* X10 */
     uint8_t id[32];
@@ -2441,6 +2600,10 @@ static uint8_t pp_next_record(const pp_pep_machine *pep, const pp_install_anchor
     memcpy(part.domain, in->domain, 32);
     *has = 1;
     if (held == NULL) {
+        /* SI5: over a record no copy of which is taken, each install sequence starts at the witness's floor */
+        const pp_witness *w = &pep->d.witness;
+        if (part.trust_seq < w->floors[3]) return PP_CAUSE_TRUST_REPLAY;
+        for (int k = 0; k < PP_SETS; k++) part.sets[k].seq = w->floors[k];
         *out = part;
         *keeps = 0;
         return PP_CAUSE_NONE;
@@ -2678,7 +2841,12 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
         if (!keeps || !has) d->sets[k].has_held = 0;
         d->sets[k].has_staged = d->sets[k].has_change = 0;
     }
+    /* SI2, SI5: the witness and its floors stay, and over a record no copy of which is taken a ceiling the mark says was
+     * held stays lost while its sequence starts at a floor above 0 */
+    pp_witness witness = d->witness;
+    int over_lost = pp_kept_record(pep) == NULL, ceiling_marked = d->ceiling_mark;
     memset(d, 0, offsetof(pp_durable, sets)); /* the held statements, the last member, stay where they are */
+    d->witness = witness;
     d->provisioned = d->setting_reads = d->trust_reads = d->floor_reads = d->counter_reads = 1;
     d->install_reads = d->rates_reads = 1;
     for (int k = 0; k < PP_SETS; k++) d->set_reads[k] = 1;
@@ -2703,12 +2871,17 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
     pep->record_lost = pep->domain_lost = 0;
     for (int k = 0; k < PP_SETS; k++) {
         pep->set_lost[k] = has && keeps ? lost[k] && next.sets[k].held : 0;
-        if (has && !keeps) memset(&d->install.sets[k], 0, sizeof d->install.sets[k]);
+        if (has && !keeps) {
+            long long floor = over_lost ? next.sets[k].seq : 0;
+            memset(&d->install.sets[k], 0, sizeof d->install.sets[k]);
+            d->install.sets[k].seq = floor; /* SI5: from the witness's floor, 0 after a key set that shares none */
+        }
     }
     /* IS10: a ceiling dropped for another domain stays lost after a provisioning that keeps the record, as
      * Installed.named_lost reads it, until a ceiling at a new seq is applied */
-    int ceiling_dropped = has && keeps && lost[PP_SET_CEILING] && !next.sets[PP_SET_CEILING].held &&
-                          next.sets[PP_SET_CEILING].seq > 0;
+    int ceiling_dropped = (has && keeps && lost[PP_SET_CEILING] && !next.sets[PP_SET_CEILING].held &&
+                           next.sets[PP_SET_CEILING].seq > 0) ||
+                          (has && over_lost && ceiling_marked && d->install.sets[PP_SET_CEILING].seq > 0);
     if (ceiling_dropped) pep->set_lost[PP_SET_CEILING] = 1;
     d->ceiling_mark = has && (d->install.sets[PP_SET_CEILING].held || ceiling_dropped);
     pep->locked = pep->held = 0;
@@ -3180,8 +3353,9 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
             pep->config.applied(pep->config.context, st->sealed, st->sealed_len, body, body_len);
         }
         pep->stood_out |= stands_out;
-        pp_emit_about(pep, stands_out ? PP_EV_INSTALL_WIDENED : PP_EV_INSTALL_APPLIED,
-                      stands_out ? PP_CAUSE_INSTALL_WIDENED : 0, subject);
+        if (!pp_emit_about(pep, stands_out ? PP_EV_INSTALL_WIDENED : PP_EV_INSTALL_APPLIED,
+                           stands_out ? PP_CAUSE_INSTALL_WIDENED : 0, subject))
+            pep->unreported[kind] = (uint8_t)(stands_out ? 2 : 1); /* SI8, SI9: not sent, so still owed */
     }
     if (lapses) pp_lapse(pep, PP_CAUSE_ABOVE_CEILING); /* CL3, as under R5 */
     else if (kind == PP_SET_FALLBACK && (before || pp_fallback_decides(pep))) pp_runtime(pep); /* FB8 */
@@ -4018,9 +4192,11 @@ typedef struct {
     const uint8_t *q;
     size_t n, i;
     int ok;
+    pp_sha_stream *h; /* SI2: packing into a hash, not into bytes */
 } pp_io;
 
 static void pp_io_bytes(pp_io *io, void *data, size_t len) {
+    if (io->h) { if (io->ok) { pp_sha_stream_update(io->h, (const uint8_t *)data, len); io->i += len; } return; }
     if (!io->ok || io->i + len > io->n) { io->ok = 0; return; }
     if (io->p) memcpy(io->p + io->i, data, len);
     else memcpy(data, io->q + io->i, len);
@@ -4157,6 +4333,7 @@ static void pp_io_part(pp_io *io, pp_durable *d, int part) {
         pp_io_bytes(io, &d->ceiling_mark, sizeof(int));
         pp_io_bytes(io, &d->legacy_all, sizeof(int));
         pp_io_array(io, d->legacy, &d->n_legacy, 16, PP_LEGACY_STREAMS);
+        pp_io_bytes(io, &d->witness, sizeof d->witness); /* SI2 */
         break;
     case PP_PART_COUNTER:
         pp_io_bytes(io, &d->counter, sizeof d->counter);
@@ -4258,8 +4435,22 @@ static void pp_io_part(pp_io *io, pp_durable *d, int part) {
     }
 }
 
+/* SI2: the SHA-256 of `part` as packed, the anchor part with a signature of zeros, which is what the witness binds. */
+static void pp_part_digest(pp_durable *d, int part, uint8_t out[32]) {
+    static const uint8_t none[1];
+    pp_sha_stream h;
+    pp_sha_stream_init(&h);
+    uint8_t sig[64];
+    memcpy(sig, d->witness.sig, 64);
+    if (part == PP_PART_ANCHOR) memset(d->witness.sig, 0, 64);
+    pp_io io = {(uint8_t *)none, NULL, 0, 0, 1, &h}; /* p set, so nothing is read back */
+    pp_io_part(&io, d, part);
+    memcpy(d->witness.sig, sig, 64);
+    pp_sha_stream_final(&h, out);
+}
+
 size_t pp_durable_pack(const pp_durable *d, int part, uint8_t *out, size_t room) {
-    pp_io io = {out, NULL, room, 0, 1};
+    pp_io io = {out, NULL, room, 0, 1, NULL};
     pp_io_part(&io, (pp_durable *)d, part); /* packing only reads d */
     return io.ok ? io.i : 0;
 }
@@ -4304,7 +4495,7 @@ int pp_durable_unpack(pp_durable *out, int part, const uint8_t *bytes, size_t le
         pp_part_lost(out, part, 1);
         return 0;
     }
-    pp_io io = {NULL, bytes, len, 0, 1};
+    pp_io io = {NULL, bytes, len, 0, 1, NULL};
     pp_io_part(&io, out, part);
     if (!io.ok || io.i != len) {
         pp_part_lost(out, part, 0);
@@ -4319,6 +4510,33 @@ int pp_durable_unpack(pp_durable *out, int part, const uint8_t *bytes, size_t le
     case PP_PART_RATES: out->rates_reads = 1; break;
     }
     return 0;
+}
+
+int pp_durable_unpack_anchor(pp_durable *out, const uint8_t *const bytes[], const size_t lens[], size_t n,
+                             const uint8_t instance_seed[32]) {
+    uint8_t seed[32], secret[64], public_key[32];
+    memcpy(seed, instance_seed, 32);
+    crypto_ed25519_key_pair(secret, public_key, seed);
+    crypto_wipe(secret, sizeof secret);
+    int best = -1, first = -1, held = 0;
+    uint64_t best_gen = 0;
+    for (size_t k = 0; k < n; k++) {
+        if (bytes[k] == NULL) continue;
+        held = 1;
+        if (pp_durable_unpack(out, PP_PART_ANCHOR, bytes[k], lens[k]) != 0) continue;
+        if (first < 0) first = (int)k;
+        if (pp_witness_counts_for(out, public_key) && (best < 0 || out->witness.gen > best_gen)) {
+            best = (int)k;
+            best_gen = out->witness.gen;
+        }
+    }
+    if (!held) return pp_durable_unpack(out, PP_PART_ANCHOR, NULL, 0);
+    int pick = best >= 0 ? best : first; /* no copy counts: the first that reads, which the start then finds lost */
+    if (pick < 0) {
+        (void)pp_durable_unpack(out, PP_PART_ANCHOR, (const uint8_t *)"", 0);
+        return -1;
+    }
+    return pp_durable_unpack(out, PP_PART_ANCHOR, bytes[pick], lens[pick]);
 }
 
 void pp_durable_held(pp_durable *d, int held) {

@@ -930,7 +930,7 @@ class Run:
         or a reseal was interrupted)."""
         with _locked(self.dir / LOCK):
             entries = self._entries()
-            present = [(self.dir / name).exists() for name in core_evidence.FILES]
+            present = [(self.dir / name).exists() for name in core_evidence.files_of(self.dir)]
             if not any(present):
                 seal = "unsealed"
             elif not all(present):
@@ -952,7 +952,7 @@ class Run:
         return b"".join(canon2.dumps(e["receipt"]) + b"\n" for e in entries)
 
     def _sealed_matches(self, entries) -> bool:
-        files = [self.dir / name for name in core_evidence.FILES]
+        files = [self.dir / name for name in core_evidence.files_of(self.dir)]
         if not all(f.exists() for f in files):
             return False
         return (self.dir / "receipts.jsonl").read_bytes() == self._receipt_bytes(entries)
@@ -967,6 +967,8 @@ class Run:
             if self._sealed_matches(entries):
                 return canon2.loads((self.dir / "run.json").read_bytes().rstrip(b"\n"))
             image = (self.dir / IMAGE).read_bytes()
+            if (Path(keys) / "dist" / "anchor.json").is_file() and not (Path(keys) / "authority.key").exists():
+                return self._seal_stream(Path(keys), entries, image, time_us, decider)
             authority_key, authority_pub, instance_key, instance_pub = core_evidence.ensure_keys(Path(keys))
             instance = root_statement.InstanceKey.load(str(instance_key))
             authority_id = core_evidence.sha256_hex(authority_pub.read_bytes())
@@ -1003,18 +1005,110 @@ class Run:
             _fsync_dir(self.dir)
             return manifest
 
+    def _seal_stream(self, home: Path, entries, image: bytes, time_us, decider: str) -> Dict[str, Any]:
+        """SI10: seal a run of a home that follows a stream, which holds no authority key (K2). The root statement is
+        signed by the home's instance key, and the image attestation is the sealed `policy.core` envelope of the
+        release whose body is the run's image, read from the home's PEP store. A run whose image no envelope there
+        holds stays open, since nothing the anchor signed can attest it."""
+        from prismpath.ledgers import root_statement
+        sealed, install = _sealed_policy_core(home, image), False
+        if sealed is None:
+            sealed, install = _sealed_floor(home, image), True     # a floor answered run (SI10, RC4)
+        if sealed is None:
+            raise RunError(f"session {self.session}: no release the home holds names this run's image, so the run "
+                           f"stays open")
+        instance = root_statement.InstanceKey.load(str(home / "instance.key"))
+        anchor = (home / "dist" / "anchor.json").read_bytes()
+        receipts = self._receipt_bytes(entries)
+        case = {"id": self.session, "image": image, "readings": [bytes.fromhex(e["reading"]) for e in entries]}
+        out: Dict[str, bytes] = {}
+        tmp_cases = self.dir / "cases.jsonl.tmp"
+        core_evidence.write_cases([case], tmp_cases)
+        out["cases.jsonl"] = tmp_cases.read_bytes()
+        tmp_cases.unlink()
+        out["images.jsonl"] = core_evidence.release_attestation(self.session, image, sealed, install=install)
+        leaves = [core_evidence.sha256_hex(e) for e in receipts.split(b"\n")[:-1]]
+        manifest = {"format": core_evidence.RUN_FORMAT, "decider": decider, "cases": 1, "receipts": len(leaves),
+                    "excluded": [], "cases_sha256": core_evidence.sha256_hex(out["cases.jsonl"]),
+                    "images_sha256": core_evidence.sha256_hex(out["images.jsonl"]),
+                    "authority_key_id": core_evidence.sha256_hex(anchor), "instance_key_id": instance.key_id}
+        manifest_bytes = canon2.dumps(manifest)
+        out["run.json"] = manifest_bytes + b"\n"
+        out["receipts.jsonl"] = receipts
+        out["anchor.json"] = anchor
+        out["instance.pub"] = (home / "instance.pub").read_bytes()
+        statement = core_evidence.make_root_statement(
+            instance, root_statement.merkle_root(leaves), len(leaves), manifest_bytes, time_us=time_us)
+        out["receipts.roots.jsonl"] = canon2.dumps(statement) + b"\n"
+        for name in core_evidence.STREAM_FILES:
+            if name != "receipts.roots.jsonl":
+                _write_durable(self.dir / name, out[name])
+        _write_durable(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
+        _fsync_dir(self.dir)
+        return manifest
+
     def verify(self, keys: Path, oracle=None, replay=None, seal: bool = True) -> Dict[str, Any]:
         """Seal if the run is open or stale (recovery), then verify it with `core_evidence.verify`: every
         receipt replayed, both keys pinned. With `seal=False` the run is verified as it stands."""
         if seal:
             self.seal(keys)
+        stream = (Path(keys) / "dist" / "anchor.json").is_file() and not (Path(keys) / "authority.pub").exists()
         with _locked(self.dir / LOCK):
-            result = core_evidence.verify(self.dir, sample=None, pin_authority=Path(keys) / "authority.pub",
-                                          pin_instance=Path(keys) / "instance.pub", replay=replay)
+            result = core_evidence.verify(
+                self.dir, sample=None, pin_instance=Path(keys) / "instance.pub", replay=replay,
+                **({"pin_anchor": Path(keys) / "dist" / "anchor.json"} if stream
+                   else {"pin_authority": Path(keys) / "authority.pub"}))
         result["observations"] = self.verify_observations()      # raises RunCorrupt on a damaged or unbound one
         result["outcomes"] = self.verify_outcomes()               # the same for the outcomes file
         result["bound"] = self.bound_digests()                    # the route table and host list digests, outside the root
         return result
+
+
+def _sealed_floor(home: Path, image: bytes):
+    """SI10: the sealed install statement of the action floor the home's PEP holds whose `policy.core` body is
+    `image`, else None. The kind is read from the home's anchor."""
+    from prismpath.distribution import install, kinds
+    from prismpath.distribution.trust import read_anchor
+    dist = Path(home) / "dist"
+    try:
+        kind = read_anchor((dist / "anchor.json").read_bytes()).target
+        held = install.load_installed(str(dist), kind).held(install.FLOOR)
+    except Exception:  # noqa: BLE001 - no floor that reads, nothing attests the image
+        return None
+    if held is None or "policy.core" not in held.statements or held.bodies.get("policy.core") != image:
+        return None
+    _envelope_id, sealed_name, _body_name = held.statements["policy.core"]
+    for directory in (dist / "install" / "blobs", dist / "install-copy" / "blobs"):
+        try:
+            sealed = (directory / sealed_name).read_bytes()
+        except OSError:
+            continue
+        if core_evidence.sha256_hex(sealed) == sealed_name:
+            return sealed
+    return None
+
+
+def _sealed_policy_core(home: Path, image: bytes):
+    """SI10: the sealed `policy.core` envelope the home's PEP holds, active or kept, whose body is `image`, else None."""
+    from prismpath.distribution.envelope import read as read_envelope, unseal
+    from prismpath.distribution.kinds import Refused
+    dist = Path(home) / "dist"
+    want = core_evidence.sha256_hex(image)
+    try:
+        doc = canon2.loads((dist / "active.json").read_bytes())
+    except Exception:  # noqa: BLE001 - no active record, nothing attests the image
+        return None
+    for release in (doc.get("release"), doc.get("previous")):
+        held = (release or {}).get("held", {}).get("policy.core")
+        if not held:
+            continue
+        try:
+            sealed = (dist / "blobs" / held["sealed"]).read_bytes()
+            if read_envelope(unseal(sealed)[0]).body_sha256 == want:
+                return sealed
+        except (OSError, Refused, KeyError, TypeError, ValueError):
+            continue
+    return None
 
 
 class RunStore:
