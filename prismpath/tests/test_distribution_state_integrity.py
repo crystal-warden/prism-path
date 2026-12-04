@@ -352,10 +352,10 @@ def test_case_335_a_record_whose_counter_write_fails_is_not_sent(tmp_path, monke
 
 
 @MAKES
-def test_an_anchor_with_no_install_part_never_clears_a_lost_record_or_ceiling(tmp_path, monkeypatch, make):
-    """P4, CL4, SI5, IS10. An anchor with no install part is refused while the install record is lost or while the
-    witness or marks say a ceiling was held (ceiling mark set or ceiling floor above 0), whether or not any set is
-    held. A release outside the ceiling stays `dist:install-lost` before and after a restart."""
+def test_case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_ceiling(tmp_path, monkeypatch, make):
+    """case_343: P4, CL4, SI5, IS10. An anchor with no install part is refused while the install record is lost or
+    while the witness or marks say a ceiling was held (ceiling mark set or ceiling floor above 0), whether or not any
+    set is held. A release outside the ceiling stays `dist:install-lost` before and after a restart."""
     from prismpath.distribution.pep import PepRefused
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
 

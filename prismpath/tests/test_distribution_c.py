@@ -3495,9 +3495,9 @@ def test_case_328_an_older_anchor_on_one_medium_never_wins_over_a_newer_one_on_t
     assert _refused(out[9])[0] == "dist:above-ceiling"
 
 
-def test_an_anchor_with_no_install_part_never_clears_a_lost_record_or_ceiling(host_check, tmp_path, monkeypatch):
-    """P4, CL4, SI5, IS10, the mesh half. An anchor with no install part is refused with dist:target-mismatch while
-    the install record is lost or while the witness or marks say a ceiling was held (ceiling mark set or ceiling
+def test_case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_ceiling(host_check, tmp_path, monkeypatch):
+    """case_343: P4, CL4, SI5, IS10, the mesh half. An anchor with no install part is refused with dist:target-mismatch
+    while the install record is lost or while the witness or marks say a ceiling was held (ceiling mark set or ceiling
     floor above 0), whether or not any set is held. A release outside the ceiling stays dist:install-lost before and
     after a restart."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))

@@ -516,11 +516,11 @@ fn case_342_a_floor_answered_runs_attestation_counts_under_the_anchors_install_k
     assert!(!counts(&field("by_other")), "signed by another key it does not");
 }
 
-/// P4, CL4, SI5, IS10: an anchor with no install part is refused while the install record is lost or while the
-/// witness or marks say a ceiling was held (ceiling mark set or ceiling floor above 0), whether or not any set is
+/// case_343: P4, CL4, SI5, IS10. An anchor with no install part is refused while the install record is lost or while
+/// the witness or marks say a ceiling was held (ceiling mark set or ceiling floor above 0), whether or not any set is
 /// held. A release outside the ceiling stays `dist:install-lost` before and after a restart.
 #[test]
-fn an_anchor_with_no_install_part_never_clears_a_lost_record_or_ceiling() {
+fn case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_ceiling() {
     let bare = anchor2_checked(&["A"], "C", None);
 
     // 1. Held ceiling + lose both record copies + restart -> bare anchor refused, release outside ceiling refused.

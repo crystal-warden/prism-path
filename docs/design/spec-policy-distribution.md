@@ -1293,7 +1293,9 @@ a key in a role it does not know keeps it and never counts it (K4), which is why
 writes one there. A `/1` anchor, or a `/2` anchor with no `install` member, that reaches a PEP holding an
 install record replaces the trust store only. The install record, its keys, its sets and its sequences
 stay as they are, and the anchor's keys are still checked pairwise against the held and the retired
-install and operator keys (P2 step 3). A PEP refuses an anchor whose `domain` is not the hash of the
+install and operator keys (P2 step 3). An anchor with no install part is refused while the install record
+is lost or while the witness or marks say a ceiling was held (the ceiling mark is set or the ceiling
+sequence floor is above 0), whether or not any set is held (CL4, SI5). A PEP refuses an anchor whose `domain` is not the hash of the
 domain it was built with. The engineer may put install statements on the PEP in step 3 with the anchor,
 and section 21 gives their rules. P3 resets nothing of an install statement. A provisioning never lowers
 an install `seq` or the install trust sequence, starts them again only with a disjoint install key set
@@ -2148,6 +2150,7 @@ start, at V11, at the sealing tool and at the controller.
 | 340 | An `agent` home's action floor is replaced in the middle of a session, then the hook and the MCP proxy ask it | each answered by the new floor in its own run, and the file records only answers in force | SI11, AF1 | P |
 | 341 | An `agent` home's egress floor allows a host with no rate, then its receipt cannot be written, and the MCP proxy's floor cannot be asked | the receipt names the host, then the tunnel refused and the call refused, never decided by the release unseen | SI11, AF1 | P |
 | 342 | An `agent` home that follows a stream answers a call on its action floor and ends the session, then its floor run is verified by `prismpath agent verify` and the Rust core evidence verifier, and so are copies whose attestation the authority keys signed in place of the install keys and whose statement another install key signed | the floor run sealed with the floor's install statement as its attestation and reported verified, then each copy refused | SI10, RC4 | P R |
+| 343 | A `host` and a `mesh` PEP that held a ceiling lose both copies of their install record, start, and are provisioned with an anchor carrying no install part, then sent a release outside the ceiling. A second pair lose only their install record with no ceiling held, start, and are given the same anchor. A third pair hold a ceiling (and then withdraw it, leaving the ceiling floor above 0) with the record intact, and are given the same anchor | refused at provisioning each time with the same refusal as for a record of another domain, the ceiling stays lost and the release outside it is `dist:install-lost` before and after a restart, never committed | P4, CL4, SI5, IS10 | P R C |
 
 Cases 311 to 321 are specified and not yet built. Cases 326 to 341 are the state integrity of section 21.8, and each
 stays on the open list until every implementation its row names has its tests. The trace test keeps them on an open cases list that only shrinks, and a case leaves it when every implementation its row names has tests for it.
@@ -2717,7 +2720,8 @@ of the dropped one is known. Nothing staged in the old domain is staged after th
 writes that nothing is staged before it writes the new record, so no cut between the two brings a staged
 statement back. Only a provisioning with an anchor whose install part names the
 PEP's own domain replaces the record, and one with no install part is refused while the record is of another
-domain. So the
+domain, while the install record is lost, or while the witness or marks say a ceiling was held (the ceiling
+mark is set or the ceiling sequence floor is above 0), whether or not any set is held (P4, SI5). So the
 domain a PEP decides in is the one the engineer installed it with. On a kind that can decide, the
 engineer writes the ceiling's `policy.core` with the grammar the PEP may be sent, and the owner decided
 on 2026-11-25 that it states that grammar explicitly. Its `fields` define every field a release or an
@@ -2948,7 +2952,10 @@ copies of the record, then the witness again with `prior` empty. A mark is writt
 file. So a write that does not take leaves a record the witness names, and a start finds the PEP as it was or as it
 became. The second witness write that does not take leaves `prior` named until the next write.
 
-**SI5.** A provisioning over a record no copy of which is taken. It is refused with `dist:trust-replay` when its
+**SI5.** A provisioning over a record no copy of which is taken. An anchor with no install part is refused while the
+install record is lost or while the witness or marks say a ceiling was held (the ceiling mark is set or the ceiling
+sequence floor is above 0), whether or not any set is held, with the same refusal as for a record of another domain
+(P4, CL4). A provisioning with an install part is refused with `dist:trust-replay` when its
 install trust sequence is below the witness's `install.trust` floor. Each install sequence of the record it leaves
 starts at the witness's floor of its kind, not at 0, whatever key set it brings. So a set the old keys signed at or
 below the floor is `dist:seq-replay`, a superseded ceiling or fallback policy never applies again, and a ceiling the
@@ -3018,4 +3025,4 @@ Evidence layer and are held as any run's receipts are. These rules apply.
 6. Every egress floor receipt names its host. A floor that cannot be asked or whose receipt cannot be written refuses
    the call it was asked about, in the egress proxy and in the MCP proxy. It is never silent.
 
-Cases 326 to 342 test this part.
+Cases 326 to 343 test this part.
