@@ -103,19 +103,21 @@ def test_the_parse_point_never_raises():
 
 
 # ----------------------------------------------------------------------------------- the tests point
-OK_LINE = "print('1 passed in 0.01s')\n"
+OK_TEST = "def test_ok():\n    assert True\n"
 
 
-def _project(tmp_path, body):
+def _project(tmp_path, test_body=OK_TEST, mod_body="VALUE = 1\n"):
     root = tmp_path / "proj"
     (root / "pkg").mkdir(parents=True)
-    (root / "pkg" / "mod.py").write_text("VALUE = 1\n")
-    (root / "check.py").write_text(body)
+    (root / "pkg" / "__init__.py").write_text("")
+    (root / "pkg" / "mod.py").write_text(mod_body)
+    (root / "tests").mkdir()
+    (root / "tests" / "test_mod.py").write_text(test_body)
     return root
 
 
 def _config(timeout=30, **kwargs):
-    return TestConfig(command=[sys.executable, "check.py"], timeout=timeout, **kwargs)
+    return TestConfig(command=[sys.executable, "-m", "pytest", "-q"], timeout=timeout, **kwargs)
 
 
 def _never(change):
@@ -127,7 +129,7 @@ def _always(change):
 
 
 def test_a_point_that_is_not_asked_runs_nothing_and_reads_not_run(tmp_path):
-    root = _project(tmp_path, "raise SystemExit(1)\n")
+    root = _project(tmp_path, "def test_fail():\n    assert False\n")
     assert ProjectTests(root, _config(), _never).facts(_edit("a\n", "b\n"), 0.1).readings == {"tests_pass": "not_run"}
 
 
@@ -137,8 +139,7 @@ def test_should_run_is_required():
 
 
 def test_the_tests_run_on_a_copy_with_the_edit_applied(tmp_path):
-    root = _project(tmp_path, "import sys\nsys.path.insert(0, '.')\nfrom pkg import mod\n"
-                              "if mod.VALUE == 2:\n    print('1 passed in 0.01s')\nelse:\n    raise SystemExit(1)\n")
+    root = _project(tmp_path, "from pkg import mod\n\ndef test_value():\n    assert mod.VALUE == 2\n")
     point = ProjectTests(root, _config(), _always)
     assert point.facts(_edit("VALUE = 1\n", "VALUE = 2\n"), 0.1).readings == {"tests_pass": "true"}
     assert point.facts(_edit("VALUE = 1\n", "VALUE = 3\n"), 0.1).readings == {"tests_pass": "false"}
@@ -147,21 +148,23 @@ def test_the_tests_run_on_a_copy_with_the_edit_applied(tmp_path):
 
 def test_an_exit_of_zero_without_a_pass_summary_is_false(tmp_path):
     for number, body in enumerate(("pass\n", "print('0 passed in 0.01s')\n", "print('1 passed, 1 failed in 0.01s')\n",
-                 "print('1 passed, 1 error in 0.01s')\n", "import os\nprint('1 passed')\nprint('done')\n")):
-        root = _project(tmp_path / str(number), body)
-        assert ProjectTests(root, _config(), _always).facts(_edit("a", "b"), 0.1).readings == {"tests_pass": "false"}
+                 "print('1 passed, 1 error in 0.01s')\n", "print('1 passed in 0.01s')\nprint('done')\n")):
+        root = _project(tmp_path / str(number))
+        (root / "check.py").write_text(body)
+        cfg = TestConfig(command=[sys.executable, "check.py"], timeout=30)
+        assert ProjectTests(root, cfg, _always).facts(_edit("a", "b"), 0.1).readings == {"tests_pass": "false"}
 
 
 @pytest.mark.parametrize("relative", ["conftest.py", "pkg/conftest.py", "tests/test_a.py", "pkg/test_x.py", "pkg/x_test.py",
                                       "pytest.ini", "pyproject.toml", "sitecustomize.py", ".hidden.py"])
 def test_an_edit_to_a_test_file_or_configuration_is_not_run(tmp_path, relative):
-    root = _project(tmp_path, OK_LINE)
+    root = _project(tmp_path)
     evidence = ProjectTests(root, _config(), _always).facts(_edit("a", "b", relative=relative), 0.1)
     assert evidence.readings == {"tests_pass": "false"} and "test file" in evidence.why
 
 
 def test_every_way_the_tests_cannot_be_run_reads_false(tmp_path):
-    root = _project(tmp_path, "import time\ntime.sleep(30)\n")
+    root = _project(tmp_path, "import time\ndef test_slow():\n    time.sleep(30)\n")
     gate = _always
     cases = [
         ProjectTests(root, _config(timeout=1), gate).facts(_edit("a", "b"), 0.1),            # a timeout
@@ -180,7 +183,7 @@ def test_every_way_the_tests_cannot_be_run_reads_false(tmp_path):
 
 
 def test_an_edit_cannot_be_written_through_a_link_into_the_project_or_outside_it(tmp_path):
-    root = _project(tmp_path, OK_LINE)
+    root = _project(tmp_path)
     (root / ".venv" / "lib").mkdir(parents=True)
     (root / ".venv" / "lib" / "site.py").write_text("ORIGINAL\n")
     outside = tmp_path / "outside"
@@ -197,7 +200,7 @@ def test_an_edit_cannot_be_written_through_a_link_into_the_project_or_outside_it
 
 def test_the_command_gets_a_minimal_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("A5_SECRET_MARKER", "leak")
-    body = "import os\nprint('1 passed in 0.01s' if 'A5_SECRET_MARKER' not in os.environ else 'leaked')\n"
+    body = "import os\ndef test_env():\n    assert 'A5_SECRET_MARKER' not in os.environ\n"
     root = _project(tmp_path, body)
     assert ProjectTests(root, _config(), _always).facts(_edit("a", "b"), 0.1).readings == {"tests_pass": "true"}
     assert ProjectTests(root, _config(inherit_env=True), _always).facts(_edit("a", "b"), 0.1).readings == {"tests_pass": "false"}
@@ -206,7 +209,7 @@ def test_the_command_gets_a_minimal_environment(tmp_path, monkeypatch):
 def test_a_project_too_big_to_copy_reads_false(tmp_path, monkeypatch):
     from prismpath.information import projecttests as pt
     monkeypatch.setattr(pt, "MAX_COPY_FILES", 1)
-    root = _project(tmp_path, OK_LINE)
+    root = _project(tmp_path)
     assert ProjectTests(root, _config(), _always).facts(_edit("a", "b"), 0.1).readings == {"tests_pass": "false"}
 
 

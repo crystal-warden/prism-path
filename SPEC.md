@@ -652,7 +652,11 @@ Normatively, as follows.
   and `prismpath policy compile --target agent` refuses it, on the line of the field, unless it is given `--point`. A policy
   that allows a reading with `tests_pass` at `not_run` that it refuses at `false` is refused too. `tests_pass` true is never enough
   alone, and the five facts were proven together with `reaches_protected` and `unknown_reason`, so a policy that reads them should also
-  require `zone_reach == "none"`. `policy.points` names exactly the points whose fields the rules declare: the agent
+  require `zone_reach == "none"`. For `tests_pass` to read `true`, the edit may not touch a test file or test configuration, and the
+  runner puts a secret failing canary test in the scratch copy. The run must exit 1 with only the canary failed, pass the exact test
+  ids collected on the unedited copy, and match a junit xml file in the scratch directory against the summary line and exit code. The
+  code under test runs in the same process, so these checks raise the cost of a forgery and do not remove it. An edit that special
+  cases a test's exact inputs is not caught either. `policy.points` names exactly the points whose fields the rules declare: the agent
   kind builds every policy with the points its image's evidence fields name, so the `policy.core` itself carries them,
   and the sealing tool and an agent home refuse a manifest whose `policy.points` names more or fewer. A policy built so
   from its image alone is held to the same check of its rules over evidence fields (below) as the compile holds it.
