@@ -67,6 +67,7 @@ prismpath-hotswap-rs/tests/fixtures/host_trace.json
 prismpath-hotswap-rs/tests/fixtures/hotswap.json
 prismpath-hotswap-rs/tests/fixtures/install_larger.json
 prismpath-hotswap-rs/tests/fixtures/receipts.json
+prismpath-hotswap-rs/tests/fixtures/stream_floor_run.json
 prismpath-hotswap-rs/tests/fixtures/stream_run.json
 prismpath-hotswap-rs/tests/parity_dump.rs
 prismpath-hotswap-rs/tests/test_cause_names.rs

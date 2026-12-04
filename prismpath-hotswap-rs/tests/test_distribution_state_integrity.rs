@@ -489,3 +489,29 @@ fn case_336_a_stream_homes_release_attestation_counts_under_the_anchor_alone() {
     assert!(counts(&field("sealed")), "the committed release counts under the anchor's keys");
     assert!(!counts(&field("forged")), "the same envelope signed by another key does not");
 }
+
+/// case_342: SI10, RC4, the Rust half. A floor answered run of a stream home attests its image with the action
+/// floor's `install.floor` statement. Its signatures count at the install threshold of the install keys the anchor
+/// pins and its `policy.core` body is the run's image, and the same statement signed by the authority key, or by
+/// another key, does not count. These are the checks the core evidence example makes of such a run, on the
+/// attestation the Python home wrote (tests/fixtures/stream_floor_run.json).
+#[test]
+fn case_342_a_floor_answered_runs_attestation_counts_under_the_anchors_install_keys_alone() {
+    use prismpath_hotswap_rs::dist::{envelope, install, trust, ArtifactKind};
+    let raw = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/stream_floor_run.json")).unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let field = |name: &str| hex::decode(doc[name].as_str().unwrap()).unwrap();
+    let (anchor, image) = (field("anchor"), field("image"));
+    let part = trust::read_anchor(&anchor).unwrap().install.expect("the anchor pins install keys");
+    let counts = |sealed: &[u8]| {
+        let (bytes, entries) = envelope::unseal(sealed).unwrap();
+        let read = envelope::read(bytes).unwrap();
+        assert_eq!(read.artifact, ArtifactKind::InstallFloor);
+        assert!(install::install_meta(&read).is_some_and(|meta| meta.as_name == install::AsName::Artifact(ArtifactKind::PolicyCore)));
+        assert_eq!(read.body_sha256.to_string(), prismpath_hotswap_rs::sha256_hex(&image));
+        part.counting(&entries, &envelope::signed_message(bytes)).cause.is_none()
+    };
+    assert!(counts(&field("sealed")), "the floor's install statement counts under the anchor's install keys");
+    assert!(!counts(&field("by_authority")), "signed by the authority key it does not");
+    assert!(!counts(&field("by_other")), "signed by another key it does not");
+}

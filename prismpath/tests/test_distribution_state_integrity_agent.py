@@ -44,7 +44,7 @@ def _release_home(tmp_path, monkeypatch):
     return home_dir, point, project
 
 
-def forge_attestation(run_dir, copy, home_dir) -> None:
+def forge_attestation(run_dir, copy, home_dir, signer: str = "Z") -> None:
     """A copy of the run at `copy` whose image attestation another key signed, sealed again whole with the home's own
     instance key, as a writer holding that key could. Only the attestation check can refuse it (SI10)."""
     from prismpath.distribution import envelope as env
@@ -53,7 +53,7 @@ def forge_attestation(run_dir, copy, home_dir) -> None:
     shutil.copytree(run_dir, copy)
     attestation = canon2.loads((copy / "images.jsonl").read_bytes().rstrip(b"\n"))
     envelope_bytes, _entries = env.unseal(bytes.fromhex(attestation["sealed"]))
-    attestation["sealed"] = env.seal(envelope_bytes, [_dist.GEN.test_key("Z")]).hex()
+    attestation["sealed"] = env.seal(envelope_bytes, [_dist.GEN.test_key(signer)]).hex()
     images = canon2.dumps(attestation) + b"\n"
     (copy / "images.jsonl").write_bytes(images)
     manifest = canon2.loads((copy / "run.json").read_bytes().rstrip(b"\n"))
@@ -227,3 +227,27 @@ def test_case_341_the_egress_floor_names_its_host_and_never_goes_silent(tmp_path
     governor = mcp_proxy.Governor(home_dir, None, "m1", project, str(project))
     outcome = governor.decide({"name": "read_file", "arguments": {"path": str(project / "a.txt")}})
     assert outcome.failure is not None and outcome.kind != "allow"
+
+
+def test_case_342_a_floor_answered_run_is_sealed_with_the_floors_install_statement(tmp_path, monkeypatch):
+    """case_342: SI10, RC4. An `agent` home that follows a stream answers a call on its action floor and ends the
+    session. Its floor run is sealed with the floor's install statement as the image attestation, and `prismpath agent
+    verify` reports every run verified, none open. A copy whose statement the authority key signed in place of the
+    install keys, and one another key signed, each sealed again whole with the instance key, are refused."""
+    home_dir, floor, project = _floor_home(tmp_path, monkeypatch)
+    assert _hook(home_dir, tmp_path, project, "s1")["hookSpecificOutput"]["permissionDecision"] == "allow"
+    _hook(home_dir, tmp_path, project, "s1", "SessionEnd")
+    run_dir = home_dir / commands.RUNS_DIR / commands.floor_session("s1")
+    attestation = json.loads((run_dir / "images.jsonl").read_bytes())
+    assert attestation["format"] == core_evidence.INSTALL_IMAGE_FORMAT
+    out = io.StringIO()
+    assert commands.verify(True, out=out) == 0, out.getvalue()
+    rows = json.loads(out.getvalue())["runs"]
+    assert rows and all(row["verified"] is True for row in rows), rows
+    pinned = {"pin_anchor": home_dir / "dist" / "anchor.json", "pin_instance": home_dir / "instance.pub"}
+    assert core_evidence.verify(run_dir, sample=None, **pinned)["receipts"] == 1
+    for signer in ("A", "Z"):
+        copy = tmp_path / f"reattested-{signer}"
+        forge_attestation(run_dir, copy, home_dir, signer)
+        with pytest.raises(core_evidence.Bad, match="install keys"):
+            core_evidence.verify(copy, sample=None, **pinned)

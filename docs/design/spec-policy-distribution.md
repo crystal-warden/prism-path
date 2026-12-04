@@ -2147,6 +2147,7 @@ start, at V11, at the sealing tool and at the controller.
 | 339 | An `agent` home's floor receipt write stops half way, then the next call is answered | the first call refused with nothing spent, the next receipt on a line of its own with the chain whole | SI11 | P |
 | 340 | An `agent` home's action floor is replaced in the middle of a session, then the hook and the MCP proxy ask it | each answered by the new floor in its own run, and the file records only answers in force | SI11, AF1 | P |
 | 341 | An `agent` home's egress floor allows a host with no rate, then its receipt cannot be written, and the MCP proxy's floor cannot be asked | the receipt names the host, then the tunnel refused and the call refused, never decided by the release unseen | SI11, AF1 | P |
+| 342 | An `agent` home that follows a stream answers a call on its action floor and ends the session, then its floor run is verified by `prismpath agent verify` and the Rust core evidence verifier, and so are copies whose attestation the authority keys signed in place of the install keys and whose statement another install key signed | the floor run sealed with the floor's install statement as its attestation and reported verified, then each copy refused | SI10, RC4 | P R |
 
 Cases 311 to 321 are specified and not yet built. Cases 326 to 341 are the state integrity of section 21.8, and each
 stays on the open list until every implementation its row names has its tests. The trace test keeps them on an open cases list that only shrinks, and a case leaves it when every implementation its row names has tests for it.
@@ -2990,7 +2991,12 @@ RC4 seals a run, with the root statement signed by the home's instance key. The 
 signature block of the committed `policy.core` envelope, which a verifier checks against the authority keys the
 anchor pins, at the anchor's threshold. `core_evidence.verify` and the Rust core evidence example take such a run,
 and `prismpath agent verify` and `prismpath gateway verify` verify it. A forged run, a changed line or a receipt
-under a release the anchor's keys did not sign fails. No authority key is written into such a home.
+under a release the anchor's keys did not sign fails. No authority key is written into such a home. A run the action
+floor answered (`floor-<session>`) is sealed the same way at SessionEnd, and its image attestation is the signature
+block of the floor's `install.floor` statement whose `policy.core` is the run's image, checked against the install
+keys the anchor pins at its install threshold, as a cFS core run's floor case is (RC4). So every run of such a home
+ends sealed, and `prismpath agent verify` reports each one verified, not open. A floor answered run whose floor the
+home no longer holds stays open and is reported so.
 
 **SI11.** Floor receipts. The action floor's own receipts (`dist/install/floor-receipts.jsonl`) go through the
 Evidence layer and are held as any run's receipts are. These rules apply.
@@ -3012,4 +3018,4 @@ Evidence layer and are held as any run's receipts are. These rules apply.
 6. Every egress floor receipt names its host. A floor that cannot be asked or whose receipt cannot be written refuses
    the call it was asked about, in the egress proxy and in the MCP proxy. It is never silent.
 
-Cases 326 to 341 test this part.
+Cases 326 to 342 test this part.

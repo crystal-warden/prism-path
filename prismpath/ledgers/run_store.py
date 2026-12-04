@@ -1011,7 +1011,9 @@ class Run:
         release whose body is the run's image, read from the home's PEP store. A run whose image no envelope there
         holds stays open, since nothing the anchor signed can attest it."""
         from prismpath.ledgers import root_statement
-        sealed = _sealed_policy_core(home, image)
+        sealed, install = _sealed_policy_core(home, image), False
+        if sealed is None:
+            sealed, install = _sealed_floor(home, image), True     # a floor answered run (SI10, RC4)
         if sealed is None:
             raise RunError(f"session {self.session}: no release the home holds names this run's image, so the run "
                            f"stays open")
@@ -1024,7 +1026,7 @@ class Run:
         core_evidence.write_cases([case], tmp_cases)
         out["cases.jsonl"] = tmp_cases.read_bytes()
         tmp_cases.unlink()
-        out["images.jsonl"] = core_evidence.release_attestation(self.session, image, sealed)
+        out["images.jsonl"] = core_evidence.release_attestation(self.session, image, sealed, install=install)
         leaves = [core_evidence.sha256_hex(e) for e in receipts.split(b"\n")[:-1]]
         manifest = {"format": core_evidence.RUN_FORMAT, "decider": decider, "cases": 1, "receipts": len(leaves),
                     "excluded": [], "cases_sha256": core_evidence.sha256_hex(out["cases.jsonl"]),
@@ -1060,6 +1062,30 @@ class Run:
         result["outcomes"] = self.verify_outcomes()               # the same for the outcomes file
         result["bound"] = self.bound_digests()                    # the route table and host list digests, outside the root
         return result
+
+
+def _sealed_floor(home: Path, image: bytes):
+    """SI10: the sealed install statement of the action floor the home's PEP holds whose `policy.core` body is
+    `image`, else None. The kind is read from the home's anchor."""
+    from prismpath.distribution import install, kinds
+    from prismpath.distribution.trust import read_anchor
+    dist = Path(home) / "dist"
+    try:
+        kind = read_anchor((dist / "anchor.json").read_bytes()).target
+        held = install.load_installed(str(dist), kind).held(install.FLOOR)
+    except Exception:  # noqa: BLE001 - no floor that reads, nothing attests the image
+        return None
+    if held is None or "policy.core" not in held.statements or held.bodies.get("policy.core") != image:
+        return None
+    _envelope_id, sealed_name, _body_name = held.statements["policy.core"]
+    for directory in (dist / "install" / "blobs", dist / "install-copy" / "blobs"):
+        try:
+            sealed = (directory / sealed_name).read_bytes()
+        except OSError:
+            continue
+        if core_evidence.sha256_hex(sealed) == sealed_name:
+            return sealed
+    return None
 
 
 def _sealed_policy_core(home: Path, image: bytes):

@@ -723,9 +723,9 @@ def _run_verify(runs_root, session, keys):
 
 def test_a_floor_run_verifies_after_a_rate_escalation_at_the_mcp_proxy_and_agent_verify_reports_it(
         tmp_path, monkeypatch):
-    """RC4, AF8. The MCP proxy allows on its floor, then escalates past the rate. Its floor run holds the allow alone
-    and `Run.verify` replays it with no disagreement. `prismpath agent verify` (`commands.verify`) runs in this home
-    (SI10) and reports the floor run open, since its answers are held by the floor's receipt chain (SI11)."""
+    """RC4, AF8. The MCP proxy allows on its floor, then escalates past the rate. Its floor run holds the allow alone,
+    which replays with no disagreement. `prismpath agent verify` (`commands.verify`) runs in this home
+    (SI10), seals the floor run with the floor's install statement as its attestation and reports it verified."""
     from prismpath.agent import mcp_proxy
     home_dir, floor, project = _floor_home(tmp_path, monkeypatch, rate={"allows": 1, "window": 60},
                                            answer_rate={"allows": 1, "window": 600})
@@ -733,14 +733,10 @@ def test_a_floor_run_verifies_after_a_rate_escalation_at_the_mcp_proxy_and_agent
     call = {"name": "read_file", "arguments": {"path": str(project / "a.txt")}}
     assert governor.decide(call).kind == "allow"
     assert governor.decide(call).cause == "dist:floor-rate"
-    keys = tmp_path / "verifier-keys"
-    keys.mkdir()
-    result = _run_verify(home_dir / commands.RUNS_DIR, "m1", keys)
-    assert (result["receipts"], result["disagree"]) == (1, 0)
     out = io.StringIO()                         # SI10: agent verify now runs in a home that follows a stream
     assert commands.verify(True, out=out) == 0, out.getvalue()
     floor_rows = [row for row in json.loads(out.getvalue())["runs"] if row["dir"].startswith(commands.FLOOR_RUN)]
-    assert floor_rows and all(row["verified"] is None for row in floor_rows)
+    assert [(row["verified"], row["receipts"], row["disagree"]) for row in floor_rows] == [(True, 1, 0)]
 
 
 def test_the_mcp_proxy_names_the_floor_run_a_floor_answer_is_a_receipt_of(tmp_path, monkeypatch):

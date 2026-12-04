@@ -665,6 +665,18 @@ def outcome_answer(data: Dict[str, Any], event: str, store) -> Dict[str, Any]:
 FLOOR_RUN = "floor-"                               # RC4: the floor's decisions are a run of their own, under its image
 
 
+def _seal_floor_runs(store, home: Path, session: str) -> None:
+    """SI10: every floor answered run of `session`, sealed with the floor's install statement as its attestation. A
+    run whose floor the home no longer holds stays open, and `prismpath agent verify` says so."""
+    prefix = floor_session(session)
+    for run in store.runs():
+        if run.dir.name == prefix or run.dir.name.startswith(prefix + "-"):
+            try:
+                run.seal(home)
+            except Exception:   # noqa: BLE001 - nothing the anchor's install keys signed attests it
+                pass
+
+
 def _seal_floor_receipts(home: Path) -> None:
     """SI11: the action floor's receipt chain sealed by the home's instance key at the end of a session."""
     from prismpath.agent import dist_kind as agent_home
@@ -855,6 +867,8 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                     if not onion_home.is_distributed(home):
                         raise
             if onion_home.is_distributed(home):
+                _seal_floor_runs(store, home, session)
+            if onion_home.is_distributed(home):
                 _seal_floor_receipts(home)
             return {}
         if event in OUTCOME_EVENTS:
@@ -978,12 +992,6 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
     results: List[Dict[str, Any]] = []
     for run in store.runs():
         row: Dict[str, Any] = {"session": run.session, "dir": run.dir.name}
-        if stream and run.dir.name.startswith(FLOOR_RUN):
-            # a floor run's image is attested by its install statement, which this verifier does not chain; the floor's
-            # answers are held by its receipt chain, verified below (SI11)
-            row.update(verified=None, note="a floor run, left open; its answers are in the floor receipt chain")
-            results.append(row)
-            continue
         try:
             summary = run.summary()
             row["was"] = "open" if summary["open"] else "sealed"

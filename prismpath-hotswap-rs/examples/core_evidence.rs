@@ -48,12 +48,15 @@ const FILES: [&str; 7] = ["run.json", "cases.jsonl", "images.jsonl", "receipts.j
 /// attestation is the sealed `policy.core` envelope the anchor's authority keys signed.
 const STREAM_FILES: [&str; 7] = ["run.json", "cases.jsonl", "images.jsonl", "receipts.jsonl", "receipts.roots.jsonl", "anchor.json", "instance.pub"];
 const RELEASE_IMAGE_FORMAT: &str = "prismpath.core-image-release/1";
+/// SI10, RC4: a floor answered run's attestation, the action floor's install statement.
+const INSTALL_IMAGE_FORMAT: &str = "prismpath.core-image-install/1";
 
 /// SI10: the attestation is a sealed `policy.core` envelope over `image`, signed at the anchor's threshold by its
 /// authority keys.
 fn check_release_image(case_id: &str, image: &[u8], attestation: &Doc, anchor_raw: &[u8]) -> Result<(), String> {
-    use prismpath_hotswap_rs::dist::{envelope, trust, ArtifactKind, AUTHORITY};
-    if str_of(attestation, "format")? != RELEASE_IMAGE_FORMAT || str_of(attestation, "case")? != case_id
+    use prismpath_hotswap_rs::dist::{envelope, install, trust, ArtifactKind, AUTHORITY};
+    let format = str_of(attestation, "format")?;
+    if (format != RELEASE_IMAGE_FORMAT && format != INSTALL_IMAGE_FORMAT) || str_of(attestation, "case")? != case_id
         || str_of(attestation, "image_sha256")? != sha256_hex(image)
     {
         return Err(format!("case {case_id}: the image attestation does not match the image"));
@@ -61,10 +64,27 @@ fn check_release_image(case_id: &str, image: &[u8], attestation: &Doc, anchor_ra
     let sealed = unhex(str_of(attestation, "sealed")?)?;
     let (envelope_bytes, entries) = envelope::unseal(&sealed).map_err(|refused| format!("case {case_id}: {refused}"))?;
     let read = envelope::read(envelope_bytes).map_err(|refused| format!("case {case_id}: {refused}"))?;
-    if read.artifact != ArtifactKind::PolicyCore || read.body_sha256.to_string() != sha256_hex(image) {
+    if read.body_sha256.to_string() != sha256_hex(image) {
         return Err(format!("case {case_id}: the sealed envelope is not the release of this image"));
     }
-    let store = trust::read_anchor(anchor_raw).map_err(|refused| format!("anchor.json: {refused}"))?.store();
+    let anchor = trust::read_anchor(anchor_raw).map_err(|refused| format!("anchor.json: {refused}"))?;
+    if format == INSTALL_IMAGE_FORMAT {
+        // the action floor's install statement, signed at the install threshold by the install keys the anchor pins
+        let floor_core = read.artifact == ArtifactKind::InstallFloor
+            && install::install_meta(&read).is_some_and(|meta| meta.as_name == install::AsName::Artifact(ArtifactKind::PolicyCore));
+        if !floor_core {
+            return Err(format!("case {case_id}: the sealed envelope is not the action floor of this image"));
+        }
+        let signed = anchor.install.as_ref().is_some_and(|part| part.counting(&entries, &envelope::signed_message(envelope_bytes)).cause.is_none());
+        if !signed {
+            return Err(format!("case {case_id}: the image is not signed by the anchor's install keys"));
+        }
+        return Ok(());
+    }
+    if read.artifact != ArtifactKind::PolicyCore {
+        return Err(format!("case {case_id}: the sealed envelope is not the release of this image"));
+    }
+    let store = anchor.store();
     if store.counting(&entries, &envelope::signed_message(envelope_bytes), AUTHORITY).cause.is_some() {
         return Err(format!("case {case_id}: the image is not signed by the anchor's authority keys"));
     }

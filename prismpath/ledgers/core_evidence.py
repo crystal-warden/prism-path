@@ -92,6 +92,7 @@ FILES = ("run.json", "cases.jsonl", "images.jsonl", "receipts.jsonl", "receipts.
 STREAM_FILES = ("run.json", "cases.jsonl", "images.jsonl", "receipts.jsonl", "receipts.roots.jsonl",
                 "anchor.json", "instance.pub")
 RELEASE_IMAGE_FORMAT = "prismpath.core-image-release/1"
+INSTALL_IMAGE_FORMAT = "prismpath.core-image-install/1"   # SI10: a floor run's image, its install statement
 
 
 def files_of(run: Path):
@@ -100,10 +101,11 @@ def files_of(run: Path):
     return STREAM_FILES if (run / "anchor.json").exists() and not (run / "authority.pub").exists() else FILES
 
 
-def release_attestation(case_id: str, image: bytes, sealed: bytes) -> bytes:
-    """SI10: the image attestation of a stream home's run, the sealed `policy.core` envelope whose body is `image`."""
-    return canon2.dumps({"format": RELEASE_IMAGE_FORMAT, "case": case_id, "image_sha256": sha256_hex(image),
-                         "sealed": sealed.hex()}) + b"\n"
+def release_attestation(case_id: str, image: bytes, sealed: bytes, install: bool = False) -> bytes:
+    """SI10: the image attestation of a stream home's run, the sealed `policy.core` envelope whose body is `image`: a
+    release the authority signed, or for a floor answered run (`install`) the action floor's install statement."""
+    return canon2.dumps({"format": INSTALL_IMAGE_FORMAT if install else RELEASE_IMAGE_FORMAT, "case": case_id,
+                         "image_sha256": sha256_hex(image), "sealed": sealed.hex()}) + b"\n"
 
 
 def _check_release_image(case, line: bytes, anchor_raw: bytes) -> None:
@@ -113,7 +115,8 @@ def _check_release_image(case, line: bytes, anchor_raw: bytes) -> None:
     from prismpath.distribution.kinds import Refused
     from prismpath.distribution.trust import read_anchor
     attestation = canon2.loads(line)
-    if canon2.dumps(attestation) != line or attestation.get("format") != RELEASE_IMAGE_FORMAT \
+    install = attestation.get("format") == INSTALL_IMAGE_FORMAT
+    if canon2.dumps(attestation) != line or attestation.get("format") not in (RELEASE_IMAGE_FORMAT, INSTALL_IMAGE_FORMAT) \
             or attestation.get("case") != case["id"] or attestation.get("image_sha256") != sha256_hex(case["image"]):
         raise Bad(f"case {case['id']}: the image attestation does not match the image")
     try:
@@ -122,7 +125,18 @@ def _check_release_image(case, line: bytes, anchor_raw: bytes) -> None:
         store = read_anchor(anchor_raw).store()
     except (Refused, ValueError, KeyError, TypeError):
         raise Bad(f"case {case['id']}: the image attestation is not a sealed release envelope") from None
-    if envelope.artifact != "policy.core" or envelope.body_sha256 != sha256_hex(case["image"]):
+    if envelope.body_sha256 != sha256_hex(case["image"]):
+        raise Bad(f"case {case['id']}: the sealed envelope is not the release of this image")
+    if install:
+        # SI10, RC4: a floor answered run is attested by the action floor's install statement, signed at the install
+        # threshold by the install keys the anchor pins, as a cFS core run's floor case is
+        part = read_anchor(anchor_raw).install
+        if envelope.artifact != "install.floor" or (envelope.meta or {}).get("as") != "policy.core":
+            raise Bad(f"case {case['id']}: the sealed envelope is not the action floor of this image")
+        if part is None or part.counting(entries, env.signed_message(envelope_bytes)).cause is not None:
+            raise Bad(f"case {case['id']}: the image is not signed by the anchor's install keys")
+        return
+    if envelope.artifact != "policy.core":
         raise Bad(f"case {case['id']}: the sealed envelope is not the release of this image")
     if store.counting(entries, env.signed_message(envelope_bytes)).cause is not None:
         raise Bad(f"case {case['id']}: the image is not signed by the anchor's authority keys")
