@@ -26,33 +26,37 @@
     "counts": {
       "import_direction": 5,
       "private_use": 5,
-      "decides_outside_onion": 0
+      "decides_outside_onion": 0,
+      "decision_flow": 12
     },
     "baseline_counts": {
       "import_direction": 5,
       "private_use": 5,
-      "decides_outside_onion": 0
+      "decides_outside_onion": 0,
+      "decision_flow": 12
     },
     "new": {
       "import_direction": [],
       "private_use": [],
-      "decides_outside_onion": []
+      "decides_outside_onion": [],
+      "decision_flow": []
     },
     "stale": {
       "import_direction": [],
       "private_use": [],
-      "decides_outside_onion": []
+      "decides_outside_onion": [],
+      "decision_flow": []
     },
     "fix": "a new line is a wrong way import, a private use or a decision outside the onion that this change added, so remove it. a stale line was fixed, so delete it with python tools/arch_guard.py --shrink-baseline. The baseline file only loses lines."
   },
   "frozen_paths": {
     "PASS": true,
     "changed": [],
-    "note": "merge base f18dc60ad7",
+    "note": "branch 'state-integrity' is not a refactor branch, so the frozen paths are not held",
     "fix": "a refactor branch may add to a frozen path and may not modify, delete or rename one (G8, tools/frozen_paths.txt)"
   },
   "signal_3_core_churn": {
-    "core_total_loc": 9638,
+    "core_total_loc": 9644,
     "churn_since_baseline": null,
     "note": "track per adapter; must decay. flat or rising means rebuilding, not generalizing."
   },

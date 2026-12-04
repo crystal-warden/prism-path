@@ -9,5 +9,21 @@
   "318": "agent reset (C15) is not built in Python",
   "319": "xdp reset (C15) is not built in Python",
   "320": "reconcile deadline across a restart (C14) is not built in Python or Rust",
-  "321": "leaving contained (C16) is not built in Python or Rust"
+  "321": "leaving contained (C16) is not built in Python or Rust",
+  "326": "state integrity witness (SI3) is not built in Python, Rust or the C core",
+  "327": "marks bound by the witness (SI3) are not built in Python, Rust or the C core",
+  "328": "an older install part found by the witness (SI3) is not built in Python, Rust or the C core",
+  "329": "another node's state found by the witness (SI2) is not built in Python, Rust or the C core",
+  "330": "the sequence floor at provisioning (SI5, N2) is not built in Python, Rust or the C core",
+  "331": "owner only file modes (SI6) are not built in Python or Rust",
+  "332": "frozen and locked beats and the status install member (SI7) are not built in Python, Rust or the C core",
+  "333": "the owed install event (SI8) is not built in Python or Rust",
+  "334": "the Python provisioning that clears memory first (SI7) is not built",
+  "335": "no record after a failed counter write (SI9) is not built in the C core",
+  "336": "RC4 sealing of stream home runs (SI10) is not built in Python or Rust",
+  "337": "chained floor receipts (SI11) are not built",
+  "338": "spent rates on lost counts (SI11) are not built",
+  "339": "torn floor receipt writes (SI11) are not handled",
+  "340": "a floor replaced mid session (SI11) is not handled",
+  "341": "egress floor host and the silent floor paths (SI11) are not fixed"
 }
