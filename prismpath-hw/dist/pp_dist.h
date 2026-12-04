@@ -727,6 +727,12 @@ int pp_durable_unpack(pp_durable *out, int part, const uint8_t *bytes, size_t le
  * or not. An anchor part no copy holds while another part is held is one the PEP lost, not a PEP never provisioned:
  * it is left as an anchor that does not read, so the PEP is locked and keeps its marks. */
 void pp_durable_held(pp_durable *d, int held);
+/* SI3: the anchor part from the copies `bytes` (NULL for a copy not held) of which the witness counts for the instance
+ * key of `instance_seed` with the highest `gen`, never merely the first that reads, so an older copy on one medium
+ * never wins over a newer one on another. With no copy that counts, the first that reads, which the start finds lost.
+ * Answers as pp_durable_unpack. */
+int pp_durable_unpack_anchor(pp_durable *out, const uint8_t *const bytes[], const size_t lens[], size_t n,
+                             const uint8_t instance_seed[32]);
 
 /* Open the PEP from what it holds durably (NULL for a PEP never provisioned), finishing or reporting an
  * interrupted commit (C4). 0, or -1 when the PEP refuses to start: HOLD on a kind without it, an expiry

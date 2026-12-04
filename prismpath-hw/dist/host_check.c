@@ -105,6 +105,7 @@ static size_t snap_len[N_PARTS][2];
 static int snap_kept[N_PARTS][2];
 static size_t written, writes, largest_write;
 static pp_durable saved;
+static uint8_t store_seed[32]; /* SI3: the instance seed the next restart reads the anchor part for */
 static long stop_after = -1; /* the writes that still reach the store before a power loss, or -1 for no loss */
 static int fail_writes;      /* the store answers that no write took, and keeps nothing */
 static long fail_at = -1;    /* the write call from now that fails once and keeps nothing, or -1 */
@@ -158,6 +159,17 @@ static const pp_durable *reread(void) {
     memset(&saved, 0, sizeof saved);
     for (int k = 0; k < N_PARTS; k++) {
         int copies = ((1 << k) & PP_PART_COPIED) ? 2 : 1, read = 0;
+        if ((1 << k) == PP_PART_ANCHOR) { /* SI3: the copy whose witness counts with the highest gen */
+            const uint8_t *bytes[2] = {part_kept[k][0] ? parts[k][0] : NULL, part_kept[k][1] ? parts[k][1] : NULL};
+            size_t lens[2] = {part_len[k][0], part_len[k][1]};
+            if (bytes[0] != NULL || bytes[1] != NULL) {
+                read = pp_durable_unpack_anchor(&saved, bytes, lens, 2, store_seed) == 0;
+                held |= 1 << k;
+            } else {
+                pp_durable_unpack(&saved, 1 << k, NULL, 0);
+            }
+            continue;
+        }
         for (int c = 0; c < copies && !read; c++)
             if (part_kept[k][c]) read = pp_durable_unpack(&saved, 1 << k, parts[k][c], part_len[k][c]) == 0;
         if (!read && !part_kept[k][0] && !(copies == 2 && part_kept[k][1])) pp_durable_unpack(&saved, 1 << k, NULL, 0);
@@ -230,6 +242,7 @@ static void print_decision(const pp_decision *d) {
  *   savetime <now>                      the node's periodic save of its time (pp_pep_save_time)
  *   trustseq                            "trustseq <trust sequence in memory> <trust sequence on the store, or ->"
  *   snap | unsnap <part or all>         SI3: keep a copy of the store, and put it back whole or one part of it
+ *   unsnap1 <part>                      SI3: put back only the first medium's copy of one part
  *   seed <text>                         SI3: the next restart is another node, of the instance seed hashed from it
  *   frozen                              SI7: "frozen <record lost> <ceiling lost> <locked>"
  *
@@ -253,6 +266,7 @@ static int machine(const char *args, pp_trust *anchor) {
     char kind[16] = "mesh";
     if (sscanf(args, "%d %d %79s %15s", &config.expiry_hold, &config.has_clock, seed, kind) < 3) return 2;
     hash32(seed, config.instance_seed);
+    memcpy(store_seed, config.instance_seed, 32);
     config.kind = strcmp(kind, "cfs") == 0 ? PP_TGT_CFS : PP_TGT_MESH;
     config.persist = persist;
     config.runtime = runtime;
@@ -500,6 +514,13 @@ static int machine(const char *args, pp_trust *anchor) {
             memcpy(snap_len, part_len, sizeof part_len);
             memcpy(snap_kept, part_kept, sizeof part_kept);
             continue;
+        } else if (strcmp(word, "unsnap1") == 0) { /* SI3: the first medium's copy of one part put back alone */
+            int k = part_index(rest);
+            if (k < 0) return 2;
+            memcpy(parts[k][0], snap_parts[k][0], sizeof parts[k][0]);
+            part_len[k][0] = snap_len[k][0];
+            part_kept[k][0] = snap_kept[k][0];
+            continue;
         } else if (strcmp(word, "unsnap") == 0) {
             int k = strcmp(rest, "all") == 0 ? -1 : part_index(rest);
             if (k < 0 && strcmp(rest, "all") != 0) return 2;
@@ -514,6 +535,7 @@ static int machine(const char *args, pp_trust *anchor) {
             uint8_t other[32];
             pp_sha256((const uint8_t *)rest, strlen(rest), other);
             memcpy(config.instance_seed, other, 32);
+            memcpy(store_seed, other, 32);
             continue;
         } else if (strcmp(word, "frozen") == 0) {
             printf("frozen %d %d %d\n", pep.record_lost, pep.set_lost[PP_SET_CEILING] || (pep.record_lost &&

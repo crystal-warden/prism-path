@@ -1864,15 +1864,17 @@ static void pp_witness_sign(pp_pep_machine *pep) {
     crypto_ed25519_sign(w->sig, pep->instance_secret, message, sizeof message);
 }
 
-/* SI3: the witness read names this node and its signature verifies under the instance key. */
-static int pp_witness_counts(pp_pep_machine *pep) {
-    pp_witness *w = &pep->d.witness;
+/* SI3: the witness in `d` names the node of `public_key` and its signature verifies under it. */
+static int pp_witness_counts_for(pp_durable *d, const uint8_t public_key[32]) {
+    pp_witness *w = &d->witness;
     uint8_t message[sizeof pp_witness_head - 1 + 32];
-    if (memcmp(w->node, pep->instance_public, 32) != 0) return 0;
+    if (memcmp(w->node, public_key, 32) != 0) return 0;
     memcpy(message, pp_witness_head, sizeof pp_witness_head - 1);
-    pp_part_digest(&pep->d, PP_PART_ANCHOR, message + sizeof pp_witness_head - 1);
-    return crypto_ed25519_check(w->sig, pep->instance_public, message, sizeof message) == 0;
+    pp_part_digest(d, PP_PART_ANCHOR, message + sizeof pp_witness_head - 1);
+    return crypto_ed25519_check(w->sig, public_key, message, sizeof message) == 0;
 }
+
+static int pp_witness_counts(pp_pep_machine *pep) { return pp_witness_counts_for(&pep->d, pep->instance_public); }
 
 /* SI2, SI4: the install part a write names, zeros for none. */
 static void pp_install_digest(pp_durable *d, uint8_t out[32]) {
@@ -4508,6 +4510,33 @@ int pp_durable_unpack(pp_durable *out, int part, const uint8_t *bytes, size_t le
     case PP_PART_RATES: out->rates_reads = 1; break;
     }
     return 0;
+}
+
+int pp_durable_unpack_anchor(pp_durable *out, const uint8_t *const bytes[], const size_t lens[], size_t n,
+                             const uint8_t instance_seed[32]) {
+    uint8_t seed[32], secret[64], public_key[32];
+    memcpy(seed, instance_seed, 32);
+    crypto_ed25519_key_pair(secret, public_key, seed);
+    crypto_wipe(secret, sizeof secret);
+    int best = -1, first = -1, held = 0;
+    uint64_t best_gen = 0;
+    for (size_t k = 0; k < n; k++) {
+        if (bytes[k] == NULL) continue;
+        held = 1;
+        if (pp_durable_unpack(out, PP_PART_ANCHOR, bytes[k], lens[k]) != 0) continue;
+        if (first < 0) first = (int)k;
+        if (pp_witness_counts_for(out, public_key) && (best < 0 || out->witness.gen > best_gen)) {
+            best = (int)k;
+            best_gen = out->witness.gen;
+        }
+    }
+    if (!held) return pp_durable_unpack(out, PP_PART_ANCHOR, NULL, 0);
+    int pick = best >= 0 ? best : first; /* no copy counts: the first that reads, which the start then finds lost */
+    if (pick < 0) {
+        (void)pp_durable_unpack(out, PP_PART_ANCHOR, (const uint8_t *)"", 0);
+        return -1;
+    }
+    return pp_durable_unpack(out, PP_PART_ANCHOR, bytes[pick], lens[pick]);
 }
 
 void pp_durable_held(pp_durable *d, int held) {

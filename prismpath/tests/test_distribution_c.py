@@ -3476,3 +3476,20 @@ def test_case_322_a_start_reports_a_ceiling_lost_only_by_its_mark(host_check):
     for line in out[6:8]:
         assert ("refused", "dist:install-lost", 3) in [(one["event"], one["cause"], one["subject"])
                                                        for one in _recs(line)], _recs(line)
+
+
+def test_case_328_an_older_anchor_on_one_medium_never_wins_over_a_newer_one_on_the_other(host_check):
+    """case_328: SI2, SI3, the mesh half. The anchor part copied while the ceiling was withdrawn is put back on the
+    first medium alone, after a narrower ceiling was applied, so the second medium holds the newer one. A start takes
+    the copy whose witness counts with the highest gen: the newer anchor, so nothing is lost or refused, the narrower
+    ceiling holds and a release outside it is dist:above-ceiling. Taking the first copy that reads would take the older
+    one, whose witness names an install part the store no longer holds, and freeze the node."""
+    body = _ceiling(RELEASE, BODIES[1])
+    withdrawal = _install("install.ceiling", seq=2, widens=True, replaces=canon.sha256_hex(body))
+    narrower = _install("install.ceiling", _ceiling(RELEASE), seq=3, widens=True)
+    out = _run21(host_check, [*_ceiling_node(_stage(withdrawal)), "snap", _stage(narrower), "unsnap1 anchor",
+                              f"restart {N}", "frozen", *_outside_steps()])
+    assert _last(out[5])["event"] == "install-widened"
+    assert all(one["event"] != "refused" for one in _recs(out[6])), _recs(out[6])
+    assert out[7] == "frozen 0 0 0"
+    assert _refused(out[9])[0] == "dist:above-ceiling"
