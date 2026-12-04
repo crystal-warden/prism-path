@@ -128,7 +128,7 @@ Every production file under `prismpath/` is in exactly one of six layers. The la
 | rank | layer | what it holds |
 |---|---|---|
 | 0 | `kernel` | The engine core. The parser, predicates, engine, static analysis, Level M, the cause registry, canonical bytes (`canon.py`, `kernel/canon2.py`), the decision core (`kernel/decision.py`), the reading domain (`kernel/domain.py`) and the policy manifest grammar (`kernel/policy_manifest.py`). It imports no other layer, apart from the import of the router that the baseline lists. Its cause registry and manifest grammar name the agent and gateway kinds and Context Cloud |
-| 1 | `ports` | Interfaces. `typing.Protocol` classes, plain dataclasses, the `Adapter` base class and one exception class. `ports/` and `distribution/adapters/__init__.py` |
+| 1 | `ports` | Engine Interfaces. `typing.Protocol` classes, plain dataclasses, the `Adapter` base class and one exception class. `ports/` and `distribution/adapters/__init__.py` |
 | 2 | `onion` | Keys, the envelope, trust, verify, the enforcement point machine, the receipt journal, roots, the governor and the guard. `onion/`, `hotswap/`, `ledgers/`, the trust path and `pep.py` of `distribution/`, `safety/guard*.py`, the Facet codec in `telemetry/`, and `agent/run.py` and `agent/evidence.py` |
 | 3 | `adapter` | What plugs in behind the target, sandbox and information ports, with the routers and workers. The target kinds `agent/` and `gateway/`, the information points in `information/`, the sandbox backends in `agent/`, the routers in `routing/`, `workers/`, and from `distribution/` the transport `http.py`, the export writer `export.py` and the runtime adapters `distribution/adapters/host.py` and `distribution/adapters/mesh.py`. The adapters of the key, store and journal ports are onion files (section 5) |
 | 4 | `surface` | What a person or a process starts. The CLI (`cli/`), the agent's hook and commands (`agent/commands.py`), the console (`mission_control/`), `lsp.py`, the controller (`distribution/controller.py`), the gateway CLI, `orchestration/` and `plugins/` |
@@ -149,14 +149,18 @@ surfaces. The `agent` package is a target kind and so an adapter. Its home and k
 its journal is in `ledgers/run_store.py` (`prismpath.agent.run` still imports), and its decision core is the
 kernel's, with `agent.policy.Policy` bound to the agent's reading domain.
 
-## 5. The ports
+The onion holds two jobs. The Governance layer is active authority, the governor's decision (`onion/governor.py`). The
+Evidence layer is passive accountability, the receipt journal, the ledgers and the floor's receipt log (`ledgers/`).
+The governor writes its receipts through the Evidence layer.
 
-Each file of `prismpath/ports/` names one port. A port file imports kernel types and nothing else from the package
+## 5. The Engine Interfaces
+
+Each file of `prismpath/ports/` names one Engine Interface. A port file imports kernel types and nothing else from the package
 at run time. `ports/receipts.py` also names the journal's `Extras` type under `TYPE_CHECKING`. The onion and the
-surfaces depend on these names. (These are the engine's ports. The six ports a domain adapter implements are in
+surfaces depend on these names. (These are not the six ports a domain adapter implements, which are in
 [`adapters/ADAPTER_GUIDE.md`](../../adapters/ADAPTER_GUIDE.md).)
 
-| port | file | what it is | adapters |
+| interface | file | what it is | adapters |
 |---|---|---|---|
 | `Signer`, `ChainSigner` | `ports/keys.py` | What holds a private Ed25519 key and signs with it, named by its public half | `onion/keys.py` (a key file, a key from a seed) and the signer daemon in `ledgers/signer_daemon.py` |
 | `StateStore` | `ports/store.py` | Where an enforcement point keeps whole documents and blobs so they survive a restart. A write is atomic and synced | `onion/dir_store.py`, `onion/memory_store.py` |
@@ -177,9 +181,12 @@ the receipt cannot be written.
 Not every enforcement point goes through it.
 
 - The action floor of a home that follows a stream is asked first (`agent/dist_kind.ask_floor`). It decides in
-  `distribution/floor.py` and writes a receipt file of its own. When it allows a host, the egress proxy opens the
-  tunnel on the floor's receipt and does not call the governor. When it escalates past its signed rate, the hook
-  answers on the floor's receipt and does not call the governor.
+  `distribution/floor.py` and appends its receipt to `floor-receipts.jsonl` through `ledgers/floor_log.py`, which
+  chains the lines and seals them with the instance key at the session end (`agent/commands._seal_floor_receipts`,
+  `test_case_337_the_floor_receipts_are_chained_and_sealed`). When it allows a host, the egress proxy opens the tunnel
+  on that receipt and does not call the governor. When it escalates past its signed rate (`dist:floor-rate`), the hook
+  and the MCP proxy answer on that receipt and do not call the governor. Any other floor answer at the hook or the MCP
+  proxy is also a line of the floor's own run, and the governor writes that line.
 - The per call sandbox and the launcher confine and do not decide a call. The hook's receipt names the sandbox
   profile.
 - The kernel network edge (`prismpath-ebpf/`) and the cFS application (`integrations/cfs/`) are C and do not call
@@ -206,5 +213,9 @@ How it is called.
 
 The guard keeps the old sequence from being written out again in the package. `tools/arch_guard.py` fails a file of
 the kernel, ports, adapter or surface layer that both calls `decide` and calls `append` with two or more arguments,
-and the baseline has no line for it. The rule reads names in one file. It does not see a decision with no receipt,
-a receipt written another way, or code outside `prismpath/`.
+and the baseline has no line for it. It also follows a decision through the package's names and functions
+(`decision_flows`) and fails a site outside the onion and tooling that appends or writes after it or acts with no
+receipt. The baseline keeps twelve such sites, five of them in `ask_floor`
+(`test_the_real_tree_has_the_decision_flows_its_baseline_names`). The rules miss the shapes named in `KNOWN_GAPS` in
+`tools/tests/test_arch_guard.py`, such as a `match`, an alias of `decide` or a socket send, and they do not see code
+outside `prismpath/`.

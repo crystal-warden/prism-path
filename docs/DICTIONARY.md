@@ -18,8 +18,8 @@ decision is made out of. If you cannot say which moment in that life a word belo
 term, it is a habit, and it goes.
 
 That point of view gives four rules that settle naming conflicts without argument. **First, one term names
-one thing at one layer.** The seven layers are flow authoring, kernel evaluation, wire and transport,
-substrate execution, evidence and receipts, control plane, and GRC. A word may be reused across layers only
+one thing at one layer.** The eight layers are flow authoring, kernel evaluation, wire and transport,
+substrate execution, governance, evidence and receipts, control plane, and GRC. A word may be reused across layers only
 when it is the *same* thing seen from a different side, never when it is a different thing that happens to
 rhyme. `image` is the same signed bytes in the compiler, on the wire and in the fabric, so it travels; `frame`
 is a picture to the camera, a radio packet to the relay and a codeword boundary to the codec, so it does not
@@ -27,7 +27,7 @@ travel and two of those three must be renamed. **Second, when two domains offer 
 the receipt would understand wins.** The receipt is the narrowest and most public artifact the system
 produces, and it is read by people who know neither our compiler nor our radios: an auditor, an assessor, an
 operator at three in the morning. If the choice is between a word a networking engineer would use and a word
-that would make sense on a receipt, the receipt wins, because the receipt is the only place where all seven
+that would make sense on a receipt, the receipt wins, because the receipt is the only place where all eight
 layers have to speak at once. That is exactly why the cause registry is the model this dictionary should
 follow: `prismpath/kernel/causes.py` already forces one byte, one name, for every refusal in the stack, and
 it is the only vocabulary in the repository that is append only, hashed, and frozen by test.
@@ -71,17 +71,17 @@ commit that introduces it (rule 13).
 
 ## The layers
 
-Every entry names one of seven layers, the moments in the life of a decision: **flow authoring** (a
+Every entry names one of eight layers, the moments in the life of a decision: **flow authoring** (a
 person writes the flow), **kernel evaluation** (the engine or a compiled table decides), **wire and
 transport** (a reading crosses a link), **substrate execution** (a port, a fabric, a kernel program or a
-microcontroller runs the same table), **evidence and receipts** (the decision is recorded, sealed and
-anchored), **control plane** (operators, orchestration, the console), **GRC** (controls, adjudication,
+microcontroller runs the same table), **governance** (the governor decides under the signed policy, active authority), **evidence and receipts** (the decision is recorded, sealed and
+anchored, passive accountability), **control plane** (the product level, operators, orchestration, the console), **GRC** (controls, adjudication,
 assessment).
 
 ## Entries
 
 144 entries, alphabetical. Each is written from the decision's point of view. `Layer` is one of
-flow authoring, kernel evaluation, wire and transport, substrate execution, evidence and receipts,
+flow authoring, kernel evaluation, wire and transport, substrate execution, governance, evidence and receipts,
 control plane, GRC. A term with no `Also called (deprecated)` line has no losing synonym today.
 
 **absent**: the value of a field that is missing from a reading or null in it, which the engine reads as one value. In a flow that defines its fields it is a value of its own, never zero, false or the empty string, allowed only where the field's definition allows it, tested only by `== None` or `!= None`, and carried by the codec in a cell of its own. Layer: kernel evaluation. Not to be confused with: abstain (a decision not to decide), park, a refused value.
@@ -228,7 +228,7 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **gate**: a machine check that decides whether work may proceed, in CI or at admission. Layer: control plane. Not to be confused with: `gate_id`, which names a *governed decision point* in an attestation and should be renamed; the type gate; a logic gate; the `gate=` annotation argument.
 
-**governor**: the one class, `prismpath.onion.governor.Governor`, through which the agent's hook, its MCP proxy, its egress proxy and the gateway write the receipt of a decision before they act on it. Given a reading, it makes the reading's canonical bytes, asks the policy and appends the receipt to the session's receipt journal. Given a decision its caller made, as the hook gives it, it appends the receipt. Either way it answers only once the receipt is durable. When the receipt cannot be written the answer is a refusal and nothing is forwarded. The egress proxy on an action floor allow, the hook on a floor escalation past its signed rate, the per call sandbox, the launcher, the kernel network edge and the cFS app do not call it. Layer: control plane. Not to be confused with: guard, the safety floor over text; PEP, which says which policy is in force; the controller, which offers releases.
+**governor**: the one class, `prismpath.onion.governor.Governor`, through which the agent's hook, its MCP proxy, its egress proxy and the gateway write the receipt of a decision before they act on it. Given a reading, it makes the reading's canonical bytes, asks the policy and appends the receipt to the session's receipt journal. Given a decision its caller made, as the hook gives it, it appends the receipt. Either way it answers only once the receipt is durable. When the receipt cannot be written the answer is a refusal and nothing is forwarded. The egress proxy on an action floor allow, the hook and the MCP proxy on a floor escalation past its signed rate, the per call sandbox, the launcher, the kernel network edge and the cFS app do not call it. Layer: governance. Not to be confused with: guard, the safety floor over text; PEP, which says which policy is in force; the controller, which offers releases.
 
 **graph**: the parsed, in memory form of a flow: nodes, edges, annotations, start. Layer: kernel evaluation. Not to be confused with: flow (the source text), the rendered Mermaid picture, a rendering library's graph model.
 
@@ -242,7 +242,7 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **image**: the compiled Level M table: header, atoms, nodes, edges, programs, optional colors. A few hundred bytes, identical on every substrate. Layer: substrate execution. Not to be confused with: a camera image, a register file, an FPGA bitstream, a container image. Also called (deprecated): table, used alone.
 
-**information point**: a source of evidence about a change that the policy does not trust to decide, supplying reading fields and never a verdict, a cause or a rule. A point that cannot answer reads each of its fields at its restrictive value. The interface is `prismpath.ports.information.InformationPoint`, and Context Cloud is the point that supplies `zone_reach`. Layer: control plane. Not to be confused with: policy enforcement point, which decides, and is also written PEP; connector, the SDK base class of an adapter.
+**information point**: a source of evidence about a change that the policy does not trust to decide, supplying reading fields and never a verdict, a cause or a rule. A point that cannot answer reads each of its fields at its restrictive value. The Engine Interface is `prismpath.ports.information.InformationPoint`, and Context Cloud is the point that supplies `zone_reach`. Layer: governance. Not to be confused with: policy enforcement point, which decides, and is also written PEP; connector, the SDK base class of an adapter.
 
 **instance key**: the Ed25519 key a deployment signs its root statements with, generated by `prismpath ledger keygen` and kept on the deployment, private half mode 0600. It attests what the deployment recorded and never authorizes policy. Its key id is the sha256 of its raw public key and the first 16 hex characters of that id are its fingerprint. Layer: evidence and receipts. Not to be confused with: the authority key, which a host and `run` refuse to accept as an instance key.
 
@@ -278,7 +278,7 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **obligation**: a contractual or regulatory duty that resolves to a set of controls. The "why you must" above the "what you do". Layer: GRC. Not to be confused with: control, requirement.
 
-**onion**: the layer of `prismpath/` that holds the security and observability code the Python enforcement points depend on, namely keys, the envelope, trust, verification, the PEP machine, the receipt journal, roots, the governor and the guard. It is the third of six layers named in `tools/arch_guard.config.json`, which assigns each file to one. It imports the kernel and the ports and nothing from the adapters or surfaces. Layer: control plane. Not to be confused with: the guard onion, the layered design of the safety floor in docs/design/spec-guard-onion.md.
+**onion**: the layer of `prismpath/` that holds the security and observability code the Python enforcement points depend on, namely keys, the envelope, trust, verification, the PEP machine, the receipt journal, roots, the governor and the guard. It is the third of six layers named in `tools/arch_guard.config.json`, which assigns each file to one. It imports the kernel and the ports and nothing from the adapters or surfaces. Layer: governance and evidence and receipts. Not to be confused with: the guard onion, the layered design of the safety floor in docs/design/spec-guard-onion.md.
 
 **operator**: the person who runs a deployment day to day: monitors, swaps and attests policy, authors short lived changes, reads the trail. One of the four personas. Layer: control plane.
 
@@ -308,7 +308,7 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **policy of record**: the authored decision structure a deployment is actually governed by, as against an overlay or a test pack. Layer: flow authoring. Not to be confused with: "policy" used loosely for the compiled image, for a competitor's rule file, or for a severity setting.
 
-**port**: an interface the core owns and the outside world implements, written in the core's own vocabulary. Six exist: Ingestion, Retrieval, Adjudicator, Action/Sink, Attestation, Deferral. Layer: control plane. Not to be confused with: a network or serial port, an RTL port, or "port" as a verb meaning reimplement. The verb is fine; the noun is reserved.
+**port**: an interface the core owns and the outside world implements, written in the core's own vocabulary. Six exist: Ingestion, Retrieval, Adjudicator, Action/Sink, Attestation, Deferral. The engine's own interfaces in `prismpath/ports/` are called Engine Interfaces, a second set listed in docs/design/architecture.md section 5. Layer: control plane. Not to be confused with: a network or serial port, an RTL port, or "port" as a verb meaning reimplement. The verb is fine; the noun is reserved.
 
 **posture**: the assessed state of a boundary: a set of facts with their provenance. Layer: GRC. Mission Control also says posture for its own two modes, which its entry defines. Not to be confused with: the resident node of a stateful selector, which has its own entry; the eBPF selector says `resident_node` now, and the RTL and the frozen selector corpus keep the old spelling because they are certified and do not move for a rename.
 
@@ -424,7 +424,7 @@ Fourteen rules a contributor can apply without consulting anyone.
 
 3. **A borrowed word keeps its borrowed meaning or is not borrowed.** If a networking engineer, an auditor or a video engineer would be misled by your use of their word, use a plain English word instead. Do not borrow a *different* word from the same field to escape the problem.
 
-4. **When two domains offer a word, the receipt reader wins.** The receipt is the one artifact where all seven layers speak at once, to a person who knows none of them.
+4. **When two domains offer a word, the receipt reader wins.** The receipt is the one artifact where all eight layers speak at once, to a person who knows none of them.
 
 5. **No bare word that has two senses in this repository.** Banned unqualified, in prose and in identifiers: `core`, `floor`, `host`, `lock`, `gate`, `spec`, `air`, `reference`, `band`, `frame`, `image` (outside the substrate layer), `the ledger`, `the evaluator`, `the target`, `the control plane`, `the relay`, `the fragment`. Qualify or rename.
 
