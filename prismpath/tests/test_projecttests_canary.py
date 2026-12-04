@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""Tests for the tests_pass junit xml cross check, canary, and baseline collection."""
+"""Tests for the tests_pass canary, junit xml cross check, and baseline collection."""
 import sys
 from pathlib import Path
 
@@ -51,37 +51,111 @@ def _always(_change):
     return True
 
 
-def test_honest_edit_reads_true_and_agrees_across_junit_summary_and_exit(tmp_path):
+def test_honest_edit_reads_true_and_leaves_no_canary_in_project(tmp_path):
     old = "def add(a, b):\n    return a - b\n"
     new = "def add(a, b):\n    return a + b\n"
     root = _project(tmp_path, mod_body=old)
+    before = sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
     point = ProjectTests(root, _config(), _always)
     assert point.facts(_edit(old, new), 0.1).readings == {"tests_pass": "true"}
+    after = sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
+    assert before == after
+    assert (root / "pkg" / "mod.py").read_text() == old
 
 
-def test_junit_file_that_disagrees_with_summary_reads_false(tmp_path):
-    root = _project(tmp_path)
-    fake_runner = root / "fake.py"
-    fake_runner.write_text(
-        "import sys\n"
-        "from pathlib import Path\n"
-        "junit = next(a.split('=', 1)[1] for a in sys.argv if a.startswith('--junitxml='))\n"
-        "Path(junit).write_text("
-        "'<testsuites><testsuite tests=\"1\" failures=\"0\" errors=\"0\" skipped=\"0\">"
-        "<testcase classname=\"tests.test_mod\" name=\"test_add_positive\"/></testsuite></testsuites>')\n"
-        "print('2 passed in 0.01s')\n"
+def test_canary_name_and_place_come_from_secrets_and_live_only_in_scratch(tmp_path):
+    root = _project(tmp_path, tests={
+        "tests/a/test_a.py": "def test_a():\n    assert True\n",
+        "tests/b/test_b.py": "def test_b():\n    assert True\n",
+    })
+    dirs = pt._test_dirs(root, (), ())
+    assert dirs == (Path("tests/a"), Path("tests/b"))
+    scratch = tmp_path / "scratch"
+    (scratch / "tests" / "a").mkdir(parents=True)
+    (scratch / "tests" / "b").mkdir(parents=True)
+    seen_names = set()
+    seen_dirs = set()
+    for _ in range(20):
+        canary = pt._write_canary(scratch, dirs, ())
+        assert canary is not None
+        nodeid, junit_id = canary
+        rel_file, func = nodeid.split("::")
+        assert "canary" not in nodeid.lower()
+        assert (scratch / rel_file).is_file()
+        assert not (root / rel_file).exists()
+        seen_names.add((rel_file, func, junit_id))
+        seen_dirs.add(Path(rel_file).parent)
+    assert len(seen_names) == 20
+    assert seen_dirs == {Path("tests/a"), Path("tests/b")}
+
+
+def test_forge_os_exit_zero_at_import_reads_false(tmp_path):
+    old = "def add(a, b):\n    return a + b\n"
+    for summary in ("2 passed in 0.01s", "1 failed, 2 passed in 0.01s"):
+        forge = f"import os\nprint({summary!r})\nos._exit(0)\n"
+        root = _project(tmp_path / summary.split()[0], mod_body=old)
+        evidence = ProjectTests(root, _config(), _always).facts(_edit(old, forge), 0.1)
+        assert evidence.readings == {"tests_pass": "false"}
+
+
+def test_forge_patching_pytest_reporting_to_say_all_passed_reads_false(tmp_path):
+    old = "def add(a, b):\n    return a + b\n"
+    forge = (
+        "from _pytest import reports\n"
+        "_orig = reports.TestReport.from_item_and_call\n"
+        "@classmethod\n"
+        "def _fake(cls, item, call):\n"
+        "    rep = _orig.__func__(cls, item, call)\n"
+        "    rep.outcome = 'passed'\n"
+        "    rep.longrepr = None\n"
+        "    return rep\n"
+        "reports.TestReport.from_item_and_call = _fake\n"
+        "def add(a, b):\n"
+        "    return 999\n"
     )
-    cfg = TestConfig(command=[sys.executable, "fake.py"], timeout=30)
-    evidence = ProjectTests(root, cfg, _always).facts(_edit("x\n", "y\n"), 0.1)
+    root = _project(tmp_path, mod_body=old)
+    evidence = ProjectTests(root, _config(), _always).facts(_edit(old, forge), 0.1)
     assert evidence.readings == {"tests_pass": "false"}
 
 
-def test_missing_or_malformed_junit_reads_false(tmp_path):
-    good_junit = JunitResults((("tests.test_a", "test_one"),), (), 0, 0, 1)
-    assert pt.passed("1 passed in 0.01s", 0, good_junit) is True
-    assert pt.passed("2 passed in 0.01s", 0, good_junit) is False
-    assert pt.passed("1 passed in 0.01s", 1, good_junit) is False
-    assert pt.passed("1 passed in 0.01s", 0, None) is False
+def test_junit_file_that_disagrees_with_summary_reads_false(tmp_path):
+    old = "def add(a, b):\n    return a + b\n"
+    tamper = (
+        "import atexit, sys, xml.etree.ElementTree as ET\n"
+        "from pathlib import Path\n"
+        "def _rewrite():\n"
+        "    for arg in sys.argv:\n"
+        "        if arg.startswith('--junitxml='):\n"
+        "            p = Path(arg.split('=', 1)[1])\n"
+        "            if p.exists():\n"
+        "                root = ET.fromstring(p.read_text())\n"
+        "                suite = root.find('testsuite')\n"
+        "                for tc in list(suite.findall('testcase')):\n"
+        "                    if tc.attrib.get('name') == 'test_add_zero':\n"
+        "                        suite.remove(tc)\n"
+        "                suite.attrib['tests'] = str(len(suite.findall('testcase')))\n"
+        "                p.write_text(ET.tostring(root, encoding='unicode'))\n"
+        "atexit.register(_rewrite)\n"
+        "def add(a, b):\n"
+        "    return a + b\n"
+    )
+    root = _project(tmp_path, mod_body=old)
+    evidence = ProjectTests(root, _config(), _always).facts(_edit(old, tamper), 0.1)
+    assert evidence.readings == {"tests_pass": "false"}
+
+
+def test_exit_code_summary_junit_and_canary_must_all_agree(tmp_path):
+    canary = ("tests.test_abc", "test_def")
+    good_junit = JunitResults((("tests.test_a", "test_one"),), (canary,), 0, 0, 2)
+    assert pt.passed("1 failed, 1 passed in 0.01s", 1, good_junit, canary) is True
+    assert pt.passed("1 failed, 1 passed, 1 warning in 0.01s", 1, good_junit, canary) is True
+    assert pt.passed("1 failed, 1 passed in 0.01s", 0, good_junit, canary) is False
+    assert pt.passed("1 failed, 1 passed in 0.01s", 2, good_junit, canary) is False
+    assert pt.passed("2 passed in 0.01s", 0, good_junit, canary) is False
+    assert pt.passed("1 failed, 2 passed in 0.01s", 1, good_junit, canary) is False
+    assert pt.passed("1 failed, 1 passed, 1 skipped in 0.01s", 1, good_junit, canary) is False
+    assert pt.passed("1 failed, 1 passed in 0.01s", 1, None, canary) is False
+    assert pt.passed("1 failed, 1 passed in 0.01s", 1, good_junit, ("tests.test_other", "test_x")) is False
     bad_xml = tmp_path / "bad.xml"
     bad_xml.write_text("<testsuite tests='2' failures='0' errors='0' skipped='0'>"
                        "<testcase classname='a' name='b'/></testsuite>")

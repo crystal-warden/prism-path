@@ -5,14 +5,15 @@ project with the edit applied (gate/escalate.py `run_project_tests` of the Conte
 
   tests_pass   `true`, `false` or `not_run`. Restrictive value `false`.
 
-`true` only when the command ran on the scratch copy, exited 0, its last line is a pytest summary with at least one
-test passed and none failed, skipped or in error, and a junit xml file in the scratch directory agrees with both. `false`
-for every other end: a failing run, a timeout, a command that cannot start, an edit that cannot be applied, a copy that
-cannot be made, a point with no command, a missing or disagreeing junit file, and any exception. `not_run` is not an
-error: it is what a point reads when it was not asked to spend the time, because the tests are the slow fact. The caller
-decides that by giving the point `should_run`, a function of the change, and a point with none runs nothing and reads
-`not_run`. No rule of the tracer's delegate policy routed on `not_run`, and a policy that does should say what it means
-by it.
+`true` only when the command ran on the scratch copy with a secret canary test that asserts false, exited 1, its last
+line is a pytest summary with 1 failed and at least one passed and none skipped or in error, and a junit xml file in the
+scratch directory agrees with both and names only the canary as failed. `false` for every other end: an exit of 0 or any
+exit other than 1, a failing test besides the canary, a canary that did not fail, a timeout, a command that cannot start,
+an edit that cannot be applied, a copy that cannot be made, a point with no command, a missing or disagreeing junit
+file, and any exception. `not_run` is not an error: it is what a point reads when it was not asked to spend the time,
+because the tests are the slow fact. The caller decides that by giving the point `should_run`, a function of the change,
+and a point with none runs nothing and reads `not_run`. No rule of the tracer's delegate policy routed on `not_run`, and
+a policy that does should say what it means by it.
 
 The command runs the project's code with the edit in it, which is the agent's code. The point does not confine it. The
 caller gives a `command` that does (a sandbox, a memory cap, a timeout), and there is no default command: the tracer's
@@ -232,20 +233,94 @@ def read_junit(path: Path) -> Optional[JunitResults]:
     return JunitResults(tuple(passed_cases), tuple(failed_cases), actual_errors, actual_skipped, total_cases)
 
 
-def passed(output: str, returncode: int, junit: Optional[JunitResults] = None) -> bool:
-    """Exit code 0, pytest summary line, and junit xml file must all agree on passing tests with no failures, errors
-    or skips."""
-    if returncode != 0 or junit is None:
+def _junit_id(nodeid: str) -> Tuple[str, str]:
+    """Turn a pytest node id into the `(classname, name)` pair pytest writes to junit xml."""
+    path, bracket, params = nodeid.partition("[")
+    names = path.split("::")
+    names[0] = re.sub(r"\.py$", "", names[0].replace("/", "."))
+    names[-1] += bracket + params
+    return (".".join(names[:-1]), names[-1])
+
+
+def _is_plain_dir(copy: Path, rel: Path, link: Sequence[str]) -> bool:
+    """True when `rel` is a real directory inside `copy` with no symlink or linked top entry."""
+    if rel.is_absolute() or any(part == ".." for part in rel.parts):
+        return False
+    if rel.parts and rel.parts[0] in link:
+        return False
+    here = copy
+    for part in rel.parts:
+        here = here / part
+        try:
+            mode = os.lstat(here).st_mode
+        except OSError:
+            return False
+        if stat.S_ISLNK(mode) or not stat.S_ISDIR(mode):
+            return False
+    return True
+
+
+def _test_dirs(copy: Path, skip: Sequence[str], link: Sequence[str]) -> Tuple[Path, ...]:
+    """Sorted plain directories under `copy` that contain at least one pytest test file."""
+    found = set()
+    for directory, names, entries in os.walk(copy):
+        current = Path(directory)
+        names[:] = [n for n in names if not any(fnmatch.fnmatch(n, pat) for pat in skip)
+                    and not (current == copy and n in link)
+                    and not os.path.islink(current / n)]
+        for entry in entries:
+            if not ((entry.startswith("test_") and entry.endswith(".py")) or entry.endswith("_test.py")):
+                continue
+            try:
+                mode = os.lstat(current / entry).st_mode
+            except OSError:
+                continue
+            if stat.S_ISREG(mode) and not stat.S_ISLNK(mode):
+                rel = current.relative_to(copy)
+                if _is_plain_dir(copy, rel, link):
+                    found.add(rel)
+                break
+    return tuple(sorted(found))
+
+
+def _write_canary(copy: Path, dirs: Sequence[Path], link: Sequence[str]) -> Optional[Tuple[str, Tuple[str, str]]]:
+    """Write a failing canary test in a secrets-chosen directory and name inside `copy` only."""
+    plain = [d for d in dirs if _is_plain_dir(copy, d, link)]
+    if not plain:
+        return None
+    chosen = secrets.choice(plain)
+    file_name = f"test_{secrets.token_hex(12)}.py"
+    func_name = f"test_{secrets.token_hex(12)}"
+    target = (copy / chosen / file_name) if chosen != Path(".") else (copy / file_name)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(target, flags, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(f"def {func_name}():\n    assert False\n")
+    except OSError:
+        return None
+    rel_file = file_name if chosen == Path(".") else f"{chosen.as_posix()}/{file_name}"
+    nodeid = f"{rel_file}::{func_name}"
+    return (nodeid, _junit_id(nodeid))
+
+
+def passed(output: str, returncode: int, junit: Optional[JunitResults] = None,
+           canary: Optional[Tuple[str, str]] = None) -> bool:
+    """Exit code 1, pytest summary line, and junit xml file must all agree that only the canary failed and every other
+    test passed."""
+    if returncode != 1 or junit is None or canary is None:
         return False
     counts = parse_summary(output)
     if counts is None:
         return False
     summary_passed, summary_failed = counts
-    if summary_passed <= 0 or summary_failed != 0:
+    if summary_passed <= 0 or summary_failed != 1:
         return False
-    if junit.errors != 0 or junit.skipped != 0 or len(junit.failed) != 0:
+    if junit.errors != 0 or junit.skipped != 0:
         return False
-    return len(junit.passed) == summary_passed and junit.tests == summary_passed
+    if junit.failed != (canary,) or canary in junit.passed:
+        return False
+    return len(junit.passed) == summary_passed and junit.tests == summary_passed + 1
 
 
 def _tree_size_ok(top: Path, skip: Sequence[str], link: Sequence[str]) -> bool:
@@ -324,6 +399,10 @@ def run_project_tests(project_root: Path, relative: str, new_text: str, config: 
         why = _write_inside(copy, relative, new_text, tuple(config.link))
         if why is not None:
             return TestsResult(False, why, time.time() - started)
+        dirs = _test_dirs(copy, config.skip, config.link)
+        canary = _write_canary(copy, dirs, tuple(config.link))
+        if canary is None:
+            return TestsResult(False, "the canary test could not be written", time.time() - started)
         remaining = max(int(config.timeout - (time.time() - started)), 1)
         junit_path = scratch / f"junit-{secrets.token_hex(8)}.xml"
         cmd = [part.format(project=str(copy), timeout=remaining) for part in config.command]
@@ -340,7 +419,8 @@ def run_project_tests(project_root: Path, relative: str, new_text: str, config: 
         out = (text or "").strip().splitlines()
         summary = next((line.strip() for line in reversed(out) if line.strip()), "no output")
         junit = read_junit(junit_path)
-        return TestsResult(passed(text, proc.returncode, junit), summary[:SUMMARY_MAX], time.time() - started)
+        return TestsResult(passed(text, proc.returncode, junit, canary[1]), summary[:SUMMARY_MAX],
+                           time.time() - started)
     except BaseException as exc:  # noqa: BLE001 - any failure to run is a false
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise
