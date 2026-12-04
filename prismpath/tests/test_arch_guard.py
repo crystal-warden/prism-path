@@ -20,7 +20,7 @@ VOCABULARY = {
                     "allowed_paths": ["pkg/workers/shim.py"], "note": "the shim"}],
     "certified": {"paths": ["pkg/certified/"], "identifiers": [{"identifier": "next_node", "term": "route", "note": "wire key"}]},
 }
-DICTIONARY = "# Dictionary\n\nThe enforceable half is docs/vocabulary.json. The sensor domain stays out of core.\n\n**worker**: does the work. Layer: control plane.\n\n**route**: the edge taken. Layer: kernel evaluation.\n"
+DICTIONARY = "# Dictionary\n\nThe enforceable half is docs/vocabulary.json. The sensor domain stays out of core.\n\n**worker**: does the work. Layer: kernel evaluation.\n\n**route**: the edge taken. Layer: kernel evaluation.\n"
 
 
 def _tree(tmp_path, core_text="x = 1\n", shim_text="cli_agent = 1\n", extra=None, dictionary=DICTIONARY, vocabulary=VOCABULARY, core_modules=None):
