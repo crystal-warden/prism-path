@@ -18,8 +18,8 @@ decision is made out of. If you cannot say which moment in that life a word belo
 term, it is a habit, and it goes.
 
 That point of view gives four rules that settle naming conflicts without argument. **First, one term names
-one thing at one layer.** The eight layers are flow authoring, kernel evaluation, wire and transport,
-substrate execution, governance, evidence and receipts, control plane, and GRC. A word may be reused across layers only
+one thing at one layer.** The nine layers are flow authoring, kernel evaluation, wire and transport,
+substrate execution, governance, evidence and receipts, surface, tooling, and GRC. A word may be reused across layers only
 when it is the *same* thing seen from a different side, never when it is a different thing that happens to
 rhyme. `image` is the same signed bytes in the compiler, on the wire and in the fabric, so it travels; `frame`
 is a picture to the camera, a radio packet to the relay and a codeword boundary to the codec, so it does not
@@ -27,7 +27,7 @@ travel and two of those three must be renamed. **Second, when two domains offer 
 the receipt would understand wins.** The receipt is the narrowest and most public artifact the system
 produces, and it is read by people who know neither our compiler nor our radios: an auditor, an assessor, an
 operator at three in the morning. If the choice is between a word a networking engineer would use and a word
-that would make sense on a receipt, the receipt wins, because the receipt is the only place where all eight
+that would make sense on a receipt, the receipt wins, because the receipt is the only place where all nine
 layers have to speak at once. That is exactly why the cause registry is the model this dictionary should
 follow: `prismpath/kernel/causes.py` already forces one byte, one name, for every refusal in the stack, and
 it is the only vocabulary in the repository that is append only, hashed, and frozen by test.
@@ -71,18 +71,18 @@ commit that introduces it (rule 13).
 
 ## The layers
 
-Every entry names one of eight layers, the moments in the life of a decision: **flow authoring** (a
+Every entry names one of nine layers, the moments in the life of a decision: **flow authoring** (a
 person writes the flow), **kernel evaluation** (the engine or a compiled table decides), **wire and
 transport** (a reading crosses a link), **substrate execution** (a port, a fabric, a kernel program or a
 microcontroller runs the same table), **governance** (the governor decides under the signed policy, active authority), **evidence and receipts** (the decision is recorded, sealed and
-anchored, passive accountability), **control plane** (the product level, operators, orchestration, the console), **GRC** (controls, adjudication,
+anchored, passive accountability), **surface** (what a person starts: operators, orchestration, the console), **tooling** (build, promotion and CI), **GRC** (controls, adjudication,
 assessment).
 
 ## Entries
 
 144 entries, alphabetical. Each is written from the decision's point of view. `Layer` is one of
 flow authoring, kernel evaluation, wire and transport, substrate execution, governance, evidence and receipts,
-control plane, GRC. A term with no `Also called (deprecated)` line has no losing synonym today.
+surface, tooling, GRC. A term with no `Also called (deprecated)` line has no losing synonym today.
 
 **absent**: the value of a field that is missing from a reading or null in it, which the engine reads as one value. In a flow that defines its fields it is a value of its own, never zero, false or the empty string, allowed only where the field's definition allows it, tested only by `== None` or `!= None`, and carried by the codec in a cell of its own. Layer: kernel evaluation. Not to be confused with: abstain (a decision not to decide), park, a refused value.
 
@@ -90,15 +90,15 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **acceptance**: the rules deciding which values a field kind accepts at the codec boundary and how each converts, frozen as a corpus that both implementations read. A value acceptance refuses never reaches the codec; it is reported with the field and the reason, and preflight reports the same refusals, so a preflight that passes predicts the boundary. Layer: wire and transport. Not to be confused with: contract (the worker interface a flow derives). Since October 2026 every encoder applies it, so there is no permissive path left that converts more.
 
-**action**: a concrete operation proposed or authorized for execution against a consequence producing boundary. An action is not a decision; a decision may authorize, deny, abstain from, or refuse an action. Layer: control plane. Not to be confused with: decision (the act that rules on an action), match action fragment (the kernel fragment that selects an edge, unrelated to this sense), outcome (the worker's return that a decision reads).
+**action**: a concrete operation proposed or authorized for execution against a consequence producing boundary. An action is not a decision; a decision may authorize, deny, abstain from, or refuse an action. Layer: governance. Not to be confused with: decision (the act that rules on an action), match action fragment (the kernel fragment that selects an edge, unrelated to this sense), outcome (the worker's return that a decision reads).
 
 **actuator**: the component that causes a physical or external effect once a decision has authorized an action against its execution boundary. Layer: substrate execution. Not to be confused with: the execution boundary (the general locus of effect, of which an actuator is the physical subtype), worker (which proposes an outcome and does not itself effect anything).
 
-**adapter**: an implementation of one or more ports that carries all of one domain's knowledge, so the core carries none. Layer: control plane. Not to be confused with: connector (the SDK base class an adapter subclasses), port (the interface the adapter implements).
+**adapter**: an implementation of one or more ports that carries all of one domain's knowledge, so the core carries none. Layer: kernel evaluation. Not to be confused with: connector (the SDK base class an adapter subclasses), port (the interface the adapter implements).
 
-**adjudicate**: to turn one unit of work into one structured result through the Adjudicator port, by a model, a comparator, or a circuit. Layer: control plane. Not to be confused with: route (choosing an edge), decide (the whole act). Also called (deprecated): `adjudicate` in `prismpath/evals/kappa.py:100`, which reconciles two human label sets and should be `reconcile`.
+**adjudicate**: to turn one unit of work into one structured result through the Adjudicator port, by a model, a comparator, or a circuit. Layer: kernel evaluation. Not to be confused with: route (choosing an edge), decide (the whole act). Also called (deprecated): `adjudicate` in `prismpath/evals/kappa.py:100`, which reconciles two human label sets and should be `reconcile`.
 
-**adopted revision**: the research commit a product path was last taken from, recorded per path in the product inventory's lock. A promotion advances it for the paths it promotes and no others, so no single revision describes a product tree. Layer: control plane. Not to be confused with: the seed revision (the first adoption of the whole tree), a product's own commits.
+**adopted revision**: the research commit a product path was last taken from, recorded per path in the product inventory's lock. A promotion advances it for the paths it promotes and no others, so no single revision describes a product tree. Layer: tooling. Not to be confused with: the seed revision (the first adoption of the whole tree), a product's own commits.
 
 **air gap**: a deliberate absence of network connectivity, and the ledger tier built for it. Layer: evidence and receipts. Not to be confused with: over the air, which means the opposite and is spelled out in full, never abbreviated to `air`.
 
@@ -106,31 +106,31 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **annotation**: a line inside a node of the form `@name(args)` that declares something the toolchain acts on, such as `@emits`, `@field_only`, `@spawn`, `@state_bound`, `@checkpoint`, `@worker`. The engine parses annotations and never interprets the instruction prose. Layer: flow authoring. Not to be confused with: `prismpath annotate`, the blind relabelling command for agreement measurement.
 
-**assessor**: the person who anchors, verifies and audits receipts; the fourth persona. Layer: control plane. Not to be confused with: evaluator (the certified routine). Also called (deprecated): evaluator (the persona sense, until September 2026).
+**assessor**: the person who anchors, verifies and audits receipts; the fourth persona. Layer: evidence and receipts. Not to be confused with: evaluator (the certified routine). Also called (deprecated): evaluator (the persona sense, until September 2026).
 
 **atom**: the irreducible unit of a predicate, a `(field, operator, constant)` triple or a bare field truthiness test. Every atom is total: it is satisfied or unsatisfied, never an error. Layer: kernel evaluation. Not to be confused with: atomic, which means indivisible in time (a pointer flip, a file write) and shares no root sense. Also called (deprecated): row (`ROADMAP.md:89`), comparator (keep only as the fabric materialization).
 
 **attest**: to bind a claim to a key and a content address, so a later reader can check the claim without trusting whoever made it. Layer: evidence and receipts. Not to be confused with: anchor (adding a timestamp), certify (running a corpus), verify (checking someone else's attestation).
 
-**audit event**: a durable record of an administrative action, principally a policy swap, written whether the action succeeded or was refused. Layer: control plane. Not to be confused with: receipt, which records a *decision* rather than an administrative action.
+**audit event**: a durable record of an administrative action, principally a policy swap, written whether the action succeeded or was refused. Layer: evidence and receipts. Not to be confused with: receipt, which records a *decision* rather than an administrative action.
 
 **authority**: what a system is permitted to do, as authored by a person and held in the flow document. One of the three concerns POSITION keeps separate, the other two being computation and evidence. Layer: flow authoring.
 
-**authority key**: the Ed25519 key that says which policy may run. It signs packs, envelopes and flow manifests, `swap keygen` writes it, and its key id is the sha256 of its raw public key. Layer: control plane. Not to be confused with: the instance key, which attests what a deployment recorded and is never the same key, because whoever held one key for both could write the policy and the evidence that it held; authority, what a system is permitted to do.
+**authority key**: the Ed25519 key that says which policy may run. It signs packs, envelopes and flow manifests, `swap keygen` writes it, and its key id is the sha256 of its raw public key. Layer: governance. Not to be confused with: the instance key, which attests what a deployment recorded and is never the same key, because whoever held one key for both could write the policy and the evidence that it held; authority, what a system is permitted to do.
 
 **band**: a contiguous range of the joint spiral index whose members all route the same way, so one band identifier is a decision sufficient wire symbol. Layer: wire and transport. Not to be confused with: a cause code numeric range (`prismpath/kernel/causes.py:12`), a gray level in the vision encoder, a cell (one field's bucket rather than a joint range). Also called (deprecated): level, quartile, `q0` to `q3`.
 
 **bound**: see WCET bound. Used bare, `bound` in this project means a worst case execution bound unless qualified; every other kind of bound is named (version floor, replay window, staleness bound, step bound).
 
-**candidate**: a built artifact under acceptance and before any publication decision: a wheel, a source distribution, a packaged crate. Candidates that depend on one another are tested together, patched to one another, never one alone against a registry whose published version may lag. Layer: control plane. Not to be confused with: a release, which is the owner's decision after acceptance.
+**candidate**: a built artifact under acceptance and before any publication decision: a wheel, a source distribution, a packaged crate. Candidates that depend on one another are tested together, patched to one another, never one alone against a registry whose published version may lag. Layer: tooling. Not to be confused with: a release, which is the owner's decision after acceptance.
 
 **canon/1**: retired. The encoding PrismPath hashed and signed with before canon/2: Python's `json.dumps` with sorted keys, compact for signatures and Merkle leaves and spaced for attestation manifests, lock hashes and content hashes, with floats spelled as `repr` writes them. No encoder, no reader and no corpus of it remains in Python, Rust, JavaScript, Go or the eBPF and hardware code, and a document that does not name `"encoding": "canon/2"` is refused with a named cause, never read under another encoding (`prismpath/tests/test_canon2_migration.py`). Layer: evidence and receipts. Not to be confused with: canon/2; a document's format version (`prismpath-root-statement/1` was a format whose bytes were canon/1 and is no longer read).
 
 **canon/2**: the integer only profile of RFC 8785 (JCS) in which every document PrismPath hashes or signs is written: no whitespace, members in UTF-16 code unit order, strings raw UTF-8, integers within plus or minus 2^53 minus 1, no float (`prismpath.kernel.canon2`, `prismpath_rs::canon2`, vectors `prismpath/portable/conformance/canon2.json`). A document written in it says so with `"encoding": "canon/2"` (or with a format whose definition includes it, as `prismpath.core/1` and `prismpath.core-run-root/2` do), its hash is sha256 over its canon/2 bytes, and a signature over it covers the domain `prismpath.canon/2` and a zero byte before those bytes unless its format has a domain of its own. A time is an integer of microseconds (`ts_us`, `time_us`), and a float in content PrismPath hashes but did not write is refused, never converted: the caller supplies an integer of a stated unit or a decimal string (`canon.content_bytes`, `canon.FloatRefused`). JSON that is not hashed or signed (a durable run checkpoint, a sink line, the version floor file) is plain JSON (`canon.plain_loads`), and a document read that way is refused by every hashing helper. Every reader is strict: a hashed or signed document and a reading are accepted only as their exact canonical bytes (a file or a line may end with one line feed), and any other spelling is refused as not canonical (see not canonical). Layer: evidence and receipts. Not to be confused with: canon/1; the canonical reading, which is about the values a decision reads.
 
-**enforcement point**: any place that decides under a signed policy, written PEP for policy enforcement point. A governed agent's home, a gateway home, a host, a mesh node and a cFS app are each one, of a target kind named in docs/design/spec-policy-distribution.md section 3. It verifies, stages and commits releases and reports its state. Layer: control plane. Not to be confused with: the controller, which offers releases and files state records and decides nothing; the substrate, which executes what a PEP allowed.
+**enforcement point**: any place that decides under a signed policy, written PEP for policy enforcement point. A governed agent's home, a gateway home, a host, a mesh node and a cFS app are each one, of a target kind named in docs/design/spec-policy-distribution.md section 3. It verifies, stages and commits releases and reports its state. Layer: governance. Not to be confused with: the controller, which offers releases and files state records and decides nothing; the substrate, which executes what a PEP allowed.
 
-**grant**: a sealed envelope a client carries to a gateway, naming the method and path classes it covers, under one policy hash, for at most 30 days (spec-policy-distribution.md section 13). A reading holds `grant` valid only when it verifies. Layer: control plane. Not to be confused with: an attestation, which records a policy and grants nothing.
+**grant**: a sealed envelope a client carries to a gateway, naming the method and path classes it covers, under one policy hash, for at most 30 days (spec-policy-distribution.md section 13). A reading holds `grant` valid only when it verifies. Layer: governance. Not to be confused with: an attestation, which records a policy and grants nothing.
 
 **not canonical**: the refusal of a document that reads as canon/2 but is not its exact canonical bytes: whitespace, members out of key order, a needless escape, a carriage return. It is never re-canonicalized on the way in. Registered causes: `policy:not-canonical` (101) for the core's policy image, `reading:not-canonical` (102) for a reading, `document:not-canonical` (103) for every other hashed or signed document (`canon.NotCanonical`, `durable::NOT_CANONICAL_CAUSE`); the canon/2 rule name is `not-canonical`, and the Lean cause is `Core.DocErr.notCanonical`, returned only by the strict reader `Core.readCanonical`. Layer: evidence and receipts. Not to be confused with: unreadable (a text that breaks one of the eight canon/2 rules, which is refused for that rule first).
 
@@ -158,13 +158,13 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **conformance**: the property an implementation has when it reproduces every committed vector of the frozen corpus exactly. Layer: kernel evaluation. Not to be confused with: certification (one run of a corpus on one substrate), a CycloneDX conformance score (a graded GRC field about an organization).
 
-**connector**: the SDK base class an adapter subclasses, carrying the six ports. Layer: control plane. Not to be confused with: adapter, port.
+**connector**: the SDK base class an adapter subclasses, carrying the six ports. Layer: kernel evaluation. Not to be confused with: adapter, port.
 
 **contract**: the interface between a flow and its workers, the fields each node must emit and their types, derived by `prismpath contract` and enforceable by the type gate. Layer: flow authoring. Not to be confused with: the adapter contract document, the cadence contract of the refresh profile, the normative spec.
 
 **control**: a requirement from a governing framework, with assessment objectives beneath it and evidence attached to each. Layer: GRC, and nowhere else. Not to be confused with: control plane, control flow, a user interface control, a statistical control, an experimental control. This word is never used bare outside the GRC layer.
 
-**control plane**: the category of system that decides what an autonomous system is permitted to do, as against the components that produce candidate actions. PrismPath is one of many; it is never "the" control plane and never a distinct layer. Layer: control plane. Not to be confused with: the build orchestration layer (the sprint and swarm machinery, which is `orchestration`, never "the control plane"), the FPGA's AXI control path, the data plane.
+**control plane**: the category of system that decides what an autonomous system is permitted to do, as against the components that produce candidate actions. PrismPath is one of many; it is never "the" control plane and never a distinct layer. Layer: all. Not to be confused with: the build orchestration layer (the sprint and swarm machinery, which is `orchestration`, never "the control plane"), the FPGA's AXI control path, the data plane.
 
 **corpus**: the frozen set of vectors an implementation is judged by. Always qualified when more than one is in scope: the conformance corpus, the decisions corpus, the safety corpus, the comparison corpus, the pcap corpus. Layer: kernel evaluation. Not to be confused with: a single vector, a fixture table.
 
@@ -184,13 +184,13 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **device_id**: the identifier of one physical board or host on a link, carried in a record so a receiver can say which device a reading came from. Layer: wire and transport. Not to be confused with: node (a step of a flow, never a device), a node index inside an image, a MAC address (which is one way to derive a `device_id`, not the term for it). Also called (deprecated): `nid`, and `node_id` where a device rather than a flow node was meant; rule 14 allows an abbreviation only for a term whose full form is in this dictionary, and `node` is not that term.
 
-**divergence**: an intentional difference between a product file and the research file it was adopted from, recorded with its reason. A promotion must preserve every recorded divergence. Layer: control plane. Not to be confused with: drift, a difference nobody intended, which is a defect.
+**divergence**: an intentional difference between a product file and the research file it was adopted from, recorded with its reason. A promotion must preserve every recorded divergence. Layer: tooling. Not to be confused with: drift, a difference nobody intended, which is a defect.
 
 **edge**: a line of the form `-> target: condition` inside a node, the authored transition. Document order is significant: the first true deterministic edge wins. Layer: flow authoring. Not to be confused with: a clock edge in RTL (`posedge`, `negedge`), an edge device, a graph edge in a rendering library.
 
 **engine**: the full run loop: parse, dispatch to a worker, route, count visits, suspend, checkpoint, receipt. The Python engine is the reference for the flow language. Layer: kernel evaluation. Not to be confused with: interpreter (a table image executor with no run loop), evaluator (one evaluate call), kernel (any conformant implementation of the language), core.
 
-**envelope**: the declared bounds a signed artifact must fit inside, checked at admission and refused rather than clamped. Layer: control plane. Not to be confused with: the camera's capture envelope, the transport envelope the concentrator amortises, the pack (which the envelope constrains).
+**envelope**: the declared bounds a signed artifact must fit inside, checked at admission and refused rather than clamped. Layer: governance. Not to be confused with: the camera's capture envelope, the transport envelope the concentrator amortises, the pack (which the envelope constrains).
 
 **epoch**: a sealed window of the Facet stream whose Merkle root chains to the previous one, giving total ordering and tamper evidence across time. Layer: wire and transport. Not to be confused with: a boot nonce (`prismpath-hw/esp-vision-node/WIRE.md:9`), a swap generation counter (`prismpath-hw/mesh/main/ppt_mesh.c:189`), Unix epoch seconds. Those three should be named `boot_nonce`, `swap_generation` and `unix_time`.
 
@@ -222,23 +222,23 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **flow**: the authored Markdown document that holds a decision structure. The source artifact of everything else. Layer: flow authoring. Not to be confused with: graph, image, pack, policy, which are the same artifact at later stages; control flow.
 
-**flow manifest**: the signed metadata of an authored flow document, the sha256 of its text with line endings read as LF, its name, a monotonic version, its field dictionary when it defines one, the authority key's identity and the time, kept as `<flow>.manifest.json` with its signature in `<flow>.manifest.sig`. It is how the authority authorizes a flow that has no table image, and `run --require-authorization` refuses a flow without a valid one, with a registered cause. Layer: control plane. Not to be confused with: manifest, which is a pack's and covers a compiled image; a provenance manifest.
+**flow manifest**: the signed metadata of an authored flow document, the sha256 of its text with line endings read as LF, its name, a monotonic version, its field dictionary when it defines one, the authority key's identity and the time, kept as `<flow>.manifest.json` with its signature in `<flow>.manifest.sig`. It is how the authority authorizes a flow that has no table image, and `run --require-authorization` refuses a flow without a valid one, with a registered cause. Layer: governance. Not to be confused with: manifest, which is a pack's and covers a compiled image; a provenance manifest.
 
 **fragment**: see match action fragment for the language sense. As a wire term, a fragment is a piece of an oversized payload on the first hop, reassembled by the receiver. Layer: wire and transport. Not to be confused with: the match action fragment, sub frame (the same operation on the second hop). One of these two senses must go; see section 6.
 
-**gate**: a machine check that decides whether work may proceed, in CI or at admission. Layer: control plane. Not to be confused with: `gate_id`, which names a *governed decision point* in an attestation and should be renamed; the type gate; a logic gate; the `gate=` annotation argument.
+**gate**: a machine check that decides whether work may proceed, in CI or at admission. Layer: tooling. Not to be confused with: `gate_id`, which names a *governed decision point* in an attestation and should be renamed; the type gate; a logic gate; the `gate=` annotation argument.
 
 **governor**: the one class, `prismpath.onion.governor.Governor`, through which the agent's hook, its MCP proxy, its egress proxy and the gateway write the receipt of a decision before they act on it. Given a reading, it makes the reading's canonical bytes, asks the policy and appends the receipt to the session's receipt journal. Given a decision its caller made, as the hook gives it, it appends the receipt. Either way it answers only once the receipt is durable. When the receipt cannot be written the answer is a refusal and nothing is forwarded. The egress proxy on an action floor allow, the hook and the MCP proxy on a floor escalation past its signed rate, the per call sandbox, the launcher, the kernel network edge and the cFS app do not call it. Layer: governance. Not to be confused with: guard, the safety floor over text; PEP, which says which policy is in force; the controller, which offers releases.
 
 **graph**: the parsed, in memory form of a flow: nodes, edges, annotations, start. Layer: kernel evaluation. Not to be confused with: flow (the source text), the rendered Mermaid picture, a rendering library's graph model.
 
-**guard**: the deterministic safety floor whose policy grammar has no verb for permitting, so layering can only ever restrict. Layer: control plane. Not to be confused with: `arch_guard` (a CI architecture check), "guard rails" used loosely for deterministic edges, a runtime bound check.
+**guard**: the deterministic safety floor whose policy grammar has no verb for permitting, so layering can only ever restrict. Layer: governance. Not to be confused with: `arch_guard` (a CI architecture check), "guard rails" used loosely for deterministic edges, a runtime bound check.
 
 **hop**: one link in the bench topology, named for the specific segment it is. Always qualified when more than one exists. Layer: wire and transport. Not to be confused with: a routing hop count, a Wi-Fi SSID that happens to be called `prismpath-hop`, a relay device.
 
-**host**: the application or daemon that owns a governed decision boundary, principally the PolicyHost that verifies and admits a pack. Layer: control plane. Not to be confused with: the development workstation, a network address, the host relay. Those three are spelled workstation, address and host relay.
+**host**: the application or daemon that owns a governed decision boundary, principally the PolicyHost that verifies and admits a pack. Layer: governance. Not to be confused with: the development workstation, a network address, the host relay. Those three are spelled workstation, address and host relay.
 
-**hot swap**: replacing the live policy without rebuilding the system, after its signature, envelope and version floor are checked, flipping atomically and writing one audit event either way. Layer: control plane. Not to be confused with: compare and swap, a pointer swap (the mechanism), a button driven table selection in a demo.
+**hot swap**: replacing the live policy without rebuilding the system, after its signature, envelope and version floor are checked, flipping atomically and writing one audit event either way. Layer: governance. Not to be confused with: compare and swap, a pointer swap (the mechanism), a button driven table selection in a demo.
 
 **image**: the compiled Level M table: header, atoms, nodes, edges, programs, optional colors. A few hundred bytes, identical on every substrate. Layer: substrate execution. Not to be confused with: a camera image, a register file, an FPGA bitstream, a container image. Also called (deprecated): table, used alone.
 
@@ -250,7 +250,7 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **interpreter**: a table image executor: given a node and a register file, walk the edges and return the target. Layer: substrate execution. Not to be confused with: engine, evaluator, kernel, a third party WebAssembly interpreter used as a comparator.
 
-**inventory**: the product inventory: the rules that say what may be in the product and what never enters, and the lock that enumerates every classified path with its research source and adopted revision. A path the rules match but the lock lacks is unclassified until a reviewed lock update names it. Layer: control plane. Not to be confused with: manifest, which is the signed pack's manifest and nothing else.
+**inventory**: the product inventory: the rules that say what may be in the product and what never enters, and the lock that enumerates every classified path with its research source and adopted revision. A path the rules match but the lock lacks is unclassified until a reviewed lock update names it. Layer: tooling. Not to be confused with: manifest, which is the signed pack's manifest and nothing else.
 
 **journal**: the durable form of the epoch store: every state change written to disk in a fixed order, replayed in a fixed order at every start, and every interruption reported by name rather than repaired silently. Layer: wire and transport. Not to be confused with: the evidence ledger, the audit log, the chain of roots the journal persists.
 
@@ -264,13 +264,13 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **lowering**: the parse time rewrite of every decimal literal compared with a fixed field into its canonical integer, exact, and refused when the literal is off the field's grid or outside its range. Every kernel lowers, or refuses a flow with a fixed field. Layer: flow authoring. Not to be confused with: compiling a flow to an image; desugaring a chained comparison.
 
-**manifest**: the signed metadata of a pack: image hash, field dictionary, version, envelope identity, WCET bound, key identity. Layer: control plane. Not to be confused with: a flow manifest, which authorizes a flow document that has no image; a provenance manifest (evidence and receipts), a packaging manifest. All three are always qualified.
+**manifest**: the signed metadata of a pack: image hash, field dictionary, version, envelope identity, WCET bound, key identity. Layer: governance. Not to be confused with: a flow manifest, which authorizes a flow document that has no image; a provenance manifest (evidence and receipts), a packaging manifest. All three are always qualified.
 
 **margin**: the gap between the best and second best similarity score from the embedding router. The confidence signal escalation is keyed to, not the raw score. Layer: kernel evaluation.
 
 **match action fragment**: the decidable subset of the predicate language, boolean combinations of field against constant comparisons, membership in literal lists, and bare truthiness. Compiles exactly to a match action table. Layer: kernel evaluation. Not to be confused with: a link layer fragment. Also called: Level M. Never called just "the fragment" in a document that also discusses the wire.
 
-**Mission Control**: the one local console of PrismPath, a loopback server and page with three interfaces, one for each person it serves: authoring for the process owner, operating for the operator and auditing for the assessor. It runs in one of two postures, full, and read only, which mounts no route that changes anything and leaves the auditing interface complete. Every request carries the launch's session, and every action it takes is an event in its own audit log. Layer: control plane. Not to be confused with: the orchestration layer it can drive, the collector it reads a feed from.
+**Mission Control**: the one local console of PrismPath, a loopback server and page with three interfaces, one for each person it serves: authoring for the process owner, operating for the operator and auditing for the assessor. It runs in one of two postures, full, and read only, which mounts no route that changes anything and leaves the auditing interface complete. Every request carries the launch's session, and every action it takes is an event in its own audit log. Layer: surface. Not to be confused with: the orchestration layer it can drive, the collector it reads a feed from.
 
 **node**: one step of a flow: a heading, its instruction, and its ordered edges. Layer: flow authoring. Not to be confused with: a hardware node (always "device" or "board"), a predicate AST node, a code node (which is a flow node with a code worker), a log host field.
 
@@ -280,17 +280,17 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **onion**: the layer of `prismpath/` that holds the security and observability code the Python enforcement points depend on, namely keys, the envelope, trust, verification, the PEP machine, the receipt journal, roots, the governor and the guard. It is the third of six layers named in `tools/arch_guard.config.json`, which assigns each file to one. It imports the kernel and the ports and nothing from the adapters or surfaces. Layer: governance and evidence and receipts. Not to be confused with: the guard onion, the layered design of the safety floor in docs/design/spec-guard-onion.md.
 
-**operator**: the person who runs a deployment day to day: monitors, swaps and attests policy, authors short lived changes, reads the trail. One of the four personas. Layer: control plane.
+**operator**: the person who runs a deployment day to day: monitors, swaps and attests policy, authors short lived changes, reads the trail. One of the four personas. Layer: surface.
 
-**orchestration**: the build loop that decides which unit of work runs next and collects what came back: the sprint and swarm machinery in `prismpath/orchestration/`. A fallback for an organisation with no orchestrator of its own, never required by the format. Layer: control plane. Not to be confused with: the control plane (the category PrismPath belongs to, which is about what a system is permitted to do rather than what runs next), Mission Control (the console that can drive orchestration), the engine's run loop over one flow. Also called (deprecated): "the control plane", for this machinery.
+**orchestration**: the build loop that decides which unit of work runs next and collects what came back: the sprint and swarm machinery in `prismpath/orchestration/`. A fallback for an organisation with no orchestrator of its own, never required by the format. Layer: surface. Not to be confused with: the control plane (the category PrismPath belongs to, which is about what a system is permitted to do rather than what runs next), Mission Control (the console that can drive orchestration), the engine's run loop over one flow. Also called (deprecated): "the control plane", for this machinery.
 
 **outcome**: what a worker returns for one node: a text and a set of fields. The *input* to a routing decision, never its result. Layer: kernel evaluation. Not to be confused with: decision, stop state, the actuator's answer on the wire (which is an action result).
 
-**overlay**: a short lived policy pack that names the policy of record it temporarily overrides, so `attest` can show both. Layer: control plane. Not to be confused with: an FPGA overlay (a bitstream), which is always spelled bitstream.
+**overlay**: a short lived policy pack that names the policy of record it temporarily overrides, so `attest` can show both. Layer: governance. Not to be confused with: an FPGA overlay (a bitstream), which is always spelled bitstream.
 
 **P0, P1, P2**: portability levels describing how much of a flow the general engine runs without a model. P0 needs none; P1 has semantic edges all pinned in a lockfile; P2 needs the full engine. Layer: flow authoring. Not to be confused with: Level M, which is a fragment inside P0 and a different axis.
 
-**pack**: the signed distribution unit: the byte identical image, a detached signed manifest, and the signature. Layer: control plane. Not to be confused with: bit packing into words, the `packing` profile, a C struct packing attribute, a content pack. The bit packing verb must be renamed; see section 6.
+**pack**: the signed distribution unit: the byte identical image, a detached signed manifest, and the signature. Layer: governance. Not to be confused with: bit packing into words, the `packing` profile, a C struct packing attribute, a content pack. The bit packing verb must be renamed; see section 6.
 
 **pack SBOM**: a CycloneDX software bill of materials for a signed pack, stated from its verified manifest: the image as a data component with its SHA-256, the version, the signing key, the envelope, the WCET bound and the field dictionary, and the authored flow's hash when the pack recorded one. Written only for a pack that verifies and only when the CycloneDX schema accepts it, and the same document for the same pack (`python -m adapters.compliance.emit --pack-sbom`, run from a clone of the repository: the compliance adapter is not in the pip package, beside the compliance adapter's OSCAL and CycloneDX attestation output). Layer: evidence and receipts. Not to be confused with: the SBOM a delivery tool generates for the software it packages, which does not describe a policy, or the manifest itself, which is the signed source of truth the SBOM restates.
 
@@ -300,15 +300,15 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **PEP**: see enforcement point.
 
-**persona**: one of the four people a deployment is organised around: process owner, engineer, operator, assessor. The CLI groups its commands by them and the docs are indexed by them. Layer: control plane.
+**persona**: one of the four people a deployment is organised around: process owner, engineer, operator, assessor. The CLI groups its commands by them and the docs are indexed by them. Layer: surface.
 
 **policy delivery assessment**: the compliance adapter's assessment of a signed pack as a host received it (`python -m adapters.compliance.assess_policy_delivery`, run from a clone of the repository: the compliance adapter is not in the pip package), against NIST SSDF and the Cyber Resilience Act's Annex I. It runs every check itself on the deployed directory, never writes to it, and maps the checks to a short curated list of requirements with the boundary set to the policy artifact. A requirement the checks reach in part is partially met with the unreached part written out, one they do not reach is not assessed, and a failed check makes every requirement resting on it not met. Layer: GRC. Not to be confused with: a conformity assessment under the Regulation, or an attestation of the organization's SSDF conformance, neither of which it is.
 
-**policy manifest**: the one signed file, `<name>.policy.md`, that says what a release of a policy is: the rules source and the image it compiles to by path and sha256, the side files the image is read with (egress hosts, zones, routes and so on) each by path and sha256, the limits, and the terms of the release (stream, seq, targets, validity, widens, replaces). Its body is prose and the one rule `-> refuse_135: always`, so it parses as a flow and `prismpath authorize sign` signs it (SPEC.md section 10). `prismpath policy manifest check` verifies it, and `prismpath dist seal --manifest` seals one release per target from what that check verified, each envelope naming the manifest by `manifest_sha256`. Layer: control plane. Not to be confused with: a flow manifest (`<flow>.manifest.json`, the signature beside any signed flow, which signs this file too), a pack manifest (`ppt-pack/1`), a manifest of exported files.
+**policy manifest**: the one signed file, `<name>.policy.md`, that says what a release of a policy is: the rules source and the image it compiles to by path and sha256, the side files the image is read with (egress hosts, zones, routes and so on) each by path and sha256, the limits, and the terms of the release (stream, seq, targets, validity, widens, replaces). Its body is prose and the one rule `-> refuse_135: always`, so it parses as a flow and `prismpath authorize sign` signs it (SPEC.md section 10). `prismpath policy manifest check` verifies it, and `prismpath dist seal --manifest` seals one release per target from what that check verified, each envelope naming the manifest by `manifest_sha256`. Layer: governance. Not to be confused with: a flow manifest (`<flow>.manifest.json`, the signature beside any signed flow, which signs this file too), a pack manifest (`ppt-pack/1`), a manifest of exported files.
 
 **policy of record**: the authored decision structure a deployment is actually governed by, as against an overlay or a test pack. Layer: flow authoring. Not to be confused with: "policy" used loosely for the compiled image, for a competitor's rule file, or for a severity setting.
 
-**port**: an interface the core owns and the outside world implements, written in the core's own vocabulary. Six exist: Ingestion, Retrieval, Adjudicator, Action/Sink, Attestation, Deferral. The engine's own interfaces in `prismpath/ports/` are called Engine Interfaces, a second set listed in docs/design/architecture.md section 5. Layer: control plane. Not to be confused with: a network or serial port, an RTL port, or "port" as a verb meaning reimplement. The verb is fine; the noun is reserved.
+**port**: an interface the core owns and the outside world implements, written in the core's own vocabulary. Six exist: Ingestion, Retrieval, Adjudicator, Action/Sink, Attestation, Deferral. The engine's own interfaces in `prismpath/ports/` are called Engine Interfaces, a second set listed in docs/design/architecture.md section 5. Layer: kernel evaluation. Not to be confused with: a network or serial port, an RTL port, or "port" as a verb meaning reimplement. The verb is fine; the noun is reserved.
 
 **posture**: the assessed state of a boundary: a set of facts with their provenance. Layer: GRC. Mission Control also says posture for its own two modes, which its entry defines. Not to be confused with: the resident node of a stateful selector, which has its own entry; the eBPF selector says `resident_node` now, and the RTL and the frozen selector corpus keep the old spelling because they are certified and do not move for a rename.
 
@@ -320,7 +320,7 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **program**: the per edge sequence of stack machine words that folds atom results into a boolean. A part of an image, never the whole. Layer: substrate execution. Not to be confused with: the flow, the image, a running process.
 
-**promotion**: the reviewed integration of one research revision into the product, decided path by path against the adopted version, the proposed version and the current product version. It happens only on request or within an approved product release, stages a branch for review, and stops with nothing written when any path conflicts. Layer: control plane. Not to be confused with: synchronization, which the product never does automatically in either direction.
+**promotion**: the reviewed integration of one research revision into the product, decided path by path against the adopted version, the proposed version and the current product version. It happens only on request or within an approved product release, stages a branch for review, and stops with nothing written when any path conflicts. Layer: tooling. Not to be confused with: synchronization, which the product never does automatically in either direction.
 
 **provenance**: the cryptographic binding of an artifact to what produced it. Layer: evidence and receipts. Not to be confused with: the static dataflow check that a `when` edge reads a field some node declares emitting, which is a lint and should be named `field_declaration`.
 
@@ -340,7 +340,7 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **relay**: a device that forwards records between links without aggregating them. Always qualified when more than one exists: the air relay, the host relay. Layer: wire and transport. Not to be confused with: the concentrator (which aggregates), the air gap courier (which should be named courier).
 
-**release**: every sealed envelope that shares one stream, one `seq` and one policy hash. A PEP commits a release whole or not at all. Layer: control plane. Not to be confused with: a product release (a published version of PrismPath, the owner's decision after acceptance), a candidate.
+**release**: every sealed envelope that shares one stream, one `seq` and one policy hash. A PEP commits a release whole or not at all. Layer: governance. Not to be confused with: a product release (a published version of PrismPath, the owner's decision after acceptance), a candidate.
 
 **resident node**: the node a selector is currently sitting on, persisted across evaluations so the next decision starts from where the system already is. The identifier is `resident_node`, and the state that holds it is the resident state. Layer: substrate execution. Not to be confused with: posture (the GRC term, which is an assessed state of a boundary and never this), a start node (what an image declares), the fail safe (where a selector parks when it cannot decide). Also called (deprecated): posture, which the eBPF selector no longer says; the RTL and the certified corpora still carry it and do not move for a rename.
 
@@ -348,7 +348,7 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **route**: the outcome of routing, the one target node a decision picked for one reading. Layer: kernel evaluation. Not to be confused with: target (the destination an edge declares, which is the same node named as a part of the flow rather than as the result of deciding), band (the spiral range whose members all take one route), path (the sequence of routes a run walks). A struct field that stores an edge's declared destination is `target`; a value that holds what routing produced is `route`. Also called (deprecated): band verdict, next_node, verdict, chosen.
 
-**route table**: the gateway owner's ordered list of path patterns and the class each names (`gateway.routes`, prismpath/gateway/reading.py). The gateway's classifier reads a request's `path_class` through it, and a path no entry matches reads `other`. Any change to it is a widening. Layer: control plane. Not to be confused with: a route (an edge a decision takes), the routing class of causes.
+**route table**: the gateway owner's ordered list of path patterns and the class each names (`gateway.routes`, prismpath/gateway/reading.py). The gateway's classifier reads a request's `path_class` through it, and a path no entry matches reads `other`. Any change to it is a widening. Layer: governance. Not to be confused with: a route (an edge a decision takes), the routing class of causes.
 
 **row**: one numbered claim in the evidence ledger, with its method, result, scope and provenance. Layer: evidence and receipts. Not to be confused with: a conformance case (a vector), a sensor line (a reading), a ledger entry, an atom.
 
@@ -364,15 +364,15 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **sensor**: a physical transducer producing field values. Layer: substrate execution. Not to be confused with: a policy named `sensor_interlock` in the comparison corpus.
 
-**session**: the random token one launch of Mission Control mints, written owner only to the state directory and into the page it serves, and carried by every request to its API. The audit log names it by its fingerprint, the first sixteen hex digits of the token's sha256, never by the token. Layer: control plane. Not to be confused with: a kept feed session (a collector connection's run of seals, which has its own id), the planner's chat session.
+**session**: the random token one launch of Mission Control mints, written owner only to the state directory and into the page it serves, and carried by every request to its API. The audit log names it by its fingerprint, the first sixteen hex digits of the token's sha256, never by the token. Layer: surface. Not to be confused with: a kept feed session (a collector connection's run of seals, which has its own id), the planner's chat session.
 
-**side input**: a file or a value that a policy image is read or enforced with and that is not in the image: the egress hosts, the zones, the gateway routes, the identity files, the net destinations, the process limits, the toolchain directories. A policy manifest names each file by path and sha256, so a release that changes one is a signed change. Layer: control plane. Not to be confused with: a reading field (what the classifier reads from a call), an input of an engine run.
+**side input**: a file or a value that a policy image is read or enforced with and that is not in the image: the egress hosts, the zones, the gateway routes, the identity files, the net destinations, the process limits, the toolchain directories. A policy manifest names each file by path and sha256, so a release that changes one is a signed change. Layer: governance. Not to be confused with: a reading field (what the classifier reads from a call), an input of an engine run.
 
 **spawn**: fan out from one node to child runs, with a declared join policy and deterministic child identity. Layer: flow authoring. Not to be confused with: `spawn` the process primitive.
 
 **spiral**: the layout that packs a multi field reading onto one index whose contiguous ranges are the routes, so the wire carries one band identifier. Proven a bijection over the cell space in Lean. Layer: wire and transport.
 
-**starter**: one of the four agent policies PrismPath ships, `strict`, `default`, `review` and `session`, each a rules source beside the image it compiles to (prismpath/agent/policy). `prismpath agent init --policy` records one and attests it with the owner's authority key. A recorded policy that is none of them is custom. Layer: control plane. Not to be confused with: a template (`prismpath init --template`), which starts a flow.
+**starter**: one of the four agent policies PrismPath ships, `strict`, `default`, `review` and `session`, each a rules source beside the image it compiles to (prismpath/agent/policy). `prismpath agent init --policy` records one and attests it with the owner's authority key. A recorded policy that is none of them is custom. Layer: governance. Not to be confused with: a template (`prismpath init --template`), which starts a flow.
 
 **stop state**: what ended a run: `terminal`, `stuck`, `max_steps`, `needs_human`, `waiting`, `contract_violation`. The `stopped` field. Layer: kernel evaluation. Not to be confused with: cause (finer, and registered), outcome. Also called (deprecated): stop reason, outcome (in `prismpath-hw/TABLE_FORMAT.md:23`).
 
@@ -400,18 +400,18 @@ control plane, GRC. A term with no `Also called (deprecated)` line has no losing
 
 **WCET bound**: the signed worst case execution bound that travels with an image, derived from the table counts alone and recomputed at verify. Layer: substrate execution. Not to be confused with: a timeout, a step bound, a staleness bound.
 
-**widening**: a release that treats some request more permissively than the one it replaces, by the order refuse, escalate, allow over the whole reading domain (spec-policy-distribution.md section 9.4). A PEP commits one only with a covering signed widening statement. Layer: control plane. Not to be confused with: an install widening of an action floor or fallback policy, which is filed rather than refused.
+**widening**: a release that treats some request more permissively than the one it replaces, by the order refuse, escalate, allow over the whole reading domain (spec-policy-distribution.md section 9.4). A PEP commits one only with a covering signed widening statement. Layer: governance. Not to be confused with: an install widening of an action floor or fallback policy, which is filed rather than refused.
 
 **wire**: the Facet encoding, a transport agnostic bitstream format. Layer: wire and transport. Not to be confused with: a link or a transport (Facet is explicitly not one), the vision bench's whole record catalogue (which is "the bench links"), the `wire[]` byte array inside a record.
 
 **witness**: something that makes a claim checkable by observation: a concrete path for reachability, a pin measurement for a timing bound, a second sensor for a fused reading. Always qualified. Layer: varies.
 
-**worker**: whatever produces a candidate outcome for a node: a hosted model, a local model, a shell process, a function, another orchestration system, or a deterministic program. PrismPath does not own it. Layer: control plane. Not to be confused with: an LLM agent (one kind of worker), a server process. `WorkerFn` is the type. Also called (deprecated): agent, in every surface that still answers to it and warns or hides it, `run(agent=)`, `cli_agent`, `worker_agent` and `prismpath run --agent`; executor.
+**worker**: whatever produces a candidate outcome for a node: a hosted model, a local model, a shell process, a function, another orchestration system, or a deterministic program. PrismPath does not own it. Layer: kernel evaluation. Not to be confused with: an LLM agent (one kind of worker), a server process. `WorkerFn` is the type. Also called (deprecated): agent, in every surface that still answers to it and warns or hides it, `run(agent=)`, `cli_agent`, `worker_agent` and `prismpath run --agent`; executor.
 
 **Zeckendorf coding**: the self delimiting Fibonacci integer code the wire uses, where every code ends in a unique `11` so a stream needs no header and no length field. Prior art, used here and not claimed. Layer: wire and transport.
 
 ---
-**zone**: a function, class or module of the owner's code that the owner names as protected (`prismpath agent zones set`). A change that reaches one, read through Context Cloud, makes the reading's `zone_reach` `protected`, and the starters ask about it. Layer: control plane. Not to be confused with: a firewall zone of addresses, which the name borrows the idea from; a control file, which the agent may never change.
+**zone**: a function, class or module of the owner's code that the owner names as protected (`prismpath agent zones set`). A change that reaches one, read through Context Cloud, makes the reading's `zone_reach` `protected`, and the starters ask about it. Layer: governance. Not to be confused with: a firewall zone of addresses, which the name borrows the idea from; a control file, which the agent may never change.
 
 
 ## Naming rules
@@ -424,7 +424,7 @@ Fourteen rules a contributor can apply without consulting anyone.
 
 3. **A borrowed word keeps its borrowed meaning or is not borrowed.** If a networking engineer, an auditor or a video engineer would be misled by your use of their word, use a plain English word instead. Do not borrow a *different* word from the same field to escape the problem.
 
-4. **When two domains offer a word, the receipt reader wins.** The receipt is the one artifact where all eight layers speak at once, to a person who knows none of them.
+4. **When two domains offer a word, the receipt reader wins.** The receipt is the one artifact where all nine layers speak at once, to a person who knows none of them.
 
 5. **No bare word that has two senses in this repository.** Banned unqualified, in prose and in identifiers: `core`, `floor`, `host`, `lock`, `gate`, `spec`, `air`, `reference`, `band`, `frame`, `image` (outside the substrate layer), `the ledger`, `the evaluator`, `the target`, `the control plane`, `the relay`, `the fragment`. Qualify or rename.
 

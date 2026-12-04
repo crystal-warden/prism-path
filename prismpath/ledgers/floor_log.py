@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""The action floor's own receipts, chained and sealed (spec-policy-distribution.md SI11). This is the evidence
-layer's adapter of the `FloorReceipts` port (`prismpath.ports.receipts`), so the floor writes its receipts here and
-not beside the governor.
+"""The action floor's own receipts, chained and sealed (spec-policy-distribution.md SI11). This is the Evidence
+layer's log of the floor's receipts, so the floor writes them here and not beside the governor. It implements no
+interface of `prismpath/ports/`.
 
 Each line is the canon/2 receipt with `index`, its place in the file from 0, and `prev`, the SHA-256 of the line
 before it or 64 zeros for the first. A line left half written by a cut is cut off before the next one is written, so
