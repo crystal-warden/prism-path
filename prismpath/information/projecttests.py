@@ -5,13 +5,14 @@ project with the edit applied (gate/escalate.py `run_project_tests` of the Conte
 
   tests_pass   `true`, `false` or `not_run`. Restrictive value `false`.
 
-`true` only when the command ran on the scratch copy, exited 0 and its last line is a pytest summary with at least one
-test passed and none failed or in error (`passed`). `false` for every other end: a failing run, a
-timeout, a command that cannot start, an edit that cannot be applied, a copy that cannot be made, a point with no
-command, and any exception. `not_run` is not an error: it is what a point reads when it was not asked to spend the
-time, because the tests are the slow fact. The caller decides that by giving the point `should_run`, a function of
-the change, and a point with none runs nothing and reads `not_run`. No rule of the tracer's delegate policy routed on
-`not_run`, and a policy that does should say what it means by it.
+`true` only when the command ran on the scratch copy, exited 0, its last line is a pytest summary with at least one
+test passed and none failed, skipped or in error, and a junit xml file in the scratch directory agrees with both. `false`
+for every other end: a failing run, a timeout, a command that cannot start, an edit that cannot be applied, a copy that
+cannot be made, a point with no command, a missing or disagreeing junit file, and any exception. `not_run` is not an
+error: it is what a point reads when it was not asked to spend the time, because the tests are the slow fact. The caller
+decides that by giving the point `should_run`, a function of the change, and a point with none runs nothing and reads
+`not_run`. No rule of the tracer's delegate policy routed on `not_run`, and a policy that does should say what it means
+by it.
 
 The command runs the project's code with the edit in it, which is the agent's code. The point does not confine it. The
 caller gives a `command` that does (a sandbox, a memory cap, a timeout), and there is no default command: the tracer's
@@ -28,12 +29,14 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import secrets
 import shutil
 import signal
 import stat
 import subprocess
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Optional, Sequence, Tuple
@@ -45,8 +48,9 @@ TESTS_PASS = ("true", "false", "not_run")
 SUMMARY_MAX = 300
 MAX_COPY_BYTES = 200_000_000     # a project larger than this is not copied; the point reads false
 MAX_COPY_FILES = 50_000
-PASS_LINE = re.compile(r"^\W*(\d+) passed\b")
-BAD_WORD = re.compile(r"\b(?:failed|errors?)\b")
+MAX_JUNIT_BYTES = 50_000_000
+SUMMARY_IN = re.compile(r"^(.*?)\s+in\s+\d+(?:\.\d+)?s(?:\s+\(\d+:\d{2}:\d{2}\))?$")
+SUMMARY_PART = re.compile(r"^(\d+)\s+([a-z]+)$")
 CONFIG_NAMES = ("conftest.py", "pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml", "noxfile.py", "sitecustomize.py",
                 "usercustomize.py")
 
@@ -70,6 +74,16 @@ class TestsResult:
     ok: bool
     summary: str
     seconds: float = 0.0
+
+
+@dataclass(frozen=True)
+class JunitResults:
+    """Parsed test case outcomes from a pytest junit xml report."""
+    passed: Tuple[Tuple[str, str], ...]
+    failed: Tuple[Tuple[str, str], ...]
+    errors: int
+    skipped: int
+    tests: int
 
 
 def _reap(proc: subprocess.Popen) -> None:
@@ -98,16 +112,140 @@ def is_test_path(relative: str) -> bool:
             or any(part in ("tests", "test", "testing") for part in parts[:-1]) or name.startswith("."))
 
 
-def passed(output: str, returncode: int) -> bool:
-    """The runner exited 0 and its last line is a pytest summary with at least one test passed and none failed or in
-    error. An exit 0 alone is not enough: an edit can end the process with 0 before a test runs."""
-    if returncode != 0:
-        return False
+def parse_summary(output: str) -> Optional[Tuple[int, int]]:
+    """Return `(passed, failed)` from pytest's final summary line, or None if the line has any other outcome."""
     lines = [line.strip() for line in (output or "").strip().splitlines() if line.strip()]
     if not lines:
+        return None
+    core = lines[-1].strip("= \t")
+    match = SUMMARY_IN.match(core)
+    if not match:
+        return None
+    passed_count: Optional[int] = None
+    failed_count: Optional[int] = None
+    seen_warning = False
+    for chunk in match.group(1).split(","):
+        part = SUMMARY_PART.match(chunk.strip())
+        if not part:
+            return None
+        count, label = int(part.group(1)), part.group(2)
+        if label == "passed":
+            if passed_count is not None:
+                return None
+            passed_count = count
+        elif label == "failed":
+            if failed_count is not None:
+                return None
+            failed_count = count
+        elif label in ("warning", "warnings"):
+            if seen_warning:
+                return None
+            seen_warning = True
+        else:
+            return None
+    if passed_count is None:
+        return None
+    return (passed_count, failed_count or 0)
+
+
+def read_junit(path: Path) -> Optional[JunitResults]:
+    """Read a pytest junit xml file without following links and verify its suite counts match its test cases."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_size > MAX_JUNIT_BYTES:
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "rb") as handle:
+            raw = handle.read(MAX_JUNIT_BYTES + 1)
+    except OSError:
+        return None
+    if len(raw) > MAX_JUNIT_BYTES or b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+        return None
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return None
+    if root.tag == "testsuites":
+        suites = [child for child in root if child.tag == "testsuite"]
+    elif root.tag == "testsuite":
+        suites = [root]
+    else:
+        return None
+    if not suites:
+        return None
+    declared_tests = declared_failures = declared_errors = declared_skipped = 0
+    passed_cases = []
+    failed_cases = []
+    actual_errors = actual_skipped = total_cases = 0
+    for suite in suites:
+        try:
+            s_tests = int(suite.attrib["tests"])
+            s_failures = int(suite.attrib.get("failures", "0"))
+            s_errors = int(suite.attrib.get("errors", "0"))
+            s_skipped = int(suite.attrib.get("skipped", "0"))
+        except (KeyError, ValueError):
+            return None
+        if min(s_tests, s_failures, s_errors, s_skipped) < 0:
+            return None
+        declared_tests += s_tests
+        declared_failures += s_failures
+        declared_errors += s_errors
+        declared_skipped += s_skipped
+        suite_cases = 0
+        for child in suite:
+            if child.tag != "testcase":
+                if child.tag in ("properties", "system-out", "system-err"):
+                    continue
+                return None
+            classname = child.attrib.get("classname")
+            name = child.attrib.get("name")
+            if classname is None or not name:
+                return None
+            suite_cases += 1
+            total_cases += 1
+            outcomes = []
+            for sub in child:
+                if sub.tag in ("failure", "error", "skipped"):
+                    outcomes.append(sub.tag)
+                elif sub.tag not in ("system-out", "system-err", "properties"):
+                    return None
+            if not outcomes:
+                passed_cases.append((classname, name))
+            elif outcomes == ["failure"]:
+                failed_cases.append((classname, name))
+            else:
+                if "failure" in outcomes:
+                    return None
+                actual_errors += outcomes.count("error")
+                actual_skipped += outcomes.count("skipped")
+        if suite_cases != s_tests:
+            return None
+    if (declared_tests != total_cases or declared_failures != len(failed_cases)
+            or declared_errors != actual_errors or declared_skipped != actual_skipped):
+        return None
+    if total_cases != len(passed_cases) + len(failed_cases) + actual_errors + actual_skipped:
+        return None
+    return JunitResults(tuple(passed_cases), tuple(failed_cases), actual_errors, actual_skipped, total_cases)
+
+
+def passed(output: str, returncode: int, junit: Optional[JunitResults] = None) -> bool:
+    """Exit code 0, pytest summary line, and junit xml file must all agree on passing tests with no failures, errors
+    or skips."""
+    if returncode != 0 or junit is None:
         return False
-    match = PASS_LINE.match(lines[-1])
-    return bool(match) and int(match.group(1)) > 0 and not BAD_WORD.search(lines[-1])
+    counts = parse_summary(output)
+    if counts is None:
+        return False
+    summary_passed, summary_failed = counts
+    if summary_passed <= 0 or summary_failed != 0:
+        return False
+    if junit.errors != 0 or junit.skipped != 0 or len(junit.failed) != 0:
+        return False
+    return len(junit.passed) == summary_passed and junit.tests == summary_passed
 
 
 def _tree_size_ok(top: Path, skip: Sequence[str], link: Sequence[str]) -> bool:
@@ -187,7 +325,9 @@ def run_project_tests(project_root: Path, relative: str, new_text: str, config: 
         if why is not None:
             return TestsResult(False, why, time.time() - started)
         remaining = max(int(config.timeout - (time.time() - started)), 1)
+        junit_path = scratch / f"junit-{secrets.token_hex(8)}.xml"
         cmd = [part.format(project=str(copy), timeout=remaining) for part in config.command]
+        cmd.append(f"--junitxml={junit_path}")
         base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(scratch), "LANG": "C.UTF-8"}
         env = {**(os.environ if config.inherit_env else base), "PYTHONPATH": str(copy), **config.env}
         proc = subprocess.Popen(cmd, cwd=copy, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
@@ -199,7 +339,8 @@ def run_project_tests(project_root: Path, relative: str, new_text: str, config: 
             return TestsResult(False, f"the test command did not finish in {config.timeout} s", time.time() - started)
         out = (text or "").strip().splitlines()
         summary = next((line.strip() for line in reversed(out) if line.strip()), "no output")
-        return TestsResult(passed(text, proc.returncode), summary[:SUMMARY_MAX], time.time() - started)
+        junit = read_junit(junit_path)
+        return TestsResult(passed(text, proc.returncode, junit), summary[:SUMMARY_MAX], time.time() - started)
     except BaseException as exc:  # noqa: BLE001 - any failure to run is a false
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise
