@@ -455,9 +455,17 @@ class ContextCloudZones:
     def _cache_path(self) -> Path:
         return self.home / CACHE_FILE
 
-    def _cache_get(self, key: str) -> Optional[Dict[str, Any]]:
+    def _cache_table(self) -> Dict[str, Any]:
+        """The whole cache file, read once for the questions of one change ({} when it cannot be read)."""
         try:
-            value = json.loads(self._cache_path().read_text(encoding="utf-8")).get(key)
+            table = json.loads(self._cache_path().read_text(encoding="utf-8"))
+        except Exception:   # noqa: BLE001
+            return {}
+        return table if isinstance(table, dict) else {}
+
+    def _cache_get(self, key: str, table: Optional[Mapping[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        try:
+            value = (self._cache_table() if table is None else table).get(key)
         except Exception:   # noqa: BLE001
             return None
         if not isinstance(value, dict) or set(value) != {"certainty", "agreement", "disagreement", "disagreements",
@@ -649,8 +657,11 @@ class ContextCloudZones:
         answers: Dict[Tuple[str, str], _Answer] = {}
         confined = self._confined()          # elsewhere the agent can write the cache
         ask: List[Tuple[str, str]] = []
+        table = self._cache_table() if confined else {}
+        signature = self._index_signature()
         for query in wanted:
-            cached = self._cache_get(self._cache_key(*query)) if confined else None
+            key = _sha256("|".join((signature, self.zones_sha, query[1], query[0])).encode())
+            cached = self._cache_get(key, table) if confined else None
             if cached is not None:
                 answers[query] = _Answer(cached["certainty"], cached["agreement"], cached["disagreement"],
                                          tuple(cached["disagreements"]), True, cached["unknown_calls"], cached["info"])
