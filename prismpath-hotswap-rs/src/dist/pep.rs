@@ -3321,7 +3321,8 @@ impl<A: Adapter> Pep<A> {
                 self.installed.clear_staged_only()?; // P4, IS4: no statement staged before is read beside the new record
                 self.installed.save_provisioned(record)?;
                 self.installed.ceiling_lost = ceiling_lost; // only once the record is written
-                self.installed.mark(false, false, Some(held_ceiling))?;
+                // IS10: no provisioning clears the mark, one whose key set shares no key included
+                self.installed.mark(false, false, held_ceiling.then_some(true))?;
             }
         }
         let sent = self.outbox.len();

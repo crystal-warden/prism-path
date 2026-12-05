@@ -2996,7 +2996,8 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
                            next.sets[PP_SET_CEILING].seq > 0) ||
                           (has && over_lost && ceiling_marked && d->install.sets[PP_SET_CEILING].seq > 0);
     if (ceiling_dropped) pep->set_lost[PP_SET_CEILING] = 1;
-    d->ceiling_mark = has && (d->install.sets[PP_SET_CEILING].held || ceiling_dropped);
+    /* IS10: no provisioning clears the mark, one whose key set shares no key included, as the Python PEP keeps it */
+    d->ceiling_mark = ceiling_marked || (has && (d->install.sets[PP_SET_CEILING].held || ceiling_dropped));
     if (!has && (saved_record_lost || saved_domain_lost || lost[PP_SET_CEILING])) {
         /* P4, SI5: an anchor with no install part never clears a lost flag or the ceiling mark while either is lost */
         pep->record_lost = saved_record_lost;

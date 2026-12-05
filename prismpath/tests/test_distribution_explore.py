@@ -188,6 +188,45 @@ def test_rust_ceiling_mark_after_a_refused_withdrawal_matches_python(rust_cargo,
         assert empties in ([], ["refused:dist:bad-format"]), empties
 
 
+# Seeds 126 and 129 of the PR sample: a provisioning whose key set shares no key, an older install record put back, and
+# another provisioning. Python kept the ceiling mark through the first and C and Rust cleared it. The last path ends
+# with a ceiling sent with `widens` false, which only a PEP that kept the mark refuses (IS10, IS12).
+KEPT_MARK_PATHS = [("staged", ["prov_up", "prov_disjoint", "restore_older_install", "startC", "prov_up", "rollback"]),
+                   ("changed", ["prov_disjoint", "restore_older_install", "startA", "rel_under", "prov_good",
+                                "rollback"]),
+                   ("staged", ["prov_up", "prov_disjoint", "restore_older_install", "startC", "prov_up",
+                               "ceil_new_nw", "rel_under"])]
+
+
+def _kept_mark_docs(tmp_path, kind: str) -> list:
+    docs = []
+    for index, (seed_name, steps) in enumerate(KEPT_MARK_PATHS):
+        ctx = E.run_sequence(tmp_path / f"kept_{kind}_{index}", kind, seed_name, steps, probe_end=False)
+        assert not ctx.violations, ctx.violations
+        outs = {ev["event"]: ev["out"] for ev in ctx.wire_events}
+        if "rollback" in outs:
+            assert outs["rollback"] == "refused:dist:install-lost", outs
+        if "ceil_new_nw" in outs:
+            assert outs["ceil_new_nw"] == "refused:dist:widening-unsigned", outs
+        docs.append(ctx.wire_document(seed_name))
+    return docs
+
+
+@pytest.mark.cross_language
+def test_c_keeps_the_ceiling_mark_through_a_provisioning_whose_keys_share_none(host_check, tmp_path):
+    """The C core keeps its ceiling mark through a provisioning whose key set shares no key, as Python does, so it
+    answers each of these paths as Python does (IS10)."""
+    diffs = E.replay_c(host_check, _kept_mark_docs(tmp_path, "mesh"))
+    assert not diffs, E.format_diffs(None, "C replay", diffs)
+
+
+@pytest.mark.cross_language
+def test_rust_keeps_the_ceiling_mark_through_a_provisioning_whose_keys_share_none(rust_cargo, tmp_path):
+    """The same paths on the Rust host PEP (IS10)."""
+    diffs = E.replay_rust(ROOT, rust_cargo, tmp_path / "rs_kept", _kept_mark_docs(tmp_path, "host"))
+    assert not diffs, E.format_diffs(None, "Rust replay", diffs)
+
+
 @pytest.mark.checkpoint
 @pytest.mark.cross_language
 def test_c_replay_checkpoint(host_check, tmp_path):
