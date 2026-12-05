@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import collections
 import errno
+import hashlib
 import json
 import os
 import random
 import secrets
 import shutil
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -79,12 +81,40 @@ def cached_image(threshold: int) -> bytes:
     return _IMAGE_CACHE[threshold]
 
 
-def resolve_seed() -> int:
-    """Read PRISMPATH_EXPLORE_SEED when set, otherwise draw a fresh 64-bit seed from secrets."""
+# The events of a GitHub Actions run that are the weekly checkpoint (.github/workflows/ci.yml).
+CHECKPOINT_EVENTS = ("schedule", "workflow_dispatch")
+
+
+def commit_id() -> Optional[str]:
+    """The commit under test, GITHUB_SHA in CI, otherwise `git rev-parse HEAD` of the checkout, or None."""
+    sha = os.environ.get("GITHUB_SHA", "").strip()
+    if sha:
+        return sha
+    try:
+        out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent, capture_output=True,
+                             text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    sha = out.stdout.strip()
+    return sha if out.returncode == 0 and sha else None
+
+
+def commit_seed(sha: str) -> int:
+    """The 64-bit seed of commit `sha`, the first eight bytes of the SHA-256 of its id."""
+    return int.from_bytes(hashlib.sha256(sha.encode("ascii")).digest()[:8], "big")
+
+
+def resolve_seed(checkpoint: bool = False) -> int:
+    """Read PRISMPATH_EXPLORE_SEED when set. Otherwise the weekly checkpoint, `checkpoint` or a run of one of
+    CHECKPOINT_EVENTS, draws a fresh 64-bit seed from secrets, and the PR selection derives its seed from the commit
+    under test, so a rerun of a commit is the same run. With no commit to read it draws a fresh one."""
     raw = os.environ.get(SEED_ENV)
     if raw is not None and raw.strip():
         return int(raw.strip(), 0)
-    return secrets.randbits(64)
+    if checkpoint or os.environ.get("GITHUB_EVENT_NAME", "") in CHECKPOINT_EVENTS:
+        return secrets.randbits(64)
+    sha = commit_id()
+    return commit_seed(sha) if sha is not None else secrets.randbits(64)
 
 
 def dom_bytes(kind: str, dom: str) -> Optional[bytes]:

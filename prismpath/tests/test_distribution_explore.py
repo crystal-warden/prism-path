@@ -2,10 +2,12 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Anti-rollback and state integrity state-machine explorer tests (spec-policy-distribution.md section 21.8).
 
-On every PR, runs a bounded random sample from a fresh `secrets` seed (printing `PRISMPATH_EXPLORE_SEED=<seed>` so
-any failure replays deterministically when that environment variable is set) in Python, and replays sampled clean
-sequences on the C core (`host_check`) and the Rust host PEP (`explore_replay`), requiring identical answers. On
-the weekly checkpoint run (`-m checkpoint`), explores sequences to length six in all three languages."""
+On every PR, runs a bounded random sample from a seed derived from the commit under test, so a rerun of a commit is
+the same run, and prints `PRISMPATH_EXPLORE_SEED=<seed>` so any failure replays deterministically when that
+environment variable is set. The sample runs in Python, and sampled clean sequences replay on the C core
+(`host_check`) and the Rust host PEP (`explore_replay`), requiring identical answers. On the weekly checkpoint run
+(`-m checkpoint`), explores sequences to length six in all three languages, and every sample there draws a fresh
+`secrets` seed."""
 from __future__ import annotations
 
 import os
@@ -71,6 +73,31 @@ def rust_cargo() -> str:
 
 
 # ------------------------------------------------------------------ step 1: Python state machine explorer
+
+def test_the_pr_seed_derives_from_the_commit_and_the_checkpoint_draws_fresh(monkeypatch):
+    """The PR selection takes PRISMPATH_EXPLORE_SEED when set, otherwise the seed of the commit under test, GITHUB_SHA
+    in CI and `git rev-parse HEAD` here, so a rerun is the same run. A checkpoint sample and a run of the weekly
+    checkpoint's events draw a fresh seed each time."""
+    monkeypatch.delenv(E.SEED_ENV, raising=False)
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    monkeypatch.setenv("GITHUB_SHA", "1" * 40)
+    assert E.resolve_seed() == E.resolve_seed() == E.commit_seed("1" * 40)
+    monkeypatch.setenv("GITHUB_SHA", "2" * 40)
+    assert E.resolve_seed() == E.commit_seed("2" * 40) != E.commit_seed("1" * 40)
+    assert len({E.resolve_seed(checkpoint=True) for _ in range(4)}) == 4
+    for event in E.CHECKPOINT_EVENTS:
+        monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+        assert len({E.resolve_seed() for _ in range(4)}) == 4
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    assert E.resolve_seed() == E.commit_seed("2" * 40)
+    monkeypatch.setenv(E.SEED_ENV, "99")
+    assert E.resolve_seed() == E.resolve_seed(checkpoint=True) == 99
+    monkeypatch.delenv(E.SEED_ENV)
+    monkeypatch.delenv("GITHUB_SHA")
+    head = E.commit_id()
+    if head is not None:                                     # a checkout with its history, as every PR run has
+        assert E.resolve_seed() == E.commit_seed(head)
+
 
 @pytest.mark.parametrize("kind", ["host", "mesh"])
 def test_python_state_machine_sample(tmp_path, kind):
@@ -417,7 +444,7 @@ def test_rust_a_disjoint_provisioning_cut_at_any_write_keeps_a_lost_ceiling_lost
 @pytest.mark.parametrize("kind", ["host", "mesh"])
 def test_python_mid_sequence_cuts_checkpoint(tmp_path, kind):
     """Weekly checkpoint: deeper sweep of mid-sequence failed writes and power cuts in Python."""
-    seed = E.resolve_seed()
+    seed = E.resolve_seed(checkpoint=True)
     findings = E.run_python_mid_cuts(
         tmp_path / f"py_mid_ckpt_{kind}",
         kind,
@@ -432,7 +459,7 @@ def test_python_mid_sequence_cuts_checkpoint(tmp_path, kind):
 @pytest.mark.cross_language
 def test_c_mid_sequence_cuts_checkpoint(host_check, tmp_path):
     """Weekly checkpoint: deeper sweep of mid-sequence failed writes and power cuts on C (`host_check`)."""
-    seed = E.resolve_seed()
+    seed = E.resolve_seed(checkpoint=True)
     findings = E.run_c_mid_cuts(
         host_check,
         tmp_path / "c_mid_ckpt",
@@ -447,7 +474,7 @@ def test_c_mid_sequence_cuts_checkpoint(host_check, tmp_path):
 @pytest.mark.cross_language
 def test_rust_mid_sequence_fails_checkpoint(rust_cargo, tmp_path):
     """Weekly checkpoint: deeper sweep of mid-sequence failed writes on the Rust host PEP."""
-    seed = E.resolve_seed()
+    seed = E.resolve_seed(checkpoint=True)
     findings = E.run_rust_mid_fails(
         ROOT,
         rust_cargo,
