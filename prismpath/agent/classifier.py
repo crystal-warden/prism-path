@@ -711,8 +711,22 @@ def zone_fact(raw: str, config: Config) -> str:
     try:
         answer = point.reach(raw, config)
     except Exception:   # noqa: BLE001 - a point that fails says nothing, which is unknown
+        _note(point, "cc_failed")
         return "unknown"
-    return answer if answer in ("none", "protected", "unknown") else "unknown"
+    if answer not in ("none", "protected", "unknown"):
+        _note(point, "cc_failed")
+        return "unknown"
+    return answer
+
+
+def _note(point: Any, reason: str) -> None:
+    """Tell a point that records why it reads `unknown` (`note_unknown`) the reason the classifier read it so."""
+    note = getattr(point, "note_unknown", None)
+    if callable(note):
+        try:
+            note(reason)
+        except Exception:   # noqa: BLE001 - a reason that cannot be recorded leaves the reading unknown all the same
+            pass
 
 
 def zone_reach(call: Any, reading: Dict[str, Any], config: Config) -> str:
@@ -726,6 +740,8 @@ def zone_reach(call: Any, reading: Dict[str, Any], config: Config) -> str:
         return "none"
     queried = [raw for raw in raws if path_ok(raw)]
     if not queried:
+        if config.zones is not None:
+            _note(config.zones, "no_path")
         return "unknown"
     answers = [zone_fact(raw, config) for raw in queried]
     return "protected" if "protected" in answers else ("unknown" if "unknown" in answers else "none")

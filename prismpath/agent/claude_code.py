@@ -570,10 +570,7 @@ def zone_unknown(point: Any, reading: Mapping[str, Any]) -> Tuple[Dict[str, Any]
     `zone_reach` reads `unknown`; empty otherwise."""
     if reading.get("zone_reach") != "unknown" or point is None:
         return ()
-    log = getattr(point, "unknown_log", None)
-    if not log and isinstance(getattr(point, "stats", None), dict):
-        log = point.stats.get("unknown_because")
-    return classifier.clean_zone_unknown(log, getattr(point, "unknown_reasons", ()))
+    return classifier.clean_zone_unknown(getattr(point, "unknown_log", None), getattr(point, "unknown_reasons", ()))
 
 
 def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: Optional[Policy] = None,

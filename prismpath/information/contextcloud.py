@@ -114,6 +114,7 @@ UNKNOWN_REASONS = (
     "unsupported_construct",      # the edit holds a node or a name of a kind the reader has no rule for
     "module_import",              # an import in a function of project code, whose top level code may run for the first time
     "module_value",               # the change hands a project module to code that may look up any function of it
+    "no_path",                    # the call writes, and names no path the point could be asked about
 )
 METACLASS_HOOKS = ("__call__", "__instancecheck__", "__subclasscheck__", "__prepare__", "__new__", "__class_getitem__",
                    "__mro_entries__")
@@ -741,6 +742,11 @@ class ContextCloudZones:
         if isinstance(log, list) and entry not in log:
             log.append(entry)
 
+    def note_unknown(self, reason: str) -> None:
+        """Record why the call reads `unknown` when the classifier reads it so without asking the point (`no_path`), or
+        the point failed (`cc_failed`)."""
+        self._because(reason)
+
     # --- one path
     def reach(self, raw: str, config: Any, budget_s: Optional[float] = None) -> str:
         return self.reach_names(raw, config, budget_s)[0]
@@ -836,6 +842,8 @@ class ContextCloudZones:
                 certainty = "unknown"
                 for item in disagreements:
                     self._because("engine_disagreement", item["engine"])
+                if not disagreements and not self.stats.get("unknown_because"):
+                    self._because("engine_disagreement")          # counted, with no engine named
             return certainty, complete, self.names
         finally:
             self.stats["seconds"] = round(time.monotonic() - started, 4)
