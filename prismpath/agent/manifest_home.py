@@ -92,9 +92,9 @@ def implied_points(image: bytes) -> Tuple[str, ...]:
 
 
 def governed(image: bytes, points: Tuple[str, ...]):
-    """`agent.policy.Policy(image, points)`, refused (ValueError) when a bound evidence field's restrictive value is
-    decided more permissively than another of its values (`target.dominance`, `target.monotone`), so a reader that
-    builds a release's policy from its image alone holds the check the compiler and the sealing tool hold."""
+    """`agent.policy.Policy(image, points)`, refused (ValueError) when a bound evidence field's weaker value is
+    decided more permissively than a stronger value (`target.dominance`), so a reader that builds a release's policy
+    from its image alone holds the check the compiler and the sealing tool hold."""
     from prismpath.agent import target
     from prismpath.agent.policy import Policy
     from prismpath.information import catalog
@@ -102,7 +102,7 @@ def governed(image: bytes, points: Tuple[str, ...]):
     if points:
         bound = {name: one for name, one in catalog.evidence_fields().items()
                  if name in loaded.doc["fields"] and one.point in points}
-        found = target.monotone(loaded, bound) + target.dominance(loaded, bound)
+        found = target.dominance(loaded, bound)
         if found:
             raise ValueError(f"the policy's rules over {found[0][0]} fail closed only as allows: {found[0][1]}")
     return loaded

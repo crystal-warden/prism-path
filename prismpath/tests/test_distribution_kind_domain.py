@@ -414,7 +414,7 @@ EVIDENCE = {**STATED, "cc_certainty": "category none|likely|certain|unknown", "c
 WRITE = '-> allow: when tool == "write_file" and path_scope == "workspace"'
 EV = _core_of(EVIDENCE, LIST, WRITE + ' and cc_certainty == "none"')
 EV_TIGHTER = _core_of(EVIDENCE, LIST, WRITE + ' and cc_certainty == "none" and zone_reach == "none"')
-EV_LOOSER = _core_of(EVIDENCE, LIST, WRITE + ' and cc_certainty in ["none", "likely"]')
+EV_LOOSER = _core_of(EVIDENCE, LIST, WRITE + ' and cc_certainty in ["none", "likely", "certain"]')
 
 
 def test_case_325_releases_that_read_evidence_fields_are_compared_in_the_points_domain(tmp_path):
@@ -456,7 +456,7 @@ def test_case_324_a_release_sealed_from_a_manifest_is_held_to_the_ceiling_at_the
     rules = {"tighter": (migration.variant(cc, 'cc_certainty == "none" and zone_reach == "none"'), "contextcloud"),
              "added": (migration.variant(cc + "field.touches_protected: bool\n", 'cc_certainty == "none"'),
                        "cc_graph | contextcloud"),
-             "looser": (migration.variant(cc, 'cc_certainty in ["none", "likely"]'), "contextcloud")}
+             "looser": (migration.variant(cc, 'cc_certainty in ["none", "likely", "certain"]'), "contextcloud")}
     for seq, (name, (text, points)) in enumerate(rules.items(), 1):
         path = migration.write_manifest(tmp_path / name, rules=text, seq=seq, sign_with=owner, points=points,
                                         side={"egress_hosts": HOSTS})

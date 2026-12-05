@@ -909,6 +909,7 @@ prismpath/tests/test_engine.py
 prismpath/tests/test_engine_error_guard.py
 prismpath/tests/test_engine_surface_corpus.py
 prismpath/tests/test_error_edges.py
+prismpath/tests/test_evidence_order.py
 prismpath/tests/test_evidence_verify.py
 prismpath/tests/test_facet.py
 prismpath/tests/test_fanout_engine.py
