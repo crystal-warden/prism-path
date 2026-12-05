@@ -92,6 +92,39 @@ def test_python_state_machine_sample(tmp_path, kind):
     assert not findings, E.format_findings(seed, findings)
 
 
+# Seed 117 of the PR sample sent a change statement that a power cut ended after it was staged, and seed 139 had a
+# fault that never fired. Both once read as a statement carried over a provisioning.
+@pytest.mark.parametrize("seed,kind", [(117, "host"), (139, "mesh")])
+def test_python_state_machine_seeds_117_and_139(tmp_path, seed, kind):
+    """A send a cut ended renews its staging tag at the next start, and an event whose fault never fired is observed
+    and recorded as the clean event, so these seeds find nothing."""
+    docs, findings = E.sample_sequences(tmp_path / f"seed_{seed}", kind, seed=seed ^ KIND_SALT[kind], count=24,
+                                        min_len=4, max_len=6, events=E.ALL_EVENTS, include_faults=True)
+    assert len(docs) == 24
+    assert not findings, E.format_findings(seed, findings)
+
+
+def test_python_a_send_a_cut_ended_is_staged_anew_after_the_start(tmp_path):
+    """Seed 117's path: the change statement sent again after a provisioning is cut after it is staged, and the start
+    in the same domain reads it as staged by that send, not carried over the provisioning (IS4)."""
+    ctx = E.run_sequence(tmp_path / "cut_send", "host", "staged",
+                         ["prov_olddom", "lose_blobs", "prov_good", "lose_blobs", "lose_blobs", "chg!c4", "startA"],
+                         probe_end=False)
+    assert ctx.path[-2:] == ["chg!c4", "startA"]
+    assert not ctx.violations, ctx.violations
+
+
+def test_python_a_fault_that_never_fires_is_the_clean_event(tmp_path):
+    """An event whose fault index is past its file steps runs whole, so the explorer observes it and records it as the
+    clean event, and the path it prints replays."""
+    ctx = E.run_sequence(tmp_path / "never", "mesh", "staged", [], probe_end=False)
+    before = len(ctx.path)
+    out, steps = ctx.step("chg!f99")
+    assert out is not None and steps < 99
+    assert ctx.path[before:] == ["chg"] and ctx.wire_events[-1]["event"] == "chg"
+    assert not ctx.violations, ctx.violations
+
+
 @pytest.mark.checkpoint
 @pytest.mark.parametrize("kind", ["host", "mesh"])
 def test_python_state_machine_checkpoint(tmp_path, kind):

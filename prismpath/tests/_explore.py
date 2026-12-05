@@ -252,6 +252,7 @@ class Ghost:
     corrupted: Optional[str] = None
     witness_wiped: bool = False
     snap_gen: Optional[int] = None
+    cut_send: Optional[Tuple[str, str, int]] = None   # a send a power cut ended: its event, domain and provisioning
 
 
 class Explorer:
@@ -757,7 +758,7 @@ class Explorer:
             if fault:
                 out = self.faults.run(lambda: self._run_event(base), at=at, mode=mode)
                 if self.faults.count < at:
-                    return None, self.faults.count
+                    name, fault = base, ""        # the fault never fired, so the event ran whole and is the clean one
             else:
                 self.faults.count = 0
                 out = self._run_event(base)
@@ -765,6 +766,9 @@ class Explorer:
             self.point.pep = None
             self.live = False
             out = "POWER-CUT"
+            if base in ("chg", "chg_set", "rel_under", "rel_over"):
+                # what it staged before the cut was sent in this domain after this provisioning (IS4)
+                self.ghost.cut_send = (base, self.dom, self.ghost.provgen)
         except OSError as error:
             out = "OSERROR" if "injected" in str(error) else "oserror:" + str(error)[:60]
             if base.startswith("start"):
@@ -891,11 +895,17 @@ class Explorer:
         # was already caught at the first step after the provisioning or start, so a send only renews its tag.
         sent_fallback = base in ("chg", "chg_set")
         sent_release = base in ("rel_under", "rel_over")
+        # A send a power cut ended may have staged durably, and the start after it renews its tag as of the send
+        cut_send = None
+        if ghost.cut_send is not None and base.startswith("start"):
+            cut_send, ghost.cut_send = ghost.cut_send, None
         for kind, staged in inst.staged.items():
             key = (kind, staged.seq, staged.release, staged.change[0] if staged.change else None,
                    tuple(sorted(staged.statements)))
             if sent_fallback and kind == FALLBACK:
                 ghost.stagetag[key] = (dom, ghost.provgen)
+            elif cut_send is not None and cut_send[0] in ("chg", "chg_set") and kind == FALLBACK:
+                ghost.stagetag[key] = cut_send[1:]
             tag = ghost.stagetag.setdefault(key, (dom, ghost.provgen))
             if tag[0] != dom:
                 bad(f"STAGED-LEAK: {kind} staged in domain {tag[0]} survived into domain {dom}")
@@ -905,6 +915,8 @@ class Explorer:
         if pep.staged is not None:
             if sent_release:
                 ghost.reltag[(pep.staged.release, pep.staged.seq)] = (dom, ghost.provgen)
+            elif cut_send is not None and cut_send[0] in ("rel_under", "rel_over"):
+                ghost.reltag[(pep.staged.release, pep.staged.seq)] = cut_send[1:]
             tag = ghost.reltag.setdefault((pep.staged.release, pep.staged.seq), (dom, ghost.provgen))
             if tag[1] != ghost.provgen:
                 bad("STAGED-LEAK: release staged before provisioning survived after it")
@@ -1038,6 +1050,7 @@ def sample_sequences(
                 ev = f"{ev}!{mode}{cut_at}"
             out, _n = ctx.step(ev)
             if out is not None:
+                ev = ctx.path[-1]                 # the event as it ran, clean when its fault never fired
                 chosen.append(ev)
                 base = ev.partition("!")[0]
                 if restart_after_loss and (base.startswith("lose_") or base == "restore_older_install"):
