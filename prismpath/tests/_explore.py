@@ -826,6 +826,19 @@ class Explorer:
             self.ghost.faults += 1
             if base == "prov_disjoint" and self.ghost.binding is True:
                 self.ghost.binding = "maybe"
+            if (base.startswith("prov_") and base != "prov_nopart" and self.ghost.witness_wiped
+                    and not str(out).startswith("provisioned")):
+                # SI3.1: with both witness copies wiped, a provisioning starts a new witness from the operator's
+                # anchor before its record, so one a fault ended may have started it already. Its floors and the
+                # sets the old witness bound are then those of the new one, as after the whole provisioning.
+                ghost = self.ghost
+                ghost.witness_floors = {kind: 0 for kind in ghost.witness_floors}
+                ghost.maxseq = {kind: 0 for kind in ghost.maxseq}
+                ghost.last = {FALLBACK: None, CEILING: None}
+                ghost.settag.clear()
+                ghost.setdomgen.clear()
+                if ghost.binding is True:
+                    ghost.binding = "maybe"
         self.path.append(name)
         self.observe(name, out)
         self.wire_events.append({

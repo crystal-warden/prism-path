@@ -123,9 +123,10 @@ def test_python_state_machine_sample(tmp_path, kind):
 # fault that never fired. Both once read as a statement carried over a provisioning. Seeds 59 and 80 cut a send in a
 # domain whose record did not read, which staged nothing, and seeds 49 and 59 put back an install record no write had
 # changed since it was kept, which is no older one. Seed 547 lost the record on disk and put back the one the witness
-# names, which heals the loss.
+# names, which heals the loss. Seed 829 cut a provisioning after both witness copies were wiped, which may already have
+# started the new witness from the anchor (SI3.1).
 @pytest.mark.parametrize("seed,kind", [(117, "host"), (139, "mesh"), (49, "mesh"), (59, "host"), (59, "mesh"),
-                                       (80, "host"), (547, "mesh")])
+                                       (80, "host"), (547, "mesh"), (829, "mesh")])
 def test_python_state_machine_pinned_seeds(tmp_path, seed, kind):
     """A send a cut ended renews its staging tag at the next start in its own domain, an event whose fault never fired
     is observed and recorded as the clean event, and an install record put back that no write changed is not read as
@@ -154,6 +155,18 @@ def test_python_the_record_the_witness_names_put_back_heals_its_loss(tmp_path):
                          ["prov_good", "lose_record_and_marks", "fb_new", "restore_older_install", "startA", "lose_blobs"],
                          probe_end=False)
     assert "restore_older_install" in ctx.path and "startA" in ctx.path
+    assert not ctx.violations, ctx.violations
+
+
+def test_python_a_provisioning_cut_after_the_witness_was_wiped_may_start_the_new_witness(tmp_path):
+    """Seed 829's path and its tail: both witness copies are wiped, the start reports the install part lost, and a
+    provisioning a failed write ends has already written the new witness from the anchor (SI3.1), so its floors are
+    the anchor's. The PEP still refuses everything until a provisioning goes through, and then holds what that one
+    gives, which is no lowered floor and no ceiling bypassed."""
+    steps = ["restore_older_install", "lose_witness", "ceil_new_nw", "startB", "prov_good!f5", "startB", "rel_over",
+             "prov_good", "ceil_new", "rel_over"]
+    ctx = E.run_sequence(tmp_path / "wiped", "mesh", "staged", steps, probe_end=False)
+    assert "prov_good!f5" in ctx.path and ctx.path.count("prov_good") == 1
     assert not ctx.violations, ctx.violations
 
 
