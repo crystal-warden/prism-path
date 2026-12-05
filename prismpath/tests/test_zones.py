@@ -520,8 +520,19 @@ def test_the_zones_command_records_reports_and_warms(world, home, image, monkeyp
 
 
 # ----------------------------------------------------------------------------------------- the real Context Cloud
+def _asks_both_ways(program):
+    """The program answers `reaches --reverse` (Context Cloud's reverse question), which the point asks."""
+    import subprocess
+    try:
+        done = subprocess.run([str(program), "reaches", "--help"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "--reverse" in done.stdout
+
+
 real = pytest.mark.skipif(not DEMO_CC.exists() or not (DEMO / ".contextcloud" / "index.sqlite").exists()
-                          or not (DEMO / "protected.txt").exists(), reason="the PyJWT demo is not at ~/contextcloud-demo")
+                          or not (DEMO / "protected.txt").exists() or not _asks_both_ways(DEMO_CC),
+                          reason="the PyJWT demo is not at ~/contextcloud-demo, or its Context Cloud has no --reverse")
 
 
 @pytest.fixture()
@@ -531,7 +542,7 @@ def demo(tmp_path, home, image, monkeypatch):
     index.write_bytes((DEMO / ".contextcloud" / "index.sqlite").read_bytes())
     names = [line.strip() for line in (DEMO / "protected.txt").read_text().split("\n") if line.strip()]
     doc = zones.zone_document(names, DEMO / "pyjwt", index, image, program=zones.find_program(str(DEMO_CC), home))
-    return zones.ContextCloudZones(doc, home, str(DEMO_CC)), classifier.Config.for_workspace(DEMO / "pyjwt")
+    return Touching(doc, home, str(DEMO_CC)), classifier.Config.for_workspace(DEMO / "pyjwt")
 
 
 @real
@@ -539,19 +550,28 @@ def test_an_edit_that_reaches_hmacalgorithm_verify_asks_and_one_that_does_not_ke
     point, config = demo
     config.zones = point
     point.warm(["jwt/utils.py", "jwt/api_jwt.py"])       # a hook answers from the cache; the first lookups take longer than its budget
+    utils = (DEMO / "pyjwt" / "jwt" / "utils.py").read_text()
+    one = utils.replace('if marker_type == b"BEGIN":', 'if marker_type == b"BEGIN" :', 1)   # one line of is_pem_format
+    assert one != utils
     for name in ("default", "strict"):
         defines = _decide(name, classifier.classify(_call("write_file", path="jwt/algorithms.py", content=""), config))
         reaches = _decide(name, classifier.classify(_call("write_file", path="jwt/api_jwt.py", content=""), config))
+        called = _decide(name, classifier.classify(_call("write_file", path="jwt/utils.py", content=""), config))
+        point.bind_edits({"jwt/utils.py": one})
         quiet = _decide(name, classifier.classify(_call("write_file", path="jwt/utils.py", content=""), config))
+        point.bind_edits({})
         assert (defines.kind, defines.cause_code) == ("escalate", 132)       # HMACAlgorithm.verify is defined here
         assert (reaches.kind, reaches.cause_code) == ("escalate", 132)       # PyJWT.decode reaches it through PyJWS.decode
-        assert (quiet.kind, quiet.cause_code) == ("allow", None)             # the old verdict
+        assert (called.kind, called.cause_code) == ("escalate", 132)         # the protected code calls utils functions
+        assert (quiet.kind, quiet.cause_code) == ("allow", None)             # is_pem_format: neither way
     assert _read(point, _call("write_file", path="jwt/algorithms.py", content=""))["zone_reach"] in ("unknown", "protected")
 
 
 @real
 def test_the_real_lookup_is_cached_and_a_warm_answer_is_fast(demo):
     point, config = demo
+    utils = (DEMO / "pyjwt" / "jwt" / "utils.py").read_text()
+    point.bind_edits({"jwt/utils.py": utils.replace('if marker_type == b"BEGIN":', 'if marker_type == b"BEGIN" :', 1)})
     cold_started = time.monotonic()
     first = point.reach("jwt/utils.py", config, budget_s=30.0)
     cold = time.monotonic() - cold_started
@@ -560,7 +580,7 @@ def test_the_real_lookup_is_cached_and_a_warm_answer_is_fast(demo):
     warm = time.monotonic() - warm_started
     assert first == second == "none"
     assert point.stats["cached"] is True
-    print(f"\nzone lookup of jwt/utils.py (12 functions): cold {cold * 1000:.0f} ms, warm {warm * 1000:.1f} ms")
+    print(f"\nzone lookup of an edit to jwt/utils.py: cold {cold * 1000:.0f} ms, warm {warm * 1000:.1f} ms")
     assert warm < 0.05
 
 
