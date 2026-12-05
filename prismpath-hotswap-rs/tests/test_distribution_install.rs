@@ -2274,6 +2274,39 @@ fn case_345_a_bound_pair_moves_the_floor_and_the_ceiling_together() {
     }
 }
 
+/// case_345: IS16, IS10, the `host` half. A host PEP holding both bounds stages the floor of a bound pair, then starts
+/// with no copy of its ceiling. The pair's ceiling is then sent: both members are refused with `dist:install-lost`,
+/// nothing of the pair is held, and the ceiling stays lost.
+#[test]
+fn case_345_a_pair_member_staged_before_the_ceiling_is_lost_goes_with_nothing() {
+    let release = image(5);
+    let mut point = bounded("345_lost", &[&release]);
+    let old_floor = bounds_held(&point).1;
+    let floor_body = pair_floor();
+    let (ceiling, floor_set) = pair_at(&floor_body, &[&floor_body], 2);
+    assert_eq!(point.send(&floor_set).event, "staged");
+    let held = point.pep.installed.held(SetKind::Ceiling).unwrap().clone();
+    let blobs: Vec<String> = held.doc.statements.values().flat_map(|one| [one.sealed.to_string(), one.body.to_string()]).collect();
+    for copy in ["install/blobs", "install-copy/blobs"] {
+        for name in &blobs {
+            let path = point.dist().join(copy).join(name);
+            if path.exists() {
+                std::fs::write(&path, b"gone").unwrap();
+            }
+        }
+    }
+    point.reopen();
+    point.pep.drain();
+    assert!(point.pep.installed.ceiling_lost);
+    point.send(&ceiling);
+    let refused: Vec<_> = made(&mut point).into_iter().filter(|one| one.0 == "refused").collect();
+    let lost = Some("dist:install-lost".to_string());
+    assert!(refused.contains(&("refused", lost.clone(), "install.ceiling")), "{refused:?}");
+    assert!(refused.contains(&("refused", lost, "install.floor")), "{refused:?}");
+    assert!(point.pep.installed.ceiling_lost && point.pep.installed.staged.is_empty());
+    assert_eq!(bounds_held(&point), (None, old_floor));
+}
+
 /// case_345: IS16, IS4, CL3, the `host` half. The same ceiling and floor sent without pair members are each
 /// `dist:above-ceiling`. A bound pair's ceiling alone is `staged` and never applied, and after a restart the PEP still
 /// holds the old sets.

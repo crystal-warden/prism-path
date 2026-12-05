@@ -1421,3 +1421,32 @@ def test_case_345_a_pep_at_install_threshold_one_takes_a_pair_by_provisioning(ma
     again.pep.confirm(again.pep.provision(again.anchor(), floor_set + ceiling))
     assert again.pep.installed.held(CEILING).policy_sha256 == H(install.ceiling_body([PAIR_FLOOR]))
     assert again.pep.installed.held(FLOOR).policy_sha256 == H(PAIR_FLOOR)
+
+
+@pytest.mark.parametrize("make", [HostFloor, MeshFloor], ids=["host", "mesh"])
+def test_case_345_a_pair_member_staged_before_the_ceiling_is_lost_goes_with_nothing(make, tmp_path):
+    """case_345: IS16, IS10. A PEP holding both bounds stages the floor of a bound pair, then starts with no copy of its
+    ceiling. The pair's ceiling is then sent: both members are refused with `dist:install-lost`, nothing of the pair is
+    held, and the ceiling stays lost until a ceiling comes alone, as IS10 says of a set sent while the ceiling is
+    lost."""
+    release = image(5)
+    point = _bounded(make, tmp_path, "pep", release)
+    old = _bounds_held(point.pep)
+    ceiling, floor_set = _pair(point)
+    assert point.send(floor_set)[-1].event == "staged"
+    held = point.pep.installed.held(CEILING)
+    blobs = {name for _envelope, sealed, body in held.statements.values() for name in (sealed, body)}
+    for copy in ("install", "install-copy"):
+        for name in blobs:
+            path = point.state_dir / "dist" / copy / "blobs" / name
+            if path.exists():
+                path.write_bytes(b"gone")
+    point.pep = point.open()
+    point.pep.drain()
+    assert point.pep.installed.ceiling_lost
+    point.send(ceiling)
+    refused = [(one.event, one.cause, one.install.subject) for one in (_read(point, raw) for raw in point.pep.drain())
+               if one.event == "refused"]
+    assert ("refused", "dist:install-lost", CEILING) in refused and ("refused", "dist:install-lost", FLOOR) in refused
+    assert point.pep.installed.ceiling_lost and point.pep.installed.staged == {}
+    assert _bounds_held(point.pep) == (old[0], None)

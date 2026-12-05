@@ -3872,6 +3872,20 @@ def _ids(ceiling, floor) -> tuple:
     return _envelope_id(floor[0]), _envelope_id(ceiling[0])
 
 
+def test_case_345_a_pair_member_staged_before_the_ceiling_is_lost_goes_with_nothing(host_check):
+    """case_345: IS16, IS10, the mesh half. A node holding both bounds stages the floor of a bound pair, then starts
+    with no copy of its ceiling. The pair's ceiling is then sent: both members are refused with dist:install-lost,
+    nothing of the pair is held, and the ceiling stays lost."""
+    ceiling, floor = _pair()
+    out = _run_pair(host_check, [_stage(floor), "lose set_ceiling", "lose2 set_ceiling", f"restart {N}", "held",
+                                 _stage(ceiling), "held", "frozen"])
+    assert _last(out[0])["event"] == "staged"
+    refused = _events_of(out[3])
+    assert ("refused", "dist:install-lost", 3) in refused and ("refused", "dist:install-lost", 1) in refused
+    assert _held_ids(out[4]) == _held_ids(out[2]) and _held_ids(out[4])[1] == "-"
+    assert out[5] == "frozen 0 1 0"                     # the ceiling still lost, the record read, not locked
+
+
 def test_case_345_a_bound_pair_is_applied_as_one_unit_with_the_ceiling_first_or_the_floor_first(host_check):
     """case_345: IS16, IS4, CL3, the mesh half. A node holding a floor table, a ceiling that lists it and the release,
     with the release active, is sent a pair, a floor of another table and a ceiling that lists only that table. The

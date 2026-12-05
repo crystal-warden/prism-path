@@ -1118,6 +1118,8 @@ class Pep:
         floor's, and a release the new ceiling is above lapses (CL3)."""
         target, record = self.adapter.kind, self.installed.record
         cause, ceiling_out = self._set_refusal(ceiling, record, ceiling_lost=self.installed.ceiling_lost, paired=True)
+        if cause is None and self.installed.ceiling_lost:
+            cause = install.INSTALL_LOST          # IS10, IS16: the floor alone is frozen while the ceiling is lost
         new_ceiling = ceiling.held()
         floor_out = False
         if cause is None and "policy.core" in floor.bodies:
