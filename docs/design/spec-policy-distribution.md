@@ -3028,11 +3028,12 @@ by the firmware and by the cFS deployment.
 `dist:install-lost` and the set's subject, a ceiling lost only by its mark too, and a lost record with subject 0. A
 `beat` of a PEP whose record or ceiling is lost carries cause `dist:install-lost`, and its type 3 entry carries the
 subject of the lost kind, 3 for a ceiling and 0 for a lost record. A `beat` of a locked PEP carries its lock cause,
-`dist:floor-lost` or in C `dist:save-failed`. A held PEP sets bit 5 as before (H8). These are the cause byte and the
+`dist:floor-lost` or in C `dist:save-failed`. A `beat` of a provisioned PEP that has never held the bounds it
+needs (IS3), in Python and Rust, carries cause `dist:bounds-missing`. A held PEP sets bit 5 as before (H8). These are the cause byte and the
 subject byte every record already has, so a frozen or held report adds no field and no byte, and a beat keeps its
 size. The fixed size beat of the contested profile (B-0024) carries the same two bytes in its padded slot, and its H19
 count field counts these records as it counts any other. `prismpath dist pep status` shows an `install` member with
-`frozen`, `record_lost`, `ceiling_lost`, the lost kinds and the install id. A Python provisioning withdraws the
+`frozen`, `bounds_missing`, `record_lost`, `ceiling_lost`, the lost kinds and the install id. A Python provisioning withdraws the
 runtime and then clears the releases it held in memory before any file step, as Rust does, so a file step that fails
 leaves `no-policy`, never `active` with the runtime withdrawn.
 
