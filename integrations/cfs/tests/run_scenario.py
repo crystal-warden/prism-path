@@ -585,7 +585,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     cf = exe_dir / "cf"
     original = (cf / "pp_app_policy.tbl").read_bytes()
     try:
-        provision.provision(exe_dir, keys, boot=False)
+        # IS3: the scenario's own test bounds, a ceiling that lists the version 3 table it stages and an action floor
+        # for command class 10, which it never proposes
+        v3 = table.body_of(table.pack(gen_image.build(gen_image.CORE.read_bytes().rstrip(b"\n"))))
+        provision.provision(exe_dir, keys, boot=False, ceiling_tables=[v3], floor=provision.floor_table(10))
         shutil.rmtree(cf / "ppdist", ignore_errors=True)
         log("== a table offered on the bus, the S1 sequence, a seal, a processor reset, more proposals, an older seq "
             "and a ground load refused, a seal ==")
@@ -597,6 +600,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         for name in ("pp_authority.pub", "pp_instance.key", "pp_policy_v1.tbl", "pp_policy_bad.tbl", "pp_trust.anchor",
                      "pp_boot0.pps", "pp_boot1.pps"):
             (cf / name).unlink(missing_ok=True)
+        for bring in cf.glob("pp_bring*.pps"):
+            bring.unlink()
         shutil.rmtree(cf / "ppdist", ignore_errors=True)
         if not args.keys and not args.downlink:
             shutil.rmtree(work, ignore_errors=True)

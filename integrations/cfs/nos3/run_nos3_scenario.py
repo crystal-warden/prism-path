@@ -464,7 +464,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             build(nos3, fortytwo, log)
         original = tbl.read_bytes()
         shutil.rmtree(mission.exe / "cf" / "pprun", ignore_errors=True)    # a new run on a power on reset
-        provision.provision(mission.exe, keys)
+        # IS3: the mission's own test bounds, a ceiling that lists the boot table and an action floor for command
+        # class 10, which the scenario never proposes
+        boot = provision.table.body_of(provision.table.split(original)[1])
+        provision.provision(mission.exe, keys, ceiling_tables=[boot], floor=provision.floor_table(10))
         log("provisioned the flight file system: test authority and instance keys, the trust anchor and the version 3 table as the boot release")
         t = time.time()
         mission.launch()
@@ -483,6 +486,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             tbl.write_bytes(original)
         for name in ("pp_authority.pub", "pp_instance.key", "pp_trust.anchor", "pp_boot0.pps", "pp_boot1.pps"):
             (mission.exe / "cf" / name).unlink(missing_ok=True)
+        for bring in (mission.exe / "cf").glob("pp_bring*.pps"):
+            bring.unlink()
         shutil.rmtree(mission.exe / "cf" / "ppdist", ignore_errors=True)
         if not args.keep_run:
             shutil.rmtree(work, ignore_errors=True)

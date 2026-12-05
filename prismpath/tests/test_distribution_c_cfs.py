@@ -671,6 +671,53 @@ def test_case_161_an_anchor_with_install_keys_and_two_sets_is_provisioned_and_bo
     assert out[1] == out[3] == f"held {base._envelope_id(mesh_floor[0])} {base._envelope_id(mesh_fallback[0])} -"
 
 
+def _statement_file(data: bytes) -> tuple:
+    """The (sealed, body) hex of a statement file the app reads (`table.statement_file`)."""
+    import struct
+    assert data[:4] == b"PPST"
+    sealed_len = struct.unpack("<I", data[4:8])[0]
+    sealed = data[8:8 + sealed_len]
+    body_len = struct.unpack("<I", data[8 + sealed_len:12 + sealed_len])[0]
+    return sealed.hex(), data[12 + sealed_len:12 + sealed_len + body_len].hex()
+
+
+@pytest.mark.parametrize("bounded", [True, False])
+def test_the_ground_provisioning_brings_the_mission_s_bounds_so_the_boot_release_commits(hc, tmp_path, bounded):
+    """IS3, P2 step 3, P4: `integrations/cfs/ground/provision.py` makes two install keys, writes an anchor whose install
+    part holds them at threshold 2, and with the mission's own bounds writes a ceiling that lists the boot table and an
+    action floor as the statement files the app brings. The C core, built with the app's layout, holds both after the
+    provisioning, so the boot release commits. Given no bounds, it writes none, and the boot release is refused with
+    dist:bounds-missing."""
+    import struct
+    from integrations.cfs.ground import provision as ground, table
+    from integrations.cfs.prismpath_app.policy import gen_image
+    exe = tmp_path / "exe"
+    (exe / "cf").mkdir(parents=True)
+    data = table.pack(gen_image.build(gen_image.CORE.read_bytes().rstrip(b"\n")))
+    headers = bytes(64) + struct.pack(">III", 0, 0, table.SIZE) + bytes(table.HEADERS - 76)
+    (exe / "cf" / "pp_app_policy.tbl").write_bytes(headers + bytes(data))
+    bounds = dict(ceiling_tables=[table.body_of(data)], floor=ground.floor_table(10)) if bounded else {}
+    paths = ground.provision(exe, tmp_path / "keys", now=N, **bounds)
+    assert len(paths["bounds"]) == (2 if bounded else 0)
+    rows = ground.app_layout(0)
+    lines = [f"machine 0 1 {base.INSTANCE_SEED} cfs", f"domain {ground.domain(0)}",
+             f"layout {hashlib.sha256(table.layout_document(rows)).hexdigest()}",
+             *(f"field {reg} {role} {low} {high} {stale}" for reg, role, low, high, stale in rows),
+             f"anchor_doc {(exe / 'cf' / 'pp_trust.anchor').read_bytes().hex()}",
+             *(f"bring {' '.join(_statement_file(Path(path).read_bytes()))}" for path in paths["bounds"]),
+             f"provision {table.STREAM} {N}"]
+    boot = [_statement_file((exe / "cf" / f"pp_boot{k}.pps").read_bytes()) for k in range(2)]
+    policy_hash = hashlib.sha256(table.core_of(data)).hexdigest()
+    out = run(hc, lines + [f"stage {sealed} {body} {N}" for sealed, body in boot]
+              + [f"commit {table.STREAM} 1 {policy_hash} 0 0 {N}"])
+    assert _last(out[1])["event"] == "provisioned"
+    committed = _last(out[-1])
+    if bounded:
+        assert (committed["event"], committed["state"]) == ("committed", "active")
+    else:
+        assert (committed["event"], committed["cause"]) == ("refused", "dist:bounds-missing")
+
+
 def test_case_281_the_identity_kinds_are_artifacts_a_cfs_pep_reads_and_does_not_use(hc):
     """case_281: E8, ID8, the `cfs` half. An envelope of `identity.bundle` and one of `identity.map` for target
     `gateway` is dist:target-mismatch on a cfs PEP and not dist:bad-format, and an artifact name the list does not hold
