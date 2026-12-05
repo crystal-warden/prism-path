@@ -734,6 +734,8 @@ pub struct FloorAnswer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallStatus {
     pub frozen: bool,
+    /// IS3: the PEP never held the bounds it needs, so it takes no release
+    pub bounds_missing: bool,
     pub record_lost: bool,
     pub ceiling_lost: bool,
     pub lost: Vec<SetKind>,
@@ -1321,6 +1323,7 @@ impl<A: Adapter> Pep<A> {
             .map(|record| hex::encode(record.install_id()));
         InstallStatus {
             frozen: installed.record_lost || installed.ceiling_lost || installed.floor_lost(),
+            bounds_missing: self.bounds_refusal() == Some(BOUNDS_MISSING),
             record_lost: installed.record_lost,
             ceiling_lost: installed.ceiling_lost,
             lost,
@@ -1469,6 +1472,8 @@ impl<A: Adapter> Pep<A> {
                 (Some(INSTALL_LOST), Some(SetKind::Ceiling.name()))
             } else if self.installed.floor_lost() {
                 (Some(INSTALL_LOST), Some(SetKind::Floor.name()))
+            } else if self.provisioned && self.bounds_refusal() == Some(BOUNDS_MISSING) {
+                (Some(BOUNDS_MISSING), subject) // IS3, SI7: bounds never held, so no release
             } else {
                 (cause, subject)
             }

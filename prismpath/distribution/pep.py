@@ -623,6 +623,7 @@ class Pep:
                       | ({install.FLOOR} if installed.floor_lost else set()))
         record = installed.record
         return {"frozen": bool(installed.record_lost or installed.ceiling_lost or installed.floor_lost),
+                "bounds_missing": self._bounds_refusal() == install.BOUNDS_MISSING,     # IS3: bounds never held
                 "record_lost": installed.record_lost,
                 "ceiling_lost": installed.ceiling_lost, "lost": lost, "witness_lost": installed.witness_lost,
                 "exposed": list(self.exposed),
@@ -675,6 +676,8 @@ class Pep:
                 cause, subject = install.INSTALL_LOST, install.CEILING
             elif self.installed.floor_lost:
                 cause, subject = install.INSTALL_LOST, install.FLOOR
+            elif self.provisioned and self._bounds_refusal() == install.BOUNDS_MISSING:
+                cause = install.BOUNDS_MISSING                         # IS3, SI7: bounds never held, so no release
         self.counter += 1
         if self.provisioned:
             self.store.write("counter.json", _COUNTER, {"counter": self.counter})
@@ -1151,9 +1154,11 @@ class Pep:
                                     if one not in (install.CEILING, install.FLOOR)})
         floors.Book.begin(self._book_paths())                        # SI11: as for a floor applied alone
         for kind, staged, new in ((install.CEILING, ceiling, new_ceiling), (install.FLOOR, floor, new_floor)):
-            self.audit.append("distribution", events[kind], {"artifact": kind, "seq": staged.seq, "set_id": new.set_id,
-                                                             "envelopes": self.installed.statement_ids(),
-                                                             "pair": True, "result": events[kind]})
+            detail = {"artifact": kind, "seq": staged.seq, "set_id": new.set_id,
+                      "envelopes": self.installed.statement_ids(), "pair": True, "result": events[kind]}
+            if kind == install.FLOOR and staged.change is not None and events[kind] != "install-widened":
+                detail["change"] = staged.change[0]                  # IS15: the statement the set was taken on
+            self.audit.append("distribution", events[kind], detail)
         owed = {kind: (events[kind], install.WIDENED if events[kind] == "install-widened" else None, kind)
                 for kind in events}
         self._record(*owed[install.CEILING])

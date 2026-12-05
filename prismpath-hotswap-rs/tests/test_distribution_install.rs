@@ -2098,6 +2098,23 @@ fn case_344_a_pep_whose_layout_labels_no_command_needs_only_a_ceiling() {
     assert_eq!(stage_release(&mut point, &body, 1).event, "staged");
 }
 
+/// case_344: IS3, SI7, the `host` half. A PEP that never held the bounds it needs says so in its install status and
+/// with `dist:bounds-missing` in its beat, and says nothing of it once it holds both.
+#[test]
+fn case_344_status_and_the_beat_say_the_bounds_were_never_held() {
+    let mut point = Installer::new("344_status", 2);
+    let status = point.pep.install_status();
+    assert!(status.bounds_missing && !status.frozen);
+    let signed = point.pep.record("beat", None).unwrap();
+    assert_eq!(point.read(&signed).cause.as_deref(), Some("dist:bounds-missing"));
+    assert_eq!(point.send(&ceiling_set(&[&image(5), &good_table()], &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
+    assert!(point.pep.install_status().bounds_missing, "a floor is still missing");
+    assert_eq!(point.send(&floor_set(&good_table(), &seq(1))).event, "install-widened");
+    assert!(!point.pep.install_status().bounds_missing);
+    let signed = point.pep.record("beat", None).unwrap();
+    assert_eq!(point.read(&signed).cause, None);
+}
+
 /// case_344: IS1, IS6, the `host` half. A PEP holding both bounds is sent the empty set of each, sealed by hand at a new
 /// `seq`: `dist:bad-format` twice, and both are still held at their `seq`.
 #[test]

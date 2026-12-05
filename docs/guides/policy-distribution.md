@@ -43,6 +43,10 @@ prismpath dist anchor --pub owner/authority.pub --controller controller/instance
     --install-pub install1/install1.pub --target host --stream web/prod --out anchor.json
 ```
 
+With one install key the install threshold is 1, and a PEP at threshold 1 takes its bounds only with a provisioning,
+so a new ceiling or floor means provisioning it again. Section 9 uses two keys at threshold 2, which send sets by
+message.
+
 ## 3. A first release
 
 On the controller, enrol each PEP by its instance public key. Enrolling also serves the anchor's stream, and
