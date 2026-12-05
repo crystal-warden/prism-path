@@ -469,7 +469,7 @@ def test_a_function_handed_on_reads_unknown_when_the_protected_reach_calls_throu
 
 # --------------------------------------------------------------------------------- f4: freshness, binding, writes
 A4 = "\ndef helper(token):\n    return token\n\ndef lonely(token):\n    return token\n"
-B4 = "\nfrom app import auth\nfrom app.a import helper\n\ndef plain(token):\n    return token\n\ndef uses(token):\n" \
+B4 = "\nfrom app import auth\nfrom app.a import helper, lonely\n\ndef plain(token):\n    return token\n\ndef uses(token):\n" \
      "    return helper(token)\n"
 AUTH4 = '\ndef verify(token):\n    """protected"""\n    return check(token)\n\ndef check(token):\n    return token == "secret"\n'
 
@@ -499,7 +499,7 @@ FRESH = [
     ("plain() adds a call to a.lonely, which on disk now calls protected code", "app/a.py",
      A4.replace("def lonely(token):\n    return token", "def lonely(token):\n    from app.auth import verify\n"
                                                          "    return verify(token)"),
-     "def plain(token):\n    return token", "def plain(token):\n    from app.a import lonely\n    return lonely(token)"),
+     "def plain(token):\n    return token", "def plain(token):\n    return lonely(token)"),
     ("plain() after the protected file on disk came to call it", "app/auth.py",
      AUTH4.replace("    return check(token)", "    from app.b import plain\n    return check(plain(token))"),
      "def plain(token):\n    return token", "def plain(token):\n    return 'secret'"),

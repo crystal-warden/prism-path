@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import sqlite3
@@ -108,8 +109,15 @@ UNKNOWN_REASONS = (
     "required_certainty",         # an answer weaker than the policy's required certainty
     "timeout",                    # Context Cloud did not answer within the budget
     "cc_failed",                  # Context Cloud failed, or said something the point cannot read or that is too old
-    "stale_closure",              # a file an answer rests on is not, on the disk, the version the index holds
+    "stale_closure",              # a file an answer rests on is not, on the disk, the version the index holds, or a
+                                  # Python file of the project's packages is not in the index
+    "unsupported_construct",      # the edit holds a node or a name of a kind the reader has no rule for
+    "module_import",              # an import in a function of project code, whose top level code may run for the first time
+    "module_value",               # the change hands a project module to code that may look up any function of it
 )
+METACLASS_HOOKS = ("__call__", "__instancecheck__", "__subclasscheck__", "__prepare__", "__new__", "__class_getitem__",
+                   "__mro_entries__")
+_DOTTED = re.compile(r"[A-Za-z_][\w.]*")
 ATTRIBUTE_HOOKS = ("__getattr__", "__getattribute__", "__setattr__", "__delattr__", "__get__", "__set__", "__delete__")
 _CAPS = {"certain": 2, "likely": 1, "unknown": 0}
 _ORDER = {"none": 0, "unknown": 1, "likely": 2, "certain": 3}
@@ -606,7 +614,8 @@ class ContextCloudZones:
                 db = self._connect(immutable)
                 try:
                     kinds = {r[0]: r[1] for r in db.execute("SELECT symbol, symbol_kind FROM symbols WHERE tier = 'saved'")}
-                    modules = {r[0] for r in db.execute("SELECT module FROM files WHERE tier = 'saved'")}
+                    file_rows = list(db.execute("SELECT file, module FROM files WHERE tier = 'saved'"))
+                    modules = {r[1] for r in file_rows}
                     edges = list(db.execute("SELECT kind, subject, name, target FROM edges WHERE tier = 'saved' AND kind IN"
                                             " ('decorated_by', 'inherits', 'writes_attribute', 'calls')"))
                 finally:
@@ -633,6 +642,7 @@ class ContextCloudZones:
             elif kind == "calls" and ((name or "").rsplit(".", 1)[-1] in ("property", "cached_property")
                                       or (target or "").rsplit(".", 1)[-1] in ("property", "cached_property")):
                 property_calls = True
+        variables = {n for n, k in kinds.items() if k == "variable"}
         class_vars = set()
         for name, kind in kinds.items():
             if kind == "variable" and "." in name and kinds.get(name.rsplit(".", 1)[0]) not in ("function", "method"):
@@ -641,9 +651,18 @@ class ContextCloudZones:
                     class_vars.add(name.rsplit(".", 1)[-1])
         implicit = {n for n, k in symbols.items() if k != "class" and (editreach.dunder(n.rsplit(".", 1)[-1])
                                                                         or n in decorated)}
+        roots = set()
+        for file, module in file_rows:
+            parts = file[:-3].split("/") if file.endswith(".py") else file.split("/")
+            if parts and parts[-1] == "__init__":
+                parts = parts[:-1]
+            depth = len(module.split(".")) if module else 0
+            if depth and parts[len(parts) - depth:] == module.split("."):
+                roots.add("/".join(parts[:len(parts) - depth]))
         facts = SimpleNamespace(symbols=symbols, by_last=by_last, modules=modules, decorated=decorated, bases=bases,
                                 holders=holders, property_calls=property_calls, class_vars=class_vars,
-                                implicit=implicit)
+                                implicit=implicit, variables=variables, files={r[0] for r in file_rows},
+                                roots=sorted(roots) or [""])
         self._symbol_cache = (signature, facts)
         return facts
 
@@ -886,7 +905,7 @@ class ContextCloudZones:
             self._because("no_edit_text")
             return "unknown", True, 0, MAX_ENGINES, []
         try:
-            reading = editreach.read_edit(content.decode("utf-8"), edited, module)
+            reading = editreach.read_edit(content.decode("utf-8"), edited, module, rel.endswith("__init__.py"))
         except (SyntaxError, ValueError, RecursionError, UnicodeDecodeError):
             self._because("unparsable")
             return "unknown", True, 0, MAX_ENGINES, []
@@ -939,8 +958,14 @@ class ContextCloudZones:
         values, and a stored attribute that an unresolved call in the protected reach names reads `unknown`. A change
         outside every function, a changed special method or decorated function, an added call through a value or by a
         computed name, a store into the program's own tables or a module's attribute, and a changed function the index
-        does not hold read `unknown`. A `none` stands only when every file each answer rests on is, on the disk, the
-        version the index holds."""
+        does not hold read `unknown`. So do a node or name the reader has no rule for (`unsupported_construct`), an
+        added call that may be outside code (a builtin, a name imported from outside the project, a method of a value)
+        when a special method may run, a named class when a metaclass hook may run, an attribute a value may be held
+        under that is called or handed on, a project module handed on (`module_value`), a function level import of
+        project code (`module_import`), a full name of a project module the index does not hold (`not_indexed`), and a
+        text that spells a dotted name of the index (`computed_call`). A `none` stands only when every file each answer
+        rests on is, on the disk, the version the index holds, and every Python file of the project's packages is one
+        the index holds (`_unlisted`)."""
         symbols = facts.symbols
         if reading.outside:
             self._because("outside_function")
@@ -977,14 +1002,20 @@ class ContextCloudZones:
             for other in sorted(facts.by_last.get(name.rsplit(".", 1)[-1], ())):
                 if symbols.get(other) != "class":
                     ask(other, REVERSE, "likely")
+        for what in reading.unsupported:
+            self._because("unsupported_construct", what)
         # what the added code names: references and stored attributes
         named: set = set()
         for (kind, name) in reading.references:
             found = self._named(name, facts)
             named |= found
+            if "." in name and name not in symbols and name not in facts.modules and name not in facts.variables \
+                    and self._project_name(name, facts):
+                self._because("not_indexed", name)            # project code the index does not hold
         for name in reading.stores:
             named |= self._named(name, facts)
-        named |= self._methods([n for n in named if symbols.get(n) == "class"], facts)
+        classes = [n for n in named if symbols.get(n) == "class"]
+        named |= self._methods(classes, facts)
         for name in sorted(n for n in named if n in facts.decorated):
             self._because("decorated_reference", name)
         if any(_covered(n, self.protected) for n in named):
@@ -992,17 +1023,33 @@ class ContextCloudZones:
         for name in sorted(n for n in named if not _covered(n, self.protected) and symbols.get(n) != "class"):
             ask(name, FORWARD, "likely")
             ask(name, REVERSE, "likely")
-        # added calls of an attribute no function of the index names
-        project = lambda receiver: receiver in ("name", "own") or receiver in facts.modules or receiver in symbols
+        # a function level import of project code may run its module's top level code
+        for name in sorted(set(reading.imports)):
+            if self._project_name(name, facts):
+                self._because("module_import", name)
+        # a text that spells a dotted name of the index may be looked up by outside code
+        for text in reading.texts:
+            for word in _DOTTED.findall(text):
+                if "." in word and (word in facts.modules or word in symbols or word in facts.variables):
+                    self._because("computed_call", word)
+                    break
+        # added calls of an attribute: a name a value is held under, or one no function of the index names
         for (receiver, name), _count in sorted(reading.attribute_calls.items()):
-            if facts.by_last.get(name):
-                continue
-            if receiver == "own" or receiver in facts.modules or self._named(receiver, facts) \
-                    or name in facts.holders:
+            if name in facts.holders:
                 self._because("unresolved_attribute_call", f"{receiver}.{name}")
-        # a call handed a value that may run outside code, which may run the value's special methods
-        outside_calls = sum(1 for (receiver, name) in reading.handed_calls
-                            if not (facts.by_last.get(name) and project(receiver)))
+            elif not facts.by_last.get(name) and (receiver == "own" or receiver in facts.modules
+                                                  or receiver in symbols):
+                self._because("unresolved_attribute_call", f"{receiver}.{name}")
+        # a call that may be outside code, handed a value whose special methods it may run
+        def project(receiver: str, name: str) -> bool:
+            if receiver == "name":
+                return name in symbols
+            if receiver == "own":
+                return bool(facts.by_last.get(name))
+            if receiver in facts.modules:
+                return f"{receiver}.{name}" in symbols
+            return receiver in symbols and bool(facts.by_last.get(name))
+        outside_calls = sum(1 for (receiver, name) in reading.handed_calls if not project(receiver, name))
         # constructs that run code without a call
         hooks = {n for n in facts.implicit if n.rsplit(".", 1)[-1] in ATTRIBUTE_HOOKS}
         for name in sorted(reading.attribute_access):
@@ -1010,10 +1057,14 @@ class ContextCloudZones:
                 ask(target, FORWARD, "unknown")
             if facts.property_calls and name in facts.class_vars:
                 self._because("special_method", name)                  # a class variable that may hold a descriptor
+        building = outside_calls or "class definition" in reading.constructs
         if reading.constructs or outside_calls:
             for target in sorted(facts.implicit):
-                if target.rsplit(".", 1)[-1] in ("__init__", "__new__", "__init_subclass__") and not outside_calls:
+                if target.rsplit(".", 1)[-1] in ("__init__", "__new__", "__init_subclass__") and not building:
                     continue
+                ask(target, FORWARD, "unknown")
+        if classes:                       # a class named may be built or tested under a metaclass of the index
+            for target in sorted(n for n in facts.implicit if n.rsplit(".", 1)[-1] in METACLASS_HOOKS):
                 ask(target, FORWARD, "unknown")
         self.stats["outside_calls"] = outside_calls
         answers = self._ask(asked, started, budget)
@@ -1035,8 +1086,24 @@ class ContextCloudZones:
                    and "value_calls_in_reach" in a.info]
         value_calls = max((a.info["value_calls_in_reach"] for a in profile), default=None)
         call_names = set().union(*(set(a.info.get("unknown_call_names", ())) for a in profile)) if profile else set()
-        handed = sorted(n for n in reading.escapes if facts.by_last.get(n)) + \
-            (["a lambda or nested function"] if reading.handed_functions else [])
+        handed = []
+        for name in sorted(reading.escapes):
+            if name.startswith(".") and name[1:] in facts.holders:
+                self._because("function_value", name[1:])       # a value held under this name may be a function
+            elif name.startswith("value:"):
+                self._because("function_value", name[len("value:"):])
+            elif name in facts.modules:
+                self._because("module_value", name)
+            elif name in facts.variables:
+                self._because("function_value", name)
+            elif name.startswith("."):
+                if facts.by_last.get(name[1:]):
+                    handed.append(name[1:])
+            elif symbols.get(name) in ("function", "method") or (name not in symbols and facts.by_last.get(
+                    name.rsplit(".", 1)[-1])):
+                handed.append(name)
+        if reading.handed_functions:
+            handed.append("a lambda or nested function")
         if handed and (value_calls is None or value_calls > 0):
             for name in handed:
                 self._because("function_value", name)
@@ -1086,6 +1153,18 @@ class ContextCloudZones:
                 if seen[rel] != sha:
                     return rel
         return ""
+
+    def _project_name(self, name: str, facts: SimpleNamespace) -> bool:
+        """A full name is project code: its module, or a prefix of it, is a module of the index, or its first part is a
+        package or module on the disk under one of the project's import roots."""
+        parts = name.split(".")
+        if any(".".join(parts[:i]) in facts.modules for i in range(len(parts), 0, -1)):
+            return True
+        for root in facts.roots:
+            base = self.project / root
+            if (base / parts[0]).is_dir() or (base / (parts[0] + ".py")).exists():
+                return True
+        return False
 
     def warm(self, files: Optional[Iterable[str]] = None, budget_s: float = 600.0) -> Dict[str, str]:
         """Every function of the index (or of `files`, relative paths) asked both ways and cached, so a hook later

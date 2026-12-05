@@ -234,10 +234,10 @@ def test_read_edit_names_what_the_edit_changes_and_adds():
     old = ("from pkg.secure import check\n\n\ndef f(x):\n    return x + 1\n\n\ndef outer():\n    def inner(cb):\n"
            "        return cb\n    return inner\n")
     plain = editreach.read_edit(old, old.replace("x + 1", "x + 2"), "pkg.m")
-    assert plain.changed == {"pkg.m.f"} and dict(plain.references) == {("name", "x"): 1} and not plain.outside
+    assert plain.changed == {"pkg.m.f"} and dict(plain.references) == {} and not plain.outside   # x is a local value
     assert plain.constructs == ["BinOp"]                                   # an operator may run a special method
     added = editreach.read_edit(old, old.replace("x + 1", "check(x) + 1"), "pkg.m")
-    assert dict(added.references) == {("call_name", "pkg.secure.check"): 1, ("name", "x"): 1}
+    assert dict(added.references) == {("call_name", "pkg.secure.check"): 1}
     inner = editreach.read_edit(old, old.replace("return cb\n", "return cb()\n"), "pkg.m")
     assert inner.changed == {"pkg.m.outer", "pkg.m.outer.inner"} and inner.value_calls == ["cb"]
     outside = editreach.read_edit(old, "import os\n" + old, "pkg.m")
@@ -245,7 +245,7 @@ def test_read_edit_names_what_the_edit_changes_and_adds():
     comment = editreach.read_edit(old, "# a note\n" + old, "pkg.m")
     assert not comment.outside
     sorted_ = editreach.read_edit(old, old.replace("x + 1", "sorted(x)"), "pkg.m")
-    assert dict(sorted_.handed_calls) == {("name", "sorted"): 1}          # an outside call may run special methods
+    assert dict(sorted_.handed_calls) == {("name", "builtins.sorted"): 1}  # an outside call may run special methods
     with pytest.raises(SyntaxError):
         editreach.read_edit(old, old + "def (", "pkg.m")
 
