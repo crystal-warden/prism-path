@@ -2029,9 +2029,17 @@ static uint8_t pp_bounds_cause(const pp_pep_machine *pep) {
     return 0;
 }
 
-/* FB1, FB2, FB6: the fallback policy decides while no release does, in no-policy and in locked, never on hold. */
+/* IS3: the PEP holds a ceiling, or knows the one it held is lost (IS10). Until then a fallback set is refused, a
+ * fallback policy it holds does not decide and an action floor it holds allows nothing. */
+static int pp_ceiling_bound(const pp_pep_machine *pep) {
+    return pp_held_set(pep, PP_SET_CEILING) != NULL || pp_ceiling_lost(pep) || pep->record_lost;
+}
+
+/* FB1, FB2, FB6: the fallback policy decides while no release does, in no-policy and in locked, never on hold, and
+ * never on a PEP that holds no ceiling (IS3). */
 static int pp_fallback_decides(const pp_pep_machine *pep) {
-    return pp_held_set(pep, PP_SET_FALLBACK) != NULL && !pep->held && pp_state(pep) != PP_ST_ACTIVE;
+    return pp_held_set(pep, PP_SET_FALLBACK) != NULL && !pep->held && pp_state(pep) != PP_ST_ACTIVE &&
+           pp_ceiling_bound(pep);
 }
 
 void pp_pep_install_id(const pp_pep_machine *pep, uint8_t out[16]) {
@@ -3897,6 +3905,10 @@ static uint8_t pp_stage_one(pp_pep_machine *pep, const uint8_t *sealed, size_t s
         pp_emit(pep, PP_EV_BEAT, 0);
         return PP_CAUSE_NONE;
     }
+    if (installing && subject == PP_SET_FALLBACK + 1 && !pp_ceiling_bound(pep)) { /* IS3: no fallback policy unbounded */
+        pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_BOUNDS_MISSING, subject);
+        return PP_CAUSE_BOUNDS_MISSING;
+    }
     if (installing) return pp_stage_install(pep, verdict, sealed, sealed_len, body, body_len);
     if (answer) return pp_apply_answer(pep, e, body, body_len);
     if (e->artifact == PP_ART_TRUST_REVOCATION) {
@@ -4346,7 +4358,7 @@ void pp_pep_ask(pp_pep_machine *pep, const uint8_t *regs, size_t regs_len, const
     out->held_mark = basis == PP_BASIS_RELEASE && pep->held;
     /* AF1, AF2: the action floor first. It allows, on cfs it also escalates with its rule's cause, and it is silent
      * on a refusal, on a request it cannot read and when an independent field it tests is stale (AF10) */
-    const pp_statement *floor = pp_held_set(pep, PP_SET_FLOOR);
+    const pp_statement *floor = pp_ceiling_bound(pep) ? pp_held_set(pep, PP_SET_FLOOR) : NULL; /* IS3: none alone */
     uint8_t floor_outcome = PP_OUT_REFUSE, floor_cause = 0;
     int k = floor ? pp_table_answer(kind, floor->body, floor->body_len, regs, regs_len, &floor_outcome, &floor_cause) : -1;
     size_t image_len = floor ? floor->body_len : 0;

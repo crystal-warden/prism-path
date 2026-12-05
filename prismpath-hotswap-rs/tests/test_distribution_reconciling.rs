@@ -570,10 +570,11 @@ fn case_265_a_reconciling_pep_asks_its_floor_and_then_its_fallback_policy() {
 /// case_266: C6, H14, FB8, CL3. A host PEP under its fallback policy applies a new fallback policy whose runtime step
 /// fails and is reconciling with an entry that owes `install-applied` (11); another has its release lapsed by a
 /// ceiling whose runtime step fails and owes `fallback` (10) with `dist:above-ceiling`. Each sends that record when
-/// a try works.
+/// a try works. Each PEP holds a ceiling first that lists its fallback policy (IS3).
 #[test]
 fn case_266_an_install_set_whose_runtime_step_fails_is_reconciled() {
     let mut rig = Rig::installing("266a");
+    rig.ceil(&[&newer()], 1);
     rig.send(&installs::fallback_set(&newer(), &installs::seq(1)));
     rig.pep.drain();
     rig.switches.set(false, true);

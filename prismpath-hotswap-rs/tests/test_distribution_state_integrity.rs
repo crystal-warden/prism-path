@@ -377,11 +377,13 @@ fn case_332_a_frozen_or_locked_pep_says_so_in_every_beat_and_in_status() {
 
 /// case_333: SI8, SF4, IS12. The apply of a fallback policy that widens, or of the empty set of the fallback policy
 /// after one, fails at the write after its record. The set is in force, and the resend of its statement, or the next
-/// start, makes `install-widened` or `install-applied` once, never a beat for it.
+/// start, makes `install-widened` or `install-applied` once, never a beat for it. The PEP holds a ceiling first that
+/// lists the fallback policy (IS3).
 #[test]
 fn case_333_a_set_in_force_after_a_late_failed_write_makes_its_event() {
     for (applied, then) in [("widening", "resend"), ("widening", "restart"), ("empty", "resend"), ("empty", "restart")] {
         let mut point = Installer::plain(&format!("si_333_{applied}_{then}"), 2);
+        point.send(&ceiling_set(&[&image(9)], &SetArgs { widens: false, ..seq(1) }));
         let mut pairs = fallback_set(&image(9), &seq(1));
         let (mut event, mut cause) = ("install-widened", Some("dist:install-widened"));
         if applied == "empty" {

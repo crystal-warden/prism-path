@@ -132,9 +132,11 @@ def test_case_322_a_pep_built_with_another_domain_holds_no_install_record_of_the
 def test_case_322_a_reader_of_an_agent_home_holds_the_record_to_the_domain_too(tmp_path, monkeypatch):
     """case_322: P4, CL4, the reader's half. A reader of an `agent` PEP's committed state in another process hands out
     the fallback policy while the record's domain is the one the agent kind is built with, and none once the kind is
-    built with another category, as the PEP's own start then loses the record."""
+    built with another category, as the PEP's own start then loses the record. The PEP holds a ceiling first."""
     point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
     core = policy_source.read_image_bytes((POLICY / "agent_rules.core.json").read_bytes())
+    ceiling = _dist.agent_bounds(_dist.fields_of(core))[0]
+    assert point.send(point.install_set(CEILING, ceiling, 1))[-1].event == "install-applied"
     pairs = point.install_set(FALLBACK, {"policy.core": core, "egress.hosts": HOSTS}, 1, widens=True)
     assert point.send(pairs)[-1].event == "install-widened"
     assert read_committed_release(str(point.state_dir), "agent", NOW).basis == "fallback"
@@ -551,12 +553,16 @@ def test_case_322_a_provisioning_cut_after_a_domain_change_never_brings_an_old_s
     statement of a ceiling staged, and restarts built with another domain. Its provisioning with an anchor of that
     domain is cut by a crash before the new record is written, by a crash after it is written and before the old
     blobs are removed, or by blob directories that cannot be written. At the next start of the new build nothing of
-    the old domain is held, staged or decides."""
+    the old domain is held, staged or decides. The PEP holds the ceiling first, and the staged statement is a
+    renewal of it at the next `seq`."""
     import os
     point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
+    assert point.send(point.install_set(CEILING, {"policy.core": INSIDE, "egress.hosts": HOSTS}, 1))[-1].event \
+        == "install-applied"
     assert point.send(point.install_set(FALLBACK, {"policy.core": INSIDE, "egress.hosts": HOSTS}, 1,
                                         widens=True))[-1].event == "install-widened"
-    first = point.install_set(CEILING, {"policy.core": INSIDE, "egress.hosts": HOSTS})[0]
+    first = point.install_set(CEILING, {"policy.core": INSIDE, "egress.hosts": HOSTS}, 2, widens=False,
+                              replaces=H(INSIDE))[0]
     assert point.send([first])[-1].event == "staged" and point.pep.installed.staged
     other = b"another domain this PEP is built with"
     point.pep = _reopen(point, other)

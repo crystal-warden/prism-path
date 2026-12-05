@@ -1169,6 +1169,12 @@ def _bounds(*, floor=QUIET_FLOOR, ceiling=None, seq=1, signers=("J", "K")) -> li
             _install("install.floor", floor, seq=seq, signers=signers)]
 
 
+def _first_ceiling(*more, seq=1, signers=("J", "K")):
+    """IS3: a first ceiling that lists every table `_wide` does and `more`, to bring with an anchor or to stage before
+    a fallback policy."""
+    return _install("install.ceiling", _wide(*more), seq=seq, signers=signers)
+
+
 def _regs(command: int, parameter: int = 15, independent: int = 1, proposer: int = 0) -> str:
     import struct
     return (b"\x00" * 4 + b"".join(struct.pack("<ii", INT, value)
@@ -1330,7 +1336,8 @@ def _refused(line: str):
 
 def test_case_162_an_install_statement_out_of_its_form_is_refused_and_nothing_changes(host_check):
     """case_162: IS1, IS2, IS5. Signed only by authority keys, an expiry, two target kinds, another stream, a body one
-    byte short, a body the image check refuses, no `as`, and a not_before 301 seconds ahead of a PEP with a clock."""
+    byte short, a body the image check refuses, no `as`, and a not_before 301 seconds ahead of a PEP with a clock. The
+    PEP holds a ceiling first, brought by its anchor (IS3)."""
     short = _install("install.fallback", FALLBACK, seq=2)
     statements = [
         _install("install.fallback", FALLBACK, seq=2, signers=("A",)),
@@ -1343,12 +1350,13 @@ def test_case_162_an_install_statement_out_of_its_form_is_refused_and_nothing_ch
         _install("install.fallback", FALLBACK, seq=2, not_before=N + 301),
     ]
     held = _install("install.fallback", FALLBACK_B, seq=1)
-    out = _run21(host_check, [*_node(), *_anchor(bring=[held]), f"provision {S} {N}", "installid",
+    ceiling = _first_ceiling()
+    out = _run21(host_check, [*_node(), *_anchor(bring=[ceiling, held]), f"provision {S} {N}", "installid",
                               *(_stage(one) for one in statements), "installid"])
     assert [_refused(line) for line in out[2:-1]] == [
         ("dist:unknown-key", 2), ("dist:bad-format", 0), ("dist:bad-format", 0), ("dist:target-mismatch", 2),
         ("dist:body-mismatch", 2), ("image:bad-magic", 2), ("dist:bad-format", 0), ("dist:not-yet-valid", 2)]
-    assert out[1] == out[-1] == f"installid {_install_id(fallback=(held[0], 1))}"
+    assert out[1] == out[-1] == f"installid {_install_id(fallback=(held[0], 1), ceiling=(ceiling[0], 1))}"
 
 
 def test_case_163_236_the_roles_are_apart_at_the_anchor_and_after(host_check):
@@ -1391,10 +1399,11 @@ def test_case_163_236_the_roles_are_apart_at_the_anchor_and_after(host_check):
 def test_case_165_177_the_install_threshold_and_the_retired_install_keys(host_check):
     """case_165: IS2. With three install keys at a threshold of 2, one good signature is dist:unknown-key, two apply,
     and one good with one by a retired install key is sig:revoked-key. case_177: IS11. Nine install keys retired one
-    after another forget the first, so a floor it signs with one current key is dist:unknown-key."""
+    after another forget the first, so a floor it signs with one current key is dist:unknown-key. The first PEP holds a
+    ceiling brought by its anchor (IS3)."""
     retire_l = _install("install.trust", _trust_body(("J", "K", "M"), 2), seq=1, signers=("J", "K", "M"))
     out = _run21(host_check, [
-        *_node(), *_anchor(("J", "K", "L")), f"provision {S} {N}", _stage(retire_l),
+        *_node(), *_anchor(("J", "K", "L"), bring=[_first_ceiling()]), f"provision {S} {N}", _stage(retire_l),
         _stage(_install("install.fallback", FALLBACK, seq=1, signers=("J",))),
         _stage(_install("install.fallback", FALLBACK, seq=1, signers=("J", "K"))),
         _stage(_install("install.fallback", FALLBACK_B, seq=2, signers=("J", "L")))])
@@ -1428,9 +1437,10 @@ def test_case_166_a_threshold_of_1_takes_install_statements_by_provisioning_only
 
 def test_case_169_the_install_sequence_of_each_kind_only_rises(host_check):
     """case_169: IS6. A floor at 2 and another at 3 below or beside the held one at 3 are dist:seq-replay, the same
-    one again changes nothing, one at 5 applies, one at 4 is dist:seq-replay, and a fallback policy at 1 applies."""
+    one again changes nothing, one at 5 applies, one at 4 is dist:seq-replay, and a fallback policy at 1 applies. The PEP
+    holds a ceiling brought by its anchor (IS3)."""
     held = _install("install.floor", FLOOR, seq=3)
-    out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", _stage(held),
+    out = _run21(host_check, [*_node(), *_anchor(bring=[_first_ceiling()]), f"provision {S} {N}", _stage(held),
                               _stage(_install("install.floor", FLOOR_B, seq=2)),
                               _stage(_install("install.floor", FLOOR_B, seq=3)), _stage(held),
                               _stage(_install("install.floor", FLOOR_B, seq=5)),
@@ -1466,10 +1476,12 @@ def test_case_223_a_mesh_floor_skips_the_meta_members_it_does_not_read(host_chec
 
 def test_case_174_an_install_key_retired_later_does_not_remove_what_it_signed(host_check):
     """case_174: IS11, AF3. An install.trust adds L, a floor L signs applies, a second drops K, a floor K signs is
-    sig:revoked-key, and after a restart the fallback policy K signed is still held."""
+    sig:revoked-key, and after a restart the fallback policy K signed is still held. The PEP holds a ceiling brought by
+    its anchor (IS3), so the install id names it."""
     fallback = _install("install.fallback", FALLBACK, seq=1, signers=("J", "K"))
+    ceiling = _first_ceiling()
     out = _run21(host_check, [
-        *_node(), *_anchor(("J", "K")), f"provision {S} {N}", _stage(fallback),
+        *_node(), *_anchor(("J", "K"), bring=[ceiling]), f"provision {S} {N}", _stage(fallback),
         _stage(_install("install.trust", _trust_body(("J", "K", "L"), 2), seq=1, signers=("J", "K", "L"))),
         _stage(_install("install.floor", FLOOR, seq=1, signers=("J", "L"))),
         _stage(_install("install.trust", _trust_body(("J", "L"), 2), seq=2, signers=("J", "L"), widens=False)),
@@ -1477,7 +1489,7 @@ def test_case_174_an_install_key_retired_later_does_not_remove_what_it_signed(ho
     assert [_last(line)["event"] for line in out[1:5]] == ["install-widened", "install-widened", "install-widened",
                                                           "install-applied"]
     assert _refused(out[5])[0] == "sig:revoked-key"
-    assert out[7] == f"installid {_install_id(floor=(_install('install.floor', FLOOR, seq=1, signers=('J', 'L'))[0], 1), fallback=(fallback[0], 1), trust_seq=2, trust_id=_envelope_id(_install('install.trust', _trust_body(('J', 'L'), 2), seq=2, signers=('J', 'L'), widens=False)[0]))}"
+    assert out[7] == f"installid {_install_id(floor=(_install('install.floor', FLOOR, seq=1, signers=('J', 'L'))[0], 1), fallback=(fallback[0], 1), ceiling=(ceiling[0], 1), trust_seq=2, trust_id=_envelope_id(_install('install.trust', _trust_body(('J', 'L'), 2), seq=2, signers=('J', 'L'), widens=False)[0]))}"
 
 
 def test_case_175_an_install_trust_statement_is_held_to_its_rules_and_the_trust_store_never_moves(host_check):
@@ -1615,14 +1627,16 @@ def test_case_170_a_provisioning_never_lowers_the_install_part_and_a_disjoint_ke
     (the key set changes, the dropped key is retired, the install trust id is the anchor's fingerprint and the
     floor at 1 is seq-replay), and with a higher one that shares no key and brings a floor at 1 and no fallback
     policy (the floor is held, every old key retired, the fallback policy dropped). The floor at 5 is then
-    sig:revoked-key."""
+    sig:revoked-key. The PEP holds a ceiling brought with its first anchor, so each install id before the disjoint key set
+    names it (IS3)."""
+    ceiling = _first_ceiling()
     floor5 = _install("install.floor", FLOOR, seq=5)
     fallback = _install("install.fallback", FALLBACK, seq=1)
     second, third = (hashlib.sha256(name).hexdigest() for name in (b"second anchor", b"third anchor"))
     floor1_shared = _install("install.floor", FLOOR_B, seq=1, signers=("J", "L"))
     floor1_new = _install("install.floor", FLOOR_B, seq=1, signers=("P", "Q"))
     out = _run21(host_check, [
-        *_node(), *_anchor(seq=1, bring=[floor5, fallback]), f"provision {S} {N}", "installid",
+        *_node(), *_anchor(seq=1, bring=[ceiling, floor5, fallback]), f"provision {S} {N}", "installid",
         *_anchor(seq=1, bring=[_install("install.floor", FLOOR_B, seq=4)]), f"provision {S} {N}", "installid",
         *_anchor(seq=1), f"provision {S} {N}", "installid",
         *_anchor(seq=0), f"provision {S} {N}",
@@ -1630,10 +1644,10 @@ def test_case_170_a_provisioning_never_lowers_the_install_part_and_a_disjoint_ke
         _stage(_install("install.fallback", FALLBACK_B, seq=2, signers=("J", "K"))),
         *_anchor(("P", "Q"), seq=3, fingerprint=third, bring=[floor1_new]), f"provision {S} {N}", "installid",
         _stage(floor5)])
-    held = _install_id(floor=(floor5[0], 5), fallback=(fallback[0], 1), trust_seq=1)
+    held = _install_id(floor=(floor5[0], 5), fallback=(fallback[0], 1), ceiling=(ceiling[0], 1), trust_seq=1)
     assert [out[1], out[3], out[5]] == [f"installid {held}"] * 3
     assert out[6] == f"provision-refused {causes.NAMES['dist:trust-replay']}"
-    assert out[8] == f"installid {_install_id(floor=(floor5[0], 5), fallback=(fallback[0], 1), trust_seq=2, trust_id=second)}"
+    assert out[8] == f"installid {_install_id(floor=(floor5[0], 5), fallback=(fallback[0], 1), ceiling=(ceiling[0], 1), trust_seq=2, trust_id=second)}"
     assert _refused(out[9])[0] == "sig:revoked-key"                          # K was retired
     assert out[11] == f"installid {_install_id(floor=(floor1_new[0], 1), trust_seq=3, trust_id=third)}"
     assert _refused(out[12])[0] == "sig:revoked-key"
@@ -1657,7 +1671,8 @@ def test_case_230_the_anchor_brings_the_install_keys_to_the_install_record(host_
     """case_230: P4, CL4, K3, K4, the mesh half. A `/1` anchor that holds an `install` member is not read
     (dist:bad-format), a `/2` anchor whose domain is not the hash of the domain the PEP was built with is refused at
     provisioning (dist:target-mismatch), and a good `/2` anchor provisions with the install keys in the install record
-    and none in the trust store, so a release signed by an install key is dist:unknown-key."""
+    and none in the trust store, so a release signed by an install key is dist:unknown-key. A ceiling is staged before the
+    fallback policy it lists (IS3)."""
     from prismpath.kernel import canon2
     v1, good = _anchor_docs(keys=("J", "K"))
     doc = canon2.loads(good)
@@ -1678,8 +1693,8 @@ def test_case_230_the_anchor_brings_the_install_keys_to_the_install_record(host_
     assert _refused(out[7])[0] == "dist:unknown-key"
     # the install keys are held by the install record alone: a floor signed by two of them applies
     out = _run21(host_check, [*_node(), "anchor_clear", f"anchor_doc {good.hex()}", f"provision {S} {N}",
-                              _stage(_install("install.fallback", FALLBACK, seq=1))])
-    assert _last(out[2])["event"] == "install-widened"
+                              _stage(_first_ceiling()), _stage(_install("install.fallback", FALLBACK, seq=1))])
+    assert _last(out[2])["event"] == "install-applied" and _last(out[3])["event"] == "install-widened"
 
 
 def test_case_322_a_node_built_with_another_domain_holds_no_install_record_of_the_old_one(host_check):
@@ -1969,8 +1984,9 @@ def test_case_322_a_set_in_force_after_a_failed_write_always_has_its_install_eve
     assert seen == {"fallback", "replacement"}, seen
     # round 8 S1: a provisioning writes the set parts too. With the same anchor it makes the owed event once, and with
     # a key set that shares no key it drops the set and the event with it, so the new key set's first fallback policy
-    # has its own event alone
-    other = _anchor(("L", "M"), seq=1, fingerprint=hashlib.sha256(b"second anchor").hexdigest())
+    # has its own event alone. That anchor brings the ceiling again, which the fallback policy needs (IS3).
+    other = _anchor(("L", "M"), seq=1, fingerprint=hashlib.sha256(b"second anchor").hexdigest(),
+                    bring=[_install("install.ceiling", listed, signers=("L", "M"))])
     first_of_new = _install("install.fallback", FALLBACK, seq=1, signers=("L", "M"))
     seen = set()
     for call in range(1, 9):
@@ -2254,7 +2270,8 @@ def test_a_provisioning_refuses_a_brought_set_its_staging_would_refuse_and_keeps
     held ceiling, one outside a ceiling brought before it, one with widens false that nothing replaces, and on a node
     whose ceiling is lost a ceiling that is not the lost one again each refuse the provisioning and leave the install
     part as it was. The lost ceiling sent again naming its hash is applied. A set below the held seq is
-    dist:seq-replay and the provisioning goes on (case 170), and that refusal is reported beside provisioned."""
+    dist:seq-replay and the provisioning goes on (case 170), and that refusal is reported beside provisioned. The node of
+    that last case holds a ceiling first (IS3)."""
     wide = _ceiling(FLOOR, FALLBACK)
     ceiling = _install("install.ceiling", wide, seq=1)
     narrower = _install("install.ceiling", _ceiling(FLOOR), seq=2, widens=False, replaces=canon.sha256_hex(wide))
@@ -2282,12 +2299,13 @@ def test_a_provisioning_refuses_a_brought_set_its_staging_would_refuse_and_keeps
     assert [(one["event"], one["cause"]) for one in _recs(out[3])] == [("provisioned", None)]
     assert out[4] == f"installid {_install_id(ceiling=(resent[0], 2))}"
     fallback2 = _install("install.fallback", FALLBACK, seq=2)
+    first = _first_ceiling()                                    # IS3: the fallback policies need a ceiling first
     out = _run21(host_check, [
-        *_node(), *_anchor(), f"provision {S} {N}", _stage(fallback2),
+        *_node(), *_anchor(bring=[first]), f"provision {S} {N}", _stage(fallback2),
         *_anchor(bring=[_install("install.fallback", FALLBACK_B, seq=1)]), f"provision {S} {N}", "installid"])
     assert [(one["event"], one["cause"]) for one in _recs(out[2])] == [("refused", "dist:seq-replay"),
                                                                        ("provisioned", None)]
-    assert out[3] == f"installid {_install_id(fallback=(fallback2[0], 2))}"
+    assert out[3] == f"installid {_install_id(fallback=(fallback2[0], 2), ceiling=(first[0], 1))}"
 
 
 def test_a_provisioning_reads_a_brought_ceiling_in_place_at_every_hash_it_lists(host_check):
@@ -2393,8 +2411,9 @@ def test_case_171_227_a_locked_pep_and_an_install_provisioning_keep_their_state(
     IS13, IS6, P3. With a threshold of 1, a ceiling, a floor of section 6 at 7, a time floor a day ahead of its clock
     and a floor at 2, an install provisioning with a floor at 3 is applied as install-applied with the floor, the trust sequence
     and the time floor unchanged, the same again changes nothing, one at 2 is seq-replay, a release at 6 is
-    seq-replay, and a locked PEP takes an install provisioning and stays locked."""
-    out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", "lose floor", f"restart {N}",
+    seq-replay, and a locked PEP takes an install provisioning and stays locked. The first PEP holds a ceiling brought
+    by its anchor (IS3)."""
+    out = _run21(host_check, [*_node(), *_anchor(bring=[_first_ceiling()]), f"provision {S} {N}", "lose floor", f"restart {N}",
                               _stage(_install("install.fallback", FALLBACK, seq=1))])
     assert out[1] == "records"                       # a start sends no record of its own
     record = _last(out[2])
@@ -2426,13 +2445,13 @@ def test_case_171_227_a_locked_pep_and_an_install_provisioning_keep_their_state(
 def test_case_172_the_authority_s_revocation_never_reaches_an_install_statement(host_check):
     """case_172: IS7, AF3, the PEP's half. A revocation that lists an install key id, the floor's envelope id and its
     policy hash is applied, the floor allows as before and the install key still counts, and a rotation whose retire
-    names an install key is dist:rotation-invalid."""
+    names an install key is dist:rotation-invalid. The PEP holds a ceiling brought by its anchor (IS3)."""
     floor = _install("install.floor", FLOOR, seq=1)
     body = _dist.revocation(keys=[_kid("J")], envelopes=[_envelope_id(floor[0])], policies=[canon.sha256_hex(FLOOR)])
     revocation = _dist.trust_statement("trust.revocation", body, seq=1, signers=("A",), targets=("mesh",))
     rotation = _dist.trust_statement("trust.rotation", _dist.rotation("B", "K"), seq=2,
                                      signers=("A", "B"), targets=("mesh",))
-    out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", _stage(floor),
+    out = _run21(host_check, [*_node(), *_anchor(bring=[_first_ceiling()]), f"provision {S} {N}", _stage(floor),
                               f"stage {revocation.hex()} {body.hex()} {N}", f"ask {N} {_regs(3)} -",
                               _stage(_install("install.fallback", FALLBACK, seq=1)),
                               f"stage {rotation.hex()} {_dist.rotation('B', 'K').hex()} {N}"])
@@ -2472,13 +2491,15 @@ def test_case_178_a_floor_and_a_ceiling_have_no_empty_set_and_the_fallback_polic
 def test_a_withdrawn_fallback_policy_holds_nothing_in_python_as_in_the_c_core(host_check, tmp_path):
     """IS6, H10, IS12: the empty set withdraws the fallback policy, the one kind that has an empty set, and the PEP
     holds nothing of it. The Python machine and the C core, given one anchor, a fallback policy and the empty set after
-    it, send the same install id, which is the install id of a PEP that holds no set. The same empty set again changes
-    nothing, and the next fallback policy allows more than none, so it is dist:widening-unsigned unless it says it
-    widens, in both."""
+    it, send the same install id, which is the install id of a PEP that holds no fallback policy. Both hold the same
+    ceiling first, which a fallback policy needs (IS3). The same empty set again changes nothing, and the next fallback
+    policy allows more than none, so it is dist:widening-unsigned unless it says it widens, in both."""
     from prismpath.distribution import install
     from prismpath.distribution.adapters.mesh import MeshAdapter
     fallback = "install.fallback"
     point = _dist.MeshPep(tmp_path / "mesh", install_keys=["J", "K"], install_threshold=2)
+    ceiling = _first_ceiling()
+    assert point.send([tuple(bytes.fromhex(part) if part != "-" else b"" for part in ceiling)])[-1].event == "install-applied"
     record = point.pep.installed.record
     domain, fingerprint = install.domain_sha256(MeshAdapter()), record.trust_id
     before = record.install_id().hex()
@@ -2500,10 +2521,10 @@ def test_a_withdrawn_fallback_policy_holds_nothing_in_python_as_in_the_c_core(ho
 
     empty = _install(fallback, seq=2, replaces=hashlib.sha256(FALLBACK).hexdigest())
     out = _run21(host_check, [f"machine 0 1 {INSTANCE_SEED}", f"domain {domain}",
-                              *_anchor(domain=domain, fingerprint=fingerprint), f"provision {S} {N}", "installid",
-                              c(1), _stage(empty), "installid", _stage(empty), "installid",
+                              *_anchor(domain=domain, fingerprint=fingerprint, bring=[ceiling]), f"provision {S} {N}",
+                              "installid", c(1), _stage(empty), "installid", _stage(empty), "installid",
                               c(3, widens=False), c(3, widens=True)])
-    assert out[1] == f"installid {before}" == f"installid {_install_id(trust_id=fingerprint)}"
+    assert out[1] == f"installid {before}" == f"installid {_install_id(ceiling=(ceiling[0], 1), trust_id=fingerprint)}"
     assert _last(out[2])["event"] == "install-widened" and _last(out[3])["event"] == "install-applied"
     assert out[4] == f"installid {after}" == out[1] and out[6] == out[4]
     assert _refused(out[7])[0] == "dist:widening-unsigned" and _last(out[8])["event"] == "install-widened"
@@ -2600,13 +2621,13 @@ def test_case_202_a_new_fallback_policy_decides_at_once_or_waits_behind_the_rele
     """case_202: FB8, IS12. A mesh PEP under its fallback policy decides under a narrower one and then a wider one at
     once, with bit 4 still set and the wider one reported install-widened. A PEP with an active release is sent the
     wider one with the same event, holds it while its release keeps deciding, and decides under it when the release
-    lapses. That PEP holds its bounds (IS3), a ceiling and a floor silent on every request here."""
+    lapses. Each PEP holds a ceiling (IS3), and the second holds a floor silent on every request here too."""
     base = _install("install.fallback", FALLBACK, seq=1)
     narrower = _install("install.fallback", FALLBACK_B, seq=2, widens=False, replaces=canon.sha256_hex(FALLBACK))
     wide_table = _ppt([[0]], atoms=[(0, GE, INT, 50)])                      # allows a command of 50 and above
     wider = _install("install.fallback", wide_table, seq=3, replaces=canon.sha256_hex(FALLBACK_B))
     out = _run21(host_check, [
-        *_node(), *_anchor(bring=[base]), f"provision {S} {N}", f"ask {N} {_regs(150)} -",
+        *_node(), *_anchor(bring=[_first_ceiling(wide_table), base]), f"provision {S} {N}", f"ask {N} {_regs(150)} -",
         _stage(_change("install.fallback", FALLBACK_B, 2, canon.sha256_hex(FALLBACK))), _stage(narrower),
         f"ask {N} {_regs(150)} -", f"ask {N} {_regs(250)} -", _stage(wider), f"ask {N} {_regs(60)} -"])
     assert _ask(out[1])["outcome"] == ALLOW and _ask(out[1])["basis"] == "fallback"
@@ -2960,11 +2981,12 @@ def test_case_296_an_install_change_statement_out_of_its_form_is_refused(host_ch
     """case_296: IS14, IS2, V5, IS4, the mesh half. A change statement that says it widens, replaces nothing, names
     another hash than its replaces, carries a ceiling or the empty set is dist:bad-format, one signed by authority keys
     is dist:unknown-key, a second one for a set that has one staged is dist:incomplete, and a node whose install
-    threshold is 1 takes none in a message. Nothing is staged."""
+    threshold is 1 takes none in a message. Nothing is staged. The PEPs that take a message hold a ceiling brought by
+    their anchor (IS3)."""
     held = canon.sha256_hex(FLOOR)
     good = _change("install.floor", NARROW_FLOOR, 2, held)
     out = _run21(host_check, [
-        *_node(), *_anchor(), f"provision {S} {N}", _stage(_install("install.floor", FLOOR)), "installid",
+        *_node(), *_anchor(bring=[_first_ceiling()]), f"provision {S} {N}", _stage(_install("install.floor", FLOOR)), "installid",
         _stage(_change("install.floor", NARROW_FLOOR, 2, held, widens=True)),
         _stage(_change("install.floor", NARROW_FLOOR, 2, held, replaces="")),
         _stage(_change("install.floor", NARROW_FLOOR, 2, held, replaces=canon.sha256_hex(FALLBACK))),
@@ -2976,8 +2998,8 @@ def test_case_296_an_install_change_statement_out_of_its_form_is_refused(host_ch
     assert out[9] == out[2]
     assert (_last(out[10])["event"], _last(out[10])["subject"]) == ("staged", 1)
     out = _run21(host_check, [
-        *_node(), *_anchor(("J", "K", "L")), f"provision {S} {N}", _stage(_install("install.floor", FLOOR)),
-        _stage(good), _stage(_change("install.floor", NARROW_FLOOR, 2, held, not_before=NB + 1))])
+        *_node(), *_anchor(("J", "K", "L"), bring=[_first_ceiling()]), f"provision {S} {N}",
+        _stage(_install("install.floor", FLOOR)), _stage(good), _stage(_change("install.floor", NARROW_FLOOR, 2, held, not_before=NB + 1))])
     assert _refused(out[3]) == ("dist:incomplete", 1)
     out = _run21(host_check, [*_node(), *_anchor(threshold=1, bring=[_install("install.floor", FLOOR)]),
                               f"provision {S} {N}", _stage(_change("install.floor", NARROW_FLOOR, 2, held))])
@@ -2988,13 +3010,15 @@ def test_case_297_299_a_narrower_floor_or_fallback_carried_by_a_change_statement
     """case_297: IS15, IS12, the mesh half. With a change statement from the held set's policy hash, a floor table
     and a fallback table that allow less with widens false are applied as install-applied with no cause, and a
     narrower floor with no change statement is dist:widening-unsigned with the floor before it still held. case_299:
-    IS15, IS4. The change statement staged survives a restart, and the floor it carries is then applied."""
+    IS15, IS4. The change statement staged survives a restart, and the floor it carries is then applied. Each PEP holds
+    a ceiling brought by its anchor, listing the floor of seq 3 as well (IS3)."""
     floor, fallback = _install("install.floor", FLOOR), _install("install.fallback", FALLBACK)
+    ceiling = _first_ceiling(NARROW_FLOOR, _floor_table(low=13, high=17))
     narrow = _install("install.floor", NARROW_FLOOR, seq=2, widens=False, replaces=canon.sha256_hex(FLOOR))
     narrow_fallback = _install("install.fallback", FALLBACK_B, seq=2, widens=False,
                                replaces=canon.sha256_hex(FALLBACK))
     out = _run21(host_check, [
-        *_node(), *_anchor(), f"provision {S} {N}", _stage(floor), _stage(fallback),
+        *_node(), *_anchor(bring=[ceiling]), f"provision {S} {N}", _stage(floor), _stage(fallback),
         _stage(_change("install.floor", NARROW_FLOOR, 2, canon.sha256_hex(FLOOR))), _stage(narrow),
         _stage(_change("install.fallback", FALLBACK_B, 2, canon.sha256_hex(FALLBACK))), _stage(narrow_fallback),
         "installid",
@@ -3002,10 +3026,10 @@ def test_case_297_299_a_narrower_floor_or_fallback_carried_by_a_change_statement
                         replaces=canon.sha256_hex(NARROW_FLOOR))), "installid"])
     assert [(_last(line)["event"], _last(line)["cause"], _last(line)["subject"]) for line in out[3:7]] == [
         ("staged", None, 1), ("install-applied", None, 1), ("staged", None, 2), ("install-applied", None, 2)]
-    assert out[7] == f"installid {_install_id(floor=(narrow[0], 2), fallback=(narrow_fallback[0], 2))}"
+    assert out[7] == f"installid {_install_id(floor=(narrow[0], 2), fallback=(narrow_fallback[0], 2), ceiling=(ceiling[0], 1))}"
     assert _refused(out[8]) == ("dist:widening-unsigned", 1) and out[9] == out[7]
     out = _run21(host_check, [
-        *_node(), *_anchor(), f"provision {S} {N}", _stage(floor),
+        *_node(), *_anchor(bring=[ceiling]), f"provision {S} {N}", _stage(floor),
         _stage(_change("install.floor", NARROW_FLOOR, 2, canon.sha256_hex(FLOOR))), "restart", _stage(narrow)])
     assert (_last(out[-1])["event"], _last(out[-1])["cause"]) == ("install-applied", None)
 
@@ -3542,6 +3566,38 @@ def test_case_344_a_floor_lost_by_its_seq_is_reported_at_every_start_until_one_c
     assert _last(out[14])["event"] == "committed"
 
 
+# ------------------------------------------------------------------ case 346: no fallback policy and no floor answer unbounded
+
+def test_case_346_a_node_that_holds_no_ceiling_refuses_a_fallback_set(host_check):
+    """case_346: IS3, the mesh half. A node that holds no ceiling, built with a layout that labels a command field or
+    with none, is sent a fallback policy: refused with dist:bounds-missing and the fallback's subject, nothing held,
+    and a request no release decides is refused with no basis. Holding a ceiling, the same set is applied and
+    decides."""
+    fallback = _install("install.fallback", FALLBACK)
+    for layout in (True, False):
+        out = _run21(host_check, [*_node(layout=layout), *_anchor(), f"provision {S} {N}", _stage(fallback), "held",
+                                  f"ask {N} {_regs(100)} -", _stage(_install("install.ceiling", _wide())),
+                                  _stage(fallback), f"ask {N} {_regs(100)} -"])
+        refused = _last(out[1])
+        assert (refused["event"], refused["cause"], refused["subject"]) == ("refused", "dist:bounds-missing", 2)
+        assert out[2] == "held - - -"
+        assert (_ask(out[3])["basis"], _ask(out[3])["cause"]) == (BASIS[0], "dist:policy-lapsed")
+        assert _last(out[4])["event"] == "install-applied" and _last(out[5])["event"] == "install-widened"
+        assert (_ask(out[6])["basis"], _ask(out[6])["outcome"]) == ("fallback", 1)
+
+
+def test_case_346_an_action_floor_alone_allows_nothing(host_check):
+    """case_346: IS3, AF1, the mesh half. A node that holds an action floor and no ceiling is asked for a request the
+    floor allows: refused with no basis. Once a ceiling is applied the floor allows it."""
+    out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", _stage(_install("install.floor", _floor_table((7, 3)))),
+                              f"ask {N} {_regs(7)} -", _stage(_install("install.ceiling", _wide())),
+                              f"ask {N} {_regs(7)} -"])
+    assert _last(out[1])["event"] == "install-widened"
+    assert (_ask(out[2])["basis"], _ask(out[2])["cause"]) == (BASIS[0], "dist:policy-lapsed")
+    assert _last(out[3])["event"] == "install-applied"
+    assert (_ask(out[4])["basis"], _ask(out[4])["outcome"]) == ("floor", 1)
+
+
 # ------------------------------------------------------------------ section 21.8: state integrity (SI1 to SI9)
 
 def _outside_steps() -> list:
@@ -3666,10 +3722,10 @@ def test_case_332_a_frozen_or_locked_node_says_so_in_every_beat(host_check):
 def test_case_333_a_set_in_force_after_a_failed_set_part_write_makes_its_event_once(host_check):
     """case_333: SI8, SF4, IS12, the mesh half. The apply of a fallback policy that widens, with each write in turn
     failing once, then the statement sent again and a restart: the fallback policy is held at the end and
-    install-widened is made exactly once over the three steps."""
+    install-widened is made exactly once over the three steps. The node holds a ceiling brought by its anchor (IS3)."""
     fallback = _install("install.fallback", RELEASE)
     for at in range(1, 9):
-        out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", f"wfailat {at}", _stage(fallback),
+        out = _run21(host_check, [*_node(), *_anchor(bring=[_first_ceiling()]), f"provision {S} {N}", f"wfailat {at}", _stage(fallback),
                                   _stage(fallback), f"restart {N}", "held"])
         events = [one["event"] for line in out[1:4] for one in _recs(line)]
         assert events.count("install-widened") == 1, (at, events)

@@ -274,8 +274,9 @@ def test_case_332_a_frozen_or_locked_pep_says_so_in_every_beat_and_in_status(tmp
 def test_case_333_a_set_in_force_after_a_late_failed_write_makes_its_event(tmp_path, monkeypatch, make, then, applied):
     """case_333: SI8, SF4, IS12. The apply of a fallback policy that widens, or of the empty set of the fallback policy
     after one, fails at the write after its record. The set is in force, and the resend of its statement, or the next
-    start, makes `install-widened` or `install-applied` once, never a beat for it."""
+    start, makes `install-widened` or `install-applied` once, never a beat for it. The PEP holds a ceiling first."""
     point = _make(make, tmp_path, "pep")
+    assert point.send(_list(point, 1, image(9)))[-1].event == "install-applied"
     pairs = point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True)
     event = "install-widened"
     if applied == "empty":

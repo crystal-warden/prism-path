@@ -53,6 +53,14 @@ fn ceil(point: &mut Installer, extra: &[&[u8]]) -> state_record::StateRecord {
     point.send(&ceiling_set(&listed, &SetArgs { widens: false, ..seq(1) }))
 }
 
+/// The statements of a first ceiling listing every table of `bound_tables` and `extra`, to bring at provisioning.
+fn first_ceiling(extra: &[&[u8]]) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let tables = bound_tables();
+    let mut listed: Vec<&[u8]> = tables.iter().map(Vec::as_slice).collect();
+    listed.extend_from_slice(extra);
+    ceiling_set(&listed, &SetArgs { widens: false, ..seq(1) })
+}
+
 fn floor_decides(point: &mut Installer, values: [i32; 4]) -> Option<&'static str> {
     point.pep.decide_request(Some(&request(values)), || "release").unwrap().basis
 }
@@ -60,13 +68,15 @@ fn floor_decides(point: &mut Installer, values: [i32; 4]) -> Option<&'static str
 // ------------------------------------------------------------------ IS1, IS2, IS8, IS10, P4: provisioning
 
 /// case_161: IS1, IS2, IS8, IS10, P4, the `host` half. A host PEP provisioned with an anchor holding two install keys,
-/// an action floor and a fallback policy prints the envelope id of every install statement beside the anchor
-/// fingerprint, its `provisioned` audit event names them, and both sets are held after a restart.
+/// a ceiling, an action floor and a fallback policy prints the envelope id of every install statement beside the
+/// anchor fingerprint, its `provisioned` audit event names them, and the floor and the fallback policy are held after
+/// a restart. The ceiling comes first among the brought statements (IS3).
 #[test]
 fn case_161_an_anchor_brings_install_statements_that_are_printed_and_held_after_a_restart() {
     let floor = floor_set(&good_table(), &seq(1));
     let fallback = fallback_set(&image(9), &seq(1));
-    let brought: Vec<_> = floor.iter().chain(fallback.iter()).cloned().collect();
+    let good = good_table();
+    let brought: Vec<_> = first_ceiling(&[&good]).iter().chain(floor.iter()).chain(fallback.iter()).cloned().collect();
     let anchor = anchor2(&["N1", "N2"], 2, &[], 0);
     let scratch = common::Scratch::new("dist_install_161");
     let now = std::rc::Rc::new(std::cell::Cell::new(NOW));
@@ -327,10 +337,12 @@ fn case_166_an_install_threshold_of_1_takes_install_statements_by_provisioning_o
 }
 
 /// case_169: IS6. A PEP holding an action floor at `seq` 3 refuses one at 2 and another at 3, takes the same one again
-/// as no change, applies one at 5, refuses one at 4, and applies a fallback policy at 1.
+/// as no change, applies one at 5, refuses one at 4, and applies a fallback policy at 1. It holds a ceiling first
+/// that lists every table it is sent (IS3).
 #[test]
 fn case_169_each_install_kind_keeps_its_own_install_sequence() {
     let mut point = Installer::new("169", 2);
+    ceil(&mut point, &[&good_table(), &floor_of(4), &floor_of(6)]);
     let held = floor_set(&good_table(), &seq(3));
     point.send(&held);
     assert_eq!(point.send(&floor_set(&floor_of(4), &seq(2))).cause.as_deref(), Some("dist:seq-replay"));
@@ -344,10 +356,11 @@ fn case_169_each_install_kind_keeps_its_own_install_sequence() {
 }
 
 /// case_171: IS6, FB1. A `locked` PEP with an install threshold of 2 applies a fallback policy at a higher `seq` and
-/// stays `locked`.
+/// stays `locked`. It holds a ceiling first (IS3).
 #[test]
 fn case_171_a_locked_pep_still_takes_install_statements() {
     let mut point = Installer::new("171", 2);
+    ceil(&mut point, &[]);
     std::fs::write(point.dist().join("floor.json"), b"not a floor").unwrap();
     point.reopen();
     assert_eq!(point.pep.state(), "locked");
@@ -656,11 +669,13 @@ fn legacy_refused(point_dir: &std::path::Path, scratch: &std::path::Path) -> boo
 /// another and brings a floor at 1 (the key set changes, the dropped key is retired, the install trust id is the
 /// anchor's fingerprint and the floor at 1 is `dist:seq-replay`), and with a higher one that shares no key and
 /// brings a floor at 1 and no fallback policy (the floor at 1 is held, every old key is retired and the fallback
-/// policy dropped). The floor at 5 is then `sig:revoked-key`.
+/// policy dropped). The floor at 5 is then `sig:revoked-key`. The PEP holds a ceiling first that lists the floor
+/// tables it is sent (IS3).
 #[test]
 fn case_170_a_provisioning_starts_the_install_sequences_again_only_with_a_disjoint_key_set() {
     let first = anchor2(&INSTALL_KEYS, 2, &[], 2);
     let mut point = Installer::with("170", &first, &[], false);
+    ceil(&mut point, &[&good_table(), &floor_of(4)]);
     let five = floor_set(&good_table(), &seq(5));
     point.send(&five);
     point.send(&fallback_set(&image(9), &seq(1)));
@@ -690,10 +705,11 @@ fn case_170_a_provisioning_starts_the_install_sequences_again_only_with_a_disjoi
 /// case_172: IS7, AF3, the PEP half. A revocation that lists an install key id, the floor's envelope ids and its
 /// policy hash is applied with the floor deciding as before and the install key still counting, and a rotation
 /// whose `retire` names an install key is `dist:rotation-invalid`. The sealing tool and the controller are the
-/// Python reference's; this crate has neither.
+/// Python reference's; this crate has neither. The PEP holds a ceiling first (IS3).
 #[test]
 fn case_172_a_revocation_never_reaches_an_install_statement() {
     let mut point = Installer::new("172", 2);
+    ceil(&mut point, &[&good_table()]);
     let floor = floor_set(&good_table(), &seq(1));
     point.send(&floor);
     let ids: Vec<Hex64> = floor.iter().map(|(sealed, _)| env::envelope_id(env::unseal(sealed).unwrap().0)).collect();
@@ -714,6 +730,7 @@ fn case_172_a_revocation_never_reaches_an_install_statement() {
 #[test]
 fn case_174_an_install_key_retired_later_does_not_remove_what_it_signed() {
     let mut point = Installer::with("174", &anchor2(&["N1", "N2"], 2, &[], 0), &[], false);
+    ceil(&mut point, &[&good_table(), &floor_of(4)]);
     point.send(&fallback_set(&image(9), &seq(1)));
     assert_eq!(point.send(&[install_trust(&["N1", "N2", "N4"], 2, &[], 1, &["N1", "N2", "N4"], true)]).event, "install-widened");
     assert_eq!(point.send(&floor_set(&good_table(), &SetArgs { signers: vec!["N1", "N4"], ..seq(1) })).event, "install-widened");
@@ -812,6 +829,7 @@ fn case_183_a_lost_install_set_or_record_fails_to_what_the_pep_would_be_without_
 /// case_226: IS10, the `host` half. A host PEP with one file system, so both copies of its install record on it,
 /// loses both: it holds no set, reports `dist:install-lost`, keeps deciding under its release, and takes no install
 /// statement by message and no release until it is provisioned. With a second medium the record survives the first.
+/// Each PEP holds a ceiling first that lists its fallback policy (IS3).
 #[test]
 fn case_226_one_medium_lost_takes_both_copies_of_the_install_record() {
     let mut point = Installer::plain("226", 2);
@@ -831,6 +849,7 @@ fn case_226_one_medium_lost_takes_both_copies_of_the_install_record() {
 
     let anchor = anchor2(&INSTALL_KEYS, 2, &[], 0);
     let mut point = Installer::with("226b", &anchor, &[], true);
+    ceil(&mut point, &[]);
     point.send(&fallback_set(&image(9), &seq(1)));
     std::fs::remove_dir_all(point.dist().join("install")).unwrap();
     point.reopen();
@@ -1007,10 +1026,12 @@ fn case_322_a_lost_ceiling_stays_lost_through_every_later_domain_change() {
 /// case_322: P4, CL4, IS4, IS10, a cut provisioning, the `host` half. A host PEP holds a fallback policy and has an
 /// install change statement staged, and restarts built with another domain. Its provisioning with an anchor of that
 /// domain is cut where the second copy of the new record cannot be written. At the next start of the new build no
-/// statement staged in the old domain is staged, no old set is held, and the fallback policy does not decide.
+/// statement staged in the old domain is staged, no old set is held, and the fallback policy does not decide. The PEP
+/// holds a ceiling first that lists both tables (IS3).
 #[test]
 fn case_322_a_cut_provisioning_after_a_domain_change_keeps_nothing_of_the_old_domain() {
     let mut point = Installer::with("322cut", &anchor2(&INSTALL_KEYS, 2, &[], 2), &[], false);
+    ceil(&mut point, &[&narrower_table()]);
     assert_eq!(point.send(&fallback_set(&image(9), &seq(1))).event, "install-widened");
     let old = h(&image(9));
     assert_eq!(point.send(&[install_change(FALLBACK, &narrower_table(), &carried(2, &old), &old)]).event, "staged");
@@ -1196,10 +1217,11 @@ fn with_unwritable<T>(point: &mut Installer, path: std::path::PathBuf, f: impl F
 }
 
 /// case_322: IS4, the one rule for a failed write, the `host` half: an install statement whose staged.json write
-/// fails is not staged in memory, and sent again it is applied.
+/// fails is not staged in memory, and sent again it is applied. The PEP holds a ceiling first (IS3).
 #[test]
 fn case_322_an_install_statement_whose_staged_write_fails_is_not_staged() {
     let mut point = Installer::new("322wa", 2);
+    ceil(&mut point, &[]);
     let pairs = fallback_set(&image(9), &seq(1));
     let staged = point.dist().join("install").join("staged.json");
     let failed = with_unwritable(&mut point, staged, |point| point.pep.stage(&pairs[0].0, &pairs[0].1).is_err());
@@ -1208,10 +1230,11 @@ fn case_322_an_install_statement_whose_staged_write_fails_is_not_staged() {
 }
 
 /// case_322: IS15, the one rule for a failed write, the `host` half: an install change statement whose staged.json
-/// write fails is not staged in memory.
+/// write fails is not staged in memory. The PEP holds a ceiling first that lists the narrower table (IS3).
 #[test]
 fn case_322_an_install_change_statement_whose_staged_write_fails_is_not_staged() {
     let mut point = Installer::with("322wb", &anchor2(&INSTALL_KEYS, 2, &[], 2), &[], false);
+    ceil(&mut point, &[&narrower_table()]);
     assert_eq!(point.send(&fallback_set(&image(9), &seq(1))).event, "install-widened");
     let old = h(&image(9));
     let change = install_change(FALLBACK, &narrower_table(), &carried(2, &old), &old);
@@ -1742,7 +1765,8 @@ fn case_207_every_decision_names_its_basis_and_the_set_that_decided() {
 /// the layout does not label, one that allows a command with no bound on a parameter and one whose bound is the
 /// field's whole domain are `dist:floor-broad`; one whose `layout` is another layout's hash is
 /// `dist:target-mismatch`; one with eight edges that each test one command and bound the parameter is applied,
-/// allowing that command inside the bound with basis `floor` and leaving it to the release outside.
+/// allowing that command inside the bound with basis `floor` and leaving it to the release outside. The PEP holds a
+/// ceiling that lists the narrow table before it is asked (IS3).
 #[test]
 fn case_213_a_host_floor_table_is_narrow() {
     let mut point = Installer::new("213", 2);
@@ -1763,6 +1787,7 @@ fn case_213_a_host_floor_table_is_narrow() {
     assert_eq!(point.send(&floor_set(&good_table(), &SetArgs { layout: Some(h(&other)), ..seq(8) })).cause.as_deref(), Some("dist:target-mismatch"));
     assert_eq!(point.held(FLOOR), None);
     let eight = table(&(0..8).map(bound).collect::<Vec<_>>());
+    ceil(&mut point, &[&eight]);
     assert_eq!(point.send(&floor_set(&eight, &seq(9))).event, "install-widened");
     assert_eq!(floor_decides(&mut point, [6, 3, 0, 0]), Some("floor"));
     let outside = point.pep.decide_request(Some(&request([6, 7, 0, 0])), || "release").unwrap();
@@ -1770,13 +1795,15 @@ fn case_213_a_host_floor_table_is_narrow() {
 }
 
 /// AF10: a floor rule that tests an independent register is silent when its value is absent or older than its
-/// staleness bound, and a floor that tests the proposer's own register is `dist:floor-broad`.
+/// staleness bound, and a floor that tests the proposer's own register is `dist:floor-broad`. The PEP holds a ceiling
+/// that lists both tables first (IS3).
 #[test]
 fn a_floor_rule_reads_an_independent_field_only_while_it_is_fresh() {
     let mut point = Installer::new("af10", 2);
     let proposer = table(&[vec![(0, EQ, 3), (1, GE, 2), (1, LE, 5), (3, EQ, 1)]]);
-    assert_eq!(point.send(&floor_set(&proposer, &seq(1))).cause.as_deref(), Some("dist:floor-broad"));
     let independent = table(&[vec![(0, EQ, 3), (1, GE, 2), (1, LE, 5), (2, EQ, 1)]]);
+    ceil(&mut point, &[&proposer, &independent]);
+    assert_eq!(point.send(&floor_set(&proposer, &seq(1))).cause.as_deref(), Some("dist:floor-broad"));
     point.send(&floor_set(&independent, &seq(2)));
     let mut asked = request([3, 3, 1, 0]);
     assert_eq!(point.pep.decide_request(Some(&asked), || "x").unwrap().basis, None, "absent");
@@ -2132,6 +2159,41 @@ fn case_344_a_lost_floor_freezes_the_pep_until_a_floor_comes_at_a_new_seq() {
     assert_eq!(point.send(&floor_set(&good_table(), &seq(2))).event, "install-widened");
     assert!(!point.pep.installed.floor_lost() && !point.pep.install_status().frozen);
     assert_eq!(stage_release(&mut point, &second, 2).event, "staged");
+}
+
+// ------------------------------------------------------------------ IS3: no fallback policy and no floor answer unbounded (case 346)
+
+/// case_346: IS3, the `host` half. A host PEP that holds no ceiling, built with a layout that labels a command field or
+/// with none, is sent a fallback policy: `dist:bounds-missing` with the fallback's subject, nothing held, and with no
+/// release it keeps plain refusal. Holding a ceiling, the same set is applied and decides.
+#[test]
+fn case_346_a_pep_that_holds_no_ceiling_refuses_a_fallback_set() {
+    let body = image(5);
+    for (tag, mut point) in [("layout", Installer::new("346_fb", 2)), ("no layout", Installer::plain("346_fb_plain", 2))] {
+        let fallback = fallback_set(&body, &seq(1));
+        let refused = point.send(&fallback);
+        assert_eq!(about(&refused), ("refused", Some("dist:bounds-missing")), "{tag}");
+        assert_eq!(Installer::entry(&refused).subject, "install.fallback", "{tag}");
+        assert!(point.held(FALLBACK).is_none() && !point.pep.fallback_decides(), "{tag}");
+        let decided = point.pep.decide(|| "fallback").unwrap();
+        assert_eq!((decided.decision, decided.basis), (None, None), "{tag}");
+        assert_eq!(point.send(&ceiling_set(&[&body, &good_table()], &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
+        assert_eq!(point.send(&fallback).event, "install-widened", "{tag}");
+        assert!(point.pep.fallback_decides(), "{tag}");
+        assert_eq!(point.pep.decide(|| "fallback").unwrap().basis, Some("fallback"), "{tag}");
+    }
+}
+
+/// case_346: IS3, AF1, the `host` half. A host PEP that holds an action floor and no ceiling is asked for a request the
+/// floor allows: plain refusal with no basis. Once a ceiling is applied the floor allows it.
+#[test]
+fn case_346_an_action_floor_alone_allows_nothing() {
+    let mut point = Installer::new("346_floor", 2);
+    assert_eq!(point.send(&floor_set(&good_table(), &seq(1))).event, "install-widened");
+    let decided = point.pep.decide_request(Some(&request([3, 3, 0, 0])), || "release").unwrap();
+    assert_eq!((decided.decision, decided.basis), (None, None));
+    assert_eq!(point.send(&ceiling_set(&[&image(5), &good_table()], &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
+    assert_eq!(floor_decides(&mut point, [3, 3, 0, 0]), Some("floor"));
 }
 
 // ------------------------------------------------------------------ IS16: the bound pair (case 345)

@@ -50,8 +50,11 @@ def _core() -> bytes:
 
 def test_case_322_a_staged_install_statement_whose_write_fails_is_not_staged(tmp_path, monkeypatch):
     """case_322: IS4, the staging of one statement of a set. The write of staged.json fails, the PEP raises, and nothing
-    is staged in memory. Sent again, the statement is staged, and the set's other statement applies it."""
+    is staged in memory. Sent again, the statement is staged, and the set's other statement applies it. The PEP holds
+    a ceiling first."""
     point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
+    assert point.send(point.install_set(install.CEILING, {"policy.core": _core(), "egress.hosts": HOSTS}, 1,
+                                        widens=False))[-1].event == "install-applied"
     first, second = point.install_set(install.FALLBACK, {"policy.core": _core(), "egress.hosts": HOSTS}, 1,
                                       widens=True)
     write, hits = _failing("staged.json")
@@ -66,8 +69,11 @@ def test_case_322_a_staged_install_statement_whose_write_fails_is_not_staged(tmp
 
 def test_case_322_a_set_whose_record_write_fails_stays_staged_and_unapplied(tmp_path, monkeypatch):
     """case_322: IS4, IS10, the apply of a whole set. The write of the record fails, the PEP raises, the set is not
-    held and is still staged in memory as on disk, and the statement sent again applies it."""
+    held and is still staged in memory as on disk, and the statement sent again applies it. The PEP holds a ceiling
+    first."""
     point = _dist.HostPep(tmp_path / "host", install_keys=KEYS, install_threshold=2)
+    assert point.send(point.install_set(install.CEILING, {kinds.POLICY_LIST: install.ceiling_body([image(9), image(10)])},
+                                        1, widens=False))[-1].event == "install-applied"
     pairs = point.install_set(install.FALLBACK, {point.artifact: image(9)}, 1, widens=True)
     write, hits = _failing("record.json")
     with monkeypatch.context() as patched:
@@ -80,8 +86,10 @@ def test_case_322_a_set_whose_record_write_fails_stays_staged_and_unapplied(tmp_
 
 def test_case_322_an_install_change_statement_whose_write_fails_is_not_staged(tmp_path, monkeypatch):
     """case_322: IS15, the staging of an install change statement. The write fails, the PEP raises, and nothing is
-    staged in memory."""
+    staged in memory. The PEP holds a ceiling first."""
     point = _dist.HostPep(tmp_path / "host", install_keys=KEYS, install_threshold=2)
+    assert point.send(point.install_set(install.CEILING, {kinds.POLICY_LIST: install.ceiling_body([image(9), image(10)])},
+                                        1, widens=False))[-1].event == "install-applied"
     assert point.send(point.install_set(install.FALLBACK, {point.artifact: image(9)}, 1, widens=True))[-1].event \
         == "install-widened"
     narrower = point.install_set(install.FALLBACK, {point.artifact: image(10)}, 2, widens=False,

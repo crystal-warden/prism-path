@@ -677,8 +677,8 @@ def test_case_272_an_xdp_floor_whose_load_and_withdrawal_fail_is_named_by_the_fl
 
 
 def test_case_164_each_kind_takes_its_three_sets_in_its_own_form(tmp_path, monkeypatch):
-    """case_164: IS1, IS3, IS5, CL1. A PEP of each of the six kinds is sent an action floor, a fallback policy and a
-    ceiling in the form of its kind, a table for `host` and `mesh`, a `cfs.table` for `cfs` and a policy list as the
+    """case_164: IS1, IS3, IS5, CL1. A PEP of each of the six kinds is sent a ceiling, an action floor and a fallback
+    policy in that order, the ceiling first since a fallback policy needs it, each in the form of its kind, a table for `host` and `mesh`, a `cfs.table` for `cfs` and a policy list as the
     ceiling of those three, a `policy.core` with its `egress.hosts`, its `gateway.routes` or its `net.dests` and
     `net.edge` for the others, and applies all three. Then an `agent` PEP is sent a fallback set with no
     `egress.hosts`, which is never whole, so it is not applied and the held set still decides, and a floor set that
@@ -705,18 +705,18 @@ def test_case_164_each_kind_takes_its_three_sets_in_its_own_form(tmp_path, monke
     for name in ("host", "mesh"):                                    # a table, and a policy list as the ceiling
         point = tf._table_point(tf.HostFloor if name == "host" else tf.MeshFloor, tmp_path, name)
         fallback = _dist.image(9)
-        applied[name] = (events(point, tf._table_floor(point))[-1],
-                         events(point, point.install_set(FALLBACK, {"policy.ppt": fallback}, 1, widens=True))[-1],
-                         events(point, listed(point, 1, tf.GOOD_TABLE, fallback))[-1])
+        applied[name] = (events(point, listed(point, 1, tf.GOOD_TABLE, fallback))[-1],
+                         events(point, tf._table_floor(point))[-1],
+                         events(point, point.install_set(FALLBACK, {"policy.ppt": fallback}, 1, widens=True))[-1])
     app = _floor_point(tmp_path)
-    applied["cfs"] = (events(app, _cfs_floor(app, ALLOW_3))[-1],
-                      events(app, app.install_set(FALLBACK, {"cfs.table": _body(2)}, 1, widens=True))[-1],
-                      events(app, listed(app, 1, ALLOW_3, _body(2)))[-1])
+    applied["cfs"] = (events(app, listed(app, 1, ALLOW_3, _body(2)))[-1],
+                      events(app, _cfs_floor(app, ALLOW_3))[-1],
+                      events(app, app.install_set(FALLBACK, {"cfs.table": _body(2)}, 1, widens=True))[-1])
     agent = tf._agent(tmp_path)
     ceiling = tf.core(tf.LIST, '-> allow: when tool == "read_file" and path_scope == "workspace"')
-    applied["agent"] = (events(agent, tf._set(agent, FLOOR, tf.NARROW))[-1],
-                        events(agent, tf._set(agent, FALLBACK, tf.NARROW))[-1],
-                        events(agent, tf._set(agent, CEILING, ceiling))[-1])
+    applied["agent"] = (events(agent, tf._set(agent, CEILING, ceiling))[-1],
+                        events(agent, tf._set(agent, FLOOR, tf.NARROW))[-1],
+                        events(agent, tf._set(agent, FALLBACK, tf.NARROW))[-1])
     gateway = GatewayHome(tmp_path / "gateway", **INSTALL)
     fields = canon2.loads(DEMO)["fields"]
     floor_core = canon2.dumps({"fields": fields, "format": "prismpath.core/1", "rules": [
@@ -724,21 +724,21 @@ def test_case_164_each_kind_takes_its_three_sets_in_its_own_form(tmp_path, monke
                                      ["cmp", "method_class", "==", ["str", "read"]]]}]})
     today = rd.Routes.from_doc({"routes": [{"match": "/api/orders/today", "class": "orders"}]}).canonical()
     applied["gateway"] = (
+        # 9.4: a gateway ceiling walks `path_class` by the classes of its own route table
+        events(gateway, gateway.install_set(CEILING, ceiling_bodies(ROUTES), 1))[-1],
         events(gateway, gateway.install_set(FLOOR, {"policy.core": floor_core, "gateway.routes": today}, 1,
                                             widens=True))[-1],
         events(gateway, gateway.install_set(FALLBACK, {"policy.core": DEMO, "gateway.routes": ROUTES}, 1,
-                                            widens=True))[-1],
-        # 9.4: a gateway ceiling walks `path_class` by the classes of its own route table
-        events(gateway, gateway.install_set(CEILING, ceiling_bodies(ROUTES), 1))[-1])
+                                            widens=True))[-1])
     edge = EdgePep(tmp_path / "edge", **INSTALL)
     two = _dist.core_over(BOUND_FIELDS, _dist.equal(tool="connect", net_dest="allowed_host"),
                           _dist.equal(tool="connect", net_dest="model_api"))
     wide = nf.Destinations.from_object({**TABLE, "allowed_host": {
         "docs.example.com": [DOCS], "a.floor.example.com": [FLOOR_A], "b.floor.example.com": [FLOOR_B]}}).canonical()
-    applied["xdp"] = (events(edge, _set(edge, FLOOR, FLOOR_CORE, FLOOR_DESTS))[-1],
-                      events(edge, _set(edge, FALLBACK, FLOOR_CORE, DESTS))[-1],
-                      events(edge, _set(edge, CEILING, two, wide, widens=False))[-1])
-    first = ("install-widened", "install-widened", "install-applied")
+    applied["xdp"] = (events(edge, _set(edge, CEILING, two, wide, widens=False))[-1],
+                      events(edge, _set(edge, FLOOR, FLOOR_CORE, FLOOR_DESTS))[-1],
+                      events(edge, _set(edge, FALLBACK, FLOOR_CORE, DESTS))[-1])
+    first = ("install-applied", "install-widened", "install-widened")
     assert applied == {name: first for name in ("host", "mesh", "cfs", "agent", "gateway", "xdp")}
 
     held = agent.pep.installed.record

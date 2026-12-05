@@ -420,8 +420,9 @@ def test_case_216_a_cfs_floor_tests_only_what_the_proposer_cannot_write_and_neve
     rule tests `ground_contact` is dist:floor-broad and one that tests `monitor_ok` is applied. Asked with the app's
     own monitor reading not ok whatever the proposer claimed, with the monitor's last message 6 seconds old and with
     none ever received, the floor is silent, so with no release and no fallback policy each is dist:policy-lapsed.
-    The sealing tool refuses a layout whose independent field has a staleness bound of 0."""
-    out = run(hc, [*node(), *base._anchor(), f"provision {S} {N}",
+    The sealing tool refuses a layout whose independent field has a staleness bound of 0. The PEP holds a ceiling
+    brought by its anchor (IS3)."""
+    out = run(hc, [*node(), *base._anchor(bring=[install("install.ceiling", cwide())]), f"provision {S} {N}",
                    _stage(install("install.floor", floors()["ground"], seq=1)),
                    _stage(install("install.floor", floors()["monitor"], seq=1)),
                    f"ask {N} {regs(3, monitor=1)} {ages(0)}", f"ask {N} {regs(3, monitor=0)} {ages(0)}",
@@ -451,7 +452,8 @@ def refuses_three() -> bytes:
 
 def test_case_186_the_action_floor_answers_first_in_every_state(hc, host_check):
     """case_186: AF1. A request the action floor allows is allowed with basis floor when the active release refuses
-    it, when a cfs PEP is held, in no-policy, in locked and under the fallback policy, on cfs and on mesh."""
+    it, when a cfs PEP is held, in no-policy, in locked and under the fallback policy, on cfs and on mesh. The cfs PEP
+    of the second run holds a ceiling brought by its first anchor (IS3)."""
     floor = install("install.floor", floors()["one"])
     fallback = install("install.fallback", floors()["fallback"])
     q = regs(3)
@@ -462,8 +464,8 @@ def test_case_186_the_action_floor_answers_first_in_every_state(hc, host_check):
     asked = [ask(out[4]), ask(out[6]), ask(out[9])]
     assert [(one["outcome"], one["basis"], one["held"], one["would"]) for one in asked] == [
         (ALLOW, "floor", False, REFUSE), (ALLOW, "floor", True, REFUSE), (ALLOW, "floor", False, 0)]
-    out = run(hc, [*node(), *base._anchor(bring=[floor]), f"provision {S} {N}", f"ask {N} {q} -",
-                   *base._anchor(bring=[floor, fallback]), f"provision {S} {N}", f"ask {N} {q} -",
+    out = run(hc, [*node(), *base._anchor(bring=[install("install.ceiling", cwide()), floor]), f"provision {S} {N}",
+                   f"ask {N} {q} -", *base._anchor(bring=[floor, fallback]), f"provision {S} {N}", f"ask {N} {q} -",
                    f"ask {N} {regs(5)} -"])
     assert [(ask(line)["outcome"], ask(line)["basis"]) for line in (out[1], out[3], out[4])] == [
         (ALLOW, "floor"), (ALLOW, "floor"), (ALLOW, "fallback")]
@@ -507,8 +509,9 @@ def test_case_188_a_floor_escalation_answers_and_a_silent_floor_leaves_the_rest_
 def test_case_192_a_cfs_floor_can_require_the_monitor_to_agree(hc):
     """case_192: AF6, AF2. A cfs floor that allows a command only while the monitor agrees allows it with basis floor
     when the monitor's verdict is good, and with no release and no fallback policy it is dist:policy-lapsed when the
-    verdict is bad."""
-    out = run(hc, [*node(), *base._anchor(bring=[install("install.floor", floors()["monitor"])]), f"provision {S} {N}",
+    verdict is bad. The PEP holds a ceiling brought by its anchor (IS3)."""
+    out = run(hc, [*node(), *base._anchor(bring=[install("install.ceiling", cwide()),
+                                                 install("install.floor", floors()["monitor"])]), f"provision {S} {N}",
                    f"ask {N} {regs(3, monitor=1)} {ages(1)}", f"ask {N} {regs(3, monitor=0)} {ages(1)}"])
     good, bad = ask(out[1]), ask(out[2])
     assert (good["outcome"], good["basis"]) == (ALLOW, "floor")
@@ -646,29 +649,33 @@ def test_case_161_an_anchor_with_install_keys_and_two_sets_is_provisioned_and_bo
     """case_161: IS1, IS2, IS8, IS10, P4, the C half. A cfs PEP is given a /2 trust anchor, read by the core, whose
     install member holds two install keys, with an action floor and a fallback policy brought beside it, and a mesh
     PEP the same with its own sets. At P2 step 4 each prints the anchor's fingerprint and the envelope id of each set
-    it holds, the provisioned record carries the install id that names both, and after a restart both are held."""
+    it holds, the provisioned record carries the install id that names both, and after a restart both are held. Each
+    anchor brings a ceiling first, which the fallback policy needs (IS3), so each print and each install id names it."""
     from integrations.cfs.ground import provision as ground
     public = lambda name: _dist.GEN.public_raw(_dist.GEN.test_key(name))  # noqa: E731
     doc = ground.anchor_document([public("A")], controller_public=public("C"), stream=S, target="cfs",
                                  install_publics=[public("J"), public("K")], threshold=2, domain=base.DOMAIN)
     floor, fallback = install("install.floor", floors()["one"]), install("install.fallback", floors()["fallback"])
-    ids = [base._envelope_id(floor[0]), base._envelope_id(fallback[0])]
+    ceiling = install("install.ceiling", cwide())
+    ids = [base._envelope_id(floor[0]), base._envelope_id(fallback[0]), base._envelope_id(ceiling[0])]
     fingerprint = hashlib.sha256(doc).hexdigest()
-    out = run(hc, [*node(), f"anchor_doc {doc.hex()}", f"bring {floor[0]} {floor[1]}",
+    out = run(hc, [*node(), f"anchor_doc {doc.hex()}", f"bring {ceiling[0]} {ceiling[1]}", f"bring {floor[0]} {floor[1]}",
                    f"bring {fallback[0]} {fallback[1]}", f"provision {S} {N}", "held", "installid", f"restart {N + 5}",
                    "held", "installid", f"ask {N + 5} {regs(3)} -", f"ask {N + 5} {regs(5)} -"])
     assert out[0] == f"anchor 0 {S} cfs {fingerprint}"
     provisioned = _last(out[1])
     assert (provisioned["event"], provisioned["cause"]) == ("provisioned", "dist:install-widened")
-    assert out[2] == out[5] == f"held {ids[0]} {ids[1]} -"
-    want = base._install_id(floor=(floor[0], 1), fallback=(fallback[0], 1), trust_id=fingerprint)
+    assert out[2] == out[5] == f"held {ids[0]} {ids[1]} {ids[2]}"
+    want = base._install_id(floor=(floor[0], 1), fallback=(fallback[0], 1), ceiling=(ceiling[0], 1), trust_id=fingerprint)
     assert out[3] == out[6] == f"installid {want}" and provisioned["install_id"] == want
     assert [ask(line)["basis"] for line in out[7:9]] == ["floor", "fallback"]
     mesh_floor = base._install("install.floor", base.FLOOR)
     mesh_fallback = base._install("install.fallback", base.FALLBACK)
-    out = run(host_check, [*base._node(), *base._anchor(bring=[mesh_floor, mesh_fallback]), f"provision {S} {N}",
-                           "held", f"restart {N + 5}", "held"])
-    assert out[1] == out[3] == f"held {base._envelope_id(mesh_floor[0])} {base._envelope_id(mesh_fallback[0])} -"
+    mesh_ceiling = base._first_ceiling()
+    out = run(host_check, [*base._node(), *base._anchor(bring=[mesh_ceiling, mesh_floor, mesh_fallback]),
+                           f"provision {S} {N}", "held", f"restart {N + 5}", "held"])
+    assert out[1] == out[3] == (f"held {base._envelope_id(mesh_floor[0])} {base._envelope_id(mesh_fallback[0])} "
+                                f"{base._envelope_id(mesh_ceiling[0])}")
 
 
 def _statement_file(data: bytes) -> tuple:
@@ -774,12 +781,14 @@ def test_the_core_reads_a_trust_anchor_document_and_refuses_one_out_of_its_form(
 def test_case_226_a_cfs_pep_reads_its_install_record_from_the_second_copy(hc):
     """case_226: IS10, the cfs half on the core. With the first copy of its install record and of its sets unreadable,
     a cfs PEP uses the second copies, holds both sets and reports no loss; with both copies of the record gone it
-    holds no set and reports dist:install-lost."""
+    holds no set and reports dist:install-lost. The PEP holds a ceiling brought first, so the sets it holds name it
+    (IS3)."""
     floor, fallback = install("install.floor", floors()["one"]), install("install.fallback", floors()["fallback"])
-    out = run(hc, [*node(), *base._anchor(bring=[floor, fallback]), f"provision {S} {N}", "lose install",
+    ceiling = install("install.ceiling", cwide())
+    out = run(hc, [*node(), *base._anchor(bring=[ceiling, floor, fallback]), f"provision {S} {N}", "lose install",
                    "lose set_floor", f"restart {N}", "held", f"ask {N} {regs(3)} -", "lose2 install", f"restart {N}",
                    "held", f"ask {N} {regs(3)} -"])
-    assert [one["event"] for one in _recs(out[1])] == ["fallback"] and out[2] == f"held {base._envelope_id(floor[0])} {base._envelope_id(fallback[0])} -"
+    assert [one["event"] for one in _recs(out[1])] == ["fallback"] and out[2] == f"held {base._envelope_id(floor[0])} {base._envelope_id(fallback[0])} {base._envelope_id(ceiling[0])}"
     assert ask(out[3])["basis"] == "floor"
     assert [(one["event"], one["cause"]) for one in _recs(out[4])] == [("refused", "dist:install-lost")]
     assert out[5] == "held - - -" and ask(out[6])["basis"] is None
@@ -816,10 +825,12 @@ def floors_of():
 
 def escalating(*, threshold=2, keys=("J", "K"), seed=None, answer_rate=OPERATOR_RATE) -> list:
     """A cfs PEP whose install threshold is `threshold`, with operator O1, whose floor allows command 3 once in 60
-    seconds past its release, which refuses it, so the asks after the first escalate with dist:floor-rate."""
+    seconds past its release, which refuses it, so the asks after the first escalate with dist:floor-rate. It holds a
+    ceiling brought first (IS3), which the floor's answers need."""
     meta = floor_meta(rate={"allows": 1, "window": 60}, **({"answer_rate": answer_rate} if answer_rate else {}))
     floor = install("install.floor", floors()["one"], meta=meta, signers=keys[:max(threshold, 1)])
-    return [*node(seed=seed), *base._anchor(keys=keys, threshold=threshold, operators=("O1",), bring=[floor]),
+    ceiling = install("install.ceiling", cwide(), signers=keys[:max(threshold, 1)])
+    return [*node(seed=seed), *base._anchor(keys=keys, threshold=threshold, operators=("O1",), bring=[ceiling, floor]),
             f"provision {S} {N}", *release(refuses_three(), 1), f"ask {N} {regs(3)} -"]
 
 

@@ -169,10 +169,13 @@ def test_an_action_floor_over_the_radio_decides_under_the_mesh_layout(binary):
     clear 2, stale after 5 seconds. A narrow floor signed by both install keys is applied on all three and allows
     command 2 at level 15 while clear is fresh, is silent when clear is stale or the level is out of its bounds, and
     a floor that bounds the level from one side only is refused with dist:floor-broad. A table whose fields the
-    compiler would number otherwise than the layout is refused before it is sealed."""
+    compiler would number otherwise than the layout is refused before it is sealed. A ceiling that lists both floors is
+    delivered first, since a floor answers nothing on a node that holds none (IS3)."""
     signer = _installer()
     fleet = _fleet(binary, install=INSTALL)
     try:
+        broad_table = tables.compile_policy("when command == 2 and level >= 10 and clear == 1")
+        fleet.deliver(*signer.ceiling([tables.floor_table(), broad_table]))
         applied = fleet.deliver(*signer.floor(tables.floor_table()))
         assert all([record.event for record in records] == ["staged", "install-widened"] for records in applied.values())
         floor_allowed = causes.NAMES["dist:floor-allowed"]
@@ -180,8 +183,7 @@ def test_an_action_floor_over_the_radio_decides_under_the_mesh_layout(binary):
         lapsed = causes.NAMES["dist:policy-lapsed"]
         assert set(fleet.ask(tables.regs(2, 15, 1), "-,-,9").values()) == {(REFUSE, lapsed, 0, 0)}
         assert set(fleet.ask(tables.regs(2, 25, 1), "-,-,1").values()) == {(REFUSE, lapsed, 0, 0)}
-        broad = fleet.deliver(*signer.floor(tables.compile_policy("when command == 2 and level >= 10 and clear == 1"),
-                                            seq=2))
+        broad = fleet.deliver(*signer.floor(broad_table, seq=2))
         assert all([(record.event, record.cause) for record in records] == [("refused", "dist:floor-broad")]
                    for records in broad.values())
         with pytest.raises(ValueError):
@@ -193,10 +195,11 @@ def test_an_action_floor_over_the_radio_decides_under_the_mesh_layout(binary):
 def test_the_install_parts_are_read_from_their_second_copy(binary):
     """IS10 on the firmware's two NVS partitions: a node whose first copy of the install record and of its floor
     no longer reads starts from the second and still decides under the floor, and a node that holds neither copy
-    reports dist:install-lost."""
+    reports dist:install-lost. Each node holds a ceiling that lists the floor, delivered first (IS3)."""
     signer = _installer()
     fleet = _fleet(binary, install=INSTALL)
     try:
+        fleet.deliver(*signer.ceiling([tables.floor_table()]))
         fleet.deliver(*signer.floor(tables.floor_table()))
         index = {part: k for k, part in enumerate(["anchor", "counter", "trust", "floor", "active", "previous", "staged",
                                                    "pending", "install", "rates", "set_floor", "set_fallback",
@@ -218,10 +221,11 @@ def test_a_node_that_lost_its_anchor_part_is_locked_and_never_provisioned_again(
     NVS partitions. Node 0 loses its whole `nvs` partition and node 1 its anchor part on both: neither is provisioned
     again from the anchor baked into the build, which would have made a new PEP over what it holds. Both are locked,
     node 1 reports dist:install-lost, the second copy of the install record is not written over, and the floor
-    each holds still decides (AF1)."""
+    each holds still decides (AF1). Each node holds a ceiling that lists the floor, delivered first (IS3)."""
     signer = _installer()
     fleet = _fleet(binary, install=INSTALL)
     try:
+        fleet.deliver(*signer.ceiling([tables.floor_table()]))
         fleet.deliver(*signer.floor(tables.floor_table()))
         fleet.lines(["erase 0 0", "drop 1 0 0", "drop 1 1 0"])
         copies = [line.split()[3] for line in fleet.lines(["nvs 0", "nvs 1"])]
@@ -239,10 +243,11 @@ def test_a_node_that_lost_its_anchor_part_is_locked_and_never_provisioned_again(
 def test_a_node_whose_write_did_not_take_does_not_act_on_the_override(binary):
     """AF8 on the firmware. An override's count is written to NVS before the node acts on it. On node 0, whose NVS
     writes fail, the floor refuses it with dist:save-failed; the others allow it under the floor, and node 0 does once
-    its writes take again."""
+    its writes take again. Each node holds a ceiling that lists the floor, delivered first (IS3)."""
     signer = _installer()
     fleet = _fleet(binary, install=INSTALL)
     try:
+        fleet.deliver(*signer.ceiling([tables.floor_table()]))
         fleet.deliver(*signer.floor(tables.floor_table(), rate={"allows": 3, "window": 60}))
         floor_allowed, unsaved = causes.NAMES["dist:floor-allowed"], causes.NAMES["dist:save-failed"]
         fleet.lines(["wfail 0 1"])

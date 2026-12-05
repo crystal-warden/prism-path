@@ -155,17 +155,18 @@ def _table_floor(point, body=GOOD_TABLE, seq=1, *, layout=LAYOUT, command=0, che
 
 def test_case_186_the_floor_allows_in_every_state(tmp_path):
     """case_186: AF1. A request the action floor allows is allowed with basis `floor` by a PEP whose active release
-    refuses it, in `no-policy`, in `locked` and under the fallback policy. The held `cfs` half is in
-    integrations/cfs/tests/test_cfs_dist.py."""
+    refuses it, in `no-policy`, in `locked` and under the fallback policy. Each PEP holds a ceiling first. The held
+    `cfs` half is in integrations/cfs/tests/test_cfs_dist.py."""
     point = _agent(tmp_path)
+    assert _ceiled(point).event == "install-applied"
     assert _floor(point).event == "install-widened"
     assert _decide(point)["basis"] == "floor" and point.pep.state() == "no-policy"
-    assert _ceiled(point).event == "install-applied"
     point.commit(RELEASE)
     assert floor.ask("agent", point.pep.active.bodies, ASK).outcome == "refuse"
     decided = _decide(point)
     assert (decided["decision"], decided["basis"], decided["cause"]) == ("allow", "floor", "dist:floor-allowed")
     under = _agent(tmp_path, "fallback")
+    _ceiled(under)
     _floor(under)
     under.send(_set(under, FALLBACK, RELEASE))
     assert under.pep.fallback_decides() and _decide(under)["basis"] == "floor"
@@ -178,16 +179,17 @@ def test_case_188_the_floor_allows_or_escalates_and_is_silent_otherwise(tmp_path
     """case_188: AF2. A request the floor refuses and one it cannot read leave the release's own answer, and in
     `no-policy` with no fallback policy `dist:policy-lapsed`, the floor's refusal cause never reported. An
     escalation is escalated with the floor's own cause and basis `floor`. A `mesh` floor is silent for a request it
-    does not allow. The escalation on a `cfs` PEP whose release allows it is in test_cfs_dist.py."""
+    does not allow. Each PEP holds a ceiling first. The escalation on a `cfs` PEP whose release allows it is in
+    test_cfs_dist.py."""
     refusing = core(LIST, '-> refuse agent:network: when tool == "read_file"',
                     '-> escalate agent:change-asked: when tool == "delete_path" and path_scope == "workspace" '
                     'and not path_control')
     point = _agent(tmp_path)
+    _ceiled(point)
     assert _floor(point, refusing, answer_rate={"allows": 1, "window": 60}).event == "install-widened"
     for request in (READ, {"reading": {"tool": "read_file"}}):
         decided = _decide(point, request)
         assert (decided["decision"], decided["cause"]) == (None, "dist:policy-lapsed") and "basis" not in decided
-    _ceiled(point)
     point.commit(RELEASE)
     decided = _decide(point, READ)
     assert (decided["decision"], decided["basis"], decided["cause"]) == ("release", "release", None)
@@ -196,6 +198,7 @@ def test_case_188_the_floor_allows_or_escalates_and_is_silent_otherwise(tmp_path
     assert (escalated["decision"], escalated["basis"], escalated["cause"]) == (
         "escalate", "floor", "agent:change-asked")
     mesh = _table_point(MeshFloor, tmp_path, "mesh")
+    assert mesh.send(_listed(mesh, 1, GOOD_TABLE))[-1].event == "install-applied"
     assert mesh.send(_table_floor(mesh))[-1].event == "install-widened"
     assert mesh.pep.decide(lambda: "release", request={"regs": regs(cmd=4, p=3)})["cause"] == "dist:policy-lapsed"
     assert mesh.pep.decide(lambda: "release", request={"regs": regs(cmd=3, p=3)})["basis"] == "floor"
@@ -269,8 +272,9 @@ def test_case_166_an_install_threshold_of_1_takes_a_floor_by_provisioning_only(t
 def test_case_169_an_action_floor_is_taken_only_at_a_seq_above_the_held_one(tmp_path):
     """case_169: IS6. A PEP that holds a floor at `seq` 3 refuses one at 2 and another at 3 with `dist:seq-replay`,
     the same one again changes nothing, one at 5 is applied, one at 4 is then `dist:seq-replay`, and a fallback
-    policy at 1 is applied, since each install kind keeps its own sequence."""
+    policy at 1 is applied, since each install kind keeps its own sequence. The PEP holds a ceiling first."""
     point = _agent(tmp_path)
+    assert _ceiled(point).event == "install-applied"
     same = _set(point, FLOOR, NARROW, 3)
     assert point.send(same)[-1].event == "install-widened"
     wider = core(LIST, '-> allow: when tool == "read_file" and path_scope == "workspace"')
@@ -286,8 +290,10 @@ def test_case_169_an_action_floor_is_taken_only_at_a_seq_above_the_held_one(tmp_
 def test_case_174_an_install_key_retired_later_does_not_remove_what_it_signed(tmp_path):
     """case_174: IS11, AF3. An `install.trust` signed by two old keys and a new one adds it, a floor signed with the
     new key follows, a second `install.trust` drops an old key, a floor signed by the dropped key and one other is
-    `sig:revoked-key`, and a PEP that restarts holding a fallback policy the dropped key signed still holds it."""
+    `sig:revoked-key`, and a PEP that restarts holding a fallback policy the dropped key signed still holds it. The PEP holds a ceiling
+    first."""
     point = _agent(tmp_path)
+    assert _ceiled(point).event == "install-applied"
     point.send(_set(point, FALLBACK, RELEASE, 1, signers=["N1", "N2"]))
     sealed, body = point.install_trust(1, ["N1", "N2", "N3", "N4"], threshold=2, signers=["N1", "N2", "N4"])
     assert _read(point, point.pep.stage(sealed, body)).event == "install-widened"
@@ -348,7 +354,7 @@ def test_case_227_an_install_provisioning_brings_a_floor_and_changes_nothing_els
     ahead of its clock and an action floor at 2 takes an install provisioning with a floor at 3 with event
     `install-applied`, its floor of section 6, trust sequence and time floor unchanged; the same again changes nothing,
     one at 2 is `dist:seq-replay`, a release at `seq` 6 is then `dist:seq-replay`, and a `locked` PEP takes a floor by
-    install provisioning and stays `locked`."""
+    install provisioning and stays `locked`, which first took a ceiling by install provisioning."""
     from dataclasses import replace
     point = _agent(tmp_path, install_threshold=1)
     point.pep.provision_install(_set(point, FLOOR, NARROW, 2, signers=["N1"]))
@@ -367,6 +373,7 @@ def test_case_227_an_install_provisioning_brings_a_floor_and_changes_nothing_els
     assert _read(point, point.pep.stage(point.seal(RELEASE, 6), RELEASE)).cause == "dist:seq-replay"
     locked = _agent(tmp_path, "locked", install_threshold=1)
     _lock(locked)
+    locked.pep.provision_install(_set(locked, CEILING, WIDE, 1, signers=["N1"], widens=False))
     records = [_read(locked, one) for one in locked.pep.provision_install(_set(locked, FLOOR, NARROW, 1, signers=["N1"]))]
     assert records[-1].event == "install-widened" and locked.pep.state() == "locked"
     assert _decide(locked)["basis"] == "floor"
@@ -577,9 +584,11 @@ def test_case_213_host_and_mesh_table_floors_are_narrow(tmp_path):
     one whose bound is the field's whole domain are `dist:floor-broad`, one whose `layout` is another layout's hash
     is `dist:target-mismatch`, and one with eight edges that each test one command and bound the parameter is applied,
     allowing that command inside the bound with basis `floor` and leaving it to the release outside. The `cfs` half
-    is in test_cfs_dist.py."""
-    case_213_table_floors(_table_point(MeshFloor, tmp_path, "mesh"))
-    case_213_table_floors(_table_point(HostFloor, tmp_path, "host"))
+    is in test_cfs_dist.py. Each PEP holds a ceiling that lists the narrow table first."""
+    for make, name in ((MeshFloor, "mesh"), (HostFloor, "host")):
+        point = _table_point(make, tmp_path, name)
+        assert point.send(_listed(point, 1, EIGHT_TABLE))[-1].event == "install-applied"
+        case_213_table_floors(point)
 
 
 def test_a_pep_built_with_no_layout_takes_no_table_floor(tmp_path):
@@ -616,8 +625,8 @@ def test_case_193_a_floor_receipt_records_what_it_overrode(tmp_path):
     release and no fallback policy `would` is none. The `cfs` lines are in test_distribution_c_cfs.py and the `xdp`
     count in test_distribution_xdp.py."""
     point = _agent(tmp_path)
-    _floor(point)
     _ceiled(point)
+    _floor(point)
     wills = [("allow", None, core(LIST)), ("refuse", "agent:network", core('-> refuse agent:network: when tool == "list_dir"')),
              ("escalate", "agent:change-asked", core('-> escalate agent:change-asked: when tool == "list_dir"'))]
     for seq, (outcome, cause, release) in enumerate(wills, 1):
@@ -633,6 +642,7 @@ def test_case_193_a_floor_receipt_records_what_it_overrode(tmp_path):
         assert decided["basis"] == "floor" and decided["override"] == (outcome != "allow")
     assert (point.pep.installed.record.answers, point.pep.installed.record.overrides) == (3, 2)
     alone = _agent(tmp_path, "alone")
+    _ceiled(alone)
     _floor(alone)
     assert _decide(alone)["would"] == {"outcome": "none"}
 
@@ -894,8 +904,10 @@ def test_case_297_a_narrower_floor_or_fallback_carried_by_a_change_statement_is_
     """case_297: IS15, IS12. With a change statement from the held set's policy hash, a floor table and a fallback
     table that allow less with `widens` false are applied with event `install-applied` and no cause, with the
     statement named in the audit event, and a narrower floor with no change statement is `dist:widening-unsigned`
-    with the floor before it still held."""
+    with the floor before it still held. The PEP holds a ceiling that lists every table first."""
     point = _table_point(cls, tmp_path, "p")
+    assert point.send(_listed(point, 1, GOOD_TABLE, NARROWER, table("cmd == 3 and p >= 4 and p <= 5"), image(9),
+                              image(10)))[-1].event == "install-applied"
     point.send(_table_floor(point))
     point.send(point.install_set(FALLBACK, {"policy.ppt": image(9)}, 1, widens=True))
     narrow = _table_floor(point, NARROWER, 2, widens=False, replaces=H(GOOD_TABLE))
@@ -1133,6 +1145,50 @@ def test_case_344_a_lost_floor_freezes_the_pep_until_a_floor_comes_at_a_new_seq(
     assert point.send(_table_floor(point, seq=2))[-1].event == "install-widened"
     assert not point.pep.installed.floor_lost and not point.pep.install_status()["frozen"]
     assert _read(point, point.stage(second, 2)).event == "staged"
+
+
+# ------------------------------------------------------------------ IS3: no fallback policy and no floor answer unbounded
+
+@pytest.mark.parametrize("make", [HostFloor, MeshFloor, _dist.HostPep, _dist.MeshPep],
+                         ids=["host", "mesh", "host-no-layout", "mesh-no-layout"])
+def test_case_346_a_pep_that_holds_no_ceiling_refuses_a_fallback_set(make, tmp_path):
+    """case_346: IS3. A PEP that holds no ceiling, built with a layout that labels a command field or with none, is sent
+    a fallback policy: `dist:bounds-missing` with the fallback's subject, nothing held, and with no release it keeps
+    plain refusal. Holding a ceiling, the same set is applied and decides."""
+    body = image(5)
+    point = _table_point(make, tmp_path, "pep")
+    fallback = point.install_set(FALLBACK, {"policy.ppt": body}, 1, widens=True)
+    refused = point.send(fallback)[-1]
+    assert (refused.event, refused.cause, refused.install.subject) == ("refused", "dist:bounds-missing", FALLBACK)
+    assert point.pep.installed.fallback is None and not point.pep.fallback_decides()
+    decided = point.pep.decide(lambda: "fallback")
+    assert (decided["decision"], decided["cause"]) == (None, "dist:policy-lapsed") and "basis" not in decided
+    assert point.send(_listed(point, 1, body, GOOD_TABLE))[-1].event == "install-applied"
+    assert point.send(fallback)[-1].event == "install-widened"
+    assert point.pep.fallback_decides() and point.pep.decide(lambda: "fallback")["basis"] == "fallback"
+
+
+@pytest.mark.parametrize("make", [HostFloor, MeshFloor], ids=["host", "mesh"])
+def test_case_346_an_action_floor_alone_allows_nothing_and_a_held_fallback_does_not_decide(make, tmp_path, monkeypatch):
+    """case_346: IS3, AF1, FB1. A PEP that holds an action floor and no ceiling is asked for a request the floor allows:
+    plain refusal with no basis. A fallback policy held with no ceiling, as a PEP of an earlier version may hold one,
+    does not decide. Once a ceiling is applied the floor allows the request and the fallback policy decides."""
+    body = image(5)
+    point = _table_point(make, tmp_path, "pep")
+    assert point.send(_table_floor(point))[-1].event == "install-widened"
+    asked = {"regs": regs(cmd=3, p=3)}
+    decided = point.pep.decide(lambda: "release", request=asked)
+    assert (decided["decision"], decided["cause"]) == (None, "dist:policy-lapsed") and "basis" not in decided
+    monkeypatch.setattr(point.pep, "_ceiling_bound", lambda: True)           # a fallback held from before the rule
+    assert point.send(point.install_set(FALLBACK, {"policy.ppt": body}, 1, widens=True))[-1].event \
+        == "install-widened"
+    monkeypatch.delattr(point.pep, "_ceiling_bound")
+    assert point.pep.installed.fallback is not None and not point.pep.fallback_decides()
+    decided = point.pep.decide(lambda: "fallback", request={"regs": regs(cmd=4, p=3)})
+    assert (decided["decision"], decided["cause"]) == (None, "dist:policy-lapsed") and "basis" not in decided
+    assert point.send(_listed(point, 1, body, GOOD_TABLE))[-1].event == "install-applied"
+    assert point.pep.decide(lambda: "release", request=asked)["basis"] == "floor"
+    assert point.pep.decide(lambda: "fallback", request={"regs": regs(cmd=4, p=3)})["basis"] == "fallback"
 
 
 # ------------------------------------------------------------------ IS16: the bound pair

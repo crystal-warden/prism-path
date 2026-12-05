@@ -1276,8 +1276,8 @@ impl<A: Adapter> Pep<A> {
     /// FB1, FB2, C8: the fallback policy decides while no release does, in `no-policy`, in `locked` and while
     /// reconciling once the runtime is withdrawn, and never under a hold (FB6).
     pub fn fallback_decides(&self) -> bool {
-        if self.installed.held(SetKind::Fallback).is_none() || self.held {
-            return false;
+        if self.installed.held(SetKind::Fallback).is_none() || self.held || !self.ceiling_bound() {
+            return false; // IS3: no fallback policy decides on a PEP that holds no ceiling
         }
         match &self.reconciling {
             Some(state) => state.withdrawn,
@@ -1765,6 +1765,9 @@ impl<A: Adapter> Pep<A> {
             }
             return self.make_record("beat", None); // Q3, R1, IS6: changes nothing, reports its state
         }
+        if installing && subject == Some(SetKind::Fallback.name()) && !self.ceiling_bound() {
+            return self.refuse_about(BOUNDS_MISSING, subject, vec![("envelope_id", envelope_id)]); // IS3: no ceiling
+        }
         let envelope = verdict.envelope.expect("an accepted verdict carries its envelope");
         if installing {
             return self.stage_install(&envelope, sealed, body);
@@ -1838,6 +1841,13 @@ impl<A: Adapter> Pep<A> {
     /// both an action floor and a ceiling. A lost record, ceiling or floor freezes it (`dist:install-lost`), and one
     /// that never held both refuses with `dist:bounds-missing`. A PEP whose layout labels no command field takes no
     /// action floor (AF9), so it needs only a ceiling. None when it holds what it needs.
+    /// IS3: the PEP holds a ceiling, or knows the one it held is lost (IS10). Until then a fallback set is refused, a
+    /// fallback policy it holds does not decide and an action floor it holds allows nothing.
+    fn ceiling_bound(&self) -> bool {
+        let installed = &self.installed;
+        installed.held(SetKind::Ceiling).is_some() || installed.ceiling_lost || installed.record_lost
+    }
+
     fn bounds_refusal(&self) -> Option<&'static str> {
         let installed = &self.installed;
         if installed.record_lost || installed.ceiling_lost || installed.floor_lost() {
@@ -2825,7 +2835,8 @@ impl<A: Adapter> Pep<A> {
     pub fn decide_request<T>(&mut self, request: Option<&Request>, under_release: impl FnOnce() -> T) -> Result<Decision<T>, PepError> {
         self.check_active()?;
         let receipts = self.installed.record.is_some() || self.installed.record_lost;
-        if let (Some(request), Some(floor)) = (request, self.installed.held(SetKind::Floor).cloned()) {
+        let floor = self.installed.held(SetKind::Floor).filter(|_| self.ceiling_bound()).cloned(); // IS3: none alone
+        if let (Some(request), Some(floor)) = (request, floor) {
             if let Some(answer) = self.floor_answer(&floor, request)? {
                 return Ok(Decision {
                     decision: None,

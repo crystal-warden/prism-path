@@ -145,9 +145,11 @@ def _floor_in_place(fleet, policy=NARROW, seq=1):
 def test_the_controller_expects_zeros_for_the_fallback_policy_the_empty_set_withdrew(tmp_path):
     """IS6, H10, H12: a PEP offered the empty fallback policy withdraws it and holds nothing of it, so the install id
     the controller expects counts zeros for the fallback policy, as the PEP's does, and the offer ends without a
-    finding. Only the fallback policy has an empty set (IS1), so the controller refuses the empty floor."""
+    finding. Only the fallback policy has an empty set (IS1), so the controller refuses the empty floor. The PEP
+    holds a ceiling first, so its install id counts the ceiling and zeros for the rest."""
     fleet = Fleet(tmp_path)
     controller, point = fleet.controller, fleet.first
+    fleet.ceiling()
     fallback = _set(point, FALLBACK, NARROW)
     fleet.put(fallback)
     controller.acknowledge(_ids(fallback), by="engineer")
@@ -161,7 +163,9 @@ def test_the_controller_expects_zeros_for_the_fallback_policy_the_empty_set_with
     fleet.round()
     member = fleet.member("p1")
     assert point.pep.installed.record.seqs[FALLBACK] == 2 and fleet.held("p1", FALLBACK) is None
-    bare = replace(point.pep.installed.record, sets={kind: None for kind in install.SET_KINDS})
+    held = point.pep.installed.record.sets
+    bare = replace(point.pep.installed.record, sets={kind: held[kind] if kind == CEILING else None
+                                                     for kind in install.SET_KINDS})
     assert install_id_of(member.install) == point.pep.installed.record.install_id() == bare.install_id()
     assert member.last["install"]["install_id"] == bare.install_id().hex() and member.install_previous is None
     assert not fleet.findings("p1")
@@ -223,9 +227,11 @@ def test_case_185_a_widening_is_held_until_it_is_acknowledged_by_its_envelope_id
     larger. An acknowledgement by the release id or by 64 zeros is refused, and by the envelope ids lets the floor be
     offered and its install id expected. The empty ceiling is refused with `dist:bad-format`. A PEP that reports
     `install-widened` for a set the controller never held is
-    filed until the set is handed over and acknowledged. The `cfs` floor is in integrations/cfs/tests."""
+    filed until the set is handed over and acknowledged. The PEP holds a ceiling first. The `cfs` floor is in
+    integrations/cfs/tests."""
     fleet = Fleet(tmp_path)
     controller, point = fleet.controller, fleet.first
+    fleet.ceiling()
     _floor_in_place(fleet, WIDER)
     fallback = _set(point, FALLBACK, WIDER)
     fleet.put(fallback)
@@ -376,13 +382,13 @@ def test_case_211_the_fallback_bit_and_the_install_id_are_filed_as_h11_and_h12_s
     and no type 3 where one is expected are `fleet:policy-mismatch`, and the counts file nothing."""
     fleet = Fleet(tmp_path, names=("p1", "p2"))
     controller, point = fleet.controller, fleet.first
+    fleet.ceiling(FIELDS, 1, "p1")                               # IS3: the ceiling comes before a fallback policy
     fallback = _set(point, FALLBACK, NARROW)
     fleet.put(fallback)
     controller.acknowledge(_ids(fallback), by="engineer")
-    floor = _set(point, FLOOR, NARROW)                           # IS3: both bounds come before the release
+    floor = _set(point, FLOOR, NARROW)                           # and both bounds come before the release
     fleet.put(floor)
     controller.acknowledge(_ids(floor), by="engineer")
-    fleet.ceiling(FIELDS, 1, "p1")
     fleet.put(_release(point, RELEASE, 1))
     controller.offer("fleet", STREAM, 1)
     for _ in range(3):
@@ -434,11 +440,11 @@ def test_case_228_a_record_under_the_fallback_policy_carries_no_body(tmp_path):
     controller, point = fleet.controller, fleet.first
     fields = _dist.fields_of(image)                               # 9.4: the bounds and the release share fields
     narrow = _dist.core_over(fields, _dist.equal(tool="list_dir", path_scope="workspace"))
+    fleet.ceiling(fields)                                         # IS3: the ceiling comes before the fallback policy
     _floor_in_place(fleet, narrow)
     fallback = _set(point, FALLBACK, narrow)
     fleet.put(fallback)
     controller.acknowledge(_ids(fallback), by="engineer")
-    fleet.ceiling(fields)
     fleet.put(_release(point, image, 1))
     controller.offer("fleet", STREAM, 1)
     for _ in range(3):
@@ -696,10 +702,11 @@ def test_case_172_a_revocation_never_reaches_an_install_key_or_an_install_set(tm
     """case_172: IS7, AF3, the Python half. A PEP with an action floor applies a revocation that lists an install key
     id, the floor's envelope ids and its policy hash, and its floor decides as before with the install key still
     counting. A `trust.rotation` whose `retire` names an install key is `dist:rotation-invalid`. The sealing tool and
-    the controller refuse that revocation list."""
+    the controller refuse that revocation list. The PEP holds a ceiling first."""
     from prismpath.distribution import cli as dist_cli
     fleet = Fleet(tmp_path)
     controller, point = fleet.controller, fleet.first
+    fleet.ceiling()
     floor = _floor_in_place(fleet)
     held = fleet.held("p1", FLOOR)
     lists = {"keys": [_dist.key_id("N1")], "envelopes": _ids(floor), "policies": [held.policy_sha256]}
@@ -850,9 +857,11 @@ def test_case_185_the_acknowledger_s_command_names_envelope_ids_and_signs_nothin
 def test_case_232_the_fleet_view_shows_each_operator_answer_beside_its_pep(tmp_path):
     """case_232: OP4, H1, the controller's half. Each answer a PEP applies sends a record with event `answered` and
     subject 5, and the controller shows each one in the fleet view beside the PEP, with the floor answer and
-    override counts. The answers and their rate on a `cfs` PEP are in integrations/cfs/tests."""
+    override counts. The PEP holds a ceiling first. The answers and their rate on a `cfs` PEP are in
+    integrations/cfs/tests."""
     fleet = Fleet(tmp_path, operators=["O1"])
     controller, point = fleet.controller, fleet.first
+    fleet.ceiling()
     escalating = core('-> escalate agent:change-asked: when tool == "list_dir" and path_scope == "workspace"')
     pairs = _set(point, FLOOR, escalating, answer_rate={"allows": 2, "window": 600})
     fleet.put(pairs)
@@ -1121,30 +1130,31 @@ def test_case_215_a_lost_ceiling_holds_everything_until_a_ceiling_comes_again(tm
     assert state_record.read(second.stage(image(5), 2), second.key.public_raw).event == "staged"
 
 
-def case_161_provisioned_with_a_floor_and_a_fallback(point, floor_pairs, fallback_pairs):
-    """case_161 on one PEP: provisioned with its anchor, a floor and a fallback policy, then restarted."""
-    statements = [*floor_pairs, *fallback_pairs]
+def case_161_provisioned_with_a_floor_and_a_fallback(point, ceiling_pairs, floor_pairs, fallback_pairs):
+    """case_161 on one PEP: provisioned with its anchor, a ceiling, a floor and a fallback policy, then restarted."""
+    statements = [*ceiling_pairs, *floor_pairs, *fallback_pairs]
     fingerprint = point.pep.provision(point.anchor(), statements)
     assert point.pep.printed == {"fingerprint": fingerprint, "install": _ids(statements)}
     point.pep.confirm(fingerprint)
     provisioned = [event for event in point.pep.audit.events if event["action"] == "provisioned"][-1]
     assert sorted(provisioned["data"]["install"]) == sorted(_ids(statements))
     point.pep = point.open()
-    assert point.pep.installed.held(FLOOR) is not None and point.pep.installed.held(FALLBACK) is not None
+    assert all(point.pep.installed.held(kind) is not None for kind in (CEILING, FLOOR, FALLBACK))
     assert {*point.pep.installed.statement_ids()} == set(_ids(statements))
 
 
 def test_case_161_a_pep_provisioned_with_install_statements_prints_and_keeps_them(tmp_path):
     """case_161: IS1, IS2, IS8, IS10, P4, the `host` and `mesh` halves. Each is provisioned with an anchor that holds
-    two install keys, an action floor and a fallback policy: at P2 step 4 it prints the envelope id of every install
-    statement beside the anchor's fingerprint, the `provisioned` audit event names them, and both sets are held after
-    a restart. The `cfs` half is in integrations/cfs/tests."""
+    two install keys, a ceiling, an action floor and a fallback policy: at P2 step 4 it prints the envelope id of every install
+    statement beside the anchor's fingerprint, the `provisioned` audit event names them, and all three sets are held
+    after a restart. The ceiling comes first, as the fallback policy needs it (IS3). The `cfs` half is in integrations/cfs/tests."""
     from prismpath.tests.test_distribution_floor import HostFloor
     for cls, name in ((MeshFloor, "mesh"), (HostFloor, "host")):
         point = _table_point(cls, tmp_path, name, install_keys=["N1", "N2"])
+        ceiling = _listed(point, 1, table("cmd == 3 and p >= 2 and p <= 5"), _dist.image(9))
         floor_pairs = _table_floor(point, table("cmd == 3 and p >= 2 and p <= 5"), 1)
         fallback = point.install_set(FALLBACK, {"policy.ppt": _dist.image(9)}, 1, widens=True)
-        case_161_provisioned_with_a_floor_and_a_fallback(point, floor_pairs, fallback)
+        case_161_provisioned_with_a_floor_and_a_fallback(point, ceiling, floor_pairs, fallback)
 
 
 def test_case_167_an_install_set_needs_no_commit_and_a_forged_commit_or_abort_changes_nothing(tmp_path):
@@ -1197,10 +1207,11 @@ def test_case_170_a_provisioning_follows_is6_for_the_install_part(tmp_path):
     dropped key retired and the anchor's fingerprint as the install trust id while the floor at 1 is
     `dist:seq-replay`; and with a higher one that shares no key and brings a floor at 1 and no fallback policy, which
     holds the floor at 1 with every old install key retired and the fallback policy dropped. The floor at 5 sent again
-    is `sig:revoked-key`."""
+    is `sig:revoked-key`. The PEP holds a ceiling first."""
     from prismpath.distribution.pep import PepRefused
     from prismpath.distribution.trust import read_anchor
     point = _agent(tmp_path, "a", install_seq=2)
+    point.send(point.install_set(CEILING, _dist.agent_bounds(FIELDS)[0], 1))
     five = _set(point, FLOOR, NARROW, 5)
     point.send(five)
     point.send(_set(point, FALLBACK, NARROW, 1))
@@ -1236,8 +1247,9 @@ def test_case_183_a_pep_uses_a_good_copy_and_never_decides_under_a_body_it_canno
     nothing, as the same statement again does (IS6), also after a restart, and one at a new `seq` is applied. A PEP that starts with one copy of its
     install record unreadable uses the second, and with both unreadable it holds no set, reports
     `dist:install-lost`, keeps deciding under its release and takes no install statement by message and no release
-    until it is provisioned."""
+    until it is provisioned. Each PEP holds a ceiling first."""
     point = _agent(tmp_path, "a")
+    point.send(point.install_set(CEILING, _dist.agent_bounds(FIELDS)[0], 1))
     floor = _set(point, FLOOR, NARROW, 1)
     point.send(floor)
     statement = next(iter(point.pep.installed.held(FLOOR).statements.values()))[1]
@@ -1264,8 +1276,9 @@ def test_case_183_a_pep_uses_a_good_copy_and_never_decides_under_a_body_it_canno
     assert [(one.event, one.cause) for one in point.send(floor)][-1] == lost and point.pep.floor_set() is None
     assert point.send(_set(point, FLOOR, NARROW, 2))[-1].event == "install-widened"
     other = _agent(tmp_path, "b")
+    other.send(other.install_set(CEILING, _dist.agent_bounds(FIELDS)[0], 1))                                   # IS3
     other.send(_set(other, FALLBACK, NARROW, 1))
-    other.send(other.install_set(CEILING, _dist.agent_bounds(FIELDS)[0], 1) + _set(other, FLOOR, NARROW, 1))   # IS3
+    other.send(_set(other, FLOOR, NARROW, 1))
     other.commit(RELEASE)
     assert other.pep.active is not None
     copies = [other.state_dir / "dist" / name / "record.json" for name in ("install", "install-copy")]

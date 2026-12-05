@@ -590,8 +590,8 @@ class Pep:
     def fallback_decides(self) -> bool:
         """FB1, FB2, C8: the fallback policy decides while no release does, in `no-policy`, in `locked` and while
         reconciling once the runtime is withdrawn, and never under a hold (FB6)."""
-        if self.installed.fallback is None or self.installed.record_lost or self.held:
-            return False
+        if self.installed.fallback is None or self.installed.record_lost or self.held or not self._ceiling_bound():
+            return False                                              # IS3: no fallback policy decides unbounded
         if self.reconciling is not None:
             return bool(self.reconciling["withdrawn"])
         return self.own_refusal() is not None
@@ -903,6 +903,8 @@ class Pep:
             if installing and envelope.artifact in self.installed.owed:
                 return self._report_owed(envelope.artifact)          # SI8: the resend makes the owed event
             return self._record("beat")                               # Q3, R1, IS6: changes nothing, reports its state
+        if installing and subject == install.FALLBACK and not self._ceiling_bound():
+            return self._refuse(install.BOUNDS_MISSING, envelope_id=envelope_id, subject=subject)  # IS3: no ceiling
         if installing:
             return self._stage_install(envelope, bytes(sealed), bytes(body))
         if answer:
@@ -947,6 +949,12 @@ class Pep:
                                                      "seq": envelope.seq, "release": envelope.release,
                                                      "result": "staged"})
         return self._record("staged")
+
+    def _ceiling_bound(self) -> bool:
+        """IS3: the PEP holds a ceiling, or knows the one it held is lost (IS10). Until then a fallback set is refused,
+        a fallback policy it holds does not decide and an action floor it holds allows nothing."""
+        installed = self.installed
+        return installed.ceiling is not None or installed.ceiling_lost or installed.record_lost
 
     def bounds_missing(self) -> Optional[str]:
         """IS3: the cause every release is refused with while the PEP lacks a bound it needs, None when it holds them.
@@ -1719,7 +1727,7 @@ class Pep:
         basis and the policy hash of the set that decided on every receipt (RC1), and `receipt` is its bytes."""
         self._check_active()
         held = self.floor_set()
-        if held is not None and request is not None:
+        if held is not None and request is not None and self._ceiling_bound():   # IS3: a floor alone allows nothing
             answered = self._floor_answer(held, request)
             if answered is not None:
                 return answered

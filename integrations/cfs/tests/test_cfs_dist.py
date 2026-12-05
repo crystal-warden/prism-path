@@ -365,9 +365,11 @@ def test_case_188_a_cfs_floor_escalates_with_its_own_cause(tmp_path):
 def test_case_192_a_cfs_floor_reads_the_monitor_as_the_engineer_chose(tmp_path):
     """case_192: AF6, AF2. A cFS app whose floor allows a command only when the monitor agrees allows it with basis
     `floor` when the monitor's verdict is good, and with no release and no fallback policy refuses it with
-    `dist:policy-lapsed` when the verdict is bad."""
+    `dist:policy-lapsed` when the verdict is bad. The app holds a ceiling that lists the floor first."""
     point = _floor_point(tmp_path)
-    point.send(_cfs_floor(point, _table_of(("allow", _cmd(3, ["truthy", "monitor_ok"])))))
+    monitored = _table_of(("allow", _cmd(3, ["truthy", "monitor_ok"])))
+    assert _ceiled(point, monitored)[-1].event == "install-applied"
+    point.send(_cfs_floor(point, monitored))
     assert _decide(point, _ask(3))["basis"] == "floor"
     assert _decide(point, _ask(3, monitor=(False, 1)))["cause"] == "dist:policy-lapsed"
 
@@ -431,12 +433,13 @@ def test_case_213_a_cfs_floor_is_narrow(tmp_path):
     the layout does not label as the command, one with no bound on a parameter and one whose bound is the whole
     domain are `dist:floor-broad`, one whose `layout` is another layout's hash is `dist:target-mismatch`, and one with
     eight rules each of one command with its parameters bounded is applied, allowing a command inside the bound with
-    basis `floor` and leaving it to the release outside."""
+    basis `floor` and leaving it to the release outside. The app holds a ceiling that lists the narrow floor first."""
     point = _floor_point(tmp_path)
+    eight = _table_of(*[("allow", _cmd(value)) for value in range(3, 11)])
+    assert _ceiled(point, eight)[-1].event == "install-applied"
     for seq, change in enumerate(BROAD_CFS, 1):
         assert point.send(_cfs_floor(point, seq=seq, **change))[-1].cause == floor.BROAD, seq
     assert point.send(_cfs_floor(point, ALLOW_3, 8, layout=OTHER_LAYOUT))[-1].cause == "dist:target-mismatch"
-    eight = _table_of(*[("allow", _cmd(value)) for value in range(3, 11)])
     assert point.send(_cfs_floor(point, eight, 9, check=True))[-1].event == "install-widened"
     assert _decide(point, _ask(6))["basis"] == "floor"
     assert _decide(point, _ask(6, slew_deg=50))["cause"] == "dist:policy-lapsed"
@@ -447,12 +450,13 @@ def test_case_216_a_cfs_floor_tests_only_what_the_proposer_cannot_write(tmp_path
     proposer's, a floor whose rule tests `ground_contact` is `dist:floor-broad` and one whose rule tests `monitor_ok`
     is applied. It is silent for a proposal that claims the monitor agrees while the monitor's own message says it
     does not, with the monitor's last message 6 seconds old, and with none ever received. The sealing tool refuses a
-    layout with a staleness bound of 0."""
+    layout with a staleness bound of 0. The app holds a ceiling that lists the applied floor first."""
     point = _floor_point(tmp_path)
+    monitored = _table_of(("allow", _cmd(3, ["truthy", "monitor_ok"])))
+    assert _ceiled(point, monitored)[-1].event == "install-applied"
     assert point.send(_cfs_floor(point, _table_of(("allow", _cmd(3, ["truthy", "ground_contact"])))))[-1].cause \
         == floor.BROAD
-    assert point.send(_cfs_floor(point, _table_of(("allow", _cmd(3, ["truthy", "monitor_ok"]))), 2))[-1].event \
-        == "install-widened"
+    assert point.send(_cfs_floor(point, monitored, 2))[-1].event == "install-widened"
     assert _decide(point, _ask(3))["basis"] == "floor"
     for monitor in ((False, 1), (True, 6), None):
         assert _decide(point, _ask(3, monitor=monitor))["cause"] == "dist:policy-lapsed"
@@ -854,9 +858,11 @@ def test_case_209_a_cfs_core_run_is_verified_per_basis_under_the_pinned_install_
 
 def test_case_161_a_cfs_app_provisioned_with_install_statements_prints_and_keeps_them(tmp_path):
     """case_161: IS1, IS2, IS8, IS10, P4, the `cfs` half. A cFS app is provisioned with an anchor that holds two
-    install keys, an action floor and a fallback policy, prints their envelope ids beside the fingerprint, names them
-    in its `provisioned` audit event and holds both after a restart."""
+    install keys, a ceiling, an action floor and a fallback policy, prints their envelope ids beside the fingerprint,
+    names them in its `provisioned` audit event and holds all three after a restart."""
+    from prismpath.distribution import install
     from prismpath.tests.test_distribution_install_controller import case_161_provisioned_with_a_floor_and_a_fallback
     point = _floor_point(tmp_path, install_keys=["N1", "N2"])
+    ceiling = point.install_set("install.ceiling", {kinds.POLICY_LIST: install.ceiling_body([ALLOW_3, _body(2)])}, 1)
     fallback = point.install_set("install.fallback", {"cfs.table": _body(2)}, 1, widens=True)
-    case_161_provisioned_with_a_floor_and_a_fallback(point, _cfs_floor(point, ALLOW_3), fallback)
+    case_161_provisioned_with_a_floor_and_a_fallback(point, ceiling, _cfs_floor(point, ALLOW_3), fallback)

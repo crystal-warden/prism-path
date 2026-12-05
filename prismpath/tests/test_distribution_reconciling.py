@@ -681,13 +681,17 @@ def test_case_266_a_new_fallback_policy_and_a_ceiling_lapse_reconcile_and_send_w
     runtime step fails, and another has its release lapsed by a ceiling whose runtime step fails. Each is
     `reconciling`, the first entry owes 11 (`install-applied`) and the second 10 (`fallback`) with
     `dist:above-ceiling`, and each sends that record, the first with the new fallback policy running and the second
-    with the held fallback policy, once a try works."""
+    with the held fallback policy, once a try works. The first PEP holds a ceiling first, as a fallback policy needs
+    one (IS3)."""
     from prismpath.distribution import install, kinds
     fallback_kind, ceiling_kind = "install.fallback", "install.ceiling"
     from prismpath.tests.test_distribution_floor import table
     first, second, narrower_table = _dist.image(9), table("cmd == 1", "cmd == 2"), table("cmd == 1")
 
     under = FlakyHost(tmp_path / "under", install_keys=["N1", "N2", "N3"], install_threshold=2)
+    listed = under.install_set(ceiling_kind, {kinds.POLICY_LIST: install.ceiling_body([second, narrower_table])}, 1,
+                               widens=False)
+    assert under.send(listed)[-1].event == "install-applied"
     held = under.send(under.install_set(fallback_kind, {"policy.ppt": second}, 1, widens=True))[-1]
     assert held.event == "install-widened" and under.pep.fallback_decides() and under.host_active() == H(second)
     under.pep.drain()
