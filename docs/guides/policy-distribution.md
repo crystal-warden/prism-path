@@ -313,7 +313,9 @@ own. The owner's authority key never signs one.
 | Ceiling | What no release, floor or fallback policy may allow | Checked when a release, floor or fallback policy is staged, and again at every start and tick |
 
 A machine takes no release until it holds a ceiling, and an action floor where its layout labels a command
-field. One with no fallback policy refuses when it has no release, as before. Each set has its own `seq`, and
+field. Until it holds a ceiling it also takes no fallback policy and its action floor allows nothing. An existing
+machine upgraded to this version takes no new release until it is provisioned with its bounds. One with no fallback
+policy refuses when it has no release, as before. Each set has its own `seq`, and
 a lower or equal one is refused as a release is (IS6).
 
 Name the install keys, and the operator keys of section 11, in the anchor when you write it. The PEP prints the
