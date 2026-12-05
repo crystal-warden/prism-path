@@ -823,7 +823,7 @@
    "code": 173,
    "name": "dist:bounds-missing",
    "class": "state",
-   "description": "a release refused at staging, at commit or at a rollback because the enforcement point does not hold both an installed action floor and an installed ceiling, or only a ceiling where its layout labels no command field; a policy cannot be checked as inside its bounds without both"
+   "description": "a release refused at staging, at commit or at a rollback because the enforcement point does not hold both an installed action floor and an installed ceiling, or only a ceiling where its layout labels no command field, a fallback policy refused because it holds no ceiling, and the cause its heartbeat carries until it has held both; a policy cannot be checked as inside its bounds without both"
   }
  ],
  "engine_stop_to_cause": {

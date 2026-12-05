@@ -1739,7 +1739,7 @@ owner's decision of 2026-12-04 appended 173 after the 172 section 9.5 reserves (
 | 170 | `dist:save-failed` | state | A step refused because a write the PEP makes before it acts did not take. That is a floor override or an operator's answer `allow` whose count or answered mark did not save (AF8, OP3, OP4), and in C also the apply of an install set, a staged install statement or install change statement, an `install.trust`, a revocation, a rotation, a controller statement, a time floor, a commit, a rollback and an abort (SF2). It is also the cause of every refusal and decision of a C PEP locked by such a write, until a restart (SF3) |
 | 171 | `dist:floor-unable` | state | A matched action floor rule that could not answer because an independent field was absent or stale, its rate was spent with no escalation, its save failed, `zone_reach` was `unknown`, the runtime did not hold the action floor, or its escalation closed unanswered (AF12), and the controller's finding for it (AF13) |
 | 172 | `dist:reconcile-timeout` | state | A reconciling PEP passed its reconcile deadline, lapsed its held release and ran its kind's reset into `contained` (C14, C15), and the controller's finding while status 4 lasts (C17) |
-| 173 | `dist:bounds-missing` | state | A release refused at staging, at commit or at a rollback because the PEP does not hold both an action floor and a ceiling, or only a ceiling where its layout labels no command field (IS3) |
+| 173 | `dist:bounds-missing` | state | A release refused at staging, at commit or at a rollback because the PEP does not hold both an action floor and a ceiling, or only a ceiling where its layout labels no command field, a fallback policy refused because the PEP holds no ceiling, and the cause its beat carries until it has held both (IS3, SI7) |
 
 Reused as they are. `sig:invalid` (2), `sig:revoked-key` (3), `wire:codebook-mismatch` (51),
 `document:not-canonical` (103), and the causes of the artifact checks of section 3.
@@ -2488,7 +2488,9 @@ the ceiling. Both members or neither are there, they are on no other install kin
    against the set of its kind it replaces. The ceiling is held to the held fallback policy and the floor to the
    pair's ceiling (CL3, CL4), never to the held ones. When either is refused, both are dropped and each reports
    `refused` with that cause. A pair that becomes whole while the ceiling is lost is applied when its ceiling is
-   signed as a widening and its floor is inside that ceiling, and it restores the lost ceiling (IS10).
+   signed as a widening and its floor is inside that ceiling, and it restores the lost ceiling (IS10). By message only a
+   pair whose floor was staged before the loss can become whole that way, since a floor sent while the ceiling is lost is
+   `dist:install-lost` (IS10), so a pair sent whole after the loss leaves its ceiling staged and never applied.
 3. One write of the install record names both sets and both install sequences, with both owed events (SI4, SI8).
    So at every step, a power cut included, the PEP holds both old sets or both new ones, and never a floor outside
    its ceiling. The ceiling's event comes first, then the floor's, each the one IS12 gives it.
