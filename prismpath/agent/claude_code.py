@@ -544,6 +544,12 @@ def bind_edits(point: Any, hook_input: Any, hc: HookCall) -> None:
         point.bind_edits(edit_texts(hook_input, hc))
 
 
+def release_edits(point: Any) -> None:
+    """The call is decided: the point forgets the text it was handed, so a later call that hands none reads `unknown`."""
+    if point is not None and callable(getattr(point, "release_edits", None)):
+        point.release_edits()
+
+
 def load_default_policy() -> Policy:
     return Policy.load(DEFAULT_POLICY_PATH)
 
@@ -571,16 +577,19 @@ def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: O
     config = classifier.Config.for_workspace(hc.workspace) if point is None \
         else classifier.Config.for_workspace(hc.workspace, zones=point)
     bind_edits(point, hook_input, hc)
-    reading = hook_reading(hook_input, hc, config)
-    disagreements: Tuple[Dict[str, Any], ...] = ()
-    if reading.get("tool") != "unknown" and any(name in policy.doc["fields"] for name in classifier.CC_FIELDS):
-        # a policy that reads the Context Cloud fields reads them off the zone point, with `zone_reach` from the same
-        # answer for each path (classifier.zone_evidence); a policy that does not declares no such field, and its
-        # reading is what it was
-        cc_readings, disagreements = classifier.zone_evidence_details(hc.call, reading, config)
-        reading = {**reading, **cc_readings}
-    elif point is not None and isinstance(getattr(point, "stats", None), dict):
-        disagreements = classifier.clean_engine_disagreements(point.stats.get("engine_disagreements"))
+    try:
+        reading = hook_reading(hook_input, hc, config)
+        disagreements: Tuple[Dict[str, Any], ...] = ()
+        if reading.get("tool") != "unknown" and any(name in policy.doc["fields"] for name in classifier.CC_FIELDS):
+            # a policy that reads the Context Cloud fields reads them off the zone point, with `zone_reach` from the
+            # same answer for each path (classifier.zone_evidence); a policy that does not declares no such field, and
+            # its reading is what it was
+            cc_readings, disagreements = classifier.zone_evidence_details(hc.call, reading, config)
+            reading = {**reading, **cc_readings}
+        elif point is not None and isinstance(getattr(point, "stats", None), dict):
+            disagreements = classifier.clean_engine_disagreements(point.stats.get("engine_disagreements"))
+    finally:
+        release_edits(point)
     if policy.stateful:
         reading = {**reading, **({name: session[name] for name in session_state.FIELDS} if session is not None
                                  else session_state.RESTRICTIVE)}

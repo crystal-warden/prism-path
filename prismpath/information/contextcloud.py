@@ -524,9 +524,14 @@ class ContextCloudZones:
     def bind_edits(self, edits: Mapping[str, Optional[str]]) -> "ContextCloudZones":
         """The text each path of the next call will have, by the path as the call names it (None: the call writes the
         path and its text is not known). It replaces the last binding. A path with no text bound reads `unknown`
-        unless its file defines protected code."""
+        unless its file defines protected code. The caller releases the binding when the call is decided
+        (`release_edits`), so a later call that binds nothing reads `unknown`, not the old text."""
         self._edits = {str(raw): text for raw, text in dict(edits).items()}
         return self
+
+    def release_edits(self) -> None:
+        """Forget the bound text: the call it was bound for is decided."""
+        self._edits = {}
 
     # --- one path
     def reach(self, raw: str, config: Any, budget_s: Optional[float] = None) -> str:

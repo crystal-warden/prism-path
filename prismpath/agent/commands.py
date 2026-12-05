@@ -741,10 +741,14 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
     if hook_input is not None:
         hc = claude_code.hook_call(hook_input, env)
         claude_code.bind_edits(point, hook_input, hc)
-        call, reading = hc.call, claude_code.hook_reading(hook_input, hc, config)
+        try:
+            call, reading = hc.call, claude_code.hook_reading(hook_input, hc, config)
+            reach, name = classifier.zone_of(call, reading, config)
+        finally:
+            claude_code.release_edits(point)
     else:
         reading = classifier.classify(call, config)
-    reach, name = classifier.zone_of(call, reading, config)
+        reach, name = classifier.zone_of(call, reading, config)
     request = {"reading": {**reading, "zone_reach": reach, "zone_name": name}}
     answered = agent_home.ask_floor(Path(home), request, session=session, tool=request["reading"].get("tool"))
     if answered is None:

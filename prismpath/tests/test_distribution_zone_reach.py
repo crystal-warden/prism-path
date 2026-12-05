@@ -247,6 +247,20 @@ def test_read_edit_names_what_the_edit_changes_and_adds():
         editreach.read_edit(old, old + "def (", "pkg.m")
 
 
+def test_a_binding_does_not_outlive_the_call_it_was_bound_for(world, default):
+    """The review's f4: after a harmless Edit is decided, a write of the same path classified with no new binding
+    reads `unknown`, not the old text's answer."""
+    _project(world)
+    world.answer()
+    point = _point(world)
+    assert _decide(world, point, _edit(world, "pkg/a.py", "return 1", "return 10"), default) == ("none", "allow")
+    from prismpath.agent import classifier
+    config = classifier.Config.for_workspace(str(world.project), zones=point)
+    again = classifier.classify({"tool": "write_file", "args": {"path": str(world.project / "pkg/a.py"), "content": ""}},
+                                config)
+    assert again["zone_reach"] == "unknown"
+
+
 def test_the_hook_hands_the_point_the_text_each_write_gives_its_file(tmp_path):
     path = tmp_path / "a.py"
     path.write_text("x = 1\ny = 1\n")
