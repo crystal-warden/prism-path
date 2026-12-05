@@ -281,11 +281,12 @@ if sys.argv[1] == "index":      # a rebuild: the index a test saved is put where
     shutil.copy({index_src!r}, sys.argv[sys.argv.index("--index") + 1])
     sys.exit(0)
 name = sys.argv[2]
+reverse = "--reverse" in sys.argv
 log = {log!r}
 if log:
-    open(log, "a").write(name + "\\n")
+    open(log, "a").write(("<-" if reverse else "") + name + "\\n")
 answers = json.load(open({answers!r}))
-answer = answers.get(name, "no")
+answer = answers.get(("<-" if reverse else "") + name, answers.get(name, "no"))
 if answer == "error":
     sys.stderr.write("no function named")
     sys.exit(2)
@@ -294,10 +295,35 @@ if answer == "slow":
 if isinstance(answer, dict) and "payload" in answer:
     payload = dict(answer["payload"])
     payload.setdefault("command", "reaches")
-    print(json.dumps(payload))
 else:
-    print(json.dumps({{"command": "reaches", "certainty": answer}}))
+    payload = {{"command": "reaches", "certainty": answer}}
+if reverse:
+    payload["direction"] = "reverse"
+print(json.dumps(payload))
 """
+
+
+def touched(text):
+    """The file with a comment added to every line of code: a change to every function, which adds no reference."""
+    return "".join(line.rstrip("\n") + ("  # edited" if line.strip() and not line.lstrip().startswith("#") else "")
+                   + ("\n" if line.endswith("\n") else "") for line in text.splitlines(True))
+
+
+class Touching(zones.ContextCloudZones):
+    """The agent kind's point, reading a change to every line of a file when the test binds no text for it."""
+
+    def certainty_names(self, raw, config, budget_s=None):
+        if str(raw) not in self._edits:
+            try:
+                text = Path(self._host_path(raw, config)).read_text()
+            except (OSError, ValueError, TypeError):
+                return super().certainty_names(raw, config, budget_s)
+            self._edits = {**self._edits, str(raw): touched(text)}
+            try:
+                return super().certainty_names(raw, config, budget_s)
+            finally:
+                self._edits = {k: v for k, v in self._edits.items() if k != str(raw)}
+        return super().certainty_names(raw, config, budget_s)
 
 
 class World:
@@ -335,7 +361,9 @@ class World:
         self.db.commit()
 
     def answer(self, **by_name):
-        self.answers.write_text(json.dumps({k.replace("__", "."): v for k, v in by_name.items()}))
+        """Context Cloud's answer by function, both ways; a key that starts `back_` is the reverse answer alone."""
+        self.answers.write_text(json.dumps({("<-" + k[5:] if k.startswith("back_") else k).replace("__", "."): v
+                                            for k, v in by_name.items()}))
 
     @staticmethod
     def reaches(certainty, engines=None, engines_agree=None, engines_disagree=None):
@@ -351,10 +379,11 @@ class World:
     def calls(self):
         return self.log.read_text().split() if self.log.exists() else []
 
-    def point(self, protected=("pkg.secure.check",), budget=2.0):
+    def point(self, protected=("pkg.secure.check",), budget=2.0, touch=True):
+        """The point; with `touch`, a path the test binds no text for reads a change to every line of its file."""
         doc = zones.zone_document(protected, self.project, self.index, self.image,
                                   program={"path": os.path.realpath(self.exe), "package": str(self.pkg)})
-        return zones.ContextCloudZones(doc, self.home, str(self.exe), budget_s=budget)
+        return (Touching if touch else zones.ContextCloudZones)(doc, self.home, str(self.exe), budget_s=budget)
 
     def config(self):
         return classifier.Config.for_workspace(self.project)
@@ -371,7 +400,7 @@ def test_a_file_that_defines_protected_code_is_protected_without_asking(world):
     point = world.point(("pkg.secure",))                      # a whole module
     assert point.reach("pkg/secure.py", world.config()) == "protected"
     assert point.reach("pkg/mod.py", world.config()) == "none"
-    assert world.calls() == ["pkg.mod.f"]                    # only the file that is not protected by name was looked up
+    assert sorted(world.calls()) == ["<-pkg.mod.f", "pkg.mod.f"]    # only the file not protected by name, both ways
     assert world.point(("pkg.secure.check",)).reach("pkg/secure.py", world.config()) == "protected"
     assert world.point(("pkg.secure.Klass",)).reach("pkg/secure.py", world.config()) in ("none", "unknown")
 
@@ -423,9 +452,9 @@ def test_a_fact_is_cached_per_file_version_index_version_and_zone_file(world):
     world.add("pkg/a.py", "def f(): pass\n", ["f"])
     cfg = world.config()
     point = world.point()
-    assert point.reach("pkg/a.py", cfg) == "none" and world.calls() == ["pkg.a.f"]
+    assert point.reach("pkg/a.py", cfg) == "none" and sorted(world.calls()) == ["<-pkg.a.f", "pkg.a.f"]
     second = world.point()
-    assert second.reach("pkg/a.py", cfg) == "none" and world.calls() == ["pkg.a.f"]            # a hit: no new lookup
+    assert second.reach("pkg/a.py", cfg) == "none" and len(world.calls()) == 2               # a hit: no new lookup
     assert second.stats["cached"] is True and point.stats["cached"] is False
     world.answer(pkg__a__f="certain")                                                           # the answer would change
     assert world.point().reach("pkg/a.py", cfg) == "none"                                       # but the cache holds
@@ -546,7 +575,7 @@ def _facts(point, cfg, rel="pkg/a.py"):
 def _point_with(world, **requirements):
     doc = zones.zone_document(("pkg.secure.check",), world.project, world.index, world.image,
                               program={"path": os.path.realpath(world.exe), "package": str(world.pkg)})
-    return zones.ContextCloudZones(doc, world.home, str(world.exe), budget_s=2.0, **requirements)
+    return Touching(doc, world.home, str(world.exe), budget_s=2.0, **requirements)
 
 
 def test_the_point_declares_the_three_fields_with_closed_lists_and_restrictive_values():
@@ -562,7 +591,7 @@ def test_the_point_declares_the_three_fields_with_closed_lists_and_restrictive_v
 
 @pytest.mark.parametrize("said,certainty,default,strict,disagree", [
     ("no", "none", "none", "none", 0), ("certain", "certain", "protected", "protected", 0),
-    ("likely", "likely", "protected", "unknown", 0), ("unknown", "unknown", "unknown", "unknown", 63),
+    ("likely", "likely", "protected", "unknown", 0), ("unknown", "unknown", "unknown", "unknown", 0),
     ("error", "unknown", "unknown", "unknown", 63), ("surely", "unknown", "unknown", "unknown", 63)])
 def test_the_required_certainty_decides_what_a_likely_answer_reads(world, said, certainty, default, strict, disagree):
     world.add("pkg/a.py", "def f(): pass\n", ["f"])
@@ -611,16 +640,18 @@ def test_a_likely_answer_that_does_not_meet_the_requirement_names_no_protected_n
     assert point.reach_names("pkg/secure.py", cfg) == ("unknown", frozenset()) and point.names == frozenset()
 
 
-def test_an_engine_agreement_of_two_is_never_met_while_context_cloud_reports_none(world):
+def test_an_engine_agreement_of_two_is_never_met_while_context_cloud_reports_no_engine(world):
+    """B-0038: a `no` needs the engines a requirement asks for, as every other answer does."""
     world.add("pkg/a.py", "def f(): pass\n", ["f"])
     cfg = world.config()
-    for said, want in (("certain", "unknown"), ("likely", "unknown"), ("no", "none"), ("unknown", "unknown")):
+    for said, want in (("certain", "unknown"), ("likely", "unknown"), ("no", "unknown"), ("unknown", "unknown")):
         world.answer(pkg__a__f=said)
         (world.home / zones.CACHE_FILE).unlink(missing_ok=True)
         got = _facts(_point_with(world, engine_agreement=2), cfg).readings
         assert got["zone_reach"] == want and got["cc_engine_agreement"] == 0, said
     assert _point_with(world, engine_agreement=1)._engines() == 0
     world.answer(pkg__a__f="certain")
+    (world.home / zones.CACHE_FILE).unlink(missing_ok=True)          # Context Cloud's own unknown is cached
     assert _facts(_point_with(world, engine_agreement=1), cfg).readings["zone_reach"] == "protected"
 
 
@@ -682,7 +713,7 @@ def test_a_cache_entry_from_before_engine_agreement_was_kept_is_not_believed(wor
     assert point._cache_get("k") == entry
 
 
-def test_a_zone_reach_of_none_is_exactly_a_cc_certainty_of_none_for_every_requirement(world):
+def test_a_zone_reach_of_none_needs_a_cc_certainty_of_none_for_every_requirement(world):
     world.add("pkg/a.py", "def f(): pass\n", ["f"])
     cfg = world.config()
     for said in ("no", "certain", "likely", "unknown", "error"):
@@ -691,7 +722,9 @@ def test_a_zone_reach_of_none_is_exactly_a_cc_certainty_of_none_for_every_requir
             for agreement in (1, 2, 64):
                 (world.home / zones.CACHE_FILE).unlink(missing_ok=True)
                 got = _facts(_point_with(world, required_certainty=required, engine_agreement=agreement), cfg).readings
-                assert (got["zone_reach"] == "none") == (got["cc_certainty"] == "none"), (said, required, agreement)
+                assert got["zone_reach"] != "none" or got["cc_certainty"] == "none", (said, required, agreement)
+                if got["cc_certainty"] == "none":     # no engine but Context Cloud: met only by a requirement of 1
+                    assert got["zone_reach"] == ("none" if agreement == 1 else "unknown"), (said, required, agreement)
                 if got["cc_certainty"] != "none":
                     assert got["zone_reach"] in ("protected", "unknown")
 
@@ -700,7 +733,7 @@ def test_a_zone_reach_of_none_is_exactly_a_cc_certainty_of_none_for_every_requir
 def _confined_point(world, budget=2.0, **req):
     doc = zones.zone_document(("pkg.secure.check",), world.project, world.index, world.image,
                               program={"path": os.path.realpath(world.exe), "package": str(world.pkg)})
-    return zones.ContextCloudZones(doc, world.home, str(world.exe), budget_s=budget, unconfined=lambda: False, **req)
+    return Touching(doc, world.home, str(world.exe), budget_s=budget, unconfined=lambda: False, **req)
 
 
 def test_a_partial_likely_reads_cc_certainty_unknown_zone_reach_protected_and_is_not_cached(world):
@@ -737,7 +770,9 @@ def test_a_certain_beside_a_timeout_is_complete_and_cached(world):
     world.answer(pkg__a__f="certain", pkg__a__g="slow")
     first = _facts(_confined_point(world, budget=0.6), world.config())
     assert first.readings["cc_certainty"] == "certain"
-    assert _facts(_confined_point(world), world.config()).stats["cached"] is True
+    world.answer(pkg__a__f="error", pkg__a__g="error")       # f's answer was cached, so its error is never asked
+    again = _facts(_confined_point(world), world.config())
+    assert again.readings["cc_certainty"] == "certain" and again.stats["functions"] == 2     # g, both ways
 
 
 def test_the_requirements_are_read_only_after_construction(world):
@@ -865,14 +900,15 @@ def test_two_functions_take_minimum_agreement_and_maximum_disagreement(world):
         {"engine": "scip", "edges": [edge_b]}]
 
 
-def test_disagreement_on_none_keeps_zone_reach_none_and_records_disagreement(world):
+def test_disagreement_on_none_makes_zone_reach_unknown_and_records_disagreement(world):
+    """B-0038: any engine that disagrees makes the answer unknown, a `no` included."""
     world.add("pkg/a.py", "def f(): pass\n", ["f"])
     world.answer(pkg__a__f=world.reaches(
         "no",
         engines=[{"engine": "scip", "verdict": "disagree", "edges": [DISAGREE_EDGE]}],
         engines_agree=0, engines_disagree=1))
     evidence = _facts(_point_with(world), world.config())
-    assert evidence.readings == {"zone_reach": "none", "cc_certainty": "none",
+    assert evidence.readings == {"zone_reach": "unknown", "cc_certainty": "unknown",
                                  "cc_engine_agreement": 0, "cc_engine_disagreement": 1}
     assert evidence.stats["engine_disagreements"] == [{"engine": "scip", "edges": [DISAGREE_EDGE]}]
 

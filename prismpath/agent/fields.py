@@ -37,7 +37,7 @@ FIELDS: Tuple[Tuple[str, str, str], ...] = (
     ("remote_class", "category", "a push's remote, allowed when it is in the classifier's `Config.allowed_remotes`. No command sets that list today, so every push reads other"),
     ("net_dest", "category", "where a connect goes, which is the model's own API, a host the owner listed with `agent run --allow-host` (not part of the signed policy), another host, or one that is not read"),
     ("proc_class", "category", "what a run_command needs of the process table, one process or a tree. The limit is `agent run --max-processes`"),
-    ("zone_reach", "category", "a change that reaches code in one of the owner's zones (`agent zones set`), or whose reach is not known"),
+    ("zone_reach", "category", "a change that can alter what code in one of the owner's zones does (`agent zones set`), or whose reach is not known"),
     ("session_protected_changes", "category", "this session already made a change whose zone_reach was not none"),
     ("session_shell_runs", "category", f"the shell commands this session already ran, none, few (below {session_state.SHELL_MANY}) or many"),
 )

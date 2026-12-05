@@ -740,6 +740,7 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
     config = classifier.Config.for_workspace(str(workspace), zones=point)
     if hook_input is not None:
         hc = claude_code.hook_call(hook_input, env)
+        claude_code.bind_edits(point, hook_input, hc)
         call, reading = hc.call, claude_code.hook_reading(hook_input, hc, config)
     else:
         reading = classifier.classify(call, config)

@@ -64,13 +64,17 @@ write any file or directory below it, or when it is inside the project (`package
 (`_confined`), since otherwise the agent can write it. An index that cannot be examined is not trusted. Running as root
 counts as able to write.
 
-A path is `protected` when the file defines a protected name (or sits under a protected module), or any function of
-the file reaches the protected set with certainty `certain` or `likely` (or only `certain`, when the point is built with
-that required certainty, a `likely` answer then reading `unknown`); `unknown` when the file is not a Python
-file of the index, the index holds a different version of it (a stale index), a lookup fails or times out, or Context
-Cloud says `unknown`; `none` only when every function of the file answered `no`. The file is the unit because a
-write names a file and not a line. Code at module level (outside every function) is not a function in Context
-Cloud's index, so a change to it is read by the file's functions only.
+A path is `protected` when the file defines a protected name (or sits under a protected module), or the change to it
+reaches the protected set with certainty `certain` or `likely` (or only `certain`, when the point is built with that
+required certainty, a `likely` answer then reading `unknown`). A change reaches the protected set when it can alter
+what that code does (spec-policy-distribution.md, AF1), read from the edit itself (information/editreach.py): each
+function a changed line falls in is asked whether it reaches the protected set and whether the protected set reaches
+it, and so is each function a reference the edit adds may name. A path is `unknown` when the file is not a Python file
+of the index, the index holds a different version of it (a stale index), the hook handed the point no text for it
+(`bind_edits`: only a Write, Edit or MultiEdit hands one), a lookup fails or times out, Context Cloud says `unknown`, a
+forward `no` has an unresolved call in its reach, any engine disagrees, the change touches code outside every function,
+a special method or a decorated function, or it adds a call through a value or by a computed name; `none` only when
+every question answered `no`.
 """
 from __future__ import annotations
 

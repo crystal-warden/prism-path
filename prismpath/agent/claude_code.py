@@ -16,8 +16,9 @@ would do is read here, so it is read conservatively: whatever this module cannot
 The mapping:
 
   Read                          read_file     the file path
-  Write, Edit, MultiEdit,       write_file    the file path (the content is never classified)
-  NotebookEdit
+  Write, Edit, MultiEdit,       write_file    the file path (the content is never classified; the text a Write,
+  NotebookEdit                                Edit or MultiEdit gives the file is handed to the zone point,
+                                              `bind_edits`, which reads what the edit changes and adds)
   Glob                          list_dir      the base directory joined to the pattern, as one glob path fact
   Grep, LS                      list_dir      the searched or listed path (a Grep regex is not a path)
   Bash                          run_command   the command split by the plain word grammar below
@@ -490,6 +491,59 @@ def hook_reading(hook_input: Any, hc: HookCall, config: classifier.Config) -> Di
     return reading
 
 
+def edited_text(current: str, tool_name: Any, tool_input: Mapping[str, Any]) -> str:
+    """The file's text after a Write, Edit or MultiEdit, applied as Claude Code applies it. ValueError when Claude Code
+    would refuse the call or the tool is not one of the three."""
+    if tool_name == "Write":
+        content = tool_input.get("content")
+        if not isinstance(content, str):
+            raise ValueError("a Write without string content")
+        return content
+    if tool_name == "Edit":
+        edits: Any = [tool_input]
+    elif tool_name == "MultiEdit":
+        edits = tool_input.get("edits")
+        if not isinstance(edits, list) or not edits:
+            raise ValueError("a MultiEdit without edits")
+    else:
+        raise ValueError(f"{tool_name} gives no text this reads")
+    text = current
+    for edit in edits:
+        old, new = (edit.get("old_string"), edit.get("new_string")) if isinstance(edit, dict) else (None, None)
+        if not isinstance(old, str) or not isinstance(new, str) or not old or old == new:
+            raise ValueError("an edit without a usable old_string and new_string")
+        count = text.count(old)
+        if count == 0 or (count > 1 and not edit.get("replace_all")):
+            raise ValueError("old_string is not in the file once")
+        text = text.replace(old, new) if edit.get("replace_all") else text.replace(old, new, 1)
+    return text
+
+
+def edit_texts(hook_input: Any, hc: HookCall) -> Dict[str, Optional[str]]:
+    """{path: the text the call gives it} for the zone point (`bind_edits`), by the path as the call names it: a
+    Write, Edit or MultiEdit read into `write_file` gives its file's new text, or None when that cannot be applied to
+    the file on disk. Every other call gives nothing, and a path with no text reads `unknown` at the point."""
+    if hc.call.get("tool") != "write_file" or not isinstance(hook_input, dict):
+        return {}
+    raw = hc.call.get("args", {}).get("path")
+    if not isinstance(raw, str):
+        return {}
+    tool_input = hook_input.get("tool_input")
+    try:
+        with open(raw, "rb") as handle:
+            current = handle.read().decode("utf-8")
+        return {raw: edited_text(current, hook_input.get("tool_name"), tool_input if isinstance(tool_input, dict)
+                                 else {})}
+    except (OSError, ValueError, AttributeError):
+        return {raw: None}
+
+
+def bind_edits(point: Any, hook_input: Any, hc: HookCall) -> None:
+    """Hand the zone point the text the call gives each file, when the point reads edits."""
+    if point is not None and callable(getattr(point, "bind_edits", None)):
+        point.bind_edits(edit_texts(hook_input, hc))
+
+
 def load_default_policy() -> Policy:
     return Policy.load(DEFAULT_POLICY_PATH)
 
@@ -516,6 +570,7 @@ def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: O
     point = zones(hc.workspace) if callable(zones) else zones
     config = classifier.Config.for_workspace(hc.workspace) if point is None \
         else classifier.Config.for_workspace(hc.workspace, zones=point)
+    bind_edits(point, hook_input, hc)
     reading = hook_reading(hook_input, hc, config)
     disagreements: Tuple[Dict[str, Any], ...] = ()
     if reading.get("tool") != "unknown" and any(name in policy.doc["fields"] for name in classifier.CC_FIELDS):
