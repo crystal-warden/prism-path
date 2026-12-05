@@ -99,11 +99,13 @@ def test_case_348_a_no_with_an_unresolved_call_in_its_reach_reads_unknown(world,
     assert _decide(world, _point(world), hook, default) == ("unknown", "escalate")
     world.answer(pkg__a__f={"payload": {"certainty": "no", "unknown_calls_in_reach": 0}}, back_pkg__a__f="no")
     assert _decide(world, _point(world), hook, default) == ("none", "allow")
-    # the reverse question counts its own unknown calls apart (Context Cloud names the function's own name there)
-    world.answer(pkg__a__f="no", back_pkg__a__f={"payload": {"certainty": "no", "unknown_calls_in_reach": 3}})
+    # the reverse question counts the protected reach's unknown calls by kind: one with a name the index has widens
+    # that reach in Context Cloud, and is counted apart
+    world.answer(pkg__a__f="no", back_pkg__a__f={"payload": {"certainty": "no", "unknown_calls_in_reach": 3,
+                                                            "unknown_named": 3}})
     point = _point(world)
     assert _decide(world, point, hook, default) == ("none", "allow")
-    assert point.stats["reverse_unknown_calls"] == 3
+    assert point.stats["reverse_unknown_calls"] == {"unknown_named": 3, "unknown_unnamed": 0}
 
 
 EDGE = {"caller": "pkg.a.f", "call": "pkg.a.helper", "file": "pkg/a.py", "line": 2, "col": 11, "target": "pkg.secure.check"}
@@ -159,7 +161,7 @@ def test_a_path_whose_text_was_not_handed_to_the_point_reads_unknown(world):
     world.answer()
     point = _point(world)
     assert point.reach("pkg/a.py", world.config()) == "unknown"
-    assert "not handed" in point.stats["unknown_because"][0]
+    assert point.stats["unknown_because"] == [{"reason": "no_edit_text", "name": None, "direction": None}]
     assert point.reach("pkg/secure.py", world.config()) == "protected"     # a file that defines protected code still is
     point.bind_edits({"pkg/a.py": A.replace("return 1", "return 10")})
     assert point.reach("pkg/a.py", world.config()) == "none"
@@ -171,15 +173,15 @@ def test_a_path_whose_text_was_not_handed_to_the_point_reads_unknown(world):
 
 
 @pytest.mark.parametrize("new,why", [
-    ("def f():\n    return 1\n\n\nX = 2\n\n\ndef g():\n    return 2\n", "outside every function"),
-    (A.replace("return 1", "return HANDLERS[0]()"), "through a value"),
-    (A.replace("return 1", "return getattr(f, 'x')"), "computed name")])
+    ("def f():\n    return 1\n\n\nX = 2\n\n\ndef g():\n    return 2\n", "outside_function"),
+    (A.replace("return 1", "return HANDLERS[0]()"), "value_call"),
+    (A.replace("return 1", "return getattr(f, 'x')"), "computed_call")])
 def test_what_no_name_says_reads_unknown(world, new, why):
     _project(world)
     world.answer()
     point = _point(world).bind_edits({"pkg/a.py": new})
     assert point.reach("pkg/a.py", world.config()) == "unknown"
-    assert any(why in reason for reason in point.stats["unknown_because"])
+    assert any(why == entry["reason"] for entry in point.stats["unknown_because"])
 
 
 def test_a_file_emptied_reads_its_functions_and_its_module_code(world):
@@ -203,10 +205,10 @@ def test_a_special_method_or_decorated_function_reads_unknown_and_an_added_opera
     for old, new in (("return 1", "return 0"), ("return 2", "return 0")):
         point.bind_edits({"pkg/n.py": text.replace(old, new)})
         assert point.reach("pkg/n.py", world.config()) == "unknown", old
-        assert any("special method" in r for r in point.stats["unknown_because"])
+        assert any(entry["reason"] == "implicit_function" for entry in point.stats["unknown_because"])
     point.bind_edits({"pkg/n.py": text.replace("return 3", "return 4")})
     assert point.reach("pkg/n.py", world.config()) == "none"
-    world.answers.write_text(json.dumps({"<-pkg.n.N.__lt__": "certain"}))     # the protected code sorts with __lt__
+    world.answers.write_text(json.dumps({"pkg.n.N.__lt__": "certain"}))       # __lt__ calls the protected code
     (world.home / zones.CACHE_FILE).unlink(missing_ok=True)
     point = _point(world).bind_edits({"pkg/n.py": text.replace("return 3", "return 3 < self.p")})
     assert point.reach("pkg/n.py", world.config()) == "unknown"     # an added comparison may run it
@@ -232,17 +234,18 @@ def test_read_edit_names_what_the_edit_changes_and_adds():
     old = ("from pkg.secure import check\n\n\ndef f(x):\n    return x + 1\n\n\ndef outer():\n    def inner(cb):\n"
            "        return cb\n    return inner\n")
     plain = editreach.read_edit(old, old.replace("x + 1", "x + 2"), "pkg.m")
-    assert plain.changed == {"pkg.m.f"} and not plain.references and not plain.implicit_ops and not plain.outside
+    assert plain.changed == {"pkg.m.f"} and dict(plain.references) == {("name", "x"): 1} and not plain.outside
+    assert plain.constructs == ["BinOp"]                                   # an operator may run a special method
     added = editreach.read_edit(old, old.replace("x + 1", "check(x) + 1"), "pkg.m")
-    assert dict(added.references) == {("call_name", "pkg.secure.check"): 1} and not added.implicit_ops
+    assert dict(added.references) == {("call_name", "pkg.secure.check"): 1, ("name", "x"): 1}
     inner = editreach.read_edit(old, old.replace("return cb\n", "return cb()\n"), "pkg.m")
-    assert inner.changed == {"pkg.m.outer", "pkg.m.outer.inner"} and inner.value_calls == 1
+    assert inner.changed == {"pkg.m.outer", "pkg.m.outer.inner"} and inner.value_calls == ["cb"]
     outside = editreach.read_edit(old, "import os\n" + old, "pkg.m")
     assert outside.outside and not outside.changed
     comment = editreach.read_edit(old, "# a note\n" + old, "pkg.m")
     assert not comment.outside
     sorted_ = editreach.read_edit(old, old.replace("x + 1", "sorted(x)"), "pkg.m")
-    assert sorted_.implicit_ops == 1                                       # an outside call may run special methods
+    assert dict(sorted_.handed_calls) == {("name", "sorted"): 1}          # an outside call may run special methods
     with pytest.raises(SyntaxError):
         editreach.read_edit(old, old + "def (", "pkg.m")
 

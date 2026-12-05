@@ -282,11 +282,13 @@ if sys.argv[1] == "index":      # a rebuild: the index a test saved is put where
     sys.exit(0)
 name = sys.argv[2]
 reverse = "--reverse" in sys.argv
+added = "--added" in sys.argv
+mark = "<+" if added else "<-" if reverse else ""
 log = {log!r}
 if log:
-    open(log, "a").write(("<-" if reverse else "") + name + "\\n")
+    open(log, "a").write(mark + name + "\\n")
 answers = json.load(open({answers!r}))
-answer = answers.get(("<-" if reverse else "") + name, answers.get(name, "no"))
+answer = answers.get(mark + name, answers.get(name, "no") if not added else "no")
 if answer == "error":
     sys.stderr.write("no function named")
     sys.exit(2)
@@ -299,6 +301,13 @@ else:
     payload = {{"command": "reaches", "certainty": answer}}
 if reverse:
     payload["direction"] = "reverse"
+    for key in ("unknown_named", "unknown_unnamed", "value_calls_in_reach"):
+        payload.setdefault(key, 0)
+    payload.setdefault("unknown_call_names", [])
+if added:
+    payload["added"] = True
+if payload.get("certainty") == "no":
+    payload.setdefault("files", [])
 print(json.dumps(payload))
 """
 
@@ -349,6 +358,7 @@ class World:
         self.db = sqlite3.connect(self.index)
         self.db.execute("CREATE TABLE files (file TEXT, tier TEXT, module TEXT, sha256 TEXT)")
         self.db.execute("CREATE TABLE symbols (file TEXT, tier TEXT, symbol TEXT, symbol_kind TEXT)")
+        self.db.execute("CREATE TABLE edges (file TEXT, tier TEXT, kind TEXT, subject TEXT, name TEXT, target TEXT)")
 
     def add(self, rel, text, functions, module=None, index_text=None):
         path = self.project / rel
@@ -360,10 +370,21 @@ class World:
             self.db.execute("INSERT INTO symbols VALUES (?, 'saved', ?, 'function')", (rel, f"{module}.{name}"))
         self.db.commit()
 
+    def edge(self, kind, subject=None, name=None, target=None, rel=""):
+        """A row of the index's edges table (a decorator, a base class, an attribute stored)."""
+        self.db.execute("INSERT INTO edges VALUES (?, 'saved', ?, ?, ?, ?)", (rel, kind, subject, name, target))
+        self.db.commit()
+
     def answer(self, **by_name):
-        """Context Cloud's answer by function, both ways; a key that starts `back_` is the reverse answer alone."""
-        self.answers.write_text(json.dumps({("<-" + k[5:] if k.startswith("back_") else k).replace("__", "."): v
-                                            for k, v in by_name.items()}))
+        """Context Cloud's answer by function, both ways; a key that starts `back_` is the reverse answer alone, and one
+        that starts `added_` the answer about a function an edit adds (`--reverse --added`)."""
+        def key(k):
+            if k.startswith("back_"):
+                return "<-" + k[5:]
+            if k.startswith("added_"):
+                return "<+" + k[6:]
+            return k
+        self.answers.write_text(json.dumps({key(k).replace("__", "."): v for k, v in by_name.items()}))
 
     @staticmethod
     def reaches(certainty, engines=None, engines_agree=None, engines_disagree=None):
@@ -730,7 +751,12 @@ def test_a_cache_entry_from_before_engine_agreement_was_kept_is_not_believed(wor
     assert point._cache_get("k") is None
     entry = {"certainty": "likely", "agreement": 1, "disagreement": 0, "disagreements": []}
     point._cache_put("k", entry)
-    assert point._cache_get("k") == entry
+    assert point._cache_get("k") is None           # nor one from before the files an answer rests on were kept
+    entry = {**entry, "unknown_calls": 0, "info": {"reason": None, "files": [["pkg/a.py", "ab" * 32]]}}
+    point._cache_put("k", entry)
+    assert point._cache_get("k") == {**entry, "info": {"reason": None, "files": (("pkg/a.py", "ab" * 32),)}}
+    point._cache_put("k", {**entry, "info": {"reason": None, "files": "pkg/a.py"}})
+    assert point._cache_get("k") is None
 
 
 def test_a_zone_reach_of_none_needs_a_cc_certainty_of_none_for_every_requirement(world):

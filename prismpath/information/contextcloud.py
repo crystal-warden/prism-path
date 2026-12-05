@@ -2,13 +2,15 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """The Context Cloud information point: whether a change reaches the owner's protected code, asked of Context Cloud.
 
-A change reaches the protected code when it can alter what that code does (spec-policy-distribution.md, AF1). The point
-reads the edit itself (editreach.py): the functions its changed lines fall in are asked both ways, whether they reach
-the protected set (`contextcloud reaches`) and whether the protected set reaches them (`reaches --reverse`), and so is
-every function a reference the edit adds can name. A forward `no` with an unresolved call in its reach
-(`unknown_calls_in_reach`) is `unknown`, and so are a change outside every function, a changed special method or
-decorated function (code runs them without a call the call graph sees), an added call through a value or by a computed
-name, and a path whose edit was not handed to the point (`bind_edits`, or `Change.edit`).
+A change reaches the protected code when it can alter what that code does through calls (spec-policy-distribution.md,
+AF1); a value protected code is handed or reads is data flow, outside the reading. The point reads the edit itself
+(editreach.py): the functions its changed lines fall in are asked both ways, whether they reach the protected set
+(`contextcloud reaches`) and whether the protected set reaches them (`reaches --reverse`), a function the edit adds is
+asked whether the protected reach could run a function of its name (`reaches --reverse --added`), and every function
+the added code may name, or whose attribute it stores, is asked both ways. `_judge` lists what else reads `unknown`. A
+`none` stands only when it is sound for the calls the point reads: any question that cannot be answered soundly reads
+`unknown`, with its reason from `UNKNOWN_REASONS` and the question that caused it, in `stats["unknown_because"]` and
+`unknown_log` (which the hook puts on the decision's journal line).
 
 The point supplies `zone_reach` and, as fields of its own, `cc_certainty`, `cc_engine_agreement` and
 `cc_engine_disagreement`: Context Cloud's answer before the policy's requirements are applied, how many other engines
@@ -68,10 +70,45 @@ class _Answer(NamedTuple):
     disagreements: Tuple[Dict[str, Any], ...]
     settled: bool = True            # Context Cloud answered; False for a timeout, an error or output it cannot read
     unknown_calls: int = 0          # a `no` answer's unknown calls in its reach, as Context Cloud counts them
+    info: Mapping[str, Any] = {}    # Context Cloud's reason, the files a `no` rests on, the protected reach's calls
 
 
-_UNKNOWN = _Answer("unknown", 0, MAX_ENGINES, (), False)
-FORWARD, REVERSE = "forward", "reverse"
+_UNKNOWN = _Answer("unknown", 0, MAX_ENGINES, (), False, 0, {"reason": "cc_failed"})
+_TIMED_OUT = _Answer("unknown", 0, MAX_ENGINES, (), False, 0, {"reason": "timeout"})
+FORWARD, REVERSE, ADDED = "forward", "reverse", "added"
+# Why a path reads `unknown`: every `unknown` the point gives carries one or more of these, with the question (name and
+# direction) that caused it when one did, in `stats["unknown_because"]` and on the decision's journal line.
+UNKNOWN_REASONS = (
+    "untrusted_index",            # the index, or the program that reads it, could have been written by the agent
+    "bad_requirement",            # the policy's Context Cloud requirement is not a value the grammar allows
+    "no_host_path",               # the point was built without the function that names a host path
+    "not_indexed",                # not a Python file the index holds, not on the disk, or outside the project
+    "stale_file",                 # the file on the disk is not the version the index holds
+    "no_edit_text",               # the text the change gives the file was not handed to the point
+    "unparsable",                 # the file does not parse before or after the change
+    "index_unreadable",           # the index's tables could not be read
+    "outside_function",           # a changed line of code lies outside every function
+    "implicit_function",          # a changed special method or decorated function, which code runs without a call
+    "changed_not_in_index",       # the index holds no function the change falls in
+    "value_call",                 # the change adds a call through a value
+    "computed_call",              # the change adds a call or access by a computed name or a special attribute
+    "computed_store",             # the change stores into the program's own tables or a special attribute
+    "module_store",               # the change stores into a module's or class's attribute, which any code may read
+    "unresolved_attribute_call",  # an added call of an attribute no function of the index names, on a value it holds
+    "decorated_reference",        # an added reference to a decorated function, whose wrapper the call graph does not see
+    "function_value",             # the change hands on a function where the protected reach calls through values
+    "stored_name_called",         # the change stores an attribute an unresolved call in the protected reach names
+    "special_method",             # an added construct may run a special method, property or descriptor that reaches it
+    "cc_unknown",                 # Context Cloud's own answer was unknown
+    "unknown_calls_in_reach",     # a forward `no` with an unresolved call in its reach
+    "unnamed_call",               # the protected reach holds a call with no name the index can follow
+    "engine_disagreement",        # another engine disagrees
+    "engine_agreement",           # fewer engines agree than the policy asks
+    "required_certainty",         # an answer weaker than the policy's required certainty
+    "timeout",                    # Context Cloud did not answer within the budget
+    "cc_failed",                  # Context Cloud failed, or said something the point cannot read or that is too old
+)
+ATTRIBUTE_HOOKS = ("__getattr__", "__getattribute__", "__setattr__", "__delattr__", "__get__", "__set__", "__delete__")
 _CAPS = {"certain": 2, "likely": 1, "unknown": 0}
 _ORDER = {"none": 0, "unknown": 1, "likely": 2, "certain": 3}
 
@@ -194,6 +231,70 @@ def _covering(name: str, protected: Sequence[str]) -> frozenset:
     return frozenset(p for p in protected if name == p or name.startswith(p + "."))
 
 
+def _answer_info(data: Mapping[str, Any], direction: str, certainty: str) -> Optional[Dict[str, Any]]:
+    """What a `reaches --json` answer says beside its certainty, checked: Context Cloud's reason, the files a `no` rests
+    on with the sha256 each had when indexed, and for a reverse answer the protected reach's unknown calls by kind, its
+    calls through values and the last names of its unknown calls. None when any of it is malformed, or when a `no` lacks
+    what it must carry (`files`, and for a reverse `no` the counts), which an older Context Cloud does not give."""
+    reason = data.get("reason")
+    if reason is not None and not isinstance(reason, str):
+        return None
+    info: Dict[str, Any] = {"reason": reason}
+    files = data.get("files")
+    if files is None:
+        if certainty == "none":
+            return None
+        info["files"] = ()
+    else:
+        if not isinstance(files, list):
+            return None
+        pairs = []
+        for item in files:
+            if not isinstance(item, dict) or not isinstance(item.get("file"), str) \
+                    or not isinstance(item.get("sha256"), str):
+                return None
+            pairs.append((item["file"], item["sha256"]))
+        info["files"] = tuple(pairs)
+    if direction in (REVERSE, ADDED):
+        for key in ("unknown_named", "unknown_unnamed", "value_calls_in_reach"):
+            value = data.get(key)
+            if value is None and certainty != "none":
+                value = 0
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                return None
+            info[key] = value
+        names = data.get("unknown_call_names", [] if certainty != "none" else None)
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            return None
+        info["unknown_call_names"] = tuple(names)
+    return info
+
+
+def _stored_info(raw: Any) -> Optional[Dict[str, Any]]:
+    """An answer's `info` as the cache keeps it, checked; None when malformed."""
+    if not isinstance(raw, dict) or set(raw) - {"reason", "files", "unknown_named", "unknown_unnamed",
+                                                 "value_calls_in_reach", "unknown_call_names"}:
+        return None
+    if raw.get("reason") is not None and not isinstance(raw["reason"], str):
+        return None
+    files = raw.get("files")
+    if not isinstance(files, list) or not all(isinstance(p, list) and len(p) == 2 and all(isinstance(x, str) for x in p)
+                                              for p in files):
+        return None
+    out: Dict[str, Any] = {"reason": raw.get("reason"), "files": tuple((p[0], p[1]) for p in files)}
+    for key in ("unknown_named", "unknown_unnamed", "value_calls_in_reach"):
+        if key in raw:
+            if isinstance(raw[key], bool) or not isinstance(raw[key], int) or raw[key] < 0:
+                return None
+            out[key] = raw[key]
+    if "unknown_call_names" in raw:
+        names = raw["unknown_call_names"]
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            return None
+        out["unknown_call_names"] = tuple(names)
+    return out
+
+
 class ContextCloudZones:
     """The information point that asks Context Cloud (`contextcloud reaches --json`, whose JSON output is described in the Context Cloud repository)."""
 
@@ -203,6 +304,7 @@ class ContextCloudZones:
     restrictive = {"zone_reach": "unknown", "cc_certainty": "unknown",
                    "cc_engine_agreement": 0, "cc_engine_disagreement": MAX_ENGINES}
     classifier_fields = ("zone_reach",)     # fields the agent's classifier already has; the catalog lists the others
+    unknown_reasons = UNKNOWN_REASONS       # why a path reads `unknown` (`stats["unknown_because"]`, `unknown_log`)
 
     def __init__(self, doc: Dict[str, Any], home: Path, executable: str, budget_s: float = DEFAULT_BUDGET_S,
                  run=subprocess.run, host_write: bool = False, unconfined: Optional[Callable[[], bool]] = None,
@@ -230,6 +332,7 @@ class ContextCloudZones:
         self._last_disagreement: int = MAX_ENGINES
         self._last_disagreements: List[Dict[str, Any]] = []
         self._edits: Dict[str, Optional[str]] = {}
+        self.unknown_log: List[Dict[str, Any]] = []
         self._symbol_cache: Optional[Tuple[str, Dict[str, str]]] = None
         self.host_write = host_write
         self.real_exe = os.path.realpath(executable)
@@ -355,7 +458,12 @@ class ContextCloudZones:
             value = json.loads(self._cache_path().read_text(encoding="utf-8")).get(key)
         except Exception:   # noqa: BLE001
             return None
-        if not isinstance(value, dict) or set(value) != {"certainty", "agreement", "disagreement", "disagreements"}:
+        if not isinstance(value, dict) or set(value) != {"certainty", "agreement", "disagreement", "disagreements",
+                                                         "unknown_calls", "info"}:
+            return None
+        info = _stored_info(value["info"])
+        unknown_calls = value["unknown_calls"]
+        if info is None or isinstance(unknown_calls, bool) or not isinstance(unknown_calls, int) or unknown_calls < 0:
             return None
         if value["certainty"] not in ("none", "likely", "certain", "unknown"):
             return None
@@ -373,7 +481,8 @@ class ContextCloudZones:
             if item is None:
                 return None
             cleaned.append(item)
-        return {"certainty": value["certainty"], "agreement": agree, "disagreement": disagree, "disagreements": cleaned}
+        return {"certainty": value["certainty"], "agreement": agree, "disagreement": disagree, "disagreements": cleaned,
+                "unknown_calls": unknown_calls, "info": info}
 
     def _cache_put(self, key: str, value: Any) -> None:
         try:
@@ -399,7 +508,8 @@ class ContextCloudZones:
         set reaches it (reverse). A forward `no` with an unknown call in its reach reads `unknown`. An answer that is
         not one Context Cloud gave (a timeout, an error, output it cannot read) is `_UNKNOWN`, which is not settled."""
         command = [*program_argv(self.real_exe), "reaches", name, "--json", "--no-color", "--index", str(self.index),
-                   "--protected", ",".join(self.protected)] + (["--reverse"] if direction == REVERSE else [])
+                   "--protected", ",".join(self.protected)] + \
+            (["--reverse"] if direction == REVERSE else ["--reverse", "--added"] if direction == ADDED else [])
         try:
             done = self._run(command, capture_output=True, text=True, timeout=max(timeout, 0.001), cwd=str(self.home),
                              env=clean_env(self.home))
@@ -413,8 +523,10 @@ class ContextCloudZones:
         certainty_raw = data.get("certainty")
         if not isinstance(certainty_raw, str) or certainty_raw not in ("no", "certain", "likely", "unknown"):
             return _UNKNOWN
-        if direction == REVERSE and data.get("direction") != "reverse":
+        if direction in (REVERSE, ADDED) and data.get("direction") != "reverse":
             return _UNKNOWN             # a Context Cloud that does not know --reverse answered the forward question
+        if direction == ADDED and data.get("added") is not True:
+            return _UNKNOWN
         certainty = "none" if certainty_raw == "no" else certainty_raw
         unknown_calls = data.get("unknown_calls_in_reach")
         if unknown_calls is None:
@@ -454,31 +566,76 @@ class ContextCloudZones:
             disagree = min(max(disagree, len(disagreements)), MAX_ENGINES)
         else:
             disagree = min(len(disagreements), MAX_ENGINES) if "engines" in data else 0
+        info = _answer_info(data, direction, certainty)
+        if info is None:
+            return _UNKNOWN
         if certainty == "none" and direction == FORWARD and unknown_calls > 0:
             certainty = "unknown"       # an unresolved call in a `no` answer's reach may run protected code
-        return _Answer(certainty, agree, disagree, tuple(disagreements), True, unknown_calls)
+            info = {**info, "reason": "unknown_calls_in_reach"}
+        return _Answer(certainty, agree, disagree, tuple(disagreements), True, unknown_calls, info)
 
     def _symbols(self) -> Dict[str, str]:
-        """Every function, method and class of the index, {name: kind}, read once per version of the index."""
+        """Every function, method and class of the index, {name: kind}."""
+        return self._facts().symbols
+
+    def _facts(self) -> SimpleNamespace:
+        """What the index says that the edit reader's names are matched against, read once per version of the index:
+        `symbols` (functions, methods and classes by name, with their kind), `by_last` (the same by last name),
+        `modules`, `decorated` (functions with a decorator other than staticmethod and classmethod), `bases` (each
+        class's base classes in the index), `holders` (the names a value can be held under as an attribute: an
+        attribute stored anywhere, a variable of a module or class), `property_calls` (whether the index calls
+        `property` or `cached_property` as a function, which makes a class variable a possible descriptor) and
+        `implicit` (the special methods and decorated functions, which code runs without a call). Raises
+        sqlite3.Error when the tables cannot be read."""
         signature = self._index_signature()
         if self._symbol_cache is not None and self._symbol_cache[0] == signature:
             return self._symbol_cache[1]
-        found: Dict[str, str] = {}
+        last_error: Optional[Exception] = None
         for immutable in (False, True):
             try:
                 db = self._connect(immutable)
                 try:
-                    found = {r[0]: r[1] for r in db.execute(
-                        "SELECT symbol, symbol_kind FROM symbols WHERE tier = 'saved'"
-                        " AND symbol_kind IN ('function', 'method', 'class')")}
+                    kinds = {r[0]: r[1] for r in db.execute("SELECT symbol, symbol_kind FROM symbols WHERE tier = 'saved'")}
+                    modules = {r[0] for r in db.execute("SELECT module FROM files WHERE tier = 'saved'")}
+                    edges = list(db.execute("SELECT kind, subject, name, target FROM edges WHERE tier = 'saved' AND kind IN"
+                                            " ('decorated_by', 'inherits', 'writes_attribute', 'calls')"))
                 finally:
                     db.close()
                 break
-            except sqlite3.Error:
-                if immutable:
-                    raise
-        self._symbol_cache = (signature, found)
-        return found
+            except sqlite3.Error as exc:
+                last_error = exc
+        else:
+            raise last_error if last_error else sqlite3.Error("the index cannot be read")
+        symbols = {n: k for n, k in kinds.items() if k in ("function", "method", "class")}
+        by_last: Dict[str, List[str]] = {}
+        for name in symbols:
+            by_last.setdefault(name.rsplit(".", 1)[-1], []).append(name)
+        decorated, bases, holders, property_calls = set(), {}, set(), False
+        for kind, subject, name, target in edges:
+            if kind == "decorated_by" and subject:
+                last = (target or name or "").rsplit(".", 1)[-1]
+                if last not in editreach.PLAIN_DECORATORS:
+                    decorated.add(subject)
+            elif kind == "inherits" and subject and target:
+                bases.setdefault(subject, []).append(target)
+            elif kind == "writes_attribute" and name:
+                holders.add(name.rsplit(".", 1)[-1])
+            elif kind == "calls" and ((name or "").rsplit(".", 1)[-1] in ("property", "cached_property")
+                                      or (target or "").rsplit(".", 1)[-1] in ("property", "cached_property")):
+                property_calls = True
+        class_vars = set()
+        for name, kind in kinds.items():
+            if kind == "variable" and "." in name and kinds.get(name.rsplit(".", 1)[0]) not in ("function", "method"):
+                holders.add(name.rsplit(".", 1)[-1])
+                if kinds.get(name.rsplit(".", 1)[0]) == "class":
+                    class_vars.add(name.rsplit(".", 1)[-1])
+        implicit = {n for n, k in symbols.items() if k != "class" and (editreach.dunder(n.rsplit(".", 1)[-1])
+                                                                        or n in decorated)}
+        facts = SimpleNamespace(symbols=symbols, by_last=by_last, modules=modules, decorated=decorated, bases=bases,
+                                holders=holders, property_calls=property_calls, class_vars=class_vars,
+                                implicit=implicit)
+        self._symbol_cache = (signature, facts)
+        return facts
 
     def _cache_key(self, name: str, direction: str) -> str:
         return _sha256("|".join((self._index_signature(), self.zones_sha, direction, name)).encode())
@@ -494,7 +651,7 @@ class ContextCloudZones:
             cached = self._cache_get(self._cache_key(*query)) if confined else None
             if cached is not None:
                 answers[query] = _Answer(cached["certainty"], cached["agreement"], cached["disagreement"],
-                                         tuple(cached["disagreements"]))
+                                         tuple(cached["disagreements"]), True, cached["unknown_calls"], cached["info"])
             else:
                 ask.append(query)
         self.stats["functions"] = self.stats.get("functions", 0) + len(ask)
@@ -514,24 +671,43 @@ class ContextCloudZones:
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
         for query in ask:
-            answer = answers.setdefault(query, _UNKNOWN)
+            answer = answers.setdefault(query, _TIMED_OUT)
             if answer.settled and confined:
+                info = dict(answer.info)
+                info["files"] = [list(pair) for pair in info.get("files", ())]
+                if "unknown_call_names" in info:
+                    info["unknown_call_names"] = list(info["unknown_call_names"])
                 self._cache_put(self._cache_key(*query), {
                     "certainty": answer.certainty, "agreement": answer.agree, "disagreement": answer.disagree,
-                    "disagreements": [dict(item) for item in answer.disagreements]})
+                    "disagreements": [dict(item) for item in answer.disagreements],
+                    "unknown_calls": answer.unknown_calls, "info": info})
         return answers
 
     def bind_edits(self, edits: Mapping[str, Optional[str]]) -> "ContextCloudZones":
         """The text each path of the next call will have, by the path as the call names it (None: the call writes the
-        path and its text is not known). It replaces the last binding. A path with no text bound reads `unknown`
-        unless its file defines protected code. The caller releases the binding when the call is decided
-        (`release_edits`), so a later call that binds nothing reads `unknown`, not the old text."""
+        path and its text is not known). It replaces the last binding and starts a new `unknown_log`. A path with no
+        text bound reads `unknown` unless its file defines protected code. The caller releases the binding when the
+        call is decided (`release_edits`), so a later call that binds nothing reads `unknown`, not the old text."""
         self._edits = {str(raw): text for raw, text in dict(edits).items()}
+        self.unknown_log = []
         return self
 
     def release_edits(self) -> None:
         """Forget the bound text: the call it was bound for is decided."""
         self._edits = {}
+
+    # --- why a path reads unknown
+    def _because(self, reason: str, name: Optional[str] = None, direction: Optional[str] = None) -> None:
+        """Record one reason (`UNKNOWN_REASONS`) the path reads `unknown`, and the question that caused it."""
+        if reason not in UNKNOWN_REASONS:
+            raise ValueError(f"not a reason on the closed list: {reason}")
+        entry = {"reason": reason, "name": name, "direction": direction}
+        found = self.stats.setdefault("unknown_because", [])
+        if entry not in found:
+            found.append(entry)
+        log = getattr(self, "unknown_log", None)
+        if isinstance(log, list) and entry not in log:
+            log.append(entry)
 
     # --- one path
     def reach(self, raw: str, config: Any, budget_s: Optional[float] = None) -> str:
@@ -562,6 +738,16 @@ class ContextCloudZones:
             return "unknown"
         return "protected" if 1 + self._engines() >= self._engine_agreement else "unknown"
 
+    def _read(self, certainty: str) -> str:
+        """`_reading`, recording why when a requirement turns the answer into `unknown`."""
+        fact = self._reading(certainty)
+        if fact == "unknown" and certainty != "unknown" and not self.requirement_why and self._last_disagreement == 0:
+            if certainty in ("likely", "certain") and RANK[certainty] < RANK[self._required_certainty]:
+                self._because("required_certainty")
+            else:
+                self._because("engine_agreement")
+        return fact
+
     def _engines(self) -> int:
         """How many engines other than Context Cloud agree with the last answer."""
         return self._last_agreement
@@ -573,28 +759,34 @@ class ContextCloudZones:
         When any engine disagrees, whatever the answer, `cc_certainty` reads `unknown` for the decision while
         `cc_engine_agreement`, `cc_engine_disagreement` and `stats["engine_disagreements"]` keep what was seen.
         `unknown` and no names whenever the point distrusts its index or program, has a bad requirement, has no
-        `host_path`, or the path is not a Python file of the index; the restrictive value on every error."""
+        `host_path`, or the path is not a Python file of the index; the restrictive value on every error. Every
+        `unknown` says why in `stats["unknown_because"]` (`UNKNOWN_REASONS`)."""
         self.names = frozenset()
         self._last_agreement = 0
         self._last_disagreement = MAX_ENGINES
         self._last_disagreements = []
+        self.stats = {"functions": 0, "cached": False, "seconds": 0.0}
         if self.requirement_why or self.why or self._host_path is None:
-            self.stats = {"functions": 0, "cached": False, "seconds": 0.0}
             if self.why:
                 self.stats["untrusted_index"] = self.why
+                self._because("untrusted_index")
             if self.requirement_why:
                 self.stats["bad_requirement"] = self.requirement_why
+                self._because("bad_requirement")
+            if self._host_path is None:
+                self._because("no_host_path")
             return "unknown", True, frozenset()
         started = time.monotonic()
         budget = self.budget_s if budget_s is None else budget_s
-        self.stats = {"functions": 0, "cached": False, "seconds": 0.0}
         try:
             real = Path(os.path.realpath(self._host_path(raw, config)))
             rel = real.relative_to(self.project).as_posix()
             if real.suffix != ".py" or not real.is_file():
+                self._because("not_indexed")
                 return "unknown", True, frozenset()
             content = real.read_bytes()
         except (ValueError, OSError):
+            self._because("not_indexed")
             return "unknown", True, frozenset()
         try:
             edited = self._edits.get(str(raw), _UNBOUND)
@@ -610,6 +802,8 @@ class ContextCloudZones:
                 ]
             if disagreement > 0:
                 certainty = "unknown"
+                for item in disagreements:
+                    self._because("engine_disagreement", item["engine"])
             return certainty, complete, self.names
         finally:
             self.stats["seconds"] = round(time.monotonic() - started, 4)
@@ -620,7 +814,7 @@ class ContextCloudZones:
         by a lookup of its functions names none, since Context Cloud answers for the protected set as a whole. A path
         whose answer does not meet the point's requirements reads `unknown` and names none."""
         certainty, _complete, names = self.certainty_names(raw, config, budget_s)
-        fact = self._reading(certainty)
+        fact = self._read(certainty)
         if fact != "protected":
             self.names = frozenset()
             return fact, frozenset()
@@ -637,7 +831,7 @@ class ContextCloudZones:
             self._edits = {**bound, str(change.raw_path): change.edit.new}
         try:
             certainty, complete, names = self.certainty_names(change.raw_path, change.config, budget_s)
-            fact = self._reading(certainty)
+            fact = self._read(certainty)
             if not complete:
                 certainty = "unknown"
             if certainty not in CC_CERTAINTY or fact not in ZONE_REACH:
@@ -650,7 +844,8 @@ class ContextCloudZones:
                     or disagreement not in CC_ENGINE_DISAGREEMENT:
                 raise ValueError("a disagreement outside the closed list")
         except Exception as exc:   # noqa: BLE001 - a point that fails says nothing, which is its restrictive value
-            return Evidence(dict(self.restrictive), frozenset(), f"the point failed ({type(exc).__name__})", {})
+            return Evidence(dict(self.restrictive), frozenset(), f"the point failed ({type(exc).__name__})",
+                            {"unknown_because": [{"reason": "cc_failed", "name": None, "direction": None}]})
         finally:
             self._edits = bound
         why = self.requirement_why or self.why or ("no function that names the host path was supplied" if self._host_path is None else "")
@@ -665,63 +860,91 @@ class ContextCloudZones:
         version the index holds and `edited` its text after the change, and the answer is `_judge`'s."""
         rows = self._index_rows(rel)
         if rows is None:
+            self._because("not_indexed")
             return "unknown", True, 0, MAX_ENGINES, []                # a file the index does not hold
         module, indexed_sha, names = rows
         if indexed_sha != _sha256(content):
+            self._because("stale_file")
             return "unknown", True, 0, MAX_ENGINES, []                # the index holds another version of this file
         if _covered(module, self.protected) or any(_covered(n, self.protected) for n in names):
             self.names = _covering(module, self.protected).union(*(_covering(n, self.protected) for n in names))
             return "certain", True, 0, 0, []                          # the file defines protected code, no lookup needed
         if not isinstance(edited, str):
-            self.stats["unknown_because"] = ["the text the change gives the file was not handed to the point"]
+            self._because("no_edit_text")
             return "unknown", True, 0, MAX_ENGINES, []
         try:
             reading = editreach.read_edit(content.decode("utf-8"), edited, module)
         except (SyntaxError, ValueError, RecursionError, UnicodeDecodeError):
-            self.stats["unknown_because"] = ["the file does not parse before or after the change"]
+            self._because("unparsable")
             return "unknown", True, 0, MAX_ENGINES, []
-        return self._judge(reading, started, budget)
+        try:
+            facts = self._facts()
+        except sqlite3.Error:
+            self._because("index_unreadable")
+            return "unknown", True, 0, MAX_ENGINES, []
+        return self._judge(reading, facts, started, budget)
 
-    def _candidates(self, reading: "editreach.EditReading", symbols: Mapping[str, str]) -> Tuple[set, set]:
-        """(names an added reference may run and that are protected, names it may run that are not): every function,
-        method or class of the index whose last name is the reference's, or the one its import spells, and a class's
-        methods."""
-        by_last: Dict[str, List[str]] = {}
-        for name in symbols:
-            by_last.setdefault(name.rsplit(".", 1)[-1], []).append(name)
-        named: set = set()
-        for _kind, name in reading.references:
-            if name in symbols:
-                named.add(name)
-            else:
-                named.update(by_last.get(name.rsplit(".", 1)[-1], ()))
-        methods = {m for cls in named if symbols.get(cls) == "class" for m in symbols if m.startswith(cls + ".")}
-        named |= methods
-        protected = {n for n in named if _covered(n, self.protected)}
-        return protected, {n for n in named - protected if symbols.get(n) != "class"}
+    # --- what the edit puts in question
+    def _named(self, name: str, facts: SimpleNamespace) -> set:
+        """Every function, method or class of the index a name the edit spells can be: the name itself when the index
+        has it, else every one of its last name (a name is matched by its last name, which over approximates)."""
+        if name in facts.symbols:
+            return {name}
+        return set(facts.by_last.get(name.rsplit(".", 1)[-1], ()))
 
-    def _judge(self, reading: "editreach.EditReading", started: float, budget: float
+    def _methods(self, classes: Iterable[str], facts: SimpleNamespace) -> set:
+        """The methods of each class and of every base class of it the index holds: a class's construction or an
+        instance of it runs them, inherited ones included."""
+        out, seen = set(), set()
+        todo = list(classes)
+        while todo:
+            cls = todo.pop()
+            if cls in seen:
+                continue
+            seen.add(cls)
+            out |= {m for m in facts.symbols if m.startswith(cls + ".") and facts.symbols[m] != "class"
+                    and m.count(".") == cls.count(".") + 1}
+            for base in facts.bases.get(cls, ()):
+                todo.extend(self._named(base, facts) if base not in facts.symbols else [base])
+        return out
+
+    def _judge(self, reading: "editreach.EditReading", facts: SimpleNamespace, started: float, budget: float
                ) -> Tuple[str, bool, int, int, List[Dict[str, Any]]]:
-        """The answer for an edit read by `editreach.read_edit`: the strongest over every question it puts. Each
-        changed function is asked both ways; a function the edit adds is asked as an override of every function of its
-        name, at most `likely`; every function an added reference may run, both ways, at most `likely` unless the
-        reference names it alone; and every special method when the edit adds an operator or a call into outside code,
-        at most `unknown`. A change outside every function, a changed special method or decorated function, an added
-        call through a value or by a computed name, and a changed function the index does not hold read `unknown`."""
-        symbols = self._symbols()
-        because: List[str] = []
+        """The answer for an edit read by `editreach.read_edit`: the strongest over every question it puts, `unknown`
+        when any question cannot be put or answered soundly (each recorded with its reason).
+
+        Each changed function is asked both ways. A function the edit adds is asked whether the protected reach could
+        run a function of its name (`reaches --reverse --added`), and every function of its last name is asked as an
+        override, at most `likely`. Every function, method or class a reference in the added code may name (by its
+        last name; a class with its methods and its bases' methods) is asked both ways, at most `likely`, and so is
+        every function of the last name of an attribute the edit stores or deletes. A reference to a decorated function
+        reads `unknown`. An attribute access asks every attribute hook (`__getattr__`, a descriptor's `__get__` and the
+        like) and every decorated function of the attribute's name forward, and any other construct that can run a
+        special method asks every special method and decorated function forward, at most `unknown`. An added call of an
+        attribute no function of the index names reads `unknown` on `self`, a module or class of the project, or a name
+        a value is held under. A function handed on as a value reads `unknown` when the protected reach calls through
+        values, and a stored attribute that an unresolved call in the protected reach names reads `unknown`. A change
+        outside every function, a changed special method or decorated function, an added call through a value or by a
+        computed name, a store into the program's own tables or a module's attribute, and a changed function the index
+        does not hold read `unknown`."""
+        symbols = facts.symbols
         if reading.outside:
-            because.append("a changed line lies outside every function")
-        if reading.implicit:
-            because.append("a changed function is a special method or decorated, which code can run without a call")
-        if reading.value_calls:
-            because.append("the change adds a call through a value")
-        if reading.dynamic:
-            because.append("the change adds a call by a computed name")
+            self._because("outside_function")
+        for name in sorted(reading.implicit):
+            self._because("implicit_function", name)
+        for what in reading.value_calls:
+            self._because("value_call", what)
+        for what in reading.dynamic:
+            self._because("computed_call", what)
+        for what in reading.computed_stores:
+            self._because("computed_store", what)
+        for what in reading.module_stores:
+            self._because("module_store", what)
         existing = reading.changed - reading.added
-        if any(name not in symbols for name in existing):
-            because.append("the index holds no function the change falls in")
-        fact = "unknown" if because else "none"
+        for name in sorted(existing):
+            if name not in symbols:
+                self._because("changed_not_in_index", name)
+        fact = "none"
         if any(_covered(n, self.protected) for n in reading.changed):
             fact = "certain"
         asked: Dict[Tuple[str, str], str] = {}
@@ -736,19 +959,49 @@ class ContextCloudZones:
                 ask(name, FORWARD, "certain")
                 ask(name, REVERSE, "certain")
         for name in sorted(reading.added):
-            for other in sorted(s for s in symbols if s.rsplit(".", 1)[-1] == name.rsplit(".", 1)[-1]
-                                and symbols[s] != "class"):
-                ask(other, REVERSE, "likely")
-        protected_refs, refs = self._candidates(reading, symbols)
-        if protected_refs:
+            ask(name, ADDED, "likely")
+            for other in sorted(facts.by_last.get(name.rsplit(".", 1)[-1], ())):
+                if symbols.get(other) != "class":
+                    ask(other, REVERSE, "likely")
+        # what the added code names: references and stored attributes
+        named: set = set()
+        for (kind, name) in reading.references:
+            found = self._named(name, facts)
+            named |= found
+        for name in reading.stores:
+            named |= self._named(name, facts)
+        named |= self._methods([n for n in named if symbols.get(n) == "class"], facts)
+        for name in sorted(n for n in named if n in facts.decorated):
+            self._because("decorated_reference", name)
+        if any(_covered(n, self.protected) for n in named):
             fact = max(fact, "likely", key=lambda c: _ORDER[c])      # by name: the reference may be another of its name
-        for name in sorted(refs):
+        for name in sorted(n for n in named if not _covered(n, self.protected) and symbols.get(n) != "class"):
             ask(name, FORWARD, "likely")
             ask(name, REVERSE, "likely")
-        if reading.implicit_ops:
-            for name in sorted(s for s in symbols if editreach.special(s) and symbols[s] != "class"):
-                ask(name, FORWARD, "unknown")
-                ask(name, REVERSE, "unknown")
+        # added calls of an attribute no function of the index names
+        project = lambda receiver: receiver in ("name", "own") or receiver in facts.modules or receiver in symbols
+        for (receiver, name), _count in sorted(reading.attribute_calls.items()):
+            if facts.by_last.get(name):
+                continue
+            if receiver == "own" or receiver in facts.modules or self._named(receiver, facts) \
+                    or name in facts.holders:
+                self._because("unresolved_attribute_call", f"{receiver}.{name}")
+        # a call handed a value that may run outside code, which may run the value's special methods
+        outside_calls = sum(1 for (receiver, name) in reading.handed_calls
+                            if not (facts.by_last.get(name) and project(receiver)))
+        # constructs that run code without a call
+        hooks = {n for n in facts.implicit if n.rsplit(".", 1)[-1] in ATTRIBUTE_HOOKS}
+        for name in sorted(reading.attribute_access):
+            for target in sorted(hooks | {n for n in facts.by_last.get(name, ()) if n in facts.decorated}):
+                ask(target, FORWARD, "unknown")
+            if facts.property_calls and name in facts.class_vars:
+                self._because("special_method", name)                  # a class variable that may hold a descriptor
+        if reading.constructs or outside_calls:
+            for target in sorted(facts.implicit):
+                if target.rsplit(".", 1)[-1] in ("__init__", "__new__", "__init_subclass__") and not outside_calls:
+                    continue
+                ask(target, FORWARD, "unknown")
+        self.stats["outside_calls"] = outside_calls
         answers = self._ask(asked, started, budget)
         capped: List[Tuple[str, _Answer]] = []
         for query, cap in sorted(asked.items()):
@@ -756,14 +1009,35 @@ class ContextCloudZones:
             certainty = answer.certainty
             if certainty in ("likely", "certain") and _CAPS[certainty] > _CAPS[cap]:
                 certainty = cap
+                if cap == "unknown":
+                    self._because("special_method", *query)
+            elif certainty == "unknown":
+                reason = answer.info.get("reason") if isinstance(answer.info, Mapping) else None
+                self._because(reason if reason in ("timeout", "cc_failed", "unknown_calls_in_reach", "unnamed_call",
+                                                   "engine_disagreement") else "cc_unknown", *query)
             capped.append((certainty, answer))
-        if because:
-            self.stats["unknown_because"] = because
-        reverse_calls = [a.unknown_calls for (n, d), a in answers.items() if d == REVERSE and a.certainty == "none"]
-        if reverse_calls:
-            self.stats["reverse_unknown_calls"] = max(reverse_calls)
+        # what the protected reach calls through: a function handed on, or an attribute stored, may be what it runs
+        profile = [a for (n, d), a in answers.items() if d in (REVERSE, ADDED) and a.settled
+                   and "value_calls_in_reach" in a.info]
+        value_calls = max((a.info["value_calls_in_reach"] for a in profile), default=None)
+        call_names = set().union(*(set(a.info.get("unknown_call_names", ())) for a in profile)) if profile else set()
+        handed = sorted(n for n in reading.escapes if facts.by_last.get(n)) + \
+            (["a lambda or nested function"] if reading.handed_functions else [])
+        if handed and (value_calls is None or value_calls > 0):
+            for name in handed:
+                self._because("function_value", name)
+        if reading.stores and not profile:
+            for name in sorted(reading.stores):
+                self._because("stored_name_called", name)
+        for name in sorted(n for n in reading.stores if n in call_names):
+            self._because("stored_name_called", name)
+        reverse_calls = {k: max((a.info.get(k, 0) for a in profile), default=0)
+                         for k in ("unknown_named", "unknown_unnamed")}
+        if profile:
+            self.stats["reverse_unknown_calls"] = reverse_calls
+        because = bool(self.stats.get("unknown_because"))
         incomplete = any(not a.settled for _, a in capped)
-        open_ = incomplete or fact == "unknown" or any(c == "unknown" for c, _ in capped)   # a `likely` is a lower bound
+        open_ = incomplete or because or any(c == "unknown" for c, _ in capped)   # a `likely` is a lower bound
         valid = [a for _, a in capped if a.settled]
         disagreements = _merge_disagreements(item for a in valid for item in a.disagreements)
         disagreement = max((a.disagree for a in valid), default=0)
@@ -773,7 +1047,7 @@ class ContextCloudZones:
             agreement = 0 if open_ or not reaching else min(a.agree for a in reaching)
             complete = best == "certain" or not open_
             return best, complete, agreement, disagreement, disagreements
-        if incomplete or best == "unknown":
+        if incomplete or best == "unknown" or because:
             return "unknown", True, 0, MAX_ENGINES if incomplete else disagreement, disagreements
         return "none", True, min((a.agree for a in valid), default=0), disagreement, disagreements
 
@@ -794,6 +1068,7 @@ class ContextCloudZones:
         names = sorted({n for row in rows.values() if row for n in row[2]})
         self._ask([(n, d) for n in names for d in (FORWARD, REVERSE)], started, budget_s)
         facts: Dict[str, str] = {}
+        index_facts = self._facts()
         for rel, row in rows.items():
             if row is None:
                 facts[rel] = "unknown"
@@ -805,7 +1080,8 @@ class ContextCloudZones:
             self.stats = {"functions": 0, "cached": False, "seconds": 0.0}
             reading = editreach.EditReading(changed=set(functions),
                                             implicit={n for n in functions if editreach.special(n)})
-            certainty, _complete, agreement, disagreement, _items = self._judge(reading, time.monotonic(), budget_s)
+            certainty, _complete, agreement, disagreement, _items = self._judge(reading, index_facts, time.monotonic(),
+                                                                                budget_s)
             self._last_agreement, self._last_disagreement = agreement, disagreement
             facts[rel] = self._reading(certainty)
         return facts

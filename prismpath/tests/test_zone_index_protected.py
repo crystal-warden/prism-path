@@ -19,7 +19,9 @@ from prismpath.tests.test_zones import Touching
 
 # the stand-in's answer, `no` either way (a point reads a change to every line of a file the test hands no text for)
 ANSWER_NO = ("import json, sys\n"
-             "print(json.dumps({'certainty': 'no', **({'direction': 'reverse'} if '--reverse' in sys.argv else {})}))\n")
+             "rev = {'direction': 'reverse', 'unknown_named': 0, 'unknown_unnamed': 0, 'value_calls_in_reach': 0,"
+             " 'unknown_call_names': []}\n"
+             "print(json.dumps({'certainty': 'no', 'files': [], **(rev if '--reverse' in sys.argv else {})}))\n")
 
 CONTROL_WRITE = 128
 SECURE = "def check():\n    return 1\n"
@@ -60,6 +62,7 @@ class Project:
         db = sqlite3.connect(self.index)
         db.execute("CREATE TABLE files (file TEXT, tier TEXT, module TEXT, sha256 TEXT)")
         db.execute("CREATE TABLE symbols (file TEXT, tier TEXT, symbol TEXT, symbol_kind TEXT)")
+        db.execute("CREATE TABLE edges (file TEXT, tier TEXT, kind TEXT, subject TEXT, name TEXT, target TEXT)")
         for rel, text, fn in (("pkg/secure.py", SECURE, "check"), ("pkg/caller.py", CALLER, "go")):
             module = rel[:-3].replace("/", ".")
             db.execute("INSERT INTO files VALUES (?, 'saved', ?, ?)", (rel, module, hashlib.sha256(text.encode()).hexdigest()))
@@ -472,7 +475,9 @@ def test_7_zones_set_refuses_an_existing_index_it_cannot_rebuild_and_records_not
 # ------------------------------------------------------------------------------------------------ the second review
 def _answered_no(command):
     """A finished run of the program that answered `no`, either way."""
-    out = {"certainty": "no", **({"direction": "reverse"} if "--reverse" in command else {})}
+    reverse = {"direction": "reverse", "unknown_named": 0, "unknown_unnamed": 0, "value_calls_in_reach": 0,
+               "unknown_call_names": []}
+    out = {"certainty": "no", "files": [], **(reverse if "--reverse" in command else {})}
     return type("R", (), {"returncode": 0, "stdout": __import__("json").dumps(out)})()
 
 

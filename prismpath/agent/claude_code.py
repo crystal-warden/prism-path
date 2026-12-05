@@ -562,6 +562,18 @@ class HookResult:
     workspace: str
     answer: Dict[str, Any]
     engine_disagreements: Tuple[Dict[str, Any], ...] = ()
+    zone_unknown: Tuple[Dict[str, Any], ...] = ()
+
+
+def zone_unknown(point: Any, reading: Mapping[str, Any]) -> Tuple[Dict[str, Any], ...]:
+    """Why the zone point read `unknown` for the call (each reason with the question that caused it), when
+    `zone_reach` reads `unknown`; empty otherwise."""
+    if reading.get("zone_reach") != "unknown" or point is None:
+        return ()
+    log = getattr(point, "unknown_log", None)
+    if not log and isinstance(getattr(point, "stats", None), dict):
+        log = point.stats.get("unknown_because")
+    return classifier.clean_zone_unknown(log, getattr(point, "unknown_reasons", ()))
 
 
 def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: Optional[Policy] = None,
@@ -588,13 +600,14 @@ def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: O
             reading = {**reading, **cc_readings}
         elif point is not None and isinstance(getattr(point, "stats", None), dict):
             disagreements = classifier.clean_engine_disagreements(point.stats.get("engine_disagreements"))
+        unknown = zone_unknown(point, reading)
     finally:
         release_edits(point)
     if policy.stateful:
         reading = {**reading, **({name: session[name] for name in session_state.FIELDS} if session is not None
                                  else session_state.RESTRICTIVE)}
     decision = policy.decide(policy.reading_bytes(reading))
-    return HookResult(decision, reading, hc.call, hc.workspace, hook_answer(decision), disagreements)
+    return HookResult(decision, reading, hc.call, hc.workspace, hook_answer(decision), disagreements, unknown)
 
 
 _KIND_TO_PERMISSION = {"allow": "allow", "refuse": "deny", "escalate": "ask"}
