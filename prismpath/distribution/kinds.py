@@ -171,6 +171,8 @@ FORMS: Dict[str, Callable[[Any], bool]] = {
     "answer_rate": _rate,
     "command": lambda value: is_int(value, 0, 255),
     "layout": lambda value: is_hex64(value),
+    "pair_seq": lambda value: is_int(value, 1, MAX_SEQ),
+    "pair_release": lambda value: is_hex64(value),
     "manifest_sha256": lambda value: is_hex64(value),
     "rules_sha256": lambda value: is_hex64(value),
     "source_sha256": lambda value: is_hex64(value),
@@ -508,7 +510,9 @@ INSTALL_CHANGE = "install.change"                   # IS14: an install change st
 INSTALL_ARTIFACTS = INSTALL_SETS | {"install.trust", INSTALL_CHANGE}
 POLICY_LIST, NONE = "policy.list", "none"           # CL1: the list of a ceiling; IS1: the empty set
 FLOOR_META = frozenset({"rate", "answer_rate", "command", "layout"})   # AF8, OP4, AF9, AF10: on an action floor only
-READ_ALWAYS = frozenset({"as"}) | FLOOR_META        # IS1: every reader reads these, the E9 scanners too
+PAIR_META = frozenset({"pair_seq", "pair_release"})  # IS16: on the action floor and the ceiling of a bound pair
+PAIR_SETS = frozenset({"install.floor", "install.ceiling"})
+READ_ALWAYS = frozenset({"as"}) | FLOOR_META | PAIR_META   # IS1: every reader reads these, the E9 scanners too
 CEILING_FORMAT = "prismpath.dist-ceiling/1"
 CEILING_BODIES = 64                                # CL1: the hashes a policy list holds
 INSTALL_TRUST_FORMAT = "prismpath.dist-install-trust/1"
@@ -604,7 +608,20 @@ def install_meta(artifact: str, meta: Any) -> Tuple[FrozenSet[str], FrozenSet[st
     inner = ARTIFACTS.get(named) if named in INSTALL_AS else None
     required = frozenset({"as"}) | (inner.meta_required if inner else frozenset())
     optional = (inner.meta_optional if inner else frozenset()) | (FLOOR_META if artifact == "install.floor" else frozenset())
+    if artifact in PAIR_SETS:
+        optional |= PAIR_META                       # IS16: the partner of a bound pair
     return required, optional
+
+
+def pair_of(artifact: str, meta: Any) -> Optional[Tuple[int, str]]:
+    """IS16: the (`seq`, release id) of the partner a statement of a bound pair names, or None for a set sent alone.
+    `Refused` with `dist:bad-format` for one member without the other, or for either on a kind that takes no pair."""
+    named = set(meta) & PAIR_META if isinstance(meta, dict) else set()
+    if not named:
+        return None
+    if named != PAIR_META or artifact not in PAIR_SETS:
+        raise Refused(BAD_FORMAT, "a bound pair names both pair_seq and pair_release, on a floor or a ceiling (IS16)")
+    return meta["pair_seq"], meta["pair_release"]
 
 
 TRUST_BOUND = 16384                                # E6: every kind takes the largest revocation list R7 allows

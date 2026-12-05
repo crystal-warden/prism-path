@@ -1017,7 +1017,14 @@ class Pep:
         ack = self._record("staged", subject=kind)
         if not staged.whole(self.adapter.kind):
             return ack
-        return self._apply_set(staged)
+        if staged.pair() is None:
+            return self._apply_set(staged)
+        # IS16: a set of a bound pair waits for its partner, whole and naming it back, and goes only with it
+        partner = self.installed.staged.get(install.CEILING if kind == install.FLOOR else install.FLOOR)
+        if (partner is None or not partner.whole(self.adapter.kind) or staged.pair() != (partner.seq, partner.release)
+                or partner.pair() != (staged.seq, staged.release)):
+            return ack
+        return self._apply_pair(*((staged, partner) if kind == install.CEILING else (partner, staged)))
 
     def _stage_install_change(self, envelope, sealed: bytes, body: bytes) -> bytes:
         """IS15: an install change statement is staged before the set it carries, durably and with event `staged`
@@ -1091,6 +1098,63 @@ class Pep:
         self.installed.settle(kind)                                  # SI8: the event is made
         return made
 
+    def _apply_pair(self, ceiling: "install.Staged", floor: "install.Staged") -> bytes:
+        """IS16: apply a bound pair as one unit or not at all. Each set is held to IS6, IS10 and IS12 as if it came
+        alone, the ceiling to the held fallback policy and the floor to the pair's ceiling (CL3, CL4). When either is
+        refused both are dropped, each with its record. One write of the install record names both, with both events
+        owed (SI4, SI8), so no cut leaves a floor outside its ceiling. The ceiling's event comes first, then the
+        floor's, and a release the new ceiling is above lapses (CL3)."""
+        target, record = self.adapter.kind, self.installed.record
+        cause, ceiling_out = self._set_refusal(ceiling, record, ceiling_lost=self.installed.ceiling_lost, paired=True)
+        new_ceiling = ceiling.held()
+        floor_out = False
+        if cause is None and "policy.core" in floor.bodies:
+            cause = install.out_of_scope(target, install.FLOOR, floor.bodies["policy.core"], new_ceiling)   # CL4
+        if cause is None:
+            under = replace(record, sets={**record.sets, install.CEILING: new_ceiling})
+            cause, floor_out = self._set_refusal(floor, under, ceiling_lost=False)
+        if cause is not None:
+            self._drop_install_staged(install.CEILING)
+            self._drop_install_staged(install.FLOOR)
+            for one in (ceiling, floor):
+                made = self._refuse(cause, subject=one.kind, seq=one.seq)
+            return made
+        new_floor = floor.held()
+        floor_before = self._held_in(record, install.FLOOR)
+        floor_before = floor_before.set_id if floor_before is not None else ""
+        lapses = self.active is not None and not install.inside(target, new_ceiling, self.active.bodies)
+        before = self.fallback_decides()
+        self.installed.mark(install=True, ceiling=True)
+        for staged, new in ((ceiling, new_ceiling), (floor, new_floor)):
+            for name, (_envelope_id, sealed_name, _body_name) in new.statements.items():
+                sealed = install._get(os.path.join(self.installed.dir, "blobs"), sealed_name)
+                self.installed.put(sealed, staged.bodies[name], both=True)
+        events = {install.CEILING: "install-widened" if ceiling_out else "install-applied",
+                  install.FLOOR: "install-widened" if floor_out else "install-applied"}
+        sets = {**record.sets, install.CEILING: new_ceiling, install.FLOOR: new_floor}
+        seqs = {**record.seqs, install.CEILING: ceiling.seq, install.FLOOR: floor.seq}
+        self.installed.save(replace(record, sets=sets, seqs=seqs), owed=events)   # SI4, SI8: one write names both
+        self.installed.ceiling_lost = False
+        self.installed.save_staged({one: held for one, held in self.installed.staged.items()
+                                    if one not in (install.CEILING, install.FLOOR)})
+        floors.Book.begin(self._book_paths())                        # SI11: as for a floor applied alone
+        for kind, staged, new in ((install.CEILING, ceiling, new_ceiling), (install.FLOOR, floor, new_floor)):
+            self.audit.append("distribution", events[kind], {"artifact": kind, "seq": staged.seq, "set_id": new.set_id,
+                                                             "envelopes": self.installed.statement_ids(),
+                                                             "pair": True, "result": events[kind]})
+        owed = {kind: (events[kind], install.WIDENED if events[kind] == "install-widened" else None, kind)
+                for kind in events}
+        self._record(*owed[install.CEILING])
+        self.installed.settle(install.CEILING)
+        if lapses:
+            applied = self._record(*owed[install.FLOOR])
+            self.installed.settle(install.FLOOR)
+            self.lapse(install.ABOVE_CEILING)                        # CL3, as under R5
+            return applied
+        made = self._apply_runtime(install.FLOOR, owed[install.FLOOR], before, floor_before)
+        self.installed.settle(install.FLOOR)
+        return made
+
     def _report_owed(self, kind: str) -> bytes:
         """SI8: make the event owed for the set of `kind` in force, then clear it in the witness."""
         event = self.installed.owed[kind]
@@ -1125,12 +1189,13 @@ class Pep:
         return None if held is None or held.empty else held
 
     def _set_refusal(self, staged: "install.Staged", record: "install.Record", *,
-                     ceiling_lost: bool) -> Tuple[Optional[str], bool]:
+                     ceiling_lost: bool, paired: bool = False) -> Tuple[Optional[str], bool]:
         """IS4, IS6, IS12, CL3: what applying the whole set `staged` over `record` meets, (cause or None, whether it
         stands out). It is held to its `seq` again, to the kind's own checks over the whole set, to the ceiling
         `record` holds (an action floor and a fallback policy inside it, and a ceiling the held ones are inside), and
         to the widening rule of IS12, under which a ceiling after a lost one, `ceiling_lost`, is larger unless it is
-        the lost one sent again (IS10)."""
+        the lost one sent again (IS10). The ceiling of a bound pair, `paired`, is not held to the held floor, which
+        its pair replaces (IS16)."""
         kind, target = staged.kind, self.adapter.kind
         if staged.seq <= record.seqs[kind]:
             return "dist:seq-replay", False
@@ -1146,7 +1211,7 @@ class Pep:
                                                                      bodies, whole=kind != install.FLOOR):
             return install.ABOVE_CEILING, False                      # CL3, IS4: the ceiling held at apply
         if kind == install.CEILING and bodies:
-            for other in (install.FLOOR, install.FALLBACK):
+            for other in ((install.FALLBACK,) if paired else (install.FLOOR, install.FALLBACK)):
                 held = self._held_in(record, other)
                 if held is not None and not install.inside(target, new, held.bodies, whole=other != install.FLOOR):
                     return install.ABOVE_CEILING, False              # CL3: the engineer narrows those first

@@ -173,6 +173,11 @@ def read(envelope_bytes: bytes, *, reads_meta: bool = True) -> Envelope:
             _require(all(kinds.FORMS[name](meta[name]) for name in kinds.READ_ALWAYS if name in meta),
                      "an install member that is not of its form")
             _require(artifact == "install.floor" or not (kinds.FLOOR_META & set(meta)), "a floor member off a floor")
+    if install:
+        try:
+            kinds.pair_of(artifact, doc["meta"])     # IS16: both pair members or neither, on a floor or a ceiling
+        except kinds.Refused:
+            _require(False, "a pair member without the other, or off a floor and a ceiling")
     return Envelope(artifact=artifact, body_sha256=doc["body_sha256"], body_size=doc["body_size"],
                     expires=doc["expires"], meta=doc["meta"], not_before=doc["not_before"],
                     policy_sha256=doc["policy_sha256"], release=doc["release"], replaces=doc["replaces"], seq=doc["seq"], stream=stream,

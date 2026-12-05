@@ -148,6 +148,12 @@ def add_parser(subparsers) -> None:
     inst.add_argument('--follows', default=None, metavar='DIR',
                       help='the set this one follows, as this command wrote it; sets replaces and is compared (IS12)')
     inst.add_argument('--ceiling', default=None, metavar='DIR', help='the held ceiling, as this command wrote it (CL3)')
+    inst.add_argument('--pair-seq', type=int, default=None, metavar='SEQ',
+                      help='a floor or a ceiling sent as a bound pair with the other: that set\'s install sequence '
+                           '(IS16)')
+    inst.add_argument('--pair-set', dest='pair_bodies', action='append', default=[], metavar='AS=FILE',
+                      help='with --pair-seq, an artifact of the other set of the pair and its body, repeatable. A floor '
+                           'is held to the pair\'s ceiling and not to --ceiling, and a ceiling holds the pair\'s floor')
     inst.add_argument('--widens', action='store_true', help='say the set allows more than the one it follows')
     inst.add_argument('--yes', action='store_true',
                       help='sign the install change statement for a floor or fallback table the comparator finds '
@@ -865,6 +871,24 @@ def _show_preview(preview: dict, args) -> None:
           else "the controller offers it to every machine at once", file=sys.stderr)
 
 
+def _pair_partner(args, kind: str):
+    """IS16: the other set of a bound pair given by --pair-seq and --pair-set, as a held set of the other kind, or
+    None. `Refused` with `dist:bad-format` for one flag without the other or for a fallback policy."""
+    from prismpath.distribution import install
+    if args.pair_seq is None and not args.pair_bodies:
+        return None
+    if args.pair_seq is None or not args.pair_bodies or kind not in kinds.PAIR_SETS:
+        raise Refused(kinds.BAD_FORMAT, "a bound pair is a floor and a ceiling, each named by --pair-seq and "
+                                        "--pair-set (IS16)")
+    bodies = {}
+    for item in args.pair_bodies:
+        named, _, path = item.partition("=")
+        bodies[named] = _read(path)
+    release = env.install_release_id([(name, canon.sha256_hex(body)) for name, body in bodies.items()])
+    other = install.CEILING if kind == install.FLOOR else install.FLOOR
+    return install.HeldSet(other, args.pair_seq, "", "", release, "", False, {}, {}, bodies)
+
+
 def install_cmd(args) -> int:
     """The sealing tool's install set (section 21). It compares the set with the one it follows and refuses one it
     computes as larger whose `widens` is false, on a `cfs` table by the core image inside it (IS12, H13), and holds
@@ -893,6 +917,12 @@ def install_cmd(args) -> int:
             return _fail(kinds.BAD_FORMAT, "a set holds at least one artifact (--set, --list or --empty)")
         follows = read_set_dir(args.follows) if args.follows else None
         ceiling = read_set_dir(args.ceiling) if args.ceiling else None
+        partner = _pair_partner(args, kind)
+        if partner is not None and kind == install.FLOOR:
+            ceiling = partner                         # IS16: the floor of a pair is held to the pair's ceiling
+        if partner is not None and kind == install.CEILING and not install.inside(args.target, install.HeldSet(
+                kind, args.seq, "", "", "", "", False, {}, {}, bodies), partner.bodies, whole=False):
+            return _fail(install.ABOVE_CEILING, "the pair's floor is above the pair's ceiling (CL3, IS16)")
         real = {name: body for name, body in bodies.items() if name != kinds.NONE}
         if "policy.core" in real:                     # CL4, before CL1: the grammar a ceiling states and a set uses
             check_scope(args.target, kind if kind == install.CEILING else "policy.core", real["policy.core"],
@@ -910,6 +940,9 @@ def install_cmd(args) -> int:
         for name in ("policy.ppt", "cfs.table"):
             if kind == install.FLOOR and name in bodies and args.command_register is not None:
                 metas.setdefault(name, {})["command"] = args.command_register
+        if partner is not None:
+            for name in bodies:                       # IS16: every statement names the other set of the pair
+                metas.setdefault(name, {}).update(pair_seq=partner.seq, pair_release=partner.release)
         larger = install.set_larger(args.target, kind, follows, bodies, _rated(kind, rates))
         if larger is None:                          # H13: a cfs table, by the core image inside it
             larger = widening.compare_release(dict(follows.bodies), real) != widening.NOT_LARGER

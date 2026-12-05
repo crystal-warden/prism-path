@@ -849,6 +849,11 @@ class Staged:
         pairs = [(name, envelope.body_sha256) for name, envelope in self.envelopes.items()]
         return bool(pairs) and env.install_release_id(pairs) == self.release
 
+    def pair(self) -> Optional[Tuple[int, str]]:
+        """IS16: the (`seq`, release id) of the partner this set names as one of a bound pair, or None."""
+        first = next(iter(self.envelopes.values()), None)
+        return None if first is None else kinds.pair_of(self.kind, first.meta)
+
     def held(self) -> HeldSet:
         return HeldSet(self.kind, self.seq, env.set_id(one[0] for one in self.statements.values()),
                        self.policy_sha256, self.release, self.replaces, self.widens, dict(self.statements),
