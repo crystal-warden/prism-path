@@ -706,6 +706,16 @@ Normatively, as follows.
   restrictive value (`unknown`, 0, 63) when the paths disagree, since the dominance check orders only the restrictive
   value below the others. No artifact of a release carries a requirement, so the sealing tool carries them only at the
   defaults every agent PEP runs, and a release can never loosen one.
+
+  The dominance check at compile and seal enforces a declared weaker than order over every bound evidence field in
+  every context, where a value that leaves more worlds open is weaker and must never be decided more permissively than
+  a stronger value in the order refuse below escalate below allow. For `cc_certainty`, `unknown` sits below every
+  other value and `likely` sits below both `none` and `certain`, while `none` and `certain` are not ordered with each
+  other. For `cc_engine_agreement`, every count sits below the next higher count because fewer agreeing engines are
+  weaker, and for `cc_engine_disagreement`, every higher count sits below the next lower count because more disagreeing
+  engines are weaker. For `tests_pass`, `not_run` sits below both `true` and `false` because an unrun suite rules
+  nothing out, while `false` keeps its restrictive position below every other value. Every other evidence field keeps
+  its restrictive value below every other value of its domain.
 - **Domain.** `policy.domain` is reserved, and written it is an error. The domain of a release is the rules
   source's own typed `field.<name>:` lines, which `policy.rules_sha256` already signs, so a second statement of it
   could only repeat them or contradict them. The floor and ceiling per field it was meant to carry bound what a later
