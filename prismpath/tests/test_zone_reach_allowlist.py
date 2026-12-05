@@ -861,3 +861,48 @@ def test_the_journal_line_never_takes_reasons_from_an_earlier_call(world, defaul
     make = {**HOOK_INPUT, "cwd": str(world.project), "tool_name": "Bash", "tool_input": {"command": "make"}}
     second = claude_code.evaluate(make, {"CLAUDE_PROJECT_DIR": str(world.project)}, default, point)
     assert [entry["reason"] for entry in second.zone_unknown] == ["no_path"]
+
+
+# ------------------------------------------------------------------------------------------------ one rule at a time
+SINGLE = [
+    ("a name of an indexed module the index does not hold", "app/wg.py",
+     "from app.other import fresh\n\n\n" + PLAIN1, b1("fresh(token)"), "not_indexed", "app.other.fresh"),
+    ("an import in a function of project code", "app/wa.py", SVC1, b1("from app.other import run as r"),
+     "module_import", "app.other.run"),
+    ("a text that spells a dotted name of the index, handed to outside code", "app/wa.py", SVC1,
+     b1("from zope.dottedname.resolve import resolve", "resolve('app.auth.verify')(token)"), "computed_call",
+     "app.auth.verify"),
+    ("a project module handed to outside code", "app/wa.py", SVC1, b1("from inspect import getmembers",
+                                                                       "getmembers(auth)"), "module_value", "app.auth"),
+]
+
+
+@pytest.mark.parametrize("label,rel,text,new,reason,name", SINGLE, ids=[case[0] for case in SINGLE])
+def test_one_rule_alone_reads_unknown(world, default, label, rel, text, new, reason, name):
+    files = {**G1_FILES, rel: text}
+    _index(world, files)
+    if "fresh" in new:                    # the disk has it; the index, built before, does not
+        (world.project / "app/other.py").write_text(files["app/other.py"] + "\ndef fresh(token):\n    return 1\n")
+        world.db.execute("UPDATE files SET sha256 = ? WHERE file = 'app/other.py'", (hashlib.sha256(
+            (world.project / "app/other.py").read_bytes()).hexdigest(),))
+        world.db.commit()
+    result, point = _edit(world, rel, P1, new, default, PROTECTED1)
+    assert result.reading["zone_reach"] == "unknown"
+    assert {"reason": reason, "name": name, "direction": None} in result.zone_unknown, result.zone_unknown
+
+
+SORTER = {
+    "app/__init__.py": "",
+    "app/auth.py": 'def verify(token):\n    """protected"""\n    return token == "secret"\n',
+    "app/models.py": "from app import auth\n\n\nclass Job:\n    def __lt__(self, other):\n        return auth.verify('lt')\n",
+    "app/work.py": "def plain(token, queue):\n    return token\n",
+}
+
+
+def test_a_method_of_a_value_called_with_no_argument_may_be_outside_code_that_runs_special_methods(world, default):
+    """`queue.sort()` hands the list to outside code, which compares the items (`Job.__lt__`), with no argument."""
+    _index(world, SORTER)
+    result, point = _edit(world, "app/work.py", "    return token", "    queue.sort()\n    return token", default,
+                          ("app.auth.verify",))
+    assert result.reading["zone_reach"] == "unknown"
+    assert {"reason": "special_method", "name": "app.models.Job.__lt__", "direction": "forward"} in result.zone_unknown
