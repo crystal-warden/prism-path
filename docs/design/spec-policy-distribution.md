@@ -2458,10 +2458,15 @@ floor allows. A zone yields to the action floor only where a floor rule names it
 carries `zone_reach`, which is `none`, `protected` or `unknown`, and from this version `zone_name`, the
 one `agent.zones` name the call reaches. `zone_name` is empty when the call reaches none, and when it
 reaches more than one `zone_reach` is `unknown`. A call reaches a zone when its change can alter what the zone's code
-does. That is read from the edit itself in both directions, so the change calls into the zone or the zone calls what it
-changes, and a reference the edit adds counts. An unresolved call in the reach of a `no` answer reads `unknown`, so does
-any engine that disagrees, and under `policy.cc_engine_agreement` of N a `no` needs N engines that agree across its
-reach. For section 9.4 and cause 160 the domain of
+does through calls: the change calls into the zone, or the zone calls what it changes. Data flow is outside the
+reading: a value the zone's code is handed or reads, such as a setting another function returns, is not read, except
+that a store into a module's or class's attribute reads `unknown`. The reading is taken from the edit itself, and
+nothing the edit adds is discounted because the old text held something like it. A `none` stands only when it is sound
+for what the reading covers, and a question that cannot be answered soundly reads `unknown`: an unresolved call in the
+reach of a forward `no`, an unresolved call with no usable name in the zone's own reach, a construct that may run a
+special method, property or descriptor that reaches the zone, an engine that disagrees, and a file an answer rests on
+that changed since it was indexed. Under `policy.cc_engine_agreement` of N a `no` needs N engines that agree across
+its reach. Each `unknown` names its reason on the decision's journal line. For section 9.4 and cause 160 the domain of
 `zone_name` is the empty name and every name an `agent.zones` can hold. A rule tests it only for equality
 with one name, and a rule that tests it in any other way, or names a value that is not a name the zone
 point can read, is refused with `policy:out-of-domain`. The walk of 9.4 needs no list of every name,
