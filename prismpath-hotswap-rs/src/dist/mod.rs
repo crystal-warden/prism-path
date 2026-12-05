@@ -587,8 +587,9 @@ impl ArtifactKind {
             TrustRevocation => Artifact { check: Some(|_, body, _| read_revocation(body).err().map(cause_of)), ..PLAIN },
             TrustRotation => Artifact { check: Some(|_, body, _| read_rotation(body).err().map(cause_of)), ..PLAIN },
             TrustController => Artifact { check: Some(|_, body, _| read_controller(body).err().map(cause_of)), ..PLAIN },
-            InstallFloor => Artifact { meta: |doc| install::read_meta(doc, true), role: INSTALL, ..PLAIN },
-            InstallFallback | InstallCeiling => Artifact { meta: |doc| install::read_meta(doc, false), role: INSTALL, ..PLAIN },
+            InstallFloor => Artifact { meta: |doc| install::read_meta(doc, true, true), role: INSTALL, ..PLAIN },
+            InstallFallback => Artifact { meta: |doc| install::read_meta(doc, false, false), role: INSTALL, ..PLAIN },
+            InstallCeiling => Artifact { meta: |doc| install::read_meta(doc, false, true), role: INSTALL, ..PLAIN },
             InstallTrust => Artifact {
                 check: Some(|_, body, _| install::read_install_trust(body).err().map(cause_of)),
                 role: INSTALL,

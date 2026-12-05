@@ -166,6 +166,8 @@ pub struct SetArgs {
     pub policy: Option<Hex64>,
     pub release: Option<Hex64>,
     pub meta: Option<Value>,
+    /// IS16: the `seq` and release id of the other set of a bound pair, written as `pair_seq` and `pair_release`.
+    pub pair: Option<(i64, Hex64)>,
     pub stream: String,
     pub targets: Vec<TargetKind>,
 }
@@ -184,6 +186,7 @@ impl Default for SetArgs {
             policy: None,
             release: None,
             meta: None,
+            pair: None,
             stream: STREAM.to_string(),
             targets: vec![TargetKind::Host],
         }
@@ -209,6 +212,10 @@ pub fn statement_envelope(kind: ArtifactKind, name: AsName, body: &[u8], args: &
     if kind == FLOOR && name == PPT {
         meta["command"] = json!(args.command.unwrap_or(0));
         meta["layout"] = json!(args.layout.clone().unwrap_or_else(|| h(&layout())).as_str());
+    }
+    if let Some((pair_seq, pair_release)) = &args.pair {
+        meta["pair_seq"] = json!(pair_seq);
+        meta["pair_release"] = json!(pair_release.as_str());
     }
     if let Some((allows, window)) = args.rate {
         meta["rate"] = json!({"allows": allows, "window": window});

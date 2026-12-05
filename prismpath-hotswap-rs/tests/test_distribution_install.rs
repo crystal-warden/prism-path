@@ -2133,3 +2133,243 @@ fn case_344_a_lost_floor_freezes_the_pep_until_a_floor_comes_at_a_new_seq() {
     assert!(!point.pep.installed.floor_lost() && !point.pep.install_status().frozen);
     assert_eq!(stage_release(&mut point, &second, 2).event, "staged");
 }
+
+// ------------------------------------------------------------------ IS16: the bound pair (case 345)
+
+/// The floor table of a pair, which a bounded point's ceiling does not list.
+fn pair_floor() -> Vec<u8> {
+    table(&[vec![(0, EQ, 3), (1, GE, 3), (1, LE, 4)]])
+}
+
+type Statements = Vec<(Vec<u8>, Vec<u8>)>;
+
+/// IS16: the (ceiling, floor) of a bound pair at `at`, the ceiling listing `listed` and the floor holding `floor_body`,
+/// each naming the other by its `seq` and release id.
+fn pair_at(floor_body: &[u8], listed: &[&[u8]], at: i64) -> (Statements, Statements) {
+    let ceiling_body = install::ceiling_body(listed).unwrap();
+    let ceiling_release = install::install_release_id(&[(AsName::PolicyList, h(&ceiling_body))]).unwrap();
+    let floor_release = install::install_release_id(&[(PPT, h(floor_body))]).unwrap();
+    let ceiling = ceiling_set(listed, &SetArgs { pair: Some((at, floor_release)), ..seq(at) });
+    let floor = floor_set(floor_body, &SetArgs { pair: Some((at, ceiling_release)), ..seq(at) });
+    (ceiling, floor)
+}
+
+/// The set ids a point holds of its (ceiling, action floor).
+fn bounds_held(point: &Installer) -> (Option<Hex64>, Option<Hex64>) {
+    let id = |kind: SetKind| point.pep.installed.held(kind).map(|set| set.set_id());
+    (id(SetKind::Ceiling), id(SetKind::Floor))
+}
+
+/// The set id the statements of `set` make once held.
+fn set_id_of(set: &Statements) -> Hex64 {
+    let ids: Vec<Hex64> = set.iter().map(|(sealed, _)| env::envelope_id(env::unseal(sealed).unwrap().0)).collect();
+    install::set_id(ids.iter())
+}
+
+/// The (event, cause, subject) of every record the point made since the last drain.
+fn made(point: &mut Installer) -> Vec<(&'static str, Option<String>, &'static str)> {
+    point.pep.drain().iter().map(|one| point.read(one)).map(|one| (one.event, one.cause.clone(), Installer::entry(&one).subject)).collect()
+}
+
+/// case_345: IS16, IS4, CL3, the `host` half. A host PEP holding GOOD_TABLE as its action floor, a ceiling that lists it
+/// and the release, and the release active, is sent a bound pair, a floor of another table and a ceiling that lists only
+/// that table, the ceiling first and, on another PEP, the floor first. The first set is `staged`, then both are
+/// applied, the ceiling's `install-widened` first and then the floor's, and the active release lapses with
+/// `dist:above-ceiling`. Both new sets are held, and still after a restart.
+#[test]
+fn case_345_a_bound_pair_moves_the_floor_and_the_ceiling_together() {
+    let release = image(5);
+    for (first, tag) in [(CEILING, "345_ceiling_first"), (FLOOR, "345_floor_first")] {
+        let mut point = bounded(tag, &[&release]);
+        assert_eq!(point.commit(&release, &at(1)).event, "committed");
+        point.pep.drain();
+        let floor_body = pair_floor();
+        let (ceiling, floor_set) = pair_at(&floor_body, &[&floor_body], 2);
+        let order = if first == CEILING { [&ceiling, &floor_set] } else { [&floor_set, &ceiling] };
+        for statements in order {
+            point.send(statements);
+        }
+        let events = made(&mut point);
+        assert_eq!(events[0], ("staged", None, first.name()), "{tag}");
+        let rest: Vec<_> = events.into_iter().filter(|one| one.0 != "staged").collect();
+        assert_eq!(
+            rest,
+            vec![
+                ("install-widened", Some("dist:install-widened".to_string()), "install.ceiling"),
+                ("install-widened", Some("dist:install-widened".to_string()), "install.floor"),
+                ("lapsed", Some("dist:above-ceiling".to_string()), "none"),
+            ],
+            "{tag}"
+        );
+        assert!(point.pep.active().is_none(), "{tag}");
+        assert_eq!(point.held(FLOOR), Some(h(&floor_body)), "{tag}");
+        assert_eq!(point.held(CEILING), Some(h(&install::ceiling_body(&[&floor_body]).unwrap())), "{tag}");
+        let held = bounds_held(&point);
+        assert_eq!(held, (Some(set_id_of(&ceiling)), Some(set_id_of(&floor_set))), "{tag}");
+        point.reopen();
+        assert_eq!(bounds_held(&point), held, "{tag}: after a restart");
+        assert!(point.pep.installed.staged.is_empty(), "{tag}");
+    }
+}
+
+/// case_345: IS16, IS4, CL3, the `host` half. The same ceiling and floor sent without pair members are each
+/// `dist:above-ceiling`. A bound pair's ceiling alone is `staged` and never applied, and after a restart the PEP still
+/// holds the old sets.
+#[test]
+fn case_345_each_set_alone_is_above_the_ceiling_and_a_pair_set_alone_is_never_applied() {
+    let release = image(5);
+    let mut point = bounded("345_alone", &[&release]);
+    let held = bounds_held(&point);
+    let floor_body = pair_floor();
+    let plain_ceiling = ceiling_set(&[&floor_body], &seq(2));
+    let plain_floor = floor_set(&floor_body, &seq(2));
+    assert_eq!(point.send(&plain_ceiling).cause.as_deref(), Some("dist:above-ceiling"));
+    assert_eq!(point.send(&plain_floor).cause.as_deref(), Some("dist:above-ceiling"));
+    let (ceiling, _floor) = pair_at(&floor_body, &[&floor_body], 2);
+    assert_eq!(about(&point.send(&ceiling)), ("staged", None));
+    assert_eq!(bounds_held(&point), held);
+    point.reopen();
+    assert_eq!(bounds_held(&point), held, "after a restart");
+    assert_eq!((point.seq_of(CEILING), point.seq_of(FLOOR)), (1, 1));
+}
+
+/// case_345: IS16, CL3, the `host` half. A bound pair whose ceiling does not list its floor is `refused` with
+/// `dist:above-ceiling` for both sets, each with its own subject, and nothing is applied or left staged.
+#[test]
+fn case_345_a_pair_whose_ceiling_does_not_list_its_floor_is_refused_whole() {
+    let release = image(5);
+    let mut point = bounded("345_refused", &[&release]);
+    let held = bounds_held(&point);
+    let floor_body = pair_floor();
+    let (ceiling, floor_set) = pair_at(&floor_body, &[&release], 2);
+    point.send(&ceiling);
+    point.pep.drain();
+    point.send(&floor_set);
+    let refused: Vec<_> = made(&mut point).into_iter().filter(|one| one.0 == "refused").collect();
+    assert_eq!(
+        refused,
+        vec![
+            ("refused", Some("dist:above-ceiling".to_string()), "install.ceiling"),
+            ("refused", Some("dist:above-ceiling".to_string()), "install.floor"),
+        ]
+    );
+    assert_eq!(bounds_held(&point), held);
+    assert!(point.pep.installed.staged.is_empty());
+    point.reopen();
+    assert_eq!(bounds_held(&point), held);
+    assert!(point.pep.installed.staged.is_empty());
+}
+
+/// case_345: IS16, SI4, the `host` half. The apply of a bound pair fails at the first write, the second, the third and
+/// so on until it completes, and after each the PEP is opened again. It holds both old sets or both new ones by set id,
+/// never one of each, and it holds both new ones once the apply is through.
+#[test]
+fn case_345_a_cut_at_any_write_of_a_pair_leaves_both_old_sets_or_both_new_ones() {
+    let release = image(5);
+    let floor_body = pair_floor();
+    let (mut old_seen, mut new_seen) = (false, false);
+    for nth in 1usize.. {
+        let mut point = bounded(&format!("345_cut_{nth}"), &[&release]);
+        assert_eq!(point.commit(&release, &at(1)).event, "committed");
+        let old = bounds_held(&point);
+        let (ceiling, floor_set) = pair_at(&floor_body, &[&floor_body], 2);
+        let new = (Some(set_id_of(&ceiling)), Some(set_id_of(&floor_set)));
+        point.send(&ceiling);
+        install::fault::fail_write("", nth);
+        let mut cut = false;
+        for (sealed, body) in &floor_set {
+            cut |= point.pep.stage(sealed, body).is_err();
+        }
+        let through = install::fault::pending(); // the armed write never came, so the apply had fewer writes
+        install::fault::fail_write("\0never-match", usize::MAX);
+        point.reopen();
+        let after = bounds_held(&point);
+        assert!(after == old || after == new, "cut at write {nth}: {after:?}");
+        assert!(after.0.is_some() && after.1.is_some(), "cut at write {nth}");
+        (old_seen, new_seen) = (old_seen || after == old, new_seen || after == new);
+        if through {
+            assert!(!cut, "no write failed");
+            assert_eq!(after, new, "the apply is through");
+            assert!(nth > 3, "the apply has more writes than {nth}");
+            break;
+        }
+        assert!(nth < 200, "the apply never completes");
+    }
+    assert!(old_seen && new_seen);
+}
+
+/// case_345: IS16, the `host` half. A statement of a pair with `pair_seq` and no `pair_release`, one with
+/// `pair_release` and no `pair_seq`, and a fallback policy that carries both are `dist:bad-format`.
+#[test]
+fn case_345_one_pair_member_alone_or_a_pair_member_on_another_kind_is_bad_format() {
+    let mut point = bounded("345_format", &[&image(5)]);
+    let floor_body = pair_floor();
+    let release = h(b"a release");
+    let sealed = |kind: ArtifactKind, name: AsName, body: &[u8], meta: serde_json::Value| {
+        let args = SetArgs { seq: 2, meta: Some(meta), ..SetArgs::default() };
+        let release_id = install::install_release_id(&[(name, h(body))]).unwrap();
+        let doc = statement_envelope(kind, name, body, &args, &release_id, &h(body));
+        vec![(raw_sealed(&doc, body, &args.signers), body.to_vec())]
+    };
+    let list = install::ceiling_body(&[&floor_body]).unwrap();
+    let mut fields = table_meta(&floor_body);
+    fields["pair_seq"] = json!(2);
+    let mut release_only = table_meta(&floor_body);
+    release_only["pair_release"] = json!(release.as_str());
+    let mut both = table_meta(&floor_body);
+    both["pair_seq"] = json!(2);
+    both["pair_release"] = json!(release.as_str());
+    let attempts = [
+        sealed(CEILING, AsName::PolicyList, &list, json!({"pair_seq": 2})),
+        sealed(FLOOR, PPT, &floor_body, fields),
+        sealed(FLOOR, PPT, &floor_body, release_only),
+        sealed(FALLBACK, PPT, &floor_body, both),
+    ];
+    for (n, attempt) in attempts.iter().enumerate() {
+        assert_eq!(point.send(attempt).cause.as_deref(), Some("dist:bad-format"), "attempt {n}");
+    }
+    assert!(point.pep.installed.staged.is_empty());
+}
+
+/// case_345: IS16, IS13, the `host` half. A host PEP at install threshold 1 takes only provisioned install statements.
+/// Given a bound pair by install provisioning, the ceiling's statements first, it applies both, and given the pair's
+/// ceiling alone it applies nothing. A pair brought with an anchor is applied the same way after the first sets.
+#[test]
+fn case_345_a_pair_by_install_provisioning_is_applied_whole_and_a_ceiling_alone_is_not() {
+    let release = image(5);
+    let floor_body = pair_floor();
+    let first: Statements = {
+        let mut out = ceiling_set(&[&release, &good_table()], &SetArgs { widens: false, ..seq(1) });
+        out.extend(floor_set(&good_table(), &seq(1)));
+        out
+    };
+    let (ceiling, floor_set) = pair_at(&floor_body, &[&floor_body], 2);
+    let new = (Some(set_id_of(&ceiling)), Some(set_id_of(&floor_set)));
+
+    let mut point = Installer::new("345_prov", 1);
+    point.pep.provision_install(&first).unwrap();
+    let old = bounds_held(&point);
+    assert!(old.0.is_some() && old.1.is_some());
+    point.pep.provision_install(&ceiling).unwrap();
+    assert_eq!(bounds_held(&point), old, "the ceiling of a pair alone is not applied");
+    point.reopen();
+    assert_eq!(bounds_held(&point), old, "after a restart");
+    let records: Vec<_> = point.pep.provision_install(&floor_set).unwrap().iter().map(|one| point.read(one).event).collect();
+    assert_eq!(records.iter().filter(|event| **event == "install-widened").count(), 2);
+    assert_eq!(bounds_held(&point), new);
+    point.reopen();
+    assert_eq!(bounds_held(&point), new, "after a restart");
+
+    let mut brought = first.clone();
+    brought.extend(ceiling.clone());
+    let alone = Installer::with("345_anchor_alone", &anchor2(&INSTALL_KEYS, 1, &[], 0), &brought, false);
+    assert_eq!(bounds_held(&alone).0, Some(h_set(&first[..1])), "the ceiling of a pair brought alone is not applied");
+    brought.extend(floor_set.clone());
+    let both = Installer::with("345_anchor_pair", &anchor2(&INSTALL_KEYS, 1, &[], 0), &brought, false);
+    assert_eq!(bounds_held(&both), new);
+}
+
+/// The set id the statements `set` make, as `set_id_of` does.
+fn h_set(set: &[(Vec<u8>, Vec<u8>)]) -> Hex64 {
+    set_id_of(&set.to_vec())
+}

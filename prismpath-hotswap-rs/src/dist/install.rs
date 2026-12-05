@@ -179,17 +179,20 @@ pub struct InstallMeta {
     pub answer_rate: Option<Rate>,
     pub command: Option<i64>,
     pub layout: Option<Hex64>,
+    /// IS16: the `seq` and the release id of the other set of a bound pair, on an action floor and a ceiling only.
+    pub pair: Option<(i64, Hex64)>,
 }
 
 /// E11 for an install kind's `meta`. An `install.trust` has none (`floor` false and no `as`), which the
 /// envelope reader holds it to (IS11).
-pub fn read_meta(doc: Doc, floor: bool) -> Result<Meta, codec::Error> {
+pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Error> {
     let Doc::Obj(members) = doc else { return Err(de::Error::custom("meta is not an object")) };
     if members.is_empty() {
         return Ok(Meta::None); // an install.trust; a set's statement without `as` is refused by the reader
     }
     let mut rest = Vec::new();
     let (mut as_name, mut rate, mut answer_rate, mut command, mut layout) = (None, None, None, None, None);
+    let (mut pair_seq, mut pair_release) = (None, None);
     for (name, value) in members {
         match name.as_str() {
             "as" => as_name = Some(codec::from_doc::<AsName>(value)?),
@@ -203,15 +206,29 @@ pub fn read_meta(doc: Doc, floor: bool) -> Result<Meta, codec::Error> {
                 command = Some(register);
             }
             "layout" if floor => layout = Some(codec::from_doc::<Hex64>(value)?),
+            "pair_seq" if paired => {
+                let seq = codec::from_doc::<i64>(value)?;
+                if !(1..=MAX_SEQ).contains(&seq) {
+                    return Err(de::Error::custom("a pair_seq is 1 to 2^53 minus 1"));
+                }
+                pair_seq = Some(seq);
+            }
+            "pair_release" if paired => pair_release = Some(codec::from_doc::<Hex64>(value)?),
             _ => rest.push((name, value)),
         }
     }
     let as_name = as_name.ok_or_else(|| de::Error::custom("an install statement names its artifact in as"))?;
+    // IS16: both pair members or neither
+    let pair = match (pair_seq, pair_release) {
+        (Some(seq), Some(release)) => Some((seq, release)),
+        (None, None) => None,
+        _ => return Err(de::Error::custom("a bound pair names both pair_seq and pair_release")),
+    };
     let inner = match as_name {
         AsName::Artifact(artifact) => (artifact.row().meta)(Doc::Obj(rest))?,
         AsName::PolicyList | AsName::None => codec::from_doc::<super::NoMeta>(Doc::Obj(rest)).map(|_| Meta::None)?,
     };
-    Ok(Meta::Install(Box::new(InstallMeta { as_name, inner, rate, answer_rate, command, layout })))
+    Ok(Meta::Install(Box::new(InstallMeta { as_name, inner, rate, answer_rate, command, layout, pair })))
 }
 
 /// The install meta of an envelope of an install set's kind.
@@ -486,6 +503,11 @@ impl InstallSet {
                 _ => None,
             })
             .collect()
+    }
+
+    /// IS16: the (`seq`, release id) of the partner this set names as one of a bound pair, or None for a set sent alone.
+    pub fn pair(&self) -> Option<(i64, Hex64)> {
+        self.envelopes.values().next().and_then(install_meta).and_then(|meta| meta.pair.clone())
     }
 
     /// AF8: the signed rate of an action floor, shared by every statement (V10).
@@ -1365,6 +1387,11 @@ pub mod fault {
         ARMED.with(|armed| *armed.borrow_mut() = Some((suffix.to_string(), nth)));
     }
 
+    /// Whether a failure is still armed, so the armed write has not come.
+    pub fn pending() -> bool {
+        ARMED.with(|armed| armed.borrow().is_some())
+    }
+
     pub(crate) fn fails(path: &str) -> bool {
         ARMED.with(|armed| {
             let mut armed = armed.borrow_mut();
@@ -1771,6 +1798,17 @@ impl Installed {
         Ok(())
     }
 
+    /// IS16: drop the staged sets of both kinds of a bound pair in one write.
+    pub fn drop_staged_pair(&mut self) -> Result<(), HostError> {
+        let mut staged = self.staged.clone();
+        staged.remove(&SetKind::Ceiling);
+        staged.remove(&SetKind::Floor);
+        if staged.len() != self.staged.len() {
+            self.save_staged_as(staged)?;
+        }
+        Ok(())
+    }
+
     pub fn drop_staged(&mut self, kind: SetKind) -> Result<(), HostError> {
         if self.staged.contains_key(&kind) {
             let mut staged = self.staged.clone();
@@ -1813,6 +1851,13 @@ impl Installed {
         if let Some((kind, event)) = owed {
             owing.insert(kind, event);
         }
+        self.save_with(record, owing)
+    }
+
+    /// IS16: `save_owed` for a bound pair, one write of the record naming both owed events.
+    pub fn save_owed_pair(&mut self, record: Record, owed: [(SetKind, &'static str); 2]) -> Result<(), HostError> {
+        let mut owing = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
+        owing.extend(owed);
         self.save_with(record, owing)
     }
 
