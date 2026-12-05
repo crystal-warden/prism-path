@@ -220,13 +220,13 @@ def counterexample(loaded, name, value, other, worse):
 
 
 def dominance(loaded, bound) -> List[Tuple[Where, str]]:
-    """The restrictive value of an evidence field must be treated no more permissively than any other value of it:
-    every reading the policy decides at the field's restrictive value it must decide at every other value of the field
-    no stricter, in the order refuse < escalate < allow. Else a point that cannot answer (it reads the restrictive
-    value) would get past a rule written for its answers, as `refuse when cc_certainty == "certain"` lets `unknown`
-    through. Rules over an evidence field must therefore be written as allows (`allow when cc_certainty == "none"`).
-    Walks the policy's finite domain by classes of values, as `monotone` does. One finding for each field, on the
-    field's declaration, naming the first value that is treated more strictly."""
+    """Every evidence field's weaker values must be treated no more permissively than its stronger ones
+    (`catalog.weaker_pairs`, in the order refuse < escalate < allow): every reading the policy decides at a weaker
+    value it must decide at a stronger value no stricter. This covers both the restrictive value (read when the point
+    cannot answer) below every other value and the declared weaker than order per field (`catalog.EVIDENCE_ORDER`).
+    Walks the policy's finite domain by classes of values, checking each distinct pair of classes once so integer
+    fields stay fast. One finding for each field, on the field's declaration, naming the first pair where the weaker
+    value is decided more permissively."""
 
     from prismpath.kernel import domain as kdomain
     found: List[Tuple[Where, str]] = []
@@ -240,19 +240,32 @@ def dominance(loaded, bound) -> List[Tuple[Where, str]]:
             continue
         if name not in names:
             continue
-        values = [members[0] for members in groups[list(names).index(name)]]
+        class_of = {value: index for index, members in enumerate(groups[list(names).index(name)]) for value in members}
+        seen = set()
+        unreadable = False
         bad = None
-        fast = [(value, counterexample(loaded, name, value, have.restrictive,
-                                        lambda at_value, at_other: ORDER[at_value] < ORDER[at_other]))
-                for value in values if value != have.restrictive]
-        if any(one is NotImplemented for _v, one in fast):
+        for weaker, stronger in catalog.weaker_pairs(have):
+            if weaker not in class_of or stronger not in class_of:
+                continue
+            key = (class_of[weaker], class_of[stronger])
+            if key[0] == key[1] or key in seen:
+                continue
+            seen.add(key)
+            one = counterexample(loaded, name, weaker, stronger,
+                                 lambda at_weaker, at_stronger: ORDER[at_weaker] > ORDER[at_stronger])
+            if one is NotImplemented:
+                unreadable = True
+                break
+            if one is not None:
+                bad = (weaker, stronger)
+                break
+        if unreadable:
             found.append((name, UNREADABLE.format(name=name)))
-            continue
-        bad = next((value for value, one in fast if one is not None), None)
-        if bad is not None:
-            found.append((name, f"{name} read as {have.restrictive!r} is decided more permissively than {name} read as "
-                                f"{bad!r}, so a point that cannot answer would get past a rule written for its answers; "
-                                f"write the rules over {name} as allows (refuse < escalate < allow)"))
+        elif bad is not None:
+            weaker, stronger = bad
+            found.append((name, f"{name} read as {weaker!r} is decided more permissively than {name} read as "
+                                f"{stronger!r}, so weaker evidence would get past a rule written for stronger "
+                                f"evidence; write the rules over {name} as allows (refuse < escalate < allow)"))
     return found
 
 
@@ -305,7 +318,6 @@ def check(image: bytes, points: Sequence[str] = ()) -> List[Tuple[Where, str]]:
         return [(None, str(error))]
     bound = {n: e for n, e in evidence.items() if n in declared and n not in known and e.point in domain_points}
     if bound:
-        found.extend(monotone(loaded, bound))
         found.extend(dominance(loaded, bound))
     mismatch = agent_policy.classifier_mismatch(loaded)
     if mismatch is not None:
