@@ -491,6 +491,37 @@ def _fresh_world(world):
                  back_app__b__uses=rests(("app/auth.py", AUTH4), ("app/b.py", B4)))
 
 
+FRESH = [
+    ("uses() calls a.helper, which on disk now calls protected code", "app/a.py",
+     A4.replace("def helper(token):\n    return token", "def helper(token):\n    from app.auth import verify\n"
+                                                         "    return verify(token)"),
+     "    return helper(token)", "    return helper(token)  # x"),
+    ("plain() adds a call to a.lonely, which on disk now calls protected code", "app/a.py",
+     A4.replace("def lonely(token):\n    return token", "def lonely(token):\n    from app.auth import verify\n"
+                                                         "    return verify(token)"),
+     "def plain(token):\n    return token", "def plain(token):\n    from app.a import lonely\n    return lonely(token)"),
+    ("plain() after the protected file on disk came to call it", "app/auth.py",
+     AUTH4.replace("    return check(token)", "    from app.b import plain\n    return check(plain(token))"),
+     "def plain(token):\n    return token", "def plain(token):\n    return 'secret'"),
+]
+
+
+@pytest.mark.parametrize("label,changed,text,old,new", FRESH, ids=[case[0] for case in FRESH])
+def test_an_answer_resting_on_a_file_that_changed_on_disk_reads_unknown_cached_or_not(world, default, label, changed,
+                                                                                       text, old, new):
+    _fresh_world(world)
+    hook = _edit(world, "app/b.py", old, new)
+    assert _run(world, _point(world, protected=("app.auth.verify",), confined=True), hook,
+                default).reading["zone_reach"] == "none"
+    (world.project / changed).write_text(text)                           # not indexed again
+    for keep in (False, True):                                           # asked, then from the cache
+        point = _point(world, protected=("app.auth.verify",), confined=True, keep_cache=keep)
+        result = _run(world, point, hook, default)
+        assert result.reading["zone_reach"] == "unknown", (label, keep)
+        assert {"reason": "stale_closure", "name": changed, "direction": None} in result.zone_unknown
+    assert point.stats["cached"] is True
+
+
 def test_a_binding_does_not_outlive_the_call_it_was_bound_for(world, default):
     _fresh_world(world)
     point = _point(world, protected=("app.auth.verify",))

@@ -10,7 +10,8 @@ asked whether the protected reach could run a function of its name (`reaches --r
 the added code may name, or whose attribute it stores, is asked both ways. `_judge` lists what else reads `unknown`. A
 `none` stands only when it is sound for the calls the point reads: any question that cannot be answered soundly reads
 `unknown`, with its reason from `UNKNOWN_REASONS` and the question that caused it, in `stats["unknown_because"]` and
-`unknown_log` (which the hook puts on the decision's journal line).
+`unknown_log` (which the hook puts on the decision's journal line). A `none` also needs every file its answers rest on
+(`files` in `reaches --json`) to be, on the disk, the version the index holds, checked on every call and never cached.
 
 The point supplies `zone_reach` and, as fields of its own, `cc_certainty`, `cc_engine_agreement` and
 `cc_engine_disagreement`: Context Cloud's answer before the policy's requirements are applied, how many other engines
@@ -107,6 +108,7 @@ UNKNOWN_REASONS = (
     "required_certainty",         # an answer weaker than the policy's required certainty
     "timeout",                    # Context Cloud did not answer within the budget
     "cc_failed",                  # Context Cloud failed, or said something the point cannot read or that is too old
+    "stale_closure",              # a file an answer rests on is not, on the disk, the version the index holds
 )
 ATTRIBUTE_HOOKS = ("__getattr__", "__getattribute__", "__setattr__", "__delattr__", "__get__", "__set__", "__delete__")
 _CAPS = {"certain": 2, "likely": 1, "unknown": 0}
@@ -926,7 +928,8 @@ class ContextCloudZones:
         values, and a stored attribute that an unresolved call in the protected reach names reads `unknown`. A change
         outside every function, a changed special method or decorated function, an added call through a value or by a
         computed name, a store into the program's own tables or a module's attribute, and a changed function the index
-        does not hold read `unknown`."""
+        does not hold read `unknown`. A `none` stands only when every file each answer rests on is, on the disk, the
+        version the index holds."""
         symbols = facts.symbols
         if reading.outside:
             self._because("outside_function")
@@ -1049,7 +1052,29 @@ class ContextCloudZones:
             return best, complete, agreement, disagreement, disagreements
         if incomplete or best == "unknown" or because:
             return "unknown", True, 0, MAX_ENGINES if incomplete else disagreement, disagreements
+        stale = self._stale([a for a in valid if a.certainty == "none"])
+        if stale:
+            self._because("stale_closure", stale)
+            return "unknown", True, 0, disagreement, disagreements
         return "none", True, min((a.agree for a in valid), default=0), disagreement, disagreements
+
+    def _stale(self, answers: Iterable[_Answer]) -> str:
+        """The first file one of `answers` rests on that is not, on the disk, the version the index holds ('' when
+        each is). Read on every call, never from the cache: an approved edit or the owner's own changes a file that an
+        answer cached earlier rests on."""
+        seen: Dict[str, str] = {}
+        for answer in answers:
+            for rel, sha in answer.info.get("files", ()):
+                if rel not in seen:
+                    try:
+                        path = Path(os.path.realpath(self.project / rel))
+                        path.relative_to(self.project)
+                        seen[rel] = _sha256(path.read_bytes())
+                    except (OSError, ValueError):
+                        seen[rel] = ""
+                if seen[rel] != sha:
+                    return rel
+        return ""
 
     def warm(self, files: Optional[Iterable[str]] = None, budget_s: float = 600.0) -> Dict[str, str]:
         """Every function of the index (or of `files`, relative paths) asked both ways and cached, so a hook later
