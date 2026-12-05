@@ -1573,62 +1573,54 @@ def run_c_mid_cuts(
     max_writes: int = 5,
 ) -> List[dict]:
     """Test mid-sequence failed writes (`wfailat`) and power cuts (`stop`) on C (`host_check`) against H0/H1."""
+    findings: List[dict] = []
+    for case_idx, (seed_name, steps, target) in enumerate(sample_mid_sequences(seed, count)):
+        findings += c_mid_cut_case(host_check, root / f"c_mid_{case_idx}", seed_name, steps, target,
+                                   max_writes=max_writes)
+    return findings
+
+
+def c_mid_cut_case(host_check: Path, work: Path, seed_name: str, steps: Sequence[str], target: int, *,
+                   max_writes: int = 5) -> List[dict]:
+    """One case of `run_c_mid_cuts`: event `target` of `steps` after the seed `seed_name`, with a failed write at each
+    count from 1 to `max_writes` and a power cut after each count of part writes from 0 to `max_writes` less one."""
     from prismpath.tests import test_distribution_c as C
     findings: List[dict] = []
-    cases = sample_mid_sequences(seed, count)
-    for case_idx, (seed_name, steps, target) in enumerate(cases):
-        work = root / f"c_mid_{case_idx}"
-        shutil.rmtree(work, ignore_errors=True)
-        ctx = run_sequence(work, "mesh", seed_name, steps, probe_end=False)
-        doc = ctx.wire_document(seed_name)
-        shutil.rmtree(work, ignore_errors=True)
-        ev_idx = len(SEEDS[seed_name]) + target
-        if ev_idx >= len(doc["events"]) - 1:
-            continue
-        events = doc["events"]
-        all_lines, _ = c_lines_of(doc)
-        a_lines, _ = c_lines_of(dict(doc, events=events[:ev_idx]))
-        b_lines, _ = c_lines_of(dict(doc, events=events[:ev_idx + 1]))
-        ev_lines, rest_lines = b_lines[len(a_lines):], all_lines[len(b_lines):]
-        if not ev_lines:
-            continue
-        old_ops = _old_set_probe_ops(doc, ev_idx)
-        h1 = _c_observe_mid(host_check, doc, all_lines, old_ops)
-        h0 = _c_observe_mid(host_check, doc, a_lines + rest_lines, old_ops)
-        dom_here = _dom_at_event(doc, ev_idx)
-        restart_lines = [f"domain {doc['doms'][dom_here]}", f"restart {C.N}"]
+    shutil.rmtree(work, ignore_errors=True)
+    ctx = run_sequence(work, "mesh", seed_name, steps, probe_end=False)
+    doc = ctx.wire_document(seed_name)
+    shutil.rmtree(work, ignore_errors=True)
+    ev_idx = len(SEEDS[seed_name]) + target
+    if ev_idx >= len(doc["events"]) - 1:
+        return findings
+    events = doc["events"]
+    all_lines, _ = c_lines_of(doc)
+    a_lines, _ = c_lines_of(dict(doc, events=events[:ev_idx]))
+    b_lines, _ = c_lines_of(dict(doc, events=events[:ev_idx + 1]))
+    ev_lines, rest_lines = b_lines[len(a_lines):], all_lines[len(b_lines):]
+    if not ev_lines:
+        return findings
+    old_ops = _old_set_probe_ops(doc, ev_idx)
+    h1 = _c_observe_mid(host_check, doc, all_lines, old_ops)
+    h0 = _c_observe_mid(host_check, doc, a_lines + rest_lines, old_ops)
+    dom_here = _dom_at_event(doc, ev_idx)
+    restart_lines = [f"domain {doc['doms'][dom_here]}", f"restart {C.N}"]
 
-        # Mid-sequence failed write (`wfailat <k>`): continue on the same running PEP.
-        for k in range(1, max_writes + 1):
-            pre = a_lines + [f"wfailat {k}"] + ev_lines + ["wfailat 0"] + rest_lines
-            got = _c_observe_mid(host_check, doc, pre, old_ops)
-            for label in h1:
-                for what, detail in judge_mid_observation(got[label], h0[label], h1[label]):
-                    findings.append({
-                        "kind": "c",
-                        "seed": seed_name,
-                        "steps": steps,
-                        "where": f"{events[ev_idx]['event']}@{ev_idx} wfailat {k}",
-                        "label": label,
-                        "what": what,
-                        "detail": detail,
-                    })
+    def judge(pre: List[str], where: str) -> None:
+        got = _c_observe_mid(host_check, doc, pre, old_ops)
+        for label in h1:
+            for what, detail in judge_mid_observation(got[label], h0[label], h1[label]):
+                findings.append({"kind": "c", "seed": seed_name, "steps": list(steps), "where": where,
+                                 "label": label, "what": what, "detail": detail})
 
-        # Mid-sequence power cut (`stop <k>`): restart in the event's build domain, then play the tail clean.
-        for k in range(0, max_writes):
-            pre = a_lines + [f"stop {k}"] + ev_lines + restart_lines + rest_lines
-            got = _c_observe_mid(host_check, doc, pre, old_ops)
-            for label in h1:
-                for what, detail in judge_mid_observation(got[label], h0[label], h1[label]):
-                    findings.append({
-                        "kind": "c",
-                        "seed": seed_name,
-                        "steps": steps,
-                        "where": f"{events[ev_idx]['event']}@{ev_idx} stop {k}",
-                        "label": label,
-                        "what": what,
-                        "detail": detail,
-                    })
+    # Mid-sequence failed write (`wfailat <k>`): continue on the same running PEP.
+    for k in range(1, max_writes + 1):
+        judge(a_lines + [f"wfailat {k}"] + ev_lines + ["wfailat 0"] + rest_lines,
+              f"{events[ev_idx]['event']}@{ev_idx} wfailat {k}")
+    # Mid-sequence power cut (`stop <k>`): restart in the event's build domain, then play the tail clean.
+    for k in range(0, max_writes):
+        judge(a_lines + [f"stop {k}"] + ev_lines + restart_lines + rest_lines,
+              f"{events[ev_idx]['event']}@{ev_idx} stop {k}")
     return findings
 
 

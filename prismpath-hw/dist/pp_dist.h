@@ -698,6 +698,7 @@ typedef struct {
     pp_install_view install_view; /* what pp_pep_view points the verifier at */
     int message;              /* the statement being staged came in a message (IS4), not by provisioning */
     int stood_out;            /* an install set applied by the last call stood out (IS12) */
+    int prior_mark;           /* SI4, IS10: the ceiling mark of the install part the witness names as the prior one */
     int record_lost;          /* IS10: no copy of the install record reads */
     int domain_lost;          /* P4, CL4: the record read is of another domain, held without its sets */
     int set_lost[PP_SETS];    /* IS10: a set the record names that no copy holds */

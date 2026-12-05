@@ -1901,15 +1901,27 @@ static void pp_install_digest(pp_durable *d, uint8_t out[32]) {
 /* Write `parts`, the anchor part with its witness signed again (SI2). A write of the install part is between two
  * writes of the witness (SI4): the first names the new install part, the one it replaces and the floors raised to its
  * sequences, and the second clears the one it replaced. A witness write that does not take leaves the witness in
- * memory as the store holds it. */
-static int pp_persist(pp_pep_machine *pep, int parts) {
+ * memory as the store holds it. The ceiling mark goes with the install part it was set beside (IS10): while the first
+ * witness names both, the anchor part keeps `prior_mark`, the mark of the one it replaces, as its second bit, and a
+ * start takes the mark of the install part that reads (pp_open_witness). So the install part write is the one commit
+ * point of a provisioning, and a power cut never leaves the old record beside the new mark. */
+static int pp_persist_marked(pp_pep_machine *pep, int parts, int prior_mark);
+
+static int pp_persist(pp_pep_machine *pep, int parts) { return pp_persist_marked(pep, parts, pep->d.ceiling_mark); }
+
+static int pp_persist_marked(pp_pep_machine *pep, int parts, int prior_mark) {
     pp_durable *d = &pep->d;
     if (!(parts & (PP_PART_ANCHOR | PP_PART_INSTALL)) || !d->provisioned || !d->setting_reads)
         return pp_persist_raw(pep, parts);
+    static const uint8_t zero[32];
     pp_witness before = d->witness;
+    int mark = d->ceiling_mark, failed;
     if (!(parts & PP_PART_INSTALL)) {
+        if (memcmp(d->witness.prior, zero, 32) != 0) d->ceiling_mark = (mark & 1) | ((pep->prior_mark & 1) << 1);
         pp_witness_sign(pep);
-        if (pp_persist_raw(pep, parts) == 0) return 0;
+        failed = pp_persist_raw(pep, parts) != 0;
+        d->ceiling_mark = mark;
+        if (!failed) return 0;
         d->witness = before;
         return 1;
     }
@@ -1924,9 +1936,17 @@ static int pp_persist(pp_pep_machine *pep, int parts) {
             if (d->install.sets[k].seq > d->witness.floors[k]) d->witness.floors[k] = d->install.sets[k].seq;
         if (d->install.trust_seq > d->witness.floors[3]) d->witness.floors[3] = d->install.trust_seq;
     }
+    int kept_prior_mark = pep->prior_mark;
+    if (memcmp(d->witness.prior, zero, 32) != 0) {
+        if (memcmp(d->witness.prior, before.prior, 32) != 0) pep->prior_mark = prior_mark & 1;
+        d->ceiling_mark = (mark & 1) | ((pep->prior_mark & 1) << 1);
+    }
     pp_witness_sign(pep);
-    if (pp_persist_raw(pep, PP_PART_ANCHOR) != 0) {
+    failed = pp_persist_raw(pep, PP_PART_ANCHOR) != 0;
+    d->ceiling_mark = mark;
+    if (failed) {
         d->witness = before;
+        pep->prior_mark = kept_prior_mark;
         return 1;
     }
     if (pp_persist_raw(pep, parts & ~PP_PART_ANCHOR) != 0) return 1; /* the prior install part stays named */
@@ -2455,11 +2475,17 @@ static void pp_open_witness(pp_pep_machine *pep) {
         memset(&d->witness, 0, sizeof d->witness);
         d->install_reads = d->has_install = 0; /* nothing the witness does not name is believed */
     }
+    int marks = d->ceiling_mark;
+    d->ceiling_mark = marks != 0; /* IS10: a mark of no install part that reads is the more careful one */
     if (!d->setting_reads) return;
     uint8_t digest[32];
     pp_install_digest(d, digest);
-    int named = memcmp(digest, d->witness.record, 32) == 0 ||
-                (memcmp(d->witness.prior, zero, 32) != 0 && memcmp(digest, d->witness.prior, 32) == 0);
+    int is_record = memcmp(digest, d->witness.record, 32) == 0;
+    int is_prior = memcmp(d->witness.prior, zero, 32) != 0 && memcmp(digest, d->witness.prior, 32) == 0;
+    int named = is_record || is_prior;
+    if (d->install_reads && is_record) d->ceiling_mark = marks & 1; /* SI4, IS10: the mark of the part that reads */
+    else if (d->install_reads && is_prior) d->ceiling_mark = (marks >> 1) & 1;
+    pep->prior_mark = (marks >> 1) & 1; /* kept while the witness names a prior install part */
     if (!d->install_reads && memcmp(d->witness.record, zero, 32) != 0) d->install_mark = 1;
     if (d->install_reads && !named) {
         d->install_reads = d->has_install = 0;
@@ -2989,7 +3015,7 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
      * part, so no statement staged in the old domain is read beside the new record after a cut */
     int sets_first = over_another_domain ? pp_persist(pep, PP_PART_SET_FLOOR | PP_PART_SET_FALLBACK | PP_PART_SET_CEILING)
                                          : 0;
-    if (sets_first != 0 || pp_persist(pep, PP_PARTS) != 0) {
+    if (sets_first != 0 || pp_persist_marked(pep, PP_PARTS, ceiling_marked) != 0) {
         /* AF8, OP3, P1: a provisioning whose state did not save is not acted on. What the store holds is not what
          * the PEP now holds, so it is locked, stages nothing it brought, and the cause says why */
         pep->locked = 1;

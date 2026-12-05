@@ -277,6 +277,57 @@ def test_rust_mid_sequence_fails_sample(rust_cargo, tmp_path):
     assert not findings, _format_mid_findings(seed, "Rust mid-fail", findings)
 
 
+# Seed 99 of the PR sample: a provisioning whose install keys share none with the old ones, over a PEP whose ceiling
+# was lost to another domain, cut by a power loss after each count of its part writes.
+DISJOINT_OVER_LOST = ("moved", ["prov_disjoint", "ceil_narrow", "rel_over"], 0)
+
+
+@pytest.mark.cross_language
+def test_c_a_disjoint_provisioning_cut_at_any_write_keeps_a_lost_ceiling_lost(host_check, tmp_path):
+    """A cut at any part write of the provisioning leaves the C core in the old state or the new one, so the ceiling it
+    lost stays lost or bound and no release outside it commits (IS10, SI4)."""
+    seed_name, steps, target = DISJOINT_OVER_LOST
+    findings = E.c_mid_cut_case(host_check, tmp_path / "c_mid_99", seed_name, steps, target, max_writes=20)
+    assert not findings, _format_mid_findings(99, "C mid-cut", findings)
+
+
+@pytest.mark.cross_language
+def test_c_a_disjoint_provisioning_cut_at_any_write_takes_no_ceiling_of_the_old_keys_unsigned(host_check, tmp_path):
+    """After a cut at any part write of that provisioning, a ceiling the old install keys signed at a new `seq` with
+    `widens` false, listing an image outside every ceiling applied, is refused, and a release of that image does not
+    commit. Whole, the provisioning makes it `sig:revoked-key`, and skipped, the lost ceiling makes it
+    `dist:widening-unsigned` (IS10, IS12)."""
+    from prismpath.distribution import install, kinds
+    seed_name, steps, _target = DISJOINT_OVER_LOST
+    ctx = E.run_sequence(tmp_path / "run", "mesh", seed_name, steps[:1], probe_end=False)
+    doc = ctx.wire_document(seed_name)
+    events, at = doc["events"], len(E.SEEDS[seed_name])
+    before, _ = E.c_lines_of(dict(doc, events=events[:at]))
+    upto, _ = E.c_lines_of(dict(doc, events=events[:at + 1]))
+    provisioning = upto[len(before):]
+    restart = [f"domain {doc['doms'][E._dom_at_event(doc, at)]}", f"restart {C.N}"]
+    base = E.run_sequence(tmp_path / "base", "mesh", seed_name, [], probe_end=False)
+    base.point.install_keys = base._keys()
+    wide = {kinds.POLICY_LIST: install.ceiling_body([E.cached_image(n) for n in E.CEIL] + [E.cached_image(E.OVER)])}
+    (sealed, body), = base.point.install_set(E.CEILING, wide, base._next_set_seq(E.CEILING), widens=False,
+                                              replaces="")
+    over = [f"stage {op['sealed']} {op['body'] or '-'} {C.N}" if op["op"] == "stage"
+            else f"commit {C.S} {op['seq']} {op['policy']} 0 0 {C.N}" for op in E._over_probe_ops("mesh", 40)[:3]]
+    tail = [f"stage {sealed.hex()} {body.hex()} {C.N}", *over]
+
+    def answers(lines):
+        raw, err = E.c_run(host_check, lines + tail)
+        assert raw is not None, err
+        return [E.c_ecs(line) for line in raw[-len(tail):]]
+
+    assert any("dist:widening-unsigned" in one for one in answers(before)[0]), answers(before)
+    assert any("sig:revoked-key" in one for one in answers(before + provisioning)[0])
+    for k in range(0, 20):
+        got = answers(before + [f"stop {k}"] + provisioning + restart)
+        assert not any(one.startswith("install-") for one in got[0]), (k, got)
+        assert not any(one.startswith("committed") for step in got[1:] for one in step), (k, got)
+
+
 @pytest.mark.checkpoint
 @pytest.mark.parametrize("kind", ["host", "mesh"])
 def test_python_mid_sequence_cuts_checkpoint(tmp_path, kind):
