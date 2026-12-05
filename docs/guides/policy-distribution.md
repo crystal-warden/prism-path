@@ -30,14 +30,17 @@ revoked, not aborted.
 prismpath swap keygen --out owner/        # the authority key, which stays with the owner
 prismpath ledger keygen --out controller/ # the controller's instance key
 prismpath ledger keygen --out pep/        # one instance key per PEP
+prismpath swap keygen --out install1/ --name install1   # an install key, which signs the bounds (section 9)
 ```
 
-The trust anchor names the authority public keys, the target kind and the stream. The owner writes it once
+The trust anchor names the authority public keys, the controller key, the install keys, the target kind and the
+stream. The owner writes it once
 and gives the same file to the controller and to each PEP of that stream. It prints the fingerprint the
 operator of each PEP confirms.
 
 ```bash
-prismpath dist anchor --pub owner/authority.pub --target host --stream web/prod --out anchor.json
+prismpath dist anchor --pub owner/authority.pub --controller controller/instance.pub \
+    --install-pub install1/install1.pub --target host --stream web/prod --out anchor.json
 ```
 
 ## 3. A first release
@@ -52,11 +55,15 @@ prismpath dist serve --dir ctl --key controller/instance.key --listen 127.0.0.1:
 ```
 
 On each PEP, provision the anchor and confirm its fingerprint with the owner by a channel the network does
-not control (P2). The PEP follows no stream until the fingerprint is confirmed.
+not control (P2). The PEP follows no stream until the fingerprint is confirmed. It takes no release until it
+holds a ceiling, and an action floor where its layout labels a command field, so the engineer seals them first
+(section 9) and the PEP takes them with the anchor.
 
 ```bash
+prismpath dist install --kind ceiling --list policy.ppt --stream web/prod --seq 1 --target host \
+    --key install1/install1.key --yes --out ceiling
 prismpath dist pep provision --state pep-state --key pep/instance.key --anchor anchor.json \
-    --qualification qualification.json
+    --qualification qualification.json --install ceiling
 prismpath dist pep provision --state pep-state --key pep/instance.key --confirm <fingerprint>
 prismpath dist pep poll --state pep-state --key pep/instance.key --url http://127.0.0.1:8471
 ```
@@ -278,7 +285,7 @@ The controller offers the trust statements a PEP lacks before any release, and i
 An agent home follows a stream the same way. The home holds its instance key and no authority key.
 
 ```bash
-prismpath agent init --follow web/agents --anchor anchor.json
+prismpath agent init --follow web/agents --anchor anchor.json --install ceiling --install floor
 prismpath agent init --follow web/agents --confirm <fingerprint> --yes
 prismpath dist pep poll --kind agent --state ~/.config/prismpath/agent --key ~/.config/prismpath/agent/instance.key \
     --url http://127.0.0.1:8471
@@ -301,7 +308,8 @@ own. The owner's authority key never signs one.
 | Fallback policy | What the machine decides by when no release is active | After a lapse, a revocation or a ceiling that removes the release, and while locked |
 | Ceiling | What no release, floor or fallback policy may allow | Checked when a release, floor or fallback policy is staged, and again at every start and tick |
 
-A machine with none of the three refuses when it has no release, as before. Each set has its own `seq`, and
+A machine takes no release until it holds a ceiling, and an action floor where its layout labels a command
+field. One with no fallback policy refuses when it has no release, as before. Each set has its own `seq`, and
 a lower or equal one is refused as a release is (IS6).
 
 Name the install keys, and the operator keys of section 11, in the anchor when you write it. The PEP prints the
@@ -309,16 +317,18 @@ envelope ids of the install statements it came with beside the anchor's fingerpr
 tells the controller them.
 
 ```bash
-prismpath dist anchor --pub owner/authority.pub --target mesh --stream site/mesh \
-    --install-pub install1/install1.pub --install-pub install2/install2.pub --install-threshold 2 \
-    --out anchor.json
+prismpath dist anchor --pub owner/authority.pub --controller controller/instance.pub --target mesh \
+    --stream site/mesh --install-pub install1/install1.pub --install-pub install2/install2.pub \
+    --install-threshold 2 --out anchor.json
 prismpath dist enroll --dir ctl --key controller/instance.key --pub pep/instance.pub --anchor anchor.json \
     --install <envelope id> --group mesh
 ```
 
 `dist install --kind floor`, `--kind fallback` and `--kind ceiling` seal a set. A floor or fallback policy for a
 table kind takes `--set policy.ppt=table.ppt` and `--qualification`, a ceiling takes `--list table.ppt` for each
-table it holds, and `--empty` withdraws the held set. A floor may carry `--rate ALLOWS/WINDOW`, the most
+table it holds, and `--empty` withdraws the held fallback policy. A floor and a ceiling sent as a bound pair,
+each naming the other with `--pair-seq` and `--pair-set`, are applied together, which is how a field set changes.
+A floor may carry `--rate ALLOWS/WINDOW`, the most
 overrides it may make in a window, and `--answer-rate` for the operator's answers. `--follows DIR` names the set
 this one replaces and `--widens` says it allows more. A set that allows more is held by the controller with
 `dist:install-widened` until someone acknowledges it by the envelope ids of its statements.
@@ -345,7 +355,7 @@ restarts or the authority names a new key with a `trust.controller` statement (K
 
 ```bash
 prismpath dist anchor --pub owner/authority.pub --target host --stream web/prod \
-    --controller controller/instance.pub --fresh 3600 --out anchor.json
+    --controller controller/instance.pub --install-pub install1/install1.pub --fresh 3600 --out anchor.json
 ```
 
 `--fresh` turns freshness on. A PEP with it lapses with `dist:expired` when it has seen no fresh controller

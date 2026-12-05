@@ -163,7 +163,7 @@ on the policy it began with, so start a new Claude Code session after you switch
 
 To hand the same policy to several machines, seal it into a policy stream instead
 ([policy-distribution.md](policy-distribution.md)) and have each one follow the stream with
-`prismpath agent init --follow`.
+`prismpath agent init --follow`, given its ceiling and action floor with `--install`.
 
 ## The classifier
 
