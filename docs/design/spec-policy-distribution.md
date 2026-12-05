@@ -2148,8 +2148,14 @@ start, at V11, at the sealing tool and at the controller.
 | 340 | An `agent` home's action floor is replaced in the middle of a session, then the hook and the MCP proxy ask it | each answered by the new floor in its own run, and the file records only answers in force | SI11, AF1 | P |
 | 341 | An `agent` home's egress floor allows a host with no rate, then its receipt cannot be written, and the MCP proxy's floor cannot be asked | the receipt names the host, then the tunnel refused and the call refused, never decided by the release unseen | SI11, AF1 | P |
 | 342 | An `agent` home that follows a stream answers a call on its action floor and ends the session, then its floor run is verified by `prismpath agent verify` and the Rust core evidence verifier, and so are copies whose attestation the authority keys signed in place of the install keys and whose statement another install key signed | the floor run sealed with the floor's install statement as its attestation and reported verified, then each copy refused | SI10, RC4 | P R |
+| 346 | An `agent` PEP whose zone protects a function is asked for an Edit to a function the protected one calls, and for an Edit to a function that calls the protected one | `zone_reach` `protected` for both, never `none`, and each escalated by `agent_default` | AF1 | P |
+| 347 | An `agent` PEP whose zone protects a function is asked for an Edit that adds a call to it inside a function that reached nothing before the edit | `zone_reach` `protected` from the edit's own text, never `none`, and escalated | AF1 | P |
+| 348 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` with one unresolved call in its reach | `zone_reach` `unknown`, never `none`, and escalated | AF1 | P |
+| 349 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` and one other engine disagrees with a call in its reach | `zone_reach` and `cc_certainty` `unknown`, `cc_engine_disagreement` 1 with the disagreeing engine in the evidence, and escalated | AF1 | P |
+| 350 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` with no second engine, under `policy.cc_engine_agreement` 2 and then 1 | `zone_reach` `unknown` and escalated under 2, then `none` and allowed under 1 | AF1 | P |
+| 351 | An `agent` PEP answers `no` for a file from its cache, then the file changes on disk and is not indexed again | `none` from the cache, then `unknown` for the changed file, never the cached `none` | AF1 | P |
 
-Cases 311 to 321 are specified and not yet built. Cases 326 to 341 are the state integrity of section 21.8, and each
+Cases 311 to 321 are specified and not yet built. Cases 346 to 351 are what reaching a zone means (AF1). Cases 326 to 341 are the state integrity of section 21.8, and each
 stays on the open list until every implementation its row names has its tests. The trace test keeps them on an open cases list that only shrinks, and a case leaves it when every implementation its row names has tests for it.
 
 ## 21. The action floor, the fallback policy and the ceiling
@@ -2451,7 +2457,11 @@ profile from the policy in force and the floor's together, so the sandbox never 
 floor allows. A zone yields to the action floor only where a floor rule names it. The reading of an `agent` call
 carries `zone_reach`, which is `none`, `protected` or `unknown`, and from this version `zone_name`, the
 one `agent.zones` name the call reaches. `zone_name` is empty when the call reaches none, and when it
-reaches more than one `zone_reach` is `unknown`. For section 9.4 and cause 160 the domain of
+reaches more than one `zone_reach` is `unknown`. A call reaches a zone when its change can alter what the zone's code
+does. That is read from the edit itself in both directions, so the change calls into the zone or the zone calls what it
+changes, and a reference the edit adds counts. An unresolved call in the reach of a `no` answer reads `unknown`, so does
+any engine that disagrees, and under `policy.cc_engine_agreement` of N a `no` needs N engines that agree across its
+reach. For section 9.4 and cause 160 the domain of
 `zone_name` is the empty name and every name an `agent.zones` can hold. A rule tests it only for equality
 with one name, and a rule that tests it in any other way, or names a value that is not a name the zone
 point can read, is refused with `policy:out-of-domain`. The walk of 9.4 needs no list of every name,

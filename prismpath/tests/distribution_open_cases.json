@@ -9,5 +9,11 @@
   "318": "agent reset (C15) is not built in Python",
   "319": "xdp reset (C15) is not built in Python",
   "320": "reconcile deadline across a restart (C14) is not built in Python or Rust",
-  "321": "leaving contained (C16) is not built in Python or Rust"
+  "321": "leaving contained (C16) is not built in Python or Rust",
+  "346": "what reaching a zone means (AF1) is specified ahead of zone_reach_build",
+  "347": "what reaching a zone means (AF1) is specified ahead of zone_reach_build",
+  "348": "what reaching a zone means (AF1) is specified ahead of zone_reach_build",
+  "349": "what reaching a zone means (AF1) is specified ahead of zone_reach_build",
+  "350": "what reaching a zone means (AF1) is specified ahead of zone_reach_build",
+  "351": "what reaching a zone means (AF1) is specified ahead of zone_reach_build"
 }

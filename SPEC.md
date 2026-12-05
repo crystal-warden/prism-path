@@ -672,18 +672,22 @@ Normatively, as follows.
   and the sealing tool and an agent home refuse a manifest whose `policy.points` names more or fewer. A policy built so
   from its image alone is held to the same check of its rules over evidence fields (below) as the compile holds it.
 - **Context Cloud certainty.** The `contextcloud` point supplies three fields besides `zone_reach`. `cc_certainty` is
-  `none`, `likely`, `certain` or `unknown`: Context Cloud's strongest answer over the file's functions (`certain` for a
-  file that defines protected code). It reads `unknown` on every error, a missing or stale index, an untrusted program
+  `none`, `likely`, `certain` or `unknown`: Context Cloud's strongest answer over what the edit changes, in both
+  directions (`certain` for a file that defines protected code). That is read from the edit itself. The functions its
+  changed lines fall in are asked whether they reach the protected set and whether the protected set reaches them, and
+  so is every reference the edit adds. A `no` with an unresolved call in its reach (`unknown_calls_in_reach`), a change
+  outside every function, a changed special method or decorated function, and a write whose text the point is not
+  handed read `unknown`. It reads `unknown` on every error, a missing or stale index, an untrusted program
   or index, a bad requirement, and when the answer is incomplete: a function timed out or errored and no function was
   `certain`, which includes a `likely` beside a function that did not answer (that function could have been `certain`).
   `zone_reach` still reads such a `likely` as `likely` does, so the default is unchanged, and only a complete answer is
   cached. `cc_engine_agreement` is `int min=0 max=63`, the number of engines other than Context Cloud that agree with
-  the answer (`engines_agree` from `contextcloud reaches --json`), taking the minimum over the file's functions and
+  the answer (`engines_agree` from `contextcloud reaches --json`), taking the minimum over the answers the change asks for and
   reading 0 when an older Context Cloud omits the keys or on any error. `cc_engine_disagreement` is `int min=0 max=63`,
   the number of engines other than Context Cloud that disagree with the answer (`engines_disagree`), taking the maximum
-  over the file's functions, reading 0 when omitted and 63 as its restrictive value on any error so a failed point never
-  reads as fewer disagreements than it might have. When `cc_engine_disagreement` is above 0 on a definite answer,
-  `cc_certainty` reads `unknown` for the decision and so `zone_reach` reads `unknown` unless the answer was `none`.
+  over the answers the change asks for, reading 0 when omitted and 63 as its restrictive value on any error so a failed point never
+  reads as fewer disagreements than it might have. When `cc_engine_disagreement` is above 0, whatever the answer,
+  `cc_certainty` reads `unknown` for the decision and so does `zone_reach`.
   Neither side is erased: `cc_engine_agreement` and `cc_engine_disagreement` keep their counts, and the point carries
   each disagreeing engine and the edges it disagrees on in its evidence stats so the receipt's journal line records
   them. A requirement of N
@@ -692,9 +696,10 @@ Normatively, as follows.
   written as allows (`allow when cc_certainty == "none"`): the compile refuses a policy that decides a field's
   restrictive value, the value it reads when its point cannot answer, more permissively than another value of it
   (refuse < escalate < allow), as `refuse when cc_certainty == "certain"` does, with a finding on the field's line.
-  The two requirements can only move a `protected` reading of `zone_reach` to `unknown`, never to `none`
+  The two requirements can only move a reading of `zone_reach` to `unknown`, never to `none`
   (`policy.cc_required_certainty` `certain`: a `likely` answer reads `unknown`; `policy.cc_engine_agreement` above 1:
-  a `certain` or `likely` answer reads `unknown` unless Context Cloud reports at least N - 1 agreeing engines). That narrows
+  any answer, `no` included, reads `unknown` unless Context Cloud reports at least N - 1 agreeing engines, for a `no`
+  across its whole reach). That narrows
   the decision only for a policy that treats `zone_reach` `unknown` at least as strictly as `protected`; a policy that
   refuses `protected` and escalates `unknown` is loosened by a stricter requirement, so a release that carries a
   requirement must hold that condition (the dominance check applied to `zone_reach`), and an agent home refuses a

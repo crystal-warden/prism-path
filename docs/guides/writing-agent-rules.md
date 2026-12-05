@@ -204,7 +204,7 @@ last column says where it is set.
 | `remote_class` | category | `none`, `allowed`, `other` | a push's remote, allowed when it is in the classifier's `Config.allowed_remotes`. No command sets that list today, so every push reads other |
 | `net_dest` | category | `none`, `model_api`, `allowed_host`, `other`, `unknown` | where a connect goes, which is the model's own API, a host the owner listed with `agent run --allow-host` (not part of the signed policy), another host, or one that is not read |
 | `proc_class` | category | `none`, `single`, `tree`, `unknown` | what a run_command needs of the process table, one process or a tree. The limit is `agent run --max-processes` |
-| `zone_reach` | category | `none`, `protected`, `unknown` | a change that reaches code in one of the owner's zones (`agent zones set`), or whose reach is not known |
+| `zone_reach` | category | `none`, `protected`, `unknown` | a change that can alter what code in one of the owner's zones does (`agent zones set`), or whose reach is not known |
 | `session_protected_changes` | category | `none`, `some` | this session already made a change whose zone_reach was not none |
 | `session_shell_runs` | category | `none`, `few`, `many` | the shell commands this session already ran, none, few (below 20) or many |
 <!-- fields:end -->
