@@ -537,6 +537,9 @@ class Explorer:
             ):
                 return None
             dist = Path(self.point.state_dir) / "dist"
+            record = lambda root: (root / "install" / "record.json").read_bytes() \
+                if (root / "install" / "record.json").exists() else None  # noqa: E731
+            older = record(self.snap_dir) != record(dist)    # a record no write changed since the snapshot is no older
             for name in ("install", "install-copy"):
                 target = dist / name
                 target.mkdir(parents=True, exist_ok=True)
@@ -552,7 +555,8 @@ class Explorer:
                     shutil.copytree(src / "blobs", target / "blobs")
             if (self.snap_dir / "marks.json").exists():
                 shutil.copy(self.snap_dir / "marks.json", dist / "marks.json")
-            self.ghost.corrupted = "restore_older_install"
+            if older:
+                self.ghost.corrupted = "restore_older_install"
             self._ops.append({"op": "restore_older_install", "py": "restored"})
             return "restored"
 
@@ -904,8 +908,9 @@ class Explorer:
                    tuple(sorted(staged.statements)))
             if sent_fallback and kind == FALLBACK:
                 ghost.stagetag[key] = (dom, ghost.provgen)
-            elif cut_send is not None and cut_send[0] in ("chg", "chg_set") and kind == FALLBACK:
-                ghost.stagetag[key] = cut_send[1:]
+            elif (cut_send is not None and cut_send[0] in ("chg", "chg_set") and kind == FALLBACK
+                  and (cut_send[1] == dom or key not in ghost.stagetag)):
+                ghost.stagetag[key] = cut_send[1:]           # one sent in another domain keeps the tag it had
             tag = ghost.stagetag.setdefault(key, (dom, ghost.provgen))
             if tag[0] != dom:
                 bad(f"STAGED-LEAK: {kind} staged in domain {tag[0]} survived into domain {dom}")
@@ -915,7 +920,8 @@ class Explorer:
         if pep.staged is not None:
             if sent_release:
                 ghost.reltag[(pep.staged.release, pep.staged.seq)] = (dom, ghost.provgen)
-            elif cut_send is not None and cut_send[0] in ("rel_under", "rel_over"):
+            elif (cut_send is not None and cut_send[0] in ("rel_under", "rel_over")
+                  and (cut_send[1] == dom or (pep.staged.release, pep.staged.seq) not in ghost.reltag)):
                 ghost.reltag[(pep.staged.release, pep.staged.seq)] = cut_send[1:]
             tag = ghost.reltag.setdefault((pep.staged.release, pep.staged.seq), (dom, ghost.provgen))
             if tag[1] != ghost.provgen:

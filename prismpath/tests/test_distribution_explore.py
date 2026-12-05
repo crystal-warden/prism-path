@@ -93,11 +93,15 @@ def test_python_state_machine_sample(tmp_path, kind):
 
 
 # Seed 117 of the PR sample sent a change statement that a power cut ended after it was staged, and seed 139 had a
-# fault that never fired. Both once read as a statement carried over a provisioning.
-@pytest.mark.parametrize("seed,kind", [(117, "host"), (139, "mesh")])
-def test_python_state_machine_seeds_117_and_139(tmp_path, seed, kind):
-    """A send a cut ended renews its staging tag at the next start, and an event whose fault never fired is observed
-    and recorded as the clean event, so these seeds find nothing."""
+# fault that never fired. Both once read as a statement carried over a provisioning. Seeds 59 and 80 cut a send in a
+# domain whose record did not read, which staged nothing, and seeds 49 and 59 put back an install record no write had
+# changed since it was kept, which is no older one.
+@pytest.mark.parametrize("seed,kind", [(117, "host"), (139, "mesh"), (49, "mesh"), (59, "host"), (59, "mesh"),
+                                       (80, "host")])
+def test_python_state_machine_pinned_seeds(tmp_path, seed, kind):
+    """A send a cut ended renews its staging tag at the next start in its own domain, an event whose fault never fired
+    is observed and recorded as the clean event, and an install record put back that no write changed is not read as
+    an older one, so these seeds find nothing."""
     docs, findings = E.sample_sequences(tmp_path / f"seed_{seed}", kind, seed=seed ^ KIND_SALT[kind], count=24,
                                         min_len=4, max_len=6, events=E.ALL_EVENTS, include_faults=True)
     assert len(docs) == 24
