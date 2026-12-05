@@ -19,9 +19,12 @@ names but does not fix for `mesh`: the layout is a canon/2 list of each field's 
 staleness bound in register order, and the domain a canon/2 object of each field's name and bounds. Their SHA-256
 are what the node is built with.
 
-The keys live beside this file, each a raw 32 byte seed and gitignored, made on first run: `authority_ed25519.key`
-and `controller_ed25519.key`. Only their public keys are baked into the firmware. `Signer` seals releases, trust
-statements, install floors and ceilings and controller statements with them for the harness and the simulated mesh.
+The keys live beside this file, each a raw 32 byte seed and gitignored, made on first run: `authority_ed25519.key`,
+`controller_ed25519.key`, and the two install keys `install1_ed25519.key` and `install2_ed25519.key`, which the
+anchor holds at threshold 2 unless `--install-key` names others. A node takes no release until it holds a ceiling
+and an action floor, which only install keys sign (IS3). Only their public keys are baked into the firmware.
+`Signer` seals releases, trust statements, install floors and ceilings and controller statements with them for the
+harness and the simulated mesh.
 
     python gen_mesh_tables.py [--fresh SECONDS] [--install-key HEX ...] [--threshold N]   # -> main/tables.h
 """
@@ -62,7 +65,8 @@ TEST_INPUT = {"command": 1, "level": 250, "clear": 1}   # A allows it, B refuses
 STREAM = "mesh/demo"
 NOT_BEFORE = 1_800_000_000
 DAY = 86400
-KEYS = {"authority": HERE / "authority_ed25519.key", "controller": HERE / "controller_ed25519.key"}
+KEYS = {"authority": HERE / "authority_ed25519.key", "controller": HERE / "controller_ed25519.key",
+        "install1": HERE / "install1_ed25519.key", "install2": HERE / "install2_ed25519.key"}
 INT = 2
 
 
@@ -224,6 +228,11 @@ class Signer:
         return env.seal(envelope_bytes, self.install), body
 
 
+def install_keys() -> list:
+    """IS3: the two install keys beside this script, made when absent, which the board pass flashes at threshold 2."""
+    return [load_or_make(KEYS[name])[0] for name in ("install1", "install2")]
+
+
 def _carray(data: bytes) -> str:
     return "{ " + ", ".join(f"0x{byte:02x}" for byte in data) + " }"
 
@@ -284,9 +293,11 @@ def main(argv=None) -> int:
         keys[name], created = load_or_make(path)
         if created:
             made.append(path.name)
-    install = [bytes.fromhex(key) for key in args.install_key]
-    text = header(public_raw(keys["authority"]), public_raw(keys["controller"]), args.fresh, install,
-                  args.threshold if install else 0)
+    # IS3: a node that follows a controller takes no release until install keys sign its bounds, so the anchor always
+    # carries an install member, the two install keys here unless others are named
+    install = [bytes.fromhex(key) for key in args.install_key] or [public_raw(keys[name])
+                                                                  for name in ("install1", "install2")]
+    text = header(public_raw(keys["authority"]), public_raw(keys["controller"]), args.fresh, install, args.threshold)
     (HERE / "main" / "tables.h").write_text(text, encoding="utf-8")
     for name in made:
         print(f"created {name} (gitignored)")

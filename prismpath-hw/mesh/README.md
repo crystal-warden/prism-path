@@ -37,8 +37,8 @@ its own instance key; release B staged and committed on all three, which flip to
 with `sig:invalid`; a replay of A refused with `dist:seq-replay` before and after a reset; A after B without a
 widening statement refused with `dist:widening-unsigned`; a revocation applied and the revoked release refused;
 and an expired release refused by default while a node built with HOLD keeps deciding with the hold bit set and
-drops to no policy on the revocation. The checks first deliver a floor and a ceiling under the install keys, so
-the board pass must flash install keys.
+drops to no policy on the revocation. The checks first deliver a floor and a ceiling under the two install keys,
+which `gen_mesh_tables.py` bakes into the anchor at threshold 2.
 
 `prismpath/tests/test_mesh_firmware.py` runs them on the simulated mesh, with no board and no ESP-IDF, and adds
 controller statements in frames of type 6 with freshness, an action floor over the radio, the install parts read
@@ -48,7 +48,7 @@ settings. The boards run the same checks in the board validation pass.
 ## Build and run on the boards
 
 ```bash
-python gen_mesh_tables.py               # main/tables.h, and the keys on first run (gitignored)
+python gen_mesh_tables.py               # main/tables.h, and the keys with two install keys on first run (gitignored)
 . ~/cwprojects/esp-idf/export.sh
 idf.py set-target esp32 && idf.py build
 cd .. && python -m fleet.run            # build, flash every board by path and MAC, run the checks, write the report

@@ -21,8 +21,8 @@ id, read under that node's own instance key:
 A node built with the layout refuses every release until it holds an action floor and a ceiling (section 21, IS3).
 The checks deliver them before the first release and after every `forget`, sealed by the signer's install keys: a
 ceiling listing tables A and B and the floor table, and the floor table as the floor, the checks' own test data as
-tables A and B are. A signer with no install keys delivers nothing and the release checks fail, so the board pass
-must flash install keys.
+tables A and B are. A signer with no install keys delivers nothing and the release checks fail, so board_run.py signs
+with the two install keys gen_mesh_tables.py bakes into the anchor at threshold 2.
 
 `run_checks` answers {check: {"passed": bool, "boards": {node id: bool}, "detail": {node id: text}}}."""
 from __future__ import annotations

@@ -299,3 +299,20 @@ def test_the_firmware_carries_the_layout_and_domain_its_generator_writes():
     assert array(tables.layout_sha256()) in text and array(tables.domain_sha256()) in text
     assert ".has_controller = 1" in text and '.stream = "mesh/demo"' in text
     assert tables.header(_pub("A"), _pub("C")).count("MESH_LAYOUT") == 1
+
+
+def test_the_tables_header_bakes_two_install_keys_at_threshold_two_and_the_board_signer_holds_them(tmp_path,
+                                                                                                    monkeypatch):
+    """IS3, P4: a mesh node takes no release until install keys sign its ceiling and its action floor, so
+    `gen_mesh_tables.py` makes two install keys on first run and bakes them into the anchor of main/tables.h at
+    threshold 2, and the signer the board pass builds (`install_keys`) holds both."""
+    (tmp_path / "main").mkdir()
+    monkeypatch.setattr(tables, "HERE", tmp_path)
+    monkeypatch.setattr(tables, "KEYS", {name: tmp_path / path.name for name, path in tables.KEYS.items()})
+    assert tables.main([]) == 0
+    text = (tmp_path / "main" / "tables.h").read_text()
+    assert ".install = &MESH_INSTALL" in text and ".n_keys = 2, .threshold = 2" in text
+    made = tables.install_keys()
+    for key in made:
+        assert ", ".join(f"0x{byte:02x}" for byte in tables.public_raw(key)) in text
+    assert len(tables.Signer(install=made).ceiling([TABLE_A])[0]) > 0
