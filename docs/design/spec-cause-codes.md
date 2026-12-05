@@ -113,9 +113,10 @@ A new cause is proposed with a change that does all of the following in one comm
 3. Update the frozen hash and the occupied ranges in the referee, `prismpath/tests/test_causes.py`, and the
    ranges in section 3 above.
 4. Add the cause to `docs/standards/cause-crosswalk.json`, mapped to OWASP Top 10 for Agentic Applications,
-   MITRE ATLAS and CWE ids with a one line rationale, or marked none with the reason. A cause that is an internal
-   routing, state or integrity condition says so and is not forced onto a taxonomy. The referee
-   `prismpath/tests/test_cause_crosswalk.py` fails until this is done.
+   MITRE ATLAS, CWE and NIST SP 800-53 Rev 5 ids with a rationale (and a `does_not_satisfy` for SP 800-53
+   control mappings), or marked none with the reason. A cause that is an internal, routing or state condition
+   says so and is not forced onto a taxonomy. The referee `prismpath/tests/test_cause_crosswalk.py` fails until
+   this is done.
 5. Name the emitter's own refusal string beside the cause where the site keeps one, as section 6.1 does.
 
 ## 5. Mapping to the attentional-depth trigger classes
