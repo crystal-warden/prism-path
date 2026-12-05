@@ -2078,9 +2078,6 @@ impl<A: Adapter> Pep<A> {
     fn apply_pair(&mut self, ceiling: InstallSet, floor: InstallSet) -> Result<Vec<u8>, PepError> {
         let record = self.installed.record.clone().expect("a staged set verified under a record");
         let (mut cause, ceiling_out) = self.set_refusal_in(&ceiling, &record, self.installed.ceiling_lost, true);
-        if cause.is_none() && self.installed.ceiling_lost {
-            cause = Some(INSTALL_LOST.to_string()); // IS10, IS16: the floor alone is frozen while the ceiling is lost
-        }
         let mut floor_out = false;
         if cause.is_none() {
             let mut under = record.clone();

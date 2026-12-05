@@ -2225,10 +2225,15 @@ type Statements = Vec<(Vec<u8>, Vec<u8>)>;
 /// IS16: the (ceiling, floor) of a bound pair at `at`, the ceiling listing `listed` and the floor holding `floor_body`,
 /// each naming the other by its `seq` and release id.
 fn pair_at(floor_body: &[u8], listed: &[&[u8]], at: i64) -> (Statements, Statements) {
+    pair_signed(floor_body, listed, at, true)
+}
+
+/// IS16: `pair_at` with the ceiling saying it widens when `widens`.
+fn pair_signed(floor_body: &[u8], listed: &[&[u8]], at: i64, widens: bool) -> (Statements, Statements) {
     let ceiling_body = install::ceiling_body(listed).unwrap();
     let ceiling_release = install::install_release_id(&[(AsName::PolicyList, h(&ceiling_body))]).unwrap();
     let floor_release = install::install_release_id(&[(PPT, h(floor_body))]).unwrap();
-    let ceiling = ceiling_set(listed, &SetArgs { pair: Some((at, floor_release)), ..seq(at) });
+    let ceiling = ceiling_set(listed, &SetArgs { pair: Some((at, floor_release)), widens, ..seq(at) });
     let floor = floor_set(floor_body, &SetArgs { pair: Some((at, ceiling_release)), ..seq(at) });
     (ceiling, floor)
 }
@@ -2292,36 +2297,53 @@ fn case_345_a_bound_pair_moves_the_floor_and_the_ceiling_together() {
 }
 
 /// case_345: IS16, IS10, the `host` half. A host PEP holding both bounds stages the floor of a bound pair, then starts
-/// with no copy of its ceiling. The pair's ceiling is then sent: both members are refused with `dist:install-lost`,
-/// nothing of the pair is held, and the ceiling stays lost.
+/// with no copy of its ceiling, and the pair's ceiling is sent. Signed as a widening, with the floor inside it, the pair
+/// is applied, the ceiling's `install-widened` first and then the floor's, and the lost ceiling is restored, also after
+/// a restart. Not signed as a widening, both members are refused with `dist:widening-unsigned`, nothing of the pair is
+/// held, and the ceiling stays lost.
 #[test]
-fn case_345_a_pair_member_staged_before_the_ceiling_is_lost_goes_with_nothing() {
-    let release = image(5);
-    let mut point = bounded("345_lost", &[&release]);
-    let old_floor = bounds_held(&point).1;
-    let floor_body = pair_floor();
-    let (ceiling, floor_set) = pair_at(&floor_body, &[&floor_body], 2);
-    assert_eq!(point.send(&floor_set).event, "staged");
-    let held = point.pep.installed.held(SetKind::Ceiling).unwrap().clone();
-    let blobs: Vec<String> = held.doc.statements.values().flat_map(|one| [one.sealed.to_string(), one.body.to_string()]).collect();
-    for copy in ["install/blobs", "install-copy/blobs"] {
-        for name in &blobs {
-            let path = point.dist().join(copy).join(name);
-            if path.exists() {
-                std::fs::write(&path, b"gone").unwrap();
+fn case_345_a_pair_whole_while_the_ceiling_is_lost_restores_it() {
+    for signed in [true, false] {
+        let release = image(5);
+        let mut point = bounded(&format!("345_lost_{signed}"), &[&release]);
+        let old_floor = bounds_held(&point).1;
+        let floor_body = pair_floor();
+        let (ceiling, floor_set) = pair_signed(&floor_body, &[&floor_body], 2, signed);
+        assert_eq!(point.send(&floor_set).event, "staged");
+        let held = point.pep.installed.held(SetKind::Ceiling).unwrap().clone();
+        let blobs: Vec<String> = held.doc.statements.values().flat_map(|one| [one.sealed.to_string(), one.body.to_string()]).collect();
+        for copy in ["install/blobs", "install-copy/blobs"] {
+            for name in &blobs {
+                let path = point.dist().join(copy).join(name);
+                if path.exists() {
+                    std::fs::write(&path, b"gone").unwrap();
+                }
             }
         }
+        point.reopen();
+        point.pep.drain();
+        assert!(point.pep.installed.ceiling_lost);
+        point.send(&ceiling);
+        let events = made(&mut point);
+        if signed {
+            let applied: Vec<_> = events.iter().filter(|one| one.0 == "install-widened").cloned().collect();
+            let widened = Some("dist:install-widened".to_string());
+            assert_eq!(applied, vec![("install-widened", widened.clone(), "install.ceiling"),
+                                     ("install-widened", widened, "install.floor")], "{events:?}");
+            assert!(!point.pep.installed.ceiling_lost && point.pep.installed.staged.is_empty());
+            let now = bounds_held(&point);
+            assert_eq!(now, (Some(set_id_of(&ceiling)), Some(set_id_of(&floor_set))));
+            point.reopen();
+            assert!(!point.pep.installed.ceiling_lost);
+            assert_eq!(bounds_held(&point), now);
+        } else {
+            let unsigned = Some("dist:widening-unsigned".to_string());
+            assert!(events.contains(&("refused", unsigned.clone(), "install.ceiling")), "{events:?}");
+            assert!(events.contains(&("refused", unsigned, "install.floor")), "{events:?}");
+            assert!(point.pep.installed.ceiling_lost && point.pep.installed.staged.is_empty());
+            assert_eq!(bounds_held(&point), (None, old_floor));
+        }
     }
-    point.reopen();
-    point.pep.drain();
-    assert!(point.pep.installed.ceiling_lost);
-    point.send(&ceiling);
-    let refused: Vec<_> = made(&mut point).into_iter().filter(|one| one.0 == "refused").collect();
-    let lost = Some("dist:install-lost".to_string());
-    assert!(refused.contains(&("refused", lost.clone(), "install.ceiling")), "{refused:?}");
-    assert!(refused.contains(&("refused", lost, "install.floor")), "{refused:?}");
-    assert!(point.pep.installed.ceiling_lost && point.pep.installed.staged.is_empty());
-    assert_eq!(bounds_held(&point), (None, old_floor));
 }
 
 /// case_345: IS16, IS4, CL3, the `host` half. The same ceiling and floor sent without pair members are each

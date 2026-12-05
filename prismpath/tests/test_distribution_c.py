@@ -3872,18 +3872,30 @@ def _ids(ceiling, floor) -> tuple:
     return _envelope_id(floor[0]), _envelope_id(ceiling[0])
 
 
-def test_case_345_a_pair_member_staged_before_the_ceiling_is_lost_goes_with_nothing(host_check):
+@pytest.mark.parametrize("signed", [True, False], ids=["signed", "unsigned"])
+def test_case_345_a_pair_whole_while_the_ceiling_is_lost_restores_it(host_check, signed):
     """case_345: IS16, IS10, the mesh half. A node holding both bounds stages the floor of a bound pair, then starts
-    with no copy of its ceiling. The pair's ceiling is then sent: both members are refused with dist:install-lost,
-    nothing of the pair is held, and the ceiling stays lost."""
-    ceiling, floor = _pair()
+    with no copy of its ceiling, and the pair's ceiling is sent. Signed as a widening, with the floor inside it, the
+    pair is applied, the ceiling's install-widened first and then the floor's, and the lost ceiling is restored, also
+    after a restart. Not signed as a widening, both members are refused with dist:widening-unsigned, nothing of the
+    pair is held, and the ceiling stays lost."""
+    ceiling, floor = _pair(widens=signed)
     out = _run_pair(host_check, [_stage(floor), "lose set_ceiling", "lose2 set_ceiling", f"restart {N}", "held",
-                                 _stage(ceiling), "held", "frozen"])
+                                 _stage(ceiling), "held", "frozen", f"restart {N}", "held", "frozen"])
     assert _last(out[0])["event"] == "staged"
-    refused = _events_of(out[3])
-    assert ("refused", "dist:install-lost", 3) in refused and ("refused", "dist:install-lost", 1) in refused
-    assert _held_ids(out[4]) == _held_ids(out[2]) and _held_ids(out[4])[1] == "-"
-    assert out[5] == "frozen 0 1 0"                     # the ceiling still lost, the record read, not locked
+    events = _events_of(out[3])
+    if signed:
+        widened = [one for one in events if one[0] == "install-widened"]
+        assert widened == [("install-widened", "dist:install-widened", 3),
+                           ("install-widened", "dist:install-widened", 1)], events
+        assert _held_ids(out[4]) == _ids(ceiling, floor)
+        assert out[5] == "frozen 0 0 0"                 # the ceiling restored, the record read, not locked
+        assert _held_ids(out[7]) == _ids(ceiling, floor) and out[8] == "frozen 0 0 0"
+    else:
+        assert ("refused", "dist:widening-unsigned", 3) in events, events
+        assert ("refused", "dist:widening-unsigned", 1) in events, events
+        assert _held_ids(out[4]) == _held_ids(out[2]) and _held_ids(out[4])[1] == "-"
+        assert out[5] == "frozen 0 1 0"                 # the ceiling still lost, the record read, not locked
 
 
 def test_case_345_a_bound_pair_is_applied_as_one_unit_with_the_ceiling_first_or_the_floor_first(host_check):

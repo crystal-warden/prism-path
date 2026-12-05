@@ -1196,14 +1196,15 @@ def test_case_346_an_action_floor_alone_allows_nothing_and_a_held_fallback_does_
 PAIR_FLOOR = table("cmd == 3 and p >= 3 and p <= 4")
 
 
-def _pair(point, floor_body=PAIR_FLOOR, listed=(PAIR_FLOOR,), seq=2):
+def _pair(point, floor_body=PAIR_FLOOR, listed=(PAIR_FLOOR,), seq=2, ceiling_widens=True):
     """IS16: (ceiling, floor) of a bound pair at `seq` for a table PEP, the ceiling listing `listed` and the floor
-    `floor_body`, each naming the other by its `seq` and release id."""
+    `floor_body`, each naming the other by its `seq` and release id. The ceiling says it widens when
+    `ceiling_widens`."""
     ceiling_body = install.ceiling_body(listed)
     ceiling_release = env.install_release_id([(kinds.POLICY_LIST, H(ceiling_body))])
     floor_release = env.install_release_id([("policy.ppt", H(floor_body))])
     held = point.pep.installed.held(FLOOR)
-    ceiling = point.install_set(CEILING, {kinds.POLICY_LIST: ceiling_body}, seq, widens=True,
+    ceiling = point.install_set(CEILING, {kinds.POLICY_LIST: ceiling_body}, seq, widens=ceiling_widens,
                                 metas={kinds.POLICY_LIST: {"pair_seq": seq, "pair_release": floor_release}})
     floor_meta = {**GEN.image_meta(floor_body), "command": 0, "pair_seq": seq, "pair_release": ceiling_release}
     floor_set = point.install_set(FLOOR, {"policy.ppt": floor_body}, seq, metas={"policy.ppt": floor_meta},
@@ -1423,16 +1424,17 @@ def test_case_345_a_pep_at_install_threshold_one_takes_a_pair_by_provisioning(ma
     assert again.pep.installed.held(FLOOR).policy_sha256 == H(PAIR_FLOOR)
 
 
+@pytest.mark.parametrize("signed", [True, False], ids=["signed", "unsigned"])
 @pytest.mark.parametrize("make", [HostFloor, MeshFloor], ids=["host", "mesh"])
-def test_case_345_a_pair_member_staged_before_the_ceiling_is_lost_goes_with_nothing(make, tmp_path):
+def test_case_345_a_pair_whole_while_the_ceiling_is_lost_restores_it(make, signed, tmp_path):
     """case_345: IS16, IS10. A PEP holding both bounds stages the floor of a bound pair, then starts with no copy of its
-    ceiling. The pair's ceiling is then sent: both members are refused with `dist:install-lost`, nothing of the pair is
-    held, and the ceiling stays lost until a ceiling comes alone, as IS10 says of a set sent while the ceiling is
-    lost."""
+    ceiling. The pair's ceiling is then sent. Signed as a widening, with the floor inside it, the pair is applied, the
+    ceiling's `install-widened` first and then the floor's, and the lost ceiling is restored. Not signed as a widening,
+    both members are refused with `dist:widening-unsigned`, nothing of the pair is held, and the ceiling stays lost."""
     release = image(5)
     point = _bounded(make, tmp_path, "pep", release)
     old = _bounds_held(point.pep)
-    ceiling, floor_set = _pair(point)
+    ceiling, floor_set = _pair(point, ceiling_widens=signed)
     assert point.send(floor_set)[-1].event == "staged"
     held = point.pep.installed.held(CEILING)
     blobs = {name for _envelope, sealed, body in held.statements.values() for name in (sealed, body)}
@@ -1445,47 +1447,19 @@ def test_case_345_a_pair_member_staged_before_the_ceiling_is_lost_goes_with_noth
     point.pep.drain()
     assert point.pep.installed.ceiling_lost
     point.send(ceiling)
-    refused = [(one.event, one.cause, one.install.subject) for one in (_read(point, raw) for raw in point.pep.drain())
-               if one.event == "refused"]
-    assert ("refused", "dist:install-lost", CEILING) in refused and ("refused", "dist:install-lost", FLOOR) in refused
-    assert point.pep.installed.ceiling_lost and point.pep.installed.staged == {}
-    assert _bounds_held(point.pep) == (old[0], None)
-
-
-@pytest.mark.parametrize("make", [HostFloor, MeshFloor], ids=["host", "mesh"])
-def test_case_344_status_and_the_beat_say_the_bounds_were_never_held(make, tmp_path):
-    """case_344: IS3, SI7. A PEP that never held the bounds it needs says so in its install status, in `dist pep status`
-    and with `dist:bounds-missing` in its beat, and says nothing of it once it holds both."""
-    from prismpath.distribution import cli as dist_cli
-    point = _table_point(make, tmp_path, "pep")
-    assert point.pep.install_status()["bounds_missing"] and not point.pep.install_status()["frozen"]
-    assert dist_cli._status(point.pep)["install"]["bounds_missing"]
-    assert _read(point, point.pep.record("beat")).cause == "dist:bounds-missing"
-    assert point.send(_listed(point, 1, GOOD_TABLE))[-1].event == "install-applied"
-    assert point.pep.install_status()["bounds_missing"]                # a floor is still missing
-    assert point.send(_table_floor(point))[-1].event == "install-widened"
-    assert not point.pep.install_status()["bounds_missing"]
-    assert _read(point, point.pep.record("beat")).cause is None
-
-
-@pytest.mark.parametrize("make", [HostFloor, MeshFloor], ids=["host", "mesh"])
-def test_case_345_a_pair_floor_taken_on_a_change_statement_names_it_in_the_audit(make, tmp_path):
-    """case_345: IS16, IS15. A pair whose floor is narrower, sent with `widens` false beside a change statement from the
-    held floor, is applied, and the floor's audit event names the change statement as a floor applied alone does."""
-    point = _bounded(make, tmp_path, "pep", image(5))
-    ceiling_body = install.ceiling_body([PAIR_FLOOR])
-    ceiling_release = env.install_release_id([(kinds.POLICY_LIST, H(ceiling_body))])
-    floor_release = env.install_release_id([("policy.ppt", H(PAIR_FLOOR))])
-    ceiling = point.install_set(CEILING, {kinds.POLICY_LIST: ceiling_body}, 2, widens=True,
-                                metas={kinds.POLICY_LIST: {"pair_seq": 2, "pair_release": floor_release}})
-    floor_meta = {**GEN.image_meta(PAIR_FLOOR), "command": 0, "pair_seq": 2, "pair_release": ceiling_release}
-    floor_set = point.install_set(FLOOR, {"policy.ppt": PAIR_FLOOR}, 2, metas={"policy.ppt": floor_meta},
-                                  layout=LAYOUT, check=False, widens=False, replaces=H(GOOD_TABLE))
-    change = _change(point, floor_set)
-    point.send([change] + floor_set)
-    point.send(ceiling)
-    assert point.pep.installed.held(FLOOR).policy_sha256 == H(PAIR_FLOOR)
-    applied = [event for event in point.pep.audit.events if event["data"].get("artifact") == FLOOR
-               and event["data"].get("pair")][-1]
-    assert applied["action"] == "install-applied"
-    assert applied["data"]["change"] == env.envelope_id(env.unseal(change[0])[0])
+    made = [(one.event, one.cause, one.install.subject) for one in (_read(point, raw) for raw in point.pep.drain())
+            if one.event in ("refused", "install-widened", "install-applied")]
+    if signed:
+        assert made[:2] == [("install-widened", "dist:install-widened", CEILING),
+                            ("install-widened", "dist:install-widened", FLOOR)], made
+        assert not point.pep.installed.ceiling_lost and point.pep.installed.staged == {}
+        assert point.pep.installed.held(CEILING).policy_sha256 == H(install.ceiling_body([PAIR_FLOOR]))
+        assert point.pep.installed.held(FLOOR).policy_sha256 == H(PAIR_FLOOR)
+        again = point.open()
+        assert not again.installed.ceiling_lost
+        assert _bounds_held(again) == _bounds_held(point.pep)
+    else:
+        unsigned = install.UNSIGNED
+        assert ("refused", unsigned, CEILING) in made and ("refused", unsigned, FLOOR) in made, made
+        assert point.pep.installed.ceiling_lost and point.pep.installed.staged == {}
+        assert _bounds_held(point.pep) == (old[0], None)

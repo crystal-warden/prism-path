@@ -3532,7 +3532,6 @@ static uint8_t pp_apply_pair(pp_pep_machine *pep) {
     uint8_t cause = pp_set_refusal(pep, r, held_sets, ceiling_set->has_change ? &ceiling_set->change : NULL,
                                    &whole[PP_SET_CEILING], PP_SET_CEILING, pp_ceiling_lost(pep),
                                    &larger[PP_SET_CEILING], 1);
-    if (!cause && pp_ceiling_lost(pep)) cause = PP_CAUSE_INSTALL_LOST; /* IS10, IS16: the floor alone is frozen */
     if (!cause)
         cause = pp_set_refusal(pep, r, under, floor_set->has_change ? &floor_set->change : NULL,
                                &whole[PP_SET_FLOOR], PP_SET_FLOOR, 0, &larger[PP_SET_FLOOR], 0);
