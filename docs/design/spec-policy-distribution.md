@@ -2346,8 +2346,9 @@ set but a ceiling, since it has nothing to hold one inside. While only the actio
 fallback policy is frozen, and the PEP takes no install set but an action floor or a ceiling. It knows it
 had a ceiling by a mark in its anchor part, beside the mark of IS9, and it had an action floor when its
 install sequence for the action floor is above 0 and it holds none, since nothing withdraws one (IS6). No provisioning
-clears the ceiling mark, one whose key set shares no key with the old one included, so a PEP that once held a ceiling
-and holds none takes a ceiling only as a widening (IS12). A PEP with no copy of its install record that reads, or whose witness does not hold the copy it reads (SI3),
+clears the ceiling mark, one whose key set shares no key with the old one included, so a record lost after such a
+provisioning still reads as a lost ceiling. That provisioning itself starts the install sequences again under the
+new keys (IS6), so the first ceiling it is then sent is a first ceiling (IS12). A PEP with no copy of its install record that reads, or whose witness does not hold the copy it reads (SI3),
 holds no install set, reports `dist:install-lost`, takes no install statement by message and no release
 until it is provisioned, and keeps deciding under the release it has. A PEP never decides under a body it
 cannot verify.
