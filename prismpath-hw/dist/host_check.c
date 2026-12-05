@@ -39,6 +39,7 @@
  *   lose anchor | setting | counter | trust | floor | active | previous | staged | pending | fresh   (that part's bytes
  *                 do not read)
  *   stop <n>  after n more part writes nothing reaches the store, as a power loss; a restart restores the power
+ *   startstop <n>  the next restart makes n part writes and then loses the power, so a start itself can be cut
  *   wfail <0|1>  every write from now on is answered as one that did not take, and keeps nothing (1), or takes (0)
  *   wfailat <n>  the n-th write call from now is answered as one that did not take, and keeps nothing, once
  *   lostflags    the sets the machine holds lost, its record lost and its ceiling mark
@@ -107,6 +108,7 @@ static size_t written, writes, largest_write;
 static pp_durable saved;
 static uint8_t store_seed[32]; /* SI3: the instance seed the next restart reads the anchor part for */
 static long stop_after = -1; /* the writes that still reach the store before a power loss, or -1 for no loss */
+static long start_stop = -1; /* `startstop`: the writes the next restart makes before a power loss, or -1 for none */
 static int fail_writes;      /* the store answers that no write took, and keeps nothing */
 static long fail_at = -1;    /* the write call from now that fails once and keeps nothing, or -1 */
 
@@ -287,7 +289,8 @@ static int machine(const char *args, pp_trust *anchor) {
         uint8_t policy[32];
         if (strcmp(word, "done") == 0) return 0;
         if (!started && strcmp(word, "restart") != 0 && strncmp(word, "lose", 4) != 0 && strcmp(word, "corrupt") != 0 &&
-            strcmp(word, "field") != 0 && strcmp(word, "layout") != 0 && strcmp(word, "domain") != 0) {
+            strcmp(word, "field") != 0 && strcmp(word, "layout") != 0 && strcmp(word, "domain") != 0 &&
+            strcmp(word, "startstop") != 0) {
             printf("refused-start\n");
             continue;
         }
@@ -562,8 +565,12 @@ static int machine(const char *args, pp_trust *anchor) {
                 if (d->has_previous) printf("%lld ", d->previous.seq); else printf("- ");
                 if (d->has_staged) printf("%lld\n", d->staged.seq); else printf("-\n");
             }
+        } else if (strcmp(word, "startstop") == 0) { /* a power loss after N writes of the next restart */
+            start_stop = strtol(rest, NULL, 10);
+            continue;
         } else if (strcmp(word, "restart") == 0) {
-            stop_after = -1;
+            stop_after = start_stop; /* a restart is a new power on, cut only where `startstop` asked */
+            start_stop = -1;
             started = pp_pep_open(&pep, &config, reread(), strtoll(rest, NULL, 10)) == 0;
             if (started) print_records(&pep);
             else printf("refused-start\n");

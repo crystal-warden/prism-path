@@ -1676,10 +1676,12 @@ def c_mid_cut_case(host_check: Path, work: Path, seed_name: str, steps: Sequence
     for k in range(1, max_writes + 1):
         judge(a_lines + [f"wfailat {k}"] + ev_lines + ["wfailat 0"] + rest_lines,
               f"{events[ev_idx]['event']}@{ev_idx} wfailat {k}")
-    # Mid-sequence power cut (`stop <k>`): restart in the event's build domain, then play the tail clean.
+    # Mid-sequence power cut (`stop <k>`): restart in the event's build domain, then play the tail clean. A restart
+    # brings the power back, so a start is cut with `startstop <k>`, which cuts the restart itself.
+    cut = "startstop" if ev_lines[-1].startswith("restart ") else "stop"
     for k in range(0, max_writes):
-        judge(a_lines + [f"stop {k}"] + ev_lines + restart_lines + rest_lines,
-              f"{events[ev_idx]['event']}@{ev_idx} stop {k}")
+        judge(a_lines + [f"{cut} {k}"] + ev_lines + restart_lines + rest_lines,
+              f"{events[ev_idx]['event']}@{ev_idx} {cut} {k}")
     return findings
 
 

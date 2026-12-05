@@ -434,6 +434,27 @@ def test_c_a_disjoint_provisioning_cut_at_any_write_keeps_a_lost_ceiling_lost(ho
 
 
 @pytest.mark.cross_language
+def test_c_a_start_is_cut_by_startstop_and_the_mid_cut_judge_reaches_it(host_check, tmp_path):
+    """The harness word `startstop <n>` cuts the restart that follows after n part writes, where `stop` before a
+    restart never fires, since a restart brings the power back. A start that writes its refusal after a lost record
+    writes nothing under `startstop 0`, and the explorer's mid cut judge cuts a start that way and finds every cut
+    leaves the old state or the new one."""
+    ctx = E.run_sequence(tmp_path / "start", "mesh", "held", ["lose_record", "startA", "rel_under"], probe_end=False)
+    lines, _plan = E.c_lines_of(ctx.wire_document("held"))
+    at = max(index for index, line in enumerate(lines) if line.startswith("restart "))
+
+    def written(cut: list) -> int:
+        out, err = E.c_run(host_check, lines[:at] + ["written"] + cut + [lines[at], "written"])
+        assert out is not None, err
+        return int([line for line in out if line.startswith("written ")][-1].split()[1])
+    assert written([]) > 0 and written(["stop 0"]) > 0
+    assert written(["startstop 0"]) == 0
+    findings = E.c_mid_cut_case(host_check, tmp_path / "c_mid_start", "held", ["lose_record", "startA", "rel_under"], 1,
+                                max_writes=8)
+    assert not findings, _format_mid_findings(0, "C mid-cut of a start", findings)
+
+
+@pytest.mark.cross_language
 def test_c_a_disjoint_provisioning_cut_at_any_write_takes_no_ceiling_of_the_old_keys_unsigned(host_check, tmp_path):
     """After a cut at any part write of that provisioning, a ceiling the old install keys signed at a new `seq` with
     `widens` false, listing an image outside every ceiling applied, is refused, and a release of that image does not
