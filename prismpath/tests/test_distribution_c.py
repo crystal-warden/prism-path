@@ -2325,7 +2325,7 @@ def test_a_provisioning_reads_a_brought_ceiling_in_place_at_every_hash_it_lists(
     assert out[0] == f"provision-refused {causes.NAMES['dist:widening-unsigned']}"
 
 
-PRECHECK_SCRATCH_MAX = 2760  # B-0020: the envelopes, changes and view of pp_precheck_scratch on a 64 bit host
+PRECHECK_SCRATCH_MAX = 3072  # B-0020: the envelopes, changes and view of pp_precheck_scratch on a 64 bit host
 DIST_BSS_MAX = 30720         # B-0020: pp_dist.o at -O2 on a 64 bit host, 52,632 bytes before the precheck streamed
 
 
@@ -3760,3 +3760,171 @@ def test_case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_c
     out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}",
                               "anchor_clear", f"anchor_doc {no_install.hex()}", f"provision {S} {N}"])
     assert _last(out[2])["event"] == "provisioned", out
+
+
+# ------------------------------------------------------------------ case 345: a bound pair of a floor and a ceiling (IS16)
+
+PAIR_FLOOR_OLD, PAIR_CEILING_OLD = QUIET_FLOOR, _ceiling(QUIET_FLOOR, RELEASE)
+PAIR_FLOOR_NEW = FLOOR
+PAIR_CEILING_NEW = _ceiling(FLOOR)
+
+
+def _pair(*, floor_body=PAIR_FLOOR_NEW, ceiling_body=PAIR_CEILING_NEW, seq=2, floor_names=None, ceiling_names=None,
+          widens=True):
+    """The ceiling and the floor of a bound pair at install sequence `seq`, each naming the other's seq and release
+    id (IS16). `floor_names` and `ceiling_names` give the pair members a statement carries, to name what is not there."""
+    floor_release = _release_id("policy.ppt", floor_body)
+    ceiling_release = _release_id("policy.list", ceiling_body)
+    floor_names = floor_names if floor_names is not None else {"pair_seq": seq, "pair_release": ceiling_release}
+    ceiling_names = ceiling_names if ceiling_names is not None else {"pair_seq": seq, "pair_release": floor_release}
+    ceiling = _install("install.ceiling", ceiling_body, seq=seq, widens=widens,
+                       meta={"as": "policy.list", **ceiling_names})
+    floor = _install("install.floor", floor_body, seq=seq, widens=widens,
+                     meta={"as": "policy.ppt", "layout": LAYOUT, "command": 0, **floor_names})
+    return ceiling, floor
+
+
+def _pair_node() -> list:
+    """A node built with a layout that labels a command field, holding a floor table, a ceiling that lists it and the
+    release, and the release active."""
+    return [*_node(), *_anchor(bring=_bounds(floor=PAIR_FLOOR_OLD, ceiling=PAIR_CEILING_OLD)), f"provision {S} {N}",
+            *_release_steps21(RELEASE, 1)]
+
+
+def _run_pair(host_check, lines: list) -> list:
+    """The output lines of `lines` run on `_pair_node`, after the four of the node's own build."""
+    return _run21(host_check, [*_pair_node(), *lines])[4:]
+
+
+def _old_held() -> tuple:
+    """The ceiling and the floor `_pair_node` holds, as the engineer sealed them."""
+    return _bounds(floor=PAIR_FLOOR_OLD, ceiling=PAIR_CEILING_OLD)
+
+
+def _events_of(line: str) -> list:
+    return [(one["event"], one["cause"], one["subject"]) for one in _recs(line)]
+
+
+def _held_ids(line: str) -> tuple:
+    """The envelope ids of the floor and the ceiling a `held` line names."""
+    words = line.split()
+    assert words[0] == "held", line
+    return words[1], words[3]
+
+
+def _ids(ceiling, floor) -> tuple:
+    return _envelope_id(floor[0]), _envelope_id(ceiling[0])
+
+
+def test_case_345_a_bound_pair_is_applied_as_one_unit_with_the_ceiling_first_or_the_floor_first(host_check):
+    """case_345: IS16, IS4, CL3, the mesh half. A node holding a floor table, a ceiling that lists it and the release,
+    with the release active, is sent a pair, a floor of another table and a ceiling that lists only that table. The
+    first set is staged. The second brings both, the ceiling's install-widened first and then the floor's, and the
+    release lapses with dist:above-ceiling. Both new sets are held, whichever of the two came first."""
+    ceiling, floor = _pair()
+    old = _ids(*_old_held())
+    for order in ((ceiling, floor), (floor, ceiling)):
+        out = _run_pair(host_check, [_stage(order[0]), "held", _stage(order[1]), "held", "state"])
+        assert _events_of(out[0]) == [("staged", None, 3 if order[0] is ceiling else 1)]
+        assert _held_ids(out[1]) == old
+        assert _events_of(out[2]) == [("staged", None, 1 if order[1] is floor else 3),
+                                      ("install-widened", "dist:install-widened", 3),
+                                      ("install-widened", "dist:install-widened", 1),
+                                      ("lapsed", "dist:above-ceiling", 0)]
+        assert _held_ids(out[3]) == _ids(ceiling, floor)
+        assert out[4].split()[1] == "-"                                   # no release is active any more
+
+
+def test_case_345_each_set_of_a_pair_alone_is_above_the_ceiling_or_staged_and_never_applied(host_check):
+    """case_345: IS16, IS4, CL3, the mesh half. The same ceiling and the same floor without the pair members are each
+    dist:above-ceiling, the ceiling because the held floor is not on it and the floor because it is not on the held
+    ceiling. A pair's ceiling alone is staged and never applied, and after a restart both old sets are still held."""
+    ceiling, floor = _pair()
+    alone_ceiling = _install("install.ceiling", PAIR_CEILING_NEW, seq=2, widens=True)
+    alone_floor = _install("install.floor", PAIR_FLOOR_NEW, seq=2)
+    out = _run_pair(host_check, [_stage(alone_ceiling), _stage(alone_floor)])
+    assert _causes_of(out) == ["dist:above-ceiling"] * 2
+    out = _run_pair(host_check, [_stage(ceiling), f"restart {N}", "held", "state"])
+    assert _events_of(out[0]) == [("staged", None, 3)]
+    assert _held_ids(out[2]) == _ids(*_old_held()) and out[3].split()[1] == "1"
+
+
+def test_case_345_a_pair_whose_ceiling_does_not_list_its_floor_is_refused_for_both_and_leaves_nothing_staged(host_check):
+    """case_345: IS16, CL3, the mesh half. A pair whose ceiling lists another table than its floor is refused with
+    dist:above-ceiling for the ceiling and for the floor, each with its own subject. Nothing is applied, the release
+    is still active, and nothing is left staged: a pair at the same seq that is whole then applies."""
+    bad_ceiling, bad_floor = _pair(ceiling_body=_ceiling(FLOOR_B))
+    ceiling, floor = _pair()
+    out = _run_pair(host_check, [_stage(bad_ceiling), _stage(bad_floor), "held", "state", _stage(ceiling), "held",
+                                 _stage(floor), "held"])
+    assert _events_of(out[0]) == [("staged", None, 3)]
+    assert _events_of(out[1]) == [("staged", None, 1), ("refused", "dist:above-ceiling", 3),
+                                  ("refused", "dist:above-ceiling", 1)]
+    assert _held_ids(out[2]) == _ids(*_old_held()) and out[3].split()[1] == "1"
+    assert _events_of(out[4]) == [("staged", None, 3)]                    # the dropped pair left nothing staged
+    assert _held_ids(out[5]) == _ids(*_old_held())
+    assert _held_ids(out[7]) == _ids(ceiling, floor)
+
+
+def test_case_345_a_power_cut_at_any_write_of_a_pair_leaves_both_old_sets_or_both_new_ones(host_check):
+    """case_345: IS16, SI4, SI8, the mesh half. The apply of a pair is cut by a power loss after every count of part
+    writes in turn, and the node restarts. It holds both old sets or both new ones by envelope id, never one of each,
+    and both outcomes occur. With the new sets held the release has lapsed, as the start lapses a release the held
+    ceiling is above."""
+    ceiling, floor = _pair()
+    old, new = _ids(*_old_held()), _ids(ceiling, floor)
+    seen = set()
+    for first, second in ((ceiling, floor), (floor, ceiling)):
+        for writes in range(0, 24):
+            out = _run_pair(host_check, [_stage(first), f"stop {writes}", _stage(second), f"restart {N}", "held",
+                                         "state"])
+            got = _held_ids(out[-2])
+            assert got in (old, new), (writes, got)
+            seen.add("old" if got == old else "new")
+            if got == new:
+                assert out[-1].split()[1] == "-", (writes, out[-1])
+    assert seen == {"old", "new"}
+
+
+def test_case_345_a_pair_brought_with_the_anchor_is_applied_as_one_unit(host_check):
+    """case_345: IS16, P2, the mesh half. An anchor that brings a pair applies it as a pair is applied by message,
+    ceiling first or floor first: on a node that holds the old bounds and its release both new sets are held and the
+    release has lapsed. A node that holds nothing takes a pair at the anchor and then a release inside it. A
+    provisioning cut at every count of part writes leaves a node that holds both old sets or both new ones."""
+    ceiling, floor = _pair()
+    for order in ((ceiling, floor), (floor, ceiling)):
+        out = _run_pair(host_check, [*_anchor(bring=order), f"provision {S} {N}", "held", "state"])
+        assert _events_of(out[0]) == [("provisioned", "dist:install-widened", 0)]
+        assert _held_ids(out[1]) == _ids(ceiling, floor) and out[2].split()[1] == "-"
+    first_ceiling, first_floor = _pair(seq=1)
+    out = _run21(host_check, [*_node(), *_anchor(bring=[first_ceiling, first_floor]), f"provision {S} {N}", "held",
+                              *_release_steps21(FLOOR, 1)])
+    assert _held_ids(out[1]) == _ids(first_ceiling, first_floor)
+    assert _last(out[-1])["event"] == "committed"
+    old, new = _ids(*_old_held()), _ids(ceiling, floor)
+    seen = set()
+    for writes in range(0, 40):
+        out = _run_pair(host_check, [f"stop {writes}", *_anchor(bring=[ceiling, floor]), f"provision {S} {N}",
+                                     f"restart {N}", "held"])
+        got = _held_ids(out[-1])
+        assert got in (old, new), (writes, got)
+        seen.add("old" if got == old else "new")
+    assert seen == {"old", "new"}
+
+
+def test_case_345_one_pair_member_or_a_pair_off_a_floor_and_a_ceiling_is_bad_format(host_check):
+    """case_345: IS16, IS1, the mesh half. A statement with `pair_seq` and no `pair_release`, one with `pair_release`
+    and no `pair_seq`, one whose `pair_seq` is 0 and a fallback policy that carries both are dist:bad-format, and
+    nothing is staged."""
+    release = _release_id("policy.ppt", PAIR_FLOOR_NEW)
+    floor_meta = {"as": "policy.ppt", "layout": LAYOUT, "command": 0}
+    cases = [
+        _install("install.floor", PAIR_FLOOR_NEW, seq=2, meta={**floor_meta, "pair_seq": 2}),
+        _install("install.floor", PAIR_FLOOR_NEW, seq=2, meta={**floor_meta, "pair_release": release}),
+        _install("install.floor", PAIR_FLOOR_NEW, seq=2, meta={**floor_meta, "pair_seq": 0, "pair_release": release}),
+        _install("install.ceiling", PAIR_CEILING_NEW, seq=2, widens=True, meta={"as": "policy.list", "pair_seq": 2}),
+        _install("install.fallback", FALLBACK, seq=1, meta={"as": "policy.ppt", "pair_seq": 2, "pair_release": release}),
+    ]
+    out = _run_pair(host_check, [*(_stage(one) for one in cases), "held"])
+    assert _causes_of(out[:5]) == ["dist:bad-format"] * 5
+    assert _held_ids(out[5]) == _ids(*_old_held())

@@ -182,6 +182,9 @@ typedef struct {
     uint8_t layout[32];             /* AF10: the hash of the layout document of a table floor */
     int command;                    /* AF9: the register of the command field */
     long long rate_allows, rate_window, answer_allows, answer_window; /* AF8, OP4 */
+    int has_pair;                   /* IS16: a floor or a ceiling sent as a bound pair, naming the other set */
+    long long pair_seq;
+    uint8_t pair_release[32];
 } pp_envelope;
 
 #define PP_ROLE_AUTHORITY 0 /* K4: the role of every key of the trust store that counts */

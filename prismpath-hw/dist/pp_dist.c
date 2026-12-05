@@ -365,13 +365,14 @@ static int pp_scan_rate(pp_c2 *c, long long *allows, long long *window) {
            pp_scan_int(c, 1, 86400, window) && pp_c2_lit(c, "}");
 }
 
-/* IS1: the `meta` of an install kind, read for `as`, `layout`, `command`, `rate` and `answer_rate`, each of its
- * form, and every other member skipped as E9 allows. `as` is required of a set and nothing of an install.trust, and
- * the floor's own members are on an action floor only. A member of the wrong form does not read (dist:bad-format). */
+/* IS1: the `meta` of an install kind, read for `as`, `layout`, `command`, `rate`, `answer_rate`, `pair_seq` and
+ * `pair_release`, each of its form, and every other member skipped as E9 allows. `as` is required of a set and nothing
+ * of an install.trust, and the floor's own members are on an action floor only. The pair members are both there or
+ * neither, and on a floor or a ceiling only (IS16). A member of the wrong form does not read (dist:bad-format). */
 static int pp_scan_install_meta(pp_c2 *c, pp_envelope *e) {
     const uint8_t *s;
     size_t len;
-    int depth, members = 0;
+    int depth, members = 0, has_pair_seq = 0, has_pair_release = 0;
     if (!pp_c2_lit(c, "{")) return 0;
     while (!pp_c2_lit(c, "}")) {
         if (members && !pp_c2_lit(c, ",")) return 0;
@@ -395,11 +396,20 @@ static int pp_scan_install_meta(pp_c2 *c, pp_envelope *e) {
         } else if (len == 11 && memcmp(s, "answer_rate", 11) == 0) {
             if (!pp_scan_rate(c, &e->answer_allows, &e->answer_window)) return 0;
             e->has_answer_rate = 1;
+        } else if (len == 8 && memcmp(s, "pair_seq", 8) == 0 && e->artifact != PP_ART_OPERATOR_ANSWER) {
+            if (!pp_scan_int(c, 1, PP_MAX_SEQ, &e->pair_seq)) return 0;
+            has_pair_seq = 1;
+        } else if (len == 12 && memcmp(s, "pair_release", 12) == 0 && e->artifact != PP_ART_OPERATOR_ANSWER) {
+            if (!pp_scan_hash(c, e->pair_release)) return 0;
+            has_pair_release = 1;
         } else if (!pp_c2_skip(c, &depth)) {
             return 0;
         }
     }
     if (e->artifact == PP_ART_OPERATOR_ANSWER) return 1;
+    if (has_pair_seq != has_pair_release) return 0; /* IS16: both members or neither */
+    e->has_pair = has_pair_seq;
+    if (e->has_pair && e->artifact != PP_ART_INSTALL_FLOOR && e->artifact != PP_ART_INSTALL_CEILING) return 0;
     if (e->artifact == PP_ART_INSTALL_TRUST || e->artifact == PP_ART_INSTALL_CHANGE)
         return members == 0;                                              /* IS11, IS14: its meta is empty */
     if (e->as == PP_AS_ABSENT) return 0;                                  /* a set names its artifact in as */
@@ -1498,7 +1508,8 @@ static void pp_verify_install(const pp_envelope *e, const pp_entry *entries, siz
          !pp_same(st->replaces, st->has_replaces, e->replaces, e->has_replaces) || st->widens != e->widens ||
          st->has_rate != e->has_rate || st->rate_allows != e->rate_allows || st->rate_window != e->rate_window ||
          st->has_answer_rate != e->has_answer_rate || st->answer_allows != e->answer_allows ||
-         st->answer_window != e->answer_window || memcmp(st->envelope_id, e->envelope_id, 32) != 0)) {
+         st->answer_window != e->answer_window || st->has_pair != e->has_pair || st->pair_seq != e->pair_seq ||
+         memcmp(st->pair_release, e->pair_release, 32) != 0 || memcmp(st->envelope_id, e->envelope_id, 32) != 0)) {
         out->cause = PP_CAUSE_INCOMPLETE;
         return;
     }
@@ -1541,7 +1552,8 @@ static void pp_verify_install(const pp_envelope *e, const pp_entry *entries, siz
             return;
         }
     }
-    if (!pp_inside(view, e->body_sha256)) out->cause = PP_CAUSE_ABOVE_CEILING;
+    /* IS16: the floor of a bound pair is held to the pair's ceiling at the apply, and not to the held one */
+    if (!(set == PP_SET_FLOOR && e->has_pair) && !pp_inside(view, e->body_sha256)) out->cause = PP_CAUSE_ABOVE_CEILING;
     (void)now;
 }
 
@@ -2700,7 +2712,10 @@ static int pp_ref_on_list(const pp_set_ref *ceiling, const uint8_t body_sha256[3
 }
 
 static uint8_t pp_set_refusal(const pp_pep_machine *pep, const pp_install *r, const pp_set_ref *const held_sets[PP_SETS],
-                              const pp_change *change, const pp_set_ref *st, int kind, int ceiling_lost, int *larger_out);
+                              const pp_change *change, const pp_set_ref *st, int kind, int ceiling_lost, int *larger_out,
+                              int paired);
+static int pp_staged_whole(const pp_envelope *e);
+static int pp_pair_names(const pp_envelope *a, const pp_envelope *b);
 
 /* The verifier's view and verdict, which the precheck and pp_stage_one take in turn and never at once (B-0020). */
 static pp_pep pp_check_view;
@@ -2710,7 +2725,8 @@ static pp_verdict pp_check_verdict;
  * again from the caller's bytes, so of each it keeps only the envelope. */
 static struct {
     pp_envelope made[PP_SETS];    /* the envelope of each set the statements before it applied */
-    pp_envelope pending[PP_SETS]; /* each set staged and not yet whole (IS4, G2) */
+    pp_envelope pending[PP_SETS]; /* each set staged and not yet applied: not whole, or one of a bound pair (IS4, G2) */
+    size_t pending_at[PP_SETS];   /* the statement brought of a pending set, read again from the caller's bytes */
     pp_change changes[PP_SETS];   /* each install change statement staged (IS15) */
     pp_install_view iview;
 } pp_precheck_scratch;
@@ -2729,6 +2745,7 @@ static uint8_t pp_precheck(const pp_pep_machine *pep, const pp_trust *anchor, co
     pp_pep *view = &pp_check_view;
     pp_verdict *verdict = &pp_check_verdict;
     pp_envelope *made = pp_precheck_scratch.made, *pending = pp_precheck_scratch.pending;
+    size_t *pending_at = pp_precheck_scratch.pending_at;
     pp_change *changes = pp_precheck_scratch.changes;
     pp_install_view *iview = &pp_precheck_scratch.iview;
     if (n_brought == 0) return PP_CAUSE_NONE;
@@ -2808,9 +2825,55 @@ static uint8_t pp_precheck(const pp_pep_machine *pep, const pp_trust *anchor, co
             has_pending[kind] = 1;
             continue;
         }
+        if (e->has_pair) { /* IS16: a set of a pair waits for its partner and is held with it, as pp_apply_pair does */
+            int other = kind == PP_SET_FLOOR ? PP_SET_CEILING : PP_SET_FLOOR;
+            pending[kind] = *e;
+            pending_at[kind] = k;
+            has_pending[kind] = 1;
+            if (!has_pending[other] || !pp_pair_names(&pending[kind], &pending[other])) continue;
+            static const int pair_kinds[2] = {PP_SET_CEILING, PP_SET_FLOOR};
+            pp_set_ref wholes[PP_SETS];
+            const pp_set_ref *under_sets[PP_SETS];
+            int larger_pair[PP_SETS] = {0};
+            for (int j = 0; j < 2; j++) {
+                int one_kind = pair_kinds[j];
+                const pp_brought *item = &brought[pending_at[one_kind]];
+                pp_set_ref ref = {&pending[one_kind], item->body, item->body_len, pending[one_kind].as == PP_AS_POLICY_LIST};
+                wholes[one_kind] = ref;
+            }
+            for (int j = 0; j < PP_SETS; j++) under_sets[j] = held_sets[j];
+            under_sets[PP_SET_CEILING] = &wholes[PP_SET_CEILING];
+            uint8_t pair_cause = pp_set_refusal(pep, record, held_sets,
+                                                has_change[PP_SET_CEILING] ? &changes[PP_SET_CEILING] : NULL,
+                                                &wholes[PP_SET_CEILING], PP_SET_CEILING, ceiling_lost,
+                                                &larger_pair[PP_SET_CEILING], 1);
+            if (!pair_cause)
+                pair_cause = pp_set_refusal(pep, record, under_sets,
+                                            has_change[PP_SET_FLOOR] ? &changes[PP_SET_FLOOR] : NULL,
+                                            &wholes[PP_SET_FLOOR], PP_SET_FLOOR, 0, &larger_pair[PP_SET_FLOOR], 0);
+            if (pair_cause) return pair_cause;
+            for (int j = 0; j < 2; j++) {
+                int one_kind = pair_kinds[j];
+                const pp_envelope *pe = &pending[one_kind];
+                pp_install_slot *slot = &record->sets[one_kind]; /* as pp_apply_pair leaves the record */
+                slot->seq = pe->seq;
+                slot->held = 1;
+                memcpy(slot->envelope_id, pe->envelope_id, 32);
+                pp_sha256(pe->envelope_id, 32, slot->set_id);
+                memcpy(slot->policy_sha256, pe->policy_sha256, 32);
+                memcpy(slot->body_sha256, pe->body_sha256, 32);
+                made[one_kind] = *pe;
+                wholes[one_kind].envelope = &made[one_kind];
+                sets[one_kind] = wholes[one_kind];
+                held_sets[one_kind] = &sets[one_kind];
+                has_pending[one_kind] = has_change[one_kind] = 0;
+            }
+            ceiling_lost = 0;
+            continue;
+        }
         int larger = 0;
         uint8_t cause = pp_set_refusal(pep, record, held_sets, has_change[kind] ? &changes[kind] : NULL, &one, kind,
-                                       ceiling_lost, &larger);
+                                       ceiling_lost, &larger, 0);
         if (cause == PP_CAUSE_SEQ_REPLAY) continue;
         if (cause) return cause;
         int empty = e->as == PP_AS_NONE;
@@ -3232,10 +3295,12 @@ static void pp_lapse(pp_pep_machine *pep, uint8_t cause);
  * `seq` again, to the ceiling `held` holds (an action floor and a fallback policy inside it, and a ceiling the held
  * ones are inside), and to the widening rule of IS12, on which a `mesh` PEP compares bytes and lists and takes
  * `widens` false only when `replaces` is the policy hash of the set it holds, and a ceiling after a lost one,
- * `ceiling_lost`, is larger unless it is the lost one sent again byte for byte (IS10). pp_apply_set and the
- * provisioning precheck both ask it. */
+ * `ceiling_lost`, is larger unless it is the lost one sent again byte for byte (IS10). The ceiling of a bound pair,
+ * `paired`, is not held to the held floor, which its pair replaces (IS16). pp_apply_set, pp_apply_pair and the
+ * provisioning precheck ask it. */
 static uint8_t pp_set_refusal(const pp_pep_machine *pep, const pp_install *r, const pp_set_ref *const held_sets[PP_SETS],
-                              const pp_change *change, const pp_set_ref *st, int kind, int ceiling_lost, int *larger_out) {
+                              const pp_change *change, const pp_set_ref *st, int kind, int ceiling_lost, int *larger_out,
+                              int paired) {
     const pp_envelope *e = st->envelope;
     uint8_t cause = PP_CAUSE_NONE;
     int empty = e->as == PP_AS_NONE;
@@ -3245,7 +3310,7 @@ static uint8_t pp_set_refusal(const pp_pep_machine *pep, const pp_install *r, co
     if (e->seq <= r->sets[kind].seq) cause = PP_CAUSE_SEQ_REPLAY;
     else if (kind != PP_SET_CEILING && !empty && !pp_ref_on_list(ceiling, e->body_sha256)) cause = PP_CAUSE_ABOVE_CEILING;
     else if (kind == PP_SET_CEILING && !empty) {
-        for (int other = 0; other < PP_SET_CEILING; other++) {
+        for (int other = paired ? PP_SET_FALLBACK : 0; other < PP_SET_CEILING; other++) { /* IS16: not the held floor */
             const pp_set_ref *one = held_sets[other];
             if (one && !pp_ref_on_list(st, one->envelope->body_sha256)) cause = PP_CAUSE_ABOVE_CEILING; /* narrow those first */
         }
@@ -3297,6 +3362,10 @@ static uint8_t pp_set_refusal(const pp_pep_machine *pep, const pp_install *r, co
  * record and the sets the PEP holds now. The record goes first and the set part after, both durable before the
  * event, `install-widened` for a set that stands out and `install-applied` otherwise. A ceiling the active release
  * is above lapses it (CL3), and a fallback policy that now decides is run (FB8). */
+/* The slots an apply puts back when its install part does not take. Off the stack, which a node has less of than
+ * static memory, and one set for pp_apply_set and pp_apply_pair, which never run at once. */
+static pp_install_slot pp_saved_slots[2];
+
 static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
     pp_durable *d = &pep->d;
     pp_install *r = &d->install;
@@ -3313,7 +3382,7 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
         held_sets[k] = held ? &sets[k] : NULL;
     }
     uint8_t cause = pp_set_refusal(pep, r, held_sets, set->has_change ? &set->change : NULL, &whole, kind,
-                                   pp_ceiling_lost(pep), &larger);
+                                   pp_ceiling_lost(pep), &larger, 0);
     if (cause) {
         set->has_staged = set->has_change = 0;
         (void)pp_persist_set(pep, kind);
@@ -3329,8 +3398,7 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
      * apply with dist:save-failed and no install event, as the Python machine raises and the Rust one returns its
      * error. Before the install part is written the machine is left as it was. After it, the record names the set and
      * its set part may not hold it, which is the set lost of IS10, so the machine holds it lost, as a start would. */
-    static pp_install_slot saved_slot; /* off the stack, which a node has less of than static memory */
-    saved_slot = r->sets[kind];
+    pp_saved_slots[0] = r->sets[kind];
     int saved_install_mark = d->install_mark, saved_ceiling_mark = d->ceiling_mark, failed = 0;
     if (!d->install_mark) { /* IS9: before the first install statement is applied */
         d->install_mark = 1;
@@ -3349,7 +3417,7 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
     memcpy(slot->body_sha256, e->body_sha256, 32);
     if (!failed) failed = pp_persist(pep, PP_PART_INSTALL) != 0;
     if (failed) {
-        r->sets[kind] = saved_slot;
+        r->sets[kind] = pp_saved_slots[0];
         d->install_mark = saved_install_mark;
         d->ceiling_mark = saved_ceiling_mark;
         pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, subject);
@@ -3388,6 +3456,118 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
     if (lapses) pp_lapse(pep, PP_CAUSE_ABOVE_CEILING); /* CL3, as under R5 */
     else if (kind == PP_SET_FALLBACK && (before || pp_fallback_decides(pep))) pp_runtime(pep); /* FB8 */
     return part_failed ? PP_CAUSE_SAVE_FAILED : PP_CAUSE_NONE;
+}
+
+/* IS16: whether the staged set of `kind` is whole, as pp_stage_install holds it (E10 over its one statement). */
+static int pp_staged_whole(const pp_envelope *e) {
+    uint8_t release[32];
+    pp_release_of_one(pp_as_name(e->as), e->body_sha256, release);
+    return memcmp(release, e->release, 32) == 0;
+}
+
+/* IS16: the two sets of a bound pair, whole and each naming the other by its `seq` and release id. */
+static int pp_pair_names(const pp_envelope *a, const pp_envelope *b) {
+    return a->has_pair && b->has_pair && a->pair_seq == b->seq && memcmp(a->pair_release, b->release, 32) == 0 &&
+           b->pair_seq == a->seq && memcmp(b->pair_release, a->release, 32) == 0 && pp_staged_whole(a) &&
+           pp_staged_whole(b);
+}
+
+/* IS16 (pep._apply_pair): apply the staged floor and the staged ceiling of a bound pair as one unit or not at all.
+ * Each set is held to pp_set_refusal as if it came alone, the ceiling to the held fallback policy and not the held
+ * floor, and the floor to the pair's ceiling (CL3, CL4). When either is refused both are dropped and each reports
+ * refused with that cause. One write of the install record names both sets and both install sequences, so no power
+ * cut leaves a floor outside its ceiling: before it both old sets are held, and after it a start holds both new sets
+ * as it holds any staged set the record names (pp_open_install). Each set part is written after the record, and the
+ * ceiling's event comes first, then the floor's, then the lapse of a release the new ceiling is above (CL3). */
+static uint8_t pp_apply_pair(pp_pep_machine *pep) {
+    pp_durable *d = &pep->d;
+    pp_install *r = &d->install;
+    static const int order[2] = {PP_SET_CEILING, PP_SET_FLOOR};
+    pp_set_ref refs[PP_SETS], whole[PP_SETS];
+    const pp_set_ref *held_sets[PP_SETS], *under[PP_SETS];
+    for (int k = 0; k < PP_SETS; k++) {
+        const pp_statement *held = pp_held_set(pep, k);
+        if (held) refs[k] = pp_ref_of(held);
+        held_sets[k] = under[k] = held ? &refs[k] : NULL;
+        whole[k] = pp_ref_of(&d->sets[k].staged);
+    }
+    under[PP_SET_CEILING] = &whole[PP_SET_CEILING];
+    int larger[PP_SETS] = {0};
+    pp_install_set *ceiling_set = &d->sets[PP_SET_CEILING], *floor_set = &d->sets[PP_SET_FLOOR];
+    uint8_t cause = pp_set_refusal(pep, r, held_sets, ceiling_set->has_change ? &ceiling_set->change : NULL,
+                                   &whole[PP_SET_CEILING], PP_SET_CEILING, pp_ceiling_lost(pep),
+                                   &larger[PP_SET_CEILING], 1);
+    if (!cause)
+        cause = pp_set_refusal(pep, r, under, floor_set->has_change ? &floor_set->change : NULL,
+                               &whole[PP_SET_FLOOR], PP_SET_FLOOR, 0, &larger[PP_SET_FLOOR], 0);
+    if (cause) {
+        for (int i = 0; i < 2; i++) d->sets[order[i]].has_staged = d->sets[order[i]].has_change = 0;
+        for (int i = 0; i < 2; i++) (void)pp_persist_set(pep, order[i]);
+        for (int i = 0; i < 2; i++) pp_emit_about(pep, PP_EV_REFUSED, cause, (uint8_t)(order[i] + 1));
+        return cause;
+    }
+    uint8_t active_hash[32];
+    int lapses = pp_active_hash(pep, active_hash) && !pp_on_list(&ceiling_set->staged, active_hash); /* CL3 */
+    int stands_out[PP_SETS] = {0};
+    for (int i = 0; i < 2; i++)
+        stands_out[order[i]] = d->sets[order[i]].staged.envelope.widens || larger[order[i]];
+    for (int i = 0; i < 2; i++) pp_saved_slots[i] = r->sets[order[i]];
+    int saved_install_mark = d->install_mark, saved_ceiling_mark = d->ceiling_mark, failed = 0;
+    if (!d->install_mark) { /* IS9 */
+        d->install_mark = 1;
+        failed = pp_persist(pep, PP_PART_ANCHOR) != 0;
+    }
+    if (!failed && !d->ceiling_mark) { /* IS10: marked before the ceiling is held */
+        d->ceiling_mark = 1;
+        failed = pp_persist(pep, PP_PART_ANCHOR) != 0;
+    }
+    for (int i = 0; i < 2; i++) { /* the one point where both sets change */
+        const pp_envelope *e = &d->sets[order[i]].staged.envelope;
+        pp_install_slot *slot = &r->sets[order[i]];
+        slot->seq = e->seq;
+        slot->held = 1;
+        memcpy(slot->envelope_id, e->envelope_id, 32);
+        pp_sha256(e->envelope_id, 32, slot->set_id);
+        memcpy(slot->policy_sha256, e->policy_sha256, 32);
+        memcpy(slot->body_sha256, e->body_sha256, 32);
+    }
+    if (!failed) failed = pp_persist(pep, PP_PART_INSTALL) != 0;
+    if (failed) {
+        for (int i = 0; i < 2; i++) r->sets[order[i]] = pp_saved_slots[i];
+        d->install_mark = saved_install_mark;
+        d->ceiling_mark = saved_ceiling_mark;
+        for (int i = 0; i < 2; i++) pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, (uint8_t)(order[i] + 1));
+        return PP_CAUSE_SAVE_FAILED;
+    }
+    for (int i = 0; i < 2; i++) { /* RC4: the set each replaces was in force and its event is still owed */
+        int kind = order[i];
+        if (!pep->unreported[kind]) continue;
+        int stood = pep->unreported[kind] == 2;
+        pep->unreported[kind] = 0;
+        pp_report_applied(pep, kind, stood);
+    }
+    int part_failed[PP_SETS] = {0};
+    for (int i = 0; i < 2; i++) {
+        int kind = order[i];
+        pp_install_set *set = &d->sets[kind];
+        set->held = set->staged;
+        set->has_held = 1;
+        set->has_staged = set->has_change = 0;
+        part_failed[kind] = pp_persist(pep, pp_set_part(kind)) != 0; /* as pp_apply_set, a part that did not take */
+        pep->set_lost[kind] = 0;
+        pep->unreported[kind] = 0;
+    }
+    for (int i = 0; i < 2; i++) {
+        int kind = order[i];
+        if (part_failed[kind]) {
+            pep->unreported[kind] = (uint8_t)(stands_out[kind] ? 2 : 1); /* made once the set part is written */
+            pp_emit_about(pep, PP_EV_REFUSED, PP_CAUSE_SAVE_FAILED, (uint8_t)(kind + 1));
+        } else {
+            pp_report_applied(pep, kind, stands_out[kind]);
+        }
+    }
+    if (lapses) pp_lapse(pep, PP_CAUSE_ABOVE_CEILING); /* CL3, as under R5 */
+    return part_failed[PP_SET_CEILING] || part_failed[PP_SET_FLOOR] ? PP_CAUSE_SAVE_FAILED : PP_CAUSE_NONE;
 }
 
 /* IS11: apply a verified install.trust at once, durably before its event. Its keys, operators and threshold replace
@@ -3526,9 +3706,11 @@ static uint8_t pp_stage_install(pp_pep_machine *pep, const pp_verdict *v, const 
         return PP_CAUSE_SAVE_FAILED;
     }
     pp_emit_about(pep, PP_EV_STAGED, 0, (uint8_t)(kind + 1));
-    uint8_t release[32];
-    pp_release_of_one(pp_as_name(e->as), e->body_sha256, release);
-    return memcmp(release, e->release, 32) == 0 ? pp_apply_set(pep, kind) : PP_CAUSE_NONE;
+    if (!pp_staged_whole(e)) return PP_CAUSE_NONE;
+    if (!e->has_pair) return pp_apply_set(pep, kind);
+    /* IS16: a set of a bound pair waits for its partner, whole and naming it back, and goes only with it */
+    const pp_install_set *partner = &pep->d.sets[kind == PP_SET_FLOOR ? PP_SET_CEILING : PP_SET_FLOOR];
+    return partner->has_staged && pp_pair_names(e, &partner->staged.envelope) ? pp_apply_pair(pep) : PP_CAUSE_NONE;
 }
 
 static uint8_t pp_subject_of(const pp_envelope *e) {
@@ -4250,6 +4432,10 @@ static void pp_io_array(pp_io *io, void *items, size_t *count, size_t size, size
     pp_io_bytes(io, items, size * n);
 }
 
+/* The bytes of an envelope a held release keeps, up to the pair members of IS16, which only a set carries and a set
+ * keeps as its sealed statement. A release part written before them reads as it did. */
+#define PP_ENVELOPE_HELD offsetof(pp_envelope, has_pair)
+
 static void pp_io_release(pp_io *io, pp_release *r) {
     pp_io_bytes(io, r->stream, sizeof r->stream);
     pp_io_bytes(io, &r->seq, sizeof r->seq);
@@ -4264,7 +4450,8 @@ static void pp_io_release(pp_io *io, pp_release *r) {
     r->n = n;
     for (size_t k = 0; k < r->n; k++) {
         pp_artifact_held *h = &r->held[k];
-        pp_io_bytes(io, &h->envelope, sizeof h->envelope);
+        pp_io_bytes(io, &h->envelope, PP_ENVELOPE_HELD); /* the members of a release, which carry no pair (IS16) */
+        if (!io->p) memset((uint8_t *)&h->envelope + PP_ENVELOPE_HELD, 0, sizeof h->envelope - PP_ENVELOPE_HELD);
         uint32_t sl = (uint32_t)h->sealed_len, bl = (uint32_t)h->body_len;
         pp_io_bytes(io, &sl, sizeof sl);
         pp_io_bytes(io, &bl, sizeof bl);
