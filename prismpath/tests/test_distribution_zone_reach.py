@@ -86,6 +86,9 @@ def test_case_347_a_call_the_edit_adds_into_protected_code_reaches_from_the_edit
     # the reference by a method's name, and one taken as a value, count as well
     method = _edit(world, "pkg/b.py", "return 1", "return self_like.check")
     assert _decide(world, point, method, default) == ("protected", "escalate")
+    world.add("pkg/c.py", "from .secure import check as guard\n\n\ndef f(table):\n    return 1\n", ["f"])
+    value = _edit(world, "pkg/c.py", "return 1", "return table.update(handler=guard)")
+    assert _decide(world, point, value, default) == ("protected", "escalate")      # by a relative import, as a value
 
 
 def test_case_348_a_no_with_an_unresolved_call_in_its_reach_reads_unknown(world, default):

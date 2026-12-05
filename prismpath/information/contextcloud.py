@@ -685,10 +685,10 @@ class ContextCloudZones:
         for name in symbols:
             by_last.setdefault(name.rsplit(".", 1)[-1], []).append(name)
         named: set = set()
-        for kind, name in reading.references:
+        for _kind, name in reading.references:
             if name in symbols:
                 named.add(name)
-            elif not (kind in ("name", "attr") and name not in by_last):
+            else:
                 named.update(by_last.get(name.rsplit(".", 1)[-1], ()))
         methods = {m for cls in named if symbols.get(cls) == "class" for m in symbols if m.startswith(cls + ".")}
         named |= methods
