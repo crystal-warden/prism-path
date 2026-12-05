@@ -1071,9 +1071,7 @@ class Pep:
                   and not install.inside(target, new, self.active.bodies))
         before = self.fallback_decides()
         self.installed.mark(install=True, **({"ceiling": True} if kind == install.CEILING and bodies else {}))
-        for name, (envelope_id, sealed_name, body_name) in new.statements.items():
-            sealed = install._get(os.path.join(self.installed.dir, "blobs"), sealed_name)
-            self.installed.put(sealed, staged.bodies[name], both=True)
+        self._keep_both(staged, new)
         sets, seqs = dict(record.sets), dict(record.seqs)
         sets[kind], seqs[kind] = new, staged.seq
         event = "install-widened" if stands_out else "install-applied"
@@ -1097,6 +1095,12 @@ class Pep:
         made = self._apply_runtime(kind, owed, before, floor_before)
         self.installed.settle(kind)                                  # SI8: the event is made
         return made
+
+    def _keep_both(self, staged: "install.Staged", new: "install.HeldSet") -> None:
+        """IS10: both copies of every statement of a set about to be applied, before the record names it."""
+        for name, (_envelope_id, sealed_name, _body_name) in new.statements.items():
+            sealed = install._get(os.path.join(self.installed.dir, "blobs"), sealed_name)
+            self.installed.put(sealed, staged.bodies[name], both=True)
 
     def _apply_pair(self, ceiling: "install.Staged", floor: "install.Staged") -> bytes:
         """IS16: apply a bound pair as one unit or not at all. Each set is held to IS6, IS10 and IS12 as if it came
@@ -1126,9 +1130,7 @@ class Pep:
         before = self.fallback_decides()
         self.installed.mark(install=True, ceiling=True)
         for staged, new in ((ceiling, new_ceiling), (floor, new_floor)):
-            for name, (_envelope_id, sealed_name, _body_name) in new.statements.items():
-                sealed = install._get(os.path.join(self.installed.dir, "blobs"), sealed_name)
-                self.installed.put(sealed, staged.bodies[name], both=True)
+            self._keep_both(staged, new)
         events = {install.CEILING: "install-widened" if ceiling_out else "install-applied",
                   install.FLOOR: "install-widened" if floor_out else "install-applied"}
         sets = {**record.sets, install.CEILING: new_ceiling, install.FLOOR: new_floor}
