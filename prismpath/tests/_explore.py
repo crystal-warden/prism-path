@@ -299,6 +299,7 @@ class Explorer:
         self.faults = FileFaults()
         self.snap_dir = self.root / "older_snap"
         self._ops: List[dict] = []
+        self._carried: List[dict] = []    # the snapshot an event took before it found it did not apply
         self.wire_first: List[dict] = []
         self.wire_events: List[dict] = []
 
@@ -567,9 +568,12 @@ class Explorer:
             ):
                 return None
             dist = Path(self.point.state_dir) / "dist"
-            record = lambda root: (root / "install" / "record.json").read_bytes() \
-                if (root / "install" / "record.json").exists() else None  # noqa: E731
-            older = record(self.snap_dir) != record(dist)    # a record no write changed since the snapshot is no older
+            kept = self.snap_dir / "install" / "record.json"
+            # a record no write changed since the snapshot is no older: the one the witness names now, which a loss of
+            # the record on disk does not change, and putting it back heals that loss (SI3)
+            older = not kept.exists() or canon.sha256_hex(kept.read_bytes()) != inst.witness.record
+            heals = not older and self.ghost.corrupted in ("lose_record", "lose_record_and_marks") and (
+                self.ghost.corrupted == "lose_record" or (self.snap_dir / "marks.json").exists())
             for name in ("install", "install-copy"):
                 target = dist / name
                 target.mkdir(parents=True, exist_ok=True)
@@ -587,6 +591,8 @@ class Explorer:
                 shutil.copy(self.snap_dir / "marks.json", dist / "marks.json")
             if older:
                 self.ghost.corrupted = "restore_older_install"
+            elif heals:
+                self.ghost.corrupted = None
             self._ops.append({"op": "restore_older_install", "py": "restored"})
             return "restored"
 
@@ -785,7 +791,7 @@ class Explorer:
         if not self.live and not base.startswith("start") and not base.startswith("lose_"):
             return None, 0
         at, mode = (int(fault[1:]), fault[0]) if fault else (None, None)
-        self._ops = []
+        self._ops = list(self._carried)        # a snapshot taken by a dropped event goes on the wire with the next one
         bound_before = self.ghost.binding
         out: Optional[str] = None
         try:
@@ -811,7 +817,11 @@ class Explorer:
         except PepRefused as error:
             out = "raised:" + str(error)[:60]
         if out is None:
+            # the event did not apply, so its ops are dropped, all but a snapshot it took before it knew that, which
+            # Python holds now and the C and Rust replays must take at the same point
+            self._carried = [op for op in self._ops if op["op"] == "snap"]
             return None, self.faults.count
+        self._carried = []
         if fault:
             self.ghost.faults += 1
             if base == "prov_disjoint" and self.ghost.binding is True:

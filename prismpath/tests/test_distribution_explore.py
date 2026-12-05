@@ -122,9 +122,10 @@ def test_python_state_machine_sample(tmp_path, kind):
 # Seed 117 of the PR sample sent a change statement that a power cut ended after it was staged, and seed 139 had a
 # fault that never fired. Both once read as a statement carried over a provisioning. Seeds 59 and 80 cut a send in a
 # domain whose record did not read, which staged nothing, and seeds 49 and 59 put back an install record no write had
-# changed since it was kept, which is no older one.
+# changed since it was kept, which is no older one. Seed 547 lost the record on disk and put back the one the witness
+# names, which heals the loss.
 @pytest.mark.parametrize("seed,kind", [(117, "host"), (139, "mesh"), (49, "mesh"), (59, "host"), (59, "mesh"),
-                                       (80, "host")])
+                                       (80, "host"), (547, "mesh")])
 def test_python_state_machine_pinned_seeds(tmp_path, seed, kind):
     """A send a cut ended renews its staging tag at the next start in its own domain, an event whose fault never fired
     is observed and recorded as the clean event, and an install record put back that no write changed is not read as
@@ -143,6 +144,43 @@ def test_python_a_send_a_cut_ended_is_staged_anew_after_the_start(tmp_path):
                          probe_end=False)
     assert ctx.path[-2:] == ["chg!c4", "startA"]
     assert not ctx.violations, ctx.violations
+
+
+def test_python_the_record_the_witness_names_put_back_heals_its_loss(tmp_path):
+    """Seed 547's path: the record and the marks are lost, a fallback set is refused so no write changes the record, and
+    the snapshot put back holds the record the witness names. That is no older record, it heals the loss, and the
+    clean start that follows is no break."""
+    ctx = E.run_sequence(tmp_path / "heal", "mesh", "fresh",
+                         ["prov_good", "lose_record_and_marks", "fb_new", "restore_older_install", "startA", "lose_blobs"],
+                         probe_end=False)
+    assert "restore_older_install" in ctx.path and "startA" in ctx.path
+    assert not ctx.violations, ctx.violations
+
+
+@pytest.mark.cross_language
+def test_c_a_snapshot_taken_by_an_event_that_does_not_apply_reaches_the_replay(host_check, tmp_path):
+    """Seed 351's path: `fb_old` takes the snapshot `restore_older_install` puts back and then finds it does not apply.
+    Its snapshot goes on the wire with the next recorded event, so the C core puts back the store it copied and starts
+    as Python does."""
+    ctx = E.run_sequence(tmp_path / "carried", "mesh", "fresh",
+                         ["fb_old", "prov_nopart", "restore_older_install", "startA", "prov_disjoint"], probe_end=False)
+    doc = ctx.wire_document("fresh")
+    ops = [op["op"] for event in doc["events"] for op in event["ops"]]
+    assert "fb_old" not in ctx.path and "restore_older_install" in ctx.path
+    assert "snap" in ops and ops.index("snap") < ops.index("restore_older_install")
+    diffs = E.replay_c(host_check, [doc])
+    assert not diffs, diffs
+
+
+@pytest.mark.cross_language
+def test_c_replay_pinned_seeds(host_check, tmp_path):
+    """Seed 351 of the C replay sample, whose snapshot an event that did not apply once kept off the wire, replays
+    on the C core as Python answers."""
+    docs, _findings = E.sample_sequences(tmp_path / "c_351", "mesh", seed=351 ^ CROSS_SALT["c"], count=20, min_len=4,
+                                         max_len=6, events=E.CROSS_EVENTS, include_faults=False,
+                                         restart_after_loss=True)
+    diffs = E.replay_c(host_check, docs)
+    assert not diffs, E.format_diffs(351, "C replay", diffs)
 
 
 def test_python_a_fault_that_never_fires_is_the_clean_event(tmp_path):
