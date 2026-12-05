@@ -1191,6 +1191,35 @@ def test_case_346_an_action_floor_alone_allows_nothing_and_a_held_fallback_does_
     assert point.pep.decide(lambda: "fallback", request={"regs": regs(cmd=4, p=3)})["basis"] == "fallback"
 
 
+@pytest.mark.parametrize("make", [HostFloor, MeshFloor], ids=["host", "mesh"])
+def test_case_346_a_runtime_is_never_given_a_fallback_policy_with_no_ceiling(make, tmp_path, monkeypatch):
+    """case_346: IS3, FB1, the runtime. A PEP that holds a fallback policy and no ceiling, as a PEP of an earlier
+    version may hold one, starts again: its runtime is withdrawn to nothing, as the C core's is, and is never given the
+    fallback set to run."""
+    body = image(5)
+    point = _table_point(make, tmp_path, "pep")
+    with monkeypatch.context() as patched:                       # a fallback held from before the rule
+        patched.setattr(type(point.pep), "_ceiling_bound", lambda self: True)
+        assert point.send(point.install_set(FALLBACK, {"policy.ppt": body}, 1, widens=True))[-1].event \
+            == "install-widened"
+    calls = []
+    real = point.adapter
+
+    def adapter():
+        one = real()
+        for name in ("activate", "deactivate", "withdraw_to"):
+            def wrapped(*args, _name=name, _real=getattr(one, name)):
+                calls.append((_name, getattr(args[0], "policy_sha256", None) if args else None))
+                return _real(*args)
+            setattr(one, name, wrapped)
+        return one
+    monkeypatch.setattr(point, "adapter", adapter)
+    point.pep = point.open()
+    assert point.pep.installed.fallback is not None and not point.pep.fallback_decides()
+    assert calls and all(name == "deactivate" for name, _what in calls), calls
+    assert H(body) not in [what for _name, what in calls]
+
+
 # ------------------------------------------------------------------ IS16: the bound pair
 
 PAIR_FLOOR = table("cmd == 3 and p >= 3 and p <= 4")

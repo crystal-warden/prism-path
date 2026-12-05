@@ -196,11 +196,12 @@ def read_committed_release(state_dir: str, kind: str, now: int) -> "Release":
 
 def read_fallback(state_dir: str, kind: str) -> Optional["Release"]:
     """FB1, FB9, IS10: the fallback set the PEP over `state_dir` holds, each statement read from the first copy that
-    is the one the install record names, or None. On `agent` its `agent.zones` is the fallback's names and the
+    is the one the install record names, or None. None too while the PEP holds no ceiling and does not know one is
+    lost, since its fallback policy does not decide then (IS3). On `agent` its `agent.zones` is the fallback's names and the
     ceiling's, and the last committed release's where the ceiling has none. The reader of a home reads the copies at
     their default place, where a home keeps them."""
     installed = install.load_installed(os.path.join(state_dir, "dist"), kind)     # P4, CL4: as the PEP's start does
-    held = installed.fallback if not installed.record_lost else None
+    held = installed.fallback if not installed.record_lost and installed.ceiling_bound else None   # IS3
     if held is None:
         return None
     release = installed.release_of(held)
@@ -576,8 +577,9 @@ class Pep:
             self._withdraw(cause or refusal)
 
     def _withdraw(self, cause: str) -> None:
-        """C10, FB1: make the runtime run no release: the fallback set where the PEP holds one, else nothing."""
-        fallback = self.installed.fallback if not self.installed.record_lost else None
+        """C10, FB1: make the runtime run no release: the fallback set where the PEP holds one that may decide, else
+        nothing. A fallback policy held on a PEP that holds no ceiling, or under a hold, is never run (IS3, FB6)."""
+        fallback = self.installed.fallback if self._fallback_may_decide() else None
         if fallback is None:
             self.adapter.deactivate(cause)
         else:
@@ -587,10 +589,16 @@ class Pep:
         """FB3: a PEP that goes to its fallback policy reports `fallback` in place of `lapsed`."""
         return "fallback" if self.installed.fallback is not None and not self.installed.record_lost else "lapsed"
 
+    def _fallback_may_decide(self) -> bool:
+        """FB6, IS3: the PEP holds a fallback policy that may decide once no release does: its record reads, no hold is
+        on and it holds its ceiling or knows the one it held is lost."""
+        return (self.installed.fallback is not None and not self.installed.record_lost and not self.held
+                and self._ceiling_bound())
+
     def fallback_decides(self) -> bool:
         """FB1, FB2, C8: the fallback policy decides while no release does, in `no-policy`, in `locked` and while
         reconciling once the runtime is withdrawn, and never under a hold (FB6)."""
-        if self.installed.fallback is None or self.installed.record_lost or self.held or not self._ceiling_bound():
+        if not self._fallback_may_decide():
             return False                                              # IS3: no fallback policy decides unbounded
         if self.reconciling is not None:
             return bool(self.reconciling["withdrawn"])
@@ -956,8 +964,7 @@ class Pep:
     def _ceiling_bound(self) -> bool:
         """IS3: the PEP holds a ceiling, or knows the one it held is lost (IS10). Until then a fallback set is refused,
         a fallback policy it holds does not decide and an action floor it holds allows nothing."""
-        installed = self.installed
-        return installed.ceiling is not None or installed.ceiling_lost or installed.record_lost
+        return self.installed.ceiling_bound
 
     def bounds_missing(self) -> Optional[str]:
         """IS3: the cause every release is refused with while the PEP lacks a bound it needs, None when it holds them.
@@ -1080,7 +1087,7 @@ class Pep:
         # CL3: a ceiling that narrows below the active release is no widening; the release lapses and says so itself
         lapses = (kind == install.CEILING and self.active is not None and bodies
                   and not install.inside(target, new, self.active.bodies))
-        before = self.fallback_decides()
+        before, bound_before = self.fallback_decides(), self._ceiling_bound()
         self.installed.mark(install=True, **({"ceiling": True} if kind == install.CEILING and bodies else {}))
         self._keep_both(staged, new)
         sets, seqs = dict(record.sets), dict(record.seqs)
@@ -1103,7 +1110,7 @@ class Pep:
             self.installed.settle(kind)
             self.lapse(install.ABOVE_CEILING)                        # CL3, as under R5
             return applied
-        made = self._apply_runtime(kind, owed, before, floor_before)
+        made = self._apply_runtime(kind, owed, before, floor_before, bound_before=bound_before)
         self.installed.settle(kind)                                  # SI8: the event is made
         return made
 
@@ -1138,7 +1145,7 @@ class Pep:
         floor_before = self._held_in(record, install.FLOOR)
         floor_before = floor_before.set_id if floor_before is not None else ""
         lapses = self.active is not None and not install.inside(target, new_ceiling, self.active.bodies)
-        before = self.fallback_decides()
+        before, bound_before = self.fallback_decides(), self._ceiling_bound()
         self.installed.mark(install=True, ceiling=True)
         for staged, new in ((ceiling, new_ceiling), (floor, new_floor)):
             self._keep_both(staged, new)
@@ -1166,7 +1173,7 @@ class Pep:
             self.installed.settle(install.FLOOR)
             self.lapse(install.ABOVE_CEILING)                        # CL3, as under R5
             return applied
-        made = self._apply_runtime(install.FLOOR, owed[install.FLOOR], before, floor_before)
+        made = self._apply_runtime(install.FLOOR, owed[install.FLOOR], before, floor_before, bound_before=bound_before)
         self.installed.settle(install.FLOOR)
         return made
 
@@ -1177,11 +1184,16 @@ class Pep:
         self.installed.settle(kind)
         return made
 
-    def _apply_runtime(self, kind: str, owed: Tuple[str, Optional[str], str], before: bool, floor_before: str) -> bytes:
-        """FB8, C6: the runtime step after an install set is applied, which makes the set's record."""
+    def _apply_runtime(self, kind: str, owed: Tuple[str, Optional[str], str], before: bool, floor_before: str, *,
+                       bound_before: bool = True) -> bytes:
+        """FB8, C6: the runtime step after an install set is applied, which makes the set's record. The first ceiling,
+        `bound_before` false, lets a held action floor allow (IS3), so it runs the runtime step where the runtime holds
+        the floor (`xdp`)."""
+        floor_in_runtime = getattr(self.adapter, "floor_in_runtime", False)
+        bound_now = (not bound_before and floor_in_runtime and self._ceiling_bound()
+                     and self.floor_set() is not None)
         # FB8, C6: a set the runtime runs, a fallback policy, or an action floor where the runtime holds it (`xdp`)
-        in_runtime = kind == install.FALLBACK or (kind == install.FLOOR
-                                                  and getattr(self.adapter, "floor_in_runtime", False))
+        in_runtime = kind == install.FALLBACK or (kind == install.FLOOR and floor_in_runtime) or bound_now
         if in_runtime and self.reconciling is not None:
             state = self.reconciling
             if state["withdrawn"]:                                   # C8: the withdrawn runtime runs the new set
@@ -1194,7 +1206,7 @@ class Pep:
             return self._record(*owed)
         if kind == install.FALLBACK and (before or self.fallback_decides()):
             return self._runtime_step(owed, None)                    # FB8: the new fallback set decides at once
-        if in_runtime and kind == install.FLOOR:
+        if in_runtime and (kind == install.FLOOR or bound_now):
             return self._runtime_step(owed, self.active, floor_before=floor_before)   # C6, AF1: the runtime loads it
         return self._record(*owed)
 

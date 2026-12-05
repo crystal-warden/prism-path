@@ -656,6 +656,55 @@ def test_case_187_the_real_home_asks_its_floor_first_in_the_hook_the_proxies_and
     assert record.install.answers == 3 and record.install.overrides == 3
 
 
+def test_case_346_an_agent_home_with_no_ceiling_asks_no_floor_and_reads_no_fallback(tmp_path, monkeypatch):
+    """case_346: IS3, AF1, FB1, the `agent` half. An `agent` home that holds an action floor and no ceiling allows
+    nothing by the floor in any decider that reads the home from another process: `ask_floor` is silent, the hook does
+    not allow the call the floor allows, the egress proxy finds no floor host and the sandbox profile no floor image.
+    A fallback policy held with no ceiling, as a PEP of an earlier version may hold one, is no release a reader
+    decides under. Once the ceiling is applied the floor answers and the fallback set is read."""
+    from prismpath.distribution import pep as pep_mod
+    from prismpath.distribution.kinds import Refused
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(commands.sys, "platform", "linux")
+    monkeypatch.setattr(agent_home.onion_home, "clock", lambda: _dist.NOW)
+    home_dir = commands.config_dir()
+    point = HomePep(home_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
+    floor = _floor_core('-> allow: when tool == "read_file" and path_scope == "workspace"')
+    hosts = canon.canon2_bytes(["floor.example.com"])
+    sent = point.send(point.install_set("install.floor", {"policy.core": floor, "egress.hosts": hosts}, 1, widens=True))
+    assert sent[-1].event == "install-widened" and point.pep.bounds_missing() == "dist:bounds-missing"
+    with monkeypatch.context() as patched:                       # a fallback held from before the rule
+        patched.setattr(type(point.pep), "_ceiling_bound", lambda self: True)
+        held = point.send(point.install_set("install.fallback", {"policy.core": NO_READS, "egress.hosts": hosts}, 1,
+                                            widens=True))
+    assert held[-1].event == "install-widened"
+    reading = {"tool": "read_file", "path_scope": "workspace", "command_class": "none", "git_op": "none",
+               "net_dest": "none", "path_control": False, "zone_reach": "none", "classifier_version": 3,
+               "kill_by_pattern": False, "path_glob": False, "path_in_toolchain": False, "path_symlink": False,
+               "path_traversal": False, "proc_class": "none", "remote_class": "none"}
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "a.txt").write_text("x\n")
+    data = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Read",
+            "tool_input": {"file_path": str(project / "a.txt")}, "cwd": str(project)}
+    environ = {"HOME": str(tmp_path), "CLAUDE_PROJECT_DIR": str(project)}
+    assert agent_home.ask_floor(home_dir, {"reading": reading}) is None
+    assert agent_home.floor_hosts(home_dir) == () and agent_home.floor_image(home_dir) is None
+    assert pep_mod.read_fallback(str(home_dir), "agent") is None
+    with pytest.raises(Refused):
+        pep_mod.read_committed_release(str(home_dir), "agent", _dist.NOW)
+    answer = commands.hook(json.dumps(data).encode(), environ)
+    assert answer["hookSpecificOutput"]["permissionDecision"] != "allow", answer
+    assert _ceiling(point)[-1].event == "install-applied"
+    asked = agent_home.ask_floor(home_dir, {"reading": reading})
+    assert asked is not None and (asked["decision"], asked["basis"]) == ("allow", "floor")
+    assert agent_home.floor_hosts(home_dir) == ("floor.example.com",) and agent_home.floor_image(home_dir) == floor
+    assert pep_mod.read_committed_release(str(home_dir), "agent", _dist.NOW).basis == "fallback"
+    answer = commands.hook(json.dumps(data).encode(), environ)
+    assert answer["hookSpecificOutput"]["permissionDecision"] == "allow", answer
+
+
 def _floor_home(tmp_path, monkeypatch, floor_rule='-> allow: when tool == "read_file" and path_scope == "workspace"',
                 **seal_args):
     """An `agent` home whose release refuses `read_file` and whose action floor answers it in the workspace by

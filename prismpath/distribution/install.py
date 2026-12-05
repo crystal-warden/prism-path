@@ -1259,6 +1259,13 @@ class Installed:
         return self.held(CEILING)
 
     @property
+    def ceiling_bound(self) -> bool:
+        """IS3: the PEP holds a ceiling, or knows the one it held is lost (IS10). Until then a fallback set is refused,
+        a fallback policy it holds does not decide and an action floor it holds allows nothing, for the PEP machine
+        and for every reader of the install part in another process."""
+        return self.ceiling is not None or self.ceiling_lost or self.record_lost
+
+    @property
     def fallback(self) -> Optional[HeldSet]:
         return self.held(FALLBACK)
 

@@ -399,8 +399,9 @@ def test_case_322_an_xdp_edge_loads_no_floor_of_another_domain(tmp_path):
     """case_322: P4, CL4, IS10, the `xdp` reader. An xdp PEP holding an action floor loads it with its edge. Built
     for another layout, so another domain, its start reports `dist:install-lost` and the edge's floor reader finds no
     floor to load."""
-    from prismpath.tests.test_distribution_xdp import FLOOR_CORE, FLOOR_DESTS, INSTALL, EdgePep, _set
+    from prismpath.tests.test_distribution_xdp import FLOOR_CORE, FLOOR_DESTS, INSTALL, EdgePep, _set, ceiling
     point = EdgePep(tmp_path / "edge", **INSTALL)
+    assert point.send(ceiling(point))[-1].event == "install-applied"          # IS3: a floor alone loads nothing
     assert point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS))[-1].event == "install-widened"
     assert point.adapter()._floor() is not None
     other = point.adapter()

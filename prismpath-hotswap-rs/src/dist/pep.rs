@@ -1242,9 +1242,10 @@ impl<A: Adapter> Pep<A> {
         }
     }
 
-    /// C10, FB1: make the runtime run no release: the fallback set where the PEP holds one, else nothing.
+    /// C10, FB1: make the runtime run no release: the fallback set where the PEP holds one that may decide, else
+    /// nothing. A fallback policy held on a PEP that holds no ceiling, or under a hold, is never run (IS3, FB6).
     fn withdraw(&self, cause: &str) -> Result<(), PepError> {
-        match self.installed.held(SetKind::Fallback) {
+        match self.installed.held(SetKind::Fallback).filter(|_| self.fallback_may_decide()) {
             Some(fallback) => self.adapter.withdraw_to(&self.release_of_set(fallback), cause),
             None => self.adapter.deactivate(cause),
         }
@@ -1275,10 +1276,16 @@ impl<A: Adapter> Pep<A> {
         release
     }
 
+    /// FB6, IS3: the PEP holds a fallback policy that may decide once no release does: no hold is on and it holds
+    /// its ceiling or knows the one it held is lost.
+    fn fallback_may_decide(&self) -> bool {
+        self.installed.held(SetKind::Fallback).is_some() && !self.held && self.ceiling_bound()
+    }
+
     /// FB1, FB2, C8: the fallback policy decides while no release does, in `no-policy`, in `locked` and while
     /// reconciling once the runtime is withdrawn, and never under a hold (FB6).
     pub fn fallback_decides(&self) -> bool {
-        if self.installed.held(SetKind::Fallback).is_none() || self.held || !self.ceiling_bound() {
+        if !self.fallback_may_decide() {
             return false; // IS3: no fallback policy decides on a PEP that holds no ceiling
         }
         match &self.reconciling {
@@ -1842,16 +1849,17 @@ impl<A: Adapter> Pep<A> {
         self.make_record("staged", None)
     }
 
-    /// IS3, IS10: the refusal of every release, at staging, at commit and at a rollback, while the PEP does not hold
-    /// both an action floor and a ceiling. A lost record, ceiling or floor freezes it (`dist:install-lost`), and one
-    /// that never held both refuses with `dist:bounds-missing`. A PEP whose layout labels no command field takes no
-    /// action floor (AF9), so it needs only a ceiling. None when it holds what it needs.
     /// IS3: the PEP holds a ceiling, or knows the one it held is lost (IS10). Until then a fallback set is refused, a
     /// fallback policy it holds does not decide and an action floor it holds allows nothing.
     fn ceiling_bound(&self) -> bool {
         let installed = &self.installed;
         installed.held(SetKind::Ceiling).is_some() || installed.ceiling_lost || installed.record_lost
     }
+
+    /// IS3, IS10: the refusal of every release, at staging, at commit and at a rollback, while the PEP does not hold
+    /// both an action floor and a ceiling. A lost record, ceiling or floor freezes it (`dist:install-lost`), and one
+    /// that never held both refuses with `dist:bounds-missing`. A PEP whose layout labels no command field takes no
+    /// action floor (AF9), so it needs only a ceiling. None when it holds what it needs.
 
     fn bounds_refusal(&self) -> Option<&'static str> {
         let installed = &self.installed;

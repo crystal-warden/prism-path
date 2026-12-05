@@ -517,6 +517,23 @@ def test_case_187_an_xdp_floor_passes_its_own_addresses_and_leaves_a_third_to_th
         _set(point, "install.floor", FLOOR_CORE, nine, 2)
 
 
+def test_case_346_an_xdp_floor_with_no_ceiling_passes_nothing_until_the_ceiling_is_applied(tmp_path, evaluator):
+    """case_346: IS3, AF1, the `xdp` half. An edge sent an action floor and no ceiling loads no `floor` node, so a
+    packet to the floor's address is dropped as any other. Applying the first ceiling is the runtime step that loads
+    the floor, and the same packet then passes by it."""
+    point = EdgePep(tmp_path / "edge", **INSTALL)
+    assert point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS))[-1].event == "install-widened"
+    assert point.pep.bounds_missing() == "dist:bounds-missing"
+    assert point.pep.adapter._floor() is None
+    frames = [_syn(GOVERNED[0], FLOOR_A), _syn(GOVERNED[0], DOCS)]
+    assert point.loader.kernel is not None
+    assert nf.decide_frames(evaluator, point.loader.kernel, nf.NODE_NAMES, frames) == ["drop", "drop"]
+    loads = len(point.loader.calls)
+    assert point.send(ceiling(point))[-1].event == "install-applied"
+    assert len(point.loader.calls) > loads and point.loader.calls[-1][0] in ("netattach", "netupdate")
+    assert _floored(evaluator, point, frames) == ["floor", "drop"]
+
+
 def test_case_193_an_xdp_floor_pass_is_counted_as_a_floor_answer_with_no_would(tmp_path, evaluator):
     """case_193: AF7, RC1, the `xdp` part (the receipts of the other kinds are in test_distribution_floor.py and the
     `cfs` lines in test_distribution_c_cfs.py). The program passes a packet by its floor's edge table and writes no

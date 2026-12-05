@@ -2213,6 +2213,22 @@ fn case_346_an_action_floor_alone_allows_nothing() {
     assert_eq!(floor_decides(&mut point, [3, 3, 0, 0]), Some("floor"));
 }
 
+/// case_346: IS3, FB1, the `host` half of the runtime. A host PEP that holds a fallback policy and no ceiling, as a
+/// PEP of an earlier version may hold one (the ceiling taken out of the record in memory stands in for it), lapses:
+/// its runtime is given nothing to run, as the C core's, and never the fallback set. With the ceiling it runs it.
+#[test]
+fn case_346_a_runtime_is_never_given_a_fallback_policy_with_no_ceiling() {
+    let mut point = Installer::new("346_withdraw", 2);
+    let body = image(5);
+    assert_eq!(point.send(&ceiling_set(&[&body, &good_table()], &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
+    assert_eq!(point.send(&fallback_set(&body, &seq(1))).event, "install-widened");
+    assert_eq!(point.host_active(), json!(h(&body).as_str()), "FB8: the fallback set held with its ceiling runs");
+    point.pep.installed.record.as_mut().unwrap().sets[SetKind::Ceiling as usize] = None;
+    assert!(point.held(FALLBACK).is_some() && !point.pep.fallback_decides());
+    point.pep.lapse("dist:expired").unwrap();
+    assert_eq!(point.host_active(), json!(null), "IS3: no fallback policy is run on a PEP that holds no ceiling");
+}
+
 // ------------------------------------------------------------------ IS16: the bound pair (case 345)
 
 /// The floor table of a pair, which a bounded point's ceiling does not list.
