@@ -1823,7 +1823,8 @@ not used. Cases 289
 to 293 run at the sealing tool and the controller, which are Python only (section 19), and 294 and 295
 are the change statement on every PEP that takes it. Cases 322 to 325 hold the domain a PEP decides in at every
 start, at V11, at the sealing tool and at the controller. Case 344 is the owner's decision of 2026-12-04, that
-a PEP takes no release until it holds an action floor and a ceiling and that neither is withdrawn (IS3, IS6, IS10).
+a PEP takes no release until it holds an action floor and a ceiling and that neither is withdrawn (IS3, IS6, IS10). Case 345 is
+the bound pair the owner decided the same day (IS16).
 
 | # | Case | Expect | Rules | Runs on |
 |---|---|---|---|---|
@@ -2154,6 +2155,7 @@ a PEP takes no release until it holds an action floor and a ceiling and that nei
 | 342 | An `agent` home that follows a stream answers a call on its action floor and ends the session, then its floor run is verified by `prismpath agent verify` and the Rust core evidence verifier, and so are copies whose attestation the authority keys signed in place of the install keys and whose statement another install key signed | the floor run sealed with the floor's install statement as its attestation and reported verified, then each copy refused | SI10, RC4 | P R |
 | 343 | A `host` and a `mesh` PEP that held a ceiling lose both copies of their install record, start, and are provisioned with an anchor carrying no install part, then sent a release outside the ceiling. A second pair lose only their install record with no ceiling held, and a PEP whose state directory is wiped while a witness on a second medium says it held a ceiling, or whose ceiling part is lost, start and are given the same anchor. A third pair hold a ceiling with the record intact, then replace it with another at a higher `seq`, and are given the same anchor each time | the first two refused at provisioning with the same refusal as for a record of another domain, the ceiling stays lost and the release outside it is `dist:install-lost` before and after a restart, never committed. The third pair provisioned each time, as P4 says | P4, CL4, SI5, IS10 | P R C |
 | 344 | A `host` and a `mesh` PEP built with a layout that labels a command field are offered a release while they hold nothing, then while they hold only a ceiling, then only an action floor, and each time are told to commit and to roll back. They then hold both and are offered the release. A `host` and a `mesh` PEP built with no such layout hold only a ceiling and are offered the release. A PEP holding both is sent the empty set of each. A PEP holding both and an active release starts with no copy of its action floor, is offered a release, told to roll back, sent a fallback policy, a ceiling and an action floor at a new `seq`, and offered the release again | `dist:bounds-missing` at staging, at commit and at the rollback each time, then staged. The PEPs with no layout stage the release. `dist:bad-format` twice with both still held. Then event `refused` with `dist:install-lost` and the floor's subject, the active release keeps deciding, the offer, the rollback and the fallback policy are `dist:install-lost`, the ceiling and the floor are applied, and the release stages | IS1, IS3, IS6, IS10, AF9 | P R C |
+| 345 | A `host` and a `mesh` PEP hold an action floor table, a ceiling that lists it and the release, and the release active. Each is sent a bound pair, a floor of another table and a ceiling that lists only that table, the ceiling first, and another PEP the floor first. Each set alone is sent to a third PEP. The pair is applied again on a PEP cut by a power loss after every count of writes of its apply in turn, and a pair whose ceiling does not list its floor is sent. An `agent` PEP holding bounds over one field set and an active release is sent a pair over another field set | the first set of a pair `staged`, then both applied, the ceiling's `install-widened` first and then the floor's, and the active release lapses with `dist:above-ceiling`. Each set alone is `dist:above-ceiling`, or staged and never applied when it names a pair. After each cut the PEP starts holding both old sets or both new ones. The pair whose ceiling does not list its floor is `refused` with `dist:above-ceiling` for both, with nothing applied. The `agent` PEP applies its pair the same way and then stages a release over the new field set | IS16, IS4, IS6, CL3, SI4 | P R C |
 
 Cases 311 to 321 are specified and not yet built. Cases 326 to 341 are the state integrity of section 21.8, and each
 stays on the open list until every implementation its row names has its tests. The trace test keeps them on an open cases list that only shrinks, and a case leaves it when every implementation its row names has tests for it.
@@ -2209,7 +2211,7 @@ the set, sorted, as raw bytes. It covers `meta`, which the release id does not, 
 record and an acknowledgement use for a set (H10, H13). The `meta` of an install kind also carries the members section 3 gives the artifact that `as` names,
 such as `fields`, `counts`, `wcet_cycles`, `qualification` and `packing` for a `policy.ppt` and
 `flow_sha256`, `names_sha256` and `qualification` for a `net.edge`, because the check of that artifact
-reads them. Every reader reads `as`, `layout`, `command`, `rate` and `answer_rate` of an install kind, the `mesh` and
+reads them. Every reader reads `as`, `layout`, `command`, `rate`, `answer_rate`, `pair_seq` and `pair_release` of an install kind (IS16), the `mesh` and
 `cfs` readers too, and those two skip the rest as E9 says.
 
 **IS2.** An install statement is signed by install keys, which are the keys a PEP holds in the role
@@ -2265,7 +2267,7 @@ kind, or to the trust bound for a policy list and an `install.trust` (E6). V6 ap
 has a clock, and an install statement never raises the time floor (T1, V13), so install keys cannot
 expire a release. V7 does not apply, because the authority's revocation list is never read against an
 install kind (IS7). V8 is IS6, or IS11 for an `install.trust`. V10 holds the statements of one set to one
-stream, `seq`, policy hash, release id, `replaces`, `widens` and `rate` (`dist:incomplete`). V11 is the
+stream, `seq`, policy hash, release id, `replaces`, `widens`, `rate` and pair (IS16) (`dist:incomplete`). V11 is the
 check section 3 gives the artifact that `as` names, with a derived artifact compiled from the other
 bodies of its own set, then the narrowness of an action floor (AF9), and then the ceiling (CL3). The
 empty set of the fallback policy has no check beyond IS1. V12 is IS12. On `mesh` and `cfs` the C core checks an
@@ -2458,6 +2460,32 @@ The PEP cannot check what W8 found, so it takes an install change statement for 
 and no more, which is the trust IS12 already gives them on `cfs`. A PEP reached by a set whose change statement W8
 would not bear out applies it unseen by any event, and what shows it is its install id, which the controller does
 not expect (H12).
+
+**IS16.** A bound pair. An action floor and a ceiling may be sent together as one signed change, a bound pair.
+The owner decided on 2026-12-04 that this is how a PEP of `agent`, `gateway` or `xdp` moves to another field set,
+since a floor needs a ceiling it is inside and a ceiling must hold the held floor (CL1, CL3), so neither can move
+first. Every kind takes a pair. Every statement of the pair's ceiling carries in its `meta` `pair_seq` and
+`pair_release`, the `seq` and the release id of the pair's floor, and every statement of the floor carries those of
+the ceiling. Both members or neither are there, they are on no other install kind, and anything else is
+`dist:bad-format`. V10 holds them alike across the statements of a set.
+
+1. The PEP stages each set of a pair as IS4 stages a set, and a set of a pair is never applied alone. V11 holds the
+   floor of a pair to AF9 and leaves its scope check of CL4 and its ceiling check of CL3 for the apply. When both
+   sets are whole and each names the other, the PEP applies the two as one unit or neither.
+2. At the apply each set is held to IS6 against its own install sequence, to IS10 as if it came alone, and to IS12
+   against the set of its kind it replaces. The ceiling is held to the held fallback policy and the floor to the
+   pair's ceiling (CL3, CL4), never to the held ones. When either is refused, both are dropped and each reports
+   `refused` with that cause.
+3. One write of the install record names both sets and both install sequences, with both owed events (SI4, SI8).
+   So at every step, a power cut included, the PEP holds both old sets or both new ones, and never a floor outside
+   its ceiling. The ceiling's event comes first, then the floor's, each the one IS12 gives it.
+4. A release the PEP runs that is outside the new ceiling lapses as CL3 says, and a staged or a kept one is held to
+   it by CL2.
+
+A set at a higher `seq` of either kind replaces the staged set of its kind as IS4 says, and a set of a pair whose
+partner can no longer come stays staged until it is replaced. The sealing tool writes a pair and holds the floor to
+the pair's ceiling before it signs, and a controller holds the floor of a pair to the pair's ceiling and not to the
+one it holds for the stream.
 
 ### 21.2 The action floor
 
@@ -2706,7 +2734,8 @@ same check before a release is sealed or offered, on every kind.
 
 **CL3.** Everything a PEP decides under is inside its ceiling. An action floor or a fallback policy that
 is not inside the held ceiling is refused with `dist:above-ceiling` (IS5), and so is a ceiling that the
-held action floor or fallback policy would be above. The engineer narrows those first. A ceiling that the
+held action floor or fallback policy would be above. The engineer narrows those first, or sends the floor and the
+ceiling as a bound pair (IS16). A ceiling that the
 active release is above is applied, and the release then lapses with `dist:above-ceiling` as it would
 under R5. The checks every entry point, every tick and every start run hold the active release to the held
 ceiling as they hold it to R5, so a power loss after the ceiling is durable and before the lapse still lapses

@@ -84,8 +84,9 @@ def test_the_spec_has_289_numbered_cases_each_naming_rules_and_implementations()
     # 311 to 321 are the floor voice's, open until built (distribution_open_cases.json), and 322 to 325 the domain a PEP decides in at every
     # start, at V11, at the sealing tool and at the controller (P4, CL4, 9.4), and 326 to 341 the state integrity of
     # section 21.8 (SI1 to SI11), and 343 a bare anchor provisioning over a lost record or ceiling (P4, CL4, SI5), and
-    # 344 the owner's decision that a PEP takes no release until it holds an action floor and a ceiling (IS3, IS6, IS10)
-    assert sorted(SPEC) == [*range(1, 144), *range(161, 345)]
+    # 344 the owner's decision that a PEP takes no release until it holds an action floor and a ceiling (IS3, IS6, IS10),
+    # and 345 the bound pair that moves both together (IS16)
+    assert sorted(SPEC) == [*range(1, 144), *range(161, 346)]
     assert all(case["rules"].strip() and case["runs_on"] for case in SPEC.values())
 
 
