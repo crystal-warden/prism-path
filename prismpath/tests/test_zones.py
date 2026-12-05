@@ -450,6 +450,9 @@ def test_the_adapter_never_reads_none_from_anything_it_cannot_check(world, tmp_p
     assert point.reach("pkg/unindexed.py", cfg) == "unknown"              # the index does not hold it
     assert point.reach("pkg/stale.py", cfg) == "unknown"                  # the index holds another version of it
     assert point.reach("../outside.py", cfg) == "unknown"                 # not inside the project
+    assert point.reach("pkg/a.py", cfg) == "unknown"                      # a file of the package the index lacks
+    assert {"reason": "stale_closure", "name": "pkg/unindexed.py", "direction": None} in point.unknown_log
+    (world.project / "pkg" / "unindexed.py").unlink()
     assert point.reach("pkg/a.py", cfg) == "none"                         # and the one case that can be checked
     (tmp_path / "gone").write_text("")
     broken = zones.ContextCloudZones(zones.zone_document(["pkg.x"], world.project, tmp_path / "no.sqlite", world.image,

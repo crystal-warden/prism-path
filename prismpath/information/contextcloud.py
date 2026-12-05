@@ -1130,7 +1130,7 @@ class ContextCloudZones:
             return best, complete, agreement, disagreement, disagreements
         if incomplete or best == "unknown" or because:
             return "unknown", True, 0, MAX_ENGINES if incomplete else disagreement, disagreements
-        stale = self._stale([a for a in valid if a.certainty == "none"])
+        stale = self._stale([a for a in valid if a.certainty == "none"]) or self._unlisted(facts)
         if stale:
             self._because("stale_closure", stale)
             return "unknown", True, 0, disagreement, disagreements
@@ -1165,6 +1165,40 @@ class ContextCloudZones:
             if (base / parts[0]).is_dir() or (base / (parts[0] + ".py")).exists():
                 return True
         return False
+
+    def _unlisted(self, facts: SimpleNamespace) -> str:
+        """The first Python file of the project's packages (each package of the index, and each package or module at
+        an import root) that the index does not hold, or that it holds and the disk does not ('' when none). Read on
+        every call: a new file may define a function an answer took to exist nowhere, or shadow a module."""
+        listed = set(facts.files)
+        tops = {m.split(".")[0] for m in facts.modules if m}
+        seen: set = set()
+        for root in facts.roots:
+            base = self.project / root
+            prefix = f"{root}/" if root else ""
+            try:
+                entries = sorted(os.listdir(base))
+            except OSError:
+                continue
+            for entry in entries:
+                path = base / entry
+                if entry.startswith(".") or path.is_symlink():
+                    continue
+                if entry.endswith(".py") and path.is_file():
+                    seen.add(prefix + entry)
+                elif path.is_dir() and (entry in tops or (path / "__init__.py").exists()):
+                    for here, dirs, names in os.walk(path):
+                        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "__pycache__"
+                                         and not os.path.islink(os.path.join(here, d)))
+                        rel = Path(here).relative_to(self.project).as_posix()
+                        seen.update(f"{rel}/{n}" for n in names if n.endswith(".py") and not n.startswith("."))
+        for rel in sorted(seen - listed):
+            return rel
+        for rel in sorted(listed):
+            under = any((rel.startswith(f"{root}/") if root else True) for root in facts.roots)
+            if under and rel not in seen and not (self.project / rel).exists():
+                return rel
+        return ""
 
     def warm(self, files: Optional[Iterable[str]] = None, budget_s: float = 600.0) -> Dict[str, str]:
         """Every function of the index (or of `files`, relative paths) asked both ways and cached, so a hook later
