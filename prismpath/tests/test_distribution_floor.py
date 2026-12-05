@@ -1343,3 +1343,25 @@ def test_case_345_the_sealing_tool_and_the_controller_hold_a_pair_s_floor_to_its
 def _dist_pairs(directory):
     return [((directory / name).read_bytes(), (directory / (name[:-len(".sealed")] + ".body")).read_bytes())
             for name in sorted(path.name for path in directory.iterdir() if path.name.endswith(".sealed"))]
+
+
+@pytest.mark.parametrize("make", [HostFloor, MeshFloor], ids=["host", "mesh"])
+def test_case_345_a_pep_at_install_threshold_one_takes_a_pair_by_provisioning(make, tmp_path):
+    """case_345: IS16, IS13, P4. A PEP at install threshold 1 takes install sets by provisioning only. A bound pair
+    brought by an install provisioning is applied as one unit, the pair's ceiling brought alone is not applied, and a
+    pair brought beside an anchor passes the provisioning's check and is applied."""
+    point = _table_point(make, tmp_path, "pep", install_threshold=1)
+    point.pep.provision_install(_listed(point, 1, image(5), GOOD_TABLE) + _table_floor(point))
+    held = _bounds_held(point.pep)
+    assert None not in held
+    ceiling, floor_set = _pair(point)
+    point.pep.provision_install(ceiling)
+    assert _bounds_held(point.pep) == held
+    point.pep.provision_install(floor_set)
+    assert point.pep.installed.held(FLOOR).policy_sha256 == H(PAIR_FLOOR)
+    again = _table_point(make, tmp_path, "again", install_threshold=1)
+    again.pep.provision_install(_listed(again, 1, image(5), GOOD_TABLE) + _table_floor(again))
+    ceiling, floor_set = _pair(again)
+    again.pep.confirm(again.pep.provision(again.anchor(), floor_set + ceiling))
+    assert again.pep.installed.held(CEILING).policy_sha256 == H(install.ceiling_body([PAIR_FLOOR]))
+    assert again.pep.installed.held(FLOOR).policy_sha256 == H(PAIR_FLOOR)

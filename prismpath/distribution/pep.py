@@ -2099,10 +2099,31 @@ class Pep:
             one.envelopes[named], one.bodies[named] = envelope, body
             if not one.whole(self.adapter.kind):
                 continue
+            lost_ceiling = self.installed.ceiling_lost and self.installed.named_lost(record)
+            if one.pair() is not None:
+                # IS16: a set of a pair waits for its partner and goes with it, the ceiling first
+                partner = staged.get(install.CEILING if kind == install.FLOOR else install.FLOOR)
+                if (partner is None or not partner.whole(self.adapter.kind)
+                        or one.pair() != (partner.seq, partner.release) or partner.pair() != (one.seq, one.release)):
+                    continue
+                ceiling, floor_set = (one, partner) if kind == install.CEILING else (partner, one)
+                del staged[install.CEILING], staged[install.FLOOR]
+                cause, _stands_out = self._set_refusal(ceiling, record, ceiling_lost=lost_ceiling, paired=True)
+                under = replace(record, sets={**record.sets, install.CEILING: ceiling.held()})
+                if cause is None and "policy.core" in floor_set.bodies:
+                    cause = install.out_of_scope(self.adapter.kind, install.FLOOR, floor_set.bodies["policy.core"],
+                                                 ceiling.held())
+                if cause is None:
+                    cause, _stands_out = self._set_refusal(floor_set, under, ceiling_lost=False)
+                if cause is not None:
+                    raise refused(cause)
+                record = replace(record, sets={**record.sets, install.CEILING: ceiling.held(),
+                                               install.FLOOR: floor_set.held()},
+                                 seqs={**record.seqs, install.CEILING: ceiling.seq, install.FLOOR: floor_set.seq})
+                continue
             del staged[kind]
             # IS10: the provisioning keeps a lost ceiling lost while the record it leaves still names it lost
-            cause, _stands_out = self._set_refusal(
-                one, record, ceiling_lost=self.installed.ceiling_lost and self.installed.named_lost(record))
+            cause, _stands_out = self._set_refusal(one, record, ceiling_lost=lost_ceiling)
             if cause == "dist:seq-replay":
                 continue
             if cause is not None:
