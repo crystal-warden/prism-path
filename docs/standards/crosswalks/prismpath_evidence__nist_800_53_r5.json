@@ -7,97 +7,119 @@
   "docs/standards/taxonomies/evidence_items.json",
   "docs/standards/taxonomies/nist_800_53_r5.json"
  ],
- "authority": "Curated by the PrismPath maintainers against SP 800-53 Rev 5.2.0 and limited to the AU and SI families. Ids use the OSCAL spelling, so au-9.3 is AU-9(3). The existing adapters/compliance/crosswalks/nist_800171_r2__nist_800_53_r5.json (NIST CPRT) maps 800-171 requirements onto the same control ids and is not repeated here.",
+ "authority": "Curated by the PrismPath maintainers against SP 800-53 Rev 5.2.0 across the AC, AU, CA, CM, SC, SI and SR families where PrismPath's evidence honestly applies. Not every family of SP 800-53 has been read, so complete remains false. Ids use the OSCAL spelling, so au-9.3 is AU-9(3). The existing adapters/compliance/crosswalks/nist_800171_r2__nist_800_53_r5.json (NIST CPRT) maps 800-171 requirements onto the same control ids and is not repeated here.",
  "edges": [
   {
    "a": "receipt",
    "b": [
+    "ac-3",
     "au-2",
     "au-3",
     "au-10",
     "au-12"
    ],
-   "does_not_satisfy": "AU-2 expects an organization defined event list and AU-3 expects the source and identity of the actor, and neither is settled by a receipt alone. AU-10 depends on the root statement and on who holds the instance key.",
-   "rationale": "Each decision is an auditable event the system generates (AU-2, AU-12). A receipt records what happened, the outcome, the time and the policy in force, which covers much of AU-3. With the signed root it supports non-repudiation (AU-10)."
+   "does_not_satisfy": "A receipt evidences only decisions that passed through a PrismPath policy decision point; it does not show that all paths to a protected resource pass through that point or define the organization's access policy (AC-3). AU-2 expects an organization defined event list and AU-3 expects the source and identity of the actor, and neither is settled by a receipt alone. AU-10 depends on the root statement and on who holds the instance key.",
+   "rationale": "When emitted by a PrismPath decision point (agent hook, gateway or policy host), a receipt is per decision evidence that policy enforcement ran and allowed, refused or escalated the request (AC-3). Each decision is an auditable event the system generates (AU-2, AU-12). A receipt records what happened, the outcome, the time and the policy in force, which covers much of AU-3. With the signed root it supports non-repudiation (AU-10)."
   },
   {
    "a": "root-statement",
    "b": [
+    "ac-5",
     "au-9",
     "au-9.3",
     "au-10",
+    "sc-13",
     "si-7"
    ],
-   "does_not_satisfy": "The instance key is on the deployment, so a party who controls the deployment controls the key. AU-9 also covers access control and backup of the log, which PrismPath does not provide.",
-   "rationale": "Signed, chained roots protect the audit information against modification and removal (AU-9, AU-9(3)), give attribution to a deployment key (AU-10) and are an integrity check over recorded information (SI-7)."
+   "does_not_satisfy": "The instance key is on the deployment, so a party who controls the deployment controls the key. Key separation (check_separation and the authority_key check) separates keys only and does not define organizational duties or prevent one individual from holding both keys (AC-5). AU-9 also covers access control and backup of the log, which PrismPath does not provide. SC-13 requires organization defined cryptographic uses and FIPS-validated or NSA-approved modules; PrismPath uses Ed25519 and SHA-256 via the host cryptography/OpenSSL library and is not FIPS-validated unless the deployer supplies a validated provider.",
+   "rationale": "Refusing an instance key that is also a policy authority key separates the key that authorizes policy from the key that attests recorded evidence (AC-5). Signed, chained roots protect the audit information against modification and removal (AU-9, AU-9(3)), give attribution to a deployment key (AU-10), apply Ed25519 signatures and SHA-256 RFC 6962 Merkle hashing to recorded evidence (SC-13) and are an integrity check over recorded information (SI-7)."
   },
   {
    "a": "signed-policy-image",
    "b": [
+    "cm-3",
+    "cm-5",
+    "cm-14",
+    "sc-13",
     "si-7",
     "si-7.1",
     "si-7.15",
     "si-10",
-    "si-17"
+    "si-17",
+    "sr-4",
+    "sr-4.3",
+    "sr-11"
    ],
-   "does_not_satisfy": "The scope is the policy artifact. SI-7 across the rest of the system, and software supply chain controls outside the AU and SI families, are not addressed.",
-   "rationale": "The loader verifies integrity before use (SI-7, SI-7(1)), authenticates code with a signature (SI-7(15)), validates the structure of the image and rejects malformed input (SI-10) and names a signed fail-safe node (SI-17)."
+   "does_not_satisfy": "The scope is the policy artifact only, not the host OS, binaries or third party dependencies. CM-3 change review boards, impact analysis and approval workflows, CM-5 physical and OS access controls, SR-4 upstream build tracking before signing and SR-11 anti-counterfeit policy, training and hardware controls remain the organization's. CM-14 uses pinned raw Ed25519 public keys rather than X.509 certificates, and SC-13 depends on the deployer providing a FIPS-validated cryptographic module if required.",
+   "rationale": "Policy changes are admitted only as signed artifacts carrying version, counts, WCET and optional source flow hash (CM-3), and the loader restricts installation to artifacts signed by a trusted non-revoked authority key within the signed qualification envelope (CM-5, CM-14). Ed25519 signatures and SHA-256 digests protect the manifest and image (SC-13). The loader verifies integrity before use (SI-7, SI-7(1)), authenticates code with a signature (SI-7(15)), validates the structure of the image and rejects malformed input (SI-10) and names a signed fail-safe node (SI-17). The signed manifest binds the artifact's origin and hashes so the loader validates it as genuine and unaltered before execution (SR-4, SR-4(3), SR-11)."
   },
   {
    "a": "policy-attestation",
    "b": [
+    "ca-7",
+    "cm-3",
     "si-6",
-    "si-7"
+    "si-7",
+    "sr-4"
    ],
-   "does_not_satisfy": "It runs when invoked and does not meet SI-6's schedule, transition or notification parameters on its own.",
-   "rationale": "The host records which verified image is in force and the delivery assessor re-runs the checks on a copy, which is a verification of a security function after delivery (SI-6)."
+   "does_not_satisfy": "It runs when invoked and covers only the delivered policy artifact. It does not satisfy CA-7 or SI-6 organization defined monitoring strategies, metrics, schedules, transitions or notification parameters, nor CM-3 change approval workflows and impact analysis. The CycloneDX pack SBOM is bound to the image by hash but is not itself signed and does not document provenance of other system components (SR-4).",
+   "rationale": "The host records which verified image is in force (including any overlay_of override) and the delivery assessor re-runs verification, tamper, replay, audit trail and SBOM binding checks on a deployed copy, providing ongoing control verification evidence (CA-7, SI-6), documenting the active configuration change (CM-3), verifying stored image integrity (SI-7) and tying the active image hash to its CycloneDX pack SBOM and provenance manifest (SR-4)."
   },
   {
    "a": "rollback-refusal",
    "b": [
-    "si-7.5",
-    "au-12"
+    "au-12",
+    "cm-5",
+    "cm-5.1",
+    "si-7.5"
    ],
-   "does_not_satisfy": "It covers policy and flow artifacts at the loader and nothing else.",
-   "rationale": "A refusal of an older signed policy is an automated response to an integrity violation (SI-7(5)) and is written as an audit event whether it succeeds or is refused (AU-12)."
+   "does_not_satisfy": "It covers policy, flow and distribution artifacts at the loader or enforcement point and nothing else. It relies on durable storage of the monotonic version floor on the host, and organization defined change restrictions (CM-5) and integrity violation notifications (SI-7(5)) remain the deployer's.",
+   "rationale": "A refusal of an older signed policy below the monotonic version floor is an automated access restriction on configuration changes that generates an audit record whether a change succeeds or is refused (AU-12, CM-5, CM-5(1)) and acts as an automated response to a policy integrity or freshness violation (SI-7(5))."
   },
   {
    "a": "escalation-to-person",
-   "b": [],
-   "does_not_satisfy": "Related controls sit in other families, such as access control, and are not mapped here.",
-   "none": "AU and SI hold no control for a human decision point."
+   "b": [
+    "ac-3",
+    "ac-6"
+   ],
+   "does_not_satisfy": "PrismPath withholds execution and records the escalation receipt only. It does not authenticate the person, provide an approval channel or verify the approver's authorization or training. Organization defined access policies (AC-3), role definitions and periodic least-privilege reviews (AC-6) remain the deployer's.",
+   "rationale": "Withholding a proposed action that exceeds an agent or worker's autonomous policy and refusing to run it until a person decides enforces the policy boundary (AC-3) and restricts autonomous execution to least privilege (AC-6)."
   },
   {
    "a": "cause-code",
    "b": [
     "au-3",
     "au-6",
+    "ca-7",
     "si-4",
     "si-11"
    ],
-   "does_not_satisfy": "Review, analysis and reporting are done by people or tools the operator runs. SI-4's monitoring objectives and AU-6's review frequency are the organization's.",
-   "rationale": "A frozen cause adds the reason to the audit record (AU-3), and counting by cause over the trail is an analysis input (AU-6, SI-4). A refusal names its cause without exposing internals (SI-11)."
+   "does_not_satisfy": "Review, analysis, continuous monitoring strategy, metrics and reporting are done by people or tools the operator runs. AU-6 review frequency, CA-7 monitoring parameters and SI-4 monitoring objectives are the organization's.",
+   "rationale": "A frozen cause adds the structured reason to the audit record (AU-3), and counting by cause over the trail feeds audit analysis (AU-6), continuous monitoring of control behavior (CA-7) and system monitoring (SI-4). A refusal names its cause without exposing internals (SI-11)."
   },
   {
    "a": "mission-control-audit-log",
    "b": [
+    "ac-6.9",
     "au-2",
     "au-3",
     "au-5",
     "au-6",
     "au-9",
-    "au-12"
+    "au-12",
+    "cm-3"
    ],
-   "does_not_satisfy": "The actor is the interface and a session fingerprint, not an identified person, which leaves part of AU-3 open. The console is single user and local, so access control for the log (AU-9) and non-repudiation of the human are not met.",
-   "rationale": "Control actions are written as audit events before they act, and an action does not run when its intent cannot be written (AU-5, AU-12). Events are Merkle committed and, with an instance key, signed (AU-9). The auditing interface reads trails (AU-6)."
+   "does_not_satisfy": "The actor is the interface and a session fingerprint, not an identified person, which leaves part of AU-3 and AC-6(9) accountability open. The console is single user and local, so access control for the log (AU-9), role separation, non-repudiation of the human and CM-3 change review and approval workflows are not met.",
+   "rationale": "Control actions (policy swaps, flow edits, sprint starts and stops) are logged as privileged administrative functions (AC-6(9)) and configuration changes (CM-3), with intent written before effect and result after effect, and an action does not run when its intent cannot be written (AU-2, AU-3, AU-5, AU-12). Events are Merkle committed and, with an instance key, signed (AU-9). The auditing interface reads trails (AU-6)."
   },
   {
    "a": "anchor",
    "b": [
-    "au-8"
+    "au-8",
+    "au-9.3"
    ],
-   "does_not_satisfy": "AU-8 concerns the system's clock and time source for every record. An anchor times a root statement, not each receipt.",
-   "rationale": "An anchor gives a time for a root statement that does not depend on the deployment's own clock."
+   "does_not_satisfy": "AU-8 concerns the system's clock and authoritative time source for every record; an anchor times a root statement batch, not each receipt. OpenTimestamps uses public Bitcoin calendars rather than an accredited TSA, RFC 3161 trust depends on the deployer's TSA, and AU-9(3) cryptographic module validation and audit tool protection remain the deployer's.",
+   "rationale": "An anchor gives an existence time for a root statement that does not depend on the deployment's own clock (AU-8) and binds the root statement hash to an external ledger or TSA so rewriting or truncating prior statements becomes detectable even against a holder of the instance key (AU-9(3))."
   }
  ]
 }

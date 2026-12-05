@@ -41,6 +41,7 @@ def test_each_crosswalk_uses_the_adapter_shape_and_pinned_ids():
             assert edge["a"] not in seen, (target, edge["a"])
             seen.add(edge["a"])
             assert edge["does_not_satisfy"].strip(), (target, edge["a"])
+            assert len(edge["b"]) == len(set(edge["b"])), (target, edge["a"])
             for control in edge["b"]:
                 assert control in pinned["ids"], (target, edge["a"], control)
             if edge["b"]:
@@ -52,6 +53,12 @@ def test_each_crosswalk_uses_the_adapter_shape_and_pinned_ids():
 def test_the_two_full_crosswalks_place_every_evidence_item():
     assert {edge["a"] for edge in _crosswalk("eu_ai_act")["edges"]} == set(EVIDENCE["ids"])
     assert {edge["a"] for edge in _crosswalk("nist_800_53_r5")["edges"]} == set(EVIDENCE["ids"])
+
+
+def test_nist_800_53_evidence_crosswalk_extends_beyond_au_and_si():
+    crosswalk = _crosswalk("nist_800_53_r5")
+    families = {control.split("-", 1)[0] for edge in crosswalk["edges"] for control in edge["b"]}
+    assert {"ac", "au", "ca", "cm", "sc", "si", "sr"} <= families
 
 
 def test_eu_dates_are_the_omnibus_dates():
