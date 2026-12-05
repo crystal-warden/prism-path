@@ -673,26 +673,35 @@ Normatively, as follows.
   from its image alone is held to the same check of its rules over evidence fields (below) as the compile holds it.
 - **Context Cloud certainty.** The `contextcloud` point supplies three fields besides `zone_reach`. `cc_certainty` is
   `none`, `likely`, `certain` or `unknown`: Context Cloud's strongest answer over what the edit changes, in both
-  directions (`certain` for a file that defines protected code). That is read from the edit itself and is about calls:
-  a value protected code is handed or reads is data flow, outside the reading. The functions its changed lines fall in
-  are asked whether they reach the protected set and whether the protected set reaches them, every function a name,
-  attribute or call in the added code may name (by last name, a class with its bases' methods) and every function of
-  the last name of an attribute it stores is asked both ways, and a function the edit adds is asked whether the
-  protected reach could run a function of its name (`reaches --reverse --added`). Nothing added is discounted because
-  the old text held its like, and a line that binds a name in a function makes the whole function count as added. The
-  protected reach is widened in Context Cloud at every unresolved call: one whose name the index has adds every function
-  of that name and the walk goes on from them, and one with no usable name makes every reverse answer `unknown`. A
-  forward `no` with an unresolved call in its reach (`unknown_calls_in_reach`), a change outside every function, a
-  changed special method or decorated function, an added reference to a decorated function, an added call through a
-  value, by a computed name or of an attribute no function names on `self` or a value holder, a store into a module's
-  or class's attribute or into the program's own tables, an added construct (an attribute access, an operator, an
-  iteration, a call into outside code handed a value and the like) when a special method, property or descriptor that
-  may run reaches the protected set, a function handed on as a value when the protected reach calls through values, a
-  stored attribute an unresolved call of the protected reach names, a `no` resting on a file that changed on the disk
-  since it was indexed, and a write whose text the point is not handed read `unknown`. Each `unknown` carries its
-  reasons from a closed list (`UNKNOWN_REASONS`), with the function and direction asked, in the point's stats and on
-  the receipt's journal line (`zone_unknown`). It reads `unknown` on every error, a missing or stale index, an untrusted program
-  or index, a bad requirement, and when the answer is incomplete: a function timed out or errored and no function was
+  directions (`certain` for a file that defines protected code). That is read from the edit itself and is about calls.
+  A value protected code is handed or reads is data flow, outside the reading.
+
+  - The functions the changed lines fall in are asked whether they reach the protected set and whether the protected
+    set reaches them.
+  - The edit reader is an allowlist (`RULES` in prismpath/information/editreach.py). Every node and name of the code
+    it reads must be of a kind it has a stated rule for, and any other kind reads `unknown` (`unsupported_construct`).
+  - Every function a name, attribute or call in the code read may name, and every function of the last name of an
+    attribute it stores, is asked both ways. A function the edit adds is asked whether the protected reach could run a
+    function of its name (`reaches --reverse --added`).
+  - Nothing added is discounted because the old text held its like. A binding the edit adds or removes, or a changed
+    header, makes the whole function count.
+  - Context Cloud widens the protected reach. It holds every special method and decorated function, and at an
+    unresolved call whose last name the index has or an import alias binds, every function of that name, and the walk
+    goes on from them at `unknown`. An unresolved call with no usable name makes every reverse answer `unknown`.
+  - These read `unknown`. A forward `no` with an unresolved call in its reach (`unknown_calls_in_reach`). A change
+    outside every function. A changed special method or decorated function. An added reference to a decorated
+    function. A call through a value, by a computed name, or of an attribute no function names or a value may be held
+    under. A store into a module's or class's attribute or into the program's own tables. A construct, or a call that
+    may be outside code, when a special method, property or descriptor that may run reaches the protected set. A
+    function handed on when the protected reach calls through values, and a module or held value handed on. An import
+    in a function of project code. A name of a project module the index does not hold. A text that spells a dotted
+    name of the index. A `no` resting on a file that changed on the disk, or beside a Python file of the project's
+    packages the index does not hold. A write whose text the point is not handed, and a write that names no path.
+  - Each `unknown` carries its reasons from a closed list (`UNKNOWN_REASONS`), with the function and direction asked,
+    in the point's stats and on the receipt's journal line (`zone_unknown`).
+
+  It reads `unknown` on every error, a missing or stale index, an untrusted program
+  or index, a bad requirement, and when the answer is incomplete, as when a function timed out or errored and no function was
   `certain`, which includes a `likely` beside a function that did not answer (that function could have been `certain`).
   `zone_reach` still reads such a `likely` as `likely` does, so the default is unchanged, and only a complete answer is
   cached. `cc_engine_agreement` is `int min=0 max=63`, the number of engines other than Context Cloud that agree with

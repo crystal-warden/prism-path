@@ -2458,15 +2458,21 @@ floor allows. A zone yields to the action floor only where a floor rule names it
 carries `zone_reach`, which is `none`, `protected` or `unknown`, and from this version `zone_name`, the
 one `agent.zones` name the call reaches. `zone_name` is empty when the call reaches none, and when it
 reaches more than one `zone_reach` is `unknown`. A call reaches a zone when its change can alter what the zone's code
-does through calls: the change calls into the zone, or the zone calls what it changes. Data flow is outside the
-reading: a value the zone's code is handed or reads, such as a setting another function returns, is not read, except
-that a store into a module's or class's attribute reads `unknown`. The reading is taken from the edit itself, and
-nothing the edit adds is discounted because the old text held something like it. A `none` stands only when it is sound
-for what the reading covers, and a question that cannot be answered soundly reads `unknown`: an unresolved call in the
-reach of a forward `no`, an unresolved call with no usable name in the zone's own reach, a construct that may run a
-special method, property or descriptor that reaches the zone, an engine that disagrees, and a file an answer rests on
-that changed since it was indexed. Under `policy.cc_engine_agreement` of N a `no` needs N engines that agree across
-its reach. Each `unknown` names its reason on the decision's journal line. For section 9.4 and cause 160 the domain of
+does through calls, because the change calls into the zone or the zone calls what it changes. Data flow is outside
+the reading. A value the zone's code is handed or reads, such as a setting another function returns, is not read,
+except that a store into a module's or class's attribute reads `unknown`. The reading is taken from the edit itself by
+an allowlist. Every node and name of the code it reads must be of a kind with a stated rule, any other kind reads
+`unknown`, and nothing the edit adds is discounted because the old text held something like it. A `none` stands only
+where every question those rules put is answered `no` soundly. Every other answer is `unknown`, as for an unresolved
+call in the reach of a forward `no`, an unresolved call with no usable name in the zone's own reach, a construct that
+may run a special method, property or descriptor that reaches the zone, an import in a function of project code, a
+name the index does not hold, an engine that disagrees, a file an answer rests on that changed since it was indexed,
+and a Python file of the project's packages the index does not hold. The zone's own reach is taken to run every
+special method and decorated function, since its operators, `with` statements, iteration and formatting may run them.
+Three limits remain. Outside code that keeps a value it was handed and calls it later is followed only as far as the
+function value rule sees, outside code that imports project code on its own is not read, and git and the other writers
+that do not hand the point the new text are not read. Under `policy.cc_engine_agreement` of N a `no` needs N engines
+that agree across its reach. Each `unknown` names its reason on the decision's journal line. For section 9.4 and cause 160 the domain of
 `zone_name` is the empty name and every name an `agent.zones` can hold. A rule tests it only for equality
 with one name, and a rule that tests it in any other way, or names a value that is not a name the zone
 point can read, is refused with `policy:out-of-domain`. The walk of 9.4 needs no list of every name,

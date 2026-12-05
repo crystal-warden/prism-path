@@ -67,17 +67,18 @@ counts as able to write.
 A path is `protected` when the file defines a protected name (or sits under a protected module), or the change to it
 reaches the protected set with certainty `certain` or `likely` (or only `certain`, when the point is built with that
 required certainty, a `likely` answer then reading `unknown`). A change reaches the protected set when it can alter
-what that code does through calls (spec-policy-distribution.md, AF1); data flow, a value protected code is handed or
-reads, is outside the reading. It is read from the edit itself (information/editreach.py): each function a changed line
-falls in is asked whether it reaches the protected set and whether the protected set reaches it, and so is each
-function the added code may name or whose attribute it stores. A path is `unknown` when the file is not a Python file
-of the index, the index holds a different version of it (a stale index), the hook handed the point no text for it
-(`bind_edits`: only a Write, Edit or MultiEdit hands one), a lookup fails or times out, Context Cloud says `unknown`, a
-forward `no` has an unresolved call in its reach, any engine disagrees, the change touches code outside every function,
-a special method or a decorated function, it adds a call through a value, by a computed name or of an attribute no
-function names on `self`, it stores into a module's attribute or the program's tables, an added construct may run a
-special method or property that reaches the protected set, or a file an answer rests on changed on the disk; `none`
-only when every question answered `no`. Each `unknown` names its reasons (contextcloud.UNKNOWN_REASONS).
+what that code does through calls (spec-policy-distribution.md, AF1). Data flow, a value protected code is handed or
+reads, is outside the reading. It is read from the edit itself by an allowlist (information/editreach.py, `RULES`),
+so a node or name of a kind with no rule reads `unknown`. Each function a changed line falls in is asked whether it
+reaches the protected set and whether the protected set reaches it, and so is each function the code read may name or
+whose attribute it stores. A path is `unknown` when the file is not a Python file of the index, the index holds a
+different version of it (a stale index), the hook handed the point no text for it (`bind_edits`, and only a Write, Edit
+or MultiEdit hands one), a lookup fails or times out, Context Cloud says `unknown`, a forward `no` has an unresolved
+call in its reach, any engine disagrees, the change touches code outside every function, a special method or a
+decorated function, it adds a call through a value, by a computed name or of an attribute no function names, it stores
+into a module's attribute or the program's tables, an added construct may run a special method or property that
+reaches the protected set, a file an answer rests on changed on the disk, or a Python file of the project's packages
+is not in the index. A path is `none` only when every question answered `no`. Each `unknown` names its reasons (contextcloud.UNKNOWN_REASONS).
 """
 from __future__ import annotations
 
