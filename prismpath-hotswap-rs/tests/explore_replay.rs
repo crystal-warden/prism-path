@@ -290,17 +290,20 @@ fn replay_one(doc: &Value, idx: usize) -> Value {
     let fail_event = doc.get("fail_event").and_then(Value::as_u64).map(|v| v as usize);
     let fail_at = doc.get("fail_at").and_then(Value::as_u64).map(|v| v as usize);
     let fail_reopen = doc.get("fail_reopen").and_then(Value::as_str);
+    let cut = doc.get("fail_mode").and_then(Value::as_str) == Some("cut");
 
     for (ev_index, event) in doc["events"].as_array().unwrap().iter().enumerate() {
         let ev_name = event["event"].as_str().unwrap();
         let armed = fail_event == Some(ev_index) && fail_at.is_some();
-        if armed {
+        if armed && cut {
+            install::fault::cut(fail_at.unwrap()); // a power cut: this write and every one after it do not take
+        } else if armed {
             install::fault::fail_write("", fail_at.unwrap());
         }
         let mut failed_here = false;
         for op in event["ops"].as_array().unwrap() {
             let got = run_op(op, &mut pep, &mut pending_fp, &state_dir, &snap_dir, &now, &key);
-            if armed && got.contains("the write fails once") {
+            if armed && (got.contains("the write fails once") || got.contains("the power is cut")) {
                 failed_here = true;
             }
             results.push(json!({"event": ev_name, "op": op["op"], "py": op["py"], "rs": got}));
@@ -311,6 +314,7 @@ fn replay_one(doc: &Value, idx: usize) -> Value {
         if armed {
             // Disarm if the event made fewer writes than `fail_at`.
             install::fault::fail_write("\0never-match", usize::MAX);
+            install::fault::restore();
             if let Some(dom) = fail_reopen {
                 let start_op = json!({"op": "start", "dom": dom});
                 let got = run_op(&start_op, &mut pep, &mut pending_fp, &state_dir, &snap_dir, &now, &key);

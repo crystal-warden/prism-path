@@ -263,7 +263,8 @@ def test_c_mid_sequence_cuts_sample(host_check, tmp_path):
 
 @pytest.mark.cross_language
 def test_rust_mid_sequence_fails_sample(rust_cargo, tmp_path):
-    """PR sample: mid-sequence failed writes (`install::fault::fail_write`) on the Rust host PEP."""
+    """PR sample: mid-sequence failed writes (`install::fault::fail_write`) and power cuts (`install::fault::cut`) on
+    the Rust host PEP."""
     seed = E.resolve_seed()
     print(f"{E.SEED_ENV}={seed} mid_fail=rust", flush=True)
     findings = E.run_rust_mid_fails(
@@ -326,6 +327,14 @@ def test_c_a_disjoint_provisioning_cut_at_any_write_takes_no_ceiling_of_the_old_
         got = answers(before + [f"stop {k}"] + provisioning + restart)
         assert not any(one.startswith("install-") for one in got[0]), (k, got)
         assert not any(one.startswith("committed") for step in got[1:] for one in step), (k, got)
+
+
+@pytest.mark.cross_language
+def test_rust_a_disjoint_provisioning_cut_at_any_write_keeps_a_lost_ceiling_lost(rust_cargo, tmp_path):
+    """The same provisioning on the Rust host PEP, cut by a power loss before each of its writes in turn."""
+    findings = E.run_rust_mid_fails(ROOT, rust_cargo, tmp_path / "rs_mid_99", seed=99, max_writes=24,
+                                    cases=[DISJOINT_OVER_LOST], modes=("cut",))
+    assert not findings, _format_mid_findings(99, "Rust mid-cut", findings)
 
 
 @pytest.mark.checkpoint

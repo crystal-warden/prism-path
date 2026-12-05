@@ -531,7 +531,7 @@ impl Store {
     }
 
     fn remove(&self, name: &str) -> Result<(), HostError> {
-        match std::fs::remove_file(self.path(name)) {
+        match crate::host::remove_file(self.path(name)) {
             Ok(()) => fsync_dir(&self.dir),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(HostError::Io(format!("{}: {error}", self.path(name)))),
@@ -563,7 +563,7 @@ impl Store {
             let name = entry.file_name().to_string_lossy().into_owned();
             let kept = Hex64::try_from(name.as_str()).is_ok_and(|hash| keep.contains(&hash));
             if !kept {
-                removed |= std::fs::remove_file(entry.path()).is_ok();
+                removed |= crate::host::remove_file(entry.path()).is_ok();
             }
         }
         if removed {

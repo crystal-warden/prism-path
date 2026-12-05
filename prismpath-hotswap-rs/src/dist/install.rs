@@ -1380,6 +1380,40 @@ pub mod fault {
 
     thread_local! {
         static ARMED: RefCell<Option<(String, usize)>> = const { RefCell::new(None) };
+        static CUT: RefCell<Option<usize>> = const { RefCell::new(None) };
+    }
+
+    /// A power cut: the `nth` write from now (1 for the next) and every write after it do not reach the store, on
+    /// this thread, until `restore`. The writes before it took, so the store holds what a cut there leaves.
+    pub fn cut(nth: usize) {
+        CUT.with(|cut| *cut.borrow_mut() = Some(nth));
+    }
+
+    /// The power is back: no write is cut any more.
+    pub fn restore() {
+        CUT.with(|cut| *cut.borrow_mut() = None);
+    }
+
+    /// Whether a cut has come, so nothing reaches the store, a removal neither.
+    pub(crate) fn is_cut() -> bool {
+        CUT.with(|cut| *cut.borrow() == Some(0))
+    }
+
+    pub(crate) fn cut_off() -> bool {
+        CUT.with(|cut| {
+            let mut cut = cut.borrow_mut();
+            match cut.as_mut() {
+                Some(left) if *left <= 1 => {
+                    *left = 0;
+                    true
+                }
+                Some(left) => {
+                    *left -= 1;
+                    false
+                }
+                None => false,
+            }
+        })
     }
 
     /// The `nth` write from now (1 for the next) of a path that ends with `suffix` fails, once, on this thread.
@@ -1940,7 +1974,7 @@ impl Installed {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if !Hex64::try_from(name.as_str()).is_ok_and(|hash| keep.contains(&hash)) {
-                    let _ = std::fs::remove_file(entry.path());
+                    let _ = crate::host::remove_file(entry.path());
                 }
             }
         }
@@ -1956,7 +1990,7 @@ impl Installed {
             ..WitnessPatch::default()
         })?;
         for path in self.record_paths().into_iter().chain([format!("{}/staged.json", self.dir)]) {
-            match std::fs::remove_file(&path) {
+            match crate::host::remove_file(&path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(HostError::Io(format!("{path}: {error}"))),

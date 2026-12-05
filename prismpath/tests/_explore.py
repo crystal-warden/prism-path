@@ -1654,9 +1654,13 @@ def run_rust_mid_fails(
     *,
     count: int = 8,
     max_writes: int = 4,
+    cases: Optional[Sequence[Tuple[str, List[str], int]]] = None,
+    modes: Sequence[str] = ("fail", "reopen", "cut"),
 ) -> List[dict]:
-    """Test mid-sequence failed writes in Rust using `install::fault::fail_write` against H0/H1."""
-    cases = sample_mid_sequences(seed, count)
+    """Test mid-sequence failed writes (`install::fault::fail_write`, `fail` going on and `reopen` starting again) and
+    power cuts (`install::fault::cut`, then a start in the event's build domain) in Rust against H0/H1, on `cases` or a
+    sample of `count` from `seed`. The events after the faulted one are those of the clean run, signed for its state."""
+    cases = sample_mid_sequences(seed, count) if cases is None else cases
     batch_docs: List[dict] = []
     meta: List[Tuple[int, str, str, str, list, str]] = []
     over_ops = _over_probe_ops("host", 40)
@@ -1684,16 +1688,24 @@ def run_rust_mid_fails(
         add_variants(doc, "h1", "clean")
         add_variants({**doc, "events": events[:ev_idx] + events[ev_idx + 1:]}, "h0", "skip")
         for k in range(1, max_writes + 1):
-            add_variants(
-                {**doc, "fail_event": ev_idx, "fail_at": k},
-                f"fail:{k}",
-                f"{events[ev_idx]['event']}@{ev_idx} fail_write {k}",
-            )
-            add_variants(
-                {**doc, "fail_event": ev_idx, "fail_at": k, "fail_reopen": dom_here},
-                f"reopen:{k}",
-                f"{events[ev_idx]['event']}@{ev_idx} fail_write+reopen {k}",
-            )
+            if "fail" in modes:
+                add_variants(
+                    {**doc, "fail_event": ev_idx, "fail_at": k},
+                    f"fail:{k}",
+                    f"{events[ev_idx]['event']}@{ev_idx} fail_write {k}",
+                )
+            if "reopen" in modes:
+                add_variants(
+                    {**doc, "fail_event": ev_idx, "fail_at": k, "fail_reopen": dom_here},
+                    f"reopen:{k}",
+                    f"{events[ev_idx]['event']}@{ev_idx} fail_write+reopen {k}",
+                )
+            if "cut" in modes:
+                add_variants(
+                    {**doc, "fail_event": ev_idx, "fail_at": k, "fail_mode": "cut", "fail_reopen": dom_here},
+                    f"cut:{k}",
+                    f"{events[ev_idx]['event']}@{ev_idx} cut {k}",
+                )
 
     if not batch_docs:
         return []
