@@ -948,6 +948,11 @@ class Pep:
                                                      "result": "staged"})
         return self._record("staged")
 
+    def bounds_missing(self) -> Optional[str]:
+        """IS3: the cause every release is refused with while the PEP lacks a bound it needs, None when it holds them.
+        What a setup command warns about after a provisioning."""
+        return self._bounds_refusal()
+
     def _bounds_refusal(self) -> Optional[str]:
         """IS3, IS10: the refusal of every release, at staging, at commit and at a rollback, while the PEP does not hold
         both an action floor and a ceiling. A lost record, ceiling or floor freezes it (`dist:install-lost`), and one

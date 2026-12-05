@@ -115,7 +115,8 @@ def add_parser(subparsers) -> None:
     anchor.add_argument('--fresh', type=int, default=0, metavar='SECONDS',
                         help='with --controller, the longest lifetime of a fresh statement; 0 leaves freshness off (H16)')
     anchor.add_argument('--install-pub', action='append', default=[], metavar='FILE',
-                        help='an install public key, 32 raw bytes, repeatable; writes the anchor\'s install part (P4)')
+                        help='an install public key, 32 raw bytes, repeatable and needed; writes the anchor\'s install '
+                             'part, without which a PEP takes no release (P4, IS3)')
     anchor.add_argument('--install-threshold', type=int, default=1, help='the install threshold (IS2)')
     anchor.add_argument('--operator-pub', action='append', default=[], metavar='FILE',
                         help='an operator public key, 32 raw bytes, repeatable (OP1)')
@@ -288,6 +289,9 @@ def add_parser(subparsers) -> None:
     pep.add_argument('--anchor', default=None, metavar='FILE', help='provision: the trust anchor')
     pep.add_argument('--qualification', default=None, metavar='FILE', help='provision: the qualification envelope')
     pep.add_argument('--confirm', default=None, metavar='FINGERPRINT', help='provision: the anchor\'s fingerprint')
+    pep.add_argument('--install', action='append', default=[], metavar='DIR',
+                     help='provision, with --anchor: a set `dist install` wrote, taken with the anchor, repeatable. A '
+                          'PEP takes no release until it holds a ceiling and an action floor (IS3)')
     pep.add_argument('--url', default=None, help='poll: the controller, http://host:port')
     pep.add_argument('--once', action='store_true', help='poll: one round, then exit')
     pep.add_argument('--interval', type=float, default=30.0, help='poll: seconds between rounds (B3)')
@@ -747,6 +751,10 @@ def anchor_cmd(args) -> int:
     try:
         if args.fresh and not args.controller:
             return _fail("dist:bad-format", "freshness needs a controller key to sign it (--controller)")
+        if not args.install_pub:
+            return _fail("dist:bad-format", "an anchor with no install part can never carry install statements, so a "
+                                            "PEP that follows a controller with it takes no release (IS3, P4); give "
+                                            "--controller and --install-pub")
         part = None
         if args.install_pub:
             from prismpath.distribution import install
@@ -1133,6 +1141,38 @@ def _host_pep(args):
     return Pep(args.state, HostAdapter(host), key, time.time)
 
 
+def install_statements(directories) -> list:
+    """P2 step 3, IS3: the (sealed, body) pairs of every install statement in `directories`, each a directory `dist
+    install` wrote, in the order given and by name within one. ValueError naming one that holds none."""
+    pairs = []
+    for directory in directories:
+        names = sorted(name for name in os.listdir(directory) if name.endswith(".sealed"))
+        if not names:
+            raise ValueError(f"{directory} holds no install statement")
+        pairs += [(_read(os.path.join(directory, name)),
+                   _read(os.path.join(directory, name[:-len(".sealed")] + ".body"))) for name in names]
+    return pairs
+
+
+def check_install_part(anchor: bytes, pep) -> None:
+    """IS3, P4: a PEP that holds no install record is not provisioned with an anchor that has no install part, since
+    it could then never hold a ceiling and would take no release. PepRefused otherwise."""
+    from prismpath.distribution.pep import PepRefused
+    from prismpath.distribution.trust import read_anchor
+    if read_anchor(anchor).install is None and pep.installed.record is None:
+        raise PepRefused("the anchor has no install part, so the PEP could never hold a ceiling and an action floor "
+                         "and would take no release (IS3, P4)")
+
+
+def warn_bounds(pep, out=None) -> Optional[str]:
+    """IS3: after a provisioning, warn on stderr while the PEP lacks a bound it needs, and return the cause."""
+    cause = pep.bounds_missing()
+    if cause is not None:
+        print(f"warning: {cause}: the PEP takes no release until it holds a ceiling and an action floor (IS3)",
+              file=out or sys.stderr)
+    return cause
+
+
 def _status(pep) -> dict:
     record = state_record.read(pep.record("beat"), pep.instance_key.public_raw)
     return {"state": record.state, "stream": pep.stream, "active_seq": record.active_seq,
@@ -1149,12 +1189,15 @@ def pep_cmd(args) -> int:
         if args.pep_command == "provision":
             if args.confirm:
                 pep.confirm(args.confirm)
+                warn_bounds(pep)
                 _print(_status(pep))
                 return 0
             if not args.anchor:
                 print("provision needs --anchor, then --confirm with the fingerprint it prints", file=sys.stderr)
                 return 2
-            _print({"fingerprint": pep.provision(_read(args.anchor)),
+            raw = _read(args.anchor)
+            check_install_part(raw, pep)
+            _print({"fingerprint": pep.provision(raw, install_statements(args.install)),
                     "next": "compare it with the owner's, then run provision again with --confirm"})
             return 0
         if args.pep_command == "status":

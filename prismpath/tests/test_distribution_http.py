@@ -448,6 +448,54 @@ def test_the_command_line_seals_serves_provisions_pulls_and_rekeys_a_host_pep(tm
     assert run("fleet", "--dir", str(directory), "--key", keys["C"])[1]["trust_seq"] == 2
 
 
+def test_pep_provision_takes_the_bounds_with_the_anchor_and_refuses_an_anchor_that_carries_none(tmp_path, capsys):
+    """IS3, P2 step 3, P4 through `prismpath dist`: `anchor` refuses to write an anchor with no install part, and
+    `pep provision` refuses one for a PEP that holds no install record. `pep provision --install` takes the ceiling
+    `install` sealed with the anchor, so the confirmed host PEP needs no more bounds and warns of none. Confirmed
+    with no bounds, it warns that it takes no release."""
+    import time as clock
+    from prismpath import cli
+    from prismpath.distribution import install
+
+    def run(*argv):
+        args = cli.build_parser().parse_args(["dist", *argv])
+        code = args.func(args)
+        captured = capsys.readouterr()
+        return code, (json.loads(captured.out) if captured.out.strip().startswith("{") else captured.out), captured.err
+
+    keys = {name: _pem(tmp_path / f"{name}.pem", name) for name in ("N1", "p1", "p2")}
+    for name in ("A", "C", "N1"):
+        (tmp_path / f"{name}.pub").write_bytes(GEN.public_raw(GEN.test_key(name)))
+    qualification = tmp_path / "qualification.json"
+    qualification.write_text(json.dumps(GEN.QUALIFICATION))
+    plain = ["--pub", str(tmp_path / "A.pub"), "--target", "host", "--stream", STREAM]
+    code, _out, err = run("anchor", *plain, "--out", str(tmp_path / "bare.json"))
+    assert code == 1 and "no install part" in err and not (tmp_path / "bare.json").exists()
+    bare = _dist.trust_module.anchor_bytes([GEN.public_raw(GEN.test_key("A"))], target="host", stream=STREAM)
+    (tmp_path / "bare.json").write_bytes(bare)
+    code, _out, err = run("pep", "provision", "--state", str(tmp_path / "p0"), "--key", keys["p1"],
+                          "--anchor", str(tmp_path / "bare.json"), "--qualification", str(qualification))
+    assert code == 1 and "no install part" in err
+    domain = install.domain_sha256(_dist.HostPep(tmp_path / "probe", bounds=False).adapter())
+    anchor = tmp_path / "anchor.json"
+    assert run("anchor", *plain, "--controller", str(tmp_path / "C.pub"), "--install-pub", str(tmp_path / "N1.pub"),
+               "--domain", domain, "--out", str(anchor))[0] == 0
+    table = tmp_path / "policy.ppt"
+    table.write_bytes(OLD)
+    assert run("install", "--kind", "ceiling", "--list", str(table), "--stream", STREAM, "--seq", "1", "--target",
+               "host", "--key", keys["N1"], "--not-before", str(int(clock.time()) - 60), "--yes",
+               "--out", str(tmp_path / "ceiling"))[0] == 0
+    for name, bounds in (("p1", ["--install", str(tmp_path / "ceiling")]), ("p2", [])):
+        state = tmp_path / name
+        code, printed, _err = run("pep", "provision", "--state", str(state), "--key", keys[name], "--anchor",
+                                  str(anchor), "--qualification", str(qualification), *bounds)
+        assert code == 0
+        code, printed, err = run("pep", "provision", "--state", str(state), "--key", keys[name],
+                                 "--confirm", printed["fingerprint"])
+        assert code == 0 and printed["state"] == "no-policy"
+        assert ("warning: dist:bounds-missing" in err) == (not bounds)
+
+
 def test_the_pull_client_tries_again_only_what_time_or_the_trust_chain_may_change(tmp_path):
     """An envelope refused with dist:not-yet-valid is fetched again on a later poll and staged once the PEP's
     clock reaches it. One refused for its signature is tried once and never fetched again."""

@@ -193,13 +193,15 @@ def _write_hook_entries(project, yes: bool, as_json: bool, confirm, out):
 
 
 def follow(project: Path, stream: str, anchor: Optional[Path], fingerprint: Optional[str], yes: bool,
-           as_json: bool, confirm=None, out=None) -> int:
+           as_json: bool, confirm=None, out=None, install=()) -> int:
     """Make the user config directory a home that follows `stream` (spec-policy-distribution.md, P2): the instance
-    key and no authority key, the trust anchor received and its fingerprint shown, then, run again with the
-    fingerprint the owner gave out of band, the anchor confirmed and the hook entries written. Its policy is the
+    key and no authority key, the trust anchor received with the install sets in the directories `install` and its
+    fingerprint shown, then, run again with the fingerprint the owner gave out of band, the anchor confirmed and the
+    hook entries written, with a warning while the home holds no ceiling and action floor (IS3). Its policy is the
     release the PEP commits, read on every load (`load_distributed`)."""
     import time as _time
     from prismpath.agent.dist_kind import AgentHomeAdapter
+    from prismpath.distribution.cli import check_install_part, install_statements, warn_bounds
     from prismpath.distribution.pep import Pep, PepRefused
     from prismpath.distribution.trust import read_anchor
     from prismpath.ledgers import root_statement
@@ -218,14 +220,21 @@ def follow(project: Path, stream: str, anchor: Optional[Path], fingerprint: Opti
             raw = Path(anchor).read_bytes()
             if read_anchor(raw).stream != stream:
                 raise AgentError(f"the anchor is for the stream {read_anchor(raw).stream}, not {stream}")
-            report = {"config_dir": str(home), "stream": stream, "fingerprint": pep.provision(raw),
+            check_install_part(raw, pep)
+            report = {"config_dir": str(home), "stream": stream,
+                      "fingerprint": pep.provision(raw, install_statements(install)),
                       "next": "compare it with the owner's, then run again with --confirm FINGERPRINT"}
         else:
+            if install:
+                raise AgentError("`--install` goes with `--anchor`, before the fingerprint is confirmed")
             pep.confirm(fingerprint)
+            missing = warn_bounds(pep)
             path, settings_state, _diff = _write_hook_entries(project, yes, as_json, confirm, out)
             report = {"config_dir": str(home), "stream": pep.stream, "state": pep.state(),
                       "settings": {"path": str(path), "state": settings_state}}
-    except PepRefused as exc:
+            if missing is not None:
+                report["bounds"] = missing
+    except (PepRefused, OSError, ValueError) as exc:
         raise AgentError(str(exc)) from None
     print(json.dumps(report, indent=2) if as_json else "\n".join(f"{key}: {value}" for key, value in report.items()),
           file=out)

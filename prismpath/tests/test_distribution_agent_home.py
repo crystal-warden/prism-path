@@ -306,14 +306,48 @@ def test_the_k2_scan_is_bounded_and_skips_the_runs(tmp_path):
         point.open()
 
 
-def test_init_follow_provisions_a_home_with_no_authority_key(tmp_path, monkeypatch):
-    """P2 through `prismpath agent init --follow`: the anchor is received and its fingerprint shown, then confirmed,
-    and the home holds an instance key and no authority key."""
+def _follow_anchor(path, install: bool) -> None:
+    """The anchor of an agent home on STREAM, a `/2` one with the install key BK and the controller key C when
+    `install`, else a `/1` one with no install part."""
+    from prismpath.distribution import install as install_module
+    from prismpath.distribution.cli import default_domain
+    part = None
+    if install:
+        part = install_module.anchor_part([_dist.public("BK")], threshold=1, operators=[], seq=0,
+                                          domain=default_domain("agent"))
+    path.write_bytes(_dist.trust_module.anchor_bytes(
+        [_dist.public("A")], target="agent", stream=STREAM, install=part,
+        controller=_dist.public("C") if install else None))
+
+
+def _bound_dirs(tmp_path) -> list:
+    """IS3: a ceiling and an action floor for an agent home over the default starter's fields, each written to a
+    directory as `prismpath dist install` writes it."""
+    from prismpath.distribution import install as install_module
+    ceiling, floor = _dist.agent_bounds(_dist.fields_of(DEFAULT))
+    dirs = []
+    for kind, bodies, widens in ((install_module.CEILING, ceiling, False), (install_module.FLOOR, floor, True)):
+        directory = tmp_path / kind
+        directory.mkdir()
+        pairs = install_module.seal_set(kind, bodies, stream=STREAM, seq=1, target="agent",
+                                        signers=[_dist.GEN.test_key("BK")], widens=widens,
+                                        not_before=int(__import__("time").time()) - 60)
+        for number, (sealed, body) in enumerate(pairs):
+            (directory / f"{number}.sealed").write_bytes(sealed)
+            (directory / f"{number}.body").write_bytes(body)
+        dirs.append(directory)
+    return dirs
+
+
+@pytest.mark.parametrize("bounds", [True, False])
+def test_init_follow_provisions_a_home_with_no_authority_key(tmp_path, monkeypatch, capsys, bounds):
+    """P2 and IS3 through `prismpath agent init --follow`: an anchor with no install part is refused, since the home
+    could never hold its bounds. The anchor is received with the ceiling and the action floor given by `--install`
+    and its fingerprint shown, then confirmed, and the home holds an instance key, no authority key and both bounds.
+    Confirmed with no bounds, it warns that the home takes no release."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(commands.sys, "platform", "linux")
     anchor = tmp_path / "anchor.json"
-    anchor.write_bytes(_dist.trust_module.anchor_bytes([_dist.GEN.public_raw(_dist.GEN.test_key("A"))],
-                                                       target="agent", stream=STREAM))
     project = tmp_path / "project"
     project.mkdir()
     out = []
@@ -322,14 +356,26 @@ def test_init_follow_provisions_a_home_with_no_authority_key(tmp_path, monkeypat
         def write(self, text):
             out.append(text)
 
-    assert commands.follow(project, STREAM, anchor, None, True, True, out=Out()) == 0
+    _follow_anchor(anchor, install=False)
+    with pytest.raises(commands.AgentError, match="no install part"):
+        commands.follow(project, STREAM, anchor, None, True, True, out=Out())
+    _follow_anchor(anchor, install=True)
+    dirs = _bound_dirs(tmp_path) if bounds else []
+    assert commands.follow(project, STREAM, anchor, None, True, True, out=Out(), install=dirs) == 0
     fingerprint = json.loads("".join(out))["fingerprint"]
     out.clear()
+    capsys.readouterr()
     assert commands.follow(project, STREAM, None, fingerprint, True, True, out=Out()) == 0
     home = commands.config_dir()
-    assert json.loads("".join(out))["state"] == "no-policy" and agent_home.is_distributed(home)
+    report = json.loads("".join(out))
+    assert report["state"] == "no-policy" and agent_home.is_distributed(home)
     assert (home / "instance.key").is_file() and not (home / "authority.key").exists()
     assert (project / ".claude" / "settings.json").is_file()
+    warned = capsys.readouterr().err
+    if bounds:
+        assert "bounds" not in report and "warning" not in warned
+    else:
+        assert report["bounds"] == "dist:bounds-missing" and "warning: dist:bounds-missing" in warned
 
 
 @pytest.mark.parametrize("part", ["floor.json", "counter.json", "setting.json"])
