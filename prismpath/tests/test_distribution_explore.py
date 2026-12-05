@@ -28,6 +28,28 @@ CROSS_SALT = {"c": 0x9E3779B97F4A7C15, "rust": 0xBF58476D1CE4E5B9}
 CUT_SALT = {"host": 0x94D049BB133111EB, "mesh": 0xD6E8FEB86659FD93, "c": 0xA0761D6478BD642F, "rust": 0xE7037ED1A0B428DB}
 
 
+MEMORY = "/dev/shm"
+
+
+@pytest.fixture
+def tmp_path(tmp_path, monkeypatch):
+    """The explorer's state on a memory file system where the host has one, the Rust replay's scratch too (TMPDIR).
+    Its time is the fsync of tens of thousands of state writes, which on a busy disk took 100 seconds a seed and in
+    memory takes 13. Every check is the same, since the power cuts and failed writes are made by the explorer's own
+    hooks and not by the disk."""
+    if not (os.path.isdir(MEMORY) and os.access(MEMORY, os.W_OK)):
+        yield tmp_path
+        return
+    import tempfile
+    from pathlib import Path
+    work = tempfile.mkdtemp(prefix="pp-explore-", dir=MEMORY)
+    monkeypatch.setenv("TMPDIR", work)
+    try:
+        yield Path(work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 @pytest.fixture(autouse=True)
 def _home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
