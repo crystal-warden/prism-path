@@ -1860,7 +1860,6 @@ impl<A: Adapter> Pep<A> {
     /// both an action floor and a ceiling. A lost record, ceiling or floor freezes it (`dist:install-lost`), and one
     /// that never held both refuses with `dist:bounds-missing`. A PEP whose layout labels no command field takes no
     /// action floor (AF9), so it needs only a ceiling. None when it holds what it needs.
-
     fn bounds_refusal(&self) -> Option<&'static str> {
         let installed = &self.installed;
         if installed.record_lost || installed.ceiling_lost || installed.floor_lost() {
