@@ -540,7 +540,8 @@ def inside(kind: str, ceiling: Optional[HeldSet], bodies: Mapping[str, bytes], *
     if kind == "gateway" and "policy.core" in names and "gateway.routes" in ceiling.bodies:
         from prismpath.distribution import widening      # 9.4: the gateway's classes are its ceiling's routes
         if widening.compare_gateway_policies(ceiling.bodies["policy.core"], bodies["policy.core"],
-                                             ceiling.bodies["gateway.routes"]) != NOT_LARGER:
+                                             ceiling.bodies["gateway.routes"],
+                                             bodies.get("gateway.routes")) != NOT_LARGER:
             return False
         names.discard("policy.core")
     return all(artifact_inside(name, ceiling.bodies.get(name), bodies.get(name)) for name in sorted(names)

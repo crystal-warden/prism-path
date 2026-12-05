@@ -35,8 +35,9 @@ H = canon.sha256_hex
 HDR = rd.GRANT_HEADER
 DEMO = gcli.DEMO_POLICY.read_bytes().rstrip(b"\n")
 ROUTES = rd.Routes.load(gcli.DEMO_ROUTES).canonical()
-# the demo table with no /admin/* route, so a read of /admin/... is `other` and needs no grant under the demo policy,
-# which is inside a ceiling over the demo table (CL1)
+# the demo table with no /admin/* route, so a read of /admin/... is `other` and needs no grant under the demo policy.
+# A release over it is inside a ceiling over the demo table only when its answer for `other` is not more permissive
+# than the ceiling's answer for `admin` (CL1), as it is under the ceiling that allows every reading
 FEWER = rd.Routes.from_doc({"routes": [{"match": "/api/orders/*", "class": "orders"}]}).canonical()
 # the same table with /admin/* read as orders, which gives a path another class than the demo table does
 OPEN = rd.Routes.from_doc({"routes": [{"match": "/admin/*", "class": "orders"},
@@ -371,3 +372,29 @@ def test_case_203_a_gateway_route_table_is_held_inside_the_ceiling(tmp_path, mon
     fewer = rd.Routes.from_doc({"routes": [{"match": "/api/orders/*", "class": "orders"}]}).canonical()
     acks = point.release(DEMO, 3, routes=fewer, froms=[H(DEMO)])
     assert [one.event for one in acks] == ["staged", "staged", "staged", "committed"]
+
+
+# a ceiling that treats two classes apart: a path of `admin` needs a valid grant and every other path is allowed
+GUARD = _dist.core_over(FIELDS, {"target": "refuse_131", "when": ["and", ["cmp", "path_class", "==", ["str", "admin"]],
+                                                                   ["cmp", "grant", "!=", ["str", "valid"]]]},
+                        {"target": "allow", "when": ["always"]})
+
+
+def test_case_203_a_release_that_drops_a_route_is_held_at_its_paths_to_the_ceilings_class(tmp_path, monkeypatch):
+    """case_203: CL1, the `gateway` part. A release whose table leaves out the ceiling's `/admin/*` route reads
+    `/admin/users` as `other`, so its answer for `other` is held to the ceiling's answer for `admin`. The same policy
+    over the ceiling's own table commits, and over the table with fewer routes it is `dist:above-ceiling`. A policy that
+    refuses `other` as the ceiling refuses `admin` commits over the table with fewer routes."""
+    monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
+    point = GatewayHome(tmp_path / "gateway", bound_ceiling={"policy.core": GUARD, "gateway.routes": ROUTES})
+    assert point.pep.bounds_missing() is None
+    assert point.release(GUARD, 1)[-1].event == "committed"
+    acks = point.release(GUARD, 2, routes=FEWER, froms=[H(GUARD)])
+    assert (acks[-1].event, acks[-1].cause) == ("refused", "dist:above-ceiling")
+    assert point.pep.active.bodies["gateway.routes"] == ROUTES
+    held = _dist.core_over(FIELDS, {"target": "refuse_131",
+                                    "when": ["and", ["cmp", "path_class", "!=", ["str", "orders"]],
+                                             ["cmp", "grant", "!=", ["str", "valid"]]]},
+                           {"target": "allow", "when": ["always"]})
+    assert point.release(held, 3, routes=FEWER, froms=[H(GUARD)])[-1].event == "committed"
+    assert point.pep.active.bodies["gateway.routes"] == FEWER
