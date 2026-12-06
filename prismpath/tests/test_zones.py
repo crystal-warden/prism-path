@@ -965,7 +965,7 @@ def test_disagreement_on_none_makes_zone_reach_unknown_and_records_disagreement(
 
 def _absorbed_no(**extra):
     payload = {"certainty": "no", "engines": [{"engine": "scip", "verdict": "disagree", "edges": [DISAGREE_EDGE]}],
-               "engines_agree": 0, "engines_disagree": 1, "disagreements_absorbed": True,
+               "engines_agree": 0, "engines_disagree": 1, "disagreements_absorbed": True, "widening_rules": 2,
                "disagreement_edges": {"added": 1, "by_engine": {"scip": 1}, "rounds": 1}}
     payload.update(extra)
     return {"payload": payload}
@@ -1017,6 +1017,49 @@ def test_a_no_with_a_disagreement_not_absorbed_still_reads_unknown(world):
     evidence = _facts(_point_with(world), world.config())
     assert evidence.readings["zone_reach"] == "unknown" and evidence.readings["cc_certainty"] == "unknown"
     assert any(e["reason"] == "engine_disagreement" for e in evidence.stats["unknown_because"])
+
+
+@pytest.mark.parametrize("rules", [None, 1])
+def test_an_absorbed_no_from_widening_rules_below_the_floor_reads_unknown(world, rules):
+    """The review's cache finding. Context Cloud 6804731 gave absorbed `no` answers with no `widening_rules` (version 1,
+    which walked an engine's method target alone). The point believes an absorbed `no` only from rules at or above
+    `MIN_WIDENING_RULES`."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    answer = _absorbed_no(widening_rules=rules)
+    if rules is None:
+        del answer["payload"]["widening_rules"]
+    world.answer(pkg__a__f=answer)
+    evidence = _facts(_point_with(world), world.config())
+    assert evidence.readings["zone_reach"] == "unknown" and evidence.readings["cc_certainty"] == "unknown"
+    assert any(e["reason"] == "engine_disagreement" for e in evidence.stats["unknown_because"])
+
+
+def test_a_cached_absorbed_no_from_before_the_rules_had_a_version_is_asked_again(world):
+    """An absorbed `no` cached by the point at 59ab59d0 (`absorbed: true`, no version) outlived a change of Context Cloud
+    at the same path. It is no longer read from the cache, so the program's current answer decides."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    point = _confined_point(world)
+    entry = {"certainty": "none", "agreement": 0, "disagreement": 1,
+             "disagreements": [{"engine": "scip", "edges": [DISAGREE_EDGE]}], "unknown_calls": 0,
+             "info": {"reason": None, "files": [], "absorbed": True}}
+    assert point._cache_get("k", {"k": entry}) is None
+    for direction in (zones_forward(), zones_reverse()):
+        point._cache_put(point._cache_key("pkg.a.f", direction), entry)
+    world.answer(pkg__a__f=world.reaches("unknown", engines=[{"engine": "scip", "verdict": "disagree",
+                                                              "edges": [DISAGREE_EDGE]}], engines_agree=0,
+                                         engines_disagree=1))
+    evidence = _facts(_confined_point(world), world.config())
+    assert evidence.stats["cached"] is False and evidence.readings["zone_reach"] == "unknown"
+
+
+def zones_forward():
+    from prismpath.information import contextcloud
+    return contextcloud.FORWARD
+
+
+def zones_reverse():
+    from prismpath.information import contextcloud
+    return contextcloud.REVERSE
 
 
 @pytest.mark.parametrize("bad", ["yes", 1, None])

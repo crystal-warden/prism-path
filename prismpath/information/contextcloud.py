@@ -65,6 +65,11 @@ CC_ENGINE_AGREEMENT = tuple(range(64))
 # failed point never reads as fewer disagreements than it might have.
 CC_ENGINE_DISAGREEMENT = tuple(range(64))
 MAX_ENGINES = 63
+# The oldest version of Context Cloud's disagreement widening (`widening_rules` in `reaches --json`) whose absorbed
+# `no` the point believes. Version 1 walked an engine's method target alone and no target of a `candidates` answer, so
+# its absorbed `no` could miss the override that runs. An absorbed `no` below this version, fresh or cached, is read
+# as a `no` with a disagreement, which reads `unknown`.
+MIN_WIDENING_RULES = 2
 EDGE_KEYS = ("caller", "call", "file", "line", "col", "target")
 REQUIRED_CERTAINTIES = ("likely", "certain")      # `policy.cc_required_certainty`, weakest first
 RANK = {"unknown": 0, "likely": 1, "certain": 2}
@@ -261,10 +266,11 @@ def _answer_info(data: Mapping[str, Any], direction: str, certainty: str) -> Opt
         return None
     info: Dict[str, Any] = {"reason": reason}
     absorbed = data.get("disagreements_absorbed", False)
-    if not isinstance(absorbed, bool):
+    rules = data.get("widening_rules", 0)
+    if not isinstance(absorbed, bool) or isinstance(rules, bool) or not isinstance(rules, int):
         return None
-    if absorbed and certainty == "none":
-        info["absorbed"] = True         # the `no` holds on the graph widened at every disagreement in its reach
+    if absorbed and certainty == "none" and rules >= MIN_WIDENING_RULES:
+        info["absorbed"] = rules        # the `no` holds on the graph widened at every disagreement in its reach
     files = data.get("files")
     if files is None:
         if certainty == "none":
@@ -295,13 +301,20 @@ def _answer_info(data: Mapping[str, Any], direction: str, certainty: str) -> Opt
     return info
 
 
+def _absorbed(answer: "_Answer") -> bool:
+    """A `no` Context Cloud widened at every disagreement in its reach, by rules the point believes."""
+    rules = answer.info.get("absorbed") if isinstance(answer.info, Mapping) else None
+    return answer.certainty == "none" and answer.disagree > 0 and not isinstance(rules, bool) \
+        and isinstance(rules, int) and rules >= MIN_WIDENING_RULES
+
+
 def _stored_info(raw: Any) -> Optional[Dict[str, Any]]:
     """An answer's `info` as the cache keeps it, checked; None when malformed."""
     if not isinstance(raw, dict) or set(raw) - {"reason", "files", "unknown_named", "unknown_unnamed",
                                                  "value_calls_in_reach", "unknown_call_names", "absorbed"}:
         return None
-    if "absorbed" in raw and raw["absorbed"] is not True:
-        return None
+    if "absorbed" in raw and (isinstance(raw["absorbed"], bool) or not isinstance(raw["absorbed"], int)):
+        return None                     # an entry from before the widening rules had a version is asked again
     if raw.get("reason") is not None and not isinstance(raw["reason"], str):
         return None
     files = raw.get("files")
@@ -309,8 +322,8 @@ def _stored_info(raw: Any) -> Optional[Dict[str, Any]]:
                                               for p in files):
         return None
     out: Dict[str, Any] = {"reason": raw.get("reason"), "files": tuple((p[0], p[1]) for p in files)}
-    if raw.get("absorbed") is True:
-        out["absorbed"] = True
+    if raw.get("absorbed", 0) >= MIN_WIDENING_RULES:
+        out["absorbed"] = raw["absorbed"]
     for key in ("unknown_named", "unknown_unnamed", "value_calls_in_reach"):
         if key in raw:
             if isinstance(raw[key], bool) or not isinstance(raw[key], int) or raw[key] < 0:
@@ -1388,7 +1401,7 @@ class ContextCloudZones:
         disagreements = _merge_disagreements(item for a in valid for item in a.disagreements)
         disagreement = max((a.disagree for a in valid), default=0)
         # a `no` Context Cloud widened at every disagreement in its reach holds on the union of the engines' edges
-        absorbed = [a for a in valid if a.certainty == "none" and a.disagree > 0 and a.info.get("absorbed") is True]
+        absorbed = [a for a in valid if a.certainty == "none" and a.disagree > 0 and _absorbed(a)]
         held = {id(a) for a in absorbed}
         self._judged_forcing = max((a.disagree for a in valid if id(a) not in held), default=0)
         if absorbed:

@@ -731,7 +731,9 @@ Normatively, as follows.
   possible edge. Context Cloud adds the other engine's target there at `unknown`, walks on from it with every rule of
   the walk, and checks the call sites of the new reach in turn until nothing is added. A `no` that still holds on that
   widened graph is reported with its disagreements absorbed (`disagreements_absorbed`), and its disagreement no longer
-  makes the answer `unknown` on its own. When the widened reach meets protected code Context Cloud answers `unknown`.
+  makes the answer `unknown` on its own. The point believes that report only with `widening_rules` of at least 2, the
+  version of Context Cloud's rules that walks every function of a method target's last name and every target of an
+  engine that names several, and an absorbed `no` it cached before the rules had a version is asked again. When the widened reach meets protected code Context Cloud answers `unknown`.
   When `cc_engine_disagreement` is above 0 for any other answer, `cc_certainty` reads `unknown` for the decision and so
   does `zone_reach`. `cc_engine_disagreement` counts an absorbed disagreement too, so a rule that asks for 0 still
   asks for no disagreement at all.
