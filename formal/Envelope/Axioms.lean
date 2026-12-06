@@ -18,8 +18,29 @@ elab "#assert_standard_axioms " id:ident : command => do
     throwError "{n} depends on axioms beyond the standard three: {axs}"
   logInfo m!"{n}: {axs}"
 
+#assert_standard_axioms Envelope.ground_needsFloor
+#assert_standard_axioms Envelope.ground_floor
+#assert_standard_axioms Envelope.ground_fallback
+#assert_standard_axioms Envelope.ground_ceiling
+#assert_standard_axioms Envelope.ground_seqs
+#assert_standard_axioms Envelope.ground_floors
+#assert_standard_axioms Envelope.ground_recordGone
+#assert_standard_axioms Envelope.ground_epoch
+#assert_standard_axioms Envelope.ground_ceilingLost
+#assert_standard_axioms Envelope.ground_recordLost
+#assert_standard_axioms Envelope.ground_ceilingMark
+#assert_standard_axioms Envelope.ground_pairFloor
+#assert_standard_axioms Envelope.ground_pairCeiling
+#assert_standard_axioms Envelope.ground_previous
+#assert_standard_axioms Envelope.ground_staged
 #assert_standard_axioms Envelope.ground_active_inside
 #assert_standard_axioms Envelope.ground_active
+#assert_standard_axioms Envelope.lost_ground
+#assert_standard_axioms Envelope.ceilingBound_ground
+#assert_standard_axioms Envelope.boundsRefusal_ground
+#assert_standard_axioms Envelope.installFrozen_ground
+#assert_standard_axioms Envelope.insideHeld_ground
+#assert_standard_axioms Envelope.holdsHeld_ground
 #assert_standard_axioms Envelope.boundsRefusal_none
 #assert_standard_axioms Envelope.commit_needs_bounds
 #assert_standard_axioms Envelope.rollback_needs_bounds
@@ -34,6 +55,7 @@ elab "#assert_standard_axioms " id:ident : command => do
 #assert_standard_axioms Envelope.tryPair_seqs
 #assert_standard_axioms Envelope.tryPair_epoch
 #assert_standard_axioms Envelope.step_seqs_mono
+#assert_standard_axioms Envelope.step_floors_mono
 #assert_standard_axioms Envelope.step_epoch_seqs_mono
 #assert_standard_axioms Envelope.floor_applied_above
 #assert_standard_axioms Envelope.fallback_applied_above

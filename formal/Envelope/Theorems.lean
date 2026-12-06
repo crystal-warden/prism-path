@@ -13,10 +13,11 @@ Over the model of `Envelope.Model`, for every relation `inside` and every `allow
 2. `unbound_floor_allows_nothing`, `unbound_fallback_never_decides`, `unbound_only_release`, `unbound_plain_refusal`,
    `unbound_fallback_refused`, `unbound_withdraw_refused`: until a ceiling is bound, the action floor allows nothing, no fallback policy decides, a
    fallback set is not taken, and the PEP answers as its release alone, or with plain refusal when it runs none (IS3).
-3. `step_seqs_mono`, `step_epoch_seqs_mono`, `floor_applied_above`, `fallback_applied_above`,
-   `withdraw_applied_above`, `ceiling_applied_above`: no step but a provisioning under a disjoint key set
-   lowers an install sequence, and that one starts a new key epoch, so the pair (epoch, sequence) never lowers. A set is
-   applied only at a sequence above the one held for its kind (IS6).
+3. `step_seqs_mono`, `step_floors_mono`, `step_epoch_seqs_mono`, `floor_applied_above`, `fallback_applied_above`,
+   `withdraw_applied_above`, `ceiling_applied_above`: no step but a provisioning whose key set shares no key with a record
+   that reads (`Rekeys`) lowers an install sequence, and that one starts a new key epoch, so the pair (epoch, sequence)
+   never lowers. The witness's floors never lower (SI2, SI5). A set is applied only at a sequence above the one held for
+   its kind (IS6).
 4. `pair_whole_or_nothing`, `reachable_inv`: a member of a bound pair leaves the held floor and ceiling and their
    sequences as they were, or replaces both with the pair, whose floor is inside its ceiling. In every reachable state
    the held action floor, the held fallback policy and the active release are inside the held ceiling (IS16, CL3).
