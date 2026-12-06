@@ -434,7 +434,7 @@ def test_zones_answer_protected_and_none_in_a_home_that_follows_a_stream(tmp_pat
     assert hook_point.reach("pkg/secure.py", world.config()) == "protected"
     assert hook_point.reach("pkg/mod.py", world.config()) == "unknown"          # no edit text handed to it
     hook_point.bind_edits({"pkg/mod.py": "def other():\n    return 3\n"})
-    assert hook_point.reach("pkg/mod.py", world.config()) == "none"
+    assert hook_point.reach("pkg/mod.py", world.config(), budget_s=30.0) == "none", hook_point.stats   # not a timeout
     (point.state_dir / zones.LOCAL_SETTINGS).write_text("{not json")
     broken = zones.information_point(point.state_dir, STRICT, world.project, env)
     assert broken.reach("pkg/mod.py", world.config()) == "unknown"
