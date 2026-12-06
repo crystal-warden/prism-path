@@ -259,6 +259,16 @@ def _requirement_problem(required_certainty: Any, engine_agreement: Any) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ the adapter
+def _last_names(symbol: str) -> List[str]:
+    """The names code outside a class may reach `symbol` by: its last name, and for a private name (`__rank` of class
+    `Loud`) the mangled name Python stores it under (`_Loud__rank`), as Context Cloud matches them."""
+    parts = symbol.rsplit(".", 2)
+    last = parts[-1]
+    if len(parts) == 3 and last.startswith("__") and not last.endswith("__") and parts[-2].strip("_"):
+        return [last, f"_{parts[-2].lstrip('_')}{last}"]
+    return [last]
+
+
 def _covered(name: str, protected: Sequence[str]) -> bool:
     """`name` is a protected name, or lies inside a protected module or class."""
     return any(name == p or name.startswith(p + ".") for p in protected)
@@ -441,7 +451,8 @@ def _implicit_set(symbols, kinds, symbol_file, module_of, decorated, bases, edge
     functions = {n for n, k in symbols.items() if k != "class"}
     by_last: Dict[str, List[str]] = {}
     for n in functions:
-        by_last.setdefault(n.rsplit(".", 1)[-1], []).append(n)
+        for last in _last_names(n):
+            by_last.setdefault(last, []).append(n)
 
     def methods(cls: str) -> set:
         return {m for m in functions if m.startswith(cls + ".") and m.count(".") == cls.count(".") + 1}
@@ -854,7 +865,8 @@ class ContextCloudZones:
         symbols = {n: k for n, k in kinds.items() if k in ("function", "method", "class")}
         by_last: Dict[str, List[str]] = {}
         for name in symbols:
-            by_last.setdefault(name.rsplit(".", 1)[-1], []).append(name)
+            for last in _last_names(name):
+                by_last.setdefault(last, []).append(name)
         decorated, bases, holders, property_calls = set(), {}, set(), False
         for kind, subject, name, target in edges:
             if kind == "decorated_by" and subject:

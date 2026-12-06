@@ -597,3 +597,11 @@ def test_a_match_class_pattern_keyword_is_an_attribute_read_handed_on():
     reading = editreach.read_edit(old, new, "app.m")
     assert ("attr", "loud") in reading.references and reading.escapes[".loud"] and reading.attribute_access["loud"]
 
+
+def test_a_private_method_is_also_named_by_its_mangled_name():
+    """Rules version 7 (B-0044 review finding 2). `Loud.__rank` is reached from outside the class as `_Loud__rank`."""
+    from prismpath.information import contextcloud
+    assert contextcloud._last_names("app.m.Loud.__rank") == ["__rank", "_Loud__rank"]
+    assert contextcloud._last_names("app.m._Loud.__rank") == ["__rank", "_Loud__rank"]
+    assert contextcloud._last_names("app.m.Loud.__init__") == ["__init__"]
+    assert contextcloud._last_names("app.m.helper") == ["helper"]
