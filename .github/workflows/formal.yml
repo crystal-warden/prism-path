@@ -10,11 +10,13 @@ on:
     paths: ["formal/**", "prismpath/telemetry/conformance/**", "prismpath/portable/conformance/**",
             "prismpath/telemetry/quantizer.py", "prismpath/kernel/**", "prismpath/agent/**",
             "integrations/governed_harness/**", "prismpath/tests/fixtures/claude_code_hooks.json",
+            "prismpath/distribution/**", "prismpath/tests/_explore.py", "prismpath/tests/_dist.py",
             ".github/workflows/formal.yml"]
   pull_request:
     paths: ["formal/**", "prismpath/telemetry/conformance/**", "prismpath/portable/conformance/**",
             "prismpath/telemetry/quantizer.py", "prismpath/kernel/**", "prismpath/agent/**",
             "integrations/governed_harness/**", "prismpath/tests/fixtures/claude_code_hooks.json",
+            "prismpath/distribution/**", "prismpath/tests/_explore.py", "prismpath/tests/_dist.py",
             ".github/workflows/formal.yml"]
   workflow_dispatch:
   schedule:
@@ -71,8 +73,10 @@ jobs:
         run: |
           PRISMPATH_REQUIRE_CLASSIFIER_ORACLE=1 python -m pytest prismpath/tests/test_classifier_diff.py -q -m "$PYTEST_MARKER"
           python formal/diff/classifier_diff.py --cases "$CLASSIFIER_CASES" --seed 1
+      - name: The envelope rule's differential harness, the explorer's sequences on the Python PEP held to the Lean model
+        run: PRISMPATH_REQUIRE_ENVELOPE_ORACLE=1 python -m pytest prismpath/tests/test_envelope_diff.py -q
       - name: No sorry in the sources
-        run: "! grep -rn --include=*.lean -w sorry formal/FQ formal/FQ.lean formal/Core formal/Core.lean formal/Classifier formal/Classifier.lean"
+        run: "! grep -rn --include=*.lean -w sorry formal/FQ formal/FQ.lean formal/Core formal/Core.lean formal/Classifier formal/Classifier.lean formal/Envelope formal/Envelope.lean"
       - name: Bridge vectors are byte identical to a fresh generation from the frozen corpora
         run: |
           pip install numpy
