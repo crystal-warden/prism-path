@@ -10,8 +10,10 @@ asked whether the protected reach could run a function of its name (`reaches --r
 the added code may name, or whose attribute it stores, is asked both ways. `_judge` lists what else reads `unknown`. A
 `none` stands only when it is sound for the calls the point reads: any question that cannot be answered soundly reads
 `unknown`, with its reason from `UNKNOWN_REASONS` and the question that caused it, in `stats["unknown_because"]` and
-`unknown_log` (which the hook puts on the decision's journal line). A `none` also needs every file its answers rest on
-(`files` in `reaches --json`) to be, on the disk, the version the index holds, checked on every call and never cached.
+`unknown_log` (which the hook puts on the decision's journal line). A `none` rests on every indexed file, since the
+walk reads facts of the whole project. It needs each `no` to carry the digest of every indexed file's path and sha256
+that the point's own index gives (`index_digest`), and every indexed file to be, on the disk, the version the index
+holds, checked on every call and never cached.
 
 The point supplies `zone_reach` and, as fields of its own, `cc_certainty`, `cc_engine_agreement` and
 `cc_engine_disagreement`: Context Cloud's answer before the policy's requirements are applied, how many other engines
@@ -1410,7 +1412,8 @@ class ContextCloudZones:
                 reason = answer.info.get("reason") if isinstance(answer.info, Mapping) else None
                 self._because(reason if reason in ("timeout", "cc_failed", "unknown_calls_in_reach", "unnamed_call",
                                                    "engine_disagreement", "special_method", "outside_call", "dynamic_code",
-                                                   "function_value", "module_import", "name_lookup") else "cc_unknown",
+                                                   "function_value", "module_import", "name_lookup",
+                                                   "unsupported_construct") else "cc_unknown",
                               *query)
             capped.append((certainty, answer))
         # what the protected reach calls through: a function handed on, or an attribute stored, may be what it runs

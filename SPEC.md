@@ -696,8 +696,11 @@ Normatively, as follows.
     every method of a class with a base outside the project that is not a builtin type. Context Cloud also holds every
     function read as a value anywhere in the project, every one a lambda names and every one imported in a class body
     or under another name, since Python can bind a value to a special name the index never sees, and it reads
-    reflection or code run from a string anywhere in the project as `unknown` (`dynamic_code`), reaching the builtins module
-    or `sys.modules` under any name among it. It reads a name a text spells as a value. It walks the top level code an
+    reflection or code run from a string anywhere in the project as `unknown` (`dynamic_code`) by an allowlist: a
+    file is free of it only when every builtin, special, frame and outside name it reads and every text it holds is on
+    a closed list and it stores into no outside state. It reads a name a text spells, a `match` class pattern's keyword
+    and a private method's mangled name as values. Every node kind of the running Python has a stated rule of the walk,
+    and a file that holds one with none reads `unknown` (`unsupported_construct`). It walks the top level code an
     import of project code runs, anywhere in a reach, and the body a class statement runs, and a call that looks its
     function up by name on an object or a module (an attribute, or a name another module binds) may run every function of
     that last name, since the object may be of another class than the code names or the module replaced. A construct, a call of outside
@@ -709,8 +712,9 @@ Normatively, as follows.
   - Outside code may run any method of a value it is handed or that global state holds, or look a function up by a
     name in a text. A call of outside code, given an argument or not, reads `unknown` (`outside_call`) unless the code is
     a listed builtin, a method of a builtin type other than one that looks an attribute up by a name, or of a listed
-    module (`editreach.pure`). The list holds only code read for a call of a plain method of what it is handed, so
-    `input`, `json.load`, `array.array.fromfile` and the like are not on it.
+    module (`editreach.pure`). The list is held by probes that run every name of it on the running Python against
+    objects whose plain methods record a call, so `input`, `json.load`, `pathlib`, `collections.ChainMap` and the like
+    are not on it, and `json` given `cls` is not pure.
   - These read `unknown`. A forward `no` with an unresolved call in its reach (`unknown_calls_in_reach`). A change
     outside every function. A changed function code runs without naming it. An added reference to a decorated
     function. A call through a value, by a computed name, or of an attribute no function names or a value may be held
@@ -718,8 +722,8 @@ Normatively, as follows.
     implicitly run function reaches the protected set. A class variable that may hold a descriptor. A function handed
     on when the protected reach calls through values, and a module or held value handed on. An import in a function
     of project code. A name of a project module the index does not hold. A text that spells a dotted name of the index.
-    A `no` resting on a file that changed on the disk, or beside a Python file of the project's packages the index
-    does not hold. A write whose text the point is not handed, and a write that names no path.
+    A `no` whose digest of every indexed file (`index_digest`) is not the index's own, or while any indexed file
+    changed on the disk, or beside a Python file of the project's packages the index does not hold. A write whose text the point is not handed, and a write that names no path.
   - A `none` establishes that every question those rules put was answered `no` while every file the answers rest on
     was the version the index holds. Data flow, outside code that keeps a value and calls it later, outside code that
     imports project code on its own, a function held under a field named like a method of a builtin type, a pure listed
@@ -746,11 +750,12 @@ Normatively, as follows.
   override below the class the engine names, or a function of any name bound to the method's name in a way that
   leaves no trace in the index (a computed `setattr`, an import or an assignment expression in a class body, a store
   through `locals()`, a call of `type` with a dict). The point believes a `no` at all, absorbed or not, only with
-  `widening_rules` of at least 6, the version of Context Cloud's rules that walks every target of an engine that names
+  `widening_rules` of at least 7, the version of Context Cloud's rules that walks every target of an engine that names
   several, reads a method target `unknown`, reads every unresolved call of the protected reach as one that may run
   any function, holds every function read as a value anywhere as implicitly run, reads reflection or code run
   from a string anywhere in the project as `unknown` (`dynamic_code`), walks the top level code an import runs and
-  every function of the last name a call looks up, and counts every call of outside code that is not pure. A `no`
+  every function of the last name a call looks up, counts every call of outside code that is not pure, reads node
+  kinds, reflection and the pure list by allowlists, and rests every `no` on every indexed file. A `no`
   below it reads `unknown`, and
   one cached from older rules is asked again. When the widened reach meets protected code Context Cloud answers `unknown`.
   An engine that names several targets of which some inside the project are not Context Cloud's disagrees in the

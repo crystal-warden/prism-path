@@ -1086,7 +1086,7 @@ def test_context_clouds_dynamic_code_reason_reaches_the_journal_line(world):
     assert any(e["reason"] == "dynamic_code" for e in evidence.stats["unknown_because"])
 
 
-@pytest.mark.parametrize("reason", ["module_import", "name_lookup"])
+@pytest.mark.parametrize("reason", ["module_import", "name_lookup", "unsupported_construct"])
 def test_context_clouds_import_and_name_lookup_reasons_reach_the_journal_line(world, reason):
     """Rules version 6 (B-0044). Top level code an import runs, and a call that looks its function up by name on an
     object of another class or a replaced module, make Context Cloud read `unknown` with these reasons, which the point

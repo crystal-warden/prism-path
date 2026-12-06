@@ -2474,9 +2474,10 @@ outside the project that is not a builtin type. Context Cloud also holds every f
 the project, every one a lambda names and every one imported in a class body or under another name, since Python can
 bind a value to a special name the index never sees (a computed `setattr`, `globals()`, `locals()`, an assignment
 expression in a class body, a dict handed to `type`). Reflection or code run from a string anywhere in the project
-(`exec`, `eval`, `compile`, a computed `getattr`, `globals`, `vars`, `__dict__`, `inspect`, the builtins module or
-`sys.modules` under any name, and the like) reads `unknown` (`dynamic_code`), and a name a text spells is read as a
-value. An import of project code anywhere in a reach runs that module's top level code, and a class statement runs
+reads `unknown` (`dynamic_code`) by an allowlist: a file is free of it only when every builtin, special, frame and
+outside name it reads and every text it holds is on a closed list and it stores into no outside state. A name a text
+spells, a `match` class pattern's keyword and a private method's mangled name are read as values. Every node kind of
+the running Python has a stated rule of the walk, and a file that holds one with none reads `unknown`. An import of project code anywhere in a reach runs that module's top level code, and a class statement runs
 its body, so both are walked. A call that looks its function up by name on an object or a module may run every
 function of that last name, since the object may be of another class than the code names (`__new__`, a metaclass, a
 store into `__class__` or `__bases__`, `cast` or a wrong annotation) or the module replaced in `sys.modules`. Context
@@ -2484,15 +2485,16 @@ Cloud holds all of them in both directions of the walk, so a
 forward `no` also means no such function reaches the zone. Outside code may run any method of a value it is handed
 or that global state holds, or look a function up by a name in a text, so a call of outside code, given an argument
 or not, reads `unknown` unless the code is on a stated list known to run only those functions and the functions
-handed to it, read for a call of a plain method of what it is handed (`json.load` and `input` are not on it). A `none` establishes this much. Every question the rules put was answered
+handed to it, held by probes that run every name of it on the running Python against objects whose plain methods
+record a call (`json.load`, `input` and `pathlib` are not on it). A `none` establishes this much. Every question the rules put was answered
 `no`, so no call the edit adds or changes, and no function the edit changes, reaches the zone along a call Context
 Cloud follows, through a function code runs without naming it, through a function handed on as a value it sees, or
 through a name it cannot resolve, while every file those answers rest on is the version the index holds. Every other
 answer is `unknown`, as for an unresolved call in the reach of a forward `no`, any unresolved call not tied to outside code in
 the zone's own reach, a construct or call that may run an implicitly run function that reaches the zone, an import in
 a function of project code, a name the index does not hold, an engine that disagrees about a call whose other target
-leads the widened reach to the zone, a file an answer rests on that
-changed since it was indexed, and a Python file of the project's packages the index does not hold. These limits remain.
+leads the widened reach to the zone, a `no` whose digest of every indexed file is not the index's own, any
+indexed file that changed since it was indexed (a `no` rests on every one), and a Python file of the project's packages the index does not hold. These limits remain.
 Data flow is not read. Outside code that keeps a value it was handed and calls it later (a registered handler, an
 `atexit` or signal callback, a weak reference's finalizer) is followed only as far as the function value rule sees.
 Outside code that imports project code on its own is not read. A function held under a field whose name is a method
