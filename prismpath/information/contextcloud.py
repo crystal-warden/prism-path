@@ -66,13 +66,14 @@ CC_ENGINE_AGREEMENT = tuple(range(64))
 # failed point never reads as fewer disagreements than it might have.
 CC_ENGINE_DISAGREEMENT = tuple(range(64))
 MAX_ENGINES = 63
-# The oldest version of Context Cloud's disagreement widening (`widening_rules` in `reaches --json`) whose absorbed
-# `no` the point believes. Version 1 walked an engine's method target alone and no target of a `candidates` answer,
-# and version 2 missed an override bound by assignment, so their absorbed `no` could miss the function that runs. An
-# absorbed `no` below this version, fresh or cached, is read as a `no` with a disagreement, which reads `unknown`.
-# A plain `no` must carry it too: a Context Cloud older than version 2 did not cross check what an engine that names
-# several targets names, so a `no` below this version, fresh or cached, is not believed and reads `unknown`.
-MIN_WIDENING_RULES = 3
+# The oldest version of Context Cloud's reach rules (`widening_rules` in `reaches --json`) whose `no` the point
+# believes, absorbed or plain, fresh or cached. A `no` below it reads `unknown`. Version 1 walked an engine's method
+# target alone and no target of a `candidates` answer, version 2 missed an override bound by assignment, and version 3
+# missed a method name bound in a way that leaves no trace in the index (a computed `setattr`, an import or an
+# assignment expression in a class body, `locals()`), in the widening and in the reverse walk's own rule for an
+# unknown call. Version 4 reads an engine's method target as `unknown`, and reads every unknown call of the protected
+# reach that it cannot tie to outside code as one that may run any function.
+MIN_WIDENING_RULES = 4
 EDGE_KEYS = ("caller", "call", "file", "line", "col", "target")
 REQUIRED_CERTAINTIES = ("likely", "certain")      # `policy.cc_required_certainty`, weakest first
 RANK = {"unknown": 0, "likely": 1, "certain": 2}
@@ -118,7 +119,7 @@ UNKNOWN_REASONS = (
                                   # descriptor that reaches it
     "cc_unknown",                 # Context Cloud's own answer was unknown
     "unknown_calls_in_reach",     # a forward `no` with an unresolved call in its reach
-    "unnamed_call",               # the protected reach holds a call with no name the index can follow
+    "unnamed_call",               # the protected reach holds an unresolved call not tied to outside code
     "engine_disagreement",        # another engine disagrees
     "engine_agreement",           # fewer engines agree than the policy asks
     "required_certainty",         # an answer weaker than the policy's required certainty

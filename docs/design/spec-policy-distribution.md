@@ -2477,7 +2477,7 @@ functions and the functions handed to it. A `none` establishes this much. Every 
 `no`, so no call the edit adds or changes, and no function the edit changes, reaches the zone along a call Context
 Cloud follows, through a function code runs without naming it, through a function handed on as a value it sees, or
 through a name it cannot resolve, while every file those answers rest on is the version the index holds. Every other
-answer is `unknown`, as for an unresolved call in the reach of a forward `no`, an unresolved call with no usable name in
+answer is `unknown`, as for an unresolved call in the reach of a forward `no`, any unresolved call not tied to outside code in
 the zone's own reach, a construct or call that may run an implicitly run function that reaches the zone, an import in
 a function of project code, a name the index does not hold, an engine that disagrees about a call whose other target
 leads the widened reach to the zone, a file an answer rests on that
@@ -2489,16 +2489,15 @@ of a builtin type is taken to be that method. A module of the stated pure list t
 still taken as pure. Git and the other writers that do not hand the point the new text are not read. Under
 `policy.cc_engine_agreement` of N a `no` needs N engines that agree across its reach. An engine that names another
 target at a call site of a `no` answer's reach, or several targets of which some are not Context Cloud's, adds each
-such target inside the project as one more possible edge. A method target stands for every function and method of
-its last name and the lookup hooks, since an override below the class the engine names may be what runs. When that
-last name is one a value is held under, the answer is `unknown`, since an override bound by assignment runs a
-function of another name. Context
+such target inside the project as one more possible edge. A target that is a method makes the answer `unknown`,
+since what runs may be an override below the class the engine names, or a function of any name bound to the method's
+name in a way that leaves no trace in the index. Context
 Cloud walks on from them at `unknown` with the same rules and checks the call sites of the new reach in turn until
 nothing is added. A function outside that final reach reads `no` and one inside it reads `unknown`, so a `none` is
 sound relative to the union of the targets inside the project that the engines name at Context Cloud's own call
 sites. An engine target outside the project, and an edge an engine records at a call site Context Cloud does not
 have, are not part of that union. The point believes any `none` only from the version of these rules that walks
-every target this way (`widening_rules` 3), so a `no` from an older Context Cloud reads `unknown`, and it asks again
+every target this way (`widening_rules` 4), so a `no` from an older Context Cloud reads `unknown`, and it asks again
 for one it cached from older rules. Such a disagreement is kept on the journal line and in `cc_engine_disagreement`,
 and an engine counts as agreeing only when it names Context Cloud's target at every call site of the widened reach. Each `unknown` names its reason on the decision's journal line,
 and the line of a `none` records how many questions were asked (`zone_questions`). For section 9.4 and cause 160 the domain of

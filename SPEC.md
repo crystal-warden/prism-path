@@ -695,9 +695,10 @@ Normatively, as follows.
     coroutine, every function a class binds under a special name, every decorated function and its decorator, and
     every method of a class with a base outside the project that is not a builtin type. A construct, a call of outside
     or project code, a call of an attribute and a store ask them all forward. Context Cloud holds them all in both
-    directions, so a forward `no` also means none of them reaches the protected set. At an unresolved call whose last
-    name the index has or an import alias binds, Context Cloud adds every function of that name, and an unresolved
-    call with no usable name makes every reverse answer `unknown`.
+    directions, so a forward `no` also means none of them reaches the protected set. Every unresolved call of the protected
+    reach that Context Cloud cannot tie to outside code makes the reverse answer `unknown` (`unnamed_call`), whatever
+    its name, since Python can bind any name to a function in ways the index cannot see (a computed `setattr`, an
+    import or an assignment expression in a class body, `locals()`, `globals()`, `exec`).
   - Outside code handed a value may run any method of it. A call of outside code given an argument reads `unknown`
     (`outside_call`) unless the code is a listed builtin, a method of a builtin type or of a listed module
     (`editreach.pure`).
@@ -729,15 +730,16 @@ Normatively, as follows.
   over the answers the change asks for, reading 0 when omitted and 63 as its restrictive value on any error so a failed point never
   reads as fewer disagreements than it might have. A disagreement at a call site in the reach of a `no` is one more
   possible edge. Context Cloud adds the other engine's target there at `unknown` (each target inside the project
-  that Context Cloud does not name, when the engine names several, and for a method every function and method of its
-  last name and the lookup hooks, since an override below the class the engine names may be what runs, and `unknown`
-  outright when that last name is one a value is held under, since an override bound by assignment runs a function
-  of another name), walks on from
+  that Context Cloud does not name, when the engine names several), walks on from
   it with every rule of the walk, and checks the call sites of the new reach in turn until nothing is added. A `no` that still holds on that
   widened graph is reported with its disagreements absorbed (`disagreements_absorbed`), and its disagreement no longer
-  makes the answer `unknown` on its own. The point believes a `no` at all, absorbed or not, only with `widening_rules` of
-  at least 3, the version of Context Cloud's rules that walks every function of a method target's last name and every
-  target of an engine that names several, and reads a held last name `unknown`. A `no` below it reads `unknown`, and
+  makes the answer `unknown` on its own. A target that is a method makes the answer `unknown`, since what runs may be an
+  override below the class the engine names, or a function of any name bound to the method's name in a way that
+  leaves no trace in the index (a computed `setattr`, an import or an assignment expression in a class body, a store
+  through `locals()`, a call of `type` with a dict). The point believes a `no` at all, absorbed or not, only with
+  `widening_rules` of at least 4, the version of Context Cloud's rules that walks every target of an engine that names
+  several, reads a method target `unknown`, and reads every unresolved call of the protected reach as one that may run
+  any function. A `no` below it reads `unknown`, and
   one cached from older rules is asked again. When the widened reach meets protected code Context Cloud answers `unknown`.
   An engine that names several targets of which some inside the project are not Context Cloud's disagrees in the
   same way on a found path, so a `certain` or `likely` answer with such a call on its path counts it.
