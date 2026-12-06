@@ -201,7 +201,6 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
     local_model, decider, allowed_hosts = egress_settings.local_model, egress_settings.decider, egress_settings.allowed_hosts
     resolver, connect = egress_settings.resolver, egress_settings.connect
     max_processes, extra_ro, env = confinement.max_processes, confinement.extra_ro, confinement.env
-    require_linux_tools()
     if not command:
         raise LaunchError("no program given: prismpath agent run -- PROGRAM [ARGS]")
     root = Path(os.path.realpath(workspace))
@@ -209,8 +208,9 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
         raise LaunchError(f"the workspace {workspace} is not a directory, so nothing was run")
     home_dir = Path(home) if home else commands.config_dir()
     overlap = commands.home_workspace_problem(home_dir, root)
-    if overlap:
+    if overlap:             # refused before the tools are looked for, so an unsafe layout is refused on any host
         raise LaunchError(f"{overlap}, so nothing was run")
+    require_linux_tools()
     model_target = None
     if local_model:
         try:
