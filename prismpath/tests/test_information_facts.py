@@ -699,7 +699,7 @@ def test_a_rule_that_treats_the_restrictive_value_more_permissively_than_another
 
 
 def test_rules_that_allow_on_named_values_pass_the_dominance_check():
-    rules = ('-> allow: when tool == "write_file" and cc_certainty in ["none", "likely"] and cc_engine_disagreement == 0\n'
+    rules = ('-> allow: when tool == "write_file" and cc_certainty in ["none", "certain"] and cc_engine_disagreement == 0\n'
              '-> allow: when tool == "list_dir" and cc_engine_agreement >= 2\n-> allow: when tool == "read_file"\n')
     assert _found(_source(CC_FIELDS, rules), ("contextcloud",)) == []
 

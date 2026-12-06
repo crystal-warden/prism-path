@@ -14,7 +14,7 @@ This module imports no other prismpath package but the classes it lists.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, Mapping, NamedTuple, Tuple
+from typing import Any, Dict, Iterable, Mapping, NamedTuple, Tuple, Union
 
 from prismpath.information.contextcloud import ContextCloudZones
 from prismpath.information.parsefacts import ParseFacts
@@ -66,3 +66,30 @@ def fields_of(point_names: Iterable[str]) -> Dict[str, EvidenceField]:
     if unknown:
         raise ValueError(f"no information point is called {unknown[0]} (the points are {', '.join(sorted(POINTS))})")
     return {name: f for name, f in evidence_fields().items() if f.point in names}
+
+
+# Declared "weaker than" order per evidence field, keyed by field name. Each pair is
+# `(weaker, stronger)`, meaning a policy must decide the weaker value no more permissively
+# than the stronger one. Every field also keeps its restrictive value below every other value
+# (for integer fields whose adjacent pairs form a chain from the restrictive value, transitivity
+# covers the rest).
+EVIDENCE_ORDER: Mapping[str, Tuple[Tuple[Any, Any], ...]] = {
+    "cc_certainty": (("likely", "none"), ("likely", "certain")),
+    "cc_engine_agreement": tuple((k, k + 1) for k in range(63)),
+    "cc_engine_disagreement": tuple((k + 1, k) for k in range(63)),
+    "tests_pass": (("not_run", "true"), ("not_run", "false")),
+}
+
+
+def weaker_pairs(field: Union[str, EvidenceField]) -> Tuple[Tuple[Any, Any], ...]:
+    """The `(weaker, stronger)` value pairs of an evidence field, in the order a policy must
+    respect (weaker decided no more permissively than stronger). For an integer field with a
+    declared order in `EVIDENCE_ORDER`, only the adjacent pairs are returned (transitivity covers
+    the rest, including the restrictive value). Every other field keeps its restrictive value
+    below every other value, together with any pairs declared in `EVIDENCE_ORDER`."""
+    have = evidence_fields()[field] if isinstance(field, str) else field
+    declared = EVIDENCE_ORDER.get(have.name, ())
+    if have.kind == "int" and declared:
+        return tuple(declared)
+    restrictive = tuple((have.restrictive, value) for value in have.values if value != have.restrictive)
+    return tuple(dict.fromkeys(restrictive + tuple(declared)))
