@@ -749,10 +749,15 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
     config = classifier.Config.for_workspace(str(workspace), zones=point)
     if hook_input is not None:
         hc = claude_code.hook_call(hook_input, env)
-        call, reading = hc.call, claude_code.hook_reading(hook_input, hc, config)
+        claude_code.bind_edits(point, hook_input, hc)
+        try:
+            call, reading = hc.call, claude_code.hook_reading(hook_input, hc, config)
+            reach, name = classifier.zone_of(call, reading, config)
+        finally:
+            claude_code.release_edits(point)
     else:
         reading = classifier.classify(call, config)
-    reach, name = classifier.zone_of(call, reading, config)
+        reach, name = classifier.zone_of(call, reading, config)
     request = {"reading": {**reading, "zone_reach": reach, "zone_name": name}}
     answered = agent_home.ask_floor(Path(home), request, session=session, tool=request["reading"].get("tool"))
     if answered is None:
@@ -925,7 +930,8 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                 sandbox_profile=profile.hash() if profile is not None else None,
                 sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
                 tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None,
-                engine_disagreements=result.engine_disagreements or None))
+                engine_disagreements=result.engine_disagreements or None, zone_unknown=result.zone_unknown or None,
+                zone_questions=result.zone_questions))
         governor = Governor(policy, lambda: store.open(session, policy.image), attempts=STATE_ATTEMPTS)
         try:
             outcome = governor.govern(propose, state=(lambda: session_state.read(store, session, launch or ()))

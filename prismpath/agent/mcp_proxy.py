@@ -200,13 +200,18 @@ class Governor:
             reading = classifier.classify(call, config)
             disagreements = classifier.clean_engine_disagreements(
                 point.stats.get("engine_disagreements") if isinstance(getattr(point, "stats", None), dict) else None)
+            from prismpath.agent import claude_code
+            unknown = claude_code.zone_unknown(point, reading)
+            questions = claude_code.zone_questions(point, reading)
         except Exception as exc:   # noqa: BLE001
             return Outcome("refuse", failure=f"the call could not be decided ({type(exc).__name__}: {exc})")
         from prismpath.agent import dist_kind as agent_home, run as run_module
         # the governor decides and writes the receipt before anything is forwarded; a receipt that is not durable is a
         # refusal. A home that follows a stream is told the reading for its heartbeat, after the decision.
         return onion_governor.Governor(self.policy, self.run).decide(
-            reading, extras=run_module.Extras(engine_disagreements=disagreements) if disagreements else None,
+            reading, extras=run_module.Extras(engine_disagreements=disagreements or None, zone_unknown=unknown or None,
+                                              zone_questions=questions)
+            if disagreements or unknown or questions is not None else None,
             decided=lambda _decision: agent_home.note(self.home, reading), subject="call")
 
     def text(self, outcome: Outcome) -> str:

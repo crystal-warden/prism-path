@@ -432,6 +432,8 @@ def test_zones_answer_protected_and_none_in_a_home_that_follows_a_stream(tmp_pat
     hook_point = zones.information_point(point.state_dir, STRICT, world.project, env)
     assert isinstance(hook_point, zones.ContextCloudZones)
     assert hook_point.reach("pkg/secure.py", world.config()) == "protected"
+    assert hook_point.reach("pkg/mod.py", world.config()) == "unknown"          # no edit text handed to it
+    hook_point.bind_edits({"pkg/mod.py": "def other():\n    return 3\n"})
     assert hook_point.reach("pkg/mod.py", world.config()) == "none"
     (point.state_dir / zones.LOCAL_SETTINGS).write_text("{not json")
     broken = zones.information_point(point.state_dir, STRICT, world.project, env)
@@ -658,7 +660,7 @@ def test_case_187_the_real_home_asks_its_floor_first_in_the_hook_the_proxies_and
 
 
 def test_case_346_an_agent_home_with_no_ceiling_asks_no_floor_and_reads_no_fallback(tmp_path, monkeypatch):
-    """case_346: IS3, AF1, FB1, the `agent` half. An `agent` home that holds an action floor and no ceiling allows
+    """case_352: IS3, AF1, FB1, the `agent` half. An `agent` home that holds an action floor and no ceiling allows
     nothing by the floor in any decider that reads the home from another process: `ask_floor` is silent, the hook does
     not allow the call the floor allows, the egress proxy finds no floor host and the sandbox profile no floor image.
     A fallback policy held with no ceiling, as a PEP of an earlier version may hold one, is no release a reader

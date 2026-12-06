@@ -711,8 +711,22 @@ def zone_fact(raw: str, config: Config) -> str:
     try:
         answer = point.reach(raw, config)
     except Exception:   # noqa: BLE001 - a point that fails says nothing, which is unknown
+        _note(point, "cc_failed")
         return "unknown"
-    return answer if answer in ("none", "protected", "unknown") else "unknown"
+    if answer not in ("none", "protected", "unknown"):
+        _note(point, "cc_failed")
+        return "unknown"
+    return answer
+
+
+def _note(point: Any, reason: str) -> None:
+    """Tell a point that records why it reads `unknown` (`note_unknown`) the reason the classifier read it so."""
+    note = getattr(point, "note_unknown", None)
+    if callable(note):
+        try:
+            note(reason)
+        except Exception:   # noqa: BLE001 - a reason that cannot be recorded leaves the reading unknown all the same
+            pass
 
 
 def zone_reach(call: Any, reading: Dict[str, Any], config: Config) -> str:
@@ -726,6 +740,8 @@ def zone_reach(call: Any, reading: Dict[str, Any], config: Config) -> str:
         return "none"
     queried = [raw for raw in raws if path_ok(raw)]
     if not queried:
+        if config.zones is not None:
+            _note(config.zones, "no_path")
         return "unknown"
     answers = [zone_fact(raw, config) for raw in queried]
     return "protected" if "protected" in answers else ("unknown" if "unknown" in answers else "none")
@@ -777,6 +793,32 @@ def clean_engine_disagreements(raw: Any) -> Tuple[Dict[str, Any], ...]:
          key=lambda e: (e["file"], e["line"], e["col"], e["caller"], e["call"], e["target"]))}
         for engine in sorted(by_engine)
     )
+
+
+ZONE_UNKNOWN_KEYS = ("reason", "name", "direction")
+ZONE_UNKNOWN_DIRECTIONS = ("forward", "reverse", "added")
+
+
+def clean_zone_unknown(raw: Any, reasons: Any) -> Tuple[Dict[str, Any], ...]:
+    """Why a zone point read `unknown` (its `unknown_log`, or `stats["unknown_because"]`), checked and in a fixed order:
+    each entry `{"reason", "name", "direction"}`, the reason one of `reasons` (the point's closed list), the name a
+    string or None, the direction `forward`, `reverse`, `added` or None. Anything else is left out."""
+    if not isinstance(raw, (list, tuple)) or not isinstance(reasons, (list, tuple)):
+        return ()
+    out = []
+    for item in raw:
+        if not isinstance(item, dict) or set(item) != set(ZONE_UNKNOWN_KEYS):
+            continue
+        if item["reason"] not in reasons:
+            continue
+        if item["name"] is not None and not isinstance(item["name"], str):
+            continue
+        if item["direction"] is not None and item["direction"] not in ZONE_UNKNOWN_DIRECTIONS:
+            continue
+        entry = {k: item[k] for k in ZONE_UNKNOWN_KEYS}
+        if entry not in out:
+            out.append(entry)
+    return tuple(sorted(out, key=lambda e: (e["reason"], e["name"] or "", e["direction"] or "")))
 
 
 def zone_evidence_details(call: Any, reading: Dict[str, Any], config: Config) -> Tuple[Dict[str, Any], Tuple[Dict[str, Any], ...]]:
