@@ -694,11 +694,15 @@ Normatively, as follows.
     every method named `keys`, `items`, `get`, `mro`, `send`, `throw`, `close`, `write` or `flush`, every generator and
     coroutine, every function a class binds under a special name, every decorated function and its decorator, and
     every method of a class with a base outside the project that is not a builtin type. Context Cloud also holds every
-    function read as a value anywhere in the project, every one a lambda names and every one imported in a class body
-    or under another name, since Python can bind a value to a special name the index never sees, and it reads
+    function read as a value anywhere in the project, every one a lambda names, every one imported in a class body
+    or under another name, and every def, class or module whose own code holds a lambda or a generator expression,
+    since Python can bind a value to a special name the index never sees, and it reads
     reflection or code run from a string anywhere in the project as `unknown` (`dynamic_code`) by an allowlist: a
-    file is free of it only when every builtin, special, frame and outside name it reads and every text it holds is on
-    a closed list and it stores into no outside state. It reads a name a text spells, a `match` class pattern's keyword
+    file is free of it only when every builtin, special, frame and outside name it reads, every name an import of
+    any module spells, every `match` keyword and every text it holds is on a closed list, every outside chain names
+    only what the listed module itself gives (never a module it imports or a mutable value it holds), and it stores
+    into no outside state. A startup file (`.pth`, `sitecustomize.py`, `usercustomize.py`) anywhere in the project, or
+    a project module that shadows a standard library module, reads `unknown` (`unsupported_construct`). It reads a name a text spells, a `match` class pattern's keyword
     and a private method's mangled name as values. Every node kind of the running Python has a stated rule of the walk,
     and a file that holds one with none reads `unknown` (`unsupported_construct`). It walks the top level code an
     import of project code runs, anywhere in a reach, and the body a class statement runs, and a call that looks its
@@ -713,7 +717,8 @@ Normatively, as follows.
     name in a text. A call of outside code, given an argument or not, reads `unknown` (`outside_call`) unless the code is
     a listed builtin, a method of a builtin type other than one that looks an attribute up by a name, or of a listed
     module (`editreach.pure`). The list is held by probes that run every name of it on the running Python against
-    objects whose plain methods record a call, so `input`, `json.load`, `pathlib`, `collections.ChainMap` and the like
+    objects whose plain methods record a call, in every position and as the standard streams (state other outside
+    code holds is closed by the reflection rule, which allows no chain to a mutable value of an outside module), so `input`, `json.load`, `pathlib`, `collections.ChainMap` and the like
     are not on it, and `json` given `cls` is not pure.
   - These read `unknown`. A forward `no` with an unresolved call in its reach (`unknown_calls_in_reach`). A change
     outside every function. A changed function code runs without naming it. An added reference to a decorated
@@ -724,11 +729,23 @@ Normatively, as follows.
     of project code. A name of a project module the index does not hold. A text that spells a dotted name of the index.
     A `no` whose digest of every indexed file (`index_digest`) is not the index's own, or while any indexed file
     changed on the disk, or beside a Python file of the project's packages the index does not hold. A write whose text the point is not handed, and a write that names no path.
-  - A `none` establishes that every question those rules put was answered `no` while every file the answers rest on
-    was the version the index holds. Data flow, outside code that keeps a value and calls it later, outside code that
-    imports project code on its own, a function held under a field named like a method of a builtin type, a pure listed
-    module the project patches, and git and the other writers that do not hand the point the new text are outside it.
-    The journal line of a `none` records how many questions were asked (`zone_questions`).
+  - When every question those rules put is answered `no` while every file the answers rest on is the version the index
+    holds, that is Context Cloud's general reading of `no`. Data flow, outside code that keeps a value and calls it
+    later, outside code that imports project code on its own, a function held under a field named like a method of a
+    builtin type, a pure listed module the project patches, and git and the other writers that do not hand the point
+    the new text are outside it.
+  - PrismPath does not allow an edit on Context Cloud's general reading. Each round of review found edits that it
+    answers `no` and that do reach protected code, so its `no` is kept as evidence (`cc_certainty` reads `none`, and
+    the point's stats say `context_cloud_said`) and `zone_reach` reads `unknown` with the reason
+    `general_none_not_trusted`. `zone_reach` reads `none` in exactly two ways, named in one place (`_file` in
+    prismpath/information/contextcloud.py). The edit leaves the source text identical: the old and new bytes, decoded
+    as Python decodes source (`tokenize.detect_encoding`, the coding cookie and the BOM), are the same text character
+    for character (`identical_source`). Any other difference, a blank line, spacing or a comment included, goes to the
+    general reading, since a program can read its own line numbers (a frame, a traceback, `co_firstlineno`) and its
+    own text (`open(__file__)`, `inspect`, a parse with type comments). A text whose cookie names any codec but UTF-8,
+    that does not decode, or whose encoding line the edit changes reads `unknown` (`source_identity_unreadable`). Or the edit is confined to the test roots of a held
+    test_roots statement, a hook (`_held_test_roots`) that holds nothing until the contract profiles fill it. Neither
+    asks Context Cloud anything. The journal line of a `none` records how many questions were asked (`zone_questions`).
   - Each `unknown` carries its reasons from a closed list (`UNKNOWN_REASONS`), with the function and direction asked,
     in the point's stats and on the receipt's journal line (`zone_unknown`).
   - The zone file may hold a contract beside the protected names, signed with them (`agent zones set --contract`,
@@ -738,7 +755,7 @@ Normatively, as follows.
     or unbound statement is not used, so the question is the one without it, and no statement's failure makes the
     reading `none`. Under a held `test_roots`, protected behaviour is what the code does when no test runs, Context
     Cloud's walks drop every test file, and an edit confined to the test roots reads `none` without a question.
-    `no_rebinding` is checked and kept and narrows nothing at widening rules version 7.
+    `no_rebinding` is checked and kept and narrows nothing at widening rules version 8.
   - `zone_contract` reads `breaks` for a change that would break a held statement (an import of a test module or a
     test runner, or a text that names one, for `test_roots`; reflection, `setattr`, a `global` statement, a second
     binding of a def, class or import, an import in a class body, an assignment expression, or a store into a module
@@ -764,14 +781,14 @@ Normatively, as follows.
   makes the answer `unknown` on its own. A target that is a method makes the answer `unknown`, since what runs may be an
   override below the class the engine names, or a function of any name bound to the method's name in a way that
   leaves no trace in the index (a computed `setattr`, an import or an assignment expression in a class body, a store
-  through `locals()`, a call of `type` with a dict). The point believes a `no` at all, absorbed or not, only with
-  `widening_rules` of at least 7, the version of Context Cloud's rules that walks every target of an engine that names
+  through `locals()`, a call of `type` with a dict). The point takes a `no` as Context Cloud's answer at all, absorbed
+  or not, only with `widening_rules` of at least 8, the version of Context Cloud's rules that walks every target of an engine that names
   several, reads a method target `unknown`, reads every unresolved call of the protected reach as one that may run
   any function, holds every function read as a value anywhere as implicitly run, reads reflection or code run
   from a string anywhere in the project as `unknown` (`dynamic_code`), walks the top level code an import runs and
   every function of the last name a call looks up, counts every call of outside code that is not pure, reads node
-  kinds, reflection and the pure list by allowlists, and rests every `no` on every indexed file. A `no`
-  below it reads `unknown`, and
+  kinds, reflection and the pure list by allowlists, rests every `no` on every indexed file, and closes the cases of
+  the review of version 7. A `no` below it reads `unknown`, and
   one cached from older rules is asked again. When the widened reach meets protected code Context Cloud answers `unknown`.
   An engine that names several targets of which some inside the project are not Context Cloud's disagrees in the
   same way on a found path, so a `certain` or `likely` answer with such a call on its path counts it.
@@ -786,7 +803,8 @@ Normatively, as follows.
   written as allows (`allow when cc_certainty == "none"`): the compile refuses a policy that decides a field's
   restrictive value, the value it reads when its point cannot answer, more permissively than another value of it
   (refuse < escalate < allow), as `refuse when cc_certainty == "certain"` does, with a finding on the field's line.
-  The two requirements can only move a reading of `zone_reach` to `unknown`, never to `none`
+  The two requirements can only move a reading of `zone_reach` to `unknown`, never to `none`, and they bind a `no`
+  that is kept as evidence just as they would bind one that allowed
   (`policy.cc_required_certainty` `certain`: a `likely` answer reads `unknown`; `policy.cc_engine_agreement` above 1:
   any answer, `no` included, reads `unknown` unless Context Cloud reports at least N - 1 agreeing engines, for a `no`
   across its whole widened reach, where an engine agrees only when it answers every call site of that reach with a

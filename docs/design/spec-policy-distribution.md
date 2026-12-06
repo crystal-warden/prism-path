@@ -2151,8 +2151,8 @@ start, at V11, at the sealing tool and at the controller.
 | 346 | An `agent` PEP whose zone protects a function is asked for an Edit to a function the protected one calls, and for an Edit to a function that calls the protected one | `zone_reach` `protected` for both, never `none`, and each escalated by `agent_default` | AF1 | P |
 | 347 | An `agent` PEP whose zone protects a function is asked for an Edit that adds a call to it inside a function that reached nothing before the edit | `zone_reach` `protected` from the edit's own text, never `none`, and escalated | AF1 | P |
 | 348 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` with one unresolved call in its reach | `zone_reach` `unknown`, never `none`, and escalated | AF1 | P |
-| 349 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` and one other engine disagrees with a call in its reach, first where the reach widened at the other target is not reported clear of the zone, then where Context Cloud reports the disagreement absorbed | `zone_reach` and `cc_certainty` `unknown`, `cc_engine_disagreement` 1 with the disagreeing engine in the evidence, and escalated, then `none` and allowed with `cc_engine_disagreement` 1 and the engine still in the evidence | AF1 | P |
-| 350 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` with no second engine, under `policy.cc_engine_agreement` 2 and then 1 | `zone_reach` `unknown` and escalated under 2, then `none` and allowed under 1 | AF1 | P |
+| 349 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` and one other engine disagrees with a call in its reach, first where the reach widened at the other target is not reported clear of the zone, then where Context Cloud reports the disagreement absorbed | `zone_reach` and `cc_certainty` `unknown`, `cc_engine_disagreement` 1 with the disagreeing engine in the evidence, and escalated, then `cc_certainty` `none` kept as evidence with `cc_engine_disagreement` 1 and the engine still in the evidence, `zone_reach` `unknown` with `general_none_not_trusted`, and escalated | AF1 | P |
+| 350 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` with no second engine, under `policy.cc_engine_agreement` 2 and then 1 | `zone_reach` `unknown` with `engine_agreement` and escalated under 2, then `zone_reach` `unknown` with `general_none_not_trusted` and escalated under 1 | AF1 | P |
 | 351 | An `agent` PEP answers `no` for a file from its cache, then the file changes on disk and is not indexed again | `none` from the cache, then `unknown` for the changed file, never the cached `none` | AF1 | P |
 | 360 | An `agent` PEP whose zone file holds a `test_roots` that Context Cloud reports holds and that is bound is asked for an Edit to a test file under its globs | `zone_reach` `none` with no question put, and `zone_contract` `none` | AF1 | P |
 | 361 | The same PEP is asked for an Edit in production code that adds `import tests.helpers` | `zone_contract` `breaks`, the journal line names `test_roots` as broken by the edit, and every reach question of the edit is asked without it | AF1 | P |
@@ -2477,11 +2477,15 @@ Code may run some functions without naming them. These are every special method,
 `get`, `mro`, `send`, `throw`, `close`, `write` or `flush`, every generator and coroutine, every function a class
 binds under a special name, every decorated function and its decorator, and every method of a class with a base
 outside the project that is not a builtin type. Context Cloud also holds every function read as a value anywhere in
-the project, every one a lambda names and every one imported in a class body or under another name, since Python can
-bind a value to a special name the index never sees (a computed `setattr`, `globals()`, `locals()`, an assignment
+the project, every one a lambda names, every one imported in a class body or under another name, and every def,
+class or module whose own code holds a lambda or a generator expression, since Python can bind a value to a special
+name the index never sees, and anonymous code runs whenever its value is called or iterated (a computed `setattr`, `globals()`, `locals()`, an assignment
 expression in a class body, a dict handed to `type`). Reflection or code run from a string anywhere in the project
 reads `unknown` (`dynamic_code`) by an allowlist: a file is free of it only when every builtin, special, frame and
-outside name it reads and every text it holds is on a closed list and it stores into no outside state. A name a text
+outside name it reads, every name an import of any module spells, every `match` keyword and every text it holds
+is on a closed list, every outside chain names only what the listed module itself gives (never a module it imports or
+a mutable value it holds), and it stores into no outside state. A startup file anywhere in the project, or a project
+module that shadows a standard library module, reads `unknown`. A name a text
 spells, a `match` class pattern's keyword and a private method's mangled name are read as values. Every node kind of
 the running Python has a stated rule of the walk, and a file that holds one with none reads `unknown`. An import of project code anywhere in a reach runs that module's top level code, and a class statement runs
 its body, so both are walked. A call that looks its function up by name on an object or a module may run every
@@ -2492,11 +2496,19 @@ forward `no` also means no such function reaches the zone. Outside code may run 
 or that global state holds, or look a function up by a name in a text, so a call of outside code, given an argument
 or not, reads `unknown` unless the code is on a stated list known to run only those functions and the functions
 handed to it, held by probes that run every name of it on the running Python against objects whose plain methods
-record a call (`json.load`, `input` and `pathlib` are not on it). A `none` establishes this much. Every question the rules put was answered
-`no`, so no call the edit adds or changes, and no function the edit changes, reaches the zone along a call Context
-Cloud follows, through a function code runs without naming it, through a function handed on as a value it sees, or
-through a name it cannot resolve, while every file those answers rest on is the version the index holds. Every other
-answer is `unknown`, as for an unresolved call in the reach of a forward `no`, any unresolved call not tied to outside code in
+record a call (`json.load`, `input` and `pathlib` are not on it). When every question the rules put is answered `no`,
+while every file those answers rest on is the version the index holds, that is Context Cloud's general reading of
+`no`: it found no call the edit adds or changes, and no function the edit changes, that reaches the zone along a call
+Context Cloud follows, through a function code runs without naming it, through a function handed on as a value it
+sees, or through a name it cannot resolve. PrismPath does not allow an edit on that reading. Each round of review
+found edits it answers `no` that do reach the zone, so the answer is kept as evidence (`cc_certainty` `none`) and
+`zone_reach` reads `unknown` with the reason `general_none_not_trusted`. `zone_reach` reads `none` in exactly two
+ways. The edit leaves the source text identical, when the old and new texts, decoded as Python decodes source (the
+coding cookie and the BOM), are the same text character for character. Any other difference, a blank line, spacing or
+a comment included, goes to the general reading, since a program can read its own line numbers and its own text. A
+text whose cookie names any codec but UTF-8, that does not decode, or whose encoding line the edit changes reads
+`unknown`. Or the edit is confined to the test roots of a held
+test_roots statement, which the contract profiles add. Every other answer is `unknown`, as for an unresolved call in the reach of a forward `no`, any unresolved call not tied to outside code in
 the zone's own reach, a construct or call that may run an implicitly run function that reaches the zone, an import in
 a function of project code, a name the index does not hold, an engine that disagrees about a call whose other target
 leads the widened reach to the zone, a `no` whose digest of every indexed file is not the index's own, any
@@ -2512,11 +2524,11 @@ such target inside the project as one more possible edge. A target that is a met
 since what runs may be an override below the class the engine names, or a function of any name bound to the method's
 name in a way that leaves no trace in the index. Context
 Cloud walks on from them at `unknown` with the same rules and checks the call sites of the new reach in turn until
-nothing is added. A function outside that final reach reads `no` and one inside it reads `unknown`, so a `none` is
-sound relative to the union of the targets inside the project that the engines name at Context Cloud's own call
+nothing is added. A function outside that final reach reads `no` and one inside it reads `unknown`, so a `no`
+covers only the union of the targets inside the project that the engines name at Context Cloud's own call
 sites. An engine target outside the project, and an edge an engine records at a call site Context Cloud does not
-have, are not part of that union. The point believes any `none` only from the version of these rules that walks
-every target this way (`widening_rules` 5), so a `no` from an older Context Cloud reads `unknown`, and it asks again
+have, are not part of that union. The point takes a `no` as Context Cloud's answer only from version 8 of these
+rules (`widening_rules`), so a `no` from an older Context Cloud reads `unknown`, and it asks again
 for one it cached from older rules. Such a disagreement is kept on the journal line and in `cc_engine_disagreement`,
 and an engine counts as agreeing only when it names Context Cloud's target at every call site of the widened reach. Each `unknown` names its reason on the decision's journal line,
 and the line of a `none` records how many questions were asked (`zone_questions`). The zone document may hold a
@@ -2526,7 +2538,7 @@ needs the owner's signature as a protected name does. In a distributed home it i
 are checked today. `test_roots` names globs of test files that no other file reaches (no import of a test module or a
 test runner, no text an outside loader may import that names one, no entry point that names one), and under it
 protected behaviour means what the zone's code does when no test runs. `no_rebinding` says every name outside the test
-roots is bound once and looked up by name, and it narrows no walk at `widening_rules` 7. A statement narrows the
+roots is bound once and looked up by name, and it narrows no walk at `widening_rules` 8. A statement narrows the
 reading only when Context Cloud reports it holds on the index the answer comes from, and the digest of every indexed
 file's path and sha256 it is bound to matches the disk on that call. A statement that is broken, unchecked, unknown
 to Context Cloud or unbound is not used, and the question is asked as if it were not there. No statement's failure

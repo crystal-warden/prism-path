@@ -17,7 +17,7 @@ from prismpath.agent import claude_code, zones
 from prismpath.agent.policy import Policy, starter_path
 from prismpath.information import editreach
 from prismpath.ports.information import Change
-from prismpath.tests.test_zones import HOOK_INPUT, World, home, image  # noqa: F401 - fixtures
+from prismpath.tests.test_zones import HOOK_INPUT, World, _reach, belief, home, image  # noqa: F401 - fixtures
 
 A = "def f():\n    return 1\n\n\ndef g():\n    return 2\n"
 SECURE = "def check():\n    return True\n"
@@ -51,8 +51,10 @@ def _edit(world, rel, old, new):
 
 
 def _decide(world, point, hook, policy):
+    """(what the point read, the decision). A believed general `no` of Context Cloud is read `none` here, as the case
+    texts were written, and its reading is `unknown`, which escalates (the owner's decision of 2026-12-06)."""
     result = claude_code.evaluate(hook, {"CLAUDE_PROJECT_DIR": str(world.project)}, policy, point)
-    return result.reading["zone_reach"], result.decision.kind
+    return belief(point.stats, result.reading["zone_reach"]), result.decision.kind
 
 
 def _project(world):
@@ -71,7 +73,7 @@ def test_case_346_an_edit_the_protected_code_calls_and_one_that_calls_it_both_re
     assert _decide(world, point, caller, default) == ("protected", "escalate")
     world.answer()                                                   # neither way: the same edit is allowed
     (world.home / zones.CACHE_FILE).unlink(missing_ok=True)
-    assert _decide(world, _point(world), callee, default) == ("none", "allow")
+    assert _decide(world, _point(world), callee, default) == ("none", "escalate")
 
 
 def test_case_347_a_call_the_edit_adds_into_protected_code_reaches_from_the_edits_own_text(world, default):
@@ -81,7 +83,7 @@ def test_case_347_a_call_the_edit_adds_into_protected_code_reaches_from_the_edit
     world.add("pkg/b.py", text, ["f"])
     world.answer()                                                   # f reaches nothing, either way, on disk
     point = _point(world)
-    assert _decide(world, point, _edit(world, "pkg/b.py", "return 1", "return 2"), default) == ("none", "allow")
+    assert _decide(world, point, _edit(world, "pkg/b.py", "return 1", "return 2"), default) == ("none", "escalate")
     added = _edit(world, "pkg/b.py", "return 1", "return check()")
     assert _decide(world, point, added, default) == ("protected", "escalate")
     # the reference by a method's name, and one taken as a value, count as well
@@ -99,13 +101,13 @@ def test_case_348_a_no_with_an_unresolved_call_in_its_reach_reads_unknown(world,
     hook = _edit(world, "pkg/a.py", "return 1", "return 10")
     assert _decide(world, _point(world), hook, default) == ("unknown", "escalate")
     world.answer(pkg__a__f={"payload": {"certainty": "no", "unknown_calls_in_reach": 0}}, back_pkg__a__f="no")
-    assert _decide(world, _point(world), hook, default) == ("none", "allow")
+    assert _decide(world, _point(world), hook, default) == ("none", "escalate")
     # the reverse question counts the protected reach's unknown calls by kind: one with a name the index has widens
     # that reach in Context Cloud, and is counted apart
     world.answer(pkg__a__f="no", back_pkg__a__f={"payload": {"certainty": "no", "unknown_calls_in_reach": 3,
                                                             "unknown_named": 3}})
     point = _point(world)
-    assert _decide(world, point, hook, default) == ("none", "allow")
+    assert _decide(world, point, hook, default) == ("none", "escalate")
     assert point.stats["reverse_unknown_calls"] == {"unknown_named": 3, "unknown_unnamed": 0}
 
 
@@ -134,14 +136,14 @@ def test_case_349_a_no_whose_disagreement_the_widened_walk_absorbed_is_allowed(w
     _project(world)
     absorbed = world.reaches("no", engines=[{"engine": "pyrefly", "verdict": "disagree", "edges": [EDGE]}],
                              engines_agree=0, engines_disagree=1)
-    absorbed["payload"].update(disagreements_absorbed=True, widening_rules=7)
+    absorbed["payload"].update(disagreements_absorbed=True, widening_rules=8)
     world.answer(pkg__a__f=absorbed, back_pkg__a__f=absorbed)
     hook = _edit(world, "pkg/a.py", "return 1", "return 10")
     point = _point(world)
-    assert _decide(world, point, hook, default) == ("none", "allow")
+    assert _decide(world, point, hook, default) == ("none", "escalate")
     claude_code.bind_edits(point, hook, claude_code.hook_call(hook, {"CLAUDE_PROJECT_DIR": str(world.project)}))
     evidence = point.facts(Change(str(world.project / "pkg/a.py"), world.config()), 5.0)
-    assert evidence.readings == {"zone_reach": "none", "zone_contract": "none", "cc_certainty": "none", "cc_engine_agreement": 0,
+    assert {**evidence.readings, "zone_reach": belief(evidence.stats, evidence.readings["zone_reach"])} == {"zone_reach": "none", "zone_contract": "none", "cc_certainty": "none", "cc_engine_agreement": 0,
                                  "cc_engine_disagreement": 1}
     assert evidence.stats["engine_disagreements"] == [{"engine": "pyrefly", "edges": [EDGE]}]
     assert _decide(world, _point(world, engine_agreement=2), hook, default) == ("unknown", "escalate")
@@ -153,10 +155,10 @@ def test_case_350_a_no_with_no_second_engine_needs_the_agreement_the_policy_asks
     world.answer()
     hook = _edit(world, "pkg/a.py", "return 1", "return 10")
     assert _decide(world, _point(world, engine_agreement=2), hook, default) == ("unknown", "escalate")
-    assert _decide(world, _point(world, engine_agreement=1), hook, default) == ("none", "allow")
+    assert _decide(world, _point(world, engine_agreement=1), hook, default) == ("none", "escalate")
     agreeing = world.reaches("no", engines=[{"engine": "pyrefly", "verdict": "agree", "edges": []}], engines_agree=1)
     world.answer(pkg__a__f=agreeing)
-    assert _decide(world, _point(world, engine_agreement=2), hook, default) == ("none", "allow")
+    assert _decide(world, _point(world, engine_agreement=2), hook, default) == ("none", "escalate")
     assert _decide(world, _point(world, engine_agreement=3), hook, default) == ("unknown", "escalate")
 
 
@@ -167,7 +169,7 @@ def test_case_351_a_cached_no_is_not_read_for_a_file_that_changed_on_disk(world,
     hook = _edit(world, "pkg/a.py", "return 1", "return 10")
     point = _point(world, confined=True)
     assert point._confined()
-    assert _decide(world, point, hook, default) == ("none", "allow")
+    assert _decide(world, point, hook, default) == ("none", "escalate")
     again = _point(world, confined=True, keep_cache=True)
     _decide(world, again, hook, default)
     assert again.stats["cached"] is True                                   # the `no` came from the cache
@@ -184,12 +186,13 @@ def test_a_path_whose_text_was_not_handed_to_the_point_reads_unknown(world):
     assert point.stats["unknown_because"] == [{"reason": "no_edit_text", "name": None, "direction": None}]
     assert point.reach("pkg/secure.py", world.config()) == "protected"     # a file that defines protected code still is
     point.bind_edits({"pkg/a.py": A.replace("return 1", "return 10")})
-    assert point.reach("pkg/a.py", world.config()) == "none"
+    assert _reach(point, "pkg/a.py", world.config()) == "none"
     point.bind_edits({"pkg/a.py": None})                                   # a write whose text is not known
     assert point.reach("pkg/a.py", world.config()) == "unknown"
     edit = Change("pkg/a.py", world.config(), __import__("prismpath.ports.information", fromlist=["Edit"]).Edit(
         "pkg/a.py", A, A.replace("return 1", "return 10")))
-    assert point.facts(edit, 5.0).readings["zone_reach"] == "none"          # the port's own Edit is read too
+    read = point.facts(edit, 5.0)
+    assert belief(read.stats, read.readings["zone_reach"]) == "none"          # the port's own Edit is read too
 
 
 @pytest.mark.parametrize("new,why", [
@@ -228,20 +231,20 @@ def test_a_special_method_or_decorated_function_reads_unknown_and_an_added_opera
         assert point.reach("pkg/n.py", world.config()) == "unknown", old
         assert any(entry["reason"] == "implicit_function" for entry in point.stats["unknown_because"])
     point.bind_edits({"pkg/n.py": text.replace("return 3", "return 4")})
-    assert point.reach("pkg/n.py", world.config()) == "none"
+    assert _reach(point, "pkg/n.py", world.config()) == "none"
     world.answers.write_text(json.dumps({"pkg.n.N.__lt__": "certain"}))       # __lt__ calls the protected code
     (world.home / zones.CACHE_FILE).unlink(missing_ok=True)
     point = _point(world).bind_edits({"pkg/n.py": text.replace("return 3", "return 3 < self.p")})
     assert point.reach("pkg/n.py", world.config()) == "unknown"     # an added comparison may run it
     point.bind_edits({"pkg/n.py": text.replace("return 3", "return 4")})
-    assert point.reach("pkg/n.py", world.config()) == "none"
+    assert _reach(point, "pkg/n.py", world.config()) == "none"
 
 
 def test_a_function_the_edit_adds_is_asked_as_an_override_of_every_function_of_its_name(world):
     _project(world)
     world.answer(back_pkg__a__g="certain")                      # the protected code calls g
     point = _point(world).bind_edits({"pkg/a.py": A.replace("def g():", "def other():\n    return 0\n\n\ndef g():")})
-    assert point.reach("pkg/a.py", world.config()) == "none"
+    assert _reach(point, "pkg/a.py", world.config()) == "none"
     world.add("pkg/c.py", "class C:\n    def run(self):\n        return 1\n", ["C.run"])
     world.answer(back_pkg__a__g="certain")
     (world.home / zones.CACHE_FILE).unlink(missing_ok=True)
@@ -277,7 +280,7 @@ def test_a_binding_does_not_outlive_the_call_it_was_bound_for(world, default):
     _project(world)
     world.answer()
     point = _point(world)
-    assert _decide(world, point, _edit(world, "pkg/a.py", "return 1", "return 10"), default) == ("none", "allow")
+    assert _decide(world, point, _edit(world, "pkg/a.py", "return 1", "return 10"), default) == ("none", "escalate")
     from prismpath.agent import classifier
     config = classifier.Config.for_workspace(str(world.project), zones=point)
     again = classifier.classify({"tool": "write_file", "args": {"path": str(world.project / "pkg/a.py"), "content": ""}},
@@ -344,12 +347,15 @@ def test_case_361_a_production_import_of_a_test_module_reads_zone_contract_break
     assert all("test_roots" not in c for c in proj.calls() if c != "contracts")
 
 
-def test_case_362_a_reverse_no_that_rests_on_a_held_test_roots_reads_none(proj):
-    """case_362"""
+def test_case_362_a_reverse_no_that_rests_on_a_held_test_roots_is_evidence_and_reads_unknown(proj):
+    """case_362. Context Cloud answers `no` using test_roots, and since the owner's decision of 2026-12-06 a general
+    `no` does not allow an edit: it is kept as evidence and the reading is `unknown` (`general_none_not_trusted`)."""
     proj.say(answers={"pkg.app.run": "unknown", "<-pkg.app.run": "unknown",
                       "pkg.app.run+no_rebinding,test_roots": "no", "<-pkg.app.run+no_rebinding,test_roots": "no"})
     result = _contract_decide(proj, "pkg/app.py", "t + 1", "t + 2")
-    assert (result.reading["zone_reach"], result.decision.kind) == ("none", "allow")
+    assert (result.reading["zone_reach"], result.decision.kind) == ("unknown", "escalate")
+    assert ("general_none_not_trusted", "pkg/app.py", None) in {(e["reason"], e["name"], e["direction"])
+                                                                for e in result.zone_unknown}
     assert {e["statement"]: e["used"] for e in result.zone_contracts}["test_roots"] is True
 
 

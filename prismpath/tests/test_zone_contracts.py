@@ -68,7 +68,7 @@ if added:
     payload["added"] = True
 if certainty == "no":      # as Context Cloud: every indexed file, and one digest over them
     rows = sorted(sqlite3.connect(index).execute("SELECT file, sha256 FROM files WHERE tier = 'saved'"))
-    payload.update(files=[{{"file": f, "sha256": h}} for f, h in rows], widening_rules=7, unknown_calls_in_reach=0,
+    payload.update(files=[{{"file": f, "sha256": h}} for f, h in rows], widening_rules=8, unknown_calls_in_reach=0,
                    index_digest=hashlib.sha256("".join(f"{{f}}\\t{{h}}\\n" for f, h in rows).encode()).hexdigest())
 if handed is not None:
     payload["contracts"] = {{"format": 1, "binding": "0" * 64, "statements": [
@@ -197,7 +197,9 @@ def test_agent_zones_format_2_holds_a_contract_and_format_1_is_still_read():
 def test_a_held_and_bound_statement_is_handed_to_each_question_and_named_on_the_journal_line(proj):
     point = proj.point()
     evidence = proj.read(point, "pkg/app.py", "def run(t):\n    return t + 2\n")
-    assert evidence.readings["zone_reach"] == "none" and evidence.readings["zone_contract"] == "none"
+    # Context Cloud's general `no` is evidence and does not allow an edit (the owner's decision of 2026-12-06)
+    assert evidence.readings["zone_reach"] == "unknown" and evidence.readings["zone_contract"] == "none"
+    assert evidence.stats.get("context_cloud_said") == "none"
     asked = [c for c in proj.calls() if c != "contracts"]
     assert asked and all(c.endswith("+no_rebinding,test_roots") for c in asked), asked
     log = _log(point)
@@ -279,8 +281,9 @@ def test_an_edit_to_a_test_file_under_a_held_test_roots_reads_none_without_a_que
                                                      "    assert pkg.secure.check(1)\n")
     assert evidence.readings["zone_reach"] == "none" and evidence.readings["zone_contract"] == "none"
     assert proj.calls() == ["contracts"]                          # no reach question was put
+    # a test file the index does not hold yet is not read by the hook (`_file` needs the indexed version)
     new_file = proj.read(point, "tests/test_new.py", "def test_x():\n    pass\n")
-    assert new_file.readings["zone_reach"] == "none"
+    assert new_file.readings["zone_reach"] == "unknown"
 
 
 def test_a_production_edit_adding_an_import_of_a_test_module_breaks_test_roots(proj):
