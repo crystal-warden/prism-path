@@ -53,7 +53,7 @@ _DRY_RUN = (
     "from pathlib import Path\n"
     "from prismpath.agent import claude_code, commands\n"
     "policy, _ = commands.load_checked(Path(sys.argv[1]))\n"
-    "result = claude_code.evaluate(json.loads(sys.stdin.read()), None, policy)\n"
+    "result = claude_code.evaluate(json.loads(sys.stdin.read()), None, policy, home=Path(sys.argv[1]))\n"
     "print(result.answer['hookSpecificOutput']['permissionDecision'])\n")
 
 

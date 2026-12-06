@@ -746,7 +746,7 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
             policy_image = None
     point = zone_module.information_point(Path(home), policy_image, Path(workspace), env) if policy_image is not None \
         else zone_module.unusable("no release or fallback policy decides, so no zone can be read")
-    config = classifier.Config.for_workspace(str(workspace), zones=point)
+    config = classifier.Config.for_workspace(str(workspace), zones=point, home=home)
     if hook_input is not None:
         hc = claude_code.hook_call(hook_input, env)
         claude_code.bind_edits(point, hook_input, hc)
@@ -771,6 +771,13 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
         decision = Decision("escalate", answered["cause"], code,
                             {"verdict": "refuse", "cause": answered["cause"], "code": code})
     return decision, raw, answered
+
+
+def _home_control_paths(home: Path, workspace: str) -> Tuple[str, ...]:
+    """The PrismPath home as a sandbox control path when it sits inside `workspace`, else empty."""
+    from prismpath.agent import controls as controls_module
+    home_control = str(home).rstrip("/") + "/"
+    return (home_control,) if controls_module._extra_path(home_control, Path(workspace))[0] is not None else ()
 
 
 def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
@@ -805,7 +812,8 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
         # floor run's image would not decide it so, so it is not a line of that run
         updated = sandbox_hook.sandbox_input(data, hc.workspace, profile, backend=nested.backend if nested else "bwrap",
                                              python=nested.python if nested else None,
-                                             runner=nested.runner if nested else None) if profile is not None else None
+                                             runner=nested.runner if nested else None,
+                                             control_paths=_home_control_paths(home, hc.workspace)) if profile is not None else None
         return claude_code.fill_receipt(claude_code.hook_answer(decision, updated),
                                         f"floor receipt {answered['receipt_sha256']}")
     from prismpath.agent import run as run_module
@@ -829,7 +837,8 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
         updated = sandbox_hook.sandbox_input(data, hc.workspace, profile, observe=observe,
                                              python=nested.python if nested else None,
                                              runner=nested.runner if nested else None,
-                                             backend=nested.backend if nested else "bwrap")
+                                             backend=nested.backend if nested else "bwrap",
+                                             control_paths=_home_control_paths(home, hc.workspace))
         answer = claude_code.hook_answer(decision, updated)
     return claude_code.fill_receipt(answer, receipt_id(run.session, index))
 
@@ -915,7 +924,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             def point_for(ws):
                 points.append(zone_module.information_point(home, policy.image, Path(ws), env))
                 return points[-1]
-            result = claude_code.evaluate(data, env, policy, point_for, session=state)
+            result = claude_code.evaluate(data, env, policy, point_for, session=state, home=home)
             profile = None
             has_command = isinstance(data.get("tool_input"), dict) and isinstance(data["tool_input"].get("command"), str)
             if (result.decision.kind == "allow" or (result.decision.kind == "escalate" and has_command)) \
@@ -953,10 +962,11 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                 observe["run_dir"] = str(run.dir)
             else:
                 observe["socket"] = nested.socket
+            extra_controls = (tuple(getattr(points[-1], "control_paths", ())) if points else ()) + _home_control_paths(home, result.workspace)
             updated = sandbox_hook.sandbox_input(data, result.workspace, profile, observe=observe,
                                                  python=nested.python if nested else None, runner=nested.runner if nested else None,
                                                  backend=nested.backend if nested else "bwrap",
-                                                 control_paths=tuple(getattr(points[-1], "control_paths", ())) if points else ())
+                                                 control_paths=extra_controls)
             answer = claude_code.hook_answer(result.decision, updated)
         answer = claude_code.fill_receipt(answer, receipt_id(session, index))
         return answer
