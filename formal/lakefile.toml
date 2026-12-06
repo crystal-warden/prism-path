@@ -1,5 +1,5 @@
 name = "fq"
-defaultTargets = ["FQ", "Core", "core-oracle", "canon2-oracle", "Classifier", "classifier-oracle"]
+defaultTargets = ["FQ", "Core", "core-oracle", "canon2-oracle", "Classifier", "classifier-oracle", "Envelope"]
 
 [[require]]
 name = "mathlib"
@@ -36,3 +36,9 @@ name = "Classifier"
 [[lean_exe]]
 name = "classifier-oracle"
 root = "Classifier.Main"
+
+# The envelope rule of policy distribution (docs/design/spec-policy-distribution.md section 21): an abstract model of a
+# PEP's action floor, fallback policy and ceiling, its steps, and their theorems. It imports nothing but Lean.
+[[lean_lib]]
+name = "Envelope"
+
