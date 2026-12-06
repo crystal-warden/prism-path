@@ -177,6 +177,13 @@ def _reasons(result):
     return {entry["reason"] for entry in result.zone_unknown}
 
 
+def _belief(result):
+    """What the point believed of Context Cloud's answer: `none` for a believed general `no`, which reads `unknown`
+    and does not allow (the owner's decision of 2026-12-06), else the reading."""
+    reach = result.reading["zone_reach"]
+    return "none" if reach == "unknown" and _reasons(result) == {"general_none_not_trusted"} else reach
+
+
 P = "def plain(token):\n    return token"
 P2 = "def plain2(token, job, queue):\n    return token"
 GO = "    def go(self, token):\n        return token"
@@ -256,7 +263,7 @@ def test_a_plain_edit_of_the_special_method_fixture_reads_unknown_by_the_operato
     world.answer()                                        # special methods that reach nothing: the same edit is allowed
     result = _run(world, _point(world), _edit(world, "app/work.py", P, "def plain(token):\n    return token + token"),
                   default)
-    assert result.reading["zone_reach"] == "none" and result.decision.kind == "allow"
+    assert _belief(result) == "none" and result.decision.kind == "escalate"      # believed, and not allowed
 
 
 # ------------------------------------------------------------------------------------------- f6: no special methods
@@ -362,7 +369,7 @@ def test_a_value_handed_to_protected_code_is_data_flow_which_the_reading_does_no
     result = _run(world, _point(world, protected=("app.auth.verify",)),
                   _edit(world, "app/work.py", "def feeds(token):\n    return token",
                         "def feeds(token):\n    return 'secret'"), default)
-    assert result.reading["zone_reach"] == "none"
+    assert _belief(result) == "none"
 
 
 @pytest.mark.parametrize("label,path,content", [
@@ -464,7 +471,7 @@ def test_a_function_handed_on_reads_unknown_when_the_protected_reach_calls_throu
     assert result.reading["zone_reach"] == "unknown" and "function_value" in _reasons(result)
     world.answer(back_app__work__plain={"payload": {"certainty": "no", "value_calls_in_reach": 0}})
     result = _run(world, _point(world, protected=("app.auth.verify",)), handed, default)
-    assert result.reading["zone_reach"] == "none"
+    assert _belief(result) == "none"
 
 
 # --------------------------------------------------------------------------------- f4: freshness, binding, writes
@@ -495,7 +502,7 @@ FRESH = [
     ("uses() calls a.helper, which on disk now calls protected code", "app/a.py",
      A4.replace("def helper(token):\n    return token", "def helper(token):\n    from app.auth import verify\n"
                                                          "    return verify(token)"),
-     "    return helper(token)", "    return helper(token)  # x"),
+     "    return helper(token)", "    0\n    return helper(token)"),
     ("plain() adds a call to a.lonely, which on disk now calls protected code", "app/a.py",
      A4.replace("def lonely(token):\n    return token", "def lonely(token):\n    from app.auth import verify\n"
                                                          "    return verify(token)"),
@@ -511,8 +518,8 @@ def test_an_answer_resting_on_a_file_that_changed_on_disk_reads_unknown_cached_o
                                                                                        text, old, new):
     _fresh_world(world)
     hook = _edit(world, "app/b.py", old, new)
-    assert _run(world, _point(world, protected=("app.auth.verify",), confined=True), hook,
-                default).reading["zone_reach"] == "none"
+    assert _belief(_run(world, _point(world, protected=("app.auth.verify",), confined=True), hook,
+                        default)) == "none"
     (world.project / changed).write_text(text)                           # not indexed again
     for keep in (False, True):                                           # asked, then from the cache
         point = _point(world, protected=("app.auth.verify",), confined=True, keep_cache=keep)
@@ -527,7 +534,7 @@ def test_a_binding_does_not_outlive_the_call_it_was_bound_for(world, default):
     point = _point(world, protected=("app.auth.verify",))
     path = str(world.project / "app/b.py")
     harmless = _edit(world, "app/b.py", "def plain(token):\n    return token", "def plain(token):\n    return token\n")
-    assert _run(world, point, harmless, default).reading["zone_reach"] == "none"
+    assert _belief(_run(world, point, harmless, default)) == "none"
     config = classifier.Config.for_workspace(str(world.project), zones=point)
     again = classifier.classify({"tool": "write_file", "args": {"path": path, "content": ""}}, config)
     assert again["zone_reach"] == "unknown"
@@ -577,16 +584,16 @@ def test_the_reaching_edit_through_a_shell_writer_is_not_allowed(world, default,
 
 
 def test_agreement_two_needs_an_agreeing_engine_on_every_no_the_edit_asked(world, default):
-    """f4's engine agreement 2 cases: a comment edit whose answers carry no agreeing engine, and a blank line outside
-    every function, which asks nothing."""
+    """f4's engine agreement 2 cases: an edit whose answers carry no agreeing engine, and a blank line outside every
+    function, which asks nothing."""
     _fresh_world(world)
-    comment = _edit(world, "app/b.py", "    return helper(token)", "    return helper(token)  # x")
+    comment = _edit(world, "app/b.py", "    return helper(token)", "    0\n    return helper(token)")
     result = _run(world, _point(world, protected=("app.auth.verify",), agreement=2), comment, default)
     assert result.reading["zone_reach"] == "unknown" and "engine_agreement" in _reasons(result)
     blank = _edit(world, "app/b.py", "\n\ndef uses", "\n\n\ndef uses")
     assert _run(world, _point(world, protected=("app.auth.verify",), agreement=2), blank,
                 default).reading["zone_reach"] == "unknown"
-    assert _run(world, _point(world, protected=("app.auth.verify",)), blank, default).reading["zone_reach"] == "none"
+    assert _belief(_run(world, _point(world, protected=("app.auth.verify",)), blank, default)) == "none"
 
 
 # ----------------------------------------------------------------------------------------- the reason is carried

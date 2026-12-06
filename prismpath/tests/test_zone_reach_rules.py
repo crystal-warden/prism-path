@@ -18,7 +18,7 @@ import pytest
 
 from prismpath.information import editreach
 from prismpath.tests.test_zone_reach_allowlist import _edit, _held, _index, default, world  # noqa: F401 - fixtures
-from prismpath.tests.test_zones import home, image  # noqa: F401 - fixtures
+from prismpath.tests.test_zones import belief, home, image  # noqa: F401 - fixtures
 
 AUTH = '''
 def verify(token):
@@ -377,15 +377,18 @@ def test_an_edit_of_the_table_review_reads_protected_or_unknown(world, default, 
 def test_the_harmless_controls_still_read_none(world, default, repo, rel, old, new):
     _index(world, REPOS[repo][0])
     result, point = _edit(world, rel, old, new, default, PROTECTED)
-    assert result.reading["zone_reach"] == "none", result.zone_unknown
+    assert belief(point.stats, result.reading["zone_reach"]) == "none", result.zone_unknown
     assert point.stats["questions"] >= 1
 
 
-def test_the_journal_line_of_an_allowed_edit_records_how_many_questions_were_asked(world, default):
+def test_the_journal_line_of_an_edit_records_how_many_questions_were_asked(world, default):
     _index(world, A)
     result, point = _edit(world, "app/wa.py", P, "def plain(token):\n    return 'x'", default, PROTECTED)
-    assert result.decision.kind == "allow"
-    assert result.zone_questions == point.stats["questions"] >= 1
+    assert result.decision.kind == "escalate" and belief(point.stats, result.reading["zone_reach"]) == "none"
+    # the questions are counted on the point; the journal line carries them for a `none` only, and Context Cloud's
+    # general `none` reads `unknown`, whose reasons the line carries instead
+    assert point.stats["questions"] >= 1 and result.zone_questions is None
+    assert {"reason": "general_none_not_trusted", "name": "app/wa.py", "direction": None} in result.zone_unknown
 
 
 # ---------------------------------------------------------------- the reader alone

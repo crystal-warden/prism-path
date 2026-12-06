@@ -1041,6 +1041,7 @@ prismpath/tests/test_witness.py
 prismpath/tests/test_workflows_parse.py
 prismpath/tests/test_zone_index_protected.py
 prismpath/tests/test_zone_reach_allowlist.py
+prismpath/tests/test_zone_reach_general_none.py
 prismpath/tests/test_zone_reach_rules.py
 prismpath/tests/test_zone_reach_sound.py
 prismpath/tests/test_zones.py

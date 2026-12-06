@@ -150,6 +150,8 @@ UNKNOWN_REASONS = (
     "no_path",                    # the call writes, and names no path the point could be asked about
     "outside_call",               # the change gives an argument to outside code not known to run only implicitly run
                                   # functions of what it is handed (`editreach.pure`)
+    "general_none_not_trusted",   # Context Cloud's general reading said `no`, which does not allow an edit (the owner's
+                                  # decision of 2026-12-06); only the ways `_file` names do
 )
 METACLASS_HOOKS = ("__call__", "__instancecheck__", "__subclasscheck__", "__prepare__", "__new__", "__class_getitem__",
                    "__mro_entries__")
@@ -1041,7 +1043,10 @@ class ContextCloudZones:
         if self._last_forcing > 0:
             return "unknown"
         if certainty == "none":
-            return "none" if 1 + self._engines() >= self._engine_agreement else "unknown"
+            if 1 + self._engines() < self._engine_agreement:
+                return "unknown"
+            # Context Cloud's general `none` is evidence, never an allow (the owner's decision of 2026-12-06)
+            return "unknown" if getattr(self, "_general_none", False) else "none"
         if certainty not in ("likely", "certain") or RANK[certainty] < RANK[self._required_certainty]:
             return "unknown"
         return "protected" if 1 + self._engines() >= self._engine_agreement else "unknown"
@@ -1049,7 +1054,9 @@ class ContextCloudZones:
     def _read(self, certainty: str) -> str:
         """`_reading`, recording why when a requirement turns the answer into `unknown`."""
         fact = self._reading(certainty)
-        if fact == "unknown" and certainty != "unknown" and not self.requirement_why and self._last_forcing == 0:
+        if fact == "unknown" and certainty != "unknown" and not self.requirement_why and self._last_forcing == 0 \
+                and not (certainty == "none" and getattr(self, "_general_none", False)
+                         and 1 + self._engines() >= self._engine_agreement):
             if certainty in ("likely", "certain") and RANK[certainty] < RANK[self._required_certainty]:
                 self._because("required_certainty")
             else:
@@ -1079,6 +1086,7 @@ class ContextCloudZones:
         self._last_disagreements = []
         self._last_forcing = MAX_ENGINES
         self._judged_forcing = None
+        self._general_none = False
         self.stats = {"functions": 0, "cached": False, "seconds": 0.0}
         if self.requirement_why or self.why or self._host_path is None:
             if self.why:
@@ -1120,7 +1128,8 @@ class ContextCloudZones:
                 certainty = "unknown"
                 for item in disagreements:
                     self._because("engine_disagreement", item["engine"])
-                if not disagreements and not self.stats.get("unknown_because"):
+                if not disagreements and not [e for e in self.stats.get("unknown_because", ())
+                                              if e.get("reason") != "general_none_not_trusted"]:
                     self._because("engine_disagreement")          # counted, with no engine named
             return certainty, complete, self.names
         finally:
@@ -1200,7 +1209,16 @@ class ContextCloudZones:
         except sqlite3.Error:
             self._because("index_unreadable")
             return "unknown", True, 0, MAX_ENGINES, []
-        return self._judge(reading, facts, started, budget)
+        answer = self._judge(reading, facts, started, budget)
+        if answer[0] == "none":
+            # Context Cloud's general reading said `no` to every question. It stays the evidence (`cc_certainty` and
+            # `stats["context_cloud_said"]`), but it does not allow an edit: seven review rounds each found edits it
+            # reads `no` that do reach protected code, so `zone_reach` reads `unknown` (`_reading`).
+            self._general_none = True
+            self.stats["context_cloud_said"] = "none"
+            self._because("general_none_not_trusted", rel)
+        return answer
+
 
     # --- what the edit puts in question
     def _named(self, name: str, facts: SimpleNamespace) -> set:
