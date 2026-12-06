@@ -1773,8 +1773,8 @@ impl Installed {
 
     /// SI4 at a start of the PEP: a write of the record that a cut or a failed write ended after its first copy is
     /// finished, so no copy and no `prior` the witness names outlives the start. When the record taken is the
-    /// witness's `record` and `prior` is named or a copy differs, every copy that differs is written with it and then
-    /// `prior` is cleared, so a later loss of the first copy never brings back the record the write replaced (CL4,
+    /// witness's `record` and `prior` is named, every copy that differs is written with it and then `prior` is
+    /// cleared, so a later loss of the first copy never brings back the record the write replaced (CL4,
     /// IS10). A record taken as the witness's `prior` is a write that never reached a copy, and the next write names it
     /// as the one it replaces (`on_disk`). A reader writes nothing.
     pub fn settle_copies(&mut self) -> Result<(), HostError> {
@@ -1782,18 +1782,13 @@ impl Installed {
         else {
             return Ok(());
         };
-        if self.record.is_none() || witness.record.as_ref() != Some(&taken) {
-            return Ok(());
+        if self.record.is_none() || witness.record.as_ref() != Some(&taken) || witness.prior.is_none() {
+            return Ok(()); // no write was under way, so a copy that differs is a loss the start reports (IS10)
         }
         let Some(raw) = self.copies.iter().find(|(_, raw)| Hex64::of(raw) == taken).map(|(_, raw)| raw.clone()) else {
             return Ok(());
         };
-        let paths = self.record_paths();
-        let same = paths.iter().all(|path| self.copies.iter().any(|(at, data)| at == path && *data == raw));
-        if witness.prior.is_none() && same {
-            return Ok(());
-        }
-        for path in paths {
+        for path in self.record_paths() {
             if !self.copies.iter().any(|(at, data)| *at == path && *data == raw) {
                 write(&path, &raw)?;
                 self.copies.retain(|(at, _)| *at != path);

@@ -1095,17 +1095,17 @@ class Installed:
     def settle_copies(self) -> None:
         """SI4 at a start of the PEP: a write of the record that a cut or a failed write ended after its first copy is
         finished, so no copy and no `prior` the witness names outlives the start. When the record taken is the
-        witness's `record` and `prior` is named or a copy differs, every copy that differs is written with it and then
-        `prior` is cleared, so a later loss of the first copy never brings back the record the write replaced (CL4,
+        witness's `record` and `prior` is named, every copy that differs is written with it and then `prior` is
+        cleared, so a later loss of the first copy never brings back the record the write replaced (CL4,
         IS10). A record taken as the witness's `prior` is a write that never reached a copy, and the next write names
         it as the one it replaces (`on_disk`). A reader writes nothing."""
         witness, record = self.witness, self.record
         if (self.signer is None or witness is None or record is None or not self.on_disk
                 or self.on_disk != witness.record):
             return
+        if not witness.prior:
+            return                  # no write was under way, so a copy that differs is a loss the start reports (IS10)
         raw = next(data for data in self.copies.values() if canon.sha256_hex(data) == self.on_disk)
-        if not witness.prior and all(self.copies.get(path) == raw for path in self._paths()):
-            return
         for path in self._paths():
             if self.copies.get(path) != raw:
                 _write(path, raw)
