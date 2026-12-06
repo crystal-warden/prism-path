@@ -734,8 +734,8 @@ Normatively, as follows.
   makes the answer `unknown` on its own. The point believes that report only with `widening_rules` of at least 2, the
   version of Context Cloud's rules that walks every function of a method target's last name and every target of an
   engine that names several, and an absorbed `no` it cached before the rules had a version is asked again. When the widened reach meets protected code Context Cloud answers `unknown`.
-  When `cc_engine_disagreement` is above 0 for any other answer, `cc_certainty` reads `unknown` for the decision and so
-  does `zone_reach`. `cc_engine_disagreement` counts an absorbed disagreement too, so a rule that asks for 0 still
+  When `cc_engine_disagreement` is above 0 for a change with any other answer, a `likely` or `certain` one beside an
+  absorbed `no` included, `cc_certainty` reads `unknown` for the decision and so does `zone_reach`. `cc_engine_disagreement` counts an absorbed disagreement too, so a rule that asks for 0 still
   asks for no disagreement at all.
   Neither side is erased: `cc_engine_agreement` and `cc_engine_disagreement` keep their counts, and the point carries
   each disagreeing engine and the edges it disagrees on in its evidence stats so the receipt's journal line records

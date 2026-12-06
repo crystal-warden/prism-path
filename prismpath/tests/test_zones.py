@@ -1070,6 +1070,18 @@ def test_an_absorbed_flag_that_is_not_a_bool_is_not_read(world, bad):
     assert evidence.readings["zone_reach"] == "unknown"
 
 
+def test_a_protected_answer_beside_an_absorbed_no_counts_the_disagreement_in_full(world):
+    """The review's mixed reading. Forward `likely` with no disagreement, reverse `no` with an absorbed disagreement.
+    The absorbed disagreement narrows only a `none`, so the change reads `unknown` and `unknown`, as before."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    world.answer(pkg__a__f=world.reaches("likely", engines=[], engines_agree=0, engines_disagree=0),
+                 back_pkg__a__f=_absorbed_no(files=[], unknown_named=0, unknown_unnamed=0, value_calls_in_reach=0,
+                                             unknown_call_names=[], direction="reverse"))
+    evidence = _facts(_point_with(world), world.config())
+    assert evidence.readings == {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0,
+                                 "cc_engine_disagreement": 1}
+
+
 def test_context_cloud_reading_the_widened_reach_as_unknown_reads_unknown(world):
     world.add("pkg/a.py", "def f(): pass\n", ["f"])
     world.answer(pkg__a__f=world.reaches("unknown", engines=[

@@ -1005,11 +1005,12 @@ class ContextCloudZones:
         """Context Cloud's answer for the change to the path (`CC_CERTAINTY`), whether it is complete, and the protected
         names the path reaches. An answer is incomplete when some lookup timed out or errored and the answer is
         `likely`: the lookup that did not answer could have been `certain`, so `likely` is only a lower bound.
-        When any engine disagrees, whatever the answer, `cc_certainty` reads `unknown` for the decision while
-        `cc_engine_agreement`, `cc_engine_disagreement` and `stats["engine_disagreements"]` keep what was seen. A
-        disagreement in the reach of a `no` that Context Cloud absorbed, by walking the other engine's target as one
-        more possible edge until nothing was added, does not: it is kept in `stats["engine_disagreements"]` and
-        `stats["absorbed_disagreements"]` and the `no` stands.
+        When an engine disagrees, `cc_certainty` reads `unknown` for the decision while `cc_engine_agreement`,
+        `cc_engine_disagreement` and `stats["engine_disagreements"]` keep what was seen. The one exception is a change
+        whose every answer is `no` and whose disagreements are each in the reach of a `no` that Context Cloud
+        absorbed, by walking the other engine's target as one more possible edge until nothing was added. Its
+        disagreement is kept in `stats["engine_disagreements"]` and `stats["absorbed_disagreements"]` and the `none`
+        stands. Beside a `likely` or `certain` answer every disagreement counts, absorbed or not.
         `unknown` and no names whenever the point distrusts its index or program, has a bad requirement, has no
         `host_path`, or the path is not a Python file of the index; the restrictive value on every error. Every
         `unknown` says why in `stats["unknown_because"]` (`UNKNOWN_REASONS`)."""
@@ -1408,6 +1409,8 @@ class ContextCloudZones:
             self.stats["absorbed_disagreements"] = len(absorbed)
         best = max([fact] + [c for c, _ in capped], key=lambda c: _ORDER[c])
         if best in ("certain", "likely"):
+            # an absorbed disagreement narrows only a reading of `none`: beside a protected answer it counts in full
+            self._judged_forcing = disagreement
             reaching = [a for c, a in capped if c in ("certain", "likely")]
             agreement = 0 if open_ or not reaching else min(a.agree for a in reaching)
             complete = best == "certain" or not open_
