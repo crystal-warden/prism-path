@@ -62,6 +62,14 @@ SUBJECT = {FLOOR: 1, FALLBACK: 2, CEILING: 3, TRUST: 4, "operator.answer": 5}   
 CHANGE = kinds.INSTALL_CHANGE                         # IS14: an install change statement
 BUILT = frozenset({FLOOR, FALLBACK, CEILING, TRUST, CHANGE})   # the install kinds this version admits
 INSTALL_LOST, ABOVE_CEILING, WIDENED = "dist:install-lost", "dist:above-ceiling", "dist:install-widened"
+BOUNDS_MISSING = "dist:bounds-missing"             # IS3: a release on a PEP that does not hold both bounds
+TABLE_KINDS = frozenset({"host", "mesh", "cfs"})   # AF9, AF10: the kinds whose floor needs a layout to read it
+
+
+def takes_floor(kind: str, layout: Optional[bytes]) -> bool:
+    """IS3, AF9: whether a PEP of `kind` built with the layout `layout` can hold an action floor. A table kind built
+    with no layout that labels a command field cannot, so it needs only a ceiling."""
+    return kind not in TABLE_KINDS or layout is not None
 UNKNOWN_KEY, INVALID, REVOKED_KEY = "dist:unknown-key", "sig:invalid", "sig:revoked-key"
 ROTATION_INVALID, UNSIGNED = "dist:rotation-invalid", "dist:widening-unsigned"
 
@@ -529,6 +537,13 @@ def inside(kind: str, ceiling: Optional[HeldSet], bodies: Mapping[str, bytes], *
     names = set(bodies) - kinds.TRUST_ARTIFACTS
     if whole:
         names |= {"agent.zones"} & set(ceiling.bodies)
+    if kind == "gateway" and "policy.core" in names and "gateway.routes" in ceiling.bodies:
+        from prismpath.distribution import widening      # 9.4: the gateway's classes are its ceiling's routes
+        if widening.compare_gateway_policies(ceiling.bodies["policy.core"], bodies["policy.core"],
+                                             ceiling.bodies["gateway.routes"],
+                                             bodies.get("gateway.routes")) != NOT_LARGER:
+            return False
+        names.discard("policy.core")
     return all(artifact_inside(name, ceiling.bodies.get(name), bodies.get(name)) for name in sorted(names)
                if name in bodies or name == "agent.zones")
 
@@ -835,6 +850,11 @@ class Staged:
         pairs = [(name, envelope.body_sha256) for name, envelope in self.envelopes.items()]
         return bool(pairs) and env.install_release_id(pairs) == self.release
 
+    def pair(self) -> Optional[Tuple[int, str]]:
+        """IS16: the (`seq`, release id) of the partner this set names as one of a bound pair, or None."""
+        first = next(iter(self.envelopes.values()), None)
+        return None if first is None else kinds.pair_of(self.kind, first.meta)
+
     def held(self) -> HeldSet:
         return HeldSet(self.kind, self.seq, env.set_id(one[0] for one in self.statements.values()),
                        self.policy_sha256, self.release, self.replaces, self.widens, dict(self.statements),
@@ -1042,6 +1062,15 @@ class Installed:
         self.record_lost, self.lost, self.staged = True, {}, {}
         return True
 
+    @property
+    def floor_lost(self) -> bool:
+        """IS10: an action floor the PEP held and no longer holds. Nothing withdraws one (IS6), so a record whose floor
+        sequence is above 0 and that holds no floor lost it, whether its copies did not read or a domain change
+        dropped it. A record no copy of which reads is `record_lost` instead."""
+        record = self.record
+        return (not self.record_lost and record is not None and record.seqs[FLOOR] > 0
+                and (record.sets[FLOOR] is None or record.sets[FLOOR].empty))
+
     def named_lost(self, record: Record) -> bool:
         """IS10: `record` holds no ceiling while the mark says one was held and its ceiling sequence is not 0. A
         ceiling the engineer withdrew with the empty set is not a lost one, since the record then names the empty
@@ -1228,6 +1257,13 @@ class Installed:
     @property
     def ceiling(self) -> Optional[HeldSet]:
         return self.held(CEILING)
+
+    @property
+    def ceiling_bound(self) -> bool:
+        """IS3: the PEP holds a ceiling, or knows the one it held is lost (IS10). Until then a fallback set is refused,
+        a fallback policy it holds does not decide and an action floor it holds allows nothing, for the PEP machine
+        and for every reader of the install part in another process."""
+        return self.ceiling is not None or self.ceiling_lost or self.record_lost
 
     @property
     def fallback(self) -> Optional[HeldSet]:

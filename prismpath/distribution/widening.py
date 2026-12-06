@@ -41,6 +41,7 @@ from __future__ import annotations
 from typing import Callable, Dict, Mapping, Optional
 
 from prismpath.distribution import kinds
+from prismpath.kernel import canon2
 from prismpath.distribution.adapters import CANNOT_DECIDE, LARGER, NOT_LARGER
 from prismpath.distribution.kinds import Refused
 
@@ -50,7 +51,26 @@ RANK = {"refuse": 0, "escalate": 1, "allow": 2}
 Comparator = Callable[[bytes, bytes], str]       # (active body, staged body) -> LARGER, NOT_LARGER, CANNOT_DECIDE
 
 
+_DECIDED: Dict[tuple, str] = {}                  # compare_policies answers this process already walked for
+_DECIDED_MAX = 64
+
+
 def compare_policies(active: bytes, staged: bytes) -> str:
+    """W1 for `policy.core`, remembered. A walk over a starter's whole domain takes seconds, and a release meets the
+    same ceiling at staging, at commit and at every rollback (CL2), so a decided answer for the same two images is
+    kept. An answer that cannot decide is never kept, since loading a kind later can decide it."""
+    key = (bytes(active), bytes(staged))
+    answer = _DECIDED.get(key)
+    if answer is None:
+        answer = _compare_policies(*key)
+        if answer != CANNOT_DECIDE:
+            if len(_DECIDED) >= _DECIDED_MAX:
+                _DECIDED.pop(next(iter(_DECIDED)))
+            _DECIDED[key] = answer
+    return answer
+
+
+def _compare_policies(active: bytes, staged: bytes) -> str:
     """W1 for `policy.core`: walk the finite reading domain once for both images, a class at a time, and find
     the first reading the staged policy treats more permissively. A combination the classifier never gives
     (`domain.unproduced`) is walked too, so a release that allows more there is larger, and one that refuses
@@ -71,16 +91,103 @@ def compare_policies(active: bytes, staged: bytes) -> str:
     reading_domain = old.domain
     if new.domain.name != reading_domain.name:
         return CANNOT_DECIDE                           # the same fields always name the same points; never a guess
+    return _walk(old, new, reading_domain)
+
+
+def compare_gateway_policies(active: bytes, staged: bytes, routes: bytes,
+                             staged_routes: Optional[bytes] = None) -> str:
+    """CL1 for the `policy.core` of a gateway set held to a gateway ceiling: 9.4 over the gateway's reading domain,
+    whose `path_class` takes the classes the ceiling's route table `routes` gives with `other` and `unknown`. A table
+    inside the ceiling's gives a path the ceiling's class or `other` (`install._routes_inside`), and it gives `other`
+    to a path the ceiling reads as its own class when it leaves out that class's route. So with the set's own table
+    `staged_routes`, the set's answer for `other` is also held to the ceiling's answer for every class that table
+    does not fully cover (`uncovered_classes`). The set's policy may define fewer fields than the ceiling's (CL4), and
+    then decides alike whatever the others hold. A category with no classes of its own, such as a workload field,
+    takes the values either policy names and one neither does (`_named`)."""
+    from prismpath.kernel.decision import Policy, OutsideDomain
+    from prismpath.kernel.domain import ReadingDomain
+    try:
+        table = kinds.read("gateway.routes", routes)
+        moved = frozenset() if staged_routes is None else uncovered_classes(
+            table, kinds.read("gateway.routes", staged_routes))
+    except (Refused, ValueError, KeyError, TypeError):
+        return CANNOT_DECIDE
+    if active == staged and not moved:
+        return NOT_LARGER
+    try:
+        classes = tuple(sorted({name for _base, _prefix, name in table.entries} | {"other", "unknown"}))
+        categories = {**dict(kinds.reading_domain("gateway").categories), "path_class": classes}
+        docs = [canon2.loads(bytes(active)), canon2.loads(bytes(staged))]
+        if any(docs[0]["fields"].get(name) != text for name, text in docs[1]["fields"].items()):
+            return LARGER                              # 9.4, CL4: a field the ceiling does not define as it does
+        for name in sorted(set(docs[0]["fields"]) - set(categories)):
+            if str(docs[0]["fields"][name]).split()[:1] == ["category"]:
+                categories[name] = _named(docs, name)      # a workload field, whose classes are the owner's
+        reading_domain = ReadingDomain(name="gateway", categories=categories)
+        old, new = Policy(bytes(active), reading_domain), Policy(bytes(staged), reading_domain)
+    except (Refused, ValueError, KeyError, TypeError, OutsideDomain):
+        return CANNOT_DECIDE
+    return _walk(old, new, reading_domain, ("path_class", moved, "other") if moved else None)
+
+
+def uncovered_classes(ceiling, staged) -> frozenset:
+    """The classes of the ceiling's route table `ceiling` that the route table `staged` does not give to every path
+    the ceiling gives them, so some such path reads as `other` under `staged`. A prefix route is covered by a prefix
+    route of `staged` with the same class over it, and an exact route by the class `staged` gives its path. Anything
+    else counts as uncovered, which can only hold the set to more."""
+    out = set()
+    for cbase, cprefix, cname in ceiling.entries:
+        if cprefix:
+            covered = any(sprefix and sname == cname
+                          and (sbase == "" or cbase == sbase or cbase.startswith(sbase + "/"))
+                          for sbase, sprefix, sname in staged.entries)
+        else:
+            covered = staged.classify(cbase) == cname
+        if not covered:
+            out.add(cname)
+    return frozenset(out)
+
+
+def _named(docs, name: str) -> tuple:
+    """The values the rules of `docs` test the category `name` against, and one value none of them names, which stands
+    for every other. A rule tells two values apart only by naming one, so these are every class the walk needs."""
+    named, stack = set(), [rule["when"] for doc in docs for rule in doc["rules"]]
+    while stack:
+        item = stack.pop()
+        if not isinstance(item, list):
+            continue
+        if len(item) == 4 and item[0] == "cmp" and item[1] == name and isinstance(item[3], list) and len(item[3]) == 2:
+            named.add(str(item[3][1]))
+        elif len(item) == 3 and item[0] in ("in", "not in") and item[1] == name and isinstance(item[2], list):
+            named.update(str(one[1]) for one in item[2] if isinstance(one, list) and len(one) == 2)
+        stack.extend(part for part in item if isinstance(part, list))
+    other = "unnamed"
+    while other in named:
+        other += "_"
+    return tuple(sorted(named)) + (other,)
+
+
+def _walk(old, new, reading_domain, moved=None) -> str:
+    """W1: the first combination of classes of `reading_domain` the policy `new` treats more permissively than `old`
+    makes it larger. With `moved`, (field, classes, to), `new` is also read with `field` as `to` wherever `old` reads
+    one of `classes`, since the set reads those values as `to` (`compare_gateway_policies`)."""
+    from prismpath.kernel import domain
+    from prismpath.kernel.decision import kind_of
     try:
         names, constant, groups = domain.domain_classes([old.doc, new.doc], reading_domain, boundary_ints=True)
     except domain.DomainError:
         return CANNOT_DECIDE
     import itertools
+    field, classes, to = moved if moved is not None else (None, frozenset(), None)
     for combo in itertools.product(*groups):
         reading = dict(zip(names, (group[0] for group in combo)), **constant)
         before, after = RANK[kind_of(old, reading)], RANK[kind_of(new, reading)]
         if after > before:
             return LARGER                              # 9.4: on a combination the classifier never gives as well
+        if field is not None:
+            values = combo[names.index(field)] if field in names else [reading[field]]
+            if any(value in classes for value in values) and RANK[kind_of(new, {**reading, field: to})] > before:
+                return LARGER                          # CL1: a path the set's table leaves to `other`
     return NOT_LARGER
 
 

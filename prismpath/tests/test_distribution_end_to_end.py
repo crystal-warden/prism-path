@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """One core policy on three targets (spec-policy-distribution.md, section 20, case 105). One controller offers one
-release of one core policy to a `host` PEP, an `agent` PEP over a real agent home and the cFS app's table through
-the C harness. The test names the conformance case it covers.
+release of one core policy to a `host` PEP and the cFS app's table through the C harness, and a release of the agent
+policy to an `agent` PEP over a real agent home. The test names the conformance case it covers.
 
-The core policy is compiled once. Each kind gets the artifacts it needs from it, sealed once each: the host takes the
-compiled `.ppt` image, the agent the core image itself with its egress hosts, and the cFS app the table built from the
-image. All three envelope sets carry the policy hash of the core image (E7), so all three state records name one hash.
+The core policy is compiled once. The host and the cFS app get the artifacts they need from it, sealed once each: the
+host takes the compiled `.ppt` image and the cFS app the table built from the image. Both envelope sets carry the
+policy hash of the core image (E7), so both state records name one hash. The agent takes a policy of its own with its
+egress hosts. Its bounds hold it to the fields of its ceiling (9.4) and its floor tests the category field `tool`,
+which the core policy does not declare, and the cFS table takes only bool and int fields. So no one policy can be
+bounded for all three kinds, and the agent runs the same flow under the hash of its own policy.
 
 It skips, naming the reason, when there is no C compiler or the tree does not carry prismpath-hw and integrations/cfs."""
 import pytest
@@ -20,7 +23,7 @@ from prismpath.distribution.controller import Controller  # noqa: E402
 from prismpath.distribution.http import LocalTransport, PullClient  # noqa: E402
 from prismpath.tests import _dist  # noqa: E402
 from prismpath.tests import test_distribution_c as base  # noqa: E402
-from prismpath.tests.test_distribution_agent_home import HomePep  # noqa: E402
+from prismpath.tests.test_distribution_agent_home import DEFAULT, HomePep  # noqa: E402
 from prismpath.tests.test_distribution_c_cfs import hc  # noqa: E402,F401  (the host_check build, as a fixture)
 
 N = _dist.NOW
@@ -54,13 +57,14 @@ class CfsPoint:
     as `PullClient` does for a Python PEP. The harness runs a script and exits, so each round runs the whole script
     again and reads the lines the new steps added."""
 
-    def __init__(self, hc, controller, key):
+    def __init__(self, hc, controller, point):
         from cryptography.hazmat.primitives import serialization as ser
+        from prismpath.tests.test_distribution_c_cfs import point_provision_lines
         seed = _dist.GEN.test_key("F").private_bytes(ser.Encoding.Raw, ser.PrivateFormat.Raw, ser.NoEncryption())
-        self.hc, self.controller, self.key = hc, controller, key
-        self.id = state_record.pep_id(key.public_raw).hex()
-        self.script = [f"key {_dist.key_id('A')} {_dist.public('A').hex()} 0", f"machine 0 1 {seed.hex()} cfs",
-                       f"provision {STREAMS['cfs']} {N}"]
+        self.hc, self.controller, self.key = hc, controller, point.key
+        self.id = state_record.pep_id(self.key.public_raw).hex()
+        # IS3: provisioned with the anchor and the ceiling of the modelled app `point`, which the controller holds
+        self.script = [f"machine 0 1 {seed.hex()} cfs", *point_provision_lines(point, N)]
         self.done = set()
         self.seen = []                                  # every state record the app made, read
 
@@ -68,13 +72,16 @@ class CfsPoint:
         out = base._run21(self.hc, [*self.script, *lines])[-len(lines):]
         self.script += lines
         for line in out:
-            for item in line.split()[1:]:
+            for item in line.split()[1:] if line.startswith("records") else ():
                 self.seen.append(state_record.read(bytes.fromhex(item), self.key.public_raw))
                 self.controller.receive(bytes.fromhex(item))
 
     def poll(self):
+        from prismpath.distribution.http import _statement
         answer = self.controller.answer(self.id)
-        lines = []
+        statement = _statement(answer.get("epoch"))
+        # H9: the controller statement, as PullClient takes it, since the anchor of a bounded app names the controller key
+        lines = [f"statement {statement.hex()} {N}"] if statement is not None else []
         for offer in answer["offers"]:
             if offer["envelope_id"] not in self.done:
                 self.done.add(offer["envelope_id"])
@@ -83,6 +90,17 @@ class CfsPoint:
         lines += [f"commit {one['stream']} {one['seq']} {one['policy']} {one['delay']} 0 {N}" for one in answer["commit"]]
         lines.append(f"record {state_record.EVENTS.index('beat')} {N}")
         self.step(lines)
+
+
+def _listing(point_class, table_body: bytes):
+    """`point_class` provisioned with a ceiling that lists `table_body` alone. A host and a cFS app built with no layout
+    take no action floor, so a ceiling is all they need (IS3, AF9)."""
+    from prismpath.distribution import install, kinds
+
+    class Listing(point_class):
+        def bound_sets(self) -> list:
+            return self.install_set(install.CEILING, {kinds.POLICY_LIST: install.ceiling_body([table_body])}, 1)
+    return Listing
 
 
 @pytest.fixture
@@ -94,27 +112,32 @@ def fleet(hc, tmp_path):
     core, image, table_body = _core()
     clock = _dist.Clock()
     controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=clock)
-    host = _dist.HostPep(tmp_path / "host", clock=clock, key=_dist.instance_key("H"), stream=STREAMS["host"])
-    agent = HomePep(tmp_path / "agent", clock=clock, stream=STREAMS["agent"])
-    cfs = CfsPep(tmp_path / "cfs", clock=clock, key=_dist.instance_key("F"), stream=STREAMS["cfs"])
+    host = _listing(_dist.HostPep, image)(tmp_path / "host", clock=clock, key=_dist.instance_key("H"),
+                                          stream=STREAMS["host"])
+    agent = HomePep(tmp_path / "agent", clock=clock, stream=STREAMS["agent"])       # bounded over the fields of DEFAULT
+    cfs = _listing(CfsPep, table_body)(tmp_path / "cfs", clock=clock, key=_dist.instance_key("F"),
+                                       stream=STREAMS["cfs"])
     controller.add_anchor(host.anchor(), dict(_dist.GEN.QUALIFICATION))
     controller.add_anchor(agent.anchor())
     controller.add_anchor(cfs.anchor())
-    ids = {name: controller.enroll(point.key.public_raw, point.kind, point.stream, point.kind, "each")
+    ids = {name: controller.enroll(point.key.public_raw, point.kind, point.stream, point.kind, "each",
+                                   install_envelopes=point.handed(controller))       # IS3, IS8: with its bounds
            for name, point in (("host", host), ("agent", agent), ("cfs", cfs))}
-    # one policy hash, the core image's, in every envelope of every kind (E7)
-    policy = H(core)
+    # one policy hash, the core image's, in every envelope of the host and the cFS app (E7), and the agent policy's
+    # hash in every envelope of the agent
+    policy, agent_policy = H(core), H(DEFAULT)
     sealed = [_release(host, policy, [("policy.ppt", image)]),
-              _release(agent, policy, [("policy.core", core), ("egress.hosts", agent.hosts)]),
+              _release(agent, agent_policy, [("policy.core", DEFAULT), ("egress.hosts", agent.hosts)]),
               _release(cfs, policy, [("cfs.table", table_body)])]
     for pairs in sealed:
         for envelope, body in pairs:
             controller.put(envelope, body)
     fleet = type("Fleet", (), {})()
     fleet.controller, fleet.policy, fleet.ids = controller, policy, ids
+    fleet.policies = {"host": policy, "agent": agent_policy, "cfs": policy}
     fleet.points = {"host": host, "agent": agent}
     fleet.clients = {name: PullClient(point.pep, LocalTransport(controller)) for name, point in fleet.points.items()}
-    fleet.cfs = CfsPoint(hc, controller, cfs.key)
+    fleet.cfs = CfsPoint(hc, controller, cfs)
     fleet.keys = {"host": host.key, "agent": agent.key, "cfs": cfs.key}
     return fleet
 
@@ -141,26 +164,29 @@ def _records(fleet):
     return out
 
 
-def test_case_105_one_core_policy_is_one_policy_hash_on_a_host_an_agent_and_a_cfs_table_and_one_revocation_lapses_all(fleet):
-    """case_105: E7, H1, F4. One controller offers the one release of one core policy to a `host` PEP, an `agent` PEP and
-    a cFS app run by the C harness, and all three commit with the core image's hash in their state records and in the
-    controller's view. One revocation of that policy hash, sealed once for the three kinds, lapses all three."""
-    controller, prefix = fleet.controller, bytes.fromhex(fleet.policy)[:16]
+def test_case_105_one_core_policy_is_one_policy_hash_on_a_host_and_a_cfs_table_beside_an_agent_and_one_revocation_lapses_all(fleet):
+    """case_105: E7, H1, F4. One controller offers the one release of one core policy to a `host` PEP and a cFS app run
+    by the C harness, and the release of the agent policy to an `agent` PEP. All three commit, the host and the cFS app
+    with the core image's hash in their state records and in the controller's view, the agent with its policy's hash.
+    One revocation of both policy hashes, sealed once for the three kinds, lapses all three."""
+    controller = fleet.controller
+    prefixes = {kind: bytes.fromhex(policy)[:16] for kind, policy in fleet.policies.items()}
     rollouts = [controller.offer(kind, STREAMS[kind], 1) for kind in ("host", "agent", "cfs")]
     _drive(fleet, rollouts)
 
     committed = _records(fleet)
     assert {name: (record.state, record.active_policy, record.active_seq) for name, record in committed.items()} == {
-        name: ("active", prefix, 1) for name in ("host", "agent", "cfs")}
-    assert {record.active_policy for record in committed.values()} == {prefix}
-    assert [rollout.policy for rollout in rollouts] == [fleet.policy] * 3
+        name: ("active", prefixes[name], 1) for name in ("host", "agent", "cfs")}
+    assert committed["host"].active_policy == committed["cfs"].active_policy == bytes.fromhex(fleet.policy)[:16]
+    assert [rollout.policy for rollout in rollouts] == [fleet.policies[kind] for kind in ("host", "agent", "cfs")]
     viewed = {entry["labels"]["kind"]: entry for entry in controller.fleet()["peps"]}
     assert {kind: (entry["reported"]["policy"], entry["reported"]["state"], entry["findings"])
-            for kind, entry in viewed.items()} == {kind: (prefix.hex(), "active", {}) for kind in ("host", "agent", "cfs")}
-    assert {kind: entry["expected"]["policy"] for kind, entry in viewed.items()} == {kind: fleet.policy for kind in viewed}
+            for kind, entry in viewed.items()} == {kind: (prefixes[kind].hex(), "active", {})
+                                                   for kind in ("host", "agent", "cfs")}
+    assert {kind: entry["expected"]["policy"] for kind, entry in viewed.items()} == fleet.policies
 
-    # one revocation of the policy, sealed once and stored once, which each PEP takes from the trust chain
-    revoked = _dist.revocation(policies=[fleet.policy])
+    # one revocation of both policies, sealed once and stored once, which each PEP takes from the trust chain
+    revoked = _dist.revocation(policies=sorted(set(fleet.policies.values())))
     controller.put(_dist.seal("trust.revocation", revoked, stream="@trust", targets=("agent", "cfs", "host")), revoked)
     for _ in range(4):
         for client in fleet.clients.values():

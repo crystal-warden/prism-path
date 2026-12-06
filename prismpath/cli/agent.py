@@ -26,6 +26,10 @@ def register(subparsers) -> None:
     agent_init.add_argument('--anchor', default=None, metavar='FILE', help='with --follow: the stream\'s trust anchor')
     agent_init.add_argument('--confirm', default=None, metavar='FINGERPRINT',
                             help='with --follow: the anchor\'s fingerprint, as the owner gave it')
+    agent_init.add_argument('--install', action='append', default=None, metavar='DIR',
+                            help='with --follow and --anchor: a set `prismpath dist install` wrote, taken with the '
+                                 'anchor, repeatable. The home takes no release until it holds a ceiling and an action '
+                                 'floor')
     agent_init.add_argument('--policy', default=None, metavar='STARTER|FILE',
                             help='the policy to record. A starter is strict (refuses what it cannot read and shell '
                                  'commands that change files), default (asks about those), review (also asks about '
@@ -125,7 +129,8 @@ def agent_cmd(args) -> int:
         if args.agent_action == 'init' and args.follow:
             if args.accept_loosening:
                 raise CliError('--accept-loosening is for a local home, not --follow')
-            return commands.follow(project, args.follow, args.anchor, args.confirm, args.yes, args.json)
+            return commands.follow(project, args.follow, args.anchor, args.confirm, args.yes, args.json,
+                                   install=args.install or ())
         if args.agent_action == 'init':
             return commands.init(project, args.yes, args.json, policy=args.policy, reset_floor=args.reset_floor,
                                  accept_loosening=args.accept_loosening)

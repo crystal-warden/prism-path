@@ -253,7 +253,7 @@ def run_checks(boards, family, reflash: Callable) -> dict:
     for node in nodes:
         node.reset()
     fleet = BoardFleet(nodes, reflash)
-    out = checks.run_checks(fleet, tables.Signer())
+    out = checks.run_checks(fleet, tables.Signer(install=tables.install_keys()))   # IS3: they sign the bounds
     out["flashed"]["detail"] = {node.mac: f"one {family.name} build, flashed by path {node.board.path}; "
                                           f"{out['flashed']['detail'][node.mac]}" for node in nodes}
     for node in nodes:

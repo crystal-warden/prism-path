@@ -7,9 +7,13 @@
 //! the Python controller, committed by the Python host PEP, and the state records the Python PEP signed read
 //! in Rust as they read in Python.
 //!
+//! A PEP takes no release until it holds its bounds (IS3), so each PEP is provisioned from a `/2` anchor whose
+//! install part names the key BK, with a ceiling listing the image brought with it, and the controller is handed
+//! that ceiling at enrolment (P2 step 5, IS8). Rust writes the anchor and the ceiling and the Python steps take them.
+//!
 //! The controller's clock is pinned at one time, inside its first heartbeat interval, and that is a limit of
-//! what this shows. A Rust PEP provisioned from a `/1` anchor holds no controller key, so every record it signs
-//! carries epoch 0 (H9, H15), and the controller on main takes epoch 0 only while its own epoch is 1.
+//! what this shows. The anchor names the controller's instance key C as its controller key, so each PEP takes the
+//! epoch id of the controller's statement once it is provisioned (H9), and the records after it carry that epoch.
 //!
 //! The controller statement goes both ways too (H9): a statement the Python writer signs reads and verifies in
 //! Rust, byte for byte the one the Rust writer signs for the same fields, and one the Rust writer signs verifies in
@@ -45,7 +49,7 @@ sys.path.insert(0, os.environ["PP_REPO"])
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives import serialization as ser
 from prismpath import canon
-from prismpath.distribution import envelope as env, state_record, trust
+from prismpath.distribution import envelope as env, state_record
 from prismpath.distribution.controller import Controller
 from prismpath.distribution.pep import Pep
 from prismpath.distribution.adapters.host import HostAdapter
@@ -76,10 +80,21 @@ def controller():
 def findings(control):
     return {pep: member.findings for pep, member in control.members.items()}
 
+def bounds():
+    """IS3: the (sealed, body) pairs of the ceiling Rust wrote, which the PEP is provisioned with."""
+    return [(bytes.fromhex(sealed), bytes.fromhex(body)) for sealed, body in step["bounds"]]
+
+def handed(control):
+    """IS8, P2 step 5: hand the controller the bounds and give the envelope ids the PEP printed beside the anchor."""
+    pairs = bounds()
+    for sealed, body in pairs:
+        control.put(sealed, body)
+    return [env.envelope_id(env.unseal(sealed)[0]) for sealed, _body in pairs]
+
 out = {}
 if step["op"] == "python_seals":
     control = controller()
-    anchor = trust.anchor_bytes([public("A")], target="host", stream=STREAM)
+    anchor = bytes.fromhex(step["anchor"])
     control.add_anchor(anchor, QUALIFICATION)
     body = ppt_compile.compile_predicate("when x >= 5").serialize()
     header = pp.read_ppt_header(body)
@@ -94,7 +109,7 @@ if step["op"] == "python_seals":
     sealed = env.seal(env.build("policy.ppt", body, meta=meta, expires=EXPIRES, **common), [key("A")])
     control.put(statement_sealed, statement)
     control.put(sealed, body)
-    pep = control.enroll(bytes.fromhex(step["rust_public"]), "host", STREAM)
+    pep = control.enroll(bytes.fromhex(step["rust_public"]), "host", STREAM, install_envelopes=handed(control))
     control.offer("default", STREAM, 1)
     control.save()
     out = {"anchor": anchor.hex(), "sealed": sealed.hex(), "body": body.hex(), "statement_sealed": statement_sealed.hex(),
@@ -121,12 +136,13 @@ elif step["op"] == "python_commits":
     control.put(statement_sealed, statement)
     stored = control.put(sealed, body)
     point = instance("P")
-    pep_id = control.enroll(point.public_raw, "host", STREAM)
+    pep_id = control.enroll(point.public_raw, "host", STREAM, install_envelopes=handed(control))
     control.offer("default", STREAM, 1)
     state = os.path.join(directory, "python_host")
     host = PolicyHost(state, [], dict(QUALIFICATION), instance_key=point)
     pep = Pep(state, HostAdapter(host), point, lambda: NOW)
-    pep.confirm(pep.provision(bytes.fromhex(step["anchor"])))
+    pep.confirm(pep.provision(bytes.fromhex(step["anchor"]), bounds()))
+    assert pep.take_statement(control.statement(STREAM))         # H9: the anchor names C, so the PEP takes its epoch
     pep.stage(statement_sealed, statement)
     pep.stage(sealed, body)
     receives = [control.receive(record) for record in pep.drain()]
@@ -237,6 +253,11 @@ fn hex_of(records: &[Vec<u8>]) -> Vec<String> {
     records.iter().map(hex::encode).collect()
 }
 
+/// IS3: the ceiling a PEP of these tests is provisioned with, as the (sealed, body) hex pairs the Python steps take.
+fn bounds_hex() -> Vec<[String; 2]> {
+    bound_sets().iter().map(|(sealed, body)| [hex::encode(sealed), hex::encode(body)]).collect()
+}
+
 /// The Rust host PEP with a release Python sealed committed, every record accepted by the Python controller.
 struct Committed {
     pep: Pep<HostAdapter>,
@@ -247,7 +268,8 @@ struct Committed {
 
 fn rust_commits_what_python_sealed(python: &Python) -> Committed {
     let instance = test_key("R1");
-    let offered = python.run(json!({"op": "python_seals", "rust_public": hex::encode(instance.verifying_key().to_bytes())}));
+    let offered = python.run(json!({"op": "python_seals", "rust_public": hex::encode(instance.verifying_key().to_bytes()),
+                                    "anchor": hex::encode(anchor2_of(&["A"], "C", 0)), "bounds": bounds_hex()}));
     let pep_id = offered["pep"].as_str().unwrap().to_string();
     assert_eq!(pep_id, hex::encode(state_record::pep_id(&instance.verifying_key().to_bytes())));
     let decode = |name: &str| hex::decode(offered[name].as_str().unwrap()).unwrap();
@@ -259,9 +281,11 @@ fn rust_commits_what_python_sealed(python: &Python) -> Committed {
     let host = PolicyHost::new(state.to_str().unwrap(), Vec::new(), offered["qualification"].clone(), Vec::new()).unwrap();
     let now = Rc::new(Cell::new(NOW));
     let mut pep = Pep::new(state.to_str().unwrap(), HostAdapter::new(host), instance.clone(), clock_of(&now), REFUSE, true).unwrap();
-    let fingerprint = pep.provision(&anchor).unwrap();
+    let fingerprint = pep.provision_with(&anchor, &bound_sets()).unwrap();
     assert_eq!(fingerprint, h(&anchor));
     pep.confirm(&fingerprint).unwrap();
+    // H9: the anchor names the controller's key C, so the PEP takes the epoch id of the controller's answer
+    assert!(pep.take_offered(offered["epoch"].as_str().unwrap()).unwrap());
     for (sealed, body) in [(&statement_sealed, &statement), (&sealed, &body)] {
         let staged = state_record::read(&pep.stage(sealed, body).unwrap(), &instance.verifying_key().to_bytes()).unwrap();
         assert_eq!(staged.event, "staged");
@@ -311,8 +335,8 @@ fn a_release_rust_sealed_is_committed_by_the_python_host_and_its_records_read_in
     let statement = widening(&[]);
     let statement_args = Args { release: Some(release), policy: Some(h(&body)), widens: true, ..at(1) };
     let statement_sealed = seal(ArtifactKind::TrustWidening, &statement, &statement_args);
-    let anchor = anchor_of(&["A"]);
-    let done = python.run(json!({"op": "python_commits", "anchor": hex::encode(&anchor), "sealed": hex::encode(&sealed),
+    let anchor = anchor2_of(&["A"], "C", 0);
+    let done = python.run(json!({"op": "python_commits", "anchor": hex::encode(&anchor), "bounds": bounds_hex(), "sealed": hex::encode(&sealed),
                                  "body": hex::encode(&body), "statement_sealed": hex::encode(&statement_sealed),
                                  "statement": hex::encode(&statement)}));
     assert_eq!(done["envelope_id"], json!(env::envelope_id(env::unseal(&sealed).unwrap().0).as_str()));

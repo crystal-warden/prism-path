@@ -516,7 +516,7 @@ floor past them in the same list (R4). It cannot see a list drop a key it does n
 rotation adds, so it checks no signature by one (O2) and has no bound of K5 to reach, and a rotation that retires
 its key leaves it with no key that counts until it is provisioned again (section 14). It holds no controller key, so
 a `trust.controller` moves its trust sequence and nothing more, and it takes no controller statement (H9). Its
-expiry response is REFUSE. It has no section 21, no rollback and no Facet body (H5). Its scanner reads canonical
+expiry response is REFUSE. It carries no section 21 and sits outside IS3, so it takes a release with no action floor and no ceiling. It has no rollback and no Facet body (H5). Its scanner reads canonical
 bytes only, so where the reference says `document:not-canonical` it says `dist:bad-format`, and a member name of
 `meta` longer than 32 bytes or outside ASCII is `dist:bad-format` too. A board that cannot hold even this profile is
 not a PEP (owner decision 13).
@@ -1286,15 +1286,17 @@ at, and `domain`, the SHA-256 of the reading domain the PEP was built with (CL4)
 install record and never to the trust store (K3, K4). A PEP of this version reads both formats. A `/1`
 anchor holds no controller key, no install part and `fresh` 0. Such a PEP takes no epoch id until a
 `trust.controller` names a controller key (K7), and until its records show that statement applied the
-controller enrolls it as one with no controller key (H6). A reader of `/1` alone refuses a `/2` anchor, so a PEP is never
+controller enrolls it as one with no controller key (H6). Such a PEP holds no install keys, so it holds no ceiling
+and takes no release (IS3) until it is provisioned with a `/2` anchor that carries an install part. A reader of `/1` alone refuses a `/2` anchor, so a PEP is never
 given install keys it would not keep. In both formats `keys` holds authority keys only, and an entry
 that names another role is `dist:bad-format` and refuses the anchor. An older PEP whose trust store holds
 a key in a role it does not know keeps it and never counts it (K4), which is why the sealing tool never
 writes one there. A `/1` anchor, or a `/2` anchor with no `install` member, that reaches a PEP holding an
 install record replaces the trust store only. The install record, its keys, its sets and its sequences
 stay as they are, and the anchor's keys are still checked pairwise against the held and the retired
-install and operator keys (P2 step 3). A PEP refuses an anchor whose `domain` is not the hash of the
-domain it was built with. The engineer may put install statements on the PEP in step 3 with the anchor,
+install and operator keys (P2 step 3). An anchor with no install part is refused while the install record
+is lost or the ceiling is lost, whether or not any set is held (CL4, SI5). A PEP refuses an anchor whose
+`domain` is not the hash of the domain it was built with. The engineer may put install statements on the PEP in step 3 with the anchor,
 and section 21 gives their rules. P3 resets nothing of an install statement. A provisioning never lowers
 an install `seq` or the install trust sequence, starts them again only with a disjoint install key set
 (IS6), and never reopens the older forms (IS9). A provisioning that brings install statements and no
@@ -1502,8 +1504,7 @@ and it is not the signed operator of OP1. Its power is detection only, and it is
 An acknowledgement lets the controller offer a set and expect its install id, and that is all. No PEP
 reads it, and a PEP takes only what its install signatures carry. The acknowledgement names the
 envelope ids of the statements, never a release id, and goes to the controller's audit log (F5). A statement with no
-envelope id on file cannot be acknowledged. A controller also treats as widening, for each PEP, a ceiling
-that withdraws the held one. A ceiling that would lapse the release it expects of a PEP narrows and is no
+envelope id on file cannot be acknowledged. A ceiling that would lapse the release it expects of a PEP narrows and is no
 widening (IS12), so it is offered at once, and the fleet view names the PEPs whose release it lapses. One the
 engineer sealed with `--staged` goes to its canary group first (CL7). A set that does not widen, and a set of another install kind, never waits behind an unacknowledged one.
 A release carried by a change statement is no widening and waits for nothing (W9, W11), and on `host` and `mesh`
@@ -1695,7 +1696,8 @@ release in force.
 
 These rows are appended to `prismpath/kernel/causes.py` after 134, the highest code on main when this was
 written. If another change lands first the numbers move up together and the names do not change. Section
-21 appended 161 to 168 after 160, `policy:out-of-domain`, which section 9.4 registers and CL4 uses.
+21 appended 161 to 168 after 160, `policy:out-of-domain`, which section 9.4 registers and CL4 uses. The
+owner's decision of 2026-12-04 appended 173 after the 172 section 9.5 reserves (IS3).
 
 | Code | Name | Class | Meaning |
 |---|---|---|---|
@@ -1737,6 +1739,7 @@ written. If another change lands first the numbers move up together and the name
 | 170 | `dist:save-failed` | state | A step refused because a write the PEP makes before it acts did not take. That is a floor override or an operator's answer `allow` whose count or answered mark did not save (AF8, OP3, OP4), and in C also the apply of an install set, a staged install statement or install change statement, an `install.trust`, a revocation, a rotation, a controller statement, a time floor, a commit, a rollback and an abort (SF2). It is also the cause of every refusal and decision of a C PEP locked by such a write, until a restart (SF3) |
 | 171 | `dist:floor-unable` | state | A matched action floor rule that could not answer because an independent field was absent or stale, its rate was spent with no escalation, its save failed, `zone_reach` was `unknown`, the runtime did not hold the action floor, or its escalation closed unanswered (AF12), and the controller's finding for it (AF13) |
 | 172 | `dist:reconcile-timeout` | state | A reconciling PEP passed its reconcile deadline, lapsed its held release and ran its kind's reset into `contained` (C14, C15), and the controller's finding while status 4 lasts (C17) |
+| 173 | `dist:bounds-missing` | state | A release refused at staging, at commit or at a rollback because the PEP does not hold both an action floor and a ceiling, or only a ceiling where its layout labels no command field, a fallback policy refused because the PEP holds no ceiling, and the cause its beat carries until it has held both (IS3, SI7) |
 
 Reused as they are. `sig:invalid` (2), `sig:revoked-key` (3), `wire:codebook-mismatch` (51),
 `document:not-canonical` (103), and the causes of the artifact checks of section 3.
@@ -1819,7 +1822,9 @@ reports exactly the cause given, or none, and its state after is the one given. 
 not used. Cases 289
 to 293 run at the sealing tool and the controller, which are Python only (section 19), and 294 and 295
 are the change statement on every PEP that takes it. Cases 322 to 325 hold the domain a PEP decides in at every
-start, at V11, at the sealing tool and at the controller.
+start, at V11, at the sealing tool and at the controller. Case 344 is the owner's decision of 2026-12-04, that
+a PEP takes no release until it holds an action floor and a ceiling and that neither is withdrawn (IS3, IS6, IS10). Case 345 is
+the bound pair the owner decided the same day (IS16).
 
 | # | Case | Expect | Rules | Runs on |
 |---|---|---|---|---|
@@ -1983,14 +1988,14 @@ start, at V11, at the sealing tool and at the controller.
 | 175 | An `install.trust` two above the install trust sequence, one without the signature of the key it adds, one with fewer signatures than the install threshold, one with five keys, one with a threshold of 0, one that adds the PEP's instance key, one that adds a trusted authority key, one that adds a key id on the revocation list, one that adds a retired install key, and one signed only by authority keys | `dist:trust-replay`, `dist:rotation-invalid`, `dist:unknown-key`, `dist:too-large`, `dist:bad-format`, `dist:rotation-invalid` four times, `dist:unknown-key`, and the trust store of section 5 is what it was | IS11, IS7 | P R C |
 | 176 | A set of four install keys at a threshold of 4 is asked to add a fifth signer's key in one statement, then does it in two, first dropping a key with the threshold at 3 and then adding the new one | the sealing tool refuses the first because it needs five signatures, then both statements are applied | IS11 | P R C |
 | 177 | Nine install keys are retired one after another, then a floor signed by the first retired and one current key is sent | `dist:unknown-key`, since the ninth retirement forgot the first id, and the floor is refused all the same | IS11 | P R C |
-| 178 | The empty set of the action floor is sent at a `seq` above the held floor's, the held floor is sent again, and the empty set of the ceiling is sent | the floor is withdrawn with event `install-applied` and the PEP holds none, `dist:seq-replay`, and the ceiling is withdrawn with event `install-widened` | IS1, IS6, IS12 | P R C |
+| 178 | A PEP holding an action floor, a fallback policy and a ceiling is sent the empty set of the action floor and the empty set of the ceiling, each sealed by hand at a `seq` above the held one's, is sent the held floor again, and is then sent the empty set of the fallback policy | `dist:bad-format` twice with the floor and the ceiling still held at their `seq`, the held floor changes nothing, and the fallback policy is withdrawn with event `install-applied` and the PEP holds none | IS1, IS6, IS12 | P R C |
 | 179 | Two PEPs are sent different `install.trust` statements at the same install trust sequence, each well signed | both apply, their install ids differ, and the controller files `fleet:policy-mismatch` against the one it did not offer | IS11, IS10, H12 | P |
 | 180 | A `mesh` PEP with no clock, whose release expires in a month, is sent an action floor whose `not_before` is a year ahead | applied, the time floor does not move and the release is still active | IS5, T1 | P C |
 | 181 | A controller is handed an install statement with a bad signature and a good one, serves a PEP two install trust statements behind by its record, and receives a `refused` record with subject 1 while a release is also on offer | it refuses the first and offers the second, offers the two trust statements in order before any install set, and files the refusal against the floor and not the release | IS8, H12 | P |
 | 182 | A PEP that holds an install statement and has committed nothing is given its older signed form, again after a second provisioning, and again after its install record is made unreadable | `dist:legacy-refused` each time | IS9, L2 | P R C |
 | 183 | A PEP starts with one byte of its stored action floor changed and a second good copy, then with no good copy, and is then sent that same floor again and one at a new `seq`. A PEP starts with one copy of its install record unreadable, then with both | it uses the good copy, then event `refused` with `dist:install-lost`, its install id no longer counts the floor and it decides as a PEP that never had one, then unchanged with no floor held, then applied. The last PEP uses the second copy, then holds no set, reports `dist:install-lost`, keeps deciding under its release and takes no install statement by message and no release until it is provisioned | IS10, IS6 | P R C |
 | 184 | A first action floor with `widens` true, a floor that allows more with `widens` true, the same table again at a higher `seq` with `widens` false and `replaces` the held policy hash, one with `widens` false and another `replaces`, and a table that allows less with `widens` false and `replaces` the held policy hash are sent to a `mesh` PEP. An `agent` PEP is sent a floor it computes as larger with `widens` false. A held `cfs` PEP is sent a floor with `widens` true, then a local rollback, then a wider table with `widens` false and `replaces` the held policy hash | event `install-widened` with `dist:install-widened` twice, `install-applied`, `dist:widening-unsigned` three times, then `dist:widening-unsigned` on the `agent` PEP, then `install-widened` with bit 5 still set and a finding that waits for its acknowledgement, `dist:held` for the rollback, and `install-applied` on the signers' word | IS12, X9, H13, W2 | P C |
-| 185 | A controller is handed a narrowing `agent` floor, a widening one, a `mesh` floor table that differs by one byte with `widens` false, a `cfs` floor whose core image allows less, an `install.trust` that adds a key, the empty ceiling, and a narrowing fallback policy. An acknowledger then acknowledges the widening floor by a release id, by 64 zeros, and by its envelope ids. A PEP reports `install-widened` for a set the controller never held, and the acknowledger later hands that set over and acknowledges it | the narrowing floor, the `cfs` floor and the fallback policy are offered at once, the widening floor, the trust statement and the empty ceiling are held with `dist:install-widened` open, the `mesh` table is refused as larger, the first two acknowledgements are refused and the third lets the floor be offered and its install id expected, and the last finding stays open until the hand over and then clears | H13, IS12, AF4 | P |
+| 185 | A controller is handed a narrowing `agent` floor, a widening one, a `mesh` floor table that differs by one byte with `widens` false, a `cfs` floor whose core image allows less, an `install.trust` that adds a key, the empty set of the ceiling, and a narrowing fallback policy. An acknowledger then acknowledges the widening floor by a release id, by 64 zeros, and by its envelope ids. A PEP reports `install-widened` for a set the controller never held, and the acknowledger later hands that set over and acknowledges it | the narrowing floor, the `cfs` floor and the fallback policy are offered at once, the widening floor and the trust statement are held with `dist:install-widened` open, the empty ceiling is refused with `dist:bad-format`, the `mesh` table is refused as larger, the first two acknowledgements are refused and the third lets the floor be offered and its install id expected, and the last finding stays open until the hand over and then clears | H13, IS12, AF4 | P |
 | 186 | A request the action floor allows is asked of a PEP whose active release refuses it, of a held `cfs` PEP, and of a PEP in `no-policy`, in `locked` and under the fallback policy | allowed each time with basis `floor` | AF1 | P R C |
 | 187 | With a release that refuses each, an `agent` PEP is asked for a call its floor's `policy.core` allows through the hook and through the MCP proxy, and for a host in its floor's `egress.hosts`. Its running sandbox profile is read. A `gateway` PEP whose floor allows `read` on the class of one exact route is asked to read that path, to write it, and to read a path beside it. An `xdp` PEP whose floor holds two addresses is sent a packet to one of them and one to a third | allowed each time with basis `floor` and the profile is the one compiled from the release's policy and the floor's together, then allowed, silent and silent on the gateway, and passed and left to the release on `xdp` | AF1, AF9, IS3 | P |
 | 188 | A request the action floor escalates is asked of a `cfs` PEP whose release allows it, and requests the floor refuses and cannot read are asked of a PEP with an active release, then of a PEP in `no-policy` with no fallback policy. A `mesh` PEP is asked for a request its floor does not allow | escalated with basis `floor` and the floor's cause, then the release's own answer each time, then `dist:policy-lapsed` each time, and the `mesh` floor is silent | AF2 | P R C |
@@ -2008,10 +2013,10 @@ start, at V11, at the sealing tool and at the controller.
 | 200 | A `cfs` PEP with HOLD and a fallback policy sees its release expire, and is then sent a revocation of that release | held with bit 5 set and bit 4 clear, then the fallback policy with bit 4 set and bit 5 clear and event `fallback` with `dist:revoked` | FB6, X7, X8 | P C |
 | 201 | A cut off PEP with a fallback policy holds a release until it expires, then runs a year with no message | it decides under the release until `expires`, then under the fallback policy for the whole year | FB7, X2 | P R C |
 | 202 | A PEP under its fallback policy is sent a narrower one and then a wider one, and a PEP with an active release is sent the wider one | the first decides under each at once with bit 4 still set, the wider one with event `install-widened`, and the second holds it with the same event while its release keeps deciding | FB8, IS12 | P R C |
-| 203 | An `agent` PEP with a ceiling is offered a release whose policy allows a reading the ceiling refuses, one with a host the ceiling's `egress.hosts` lacks, one that drops a name the ceiling's `agent.zones` protects, and one inside the ceiling. A `gateway` PEP with a ceiling is offered a route table that gives one path another class than the ceiling's, and one that names fewer routes. A `mesh` and a `cfs` PEP with a list are each offered a table whose body hash is on it and one off it, the `cfs` one with the listed core image and other rules, then a floor table off the list, then a list that adds that floor's hash with `widens` false and with `widens` true, then the floor again. A controller that holds each ceiling is given the same releases | `dist:above-ceiling` three times, staged, `dist:above-ceiling`, staged, then staged and `dist:above-ceiling` on each, `dist:above-ceiling` for the floor, `dist:widening-unsigned` and `install-widened` for the lists, then the floor is applied, and the controller refuses to offer the releases above | CL1, CL2, IS12 | P C |
+| 203 | An `agent` PEP with a ceiling is offered a release whose policy allows a reading the ceiling refuses, one with a host the ceiling's `egress.hosts` lacks, one that drops a name the ceiling's `agent.zones` protects, and one inside the ceiling. A `gateway` PEP with a ceiling is offered a route table that gives one path another class than the ceiling's, and one that names fewer routes. A `gateway` PEP whose ceiling refuses a path of its `admin` class without a grant is offered a release whose table leaves out the `admin` route and whose policy allows `other`, and one whose policy refuses `other` without a grant. A `mesh` and a `cfs` PEP with a list are each offered a table whose body hash is on it and one off it, the `cfs` one with the listed core image and other rules, then a floor table off the list, then a list that adds that floor's hash with `widens` false and with `widens` true, then the floor again. A controller that holds each ceiling is given the same releases | `dist:above-ceiling` three times, staged, `dist:above-ceiling`, staged, `dist:above-ceiling` at commit, committed, then staged and `dist:above-ceiling` on each, `dist:above-ceiling` for the floor, `dist:widening-unsigned` and `install-widened` for the lists, then the floor is applied, and the controller refuses to offer the releases above | CL1, CL2, IS12 | P C |
 | 204 | A release inside the ceiling is staged, a narrower ceiling it is above is applied, and the release is committed. The same with a kept release and a rollback | the staged and the kept release are still held after the ceiling is applied, then `dist:above-ceiling` at the commit and at the rollback and each is dropped | CL2, C3, RB2 | P R C |
 | 205 | A PEP with a ceiling is sent an action floor above it, a fallback policy above it, and a ceiling its held floor is above. Then it is sent a ceiling its active release is above with `widens` false, once with a fallback policy and once without. An `agent` PEP whose ceiling protects a name is asked for a call on that name that a floor rule testing `zone_reach` allows | `dist:above-ceiling` three times with nothing changed, then the ceiling is applied with event `install-applied` and no cause and the release lapses with `dist:above-ceiling`, to the fallback policy and to `no-policy`, and the floor is silent for the call | CL3, IS12, AF1 | P R C |
-| 206 | An `agent` PEP holds a ceiling whose `policy.core` defines its fields, among them an int with `min` 3 and `max` 3. It is offered a release that adds a field the ceiling does not define, one that gives the int a `max` of 4, one that makes a bool field a category, and a fallback policy that adds a field. It is sent a ceiling with a category the PEP was not built with and one whose int has no `max`. Then it is offered a release that leaves out one of the ceiling's fields and one with the ceiling's fields, and an `agent` PEP with no ceiling is offered the release with the added field | `policy:out-of-domain` six times with the held sets unchanged, then `dist:above-ceiling` and staged, and the PEP with no ceiling stages the release, judged by the domain it was built with | CL4 | P |
+| 206 | An `agent` PEP holds a ceiling whose `policy.core` defines its fields, among them an int with `min` 3 and `max` 3. It is offered a release that adds a field the ceiling does not define, one that gives the int a `max` of 4, one that makes a bool field a category, and a fallback policy that adds a field. It is sent a ceiling with a category the PEP was not built with and one whose int has no `max`. Then it is offered a release that leaves out one of the ceiling's fields and one with the ceiling's fields, and an `agent` PEP with no ceiling is offered the release with the added field | `policy:out-of-domain` six times with the held sets unchanged, then `dist:above-ceiling` and staged, and the PEP with no ceiling judges the release by the domain it was built with, so it is not out of the domain, and refuses it with `dist:bounds-missing` | CL4, IS3 | P |
 | 207 | One PEP writes a receipt for a request its release allows, one its release refuses, one the action floor allows, one the fallback policy allows and one it refuses, and a PEP with no fallback policy writes one for a request it refuses in `no-policy` | basis `release` twice, `floor`, `fallback` twice, each with the policy hash of the set that decided, then no basis and `dist:policy-lapsed` | RC1 | P R C |
 | 208 | A held PEP writes a receipt for a request its release allows and for one the action floor allows, in a receipt format with a cause field | `release` with the hold mark, then `floor` with the hold mark and `dist:floor-allowed` | RC2, RC3 | P C |
 | 209 | A cFS core run with a case for each basis, its not enacted lines and its `rates.jsonl`, whose floor changed across an `install.trust` that dropped a key, at an install threshold of 2, is verified with the authority key and the starting install key set pinned. Then with a floor receipt moved to the release's case, with a `would` line whose outcome is changed, with a rate count that skips a number, with the `install.trust` left out, with a floor case that has one signature, and with no install key pinned | verified, then refused six times | RC4, RC3, AF7 | P |
@@ -2112,7 +2117,7 @@ start, at V11, at the sealing tool and at the controller.
 | 304 | The tool is given a ceiling that lapses two `mesh` nodes with no fallback policy, then once they hold one, then with a release inside it stored at the controller, then offered to them | a warning that they refuse everything, then a warning that names their fallback policy by install `seq` and set id, then no warning and the release named as stored, then as offered | CL6, FB1 | P |
 | 305 | `prismpath dist install --kind ceiling --staged` seals a ceiling for a canary node and another node, and its rollout option reaches the controller's inbox with it. Then a staged ceiling lapses the canary node where the controller did not expect it, and `--staged` is given for a fallback policy | the canary node alone is offered it, the other node is offered it once the canary node reports it applied and a record after, then the rollout stops and the other node is never offered it, then a usage error | CL7, CL5, F3 | P |
 | 306 | A `host` and a `mesh` PEP commit a release inside their ceiling and apply a narrower ceiling the release is above, and the power is lost after the ceiling is durable and before the lapse. Each restarts, and on Python another is not restarted and ticks. A `host` PEP reconciling a commit with its runtime withdrawn is cut the same way and restarts | the release lapses with `dist:above-ceiling` at the start and at the tick, and the reconciling PEP's held release falls with `dist:above-ceiling` at the tests of C10 and is never installed. No cut leaves a release under a ceiling it is above | CL3, C10, IS12 | P R C |
-| 307 | A `host` and a `mesh` PEP whose ceiling no copy holds are sent, with `widens` false, the empty ceiling, a wider list, a narrower list whose `replaces` is the lost list's policy hash, and the lost list with `replaces` empty, then restart, then are sent the lost list naming the lost hash. Another such PEP is sent a narrower list with `widens` true. A PEP whose ceiling is lost is provisioned with an anchor that shares its install keys and restarts. The IS12 table of `install_larger.json` is replayed | `dist:widening-unsigned` four times with the ceiling still lost after the restart, then `install-applied`, then `install-widened` with `dist:install-widened`. The provisioned PEP refuses a release with `dist:install-lost` before and after the restart. Every row answers with its event and cause | IS10, IS12, AF8, OP4 | P R C |
+| 307 | A `host` and a `mesh` PEP whose ceiling no copy holds are sent, with `widens` false, an empty list, a wider list, a narrower list whose `replaces` is the lost list's policy hash, and the lost list with `replaces` empty, then restart, then are sent the lost list naming the lost hash. Another such PEP is sent a narrower list with `widens` true. A PEP whose ceiling is lost is provisioned with an anchor that shares its install keys and restarts. The IS12 table of `install_larger.json` is replayed | `dist:widening-unsigned` four times with the ceiling still lost after the restart, then `install-applied`, then `install-widened` with `dist:install-widened`. The provisioned PEP refuses a release with `dist:install-lost` before and after the restart. Every row answers with its event and cause | IS10, IS12, AF8, OP4 | P R C |
 | 308 | A withheld artifact at commit on host. A `host` PEP with a release active, and in the C core a `mesh` PEP, is offered a release whose signed release id covers a `policy.ppt` and a `policy.spiral`, and only the `policy.ppt` is staged and committed. The same table is then sent with a release id over what is staged | `dist:incomplete` and the release active before stays active, then `committed` | C2, E10 | P R C |
 | 309 | A `host` and a `mesh` PEP are sent a `policy.core` envelope sealed from a policy manifest, its `meta` naming `manifest_sha256` and `source_sha256`, and an `egress.hosts` envelope of the same release naming `manifest_sha256` and `rules_sha256` | `dist:target-mismatch` for each, after the envelope reads, since neither kind uses them | E11, V4, V5 | P R C |
 | 310 | A `host` and a `mesh` PEP are sent a `policy.core` envelope whose `meta` names `rules_sha256`, an `egress.hosts` envelope whose `meta` names `source_sha256`, and a `policy.core` envelope whose `manifest_sha256` is 63 hex digits | `dist:bad-format` each on `host`. On `mesh`, whose scanner skips `meta` (E9), `dist:target-mismatch` | E9, E11, V4, V5 | P R C |
@@ -2127,18 +2132,18 @@ start, at V11, at the sealing tool and at the controller.
 | 319 | An `xdp` swap and withdrawal fail past the deadline | floor program, then drop all | C15 | P |
 | 320 | A restart midway, and a high epoch statement | the deadline does not move | C14 | P R |
 | 321 | A commit in `contained` with and without a widening from empty | refused, then `committed` | C16 | P R |
-| 322 | A `host` and a `mesh` PEP provisioned at install trust sequence 2 with an install part hold a fallback policy or an action floor, a release and floor counts, and restart built with the domain they were provisioned with, then with another. They are then given an anchor of the new domain at install trust sequence 1, an anchor with no install part, an anchor of the new domain at 2, sent the set they held at its old `seq` and one at a new `seq`, restarted, and restarted built with the old domain again. A PEP holding a ceiling list and a release, and one whose ceiling was withdrawn with the empty set, go through the same change, and the first is sent the old ceiling at a new `seq` with `widens` false and true. A PEP whose ceiling is lost goes through two domain changes, and one whose ceiling's blobs are lost through one. A provisioning with a statement staged in the old domain is cut before and after the new record is written. A reader of an `agent` PEP's state in another process, the hook, the egress proxy, the sandbox and the floor of an agent home, and the edge of an `xdp` PEP read their install record before and after the kind is built with another domain | nothing refused, then `refused` with `dist:install-lost`, an install id of zeros, install trust sequence 0 and the counts kept, no install set held, the release still deciding and a release `dist:install-lost`. Then `dist:trust-replay`, refused, provisioned with the counts kept, the old set `dist:seq-replay`, the new one `install-widened`, a start with nothing refused, then `dist:install-lost` again. The held ceiling is lost and a release `dist:install-lost` until the old ceiling comes back, `dist:widening-unsigned` with `widens` false and `install-widened` with it true, and the withdrawn one is not lost. The lost ceiling stays lost through every change and start, every start reports it with `refused`, `dist:install-lost` and the ceiling's subject even when only its mark says so (SI7), and a release outside it is `dist:install-lost` and never commits until a ceiling at a new `seq` comes. The cut provisioning holds no old set and stages no old statement. Every reader reads the set before and none after, and the agent home's read is refused by its release with no floor receipt | P4, CL4, IS10, IS6, IS12, K4, H10, SI7 | P R C |
+| 322 | A `host` and a `mesh` PEP provisioned at install trust sequence 2 with an install part hold a fallback policy or an action floor, a release and floor counts, and restart built with the domain they were provisioned with, then with another. They are then given an anchor of the new domain at install trust sequence 1, an anchor with no install part, an anchor of the new domain at 2, sent the set they held at its old `seq` and one at a new `seq`, restarted, and restarted built with the old domain again. A PEP holding a ceiling list and a release goes through the same change, and the first is sent the old ceiling at a new `seq` with `widens` false and true. A PEP whose ceiling is lost goes through two domain changes, and one whose ceiling's blobs are lost through one. A provisioning with a statement staged in the old domain is cut before and after the new record is written. A reader of an `agent` PEP's state in another process, the hook, the egress proxy, the sandbox and the floor of an agent home, and the edge of an `xdp` PEP read their install record before and after the kind is built with another domain | nothing refused, then `refused` with `dist:install-lost`, an install id of zeros, install trust sequence 0 and the counts kept, no install set held, the release still deciding and a release `dist:install-lost`. Then `dist:trust-replay`, refused, provisioned with the counts kept, the old set `dist:seq-replay`, the new one `install-widened`, a start with nothing refused, then `dist:install-lost` again. The held ceiling is lost and a release `dist:install-lost` until the old ceiling comes back, `dist:widening-unsigned` with `widens` false and `install-widened` with it true. The lost ceiling stays lost through every change and start, every start reports it with `refused`, `dist:install-lost` and the ceiling's subject even when only its mark says so (SI7), and a release outside it is `dist:install-lost` and never commits until a ceiling at a new `seq` comes. The cut provisioning holds no old set and stages no old statement. Every reader reads the set before and none after, and the agent home's read is refused by its release with no floor receipt | P4, CL4, IS10, IS6, IS12, K4, H10, SI7 | P R C |
 | 323 | An `agent` PEP is sent a `policy.core` that declares the Context Cloud fields and reads `cc_certainty` at a value its point gives, and one that reads a value the point never gives. A `gateway` PEP is sent a `policy.core` whose rule names a method class its reading never gives, one that adds a field `tool` its reading does not have, and one that adds `zone_name` | staged, then `policy:out-of-domain` four times, each checked in the domain its own kind builds the policy in | 9.4, V11 | P |
 | 324 | The sealing tool is given a release `policy.core` that adds a field the held `agent` ceiling does not define and one with its grammar, a ceiling with a category an `agent` PEP is not built with, a fallback policy under the held ceiling that adds a field and one that does not, and with `--manifest` and `--ceiling` manifests whose rules are tighter than the ceiling, add a field and allow more, and under a ceiling whose `agent.zones` protects a name a manifest with no zone file and one whose zone file protects it. A controller that holds an `agent` ceiling, and one that holds none, is handed the release that adds a field and the one with the ceiling's grammar | `policy:out-of-domain` with nothing written, then sealed, `policy:out-of-domain` twice with nothing written, then sealed, then sealed, `policy:out-of-domain` and `dist:above-ceiling` with nothing written, then `dist:above-ceiling`, since the whole release is held as the PEP commits it, and sealed. The controller with the ceiling refuses the first with `policy:out-of-domain` and stores the second, and the one with none stores the first | CL4, CL2 | P |
 | 325 | A signed policy manifest whose rules declare the Context Cloud fields and read `cc_certainty` is sealed for `agent` and sent to an agent home that follows its stream. An `agent` PEP holding a ceiling that states those fields, and one holding a ceiling that does not, is sent the image. Two images that read `cc_certainty`, one tighter and one looser than a third, are compared with it, sent to an `agent` PEP under a ceiling that is the third, and sent with `widens` false to one whose active release is the third | sealed, the home commits the release and decides under a policy built with the Context Cloud point, the first PEP applies the ceiling and stages the image, and the second refuses it with `policy:out-of-domain`. The tighter image is not larger, staged under the ceiling and staged with `widens` false, and the looser one is larger, `dist:above-ceiling` and `dist:widening-unsigned` | 9.4, V11, CL4, W1, CL1 | P |
 | 326 | A `host` and a `mesh` PEP that hold a ceiling and a release lose both copies of their install record and their marks file (in C the install part and the anchor part on both media), then start | `refused` `dist:install-lost`, frozen, no release commits, and never a start as a PEP that held no install part | SI3, IS10, P1 | P R C |
 | 327 | A `host` and a `mesh` PEP whose ceiling was lost by a domain change lose their marks file, before and after a provisioning, then start and are sent a release outside the old ceiling | the ceiling stays lost and the release is `dist:install-lost` | SI3, IS10, P4 | P R C |
-| 328 | A `host` and a `mesh` PEP are given an older copy of their install part, and in C of the install part alone, taken while the ceiling was withdrawn, then the whole older state on every medium with its witness | `refused` `dist:install-lost` and frozen for the install part, the release outside the ceiling never commits. The whole older copy is taken, the limit SI1 names | SI1, SI3 | P R C |
+| 328 | A `host` and a `mesh` PEP are given an older copy of their install part, and in C of the install part alone, taken while a wider ceiling was held, then the whole older state on every medium with its witness | `refused` `dist:install-lost` and frozen for the install part, the release outside the ceiling never commits. The whole older copy is taken, the limit SI1 names | SI1, SI3 | P R C |
 | 329 | A `host` and a `mesh` PEP start over the state of another node of the same anchor, the install part alone and the whole state | `refused` `dist:install-lost`, frozen, every mark set | SI2, SI3 | P R C |
 | 330 | A `host` and a `mesh` PEP holding a ceiling at `seq` 2 that replaced one at `seq` 1, and a fallback policy at `seq` 3, lose every copy of their install record and are provisioned with the same install keys, then sent the old ceiling at `seq` 1 and 2, a release outside the held ceiling, and a ceiling at `seq` 3 (N2) | the sequences start at 2 and 3, the old ceilings are `dist:seq-replay`, the ceiling stays lost and the release `dist:install-lost`, then the new ceiling is `install-widened` | SI5, IS6, IS10, IS12 | P R C |
 | 331 | A `host` PEP is provisioned in a new state directory, then started over a `dist/` the group can write and over a second medium another user owns, then provisioned again | every directory 0700 and every file 0600, then locked with `dist:floor-lost` and `dist:install-lost`, then the modes set again and unlocked | SI6, Q5 | P R |
 | 332 | A `host` and a `mesh` PEP whose ceiling is lost, one whose record is lost, one locked and one held send a beat, and `prismpath dist pep status` reads the first two | beats with cause `dist:install-lost` and subject 3 and 0, `dist:floor-lost`, bit 5, each the same length as a plain beat, and status `frozen` with the lost kinds | SI7, H1, H10 | P R C |
-| 333 | A `host` and a `mesh` PEP apply a withdrawal and a fallback policy that widens, with the write after the record failing, then are sent the statement again and restarted | the set in force, then `install-widened` or `install-applied` once at the resend or the start, never a `beat` for it | SI8, SF4, IS12 | P R C |
+| 333 | A `host` and a `mesh` PEP apply the empty set of the fallback policy and a fallback policy that widens, with the write after the record failing, then are sent the statement again and restarted | the set in force, then `install-widened` or `install-applied` once at the resend or the start, never a `beat` for it | SI8, SF4, IS12 | P R C |
 | 334 | A Python `host` PEP is provisioned over a release with each file step of the provisioning failing in turn | the state is `no-policy` after the first failed step, never `active` with the runtime withdrawn | SI7, P5 | P |
 | 335 | A `host` and a `mesh` PEP make a record whose counter write fails, then restart and make another | no record sent for the first, and every counter sent is above any sent before | SI9, H3 | P R C |
 | 336 | An `agent` home and a `gateway` home that follow a stream decide under a committed release, end the session, and are verified with `prismpath agent verify`, `prismpath gateway verify` and the Rust core evidence example, then with a line changed, a root signed by another key, and an attestation the anchor's keys did not sign | the run sealed with no authority key in the home, verified by all three, then each forgery refused | SI10, RC4, K2 | P R |
@@ -2148,12 +2153,16 @@ start, at V11, at the sealing tool and at the controller.
 | 340 | An `agent` home's action floor is replaced in the middle of a session, then the hook and the MCP proxy ask it | each answered by the new floor in its own run, and the file records only answers in force | SI11, AF1 | P |
 | 341 | An `agent` home's egress floor allows a host with no rate, then its receipt cannot be written, and the MCP proxy's floor cannot be asked | the receipt names the host, then the tunnel refused and the call refused, never decided by the release unseen | SI11, AF1 | P |
 | 342 | An `agent` home that follows a stream answers a call on its action floor and ends the session, then its floor run is verified by `prismpath agent verify` and the Rust core evidence verifier, and so are copies whose attestation the authority keys signed in place of the install keys and whose statement another install key signed | the floor run sealed with the floor's install statement as its attestation and reported verified, then each copy refused | SI10, RC4 | P R |
+| 343 | A `host` and a `mesh` PEP that held a ceiling lose both copies of their install record, start, and are provisioned with an anchor carrying no install part, then sent a release outside the ceiling. A second pair lose only their install record with no ceiling held, and a PEP whose state directory is wiped while a witness on a second medium says it held a ceiling, or whose ceiling part is lost, start and are given the same anchor. A third pair hold a ceiling with the record intact, then replace it with another at a higher `seq`, and are given the same anchor each time | the first two refused at provisioning with the same refusal as for a record of another domain, the ceiling stays lost and the release outside it is `dist:install-lost` before and after a restart, never committed. The third pair provisioned each time, as P4 says | P4, CL4, SI5, IS10 | P R C |
+| 344 | A `host` and a `mesh` PEP built with a layout that labels a command field are offered a release while they hold nothing, then while they hold only a ceiling, then only an action floor, and each time are told to commit and to roll back. They then hold both and are offered the release. A `host` and a `mesh` PEP built with no such layout hold only a ceiling and are offered the release. A PEP holding both is sent the empty set of each. A PEP holding both and an active release starts with no copy of its action floor, is offered a release, told to roll back, sent a fallback policy, a ceiling and an action floor at a new `seq`, and offered the release again | `dist:bounds-missing` at staging, at commit and at the rollback each time, then staged. The PEPs with no layout stage the release. `dist:bad-format` twice with both still held. Then event `refused` with `dist:install-lost` and the floor's subject, the active release keeps deciding, the offer, the rollback and the fallback policy are `dist:install-lost`, the ceiling and the floor are applied, and the release stages | IS1, IS3, IS6, IS10, AF9 | P R C |
+| 345 | A `host` and a `mesh` PEP hold an action floor table, a ceiling that lists it and the release, and the release active. Each is sent a bound pair, a floor of another table and a ceiling that lists only that table, the ceiling first, and another PEP the floor first. Each set alone is sent to a third PEP. The pair is applied again on a PEP cut by a power loss after every count of writes of its apply in turn, and a pair whose ceiling does not list its floor is sent. An `agent` PEP holding bounds over one field set and an active release is sent a pair over another field set. Another PEP stages the floor of a pair and starts with no copy of its ceiling, then is sent the pair's ceiling, and a fourth does the same with a ceiling not signed as a widening | the first set of a pair `staged`, then both applied, the ceiling's `install-widened` first and then the floor's, and the active release lapses with `dist:above-ceiling`. Each set alone is `dist:above-ceiling`, or staged and never applied when it names a pair. After each cut the PEP starts holding both old sets or both new ones. The pair whose ceiling does not list its floor is `refused` with `dist:above-ceiling` for both, with nothing applied. The `agent` PEP applies its pair the same way and then stages a release over the new field set. The pair whose PEP lost its ceiling is applied the same way and the ceiling is held again, before and after a restart. Sent with a ceiling not signed as a widening it is refused, both members with `dist:widening-unsigned`, and the ceiling stays lost | IS16, IS4, IS6, CL3, SI4, IS10 | P R C |
 | 346 | An `agent` PEP whose zone protects a function is asked for an Edit to a function the protected one calls, and for an Edit to a function that calls the protected one | `zone_reach` `protected` for both, never `none`, and each escalated by `agent_default` | AF1 | P |
 | 347 | An `agent` PEP whose zone protects a function is asked for an Edit that adds a call to it inside a function that reached nothing before the edit | `zone_reach` `protected` from the edit's own text, never `none`, and escalated | AF1 | P |
 | 348 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` with one unresolved call in its reach | `zone_reach` `unknown`, never `none`, and escalated | AF1 | P |
 | 349 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` and one other engine disagrees with a call in its reach | `zone_reach` and `cc_certainty` `unknown`, `cc_engine_disagreement` 1 with the disagreeing engine in the evidence, and escalated | AF1 | P |
 | 350 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` with no second engine, under `policy.cc_engine_agreement` 2 and then 1 | `zone_reach` `unknown` and escalated under 2, then `none` and allowed under 1 | AF1 | P |
 | 351 | An `agent` PEP answers `no` for a file from its cache, then the file changes on disk and is not indexed again | `none` from the cache, then `unknown` for the changed file, never the cached `none` | AF1 | P |
+| 352 | A `host` and a `mesh` PEP built with a layout that labels a command field and one built with none hold no ceiling and are sent a fallback policy, asked for a request no release decides, sent a ceiling and the fallback policy again, and asked again. A PEP that holds an action floor and no ceiling is asked for a request the floor allows, then holds a ceiling and is asked again. A PEP that holds a fallback policy from before this rule and no ceiling is asked for a request no release decides, and is started again or lapses. An `agent` home that holds an action floor, a fallback policy from before this rule and no ceiling is asked through its hook, its floor, its egress floor hosts, its sandbox floor image and its committed release, then holds a ceiling and is asked again. An `xdp` PEP that holds an action floor and no ceiling is sent a packet to the floor's address, then is sent a ceiling and the packet again | `dist:bounds-missing` with the fallback's subject and nothing held, plain refusal with no basis, the ceiling `install-applied` and the fallback policy `install-widened`, then basis `fallback`. Plain refusal with no basis, then basis `floor`. Plain refusal with no basis, and the runtime is withdrawn to nothing. The hook does not allow, the floor is silent, no floor host and no floor image, and no committed release, then the floor allows with basis `floor`, its host and image are read, the committed release is the fallback set and the hook allows. The packet is dropped, then the ceiling's apply loads the floor and the packet passes by it | IS3, AF1, FB1, X3 | P R C |
 
 Cases 311 to 321 are specified and not yet built. Cases 346 to 351 are what reaching a zone means (AF1). Cases 326 to 341 are the state integrity of section 21.8, and each
 stays on the open list until every implementation its row names has its tests. The trace test keeps them on an open cases list that only shrinks, and a case leaves it when every implementation its row names has tests for it.
@@ -2167,14 +2176,18 @@ the bounds that resource runs within, and the policies of the process owners dec
 This section defines three bounds. The action floor is what is always allowed, or always sent to a
 person. The fallback policy is what a PEP decides under when it has no release. The ceiling is what no
 release may allow. The engineer signs all three with install keys, all three are per target, and nothing
-the authority signs changes any of them. Every target kind may have them, and a PEP that has none refuses
-as before.
+the authority signs changes any of them. Every target kind has them. A PEP takes no release until it holds
+an action floor and a ceiling (IS3), and one that holds no fallback policy refuses as before.
 
 The owner decided these on 2026-11-23, and the rules below carry them out. Every kind takes install
 statements. An install statement can change over the transport on a stream whose install threshold is 2
 or more, and only by provisioning otherwise. A widening of an install set stands out and is acknowledged.
 A floor allow records what the release would have decided, and the engineer may sign a rate for it. The
 fallback policy decides while a PEP is `locked`. A cFS core run has one case per basis.
+
+The owner decided on 2026-12-04 that a policy cannot be checked as inside its bounds unless the PEP holds
+both an action floor and a ceiling. So a PEP refuses every release until it holds both, neither can be
+withdrawn, and losing either one freezes the PEP. The fallback policy stays optional (IS3, IS6, IS10).
 
 This section leans on the reading domain and the table order of section 9.4 and on cause 160,
 `policy:out-of-domain`, which the widening change brought.
@@ -2197,13 +2210,15 @@ the set. For the list of a ceiling (CL1) `policy_sha256` is the SHA-256 of the l
 engineer's own count and has nothing to do with the floor of section 6. Any other value is
 `dist:bad-format`. An install set is every statement that shares the install kind, the stream, the `seq`
 and the release id, and it holds exactly the artifacts IS3 gives its kind. The one exception is the
-empty set, a single statement whose `as` is `none`, whose body is empty and whose `policy_sha256` is 64
-zeros. It withdraws the set of its install kind (IS6). The set id is the SHA-256 of the envelope ids of
+empty set of the fallback policy, a single `install.fallback` statement whose `as` is `none`, whose body
+is empty and whose `policy_sha256` is 64 zeros. It withdraws the fallback policy (IS6). An action floor
+and a ceiling have no empty set, and an `install.floor` or an `install.ceiling` whose `as` is `none` is
+`dist:bad-format` at the PEP, the sealing tool and the controller. The set id is the SHA-256 of the envelope ids of
 the set, sorted, as raw bytes. It covers `meta`, which the release id does not, so it is the name a
 record and an acknowledgement use for a set (H10, H13). The `meta` of an install kind also carries the members section 3 gives the artifact that `as` names,
 such as `fields`, `counts`, `wcet_cycles`, `qualification` and `packing` for a `policy.ppt` and
 `flow_sha256`, `names_sha256` and `qualification` for a `net.edge`, because the check of that artifact
-reads them. Every reader reads `as`, `layout`, `command`, `rate` and `answer_rate` of an install kind, the `mesh` and
+reads them. Every reader reads `as`, `layout`, `command`, `rate`, `answer_rate`, `pair_seq` and `pair_release` of an install kind (IS16), the `mesh` and
 `cfs` readers too, and those two skip the rest as E9 says.
 
 **IS2.** An install statement is signed by install keys, which are the keys a PEP holds in the role
@@ -2217,8 +2232,20 @@ is an install statement signed only by authority keys. No key is ever held in bo
 anchor that holds one key in both roles, or whose install key is the PEP's instance key, is refused at
 provisioning, as K2 refuses its like.
 
-**IS3.** Every target kind takes install statements. A PEP may hold an action floor, a fallback policy
-and a ceiling, any of them or none, and one that holds none keeps plain refusal (X3). The form follows
+**IS3.** Every target kind takes install statements. A PEP holds an action floor and a ceiling, and may
+hold a fallback policy. Until it holds both an action floor and a ceiling it refuses every release, at
+staging once V1 passes, at commit and at a rollback, with `dist:bounds-missing`, and a release it already
+runs keeps deciding. A PEP whose layout labels no command field cannot hold an action floor (AF9), so it
+needs only a ceiling, because a floor rule there could name no one action. The rule covers the fallback
+policy and the action floor too. Until a PEP holds a ceiling, or knows the one it held is lost (IS10), it
+refuses a fallback set and an install change statement of one with `dist:bounds-missing`, a fallback policy
+it holds does not decide and an action floor it holds allows and escalates nothing, so it keeps plain refusal
+(X3). A PEP whose layout labels no command field still needs its ceiling for this. Every decider that reads the
+PEP's state from another process holds to the same rule, the `agent` hook, its egress and MCP proxies and its
+sandbox profile, the `gateway` and the `xdp` edge, and the runtime is never handed a fallback policy that does
+not decide. On `xdp` the edge loads a held action floor only once the first ceiling is applied, and that apply is
+its runtime step. A PEP with no fallback
+policy keeps plain refusal (X3). The form follows
 the kind. A set for `host` is a `policy.ppt`, with a `policy.spiral` when it declares packing. A set for
 `agent` is a `policy.core` and an `egress.hosts`, with an `agent.zones` when zones are declared. A set
 for `gateway` is a `policy.core` and a `gateway.routes`. A set for `xdp` is a `policy.core`, a
@@ -2255,19 +2282,20 @@ kind, or to the trust bound for a policy list and an `install.trust` (E6). V6 ap
 has a clock, and an install statement never raises the time floor (T1, V13), so install keys cannot
 expire a release. V7 does not apply, because the authority's revocation list is never read against an
 install kind (IS7). V8 is IS6, or IS11 for an `install.trust`. V10 holds the statements of one set to one
-stream, `seq`, policy hash, release id, `replaces`, `widens` and `rate` (`dist:incomplete`). V11 is the
+stream, `seq`, policy hash, release id, `replaces`, `widens`, `rate` and pair (IS16) (`dist:incomplete`). V11 is the
 check section 3 gives the artifact that `as` names, with a derived artifact compiled from the other
 bodies of its own set, then the narrowness of an action floor (AF9), and then the ceiling (CL3). The
-empty set has no check beyond IS1. V12 is IS12. On `mesh` and `cfs` the C core checks an
+empty set of the fallback policy has no check beyond IS1. V12 is IS12. On `mesh` and `cfs` the C core checks an
 install statement in the one pass it checks any sealed envelope in, and the one new format it reads is
 the bounded canon/2 list of a policy list or an `install.trust`, which is the shape of a revocation list.
 
 **IS6.** A PEP keeps one install sequence for each of its action floor, its fallback policy and its
 ceiling, and nothing lowers one. It takes a set only at a `seq` above the one it holds for that install
 kind. A lower `seq`, or the same `seq` with another set id, is `dist:seq-replay`, and the same statement again
-changes nothing. The empty set (IS1) at a higher `seq` withdraws the held set of its kind, and the PEP
-then holds none of that kind at that `seq`. That is how the engineer withdraws an action floor, a
-fallback policy or a ceiling, and how a superseded set is kept from coming back to a PEP that took it. The numbers need
+changes nothing. An action floor and a ceiling are replaced at a higher `seq` and never withdrawn. The
+empty set of the fallback policy (IS1) at a higher `seq` withdraws the held fallback policy, and the PEP
+then holds none at that `seq`. A newer set is how a superseded set is kept from coming back to a PEP that
+took it. The numbers need
 not be consecutive, since each set replaces the one before whole. A provisioning follows the same rule,
 and one that brings no set of an install kind leaves the held one in place. The anchor carries the
 install trust sequence its install keys stand at (P4). A provisioning whose install trust sequence is
@@ -2315,12 +2343,18 @@ as the end of this rule says. At every start the PEP checks that each held state
 install record names and that each body has the signed hash. It does not check the signatures again,
 since a key retired later does not remove what it signed (AF3). A PEP may keep more than one copy of a
 statement and uses the first copy that passes. When none passes, the set is lost. The PEP reports event
-`refused` with `dist:install-lost` and leaves the set out of its install id (H10). A lost action floor or
-fallback policy leaves the PEP deciding as one that never had it. A lost ceiling does not fail open. The
-PEP keeps the release it has, which was inside the ceiling when it was committed, and stages, commits
-and rolls back nothing, with `dist:install-lost`, until it holds a ceiling again. While the ceiling is lost the action floor and the fallback policy are frozen too. The PEP takes no
-install set but a ceiling, since it has nothing to hold one inside. It knows it had a ceiling by a mark
-in its anchor part, beside the mark of IS9. A PEP with no copy of its install record that reads, or whose witness does not hold the copy it reads (SI3),
+`refused` with `dist:install-lost` and leaves the set out of its install id (H10). A lost
+fallback policy leaves the PEP deciding as one that never had it. A lost action floor or a lost ceiling
+does not fail open. The PEP keeps the release it has, which was inside both when it was committed, and
+stages, commits and rolls back nothing, with `dist:install-lost`, until it holds the lost one again. While
+the ceiling is lost the action floor and the fallback policy are frozen too, and the PEP takes no install
+set but a ceiling, since it has nothing to hold one inside. While only the action floor is lost the
+fallback policy is frozen, and the PEP takes no install set but an action floor or a ceiling. It knows it
+had a ceiling by a mark in its anchor part, beside the mark of IS9, and it had an action floor when its
+install sequence for the action floor is above 0 and it holds none, since nothing withdraws one (IS6). No provisioning
+clears the ceiling mark, one whose key set shares no key with the old one included, so a record lost after such a
+provisioning still reads as a lost ceiling. That provisioning itself starts the install sequences again under the
+new keys (IS6), so the first ceiling it is then sent is a first ceiling (IS12). A PEP with no copy of its install record that reads, or whose witness does not hold the copy it reads (SI3),
 holds no install set, reports `dist:install-lost`, takes no install statement by message and no release
 until it is provisioned, and keeps deciding under the release it has. A PEP never decides under a body it
 cannot verify.
@@ -2360,8 +2394,7 @@ policy widen. A looser `rate` or a removed one widens, and every PEP can compute
 answers a PEP would give after the overlay of AF1, so a floor that overrides a zone the one before did
 not is larger whatever else it drops. A list that holds a hash the one before did not is larger, and a
 small PEP compares two lists itself. A first ceiling
-does not widen, a ceiling that allows more does, and so does the empty ceiling (IS6). The empty floor
-and the empty fallback policy do not widen. A PEP that can decide computes all of it, and refuses a set
+does not widen and a ceiling that allows more does. The empty fallback policy does not widen. A PEP that can decide computes all of it, and refuses a set
 it computes as larger whose `widens` is `false` with `dist:widening-unsigned`. A PEP that cannot decide,
 which is `host`, `mesh` and `cfs`, takes `widens` `false` only when `replaces` is the policy hash of the
 set it holds, and refuses any other with `dist:widening-unsigned`. A `host` and a `mesh` PEP also
@@ -2372,12 +2405,11 @@ and the controller (H13). On `host` and `mesh` an install change statement stand
 for the table of an action floor or a fallback policy (IS14, IS15). A widening is a set that extends or
 enlarges what the PEP allows, and only that. A set that widens is applied on its install signatures with event
 `install-widened` and cause `dist:install-widened`. Every other set is applied with event `install-applied`.
-So a narrower ceiling is no widening, a ceiling that holds a hash the one before did not is one, and so is the
-empty set of the ceiling, which removes the bound. A ceiling that the PEP's active release is above narrows, and
+So a narrower ceiling is no widening and a ceiling that holds a hash the one before did not is one. A ceiling that the PEP's active release is above narrows, and
 it is applied with event `install-applied` whatever lapses after it. The release then lapses as CL3 says, and the
 `lapsed` or `fallback` record that follows names `dist:above-ceiling`, so the lapse stands out on its own. A PEP
 whose ceiling is lost (IS10) cannot tell what the lost one allowed. Every ceiling it is sent then counts as
-larger, the empty one and a narrower one too, except a resend whose bodies are byte for byte the ones the install
+larger, a narrower one too, except a resend whose bodies are byte for byte the ones the install
 record names for the lost set. That resend is taken with `widens` `false` only when its `replaces` is the policy
 hash the record names for the lost set, on every kind. Any other ceiling needs `widens` `true` and stands out. The
 PEP keeps the lost set named in its record until a ceiling replaces it, and a provisioning that keeps the install
@@ -2447,6 +2479,35 @@ and no more, which is the trust IS12 already gives them on `cfs`. A PEP reached 
 would not bear out applies it unseen by any event, and what shows it is its install id, which the controller does
 not expect (H12).
 
+**IS16.** A bound pair. An action floor and a ceiling may be sent together as one signed change, a bound pair.
+The owner decided on 2026-12-04 that this is how a PEP of `agent`, `gateway` or `xdp` moves to another field set,
+since a floor needs a ceiling it is inside and a ceiling must hold the held floor (CL1, CL3), so neither can move
+first. Every kind takes a pair. Every statement of the pair's ceiling carries in its `meta` `pair_seq` and
+`pair_release`, the `seq` and the release id of the pair's floor, and every statement of the floor carries those of
+the ceiling. Both members or neither are there, they are on no other install kind, and anything else is
+`dist:bad-format`. V10 holds them alike across the statements of a set.
+
+1. The PEP stages each set of a pair as IS4 stages a set, and a set of a pair is never applied alone. V11 holds the
+   floor of a pair to AF9 and leaves its scope check of CL4 and its ceiling check of CL3 for the apply. When both
+   sets are whole and each names the other, the PEP applies the two as one unit or neither.
+2. At the apply each set is held to IS6 against its own install sequence, to IS10 as if it came alone, and to IS12
+   against the set of its kind it replaces. The ceiling is held to the held fallback policy and the floor to the
+   pair's ceiling (CL3, CL4), never to the held ones. When either is refused, both are dropped and each reports
+   `refused` with that cause. A pair that becomes whole while the ceiling is lost is applied when its ceiling is
+   signed as a widening and its floor is inside that ceiling, and it restores the lost ceiling (IS10). By message only a
+   pair whose floor was staged before the loss can become whole that way, since a floor sent while the ceiling is lost is
+   `dist:install-lost` (IS10), so a pair sent whole after the loss leaves its ceiling staged and never applied.
+3. One write of the install record names both sets and both install sequences, with both owed events (SI4, SI8).
+   So at every step, a power cut included, the PEP holds both old sets or both new ones, and never a floor outside
+   its ceiling. The ceiling's event comes first, then the floor's, each the one IS12 gives it.
+4. A release the PEP runs that is outside the new ceiling lapses as CL3 says, and a staged or a kept one is held to
+   it by CL2.
+
+A set at a higher `seq` of either kind replaces the staged set of its kind as IS4 says, and a set of a pair whose
+partner can no longer come stays staged until it is replaced. The sealing tool writes a pair and holds the floor to
+the pair's ceiling before it signs, and a controller holds the floor of a pair to the pair's ceiling and not to the
+one it holds for the stream.
+
 ### 21.2 The action floor
 
 **AF1.** A PEP that holds an action floor asks it first on every request, in every state. Each part of
@@ -2513,8 +2574,8 @@ of an `agent`, has only the allow.
 **AF3.** The action floor never lapses. It has no expiry. Nothing the authority signs reaches it (IS7), a
 lost floor of section 6 does not take it (IS10), an install key retired later does not remove it (IS11),
 and no unsigned message changes it (IS4). A failed runtime step does not take it, since a withdrawal
-installs it (C10). Only the engineer changes it, with an install set or the empty set at a higher
-`seq`, or with a provisioning (IS6, IS13).
+installs it (C10). Only the engineer changes it, with an install set at a higher `seq` or with a
+provisioning, and nothing withdraws it (IS6, IS13).
 
 **AF4.** A release cannot narrow the action floor and is never checked against it. A release that refuses
 what the action floor allows is staged and committed under the rules it would meet with no action floor,
@@ -2693,7 +2754,9 @@ inside it when the release is not larger than the ceiling by section 9.4. That m
 reading domain is treated more permissively, the hosts and the addresses are subsets, and every name the
 ceiling protects is protected. A route table is inside the ceiling when the ceiling's table gives every
 path of every route the same class, which lets a release or an action floor name fewer or narrower
-routes. An action floor holds no `agent.zones`, so it is compared on its policy and its hosts alone, and it
+routes. A path such a table leaves to `other` is still the ceiling's class at the ceiling, so the set's policy
+answers `other` no more permissively than the ceiling's policy answers each class whose routes the set's table
+does not fully cover. An action floor holds no `agent.zones`, so it is compared on its policy and its hosts alone, and it
 never reaches a name the ceiling protects (AF1). On `cfs` the app cannot walk the order section 9.4 gives
 a `cfs.table`, so `cfs` is with the kinds that take a list. For a kind that cannot decide, which is `host`,
 `mesh` and `cfs`, the ceiling is one statement whose `as` is `policy.list` and whose body is this canon/2
@@ -2724,7 +2787,8 @@ same check before a release is sealed or offered, on every kind.
 
 **CL3.** Everything a PEP decides under is inside its ceiling. An action floor or a fallback policy that
 is not inside the held ceiling is refused with `dist:above-ceiling` (IS5), and so is a ceiling that the
-held action floor or fallback policy would be above. The engineer narrows those first. A ceiling that the
+held action floor or fallback policy would be above. The engineer narrows those first, or sends the floor and the
+ceiling as a bound pair (IS16). A ceiling that the
 active release is above is applied, and the release then lapses with `dist:above-ceiling` as it would
 under R5. The checks every entry point, every tick and every start run hold the active release to the held
 ceiling as they hold it to R5, so a power loss after the ceiling is durable and before the lapse still lapses
@@ -2745,15 +2809,16 @@ an `xdp` PEP among them, so no floor of the old domain answers. The PEP keeps th
 install and operator keys, its retired ids, its install trust sequence and its install sequences, so the
 provisioning that follows is held to IS6 and K4 as any provisioning over a held record is. A set it dropped
 is forgotten, its set id and envelope ids too, so no write of the record names it again and it comes back
-only at a new `seq`. The same set at its old `seq` is `dist:seq-replay`. A kind the empty set withdrew stays
-withdrawn. A ceiling it held, or had lost already (IS10), stays lost through any number of later domain
+only at a new `seq`. The same set at its old `seq` is `dist:seq-replay`. A fallback policy the empty set withdrew
+stays withdrawn. A ceiling it held, or had lost already (IS10), stays lost through any number of later domain
 changes and starts until a ceiling at a new `seq` is applied, or a provisioning whose key set shares no key
 with the held one starts the install sequences again (IS6). The ceiling that comes back widens, since nothing
 of the dropped one is known. Nothing staged in the old domain is staged after the change, and the provisioning
 writes that nothing is staged before it writes the new record, so no cut between the two brings a staged
 statement back. Only a provisioning with an anchor whose install part names the
 PEP's own domain replaces the record, and one with no install part is refused while the record is of another
-domain. So the
+domain, while the install record is lost, or while the ceiling is lost, whether or not any set is held (P4, SI5).
+So the
 domain a PEP decides in is the one the engineer installed it with. On a kind that can decide, the
 engineer writes the ceiling's `policy.core` with the grammar the PEP may be sent, and the owner decided
 on 2026-11-25 that it states that grammar explicitly. Its `fields` define every field a release or an
@@ -2787,7 +2852,7 @@ the new ceiling is above, as the release the controller expects of each PEP of t
 many PEPs run it. The tool reads this from the controller's state and never writes it. When it has no state, or
 the state serves no PEP of the target on the stream, or a PEP runs a release whose bodies the state does not hold,
 the preview says the fleet or that PEP is unknown, and unknown is never counted as nothing lapsing. A ceiling that
-lapses nothing shows zero. The tool signs any ceiling, the empty set and a widening ceiling too, only on the
+lapses nothing shows zero. The tool signs any ceiling, a widening one too, only on the
 engineer's yes, at the terminal or with `--yes`, and without one it writes nothing.
 
 **CL6.** For each PEP the ceiling would lapse, the preview looks for a release inside the new ceiling that an
@@ -2908,7 +2973,7 @@ install keys as the threshold can do there, what a controller can do with none, 
 |---|---|---|
 | Fewer install keys than the threshold | Nothing | Sign anything a PEP takes |
 | Install keys at the threshold | Replace the action floor and the fallback policy of every PEP on the stream, inside the held ceiling, and the floor only as narrow as AF9 holds it | Sign a release, a widening statement, a revocation or a rotation (IS2) |
-| | Widen or withdraw the ceiling, and then widen the rest | Add, retire or revoke an authority key, or change the trust sequence or the floor of section 6 (IS7) |
+| | Widen the ceiling, and then widen the rest | Add, retire or revoke an authority key, or change the trust sequence or the floor of section 6 (IS7) |
 | | Sign an install `seq` so high that the engineer's own sets cannot follow | Move the time floor, and so expire a release (IS5) |
 | | Replace the install key set and lock the engineer out, or enroll an operator key and answer the floor's escalations | Make a PEP originate an action. A wider floor answers only what is proposed to the PEP (FB4) |
 | | Sign a ceiling that lapses every release, an empty list for one, and a fallback policy inside it that then decides everything | Change what a PEP holds unseen. Every change gives a new install id in every record (H10) |
@@ -2925,7 +2990,7 @@ ceiling, the narrowness of AF9 and the record that shows it.
 
 The authority cannot undo any of it, by design. The recovery from stolen keys is a provisioning by the
 engineer with a new and disjoint install key set (IS6). The guard against a superseded set is a newer
-set or the empty set at a higher `seq`, which keeps it from every PEP that took one, and the guard
+set at a higher `seq`, which keeps it from every PEP that took one, and the guard
 against a withheld one is the state record, which shows the engineer what each PEP holds.
 
 ### 21.8 State integrity
@@ -2984,8 +3049,10 @@ copies of the record, then the witness again with `prior` empty. A mark is writt
 file. So a write that does not take leaves a record the witness names, and a start finds the PEP as it was or as it
 became. The second witness write that does not take leaves `prior` named until the next write.
 
-**SI5.** A provisioning over a record no copy of which is taken. It is refused with `dist:trust-replay` when its
-install trust sequence is below the witness's `install.trust` floor. Each install sequence of the record it leaves
+**SI5.** A provisioning over a record no copy of which is taken. An anchor with no install part is refused while the
+install record is lost or the ceiling is lost, whether or not any set is held, with the same refusal as for a record
+of another domain (P4, CL4). A PEP whose record and ceiling read takes it as P4 says. A provisioning with an install
+part is refused with `dist:trust-replay` when its install trust sequence is below the witness's `install.trust` floor. Each install sequence of the record it leaves
 starts at the witness's floor of its kind, not at 0, whatever key set it brings. So a set the old keys signed at or
 below the floor is `dist:seq-replay`, a superseded ceiling or fallback policy never applies again, and a ceiling the
 mark says was held stays lost until a ceiling at a higher `seq` arrives (IS10, IS12). A key set that shares no key with
@@ -3004,11 +3071,12 @@ by the firmware and by the cFS deployment.
 `dist:install-lost` and the set's subject, a ceiling lost only by its mark too, and a lost record with subject 0. A
 `beat` of a PEP whose record or ceiling is lost carries cause `dist:install-lost`, and its type 3 entry carries the
 subject of the lost kind, 3 for a ceiling and 0 for a lost record. A `beat` of a locked PEP carries its lock cause,
-`dist:floor-lost` or in C `dist:save-failed`. A held PEP sets bit 5 as before (H8). These are the cause byte and the
+`dist:floor-lost` or in C `dist:save-failed`. A `beat` of a provisioned PEP that has never held the bounds it
+needs (IS3), in Python and Rust, carries cause `dist:bounds-missing`. A held PEP sets bit 5 as before (H8). These are the cause byte and the
 subject byte every record already has, so a frozen or held report adds no field and no byte, and a beat keeps its
 size. The fixed size beat of the contested profile (B-0024) carries the same two bytes in its padded slot, and its H19
 count field counts these records as it counts any other. `prismpath dist pep status` shows an `install` member with
-`frozen`, `record_lost`, `ceiling_lost`, the lost kinds and the install id. A Python provisioning withdraws the
+`frozen`, `bounds_missing`, `record_lost`, `ceiling_lost`, the lost kinds and the install id. A Python provisioning withdraws the
 runtime and then clears the releases it held in memory before any file step, as Rust does, so a file step that fails
 leaves `no-policy`, never `active` with the runtime withdrawn.
 
@@ -3054,4 +3122,4 @@ Evidence layer and are held as any run's receipts are. These rules apply.
 6. Every egress floor receipt names its host. A floor that cannot be asked or whose receipt cannot be written refuses
    the call it was asked about, in the egress proxy and in the MCP proxy. It is never silent.
 
-Cases 326 to 342 test this part.
+Cases 326 to 343 test this part.

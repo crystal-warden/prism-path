@@ -10,6 +10,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Optional
 
 import pytest
 
@@ -34,9 +35,24 @@ H = canon.sha256_hex
 HDR = rd.GRANT_HEADER
 DEMO = gcli.DEMO_POLICY.read_bytes().rstrip(b"\n")
 ROUTES = rd.Routes.load(gcli.DEMO_ROUTES).canonical()
-# the same table with /admin/* read as orders, so a read of /admin/... needs no grant under the demo policy
+# the demo table with no /admin/* route, so a read of /admin/... is `other` and needs no grant under the demo policy.
+# A release over it is inside a ceiling over the demo table only when its answer for `other` is not more permissive
+# than the ceiling's answer for `admin` (CL1), as it is under the ceiling that allows every reading
+FEWER = rd.Routes.from_doc({"routes": [{"match": "/api/orders/*", "class": "orders"}]}).canonical()
+# the same table with /admin/* read as orders, which gives a path another class than the demo table does
 OPEN = rd.Routes.from_doc({"routes": [{"match": "/admin/*", "class": "orders"},
                                       {"match": "/api/orders/*", "class": "orders"}]}).canonical()
+
+
+FIELDS = canon2.loads(DEMO)["fields"]
+FLOOR_ROUTES = rd.Routes.from_doc({"routes": [{"match": "/api/orders/bounds", "class": "orders"}]}).canonical()
+FLOOR_BODIES = {"policy.core": _dist.core_over(FIELDS, _dist.equal(path_class="orders", method_class="read")),
+                "gateway.routes": FLOOR_ROUTES}
+
+
+def ceiling_bodies(routes: bytes = ROUTES) -> dict:
+    """The bodies of a gateway ceiling that allows any reading of the demo policy's fields over `routes` (CL1)."""
+    return {"policy.core": _dist.core_over(FIELDS, _dist.allow_all(FIELDS)), "gateway.routes": routes}
 
 
 def _read(point, signed):
@@ -69,8 +85,18 @@ class GatewayHome(_dist.Point):
     routes: bytes = ROUTES
     authorities: list = field(default_factory=lambda: ["A", "B"])
 
+    bound_routes: bytes = ROUTES                   # IS3: the route table of the ceiling it is provisioned with
+    bound_ceiling: Optional[dict] = None           # IS3: the bodies of that ceiling, by default `ceiling_bodies`
+    bound_floor: Optional[dict] = None             # IS3: the bodies of its action floor, by default FLOOR_BODIES
+
     def adapter(self):
         return GatewayHomeAdapter(self.state_dir)
+
+    def bound_sets(self) -> list:
+        """IS3: a ceiling that allows any reading of the demo policy's fields over `bound_routes`, and an action floor
+        that allows a read of one exact route no test asks for (AF9)."""
+        return (self.install_set("install.ceiling", self.bound_ceiling or ceiling_bodies(self.bound_routes), 1)
+                + self.install_set("install.floor", self.bound_floor or FLOOR_BODIES, 1, widens=True))
 
     def __post_init__(self):
         self.state_dir.mkdir(parents=True, exist_ok=True)
@@ -126,10 +152,10 @@ def test_case_059_a_changed_route_table_is_larger_on_a_gateway_pep(gw):
     """case_059: W1, the gateway half (the agent half is in test_distribution_widening.py). Any change of the route
     table is larger, so a release that changes it without a widening statement is refused, and with one it commits.
     The same table again is not larger."""
-    assert gw.stage_routes(DEMO, 2, OPEN).cause == "dist:widening-unsigned"
+    assert gw.stage_routes(DEMO, 2, FEWER).cause == "dist:widening-unsigned"
     assert gw.stage_routes(DEMO, 3, ROUTES).event == "staged"
-    assert gw.release(DEMO, 4, routes=OPEN, froms=[H(DEMO)])[-1].event == "committed"
-    assert gw.pep.active.bodies["gateway.routes"] == OPEN
+    assert gw.release(DEMO, 4, routes=FEWER, froms=[H(DEMO)])[-1].event == "committed"
+    assert gw.pep.active.bodies["gateway.routes"] == FEWER
 
 
 def test_the_gateway_row_needs_its_route_table_and_reads_it_as_the_gateway_does(gw):
@@ -237,7 +263,7 @@ def test_a_running_gateway_follows_a_revocation_a_route_change_and_an_expiry(gw,
         assert len(agent_home.take_readings(gw.state_dir)) == 2                     # for the PEP's heartbeat (H5)
         gw.revoke(1, envelopes=[doc["grant_id"]])
         assert g.request("GET", "/admin/users", headers={HDR: value})[0] == 403
-        assert gw.release(DEMO, 2, routes=OPEN, froms=[H(DEMO)])[-1].event == "committed"
+        assert gw.release(DEMO, 2, routes=FEWER, froms=[H(DEMO)])[-1].event == "committed"
         assert g.request("GET", "/admin/users")[0] == 200
         monkeypatch.setattr(agent_home.onion_home, "clock", lambda: EXPIRES)                   # no file changed, only the time
         status, _headers, body = g.request("GET", "/api/orders/7")
@@ -246,7 +272,7 @@ def test_a_running_gateway_follows_a_revocation_a_route_change_and_an_expiry(gw,
         g.close()
         up.close()
     lines = receipts(gw.state_dir)
-    assert [line["routes_sha256"] for line in lines] == [H(ROUTES)] * 3 + [H(OPEN)]
+    assert [line["routes_sha256"] for line in lines] == [H(ROUTES)] * 3 + [H(FEWER)]
     assert [line.get("grant", {}).get("grant_id") for line in lines] == [None, doc["grant_id"], doc["grant_id"], None]
 
 
@@ -302,7 +328,10 @@ def test_a_gateway_floor_allows_one_exact_route_and_method_and_is_silent_beside_
     from prismpath.distribution import floor
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
     point = GatewayHome(tmp_path / "gateway", install_keys=["N1", "N2"], install_threshold=2)
-    assert point.release(DEMO, 1)[-1].event == "committed"
+    ledger = rd.Routes.from_doc({"routes": [{"match": "/admin/*", "class": "admin"}, {"match": "/api/orders/*",
+                                                                                      "class": "orders"},
+                                            {"match": "/ledger/today", "class": "ledger"}]}).canonical()
+    assert point.send(point.install_set("install.ceiling", ceiling_bodies(ledger), 1))[-1].event == "install-applied"
     fields = canon2.loads(DEMO)["fields"]
 
     def core(*rules):
@@ -319,6 +348,7 @@ def test_a_gateway_floor_allows_one_exact_route_and_method_and_is_silent_beside_
     sent = point.send(point.install_set("install.floor", {"policy.core": core(allow), "gateway.routes": routes}, 3,
                                         widens=True))
     assert sent[-1].event == "install-widened"
+    assert point.release(DEMO, 1)[-1].event == "committed"
     reading = {"http_reading_version": 1, "method_class": "read", "body_class": "none", "content_class": "none",
                "query": "none", "grant": "none"}
 
@@ -334,10 +364,37 @@ def test_case_203_a_gateway_route_table_is_held_inside_the_ceiling(tmp_path, mon
     another class than the ceiling's with `dist:above-ceiling`, and stages one that names fewer routes."""
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
     point = GatewayHome(tmp_path / "gateway", install_keys=["N1", "N2"], install_threshold=2)
-    assert point.release(DEMO, 1)[-1].event == "committed"
-    ceiling = point.install_set("install.ceiling", {"policy.core": DEMO, "gateway.routes": ROUTES}, 1, widens=False)
+    ceiling = point.install_set("install.ceiling", ceiling_bodies(ROUTES), 1, widens=False)
     assert point.send(ceiling)[-1].event == "install-applied"
+    assert point.send(point.install_set("install.floor", FLOOR_BODIES, 1, widens=True))[-1].event == "install-widened"
+    assert point.release(DEMO, 1)[-1].event == "committed"
     assert point.stage_routes(DEMO, 2, OPEN, widens=True).cause == "dist:above-ceiling"
     fewer = rd.Routes.from_doc({"routes": [{"match": "/api/orders/*", "class": "orders"}]}).canonical()
     acks = point.release(DEMO, 3, routes=fewer, froms=[H(DEMO)])
     assert [one.event for one in acks] == ["staged", "staged", "staged", "committed"]
+
+
+# a ceiling that treats two classes apart: a path of `admin` needs a valid grant and every other path is allowed
+GUARD = _dist.core_over(FIELDS, {"target": "refuse_131", "when": ["and", ["cmp", "path_class", "==", ["str", "admin"]],
+                                                                   ["cmp", "grant", "!=", ["str", "valid"]]]},
+                        {"target": "allow", "when": ["always"]})
+
+
+def test_case_203_a_release_that_drops_a_route_is_held_at_its_paths_to_the_ceilings_class(tmp_path, monkeypatch):
+    """case_203: CL1, the `gateway` part. A release whose table leaves out the ceiling's `/admin/*` route reads
+    `/admin/users` as `other`, so its answer for `other` is held to the ceiling's answer for `admin`. The same policy
+    over the ceiling's own table commits, and over the table with fewer routes it is `dist:above-ceiling`. A policy that
+    refuses `other` as the ceiling refuses `admin` commits over the table with fewer routes."""
+    monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
+    point = GatewayHome(tmp_path / "gateway", bound_ceiling={"policy.core": GUARD, "gateway.routes": ROUTES})
+    assert point.pep.bounds_missing() is None
+    assert point.release(GUARD, 1)[-1].event == "committed"
+    acks = point.release(GUARD, 2, routes=FEWER, froms=[H(GUARD)])
+    assert (acks[-1].event, acks[-1].cause) == ("refused", "dist:above-ceiling")
+    assert point.pep.active.bodies["gateway.routes"] == ROUTES
+    held = _dist.core_over(FIELDS, {"target": "refuse_131",
+                                    "when": ["and", ["cmp", "path_class", "!=", ["str", "orders"]],
+                                             ["cmp", "grant", "!=", ["str", "valid"]]]},
+                           {"target": "allow", "when": ["always"]})
+    assert point.release(held, 3, routes=FEWER, froms=[H(GUARD)])[-1].event == "committed"
+    assert point.pep.active.bodies["gateway.routes"] == FEWER

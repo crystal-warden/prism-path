@@ -76,7 +76,7 @@ use super::{
     load, ActiveFormat, ArtifactKind, PendingInstallFormat, Canon2Tag, CounterFormat, FloorFormat, FreshFormat, Hex64, MaybeHex64, Meta, PendingFormat,
     Refused, SettingFormat, SortedSet, StagedFormat, Stream, Target, TargetKind, AUTHORITY, BAD_FORMAT, EXPIRED, FLOOR_LOST, HELD,
     INCOMPLETE, MAX_SEQ, NOT_STAGED, NOT_YET_VALID, POLICY_LAPSED, REVOKED, SEQ_REPLAY, SIDECAR_MISMATCH,
-    SIDECAR_MISSING, UNKNOWN_KEY, WIDENING_UNSIGNED, RECONCILING, ABOVE_CEILING, FALLBACK, FLOOR_ALLOWED, INSTALL_LOST,
+    SIDECAR_MISSING, UNKNOWN_KEY, WIDENING_UNSIGNED, RECONCILING, ABOVE_CEILING, FALLBACK, FLOOR_ALLOWED, INSTALL_LOST, BOUNDS_MISSING,
     INSTALL_WIDENED, TRUST_REPLAY,
 };
 use crate::host::{abspath, atomic_write_private_bytes, fsync_dir, make_private_dirs, AuditLog, Fields, HostError, PolicyHost};
@@ -531,7 +531,7 @@ impl Store {
     }
 
     fn remove(&self, name: &str) -> Result<(), HostError> {
-        match std::fs::remove_file(self.path(name)) {
+        match crate::host::remove_file(self.path(name)) {
             Ok(()) => fsync_dir(&self.dir),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(HostError::Io(format!("{}: {error}", self.path(name)))),
@@ -563,7 +563,7 @@ impl Store {
             let name = entry.file_name().to_string_lossy().into_owned();
             let kept = Hex64::try_from(name.as_str()).is_ok_and(|hash| keep.contains(&hash));
             if !kept {
-                removed |= std::fs::remove_file(entry.path()).is_ok();
+                removed |= crate::host::remove_file(entry.path()).is_ok();
             }
         }
         if removed {
@@ -734,6 +734,8 @@ pub struct FloorAnswer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallStatus {
     pub frozen: bool,
+    /// IS3: the PEP never held the bounds it needs, so it takes no release
+    pub bounds_missing: bool,
     pub record_lost: bool,
     pub ceiling_lost: bool,
     pub lost: Vec<SetKind>,
@@ -944,6 +946,9 @@ impl<A: Adapter> Pep<A> {
             pep.refuse(INSTALL_LOST, Vec::new())?;
         } else if pep.installed.ceiling_lost && !lost.contains(&SetKind::Ceiling) {
             pep.refuse_about(INSTALL_LOST, Some(SetKind::Ceiling.name()), Vec::new())?; // SI7, case 322: a ceiling lost by its mark
+        }
+        if pep.installed.floor_lost() && !lost.contains(&SetKind::Floor) {
+            pep.refuse_about(INSTALL_LOST, Some(SetKind::Floor.name()), Vec::new())?; // SI7, IS10: a floor lost by its sequence
         }
         let mut owed: Vec<SetKind> = pep.installed.owed.keys().copied().collect();
         owed.sort_by_key(|kind| kind.name());
@@ -1237,9 +1242,10 @@ impl<A: Adapter> Pep<A> {
         }
     }
 
-    /// C10, FB1: make the runtime run no release: the fallback set where the PEP holds one, else nothing.
+    /// C10, FB1: make the runtime run no release: the fallback set where the PEP holds one that may decide, else
+    /// nothing. A fallback policy held on a PEP that holds no ceiling, or under a hold, is never run (IS3, FB6).
     fn withdraw(&self, cause: &str) -> Result<(), PepError> {
-        match self.installed.held(SetKind::Fallback) {
+        match self.installed.held(SetKind::Fallback).filter(|_| self.fallback_may_decide()) {
             Some(fallback) => self.adapter.withdraw_to(&self.release_of_set(fallback), cause),
             None => self.adapter.deactivate(cause),
         }
@@ -1270,11 +1276,17 @@ impl<A: Adapter> Pep<A> {
         release
     }
 
+    /// FB6, IS3: the PEP holds a fallback policy that may decide once no release does: no hold is on and it holds
+    /// its ceiling or knows the one it held is lost.
+    fn fallback_may_decide(&self) -> bool {
+        self.installed.held(SetKind::Fallback).is_some() && !self.held && self.ceiling_bound()
+    }
+
     /// FB1, FB2, C8: the fallback policy decides while no release does, in `no-policy`, in `locked` and while
     /// reconciling once the runtime is withdrawn, and never under a hold (FB6).
     pub fn fallback_decides(&self) -> bool {
-        if self.installed.held(SetKind::Fallback).is_none() || self.held {
-            return false;
+        if !self.fallback_may_decide() {
+            return false; // IS3: no fallback policy decides on a PEP that holds no ceiling
         }
         match &self.reconciling {
             Some(state) => state.withdrawn,
@@ -1307,6 +1319,9 @@ impl<A: Adapter> Pep<A> {
         if installed.ceiling_lost && !lost.contains(&SetKind::Ceiling) {
             lost.push(SetKind::Ceiling);
         }
+        if installed.floor_lost() && !lost.contains(&SetKind::Floor) {
+            lost.push(SetKind::Floor);
+        }
         lost.sort_by_key(|kind| kind.name());
         let install_id = installed
             .record
@@ -1314,7 +1329,8 @@ impl<A: Adapter> Pep<A> {
             .filter(|_| !installed.record_lost)
             .map(|record| hex::encode(record.install_id()));
         InstallStatus {
-            frozen: installed.record_lost || installed.ceiling_lost,
+            frozen: installed.record_lost || installed.ceiling_lost || installed.floor_lost(),
+            bounds_missing: self.bounds_refusal() == Some(BOUNDS_MISSING),
             record_lost: installed.record_lost,
             ceiling_lost: installed.ceiling_lost,
             lost,
@@ -1451,7 +1467,8 @@ impl<A: Adapter> Pep<A> {
 
     /// `make_record` with the subject of H10, the install kind an event of `staged`, `refused`, `install-applied`,
     /// `install-widened` or `beat` is about. A beat of a locked PEP carries `dist:floor-lost`, and one of a frozen
-    /// PEP carries `dist:install-lost` with subject none (record lost) or `install.ceiling` (ceiling lost) (SI7).
+    /// PEP carries `dist:install-lost` with subject none (record lost), `install.ceiling` (ceiling lost) or
+    /// `install.floor` (floor lost) (SI7).
     fn make_record_about(&mut self, event: &'static str, cause: Option<&str>, subject: Option<&'static str>) -> Result<Vec<u8>, PepError> {
         let (cause, subject) = if event == "beat" && cause.is_none() {
             if self.locked {
@@ -1460,6 +1477,10 @@ impl<A: Adapter> Pep<A> {
                 (Some(INSTALL_LOST), None)
             } else if self.installed.ceiling_lost {
                 (Some(INSTALL_LOST), Some(SetKind::Ceiling.name()))
+            } else if self.installed.floor_lost() {
+                (Some(INSTALL_LOST), Some(SetKind::Floor.name()))
+            } else if self.provisioned && self.bounds_refusal() == Some(BOUNDS_MISSING) {
+                (Some(BOUNDS_MISSING), subject) // IS3, SI7: bounds never held, so no release
             } else {
                 (cause, subject)
             }
@@ -1729,6 +1750,13 @@ impl<A: Adapter> Pep<A> {
         if self.installed.ceiling_lost && artifact.is_some() && !on_trust && !ceiling_or_trust {
             return self.refuse_about(INSTALL_LOST, subject, vec![("envelope_id", id_of(&verdict))]); // IS10: frozen
         }
+        let bound_or_answer = matches!(
+            artifact,
+            Some(ArtifactKind::InstallFloor | ArtifactKind::InstallCeiling | ArtifactKind::InstallTrust | ArtifactKind::OperatorAnswer)
+        );
+        if self.installed.floor_lost() && artifact.is_some() && !on_trust && !bound_or_answer {
+            return self.refuse_about(INSTALL_LOST, subject, vec![("envelope_id", id_of(&verdict))]); // IS10: frozen
+        }
         if let Some(time_floor) = verdict.time_floor {
             if self.trust.is_readable() && time_floor > self.trust.time_floor {
                 let mut trust = self.trust.clone();
@@ -1749,6 +1777,9 @@ impl<A: Adapter> Pep<A> {
             }
             return self.make_record("beat", None); // Q3, R1, IS6: changes nothing, reports its state
         }
+        if installing && subject == Some(SetKind::Fallback.name()) && !self.ceiling_bound() {
+            return self.refuse_about(BOUNDS_MISSING, subject, vec![("envelope_id", envelope_id)]); // IS3: no ceiling
+        }
         let envelope = verdict.envelope.expect("an accepted verdict carries its envelope");
         if installing {
             return self.stage_install(&envelope, sealed, body);
@@ -1758,6 +1789,9 @@ impl<A: Adapter> Pep<A> {
             ArtifactKind::TrustRotation => return self.apply_rotation(&envelope, body),
             ArtifactKind::TrustController => return self.apply_controller(&envelope, body),
             _ => {}
+        }
+        if let Some(cause) = self.bounds_refusal() {
+            return self.refuse(cause, vec![("envelope_id", envelope_id)]); // IS3: no release until both bounds are held
         }
         if let Some(staged) = &self.staged {
             if staged.stream == envelope.stream && envelope.seq < staged.seq {
@@ -1815,6 +1849,30 @@ impl<A: Adapter> Pep<A> {
         self.make_record("staged", None)
     }
 
+    /// IS3: the PEP holds a ceiling, or knows the one it held is lost (IS10). Until then a fallback set is refused, a
+    /// fallback policy it holds does not decide and an action floor it holds allows nothing.
+    fn ceiling_bound(&self) -> bool {
+        let installed = &self.installed;
+        installed.held(SetKind::Ceiling).is_some() || installed.ceiling_lost || installed.record_lost
+    }
+
+    /// IS3, IS10: the refusal of every release, at staging, at commit and at a rollback, while the PEP does not hold
+    /// both an action floor and a ceiling. A lost record, ceiling or floor freezes it (`dist:install-lost`), and one
+    /// that never held both refuses with `dist:bounds-missing`. A PEP whose layout labels no command field takes no
+    /// action floor (AF9), so it needs only a ceiling. None when it holds what it needs.
+    fn bounds_refusal(&self) -> Option<&'static str> {
+        let installed = &self.installed;
+        if installed.record_lost || installed.ceiling_lost || installed.floor_lost() {
+            return Some(INSTALL_LOST);
+        }
+        let floor = install::takes_floor(self.adapter.kind(), self.adapter.floor_layout().as_deref());
+        let held = |kind: SetKind| installed.held(kind).is_some_and(|set| !set.is_empty_set());
+        if installed.record.is_none() || !held(SetKind::Ceiling) || (floor && !held(SetKind::Floor)) {
+            return Some(BOUNDS_MISSING);
+        }
+        None
+    }
+
     // ------------------------------------------------------------------ IS4 to IS12: the install statements
     /// IS4: an `install.trust` is applied as soon as it verifies (IS11). A statement of a set is staged durably, as
     /// G1 stages an envelope, with event `staged` and its subject, a set at a higher `seq` replacing the one staged of
@@ -1842,7 +1900,24 @@ impl<A: Adapter> Pep<A> {
         if !whole {
             return Ok(ack);
         }
-        self.apply_set(kind)
+        let staged = self.installed.staged[&kind].clone();
+        if staged.pair().is_none() {
+            return self.apply_set(kind);
+        }
+        // IS16: a set of a bound pair waits for its partner, whole and naming it back, and goes only with it
+        let partner = self.installed.staged.get(if kind == SetKind::Floor { &SetKind::Ceiling } else { &SetKind::Floor }).cloned();
+        let Some(partner) = partner.filter(|partner| {
+            partner.whole()
+                && staged.pair() == Some((partner.seq(), partner.doc.release.clone()))
+                && partner.pair() == Some((staged.seq(), staged.doc.release.clone()))
+        }) else {
+            return Ok(ack);
+        };
+        if kind == SetKind::Ceiling {
+            self.apply_pair(staged, partner)
+        } else {
+            self.apply_pair(partner, staged)
+        }
     }
 
     /// IS15: an install change statement is staged before the set it carries, durably and with event `staged` whose
@@ -1881,6 +1956,12 @@ impl<A: Adapter> Pep<A> {
     /// widening rule of IS12, under which a ceiling after a lost one, `ceiling_lost`, is larger unless it is the lost
     /// one sent again (IS10).
     fn set_refusal(&self, staged: &InstallSet, record: &Record, ceiling_lost: bool) -> (Option<String>, bool) {
+        self.set_refusal_in(staged, record, ceiling_lost, false)
+    }
+
+    /// `set_refusal`, where `paired` says the set is the ceiling of a bound pair, which is not held to the held action
+    /// floor, since its pair replaces that (IS16).
+    fn set_refusal_in(&self, staged: &InstallSet, record: &Record, ceiling_lost: bool, paired: bool) -> (Option<String>, bool) {
         let kind = staged.kind;
         if staged.seq() <= record.seq(kind) {
             return (Some(SEQ_REPLAY.to_string()), false);
@@ -1897,8 +1978,8 @@ impl<A: Adapter> Pep<A> {
             return (Some(ABOVE_CEILING.to_string()), false); // CL3, IS4: the ceiling held at apply
         }
         if kind == SetKind::Ceiling && !empty {
-            for other in [SetKind::Floor, SetKind::Fallback] {
-                if let Some(held) = record.held(other) {
+            for other in if paired { &[SetKind::Fallback][..] } else { &[SetKind::Floor, SetKind::Fallback][..] } {
+                if let Some(held) = record.held(*other) {
                     if !install::table_inside(Some(staged), table(held).as_deref()) {
                         return (Some(ABOVE_CEILING.to_string()), false); // CL3: the engineer narrows those first
                     }
@@ -1993,6 +2074,75 @@ impl<A: Adapter> Pep<A> {
         }
         let made = self.make_record_about(event, cause, Some(kind.name()))?;
         self.installed.settle(kind);
+        Ok(made)
+    }
+
+    /// IS16: apply a bound pair as one unit or not at all. Each set is held to IS6, IS10 and IS12 as if it came alone,
+    /// the ceiling to the held fallback policy and the floor to the pair's ceiling (CL3). When either is refused both
+    /// are dropped from staging in one write, each with its own `refused` record. One write of the install record
+    /// names both sets, both sequences and both owed events (SI4, SI8), so no cut leaves a floor outside its ceiling.
+    /// The ceiling's event comes first, then the floor's, and a release the new ceiling is above lapses (CL3).
+    fn apply_pair(&mut self, ceiling: InstallSet, floor: InstallSet) -> Result<Vec<u8>, PepError> {
+        let record = self.installed.record.clone().expect("a staged set verified under a record");
+        let (mut cause, ceiling_out) = self.set_refusal_in(&ceiling, &record, self.installed.ceiling_lost, true);
+        let mut floor_out = false;
+        if cause.is_none() {
+            let mut under = record.clone();
+            under.sets[SetKind::Ceiling as usize] = Some(ceiling.clone());
+            (cause, floor_out) = self.set_refusal(&floor, &under, false);
+        }
+        if let Some(cause) = cause {
+            self.installed.drop_staged_pair()?;
+            let mut made = Vec::new();
+            for one in [&ceiling, &floor] {
+                made = self.refuse_about(&cause, Some(one.kind.name()), vec![("seq", json!(one.seq()))])?;
+            }
+            return Ok(made);
+        }
+        let active_table = self.active.as_ref().and_then(|active| active.bodies.get(&ArtifactKind::PolicyPpt)).cloned();
+        let lapses = active_table.is_some() && !install::table_inside(Some(&ceiling), active_table.as_deref());
+        let floor_change = floor.doc.change.as_ref().filter(|_| !floor_out).map(|held| held.envelope_id.clone());
+        let (mut ceiling, mut floor) = (ceiling, floor);
+        for one in [&mut ceiling, &mut floor] {
+            (one.doc.change, one.change_body) = (None, None); // the change statement is no member of the set held
+        }
+        self.installed.mark(true, false, Some(true))?; // IS9, IS10: before the first set is applied
+        self.installed.keep_both(&ceiling)?;
+        self.installed.keep_both(&floor)?;
+        let mut next = record.clone();
+        for one in [&ceiling, &floor] {
+            next.sets[one.kind as usize] = Some(one.clone());
+            next.seqs[one.kind as usize] = one.seq();
+            next.applied[one.kind as usize] = Some(one.set_id());
+        }
+        let event = |out: bool| if out { "install-widened" } else { "install-applied" };
+        let events = [(SetKind::Ceiling, event(ceiling_out)), (SetKind::Floor, event(floor_out))];
+        self.installed.save_owed_pair(next, events)?; // SI4, SI8: one write names both
+        self.lost.retain(|one| *one != SetKind::Ceiling && *one != SetKind::Floor);
+        self.installed.ceiling_lost = false; // IS10: the record that holds the ceiling is written
+        self.installed.drop_staged_pair()?;
+        for (one, (_, event)) in [&ceiling, &floor].into_iter().zip(events) {
+            let mut details = vec![
+                ("artifact", json!(one.kind.name())),
+                ("seq", json!(one.seq())),
+                ("set_id", json!(one.set_id().as_str())),
+                ("envelopes", json!(self.installed.statement_ids().iter().map(Hex64::as_str).collect::<Vec<_>>())),
+                ("pair", json!(true)),
+                ("result", json!(event)),
+            ];
+            if let (SetKind::Floor, Some(change)) = (one.kind, &floor_change) {
+                details.push(("change", json!(change.as_str()))); // IS15: the statement the set was taken on
+            }
+            self.audit.append("distribution", event, details)?;
+        }
+        let cause = |out: bool| out.then_some(INSTALL_WIDENED);
+        self.make_record_about(events[0].1, cause(ceiling_out), Some(SetKind::Ceiling.name()))?;
+        self.installed.settle(SetKind::Ceiling);
+        let made = self.make_record_about(events[1].1, cause(floor_out), Some(SetKind::Floor.name()))?;
+        self.installed.settle(SetKind::Floor);
+        if lapses {
+            self.lapse(ABOVE_CEILING)?; // CL3, as under R5
+        }
         Ok(made)
     }
 
@@ -2210,8 +2360,8 @@ impl<A: Adapter> Pep<A> {
         if self.reconciling.is_some() {
             return self.refuse(RECONCILING, vec![("seq", json!(seq))]);
         }
-        if self.installed.record_lost || self.installed.ceiling_lost {
-            return self.refuse(INSTALL_LOST, vec![("seq", json!(seq))]); // IS10: a lost ceiling never fails open
+        if let Some(cause) = self.bounds_refusal() {
+            return self.refuse(cause, vec![("seq", json!(seq))]); // IS3, IS10: a lost bound never fails open
         }
         if !self.trust.is_readable() {
             return self.refuse(UNKNOWN_KEY, Vec::new()); // K1: decides nothing, commits nothing
@@ -2697,7 +2847,8 @@ impl<A: Adapter> Pep<A> {
     pub fn decide_request<T>(&mut self, request: Option<&Request>, under_release: impl FnOnce() -> T) -> Result<Decision<T>, PepError> {
         self.check_active()?;
         let receipts = self.installed.record.is_some() || self.installed.record_lost;
-        if let (Some(request), Some(floor)) = (request, self.installed.held(SetKind::Floor).cloned()) {
+        let floor = self.installed.held(SetKind::Floor).filter(|_| self.ceiling_bound()).cloned(); // IS3: none alone
+        if let (Some(request), Some(floor)) = (request, floor) {
             if let Some(answer) = self.floor_answer(&floor, request)? {
                 return Ok(Decision {
                     decision: None,
@@ -2795,8 +2946,8 @@ impl<A: Adapter> Pep<A> {
         if self.reconciling.is_some() {
             return self.refuse(RECONCILING, Vec::new());
         }
-        if self.installed.record_lost || self.installed.ceiling_lost {
-            return self.refuse(INSTALL_LOST, Vec::new()); // IS10
+        if let Some(cause) = self.bounds_refusal() {
+            return self.refuse(cause, Vec::new()); // IS3, IS10
         }
         if !self.trust.is_readable() {
             return self.refuse(UNKNOWN_KEY, Vec::new());
@@ -2903,6 +3054,9 @@ impl<A: Adapter> Pep<A> {
         let Some(part) = &read.install else {
             if held.is_some() && self.installed.record_lost {
                 return Err(refused("the install record is of another domain than this PEP is built with, so only an anchor whose install part names this PEP's domain replaces it (P4, CL4)"));
+            }
+            if self.installed.record_lost || self.installed.ceiling_lost {
+                return Err(refused("dist:target-mismatch: the install record or its ceiling is lost, so only an anchor with an install part replaces it (P4, CL4, SI5)"));
             }
             return Ok(());
         };
@@ -3053,6 +3207,37 @@ impl<A: Adapter> Pep<A> {
             }
             // IS10: the provisioning keeps a lost ceiling lost while the record it leaves still names it lost
             let ceiling_lost = self.installed.ceiling_lost && self.installed.named_lost(&record);
+            if let Some(mine) = set.pair() {
+                // IS16: a set of a bound pair waits for its partner, whole and naming it back, and goes only with it
+                let other = if kind == SetKind::Floor { SetKind::Ceiling } else { SetKind::Floor };
+                let partner = staged.get(&other).filter(|partner| {
+                    partner.whole() && mine == (partner.seq(), partner.doc.release.clone()) && partner.pair() == Some((set.seq(), set.doc.release.clone()))
+                });
+                let Some(partner) = partner.cloned() else {
+                    staged.insert(kind, set);
+                    continue;
+                };
+                staged.remove(&other);
+                let (ceiling, floor) = if kind == SetKind::Ceiling { (set, partner) } else { (partner, set) };
+                let mut cause = self.set_refusal_in(&ceiling, &record, ceiling_lost, true).0;
+                if cause.is_none() {
+                    let mut under = record.clone();
+                    under.sets[SetKind::Ceiling as usize] = Some(ceiling.clone());
+                    cause = self.set_refusal(&floor, &under, false).0;
+                }
+                match cause {
+                    Some(cause) if cause == SEQ_REPLAY => continue,
+                    Some(cause) => return Err(refusal(&cause)),
+                    None => {}
+                }
+                for one in [ceiling, floor] {
+                    let slot = one.kind as usize;
+                    record.seqs[slot] = one.seq();
+                    record.applied[slot] = Some(one.set_id());
+                    record.sets[slot] = Some(one);
+                }
+                continue;
+            }
             match self.set_refusal(&set, &record, ceiling_lost).0 {
                 Some(cause) if cause == SEQ_REPLAY => continue,
                 Some(cause) => return Err(refusal(&cause)),
@@ -3159,7 +3344,8 @@ impl<A: Adapter> Pep<A> {
                 self.installed.clear_staged_only()?; // P4, IS4: no statement staged before is read beside the new record
                 self.installed.save_provisioned(record)?;
                 self.installed.ceiling_lost = ceiling_lost; // only once the record is written
-                self.installed.mark(false, false, Some(held_ceiling))?;
+                // IS10: no provisioning clears the mark, one whose key set shares no key included
+                self.installed.mark(false, false, held_ceiling.then_some(true))?;
             }
         }
         let sent = self.outbox.len();

@@ -19,7 +19,7 @@ from prismpath.tests._dist import EXPIRES, GEN, NOT_BEFORE, NOW, STREAM, image, 
 
 H = canon.sha256_hex
 KEYS = ["N1", "N2", "N3"]
-FALLBACK, CEILING, TRUST = "install.fallback", "install.ceiling", "install.trust"
+FALLBACK, CEILING, TRUST, FLOOR = "install.fallback", "install.ceiling", "install.trust", "install.floor"
 
 
 def _read(point, signed):
@@ -48,6 +48,17 @@ def _held(point, kind):
     return point.pep.installed.held(kind)
 
 
+def _bounds(point):
+    """IS3: the state records of the bounds `point` is sent before any release, its `bound_sets` by message."""
+    return point.send(point.bound_sets())
+
+
+def _agent_ceiling(point, seq=1):
+    """IS3: send an `agent` point a ceiling over SMALL that allows any reading and the hosts of its bounds, which every
+    set its tests send is inside, since a fallback policy is refused until the PEP holds a ceiling."""
+    return point.send(point.install_set(CEILING, _dist.agent_bounds(SMALL)[0], seq))[-1]
+
+
 def _raw_statement(point, changes, *, body=b"", signers=("N1", "N2")):
     """An install statement written as raw canon/2 bytes, so a member the writer refuses can be sent."""
     doc = {"artifact": FALLBACK, "body_sha256": H(body), "body_size": len(body), "encoding": "canon/2", "expires": 0,
@@ -65,8 +76,10 @@ def _raw_statement(point, changes, *, body=b"", signers=("N1", "N2")):
 def test_case_162_an_install_statement_is_checked_as_its_rules_say(tmp_path):
     """case_162: IS1, IS2, IS5. Signed only by an authority key, with `expires` set, naming two kinds, for another
     stream, with a body one byte short, a body that fails its artifact's check, no `as`, and `not_before` 301 seconds
-    ahead of a PEP with a clock, each is refused with its cause and the PEP holds what it held."""
+    ahead of a PEP with a clock, each is refused with its cause and the PEP holds what it held. The PEP holds a ceiling
+    first."""
     point = _host(tmp_path)
+    assert _bounds(point)[-1].event == "install-applied"
     body = image(9)
     before = point.pep.installed.record
 
@@ -104,7 +117,7 @@ def test_case_163_the_install_role_and_the_authority_role_are_strictly_apart(tmp
     instance key are refused at provisioning. A release, a widening statement, a revocation and a rotation signed
     only by install keys are `dist:unknown-key`, and a rotation that adds an install key or a retired install key is
     `dist:rotation-invalid`."""
-    fresh = _host(tmp_path, "fresh", install_keys=[])
+    fresh = _host(tmp_path, "fresh", install_keys=[], bounds=False)
     with pytest.raises((Refused, PepRefused)):
         fresh.pep.provision(_host(tmp_path, "template").anchor(keys=["A", "N2"]))
     with pytest.raises(PepRefused):
@@ -130,8 +143,9 @@ def test_case_163_the_install_role_and_the_authority_role_are_strictly_apart(tmp
 def test_case_165_an_install_statement_counts_against_the_install_threshold(tmp_path):
     """case_165: IS2. With three install keys and an install threshold of 2, one good signature is
     `dist:unknown-key`, two are applied, and one good one beside one by a retired install key is
-    `sig:revoked-key`."""
+    `sig:revoked-key`. The PEP holds a ceiling first."""
     point = _host(tmp_path)
+    assert _bounds(point)[-1].event == "install-applied"
     assert point.send(_fallback(point, image(9), signers=["N1"]))[-1].cause == "dist:unknown-key"
     assert point.send(_fallback(point, image(9), signers=["N1", "N2"]))[-1].event == "install-widened"
     sealed, body = point.install_trust(1, ["N1", "N2", "N4"], threshold=2, signers=["N1", "N2", "N4"])
@@ -159,6 +173,9 @@ def _policy(*rules):
 
 
 NARROW = _policy()
+SMALL = ("tool", "path_scope")                     # the fields of every agent policy here, and of its bounds (9.4)
+# IS3: an action floor that allows a read in the workspace, inside every ceiling an agent point here holds
+FLOOR_READ = _dist.agent_core('-> allow: when tool == "read_file" and path_scope == "workspace"', fields=SMALL)
 WIDER = _policy('-> allow: when tool == "write_file" and path_scope == "workspace"')
 WIDEST = _policy('-> allow: when tool == "write_file" and path_scope == "workspace"',
                  '-> allow: when tool == "list_dir" and path_scope == "workspace"')
@@ -183,8 +200,9 @@ def test_case_168_a_set_is_staged_a_statement_at_a_time_and_applied_whole(tmp_pa
     """case_168: IS4, G1, G2. The fallback policy of an `agent` PEP arrives one statement at a time. The held one
     decides throughout, each statement is staged with event `staged` and survives a restart, and the set is applied
     when its last statement arrives. A set at a higher `seq` replaces the staged one, a lower one is then
-    `dist:seq-replay`, and no reader ever sees a mix of two sets."""
+    `dist:seq-replay`, and no reader ever sees a mix of two sets. The PEP holds a ceiling first."""
     point = _agent(tmp_path)
+    assert _agent_ceiling(point).event == "install-applied"
     assert point.send(_agent_set(point, FALLBACK, NARROW, 1))[-1].event == "install-widened"
     held = _held(point, FALLBACK)
 
@@ -273,8 +291,9 @@ def test_an_authority_signed_answer_on_host_is_unknown_key_and_a_trust_body_with
 
 def test_case_171_a_locked_pep_still_takes_install_statements(tmp_path):
     """case_171: IS6, FB1. A `locked` PEP with an install threshold of 2 applies a fallback policy at a higher `seq`
-    and stays `locked`, deciding under it."""
+    and stays `locked`, deciding under it. The PEP holds a ceiling first."""
     point = _host(tmp_path)
+    assert _bounds(point)[-1].event == "install-applied"
     point.send(_fallback(point, image(9)))
     _lock(point)
     applied = point.send(_fallback(point, image(8), 2))[-1]
@@ -369,6 +388,7 @@ def test_case_196_the_runtime_decides_under_the_fallback_set_and_without_one_ref
     from prismpath.tests.test_distribution_agent_home import ALLOW_HOSTS, DEFAULT, HomePep
     for with_fallback in (True, False):
         host = _host(tmp_path, f"host{with_fallback}")
+        _bounds(host)
         if with_fallback:
             host.send(_fallback(host, image(9)))
         host.commit(image(5))
@@ -382,6 +402,7 @@ def test_case_196_the_runtime_decides_under_the_fallback_set_and_without_one_ref
             assert (lapsed.event, lapsed.fallback) == ("lapsed", False)
             assert host.pep.adapter.host.active().get("active") is None
         home = HomePep(tmp_path / f"home{with_fallback}", install_keys=KEYS, install_threshold=2)
+        _bounds(home)
         if with_fallback:
             home.send(home.install_set(FALLBACK, {"policy.core": DEFAULT, "egress.hosts": MORE_HOSTS}, 1, widens=True))
         assert home.release(ALLOW_HOSTS, 1)[-1].event == "committed"
@@ -416,6 +437,7 @@ def test_case_198_a_pep_that_goes_to_its_fallback_policy_sends_its_record_and_no
     policy sends one state frame, its `fallback` record, and its runtime is handed the fallback table and nothing
     else, so no command leaves it that was not proposed to it."""
     point = _mesh(tmp_path)
+    _bounds(point)
     point.send(_fallback(point, image(9)))
     point.commit(image(5))
     calls = []
@@ -437,6 +459,7 @@ def test_case_199_the_only_way_out_of_the_fallback_policy_is_a_release_that_pass
     statement names the fallback policy's hash, and commits one whose statement's `from` is empty, with bit 4 clear. A
     `locked` PEP under its fallback policy admits no release and decides under it until it is provisioned."""
     point = _host(tmp_path)
+    _bounds(point)
     point.send(_fallback(point, image(9)))
     assert _read(point, point.pep.record("beat")).fallback
     body = image(5)
@@ -448,6 +471,7 @@ def test_case_199_the_only_way_out_of_the_fallback_policy_is_a_release_that_pass
     committed = _read(point, point.pep.commit(STREAM, 1, H(body)))
     assert (committed.event, committed.fallback, committed.state) == ("committed", False, "active")
     locked = _host(tmp_path, "locked")
+    _bounds(locked)
     locked.send(_fallback(locked, image(9)))
     _lock(locked)
     assert _read(locked, locked.pep.record("beat")).fallback
@@ -462,6 +486,7 @@ def test_case_201_a_cut_off_pep_decides_under_its_release_then_under_its_fallbac
     """case_201: FB7, X2. A cut off PEP decides under its release until it expires and then under its fallback
     policy for a whole year with no message."""
     point = _host(tmp_path)
+    _bounds(point)
     point.send(_fallback(point, image(9)))
     point.commit(image(5))
     point.clock.now = EXPIRES - 1
@@ -476,8 +501,9 @@ def test_case_201_a_cut_off_pep_decides_under_its_release_then_under_its_fallbac
 def test_case_202_a_new_fallback_policy_decides_at_once_or_waits_behind_the_release(tmp_path):
     """case_202: FB8, IS12. A PEP under its fallback policy decides under a narrower one and then a wider one at once,
     with bit 4 still set and the wider one reported `install-widened`; a PEP with an active release holds the wider
-    one with the same event while its release keeps deciding."""
+    one with the same event while its release keeps deciding. Each PEP holds a ceiling first."""
     point = _agent(tmp_path)
+    assert _agent_ceiling(point).event == "install-applied"
     point.send(_agent_set(point, FALLBACK, WIDER, 1, MORE_HOSTS))
     narrower = point.send(_agent_set(point, FALLBACK, NARROW, 2, HOSTS, widens=False))[-1]
     assert (narrower.event, narrower.fallback) == ("install-applied", True)
@@ -485,7 +511,8 @@ def test_case_202_a_new_fallback_policy_decides_at_once_or_waits_behind_the_rele
     wider = point.send(_agent_set(point, FALLBACK, WIDEST, 3, MORE_HOSTS))[-1]
     assert (wider.event, wider.cause, wider.fallback) == ("install-widened", "dist:install-widened", True)
     assert point.pep.adapter.running.policy_sha256 == H(WIDEST)
-    other = _agent(tmp_path, "active")
+    other = _agent(tmp_path, "active", bound_fields=SMALL)
+    _bounds(other)
     other.send(_agent_set(other, FALLBACK, NARROW, 1))
     other.commit(NARROW)
     held = other.send(_agent_set(other, FALLBACK, WIDEST, 2, MORE_HOSTS))[-1]
@@ -503,6 +530,7 @@ def test_case_222_zone_protection_never_drops_with_the_release(tmp_path):
     for ceiling_zones, protected in ((_zones("ledger"), {"ledger"}), (None, {"keys"})):
         point = _agent(tmp_path, f"agent{protected}")
         point.send(_agent_set(point, CEILING, WIDEST, 1, MORE_HOSTS, zones=ceiling_zones))
+        point.send(_agent_set(point, FLOOR, FLOOR_READ, 1, widens=True))
         point.send(_agent_set(point, FALLBACK, NARROW, 1, zones=ceiling_zones))
         zones = _zones("keys", "ledger") if ceiling_zones is not None else _zones("keys")
         release = env.release_id([("agent.zones", H(zones)), ("egress.hosts", H(HOSTS)), ("policy.core", H(NARROW))])
@@ -562,13 +590,16 @@ def test_case_204_a_release_above_the_ceiling_is_refused_at_staging(tmp_path):
 def test_case_237_a_staged_set_is_held_to_the_ceiling_held_when_it_is_applied(tmp_path):
     """case_237: IS4, CL3. An `agent` PEP stages a fallback set whose release id covers an `agent.zones` that has not
     arrived, is given a ceiling the staged set is above, and the zones statement arrives: the ceiling is applied, then
-    the set is dropped with `dist:above-ceiling` and the held fallback policy still decides."""
+    the set is dropped with `dist:above-ceiling` and the held fallback policy still decides. The PEP holds a wide
+    ceiling first, so the ceiling it is given later is at `seq` 2 and narrows it."""
     point = _agent(tmp_path)
+    assert _agent_ceiling(point).event == "install-applied"
     point.send(_agent_set(point, FALLBACK, NARROW, 1))
     staged = _agent_set(point, FALLBACK, WIDEST, 2, MORE_HOSTS, zones=_zones("keys"))
     by_name = {envelope_as(sealed): (sealed, body) for sealed, body in staged}
     assert point.send([by_name["policy.core"], by_name["egress.hosts"]])[-1].event == "staged"
-    assert point.send(_agent_set(point, CEILING, WIDER, 1, MORE_HOSTS))[-1].event == "install-applied"
+    first = _held(point, CEILING).policy_sha256
+    assert point.send(_agent_set(point, CEILING, WIDER, 2, MORE_HOSTS, replaces=first))[-1].event == "install-applied"
     assert _read(point, point.pep.stage(*by_name["agent.zones"])).cause == "dist:above-ceiling"
     assert FALLBACK not in point.pep.installed.staged and _held(point, FALLBACK).seq == 1
     assert point.pep.adapter.running.policy_sha256 == H(NARROW)
@@ -581,8 +612,9 @@ def envelope_as(sealed):
 def test_case_217_a_set_is_whole_only_when_its_signed_release_id_is_computed_again(tmp_path):
     """case_217: IS4. An `agent` set whose signed release id covers an `agent.zones` is not applied until the zones
     statement arrives. A set whose release id covers none is applied without a stray `agent.zones` of another release
-    id, which is `dist:incomplete`."""
+    id, which is `dist:incomplete`. The PEP holds a ceiling first."""
     point = _agent(tmp_path)
+    assert _agent_ceiling(point).event == "install-applied"
     with_zones = {envelope_as(sealed): (sealed, body)
                   for sealed, body in _agent_set(point, FALLBACK, NARROW, 1, zones=_zones("keys"))}
     assert point.send([with_zones["policy.core"], with_zones["egress.hosts"]])[-1].event == "staged"
@@ -632,6 +664,7 @@ def test_an_agent_release_is_held_to_the_ceiling_s_policy_hosts_and_zones(tmp_pa
     or dropping a name the ceiling's zones protect is `dist:above-ceiling`, and one inside it commits."""
     point = _agent(tmp_path)
     point.send(_agent_set(point, CEILING, WIDER, 1, HOSTS, zones=_zones("keys")))
+    assert point.send(_agent_set(point, FLOOR, FLOOR_READ, 1, widens=True))[-1].event == "install-widened"
     assert _read(point, point.stage(WIDEST, 1)).cause == "dist:above-ceiling"
     assert _read(point, point.stage(NARROW, 2, hosts=MORE_HOSTS)).cause == "dist:above-ceiling"
     point.stage(NARROW, 3)
@@ -745,8 +778,8 @@ def test_case_306_a_power_loss_between_a_narrower_ceiling_and_its_lapse_still_la
 
 
 def test_case_307_a_ceiling_after_a_lost_one_stands_out_unless_it_is_the_lost_one_again(tmp_path):
-    """case_307: IS10, IS12. A `host` and a `mesh` PEP whose ceiling no copy holds are sent, with `widens` false, the
-    empty ceiling, a wider list, a narrower list whose `replaces` is the lost list's policy hash, and the lost list
+    """case_307: IS10, IS12. A `host` and a `mesh` PEP whose ceiling no copy holds are sent, with `widens` false, an
+    empty list, a wider list, a narrower list whose `replaces` is the lost list's policy hash, and the lost list
     again with `replaces` empty: `dist:widening-unsigned` each time and still lost. The lost list again naming the
     lost hash is `install-applied`, and on another such PEP a narrower list with `widens` true is `install-widened`.
     A PEP whose ceiling is lost and that is provisioned with an anchor sharing its install keys stays lost, also
@@ -760,7 +793,7 @@ def test_case_307_a_ceiling_after_a_lost_one_stands_out_unless_it_is_the_lost_on
         assert point.pep.installed.ceiling_lost
 
     def ceiling(point, seq, *tables, widens=False, replaces=""):
-        bodies = {kinds.POLICY_LIST: install.ceiling_body(tables)} if tables else {kinds.NONE: b""}
+        bodies = {kinds.POLICY_LIST: install.ceiling_body(tables)}         # a list that may hold no table
         return point.send(point.install_set(CEILING, bodies, seq, widens=widens, replaces=replaces))[-1]
 
     for make in (_host, _mesh):
@@ -799,8 +832,9 @@ def test_case_307_a_ceiling_after_a_lost_one_stands_out_unless_it_is_the_lost_on
 def test_case_226_a_host_with_one_file_system_loses_both_copies_of_its_install_record(tmp_path):
     """case_226: IS10. A `host` PEP whose two copies are on one file system loses both: it holds no set, reports
     `dist:install-lost`, keeps deciding under its release, and takes no install statement by message and no release
-    until it is provisioned."""
+    until it is provisioned. It held a ceiling, so it is then frozen until a ceiling comes at a new `seq` (IS10)."""
     point = _host(tmp_path)
+    _bounds(point)
     point.send(_fallback(point, image(9)))
     point.commit(image(5))
     for path in (point.state_dir / "dist" / "install" / "record.json",
@@ -814,6 +848,10 @@ def test_case_226_a_host_with_one_file_system_loses_both_copies_of_its_install_r
     assert _read(point, point.stage(image(6), 2)).cause == "dist:install-lost"
     point.pep.confirm(point.pep.provision(point.anchor()))
     assert point.pep.installed.record is not None and not point.pep.installed.record_lost
+    # IS10: the mark says it held a ceiling, so it is still frozen until a ceiling comes at a new seq
+    assert point.pep.installed.ceiling_lost
+    assert point.send(_fallback(point, image(8), 2))[-1].cause == "dist:install-lost"
+    assert point.send(_list(point, 2, image(5), image(8), widens=True))[-1].event == "install-widened"
     # SI5: the provisioning starts the sequence at the witness's floor, so the set at seq 1 never applies again
     assert point.send(_fallback(point, image(8), 1))[-1].cause == "dist:seq-replay"
     assert point.send(_fallback(point, image(8), 2))[-1].event == "install-widened"
@@ -822,6 +860,7 @@ def test_case_226_a_host_with_one_file_system_loses_both_copies_of_its_install_r
 def test_case_226_a_host_with_a_second_medium_keeps_its_sets(tmp_path):
     """IS10: with its second copy on another file system, a PEP that loses the first keeps its sets."""
     point = _host(tmp_path, install_copy=tmp_path / "second")
+    _bounds(point)
     point.send(_fallback(point, image(9)))
     (point.state_dir / "dist" / "install" / "record.json").write_bytes(b"gone")
     for blob in (point.state_dir / "dist" / "install" / "blobs").iterdir():
@@ -838,7 +877,7 @@ def test_case_230_the_anchor_brings_the_install_keys_to_the_install_record(tmp_p
     not the hash of the domain the PEP was built with are refused at provisioning. A good `/2` anchor puts the install
     keys in the install record and none in the trust store, and a release signed by an install key is
     `dist:unknown-key`."""
-    point = _host(tmp_path, install_keys=[])
+    point = _host(tmp_path, install_keys=[], bounds=False)
     good = _host(tmp_path, "template")
     from prismpath.kernel import canon2
     second = canon2.loads(good.anchor())
@@ -861,6 +900,7 @@ def test_an_anchor_at_a_lower_install_trust_sequence_or_another_key_set_at_the_s
     """IS6: a provisioning whose install trust sequence is below the PEP's is refused, one at the same number brings
     the same key set, and one above it that shares no key starts the sequences again and drops the held sets."""
     point = _host(tmp_path, install_seq=3)
+    _bounds(point)
     point.send(_fallback(point, image(9), 4))
     with pytest.raises(PepRefused):
         point.pep.provision(point.anchor(seq=2))
@@ -877,6 +917,7 @@ def test_an_install_provisioning_changes_the_install_part_and_nothing_else(tmp_p
     an install provisioning applies it with its event while the trust store, the floor and the state stay."""
     point = _host(tmp_path, install_threshold=1)
     assert point.send(_fallback(point, image(9), signers=["N1"]))[-1].cause == "dist:target-mismatch"
+    point.pep.provision_install(point.bound_sets())                  # IS3: its ceiling, by provisioning
     point.commit(image(5))
     trust, floor = point.pep.trust.to_bytes(), point.pep.floor
     records = [_read(point, one) for one in point.pep.provision_install(_fallback(point, image(9), signers=["N1"]))]
@@ -888,6 +929,7 @@ def test_a_mesh_pep_compares_its_fallback_tables_byte_for_byte(tmp_path):
     """IS12: a `mesh` PEP takes `widens` false only when `replaces` is the held set's policy hash and the table is
     the held one, so only a renewal goes in on its signature."""
     point = _mesh(tmp_path)
+    _bounds(point)
     point.send(_fallback(point, image(9)))
     assert point.send(_fallback(point, image(8), 2, widens=False, replaces=H(image(9))))[-1].cause \
         == "dist:widening-unsigned"
@@ -914,10 +956,12 @@ def _swap_older(point, pack) -> dict:
 def test_case_182_234_the_older_forms_stay_refused(tmp_path):
     """case_182: IS9, L2. A host PEP that holds an install statement and committed nothing refuses a `ppt-pack/1`,
     again after a second provisioning and after its install record is made unreadable. case_234: L2, P3. A host PEP
-    that never held one refuses it on the stream it committed on, also after it is provisioned again, while one that
-    was provisioned and committed nothing still takes it."""
+    that committed refuses it on the stream it committed on, also after it is provisioned again, while one that was
+    provisioned from a `/1` anchor and committed nothing still takes it. A PEP takes no release until it holds its
+    bounds (IS3), so the one that committed holds an install statement too."""
     refused = {"ok": False, "reasons": ["dist:legacy-refused"]}
     point = _host(tmp_path)
+    _bounds(point)
     point.send(_fallback(point, image(9)))
     pack = _older_pack(tmp_path, "pack")
     assert point.pep.floor.seq == 0 and _swap_older(point, pack) == refused
@@ -929,25 +973,27 @@ def test_case_182_234_the_older_forms_stay_refused(tmp_path):
     assert point.pep.installed.record_lost and _swap_older(point, pack) == refused
 
     plain = _dist.HostPep(tmp_path / "plain")
-    plain.commit(image(5))
+    assert _read(plain, plain.commit(image(5))).event == "committed"
     assert _swap_older(plain, pack) == refused
     plain.pep.confirm(plain.pep.provision(plain.anchor()))
     assert plain.pep.floor.seq == 0 and _swap_older(plain, pack) == refused
-    fresh = _dist.HostPep(tmp_path / "fresh")
+    fresh = _dist.HostPep(tmp_path / "fresh", bounds=False)
     fresh.pep.confirm(fresh.pep.provision(fresh.anchor()))
     assert _swap_older(fresh, pack)["ok"]
 
 
 def test_the_state_record_carries_the_install_entry_and_the_fallback_bit(tmp_path):
     """H10, FB2: a PEP that holds install keys sends the install entry in every record, its install id changing with
-    every set it applies, and bit 4 while its fallback policy decides, with zeros for the active fields."""
+    every set it applies, and bit 4 while its fallback policy decides, with zeros for the active fields. The PEP holds
+    a ceiling first, so the fallback policy is the second set it applies."""
     point = _host(tmp_path)
+    assert _bounds(point)[-1].event == "install-applied"
     first = _read(point, point.pep.record("beat"))
     assert first.install is not None and first.install.subject == "none" and not first.fallback
     applied = point.send(_fallback(point, image(9)))[-1]
     assert applied.install.install_id != first.install.install_id and applied.fallback
     assert applied.active_policy == b"\x00" * 16 and applied.active_seq == 0
-    plain = _dist.HostPep(tmp_path / "plain")
+    plain = _dist.HostPep(tmp_path / "plain", bounds=False)              # a /1 anchor, with no install keys
     assert _read(plain, plain.pep.record("beat")).extensions == b""
 
 
@@ -957,12 +1003,13 @@ def test_a_gateway_routes_by_its_fallback_set_when_its_release_lapses(tmp_path, 
     from prismpath.agent import commands
     from prismpath.agent import dist_kind as agent_home
     from prismpath.gateway.dist_kind import Following
-    from prismpath.tests.test_distribution_gateway import DEMO, OPEN, ROUTES, GatewayHome
+    from prismpath.tests.test_distribution_gateway import DEMO, FEWER, ROUTES, GatewayHome
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
     for with_fallback in (True, False):
         point = GatewayHome(tmp_path / f"gateway{with_fallback}", install_keys=KEYS, install_threshold=2)
+        _bounds(point)
         if with_fallback:
-            assert point.send(point.install_set(FALLBACK, {"policy.core": DEMO, "gateway.routes": OPEN}, 1,
+            assert point.send(point.install_set(FALLBACK, {"policy.core": DEMO, "gateway.routes": FEWER}, 1,
                                                 widens=True))[-1].event == "install-widened"
         assert point.release(DEMO, 1)[-1].event == "committed"
         following = Following(point.state_dir)
@@ -971,7 +1018,7 @@ def test_a_gateway_routes_by_its_fallback_set_when_its_release_lapses(tmp_path, 
         monkeypatch.setattr(agent_home.onion_home, "clock", lambda: EXPIRES)
         point.pep.tick()
         if with_fallback:
-            assert following.current().routes.canonical() == OPEN
+            assert following.current().routes.canonical() == FEWER
         else:
             with pytest.raises(commands.AgentError):
                 following.current()
@@ -1000,7 +1047,7 @@ def test_the_engineer_s_tool_writes_the_anchor_s_install_part_sets_and_install_t
     assert run("anchor", "--pub", str(tmp_path / "A.pub"), "--controller", str(tmp_path / "C.pub"), "--target", "mesh",
                "--stream", STREAM, "--install-pub", str(tmp_path / "N1.pub"), "--install-pub", str(tmp_path / "N2.pub"),
                "--install-threshold", "2", "--out", str(tmp_path / "anchor.json")) == 0
-    point = _dist.MeshPep(tmp_path / "mesh", install_keys=[])
+    point = _dist.MeshPep(tmp_path / "mesh", install_keys=[], bounds=False)
     point.pep.confirm(point.pep.provision((tmp_path / "anchor.json").read_bytes()))
     assert point.pep.installed.record.threshold == 2
     for seq, threshold in ((5, 5), (6, 6), (9, 9)):
@@ -1022,12 +1069,17 @@ def test_the_engineer_s_tool_writes_the_anchor_s_install_part_sets_and_install_t
     assert run("install", "--kind", "fallback", "--set", f"policy.ppt={tmp_path / 't9.ppt'}", "--seq", "2",
                "--follows", str(tmp_path / "fallback"), *common, "--out", str(tmp_path / "renewal")) == 0
     assert point.send(install_pairs(tmp_path / "renewal"))[-1].event == "install-applied"
-    assert run("install", "--kind", "ceiling", "--empty", "--seq", "2", "--follows", str(tmp_path / "ceiling"),
-               "--widens", "--yes", *common, "--out", str(tmp_path / "withdrawn")) == 0
-    assert point.send(install_pairs(tmp_path / "withdrawn"))[-1].event == "install-widened"
+    for kind in ("ceiling", "floor"):                  # IS1, IS6: neither is ever withdrawn, so neither is sealed
+        assert run("install", "--kind", kind, "--empty", "--seq", "2", "--follows", str(tmp_path / "ceiling"),
+                   "--widens", "--yes", *common, "--out", str(tmp_path / f"empty-{kind}")) == 1
+        assert not (tmp_path / f"empty-{kind}").exists()
+    assert run("install", "--kind", "fallback", "--empty", "--seq", "3", "--follows", str(tmp_path / "renewal"),
+               *common, "--out", str(tmp_path / "withdrawn")) == 0
+    assert point.send(install_pairs(tmp_path / "withdrawn"))[-1].event == "install-applied"
+    assert point.pep.installed.fallback is None
     assert run("install", "--kind", "ceiling", "--list", str(tmp_path / "t9.ppt"), "--seq", "3", "--follows",
-               str(tmp_path / "withdrawn"), "--yes", *common, "--out", str(tmp_path / "again")) == 0
-    assert point.send(install_pairs(tmp_path / "again"))[-1].event == "install-applied"   # IS6: it replaces nothing
+               str(tmp_path / "ceiling"), "--yes", *common, "--out", str(tmp_path / "again")) == 0
+    assert point.send(install_pairs(tmp_path / "again"))[-1].event == "install-applied"   # IS12: it narrows
     (tmp_path / "meta.json").write_text(__import__("json").dumps(GEN.image_meta(image(6))))
     assert run("seal", "--artifact", "policy.ppt", "--body", str(tmp_path / "t6.ppt"), "--stream", STREAM, "--seq", "1",
                "--target", "mesh", "--key", str(keys["A"]), "--meta", str(tmp_path / "meta.json"),
@@ -1069,6 +1121,7 @@ def test_case_301_the_engineer_s_tool_signs_an_install_change_statement_only_on_
     common = ["--stream", STREAM, "--target", "mesh", "--key", str(keys["N1"]), "--key", str(keys["N2"]),
               "--not-before", str(NOT_BEFORE), "--qualification", str(tmp_path / "qualification.json")]
     point = _dist.MeshPep(tmp_path / "mesh", install_keys=["N1", "N2"], install_threshold=2)
+    assert _bounds(point)[-1].event == "install-applied"
     assert run("install", "--kind", "fallback", "--set", f"policy.ppt={tmp_path / 't9.ppt'}", "--seq", "1",
                "--widens", *common, "--out", str(tmp_path / "first")) == 0
     assert point.send(install_pairs(tmp_path / "first"))[-1].event == "install-widened"
@@ -1130,7 +1183,8 @@ class CeilingFleet:
         self.points = {name: _dist.MeshPep(tmp_path / name, install_keys=["N1", "N2"], install_threshold=2,
                                            clock=self.clock, key=_dist.instance_key(name)) for name in ("m1", "m2")}
         self.controller.add_anchor(self.points["m1"].anchor())
-        self.ids = {name: self.controller.enroll(point.key.public_raw, "mesh", STREAM, group)
+        self.ids = {name: self.controller.enroll(point.key.public_raw, "mesh", STREAM, group,
+                                                install_envelopes=point.handed(self.controller))
                     for (name, point), group in zip(self.points.items(), groups)}
         self.clients = {name: PullClient(point.pep, LocalTransport(self.controller))
                         for name, point in self.points.items()}

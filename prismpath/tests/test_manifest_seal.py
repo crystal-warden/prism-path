@@ -371,7 +371,9 @@ def test_mixed_targets_that_replace_different_policies_are_refused(owner, tmp_pa
 def test_an_agent_pep_stages_and_commits_a_release_sealed_from_a_manifest(owner, tmp_path):
     release = owner.release(side={"egress_hosts": HOSTS})
     result = seal.seal_manifest(release, SIGNERS)
-    point = _dist.AgentPep(tmp_path / "pep", clock=_dist.Clock(release.created + 60), stream=STREAM)
+    # IS3, 9.4: the point's bounds declare the release's own fields, as every release under a ceiling must
+    point = _dist.AgentPep(tmp_path / "pep", clock=_dist.Clock(release.created + 60), stream=STREAM,
+                           bound_fields=_dist.fields_of(release.image))
     core = by_artifact(result)["policy.core"]
     statement, body = seal.widening_sealed(core.sealed, [], SIGNERS)
     acks = [point.pep.stage(statement, body)] + [point.pep.stage(one.sealed, one.body) for one in result.envelopes]
