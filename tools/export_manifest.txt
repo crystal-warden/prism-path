@@ -1028,6 +1028,7 @@ prismpath/tests/test_rust_conformance.py
 prismpath/tests/test_safety_vectors.py
 prismpath/tests/test_sandbox.py
 prismpath/tests/test_sandbox_adversary.py
+prismpath/tests/test_sandbox_envleak.py
 prismpath/tests/test_sandbox_exec.py
 prismpath/tests/test_sandbox_hook.py
 prismpath/tests/test_sandbox_net.py

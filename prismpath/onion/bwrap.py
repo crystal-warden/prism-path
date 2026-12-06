@@ -10,7 +10,16 @@ a profile did not ask for and takes no decision. It reads nothing from the host.
 """
 from __future__ import annotations
 
-from typing import List, Sequence
+from typing import Dict, List, Sequence
+
+
+def empty_env() -> Dict[str, str]:
+    """An empty process environment for bwrap itself.
+
+    Inside a bwrap PID namespace `/proc/1/environ` is bwrap's own process environment; `--clearenv` only clears the
+    child's. Starting bwrap with this keeps everything the caller holds out of `/proc` inside the sandbox.
+    """
+    return {}
 
 
 class BwrapLine:

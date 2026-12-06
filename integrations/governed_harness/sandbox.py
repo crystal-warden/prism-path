@@ -28,6 +28,7 @@ from typing import Any, Dict, List
 
 from prismpath.agent import sandbox_exec
 from prismpath.agent.profile import Profile
+from prismpath.onion.bwrap import empty_env
 
 BWRAP = sandbox_exec.BWRAP
 EXECUTOR = Path(__file__).resolve().parent / "exec_tool.py"
@@ -46,7 +47,7 @@ def execute(call: Dict[str, Any], workspace: Path) -> Dict[str, Any]:
     """Run one allowed call in the sandbox; `{"ok": bool, "output": text}`."""
     try:
         done = subprocess.run(bwrap_argv(workspace), input=json.dumps(call).encode(), capture_output=True,
-                              timeout=TIMEOUT_S)
+                              timeout=TIMEOUT_S, env=empty_env())
     except subprocess.TimeoutExpired:
         return {"ok": False, "output": f"the call ran past {TIMEOUT_S} seconds and was stopped"}
     try:

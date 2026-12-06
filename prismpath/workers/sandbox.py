@@ -22,7 +22,7 @@ import subprocess
 import sys
 from typing import Optional, Tuple
 
-from prismpath.onion.bwrap import BwrapLine
+from prismpath.onion.bwrap import BwrapLine, empty_env
 from prismpath.workers.code_nodes import Envelope
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # parent of the prismpath/ pkg
@@ -86,8 +86,7 @@ class SandboxRunner:
         module, func = dotted
         job = json.dumps({"module": module, "func": func, "node": node, "instruction": instruction,
                           "state": state, "mem_mb": env.mem_mb})
-        child_env = dict(os.environ)
-        child_env["PYTHONPATH"] = _REPO_ROOT + os.pathsep + child_env.get("PYTHONPATH", "")
+        child_env = {**empty_env(), "PATH": "/usr/bin:/bin", "HOME": "/tmp", "PYTHONPATH": _REPO_ROOT}
         try:
             child = subprocess.run(self._profile(env), input=job, capture_output=True, text=True,
                                timeout=env.timeout_s + 2, env=child_env)
