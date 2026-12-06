@@ -349,8 +349,8 @@ def _readings(evidence):
 
 def touched(text):
     """The file with a comment added to every line of code and a constant statement added to every one line def and
-    every `return` or `pass` line in a body: a change to every function, which adds no reference. The constant makes the program change, so the edit is not one
-    the unchanged tree rule reads `none` for, and the answer is the general reading's."""
+    every `return` or `pass` line in a body: a change to every function, which adds no reference. The constant makes
+    the tree change too, so the general reading reads the whole function."""
     def one(line):
         body = line.rstrip("\n")
         if body.lstrip().startswith(("def ", "async def ")) and not body.rstrip().endswith(":"):

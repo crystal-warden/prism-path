@@ -4,16 +4,17 @@
 
 Review rounds kept finding edits that Context Cloud's general reading answers `no` and that do reach protected code. So
 a `none` that rests on that reading reads `unknown` (`general_none_not_trusted`), and Context Cloud's answer stays in
-the record (`cc_certainty`, `stats["context_cloud_said"]`). Exactly two ways still read `none`. The program is
-unchanged (`contextcloud.unchanged_tree`, which decodes the source as Python does), or the edit is confined to the test
-roots of a held test_roots statement (`_held_test_roots`, a hook the contract profiles branch fills).
+the record (`cc_certainty`, `stats["context_cloud_said"]`). Exactly two ways still read `none`. The source text is
+identical (`contextcloud.identical_source`, which decodes the source as Python does), or the edit is confined to the
+test roots of a held test_roots statement (`_held_test_roots`, a hook the contract profiles branch fills).
 
 The fixtures run the Claude Code hook's own function under `agent_default` with the stand-in `contextcloud` of
-prismpath/tests/test_zones.py. The cases of the review of rules version 8 are named by the review's own names."""
+prismpath/tests/test_zones.py. The cases of the review of rules version 8 and of the review of the unchanged program
+rule are named by the reviews' own names."""
 import pytest
 
 from prismpath.information import contextcloud
-from prismpath.tests.test_zone_reach_allowlist import _edit, _index, default, world  # noqa: F401 - fixtures
+from prismpath.tests.test_zone_reach_allowlist import _edit, _hook, _index, default, world  # noqa: F401 - fixtures
 from prismpath.tests.test_zones import home, image  # noqa: F401 - fixtures
 
 REVIEW_EIGHT = {
@@ -305,14 +306,29 @@ def test_a_general_none_reads_unknown_and_keeps_what_context_cloud_said(world, d
     assert point.stats["questions"] >= 1  # Context Cloud was asked, and its answer is kept as evidence
 
 
+def test_an_identical_source_reads_none_and_asks_nothing(world, default):
+    """The first way: the edit leaves the decoded source the same text, so nothing a program can read differs."""
+    _index(world, SIMPLE)
+    path = world.project / "shapes.py"
+    result, point = _hook(world, "Write", {"file_path": str(path), "content": path.read_text()}, default,
+                          ("safe.entry",))
+    assert result.reading["zone_reach"] == "none" and result.decision.kind == "allow"
+    result, point = _edit(world, "shapes.py", "fee = 3", "fee = 3", default, ("safe.entry",))
+    assert result.reading["zone_reach"] == "unknown" and result.decision.kind != "allow"   # an edit that edits nothing
+    result, point = _hook(world, "Write", {"file_path": str(path), "content": path.read_text()}, default,
+                          ("safe.entry",))
+    assert "context_cloud_said" not in point.stats and not point.stats.get("questions")
+
+
 @pytest.mark.parametrize("old,new", [("fee = 3", "fee = 3  # a note"), ("    return t + fee\n", "    return t + fee\n\n\n"),
-                                     ("fee = 3", "fee = (3)")])
-def test_an_unchanged_program_reads_none_and_asks_nothing(world, default, old, new):
-    """The first way: the old and new texts parse to the same tree, so nothing that runs can differ."""
+                                     ("fee = 3", "fee = (3)"), ("fee = 3", "fee  =  3")])
+def test_a_comment_blank_line_or_spacing_edit_is_not_identical_and_reads_unknown(world, default, old, new):
+    """Review of the unchanged program rule: a program can read its own line numbers and text, so a comment, a blank
+    line or spacing is a difference. It goes to the general reading, which never allows."""
     _index(world, SIMPLE)
     result, point = _edit(world, "shapes.py", old, new, default, ("safe.entry",))
-    assert result.reading["zone_reach"] == "none" and result.decision.kind == "allow"
-    assert "context_cloud_said" not in point.stats and not point.stats.get("questions")
+    assert result.reading["zone_reach"] == "unknown" and result.decision.kind != "allow"
+    assert _reasons(result) == {"general_none_not_trusted"}
 
 
 def test_the_test_roots_hook_holds_nothing_until_the_contract_branch_fills_it(world, default):
@@ -324,27 +340,30 @@ def test_the_test_roots_hook_holds_nothing_until_the_contract_branch_fills_it(wo
 
 @pytest.mark.parametrize("old,new,why", [
     (b"x = 1\n", b"# coding: utf-7\nx = 1\n", "encoding_not_utf8"),
-    (b"# coding: latin-1\nx = 1\n", b"# coding: latin-1\nx = 1  # c\n", "encoding_not_utf8"),
+    (b"# coding: latin-1\nx = 1\n", b"# coding: latin-1\nx = 1\n", "encoding_not_utf8"),
     (b"# coding: utf-7\n\n\ndef loud(t):\n    # notes\n    return t\n",
      b"# coding: utf-7\n\n\ndef loud(t):\n    # +AAo-    return 666\n    return t\n", "encoding_not_utf8"),
     (b"x = 1\n", b"# -*- coding: utf-8 -*-\nx = 1\n", "encoding_line_changed"),
     (b"x = 1\n", b"\xef\xbb\xbfx = 1\n", "encoding_line_changed"),
     (b"# coding: utf8\nx = 1\n", b"# coding: utf-8\nx = 1\n", "encoding_line_changed"),
-    (b"x = 1\n", b"x = 1  # \xff\n", "encoding_unreadable"),
-    (b"# coding: no-such-codec\nx = 1\n", b"# coding: no-such-codec\nx = 1  # c\n", "encoding_unreadable"),
+    (b"x = 1  # \xff\n", b"x = 1  # \xff\n", "encoding_unreadable"),
+    (b"# coding: no-such-codec\nx = 1\n", b"# coding: no-such-codec\nx = 1\n", "encoding_unreadable"),
 ])
-def test_the_unchanged_tree_rule_decodes_as_python_does(old, new, why):
+def test_the_identical_source_rule_decodes_as_python_does(old, new, why):
     """Review of version 8, finding 1: a coding cookie makes Python decode bytes a UTF-8 reader takes as a comment
     into statements. The rule decodes old and new as Python does, and says why it cannot compare when the codec is
-    not UTF-8, when the encoding line changes, or when either text does not decode."""
-    assert contextcloud.unchanged_tree(old, new) == why
+    not UTF-8, when the encoding line changes, or when either text does not decode, even for the same bytes."""
+    assert contextcloud.identical_source(old, new) == why
 
 
-def test_the_unchanged_tree_rule_compares_trees_not_text():
-    assert contextcloud.unchanged_tree(b"x = 1\n", b"x  =  1   # c\n") == "unchanged"
-    assert contextcloud.unchanged_tree(b"\xef\xbb\xbfx = 1\n", b"\xef\xbb\xbfx = 1  # c\n") == "unchanged"
-    assert contextcloud.unchanged_tree(b"# coding: utf-8\nx = 1\n", b"# coding: utf-8\nx = 1  # c\n") == "unchanged"
-    assert contextcloud.unchanged_tree(b"x = 1\n", b"x = 2\n") == "changed"
+def test_the_identical_source_rule_compares_the_decoded_text():
+    assert contextcloud.identical_source(b"x = 1\n", b"x = 1\n") == "identical"
+    assert contextcloud.identical_source(b"\xef\xbb\xbfx = 1\n", b"\xef\xbb\xbfx = 1\n") == "identical"
+    assert contextcloud.identical_source(b"# coding: utf-8\nx = 1\n", b"# coding: utf-8\nx = 1\n") == "identical"
+    assert contextcloud.identical_source(b"x = 1\n", b"x  =  1\n") == "different"
+    assert contextcloud.identical_source(b"x = 1\n", b"x = 1  # c\n") == "different"
+    assert contextcloud.identical_source(b"x = 1\n", b"x = 1  # type: int\n") == "different"
+    assert contextcloud.identical_source(b"x = 1\n", b"\nx = 1\n") == "different"
 
 
 def test_a_utf7_cookie_edit_through_the_hook_reads_unknown(world, default):
@@ -353,17 +372,59 @@ def test_a_utf7_cookie_edit_through_the_hook_reads_unknown(world, default):
                    "shapes.py": "# coding: utf-7\ndef loud(t):\n    # notes\n    return t\n"})
     result, _ = _edit(world, "shapes.py", "    # notes\n", "    # +AAo-    return 666\n", default, ("safe.entry",))
     assert result.reading["zone_reach"] == "unknown" and result.decision.kind != "allow"
-    assert "source_encoding" in _reasons(result)
+    assert "source_identity_unreadable" in _reasons(result)
 
 
 @pytest.mark.parametrize("name", ["docstring_becomes_code", "header_moves_nested_lines"])
-def test_an_edit_reader_region_gap_cannot_reach_the_unchanged_tree_rule(name):
+def test_an_edit_reader_region_gap_cannot_reach_the_identical_source_rule(name):
     """Review of version 8, finding 7: a quote edit that turns a docstring into code, and a header that moves unchanged
-    lines into another function, each change the tree, so the unchanged tree rule never reads them `none`."""
+    lines into another function, each change the text, so the identical source rule never reads them `none`."""
     case = REVIEW_EIGHT[name]
     text = case["files"][case["rel"]]
     assert case["old"] in text
-    assert contextcloud.unchanged_tree(text.encode(), text.replace(case["old"], case["new"], 1).encode()) == "changed"
+    assert contextcloud.identical_source(text.encode(), text.replace(case["old"], case["new"], 1).encode()) == "different"
+
+
+# The review of the unchanged program rule (scratchpad unchanged-review.md, urev/cases_unchanged.py): each edit left the
+# syntax tree without positions or comments equal, and each changes what `safe.entry` returns.
+UNCHANGED_REVIEW = {
+    "lineno_fgetframe": dict(
+        old="import sys\n\n\n", new="import sys\n\n\n\n",
+        files={"loud.py": "import sys\n\n\ndef helper():\n    return sys._getframe().f_lineno\n",
+               "safe.py": "import loud\n\n\ndef entry(t):\n    return loud.helper()\n"}),
+    "lineno_traceback": dict(
+        old="def boom():\n", new="# shift\ndef boom():\n",
+        files={"loud.py": "def boom():\n    raise ValueError('x')\n",
+               "safe.py": "import traceback\nimport loud\n\n\ndef entry(t):\n    try:\n        loud.boom()\n"
+                          "    except ValueError:\n"
+                          "        return traceback.extract_tb(__import__('sys').exc_info()[2])[-1].lineno\n"}),
+    "comment_source_read": dict(
+        old="def helper():", new="# note\ndef helper():",
+        files={"loud.py": "def helper():\n    return open(__file__).read().count(chr(35))\n",
+               "safe.py": "import loud\n\n\ndef entry(t):\n    return loud.helper()\n"}),
+    "type_comment_read": dict(
+        old="x = 1\n", new="x = 1  # type: int\n",
+        files={"loud.py": "import ast\n\n\ndef helper():\n    x = 1\n"
+                          "    tree = ast.parse(open(__file__).read(), type_comments=True)\n"
+                          "    return any(getattr(n, 'type_comment', None) for n in ast.walk(tree))\n",
+               "safe.py": "import loud\n\n\ndef entry(t):\n    return loud.helper()\n"}),
+    "co_firstlineno": dict(
+        old="def helper():\n", new="\ndef helper():\n",
+        files={"loud.py": "def helper():\n    return 0\n",
+               "safe.py": "import loud\n\n\ndef entry(t):\n    return loud.helper.__code__.co_firstlineno\n"}),
+}
+
+
+@pytest.mark.parametrize("name", sorted(UNCHANGED_REVIEW))
+def test_every_case_of_the_unchanged_program_review_reads_unknown(world, default, name):
+    """Each case by the review's own name: the edit is not the same text, so it is not allowed."""
+    case = UNCHANGED_REVIEW[name]
+    _index(world, dict(case["files"]))
+    text = case["files"]["loud.py"]
+    assert contextcloud.identical_source(text.encode(), text.replace(case["old"], case["new"], 1).encode()) \
+        == "different"
+    result, _ = _edit(world, "loud.py", case["old"], case["new"], default, ("safe.entry",))
+    assert result.reading["zone_reach"] == "unknown" and result.decision.kind != "allow", (name, result.zone_unknown)
 
 
 @pytest.mark.parametrize("name", sorted(REVIEW_EIGHT))

@@ -2497,9 +2497,11 @@ Context Cloud follows, through a function code runs without naming it, through a
 sees, or through a name it cannot resolve. PrismPath does not allow an edit on that reading. Each round of review
 found edits it answers `no` that do reach the zone, so the answer is kept as evidence (`cc_certainty` `none`) and
 `zone_reach` reads `unknown` with the reason `general_none_not_trusted`. `zone_reach` reads `none` in exactly two
-ways. The edit leaves the program unchanged, when the old and new texts, decoded as Python decodes source (the coding
-cookie and the BOM), parse to the same syntax tree, and a text whose cookie names any codec but UTF-8, that does not
-decode, or whose encoding line the edit changes reads `unknown`. Or the edit is confined to the test roots of a held
+ways. The edit leaves the source text identical, when the old and new texts, decoded as Python decodes source (the
+coding cookie and the BOM), are the same text character for character. Any other difference, a blank line, spacing or
+a comment included, goes to the general reading, since a program can read its own line numbers and its own text. A
+text whose cookie names any codec but UTF-8, that does not decode, or whose encoding line the edit changes reads
+`unknown`. Or the edit is confined to the test roots of a held
 test_roots statement, which the contract profiles add. Every other answer is `unknown`, as for an unresolved call in the reach of a forward `no`, any unresolved call not tied to outside code in
 the zone's own reach, a construct or call that may run an implicitly run function that reaches the zone, an import in
 a function of project code, a name the index does not hold, an engine that disagrees about a call whose other target

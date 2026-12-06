@@ -738,10 +738,12 @@ Normatively, as follows.
     answers `no` and that do reach protected code, so its `no` is kept as evidence (`cc_certainty` reads `none`, and
     the point's stats say `context_cloud_said`) and `zone_reach` reads `unknown` with the reason
     `general_none_not_trusted`. `zone_reach` reads `none` in exactly two ways, named in one place (`_file` in
-    prismpath/information/contextcloud.py). The edit leaves the program unchanged: the old and new texts, decoded as
-    Python decodes source (`tokenize.detect_encoding`, the coding cookie and the BOM), parse to the same syntax tree
-    (`unchanged_tree`), and a text whose cookie names any codec but UTF-8, that does not decode, or whose encoding line
-    the edit changes reads `unknown` (`source_encoding`). Or the edit is confined to the test roots of a held
+    prismpath/information/contextcloud.py). The edit leaves the source text identical: the old and new bytes, decoded
+    as Python decodes source (`tokenize.detect_encoding`, the coding cookie and the BOM), are the same text character
+    for character (`identical_source`). Any other difference, a blank line, spacing or a comment included, goes to the
+    general reading, since a program can read its own line numbers (a frame, a traceback, `co_firstlineno`) and its
+    own text (`open(__file__)`, `inspect`, a parse with type comments). A text whose cookie names any codec but UTF-8,
+    that does not decode, or whose encoding line the edit changes reads `unknown` (`source_identity_unreadable`). Or the edit is confined to the test roots of a held
     test_roots statement, a hook (`_held_test_roots`) that holds nothing until the contract profiles fill it. Neither
     asks Context Cloud anything. The journal line of a `none` records how many questions were asked (`zone_questions`).
   - Each `unknown` carries its reasons from a closed list (`UNKNOWN_REASONS`), with the function and direction asked,

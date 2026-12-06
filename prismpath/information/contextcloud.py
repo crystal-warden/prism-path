@@ -14,10 +14,11 @@ caused it, in `stats["unknown_because"]` and `unknown_log` (which the hook puts 
 PrismPath does not allow an edit on Context Cloud's general reading (the owner's decision of 2026-12-06). Each round of
 review found edits that reading answers `no` and that do reach protected code, so a `no` to every question is kept as
 evidence (`cc_certainty` `none`, `stats["context_cloud_said"]`) and `zone_reach` reads `unknown` with the reason
-`general_none_not_trusted`. `zone_reach` reads `none` in exactly two ways, named in one place in `_file`: the program
-is unchanged (`unchanged_tree`, which decodes the source as Python does), or the edit is confined to the test roots of a
-held test_roots statement (`_held_test_roots`, a hook the contract profiles fill). A `no` rests on every indexed file,
-since the walk reads facts of the whole project. It needs each `no` to carry the digest of every indexed file's path and sha256
+`general_none_not_trusted`. `zone_reach` reads `none` in exactly two ways, named in one place in `_file`: the source
+text is identical (`identical_source`, which decodes the source as Python does and asks for the same text, since a
+program can read its own line numbers and text), or the edit is confined to the test roots of a held test_roots
+statement (`_held_test_roots`, a hook the contract profiles fill). A `no` rests on every indexed file, since the walk
+reads facts of the whole project. It needs each `no` to carry the digest of every indexed file's path and sha256
 that the point's own index gives (`index_digest`), and every indexed file to be, on the disk, the version the index
 holds, checked on every call and never cached.
 
@@ -157,8 +158,9 @@ UNKNOWN_REASONS = (
     "outside_call",               # the change gives an argument to outside code not known to run only implicitly run
                                   # functions of what it is handed (`editreach.pure`)
     "general_none_not_trusted",   # Context Cloud's general reading said `no`, which does not allow an edit (the owner's
-                                  # decision of 2026-12-06); only an unchanged program or a held test_roots statement does
-    "source_encoding",            # the source encoding is not UTF-8, does not decode, or the edit changes its line
+                                  # decision of 2026-12-06); only an identical source or a held test_roots statement does
+    "source_identity_unreadable", # `identical_source` cannot compare: the source encoding is not UTF-8, does not
+                                  # decode, or the edit changes its line
 )
 METACLASS_HOOKS = ("__call__", "__instancecheck__", "__subclasscheck__", "__prepare__", "__new__", "__class_getitem__",
                    "__mro_entries__")
@@ -289,13 +291,15 @@ def _last_names(symbol: str) -> List[str]:
 UTF8_NAMES = frozenset({"utf-8", "utf_8", "utf8", "u8", "utf", "cp65001", "utf-8-sig"})
 
 
-def unchanged_tree(old: bytes, new: bytes) -> str:
-    """`unchanged` when the old and new source bytes are the same program, `changed` when they are not, or why they
-    cannot be compared. Each is decoded exactly as Python decodes source (`tokenize.detect_encoding`, which reads a
-    PEP 263 coding cookie and a UTF-8 BOM), and the syntax trees of the decoded texts are compared, without positions
-    or type comments, which run nothing. A text that does not decode or parse, a coding cookie that names any codec
-    but UTF-8 (whose bytes may read as a comment to one reader and as statements to Python), and an encoding line that
-    the edit changes are not compared."""
+def identical_source(old: bytes, new: bytes) -> str:
+    """`identical` when the old and new source bytes decode, exactly as Python decodes source
+    (`tokenize.detect_encoding`, which reads a PEP 263 coding cookie and a UTF-8 BOM), to the same text character for
+    character, `different` when they decode to different texts, or why they cannot be compared. Nothing less than the
+    same text will do: a program can read its own line numbers (a frame's `f_lineno`, a traceback, `co_firstlineno`)
+    and its own text (`open(__file__)`, `inspect`, `linecache`, a parse with type comments), so a blank line or a
+    comment can change what it does. A text that does not decode, a coding cookie that names any codec but UTF-8
+    (whose bytes may read as a comment to one reader and as statements to Python), and an encoding line that the edit
+    changes are not compared."""
     import io
     import tokenize
     try:
@@ -308,11 +312,10 @@ def unchanged_tree(old: bytes, new: bytes) -> str:
     if _encoding_lines(old) != _encoding_lines(new):
         return "encoding_line_changed"
     try:
-        old_tree = ast.dump(ast.parse(old.decode(old_codec)))
-        new_tree = ast.dump(ast.parse(new.decode(new_codec)))
-    except (SyntaxError, ValueError, RecursionError, UnicodeDecodeError, LookupError):
-        return "changed"                # the general reader decides what a text that does not parse reads
-    return "unchanged" if old_tree == new_tree else "changed"
+        old_text, new_text = old.decode(old_codec), new.decode(new_codec)
+    except (UnicodeDecodeError, LookupError):
+        return "encoding_unreadable"
+    return "identical" if old_text == new_text else "different"
 
 
 _COOKIE = re.compile(rb"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
@@ -1089,7 +1092,7 @@ class ContextCloudZones:
             return "unknown"
         if self._last_forcing > 0:
             return "unknown"
-        if certainty == "none" and getattr(self, "_unchanged", False):
+        if certainty == "none" and getattr(self, "_named_way", False):
             return "none"               # one of the two ways an edit reads `none` (`_file`), which no engine answers
         if certainty == "none":
             if 1 + self._engines() < self._engine_agreement:
@@ -1104,7 +1107,7 @@ class ContextCloudZones:
         """`_reading`, recording why when a requirement turns the answer into `unknown`."""
         fact = self._reading(certainty)
         if fact == "unknown" and certainty != "unknown" and not self.requirement_why and self._last_forcing == 0 \
-                and not getattr(self, "_unchanged", False) \
+                and not getattr(self, "_named_way", False) \
                 and not (certainty == "none" and getattr(self, "_general_none", False)
                          and 1 + self._engines() >= self._engine_agreement):
             if certainty in ("likely", "certain") and RANK[certainty] < RANK[self._required_certainty]:
@@ -1137,7 +1140,7 @@ class ContextCloudZones:
         self._last_forcing = MAX_ENGINES
         self._judged_forcing = None
         self._general_none = False
-        self._unchanged = False
+        self._named_way = False
         self.stats = {"functions": 0, "cached": False, "seconds": 0.0}
         if self.requirement_why or self.why or self._host_path is None:
             if self.why:
@@ -1251,14 +1254,15 @@ class ContextCloudZones:
             self._because("no_edit_text")
             return "unknown", True, 0, MAX_ENGINES, []
         # The two ways an edit reads `none`, and the only two (the owner's decision of 2026-12-06):
-        # 1. The program is unchanged: the old and new bytes decode, as Python decodes source, to texts whose syntax
-        #    trees are equal, so nothing that runs can differ (`unchanged_tree`).
-        unchanged = unchanged_tree(content, edited.encode("utf-8"))
-        if unchanged == "unchanged":
-            self._unchanged = True      # no engine is asked and no requirement of engines applies
+        # 1. The source is identical: the old and new bytes decode, as Python decodes source, to the same text, so
+        #    nothing a program can read of itself differs (`identical_source`). Any other difference, a blank line or
+        #    a comment included, goes to the general reading.
+        identity = identical_source(content, edited.encode("utf-8"))
+        if identity == "identical":
+            self._named_way = True      # no engine is asked and no requirement of engines applies
             return "none", True, 0, 0, []
-        if unchanged != "changed":
-            self._because("source_encoding", unchanged)
+        if identity != "different":
+            self._because("source_identity_unreadable", identity)
             return "unknown", True, 0, MAX_ENGINES, []
         try:
             reading = editreach.read_edit(content.decode("utf-8"), edited, module, rel.endswith("__init__.py"))
@@ -1267,7 +1271,7 @@ class ContextCloudZones:
             return "unknown", True, 0, MAX_ENGINES, []
         # 2. The edit is confined to the test roots of a held test_roots statement (`_held_test_roots`).
         if self._held_test_roots(rel, reading):
-            self._unchanged = True
+            self._named_way = True
             return "none", True, 0, 0, []
         try:
             facts = self._facts()
