@@ -308,6 +308,7 @@ if added:
     payload["added"] = True
 if payload.get("certainty") == "no":
     payload.setdefault("files", [])
+    payload.setdefault("widening_rules", 3)
 print(json.dumps(payload))
 """
 
@@ -1025,13 +1026,42 @@ def test_an_absorbed_no_from_widening_rules_below_the_floor_reads_unknown(world,
     which walked an engine's method target alone). The point believes an absorbed `no` only from rules at or above
     `MIN_WIDENING_RULES`."""
     world.add("pkg/a.py", "def f(): pass\n", ["f"])
-    answer = _absorbed_no(widening_rules=rules)
-    if rules is None:
-        del answer["payload"]["widening_rules"]
+    answer = _absorbed_no(widening_rules=0 if rules is None else rules)    # the stand in fills a missing one in
     world.answer(pkg__a__f=answer)
     evidence = _facts(_point_with(world), world.config())
     assert evidence.readings["zone_reach"] == "unknown" and evidence.readings["cc_certainty"] == "unknown"
-    assert any(e["reason"] == "engine_disagreement" for e in evidence.stats["unknown_because"])
+    assert evidence.stats["unknown_because"]          # a `no` below the floor is not read at all (`cc_failed`)
+
+
+def test_a_plain_no_below_the_widening_rules_floor_reads_unknown_fresh(world):
+    """The recheck's plain `no` finding, fresh. A Context Cloud older than the floor (main gave no `widening_rules`)
+    did not cross check an engine that names several targets, so its plain `no` is not believed."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    for rules in (0, 1, 2):         # 0 stands for none at all, which the stand in would fill in
+        world.answer(pkg__a__f={"payload": {"certainty": "no", "engines": [], "engines_agree": 0,
+                                            "engines_disagree": 0, "widening_rules": rules}})
+        evidence = _facts(_point_with(world), world.config())
+        assert evidence.readings["zone_reach"] == "unknown", rules
+    world.answer(pkg__a__f={"payload": {"certainty": "no", "widening_rules": 3}})
+    assert _facts(_point_with(world), world.config()).readings["zone_reach"] == "none"
+
+
+def test_a_plain_no_cached_from_older_widening_rules_is_asked_again(world):
+    """The recheck's plain `no` finding, cached. A `no` cached by a point that kept no rules version (or a low one)
+    outlived an upgrade of Context Cloud at the same path. It is asked again, so the program's answer decides."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    point = _confined_point(world)
+    for info in ({"reason": None, "files": []}, {"reason": None, "files": [], "rules": 2}):
+        entry = {"certainty": "none", "agreement": 0, "disagreement": 0, "disagreements": [], "unknown_calls": 0,
+                 "info": info}
+        assert point._cache_get("k", {"k": entry}) is None
+        for direction in (zones_forward(), zones_reverse()):
+            point._cache_put(point._cache_key("pkg.a.f", direction), entry)
+        world.answer(pkg__a__f="unknown")
+        evidence = _facts(_confined_point(world), world.config())
+        assert evidence.stats["cached"] is False and evidence.readings["zone_reach"] == "unknown"
+    entry = {**entry, "info": {"reason": None, "files": [], "rules": 3}}
+    assert point._cache_get("k", {"k": entry})["info"]["rules"] == 3
 
 
 def test_a_cached_absorbed_no_from_before_the_rules_had_a_version_is_asked_again(world):

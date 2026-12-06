@@ -19,7 +19,8 @@ agree with it, and how many disagree. `policy.cc_required_certainty` and `policy
 `zone_reach` only (`ContextCloudZones._reading`). Context Cloud takes another engine's different target at a call site
 of a `no` answer's reach as one more possible edge and walks on from it until nothing is added. A `no` that holds on
 that widened graph says so (`disagreements_absorbed`), and its disagreement is recorded in `stats` but does not make
-`zone_reach` `unknown` on its own. Any other disagreement makes `zone_reach` `unknown`, whatever the answer. A
+`zone_reach` `unknown` on its own. Every `no` says which version of those rules reached it (`widening_rules`), and the
+point believes a `no` only from `MIN_WIDENING_RULES` or later, fresh or cached. Any other disagreement makes `zone_reach` `unknown`, whatever the answer. A
 requirement of N engines holds a `no` to N as it holds the other answers, and an engine whose disagreement was absorbed
 never counts as agreeing.
 
@@ -69,6 +70,8 @@ MAX_ENGINES = 63
 # `no` the point believes. Version 1 walked an engine's method target alone and no target of a `candidates` answer,
 # and version 2 missed an override bound by assignment, so their absorbed `no` could miss the function that runs. An
 # absorbed `no` below this version, fresh or cached, is read as a `no` with a disagreement, which reads `unknown`.
+# A plain `no` must carry it too: a Context Cloud older than version 2 did not cross check what an engine that names
+# several targets names, so a `no` below this version, fresh or cached, is not believed and reads `unknown`.
 MIN_WIDENING_RULES = 3
 EDGE_KEYS = ("caller", "call", "file", "line", "col", "target")
 REQUIRED_CERTAINTIES = ("likely", "certain")      # `policy.cc_required_certainty`, weakest first
@@ -260,7 +263,8 @@ def _answer_info(data: Mapping[str, Any], direction: str, certainty: str) -> Opt
     """What a `reaches --json` answer says beside its certainty, checked: Context Cloud's reason, the files a `no` rests
     on with the sha256 each had when indexed, and for a reverse answer the protected reach's unknown calls by kind, its
     calls through values and the last names of its unknown calls. None when any of it is malformed, or when a `no` lacks
-    what it must carry (`files`, and for a reverse `no` the counts), which an older Context Cloud does not give."""
+    what it must carry (`files`, `widening_rules` of at least `MIN_WIDENING_RULES`, and for a reverse `no` the
+    counts), which an older Context Cloud does not give."""
     reason = data.get("reason")
     if reason is not None and not isinstance(reason, str):
         return None
@@ -269,7 +273,11 @@ def _answer_info(data: Mapping[str, Any], direction: str, certainty: str) -> Opt
     rules = data.get("widening_rules", 0)
     if not isinstance(absorbed, bool) or isinstance(rules, bool) or not isinstance(rules, int):
         return None
-    if absorbed and certainty == "none" and rules >= MIN_WIDENING_RULES:
+    if certainty == "none":
+        if rules < MIN_WIDENING_RULES:
+            return None                 # a `no` reached by older rules, which may not cross check what the engines name
+        info["rules"] = rules
+    if absorbed and certainty == "none":
         info["absorbed"] = rules        # the `no` holds on the graph widened at every disagreement in its reach
     files = data.get("files")
     if files is None:
@@ -311,7 +319,7 @@ def _absorbed(answer: "_Answer") -> bool:
 def _stored_info(raw: Any) -> Optional[Dict[str, Any]]:
     """An answer's `info` as the cache keeps it, checked; None when malformed."""
     if not isinstance(raw, dict) or set(raw) - {"reason", "files", "unknown_named", "unknown_unnamed",
-                                                 "value_calls_in_reach", "unknown_call_names", "absorbed"}:
+                                                 "value_calls_in_reach", "unknown_call_names", "absorbed", "rules"}:
         return None
     if "absorbed" in raw and (isinstance(raw["absorbed"], bool) or not isinstance(raw["absorbed"], int)):
         return None                     # an entry from before the widening rules had a version is asked again
@@ -324,6 +332,10 @@ def _stored_info(raw: Any) -> Optional[Dict[str, Any]]:
     out: Dict[str, Any] = {"reason": raw.get("reason"), "files": tuple((p[0], p[1]) for p in files)}
     if raw.get("absorbed", 0) >= MIN_WIDENING_RULES:
         out["absorbed"] = raw["absorbed"]
+    if "rules" in raw:
+        if isinstance(raw["rules"], bool) or not isinstance(raw["rules"], int):
+            return None
+        out["rules"] = raw["rules"]
     for key in ("unknown_named", "unknown_unnamed", "value_calls_in_reach"):
         if key in raw:
             if isinstance(raw[key], bool) or not isinstance(raw[key], int) or raw[key] < 0:
@@ -679,6 +691,8 @@ class ContextCloudZones:
             return None
         if value["certainty"] not in ("none", "likely", "certain", "unknown"):
             return None
+        if value["certainty"] == "none" and info.get("rules", 0) < MIN_WIDENING_RULES:
+            return None                 # a `no` cached from older widening rules is asked again
         agree, disagree = value["agreement"], value["disagreement"]
         if isinstance(agree, bool) or not isinstance(agree, int) or agree not in CC_ENGINE_AGREEMENT:
             return None

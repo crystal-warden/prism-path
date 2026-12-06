@@ -2497,8 +2497,9 @@ Cloud walks on from them at `unknown` with the same rules and checks the call si
 nothing is added. A function outside that final reach reads `no` and one inside it reads `unknown`, so a `none` is
 sound relative to the union of the targets inside the project that the engines name at Context Cloud's own call
 sites. An engine target outside the project, and an edge an engine records at a call site Context Cloud does not
-have, are not part of that union. The point believes such a `none` only from the version of these rules that walks
-every target this way (`widening_rules` 3), and asks again for one it cached before. Such a disagreement is kept on the journal line and in `cc_engine_disagreement`,
+have, are not part of that union. The point believes any `none` only from the version of these rules that walks
+every target this way (`widening_rules` 3), so a `no` from an older Context Cloud reads `unknown`, and it asks again
+for one it cached from older rules. Such a disagreement is kept on the journal line and in `cc_engine_disagreement`,
 and an engine counts as agreeing only when it names Context Cloud's target at every call site of the widened reach. Each `unknown` names its reason on the decision's journal line,
 and the line of a `none` records how many questions were asked (`zone_questions`). For section 9.4 and cause 160 the domain of
 `zone_name` is the empty name and every name an `agent.zones` can hold. A rule tests it only for equality
