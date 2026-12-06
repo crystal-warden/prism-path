@@ -19,7 +19,8 @@ question is the one without it and no statement's failure ever makes a reading `
 
 The edit side keeps a held statement true. An edit outside the test roots that would add a witness of test_roots (an
 import of a test module or a test runner, a text an outside loader may import that names one, an `__all__` text of a
-package naming a test module in it) or of no_rebinding (reflection or code run from a string, `setattr`, a `global`
+package naming a test module in it, or a name by which the file may read a file under the roots as data:
+`_data_witnesses`) or of no_rebinding (reflection or code run from a string, `setattr`, a `global`
 statement, a name of a module or class body bound by a def, class or import and bound again, an import in a class
 body, an assignment expression, an attribute store into a module, a class or a special attribute) breaks it. The
 rules are Context Cloud's own (contextcloud/contracts.py), read here on the edit's new text, less the one about the
@@ -183,8 +184,49 @@ def _absolute(node: ast.ImportFrom, module: str, package: bool) -> str:
     return ".".join(base + ([node.module] if node.module else []))
 
 
+# Outside modules a production file may import and keep test_roots: Context Cloud's reflection allowlist
+# (contextcloud/walkrules.py OUTSIDE_MODULES, and `sys` for its listed names) less every module that reaches the file
+# system by a path (contextcloud/contracts.py FILE_READERS). Anything else may read a file under the roots as data.
+DATA_SAFE_MODULES = frozenset({
+    "__future__", "abc", "argparse", "array", "atexit", "base64", "binascii", "bisect", "calendar", "cmath",
+    "collections", "collections.abc", "contextlib", "copy", "csv", "dataclasses", "datetime", "decimal", "difflib",
+    "enum", "errno", "fnmatch", "fractions", "functools", "getpass", "hashlib", "heapq", "hmac", "html", "html.parser",
+    "itertools", "json", "keyword", "locale", "logging", "math", "numbers", "operator", "platform", "pprint", "queue",
+    "random", "re", "reprlib", "secrets", "shlex", "signal", "stat", "statistics", "string", "struct", "sys",
+    "textwrap", "threading", "time", "traceback", "typing", "unicodedata", "urllib.parse", "uuid", "warnings",
+    "weakref", "zlib", "zoneinfo"})
+# single names of those modules that reach the file system or the import path
+DATA_UNSAFE_NAMES = ("logging.FileHandler", "logging.basicConfig", "logging.config", "logging.handlers", "sys.path")
+
+
+def _data_witnesses(tree: ast.AST, is_project) -> List[str]:
+    """Each name of the tree by which production code may read a file under the test roots as data: an import of
+    outside code off `DATA_SAFE_MODULES`, a name of `DATA_UNSAFE_NAMES`, the builtin `open`, and reflection or code
+    run from a string (`_dynamic`)."""
+    out: List[str] = []
+    unsafe = lambda d: any(d == n or d.startswith(n + ".") for n in DATA_UNSAFE_NAMES)
+    safe = lambda d: any(d == m or d.startswith(m + ".") for m in DATA_SAFE_MODULES) and not unsafe(d)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            out += [f"may read a file: imports {a.name}" for a in node.names if not is_project(a.name) and
+                    not safe(a.name)]
+        elif isinstance(node, ast.ImportFrom) and not node.level and not is_project(node.module or ""):
+            for a in node.names:
+                full = node.module or "" if a.name == "*" else f"{node.module}.{a.name}"
+                if not safe(node.module or "") or unsafe(full) or full == "builtins.open":
+                    out.append(f"may read a file: imports {full}")
+        elif isinstance(node, ast.Name) and node.id == "open":
+            out.append("may read a file: open")
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and \
+                unsafe(f"{node.value.id}.{node.attr}"):
+            out.append(f"may read a file: {node.value.id}.{node.attr}")
+    out += [f"may read a file: {w}" for w in _dynamic(tree)]
+    return out
+
+
 def test_roots_witnesses(tree: ast.AST, file: str, module: str, roots: TestRoots) -> List[str]:
-    """What in a file outside the test roots breaks test_roots, as Context Cloud reads it."""
+    """What in a file outside the test roots breaks test_roots, as Context Cloud reads it: a route into a test
+    module, and a name by which the file may read a file under the roots as data (`_data_witnesses`)."""
     out: List[str] = []
     is_package = file.endswith("__init__.py")
     package = module if is_package else module.rpartition(".")[0]
@@ -206,6 +248,8 @@ def test_roots_witnesses(tree: ast.AST, file: str, module: str, roots: TestRoots
             is_package and "." not in w and f"{package}.{w}" in roots.modules)), None)
         if word:
             out.append(f"a text names {word}")
+    tops = {m.split(".")[0] for m in roots.production_modules}
+    out += _data_witnesses(tree, lambda d: d in roots.production_modules or d.split(".")[0] in tops)
     return out
 
 

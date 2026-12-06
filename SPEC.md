@@ -753,11 +753,14 @@ Normatively, as follows.
     the point hands a question only a statement that holds, is bound (the digest of every indexed file's path and
     sha256 on the disk equals the one Context Cloud checked) and that the change does not break. A broken, unchecked
     or unbound statement is not used, so the question is the one without it, and no statement's failure makes the
-    reading `none`. Under a held `test_roots`, protected behaviour is what the code does when no test runs, Context
-    Cloud's walks drop every test file, and an edit confined to the test roots reads `none` without a question.
+    reading `none`. test_roots holds only when no production file can read a file under the roots as data (the
+    reflection allowlist holds and no production file names an outside name that reaches the file system by a path),
+    else it is unchecked. Under a held `test_roots`, protected behaviour is what the code does when no test runs,
+    Context Cloud's walks drop every test file, and an edit of an indexed file confined to the test roots reads `none`
+    without a question, the only `none` a contract gives.
     `no_rebinding` is checked and kept and narrows nothing at widening rules version 8.
   - `zone_contract` reads `breaks` for a change that would break a held statement (an import of a test module or a
-    test runner, or a text that names one, for `test_roots`; reflection, `setattr`, a `global` statement, a second
+    test runner, a text that names one, or a name by which the file may read a file, for `test_roots`; reflection, `setattr`, a `global` statement, a second
     binding of a def, class or import, an import in a class body, an assignment expression, or a store into a module
     or class, for `no_rebinding`), `unknown` for one the point cannot read for it or when the statements' state cannot
     be had, else `none`, and `none` whenever the zone file holds no contract. The starters ask about `breaks` and

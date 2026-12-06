@@ -302,6 +302,12 @@ def test_a_production_edit_adding_an_import_of_a_test_module_breaks_test_roots(p
     ("import pytest\n\n\ndef run(t):\n    return t + 1\n", "test_roots", "imports pytest"),
     ("def run(t):\n    return t + len('tests/test_app.py')\n", "test_roots", "a text names tests.test_app"),
     ("def run(t):\n    setattr(t, 'x', 1)\n    return t + 1\n", "no_rebinding", "setattr"),
+    ("def run(t):\n    return open(t).read()\n", "test_roots", "may read a file: open"),
+    ("from pathlib import Path\n\n\ndef run(t):\n    return Path(t).read_text()\n", "test_roots",
+     "may read a file: imports pathlib.Path"),
+    ("import importlib.resources\n\n\ndef run(t):\n    return t\n", "test_roots",
+     "may read a file: imports importlib.resources"),
+    ("import sys\n\n\ndef run(t):\n    sys.path.insert(0, t)\n", "test_roots", "may read a file: sys.path"),
     ("def run(t):\n    return t + 1\n\n\nrun = print\n", "no_rebinding", "run is bound more than once in a module body"),
     ("N = 1\n\n\ndef run(t):\n    global N\n    N = t\n    return t + 1\n", "no_rebinding", "a global statement"),
     ("import pkg.secure\n\n\ndef run(t):\n    pkg.secure.check = print\n    return t\n", "no_rebinding",
@@ -318,8 +324,8 @@ def test_an_edit_that_adds_a_witness_of_a_held_statement_breaks_it(proj, new, st
 
 def test_an_edit_that_keeps_every_statement_reads_zone_contract_none(proj):
     point = proj.point()
-    evidence = proj.read(point, "pkg/app.py", "import os\n\n\ndef run(t):\n    'tests are in tests/'\n"
-                                             "    return t + len(os.sep)\n")
+    evidence = proj.read(point, "pkg/app.py", "import math\n\n\ndef run(t):\n    'tests are in tests/'\n"
+                                             "    return t + math.floor(1.5)\n")
     assert evidence.readings["zone_contract"] == "none"
     assert not any(e["breaks"] for e in point.contract_log)
 

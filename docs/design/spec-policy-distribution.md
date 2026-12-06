@@ -2536,14 +2536,17 @@ contract beside the protected names, a list of statements from a closed set sign
 needs the owner's signature as a protected name does. In a distributed home it is the `contracts` member of an
 `agent.zones` body of format `prismpath.dist-zones/2`, and format `/1` is still read, with no contract. Two statements
 are checked today. `test_roots` names globs of test files that no other file reaches (no import of a test module or a
-test runner, no text an outside loader may import that names one, no entry point that names one), and under it
-protected behaviour means what the zone's code does when no test runs. `no_rebinding` says every name outside the test
+test runner, no text an outside loader may import that names one, no entry point that names one) and that no
+production file can read as data (the reflection allowlist holds on every production file and none names an outside
+name that reaches the file system by a path, else the statement is unchecked), and under it protected behaviour means
+what the zone's code does when no test runs. `no_rebinding` says every name outside the test
 roots is bound once and looked up by name, and it narrows no walk at `widening_rules` 8. A statement narrows the
 reading only when Context Cloud reports it holds on the index the answer comes from, and the digest of every indexed
 file's path and sha256 it is bound to matches the disk on that call. A statement that is broken, unchecked, unknown
 to Context Cloud or unbound is not used, and the question is asked as if it were not there. No statement's failure
-makes a reading `none`. An edit confined to the test roots of a held `test_roots` reads `zone_reach` `none` without a
-question unless it breaks the statement. An edit that would break a statement that holds reads `zone_contract`
+makes a reading `none`. An edit of an indexed file confined to the test roots of a held `test_roots` reads `zone_reach`
+`none` without a question unless it breaks the statement, and that is the only `none` a contract gives: a statement
+that narrows a Context Cloud walk only changes evidence, since a general `none` does not allow an edit. An edit that would break a statement that holds reads `zone_contract`
 `breaks`, and its own reach questions are asked without that statement. An edit the point cannot read for that
 purpose (no text, a text that does not parse, a path that is not a Python file) reads `unknown`, and so does every
 change when Context Cloud's check of the statements cannot be had. Every starter asks about both with cause 173
