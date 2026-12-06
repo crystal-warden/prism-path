@@ -54,6 +54,9 @@ def Seqs.get (q : Seqs) : Kind → Nat
 
 def Seqs.zero : Seqs := ⟨0, 0, 0⟩
 
+/-- Each sequence the larger of the two. -/
+def Seqs.max (a b : Seqs) : Seqs := ⟨Nat.max a.floor b.floor, Nat.max a.fallback b.fallback, Nat.max a.ceiling b.ceiling⟩
+
 /-- No sequence of `a` is above the one of `b`. -/
 def Seqs.le (a b : Seqs) : Prop := a.floor ≤ b.floor ∧ a.fallback ≤ b.fallback ∧ a.ceiling ≤ b.ceiling
 
@@ -65,12 +68,18 @@ structure State (B C : Type) where
   fallback : Option B
   ceiling : Option C
   seqs : Seqs
+  /-- The witness's sequence floors (SI2): raised with every sequence the record takes and never lowered, a provisioning
+  under a disjoint key set included. A record no copy of which reads starts again from them (SI5). -/
+  floors : Seqs
   /-- How many provisionings have started the install sequences again under a disjoint key set (IS6). -/
   epoch : Nat
   /-- The ceiling the PEP held is lost and it knows it (IS10). -/
   ceilingLost : Bool
   /-- No copy of the install record reads, or it is of another domain (IS10, CL4). -/
   recordLost : Bool
+  /-- No copy of the install record reads (IS10, SI3), as against a record of another domain the PEP still holds
+  (CL4). A provisioning over it starts each sequence at the witness's floor whatever key set it brings (SI5). -/
+  recordGone : Bool
   /-- The mark in the anchor part that a ceiling was ever held (IS10). No step clears it. -/
   ceilingMark : Bool
   /-- A staged action floor of a bound pair: its `seq`, its body and the `seq` of the ceiling it names (IS16). -/
@@ -176,6 +185,8 @@ def tryPair (s : State B C) : State B C × Out :=
       else
         (ground inside { dropped with floor := some fb, ceiling := some cc,
                                       seqs := { s.seqs with floor := fq, ceiling := cq },
+                                      floors := { s.floors with floor := Nat.max s.floors.floor fq,
+                                                                ceiling := Nat.max s.floors.ceiling cq },
                                       ceilingLost := false, ceilingMark := true }, .applied)
     else (s, .staged)
   | _, _ => (s, .staged)
@@ -190,7 +201,8 @@ def step (s0 : State B C) : Step B C → State B C × Out
       if !s.needsFloor then (s, .refused .badFormat)
       else if q ≤ s.seqs.floor then (s, .refused .seqReplay)
       else if !insideHeld inside s b then (s, .refused .aboveCeiling)
-      else ({ s with floor := some b, seqs := { s.seqs with floor := q } }, .applied)
+      else ({ s with floor := some b, seqs := { s.seqs with floor := q },
+                     floors := { s.floors with floor := Nat.max s.floors.floor q } }, .applied)
   | .fallbackSet q b =>
     let s := ground inside s0
     match installFrozen s .fallback with
@@ -199,7 +211,8 @@ def step (s0 : State B C) : Step B C → State B C × Out
       if q ≤ s.seqs.fallback then (s, .refused .seqReplay)
       else if !ceilingBound s then (s, .refused .boundsMissing)
       else if !insideHeld inside s b then (s, .refused .aboveCeiling)
-      else ({ s with fallback := some b, seqs := { s.seqs with fallback := q } }, .applied)
+      else ({ s with fallback := some b, seqs := { s.seqs with fallback := q },
+                     floors := { s.floors with fallback := Nat.max s.floors.fallback q } }, .applied)
   | .fallbackWithdraw q =>
     let s := ground inside s0
     match installFrozen s .fallback with
@@ -207,7 +220,8 @@ def step (s0 : State B C) : Step B C → State B C × Out
     | none =>
       if q ≤ s.seqs.fallback then (s, .refused .seqReplay)
       else if !ceilingBound s then (s, .refused .boundsMissing)
-      else ({ s with fallback := none, seqs := { s.seqs with fallback := q } }, .applied)
+      else ({ s with fallback := none, seqs := { s.seqs with fallback := q },
+                     floors := { s.floors with fallback := Nat.max s.floors.fallback q } }, .applied)
   | .ceilingSet q c =>
     let s := ground inside s0
     match installFrozen s .ceiling with
@@ -217,6 +231,7 @@ def step (s0 : State B C) : Step B C → State B C × Out
       else if !holdsHeld inside s c true then (s, .refused .aboveCeiling)
       else
         (ground inside { s with ceiling := some c, seqs := { s.seqs with ceiling := q },
+                                floors := { s.floors with ceiling := Nat.max s.floors.ceiling q },
                                 ceilingLost := false, ceilingMark := true }, .applied)
   | .emptySet k _ =>
     let s := ground inside s0
@@ -251,6 +266,8 @@ def step (s0 : State B C) : Step B C → State B C × Out
     match boundsRefusal s with
     | some c => (s, .refused c)
     | none =>
+      if !b.all (insideHeld inside s) then (s, .refused .aboveCeiling)   -- CL2: part of V11 at staging
+      else
       match s.staged with
       | some (sq, sb) =>
         if q < sq then (s, .refused .seqReplay)
@@ -281,16 +298,30 @@ def step (s0 : State B C) : Step B C → State B C × Out
       | some p =>
         if !insideHeld inside s p then ({ s with previous := none }, .refused .aboveCeiling)
         else ({ s with active := some p, previous := none }, .rolledBack)
+  -- P2, P3: a provisioning starts the PEP's release state over, as the Python PEP does, so it runs, keeps and stages
+  -- no release after it
+  -- A key set that shares no key with the held record's starts the install sequences again and drops every held set
+  -- (IS6). Over a record no copy of which reads there is no held key set, so the provisioning starts each sequence at
+  -- the witness's floor whatever keys it brings, and a lost ceiling stays lost (SI5).
   | .provision true =>
-    ({ s0 with floor := none, fallback := none, ceiling := none, seqs := Seqs.zero, epoch := s0.epoch + 1,
-               ceilingLost := false, recordLost := false, pairFloor := none, pairCeiling := none }, .done)
-  | .provision false => ({ s0 with recordLost := false }, .done)
+    if s0.recordGone then
+      ({ s0 with recordLost := false, recordGone := false, seqs := s0.seqs.max s0.floors,
+                 active := none, previous := none, staged := none }, .done)
+    else
+      ({ s0 with floor := none, fallback := none, ceiling := none, seqs := Seqs.zero, epoch := s0.epoch + 1,
+                 ceilingLost := false, recordLost := false, pairFloor := none, pairCeiling := none,
+                 active := none, previous := none, staged := none }, .done)
+  | .provision false =>
+    ({ s0 with recordLost := false, recordGone := false,
+               seqs := if s0.recordGone then s0.seqs.max s0.floors else s0.seqs,
+               active := none, previous := none, staged := none }, .done)
   | .lose .floor => ({ s0 with floor := none }, .done)
   | .lose .fallback => ({ s0 with fallback := none }, .done)
   | .lose .ceiling =>
     ({ s0 with ceiling := none, ceilingLost := s0.ceilingLost || s0.ceiling.isSome }, .done)
   | .loseRecord =>
-    ({ s0 with floor := none, fallback := none, ceiling := none, recordLost := true,
+    ({ s0 with floor := none, fallback := none, ceiling := none, recordLost := true, recordGone := true,
+               seqs := s0.seqs.max s0.floors,
                ceilingLost := s0.ceilingMark, pairFloor := none, pairCeiling := none }, .done)
   | .domainChange =>
     ({ s0 with floor := none, fallback := none, ceiling := none, recordLost := true,
@@ -298,8 +329,8 @@ def step (s0 : State B C) : Step B C → State B C × Out
 
 /-- A fresh PEP: provisioned, holding nothing. -/
 def init (needsFloor : Bool) : State B C :=
-  { needsFloor, floor := none, fallback := none, ceiling := none, seqs := Seqs.zero, epoch := 0,
-    ceilingLost := false, recordLost := false, ceilingMark := false, pairFloor := none, pairCeiling := none,
+  { needsFloor, floor := none, fallback := none, ceiling := none, seqs := Seqs.zero, floors := Seqs.zero, epoch := 0,
+    ceilingLost := false, recordLost := false, recordGone := false, ceilingMark := false, pairFloor := none, pairCeiling := none,
     active := none, previous := none, staged := none }
 
 /-- The states a fresh PEP reaches by any sequence of steps. -/

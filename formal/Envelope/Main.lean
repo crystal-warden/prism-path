@@ -14,6 +14,7 @@ partial def loop (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) : IO Unit := do
   let text := line.trimAsciiEnd.toString
   if !text.isEmpty then
     stdout.putStrLn (Envelope.Codec.answer text)
+    stdout.flush
   loop stdin stdout
 
 def main : IO Unit := do

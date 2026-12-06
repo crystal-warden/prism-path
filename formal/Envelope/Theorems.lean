@@ -44,6 +44,10 @@ variable (s : State B C)
   unfold ground; split <;> (try split) <;> rfl
 @[simp] theorem ground_seqs : (ground inside s).seqs = s.seqs := by
   unfold ground; split <;> (try split) <;> rfl
+@[simp] theorem ground_floors : (ground inside s).floors = s.floors := by
+  unfold ground; split <;> (try split) <;> rfl
+@[simp] theorem ground_recordGone : (ground inside s).recordGone = s.recordGone := by
+  unfold ground; split <;> (try split) <;> rfl
 @[simp] theorem ground_epoch : (ground inside s).epoch = s.epoch := by
   unfold ground; split <;> (try split) <;> rfl
 @[simp] theorem ground_ceilingLost : (ground inside s).ceilingLost = s.ceilingLost := by
@@ -218,13 +222,20 @@ theorem tryPair_epoch (s : State B C) : (tryPair inside s).1.epoch = s.epoch := 
     · rfl
   · rfl
 
-theorem step_seqs_mono (s : State B C) (e : Step B C) (he : e ≠ .provision true) :
+/-- The only step that lowers an install sequence is a provisioning whose key set shares no key with the held record's
+(IS6). Over a record no copy of which reads, none does (SI5). -/
+def Rekeys (s : State B C) (e : Step B C) : Prop := e = .provision true ∧ s.recordGone = false
+
+theorem step_seqs_mono (s : State B C) (e : Step B C) (he : ¬ Rekeys s e) :
     Seqs.le s.seqs (step inside s e).1.seqs := by
   cases e with
   | provision r =>
     cases r
-    · simp [step, Seqs.le]
-    · exact absurd rfl he
+    · simp only [step]; split <;> simp [Seqs.le, Seqs.max, Nat.le_max_left]
+    · simp only [step]
+      split
+      · simp [Seqs.le, Seqs.max, Nat.le_max_left]
+      · exact absurd ⟨rfl, by simpa using ‹¬s.recordGone = true›⟩ he
   | lose k => cases k <;> simp [step, Seqs.le]
   | pairFloor q b p =>
     simp only [step]
@@ -252,19 +263,45 @@ theorem step_seqs_mono (s : State B C) (e : Step B C) (he : e ≠ .provision tru
     simp only [step, ground_seqs, ground_needsFloor, ground_floor, ground_fallback, ground_ceiling, ground_pairFloor, ground_pairCeiling, ground_staged, ground_previous, installFrozen_ground, insideHeld_ground, ceilingBound_ground, holdsHeld_ground, boundsRefusal_ground, lost_ground]
     repeat' split
     all_goals first
-      | (simp_all [Seqs.le]; done)
+      | (simp_all [Seqs.le, Seqs.max, Nat.le_max_left]; done)
       | (simp_all [Seqs.le]; omega)
+
+/-- The witness's floors never lower, at any step (SI2). -/
+theorem step_floors_mono (s : State B C) (e : Step B C) : Seqs.le s.floors (step inside s e).1.floors := by
+  have tp : ∀ t : State B C, Seqs.le t.floors (tryPair inside t).1.floors := by
+    intro t
+    unfold tryPair
+    repeat' split
+    all_goals simp [Seqs.le, Nat.le_max_left]
+  cases e with
+  | provision r => cases r <;> simp only [step] <;> (try split) <;> simp [Seqs.le]
+  | lose k => cases k <;> simp [step, Seqs.le]
+  | pairFloor q b p =>
+    simp only [step]
+    repeat' split
+    all_goals (try (simp [Seqs.le]; done))
+    all_goals (have := tp { ground inside s with pairFloor := some (q, b, p) }; simpa using this)
+  | pairCeiling q c p =>
+    simp only [step]
+    repeat' split
+    all_goals (try (simp [Seqs.le]; done))
+    all_goals (have := tp { ground inside s with pairCeiling := some (q, c, p) }; simpa using this)
+  | _ =>
+    simp only [step]
+    repeat' split
+    all_goals simp [Seqs.le, Nat.le_max_left]
 
 /-- The install sequences ordered with the key epoch first: a provisioning under a disjoint key set starts a new epoch. -/
 def epochLe (s t : State B C) : Prop := s.epoch < t.epoch ∨ (s.epoch = t.epoch ∧ Seqs.le s.seqs t.seqs)
 
 theorem step_epoch_seqs_mono (s : State B C) (e : Step B C) : epochLe s (step inside s e).1 := by
-  by_cases he : e = .provision true
-  · subst he; left; simp [step]
+  by_cases he : Rekeys s e
+  · obtain ⟨rfl, hg⟩ := he
+    left; simp [step, hg]
   · right
     refine ⟨?_, step_seqs_mono inside s e he⟩
     cases e with
-    | provision r => cases r <;> simp_all [step]
+    | provision r => cases r <;> simp only [step] <;> (try split) <;> simp_all [Rekeys]
     | lose k => cases k <;> simp [step]
     | pairFloor q b p =>
       simp only [step]
@@ -484,9 +521,11 @@ theorem step_inv (s : State B C) (e : Step B C) (h : Inv inside s) : Inv inside 
          exact ⟨by simpa using g1, by simpa using g2, by simpa using insideHeld_opt inside _ _ hin⟩)
   | provision r =>
     cases r
-    · exact ⟨h1, h2, h3⟩
+    · exact ⟨h1, h2, insideOpt_none_left inside _⟩
     · simp only [step]
-      exact ⟨insideOpt_none_left inside _, insideOpt_none_left inside _, insideOpt_none_right inside _⟩
+      split
+      · exact ⟨h1, h2, insideOpt_none_left inside _⟩
+      · exact ⟨insideOpt_none_left inside _, insideOpt_none_left inside _, insideOpt_none_right inside _⟩
   | lose k =>
     cases k
     · exact ⟨insideOpt_none_left inside _, h2, h3⟩
@@ -629,7 +668,10 @@ theorem ceiling_lost_frozen (s : State B C) (e : Step B C) (h : s.ceilingLost = 
   | provision r =>
     cases r
     · left; apply hl; simpa [step] using h
-    · left; simp [step, boundsRefusal, lost, floorLost, Seqs.zero]
+    · simp only [step]
+      split
+      · left; apply hl; simpa using h
+      · left; simp [boundsRefusal, lost, floorLost, Seqs.zero]
   | lose k => left; apply hl; cases k <;> simp [step, h]
   | loseRecord => left; apply hr; simp [step]
   | domainChange => left; apply hr; simp [step]
@@ -692,8 +734,14 @@ theorem floor_lost_frozen (s : State B C) (e : Step B C) (h : floorLost s = true
         simp [hf1, hf2, hf3]
   | provision r =>
     cases r
-    · left; apply hl; simp [step, floorLost, hf1, hf2, hf3]
-    · left; simp [step, boundsRefusal, lost, floorLost, Seqs.zero]
+    · left; apply hl; simp only [step]
+      split <;> simp [floorLost, Seqs.max, hf3] <;>
+        first | exact hf2 | exact Nat.lt_of_lt_of_le hf2 (Nat.le_max_left _ _)
+    · simp only [step]
+      split
+      · left; apply hl; simp [floorLost, Seqs.max, hf3]
+        exact Nat.lt_of_lt_of_le hf2 (Nat.le_max_left _ _)
+      · left; simp [boundsRefusal, lost, floorLost, Seqs.zero]
   | lose k => left; apply hl; cases k <;> simp [step, floorLost, hf1, hf2, hf3]
   | loseRecord => left; apply hr; simp [step]
   | domainChange => left; apply hr; simp [step]
