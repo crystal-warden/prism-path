@@ -3,3 +3,4 @@
 import Envelope.Model
 import Envelope.Theorems
 import Envelope.Axioms
+import Envelope.Codec
