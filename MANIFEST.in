@@ -5,6 +5,7 @@ include README.md SPEC.md GETTING_STARTED.md ROADMAP.md CHANGELOG.md
 include CONTRIBUTING.md CODE_OF_CONDUCT.md SECURITY.md LICENSE CITATION.cff
 include action.yml .pre-commit-hooks.yaml
 recursive-include docs *.md
+include docs/standards/cause-crosswalk.json
 
 # Runtime data the package reads (also declared as package-data, listed here for sdist parity).
 recursive-include prismpath/flows *.md
