@@ -563,6 +563,16 @@ class HookResult:
     answer: Dict[str, Any]
     engine_disagreements: Tuple[Dict[str, Any], ...] = ()
     zone_unknown: Tuple[Dict[str, Any], ...] = ()
+    zone_questions: Optional[int] = None
+
+
+def zone_questions(point: Any, reading: Mapping[str, Any]) -> Optional[int]:
+    """How many questions the zone point put to Context Cloud for the call, when `zone_reach` reads `none`; None
+    otherwise."""
+    if reading.get("zone_reach") != "none" or point is None:
+        return None
+    count = getattr(point, "questions", None)
+    return count if isinstance(count, int) and not isinstance(count, bool) and count >= 0 else None
 
 
 def zone_unknown(point: Any, reading: Mapping[str, Any]) -> Tuple[Dict[str, Any], ...]:
@@ -598,13 +608,15 @@ def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: O
         elif point is not None and isinstance(getattr(point, "stats", None), dict):
             disagreements = classifier.clean_engine_disagreements(point.stats.get("engine_disagreements"))
         unknown = zone_unknown(point, reading)
+        questions = zone_questions(point, reading)
     finally:
         release_edits(point)
     if policy.stateful:
         reading = {**reading, **({name: session[name] for name in session_state.FIELDS} if session is not None
                                  else session_state.RESTRICTIVE)}
     decision = policy.decide(policy.reading_bytes(reading))
-    return HookResult(decision, reading, hc.call, hc.workspace, hook_answer(decision), disagreements, unknown)
+    return HookResult(decision, reading, hc.call, hc.workspace, hook_answer(decision), disagreements, unknown,
+                      questions)
 
 
 _KIND_TO_PERMISSION = {"allow": "allow", "refuse": "deny", "escalate": "ask"}

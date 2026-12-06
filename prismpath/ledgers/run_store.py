@@ -182,7 +182,8 @@ class Extras:
     `engine_disagreements` records each Context Cloud second engine that disagreed with the answer and the edges it
     disagreed on, so the disagreement is kept on the decision's journal line. `zone_unknown` records why the zone
     point read `zone_reach` `unknown`: each reason from the point's closed list with the question (function name and
-    direction) that caused it."""
+    direction) that caused it. `zone_questions` records, for a call the zone point read `none` for, how many questions
+    it put to Context Cloud, so an audit can tell a `none` that asked forty things from one that asked two."""
     sandbox_profile: Optional[str] = None
     sandbox_backend: Optional[str] = None
     tool_use_id: Optional[str] = None
@@ -192,9 +193,11 @@ class Extras:
     uncovered: Optional[tuple] = None
     engine_disagreements: Optional[tuple] = None
     zone_unknown: Optional[tuple] = None
+    zone_questions: Optional[int] = None
 
     #: the keys a journal line may hold beside `i`, `reading` and `receipt`
-    KEYS = ("sandbox", "tool_use_id", "grant", *BOUND_DIGESTS, "uncovered", "engine_disagreements", "zone_unknown")
+    KEYS = ("sandbox", "tool_use_id", "grant", *BOUND_DIGESTS, "uncovered", "engine_disagreements", "zone_unknown",
+            "zone_questions")
 
     def apply(self, entry: Dict[str, Any]) -> None:
         """Add the given extras to the journal line `entry`."""
@@ -219,6 +222,8 @@ class Extras:
         if self.zone_unknown:
             entry["zone_unknown"] = [{"reason": item["reason"], "name": item["name"], "direction": item["direction"]}
                                      for item in self.zone_unknown]
+        if self.zone_questions is not None:
+            entry["zone_questions"] = int(self.zone_questions)
 
     @staticmethod
     def valid(entry: Dict[str, Any]) -> bool:
@@ -247,6 +252,9 @@ class Extras:
         if "engine_disagreements" in entry and not _valid_engine_disagreements(entry["engine_disagreements"]):
             return False
         if "zone_unknown" in entry and not _valid_zone_unknown(entry["zone_unknown"]):
+            return False
+        questions = entry.get("zone_questions")
+        if "zone_questions" in entry and (isinstance(questions, bool) or not isinstance(questions, int) or questions < 0):
             return False
         return True
 

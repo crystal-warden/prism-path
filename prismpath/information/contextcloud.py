@@ -27,6 +27,7 @@ The trust checks on the index and the program are described in the docstring of 
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -90,7 +91,8 @@ UNKNOWN_REASONS = (
     "unparsable",                 # the file does not parse before or after the change
     "index_unreadable",           # the index's tables could not be read
     "outside_function",           # a changed line of code lies outside every function
-    "implicit_function",          # a changed special method or decorated function, which code runs without a call
+    "implicit_function",          # a changed function code runs without a call (a special method, a protocol name, a
+                                  # generator or a decorated function)
     "changed_not_in_index",       # the index holds no function the change falls in
     "value_call",                 # the change adds a call through a value
     "computed_call",              # the change adds a call or access by a computed name or a special attribute
@@ -100,7 +102,8 @@ UNKNOWN_REASONS = (
     "decorated_reference",        # an added reference to a decorated function, whose wrapper the call graph does not see
     "function_value",             # the change hands on a function where the protected reach calls through values
     "stored_name_called",         # the change stores an attribute an unresolved call in the protected reach names
-    "special_method",             # an added construct may run a special method, property or descriptor that reaches it
+    "special_method",             # an added construct or call may run an implicitly run function, property or
+                                  # descriptor that reaches it
     "cc_unknown",                 # Context Cloud's own answer was unknown
     "unknown_calls_in_reach",     # a forward `no` with an unresolved call in its reach
     "unnamed_call",               # the protected reach holds a call with no name the index can follow
@@ -115,6 +118,8 @@ UNKNOWN_REASONS = (
     "module_import",              # an import in a function of project code, whose top level code may run for the first time
     "module_value",               # the change hands a project module to code that may look up any function of it
     "no_path",                    # the call writes, and names no path the point could be asked about
+    "outside_call",               # the change gives an argument to outside code not known to run only implicitly run
+                                  # functions of what it is handed (`editreach.pure`)
 )
 METACLASS_HOOKS = ("__call__", "__instancecheck__", "__subclasscheck__", "__prepare__", "__new__", "__class_getitem__",
                    "__mro_entries__")
@@ -306,6 +311,165 @@ def _stored_info(raw: Any) -> Optional[Dict[str, Any]]:
     return out
 
 
+class _Sources:
+    """The indexed files' text, parsed, read from the disk only when it is the version the index holds (None when it
+    is not, or cannot be read or parsed)."""
+
+    def __init__(self, project: Path, shas: Mapping[str, str]):
+        self.project, self.shas = project, shas
+        self._trees: Dict[str, Any] = {}
+
+    def tree(self, rel: str) -> Any:
+        if rel not in self._trees:
+            tree = None
+            try:
+                path = Path(os.path.realpath(self.project / rel))
+                path.relative_to(self.project)
+                data = path.read_bytes()
+                if _sha256(data) == self.shas.get(rel):
+                    tree = ast.parse(data.decode("utf-8"))
+            except (OSError, ValueError, SyntaxError, RecursionError, UnicodeDecodeError):
+                tree = None
+            self._trees[rel] = tree
+        return self._trees[rel]
+
+
+def _node_of(tree: Any, dotted: Sequence[str]) -> Any:
+    """The def or class at the dotted path below the module, looked for in each body and its compound statements."""
+    node = tree
+    for part in dotted:
+        found = None
+        stack = list(ast.iter_child_nodes(node))
+        while stack:
+            child = stack.pop(0)
+            if isinstance(child, editreach.DEFS):
+                if child.name == part:
+                    found = child
+                    break
+                continue
+            stack.extend(ast.iter_child_nodes(child))
+        if found is None:
+            return None
+        node = found
+    return node
+
+
+def _plain_value(node: Any) -> bool:
+    """A constant, or a display of constants: a class variable holding it is no descriptor."""
+    if isinstance(node, ast.Constant):
+        return True
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return all(_plain_value(e) for e in node.elts)
+    if isinstance(node, ast.Dict):
+        return all(k is not None and _plain_value(k) for k in node.keys) and all(_plain_value(v) for v in node.values)
+    return False
+
+
+def _class_values(sources: _Sources, file: str, module: str, cls: str, name: str) -> Optional[List[Any]]:
+    """The values a class body assigns to `name` (None when the file cannot be read or the class is not found)."""
+    tree = sources.tree(file)
+    if tree is None or not module or not cls.startswith(module + "."):
+        return None
+    node = _node_of(tree, cls[len(module) + 1:].split("."))
+    if not isinstance(node, ast.ClassDef):
+        return None
+    out = []
+    for stmt in node.body:
+        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target] if isinstance(stmt, ast.AnnAssign) \
+            else []
+        if any(isinstance(t, ast.Name) and t.id == name for t in targets) and stmt.value is not None:
+            out.append(stmt.value)
+    return out
+
+
+def _implicit_set(symbols, kinds, symbol_file, module_of, decorated, bases, edges, vf_read, vf_run, sources
+                  ) -> Tuple[set, set]:
+    """(every function code may run without a call that names it, the last names of the class variables that may hold
+    a descriptor). The implicitly run functions are those Context Cloud's reverse walk starts at (Context Cloud
+    contextcloud/implicit.py): every special method and method of a protocol name (`editreach.IMPLICIT_NAMES`), every
+    decorated function and its decorator, every generator and coroutine, every function a class binds under a special
+    name by assignment, and every method of a class with a base outside the index that is not a builtin type. A file
+    that cannot be read as the index holds it counts every function of it."""
+    functions = {n for n, k in symbols.items() if k != "class"}
+    by_last: Dict[str, List[str]] = {}
+    for n in functions:
+        by_last.setdefault(n.rsplit(".", 1)[-1], []).append(n)
+
+    def methods(cls: str) -> set:
+        return {m for m in functions if m.startswith(cls + ".") and m.count(".") == cls.count(".") + 1}
+
+    implicit = {n for n in functions if editreach.dunder(n.rsplit(".", 1)[-1])
+                or n.rsplit(".", 1)[-1] in editreach.IMPLICIT_NAMES or n in decorated}
+    for kind, subject, name, target in edges:
+        if kind == "decorated_by" and subject in decorated and target in functions:
+            implicit.add(target)
+    implicit |= {n for n in vf_run if n in functions}
+    for n in functions:
+        file = symbol_file.get(n, "")
+        if file in vf_read:
+            continue
+        module = module_of.get(file, "")
+        tree = sources.tree(file)
+        node = _node_of(tree, n[len(module) + 1:].split(".")) if tree is not None and module and \
+            n.startswith(module + ".") else None
+        if node is None or isinstance(node, ast.AsyncFunctionDef) or _yields(node):
+            implicit.add(n)
+    descriptors = set()
+    for n, kind in kinds.items():
+        if kind != "variable" or "." not in n:
+            continue
+        cls, last = n.rsplit(".", 1)
+        if kinds.get(cls) != "class":
+            continue
+        file = symbol_file.get(n, "")
+        values = _class_values(sources, file, module_of.get(file, ""), cls, last)
+        if values is None or not all(_plain_value(v) for v in values):
+            descriptors.add(last)
+        if not editreach.dunder(last):
+            continue
+        if not values:
+            implicit |= methods(cls)
+            continue
+        for value in values:
+            for part in ast.walk(value):
+                word = part.id if isinstance(part, ast.Name) else part.attr if isinstance(part, ast.Attribute) else ""
+                implicit.update(by_last.get(word, ()))
+            if not isinstance(value, (ast.Name, ast.Attribute)):
+                implicit |= methods(cls)
+    classes = {n for n, k in symbols.items() if k == "class"}
+    below: Dict[str, set] = {}
+    outside_based = set()
+    for cls, targets in bases.items():
+        for target in targets:
+            if target in classes:
+                below.setdefault(target, set()).add(cls)
+            elif not (target or "").startswith("builtins."):
+                outside_based.add(cls)
+    todo = list(outside_based)
+    while todo:
+        cls = todo.pop()
+        for sub in below.get(cls, ()):
+            if sub not in outside_based:
+                outside_based.add(sub)
+                todo.append(sub)
+    for cls in outside_based:
+        implicit |= methods(cls)
+    return implicit, descriptors
+
+
+def _yields(fn: Any) -> bool:
+    """A def's own body holds `yield` or `yield from`."""
+    stack = list(ast.iter_child_nodes(fn))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.Yield, ast.YieldFrom)):
+            return True
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        stack.extend(ast.iter_child_nodes(node))
+    return False
+
+
 class ContextCloudZones:
     """The information point that asks Context Cloud (`contextcloud reaches --json`, whose JSON output is described in the Context Cloud repository)."""
 
@@ -344,6 +508,7 @@ class ContextCloudZones:
         self._last_disagreements: List[Dict[str, Any]] = []
         self._edits: Dict[str, Optional[str]] = {}
         self.unknown_log: List[Dict[str, Any]] = []
+        self.questions = 0              # questions put to Context Cloud since the edits were last bound
         self._symbol_cache: Optional[Tuple[str, Dict[str, str]]] = None
         self.host_write = host_write
         self.real_exe = os.path.realpath(executable)
@@ -604,7 +769,7 @@ class ContextCloudZones:
         class's base classes in the index), `holders` (the names a value can be held under as an attribute: an
         attribute stored anywhere, a variable of a module or class), `property_calls` (whether the index calls
         `property` or `cached_property` as a function, which makes a class variable a possible descriptor) and
-        `implicit` (the special methods and decorated functions, which code runs without a call). Raises
+        `implicit` (the functions code runs without a call that names them, `_implicit_set`). Raises
         sqlite3.Error when the tables cannot be read."""
         signature = self._index_signature()
         if self._symbol_cache is not None and self._symbol_cache[0] == signature:
@@ -614,11 +779,19 @@ class ContextCloudZones:
             try:
                 db = self._connect(immutable)
                 try:
-                    kinds = {r[0]: r[1] for r in db.execute("SELECT symbol, symbol_kind FROM symbols WHERE tier = 'saved'")}
+                    symbol_rows = list(db.execute("SELECT symbol, symbol_kind, file FROM symbols WHERE tier = 'saved'"))
+                    kinds = {r[0]: r[1] for r in symbol_rows}
                     file_rows = list(db.execute("SELECT file, module FROM files WHERE tier = 'saved'"))
+                    shas = {r[0]: r[1] for r in db.execute("SELECT file, sha256 FROM files WHERE tier = 'saved'")}
                     modules = {r[1] for r in file_rows}
                     edges = list(db.execute("SELECT kind, subject, name, target FROM edges WHERE tier = 'saved' AND kind IN"
                                             " ('decorated_by', 'inherits', 'writes_attribute', 'calls')"))
+                    try:
+                        vf_read = {r[0] for r in db.execute("SELECT file FROM vf_files WHERE tier = 'saved' AND parsed = 1")}
+                        vf_run = {r[0] for r in db.execute("SELECT symbol FROM vf_functions WHERE tier = 'saved' AND"
+                                                           " (generator = 1 OR is_async = 1)")}
+                    except sqlite3.Error:       # an index without value flow's tables: each file is read from the disk
+                        vf_read, vf_run = set(), set()
                 finally:
                     db.close()
                 break
@@ -636,8 +809,8 @@ class ContextCloudZones:
                 last = (target or name or "").rsplit(".", 1)[-1]
                 if last not in editreach.PLAIN_DECORATORS:
                     decorated.add(subject)
-            elif kind == "inherits" and subject and target:
-                bases.setdefault(subject, []).append(target)
+            elif kind == "inherits" and subject:
+                bases.setdefault(subject, []).append(target or "")     # no target: a base the index cannot name
             elif kind == "writes_attribute" and name:
                 holders.add(name.rsplit(".", 1)[-1])
             elif kind == "calls" and ((name or "").rsplit(".", 1)[-1] in ("property", "cached_property")
@@ -650,8 +823,15 @@ class ContextCloudZones:
                 holders.add(name.rsplit(".", 1)[-1])
                 if kinds.get(name.rsplit(".", 1)[0]) == "class":
                     class_vars.add(name.rsplit(".", 1)[-1])
-        implicit = {n for n, k in symbols.items() if k != "class" and (editreach.dunder(n.rsplit(".", 1)[-1])
-                                                                        or n in decorated)}
+        all_kinds: Dict[str, set] = {}
+        symbol_file: Dict[str, str] = {}
+        for name, kind, file in symbol_rows:
+            all_kinds.setdefault(name, set()).add(kind)
+            symbol_file.setdefault(name, file)
+        module_of = {r[0]: r[1] for r in file_rows}
+        sources = _Sources(self.project, shas)
+        implicit, descriptors = _implicit_set(symbols, kinds, symbol_file, module_of, decorated, bases, edges,
+                                              vf_read, vf_run, sources)
         roots = set()
         for file, module in file_rows:
             parts = file[:-3].split("/") if file.endswith(".py") else file.split("/")
@@ -663,7 +843,9 @@ class ContextCloudZones:
         facts = SimpleNamespace(symbols=symbols, by_last=by_last, modules=modules, decorated=decorated, bases=bases,
                                 holders=holders, property_calls=property_calls, class_vars=class_vars,
                                 implicit=implicit, variables=variables, files={r[0] for r in file_rows},
-                                roots=sorted(roots) or [""])
+                                roots=sorted(roots) or [""], all_kinds=all_kinds, module_files={m: f for f, m in
+                                                                                                 file_rows},
+                                shas=shas, sources=sources, descriptors=descriptors, module_of=module_of)
         self._symbol_cache = (signature, facts)
         return facts
 
@@ -723,6 +905,7 @@ class ContextCloudZones:
         call is decided (`release_edits`), so a later call that binds nothing reads `unknown`, not the old text."""
         self._edits = {str(raw): text for raw, text in dict(edits).items()}
         self.unknown_log = []
+        self.questions = 0
         return self
 
     def release_edits(self) -> None:
@@ -959,8 +1142,19 @@ class ContextCloudZones:
         last name; a class with its methods and its bases' methods) is asked both ways, at most `likely`, and so is
         every function of the last name of an attribute the edit stores or deletes. A reference to a decorated function
         reads `unknown`. An attribute access asks every attribute hook (`__getattr__`, a descriptor's `__get__` and the
-        like) and every decorated function of the attribute's name forward, and any other construct that can run a
-        special method asks every special method and decorated function forward, at most `unknown`. An added call of an
+        like) and every decorated function of the attribute's name forward, and reads `unknown` when the name is a
+        class variable the index's text does not show holds a constant (it may hold a descriptor). A construct, a
+        call of outside code, a call of project code (whose own body may compare, format or iterate), a call of an
+        attribute and a store each ask every implicitly run function of the index forward (`_implicit_set`, the
+        special methods, protocol names, generators, functions bound under a special name, decorated functions and
+        the methods of a class with a base outside the index), at most `unknown`, with `__init__` and `__new__` when
+        a class may be built (`raise`, a class definition, outside code) and `__del__` when a value may be dropped. A
+        call of a name an import or def binds stands for the function the index holds only when its module binds it
+        once, by a def or class, and no store may rebind it (`_not_single`); else it is a value call, and handed on
+        a function value. A call of outside code given an argument reads `unknown` (`outside_call`) unless the code
+        is pure (`editreach.pure`). A call of a method of a value whose name no function of the index has reads
+        `unknown` unless it is a method of a builtin type. A call on `self` is project code when its class or a base
+        the index holds defines the method, else a method inherited from outside code, else `unknown`. An added call of an
         attribute no function of the index names reads `unknown` on `self`, a module or class of the project, or a name
         a value is held under. A function handed on as a value reads `unknown` when the protected reach calls through
         values, and a stored attribute that an unresolved call in the protected reach names reads `unknown`. A change
@@ -1041,6 +1235,15 @@ class ContextCloudZones:
                 if "." in word and (word in facts.modules or word in symbols or word in facts.variables):
                     self._because("computed_call", word)
                     break
+        # a name an import or def binds stands for the one function, method or class the index holds under it only when
+        # its module binds it once, by a def or class, and no store elsewhere may rebind it; else it is a value
+        calls_of = {name for (kind, name) in reading.references if kind == "call_name" and "." in name}
+        calls_of |= {f"{receiver}.{name}" for (receiver, name) in reading.attribute_calls if receiver in facts.modules}
+        for name in sorted(calls_of):
+            why = self._project_name(name, facts) and self._not_single(name, facts)
+            if why:
+                self._because(*(("stale_closure", why[len("stale:"):]) if why.startswith("stale:") else
+                                ("value_call", name)))
         # added calls of an attribute: a name a value is held under, or one no function of the index names
         for (receiver, name), _count in sorted(reading.attribute_calls.items()):
             if name in facts.holders:
@@ -1048,33 +1251,62 @@ class ContextCloudZones:
             elif not facts.by_last.get(name) and (receiver == "own" or receiver in facts.modules
                                                   or receiver in symbols):
                 self._because("unresolved_attribute_call", f"{receiver}.{name}")
-        # a call that may be outside code, handed a value whose special methods it may run
+            elif receiver == "value" and not facts.by_last.get(name) and name not in editreach.BUILTIN_METHODS:
+                # a value may hold a function under a name no store shows (a named tuple or data class field, a keyword)
+                self._because("unresolved_attribute_call", f"{receiver}.{name}")
+        # a call on `self`: project code when its class or a base the index holds defines the method, else a method
+        # inherited from outside code (a builtin type's runs only implicitly run functions, as any outside code's base
+        # may run any method of a class below it, which the implicitly run set holds), else an attribute of the instance
+        own_project = set()
+        for (cls, name) in sorted(reading.own_calls):
+            chain, outside_base, builtin_base = self._class_chain(cls, facts)
+            if any(f"{c}.{name}" in symbols for c in chain):
+                own_project.add(name)
+            elif not outside_base and not (builtin_base and name in editreach.BUILTIN_METHODS):
+                self._because("unresolved_attribute_call", f"own.{name}")
+        # a call that may be outside code, handed a value whose implicitly run functions it may run
         def project(receiver: str, name: str) -> bool:
             if receiver == "name":
                 return name in symbols
             if receiver == "own":
-                return bool(facts.by_last.get(name))
+                return name in own_project
             if receiver in facts.modules:
                 return f"{receiver}.{name}" in symbols
             return receiver in symbols and bool(facts.by_last.get(name))
         outside_calls = sum(1 for (receiver, name) in reading.handed_calls if not project(receiver, name))
+        # outside code that is not known to run only implicitly run functions, given any argument, may run anything
+        for (receiver, name) in sorted(reading.arg_calls):
+            if receiver in ("own", "value") or project(receiver, name):
+                continue
+            full = name if receiver == "name" else f"{receiver}.{name}"
+            if self._project_name(full, facts) or (receiver != "name" and self._project_name(receiver, facts)):
+                continue
+            if not editreach.pure(full):
+                self._because("outside_call", full)
         # constructs that run code without a call
         hooks = {n for n in facts.implicit if n.rsplit(".", 1)[-1] in ATTRIBUTE_HOOKS}
         for name in sorted(reading.attribute_access):
             for target in sorted(hooks | {n for n in facts.by_last.get(name, ()) if n in facts.decorated}):
                 ask(target, FORWARD, "unknown")
-            if facts.property_calls and name in facts.class_vars:
+            if name in facts.descriptors:
                 self._because("special_method", name)                  # a class variable that may hold a descriptor
-        building = outside_calls or "class definition" in reading.constructs
-        if reading.constructs or outside_calls:
+        building = outside_calls or "class definition" in reading.constructs or "Raise" in reading.constructs
+        if reading.constructs or outside_calls or named or reading.attribute_calls or reading.drops:
+            # a construct, outside code, or a call of project code that itself compares, formats, iterates or hands a
+            # value on may run any implicitly run function
             for target in sorted(facts.implicit):
-                if target.rsplit(".", 1)[-1] in ("__init__", "__new__", "__init_subclass__") and not building:
+                last = target.rsplit(".", 1)[-1]
+                if last in ("__init__", "__new__", "__init_subclass__") and not building:
+                    continue
+                if last == "__del__" and not (reading.drops or reading.constructs or outside_calls or named):
                     continue
                 ask(target, FORWARD, "unknown")
         if classes:                       # a class named may be built or tested under a metaclass of the index
             for target in sorted(n for n in facts.implicit if n.rsplit(".", 1)[-1] in METACLASS_HOOKS):
                 ask(target, FORWARD, "unknown")
         self.stats["outside_calls"] = outside_calls
+        self.stats["questions"] = len(asked)
+        self.questions = getattr(self, "questions", 0) + len(asked)
         answers = self._ask(asked, started, budget)
         capped: List[Tuple[str, _Answer]] = []
         for query, cap in sorted(asked.items()):
@@ -1087,7 +1319,8 @@ class ContextCloudZones:
             elif certainty == "unknown":
                 reason = answer.info.get("reason") if isinstance(answer.info, Mapping) else None
                 self._because(reason if reason in ("timeout", "cc_failed", "unknown_calls_in_reach", "unnamed_call",
-                                                   "engine_disagreement") else "cc_unknown", *query)
+                                                   "engine_disagreement", "special_method", "outside_call",
+                                                   "function_value") else "cc_unknown", *query)
             capped.append((certainty, answer))
         # what the protected reach calls through: a function handed on, or an attribute stored, may be what it runs
         profile = [a for (n, d), a in answers.items() if d in (REVERSE, ADDED) and a.settled
@@ -1102,8 +1335,10 @@ class ContextCloudZones:
                 self._because("function_value", name[len("value:"):])
             elif name in facts.modules:
                 self._because("module_value", name)
-            elif name in facts.variables:
-                self._because("function_value", name)
+            elif name in facts.variables or (self._project_name(name, facts) and self._not_single(name, facts)):
+                why = self._not_single(name, facts) if name not in facts.variables else ""
+                self._because(*(("stale_closure", why[len("stale:"):]) if why.startswith("stale:") else
+                                ("function_value", name)))
             elif name.startswith("."):
                 if facts.by_last.get(name[1:]):
                     handed.append(name[1:])
@@ -1172,7 +1407,69 @@ class ContextCloudZones:
             base = self.project / root
             if (base / parts[0]).is_dir() or (base / (parts[0] + ".py")).exists():
                 return True
-        return False
+        # a directory of the project may be on the path (a script's, a test directory's): the last part of any module
+        # of the index, or the stem of any file it holds
+        if any(m.rsplit(".", 1)[-1] == parts[0] for m in facts.modules if m):
+            return True
+        return any(Path(f).stem == parts[0] or Path(f).parent.name == parts[0] for f in facts.files)
+
+    def _class_chain(self, cls: str, facts: SimpleNamespace) -> Tuple[set, bool, bool]:
+        """(the class and every base of it the index holds, whether one has a base outside the index that is not a
+        builtin type or that the index cannot name, whether one has a builtin type as a base)."""
+        chain, outside, builtin = set(), False, False
+        todo = [cls]
+        while todo:
+            c = todo.pop()
+            if c in chain:
+                continue
+            chain.add(c)
+            for base in facts.bases.get(c, ()):
+                if base in facts.symbols:
+                    todo.append(base)
+                elif base.startswith("builtins."):
+                    builtin = True
+                elif base and facts.by_last.get(base.rsplit(".", 1)[-1]) and "." not in base:
+                    todo.extend(n for n in facts.by_last[base] if facts.symbols.get(n) == "class")
+                else:
+                    outside = True
+        return chain, outside, builtin
+
+    def _not_single(self, full: str, facts: SimpleNamespace) -> str:
+        """'' when the project name `full` names one def or class its module binds once and nothing else (no other
+        binding in the module or class body, no star import or table the module rebinds itself through, no store of
+        that name anywhere, and the index holds it only as a function, method or class); else why not."""
+        parts = full.split(".")
+        module = next((".".join(parts[:i]) for i in range(len(parts), 0, -1) if ".".join(parts[:i]) in facts.modules),
+                      None)
+        if module is None:
+            return "no module of the index"
+        rest = parts[len(module.split(".")):]
+        if not rest:
+            return ""
+        kinds = facts.all_kinds.get(full, set())
+        if not kinds or not kinds <= {"function", "method", "class"}:
+            return "the index holds it as " + (", ".join(sorted(kinds)) or "nothing")
+        if rest[-1] in facts.holders:
+            return "a value is stored under its name"
+        file = facts.module_files.get(module, "")
+        tree = facts.sources.tree(file)
+        if tree is None:
+            return "stale:" + file             # the module on the disk is not the version the index holds
+        mod_parts = module.split(".")
+        top = editreach._Module(tree, module, mod_parts if file.endswith("__init__.py") else mod_parts[:-1])
+        if top.star:
+            return "its module has a star import or rebinds itself"
+        if len(top.bindings.get(rest[0], [])) != 1 or not top.bindings[rest[0]][0].startswith("def:"):
+            return "its module binds it more than once or not by a def"
+        node = _node_of(tree, rest[:1])
+        for part in rest[1:]:
+            if not isinstance(node, ast.ClassDef):
+                return "not a member of a class"
+            defs, others, _header = editreach._level_bindings(ast.Module(body=node.body, type_ignores=[]), [])
+            if defs[("", part)] != 1 or ("", part) in others:
+                return "its class binds it more than once or not by a def"
+            node = _node_of(ast.Module(body=node.body, type_ignores=[]), [part])
+        return ""
 
     def _unlisted(self, facts: SimpleNamespace) -> str:
         """The first Python file of the project's packages (each package of the index, and each package or module at

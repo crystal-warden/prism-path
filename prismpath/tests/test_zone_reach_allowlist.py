@@ -12,6 +12,7 @@ attributes), and the stand-in answers `certain` forward for a function whose bod
 Cloud does, and `no` for the rest. The recheck's reverse fixture (special methods and aliases in the protected code's
 own reach) is Context Cloud's, tested in context-cloud tests/test_reaches_special.py."""
 import ast
+import builtins
 import hashlib
 import json
 import os
@@ -67,13 +68,21 @@ def _rows(module, tree):
                 symbols.append((name, "class"))
                 for base in child.bases:
                     if isinstance(base, ast.Name):
-                        edges.append(("inherits", name, base.id, place(base.id)))
+                        target = "builtins." + base.id if base.id not in imports and isinstance(
+                            getattr(builtins, base.id, None), type) else place(base.id)
+                        edges.append(("inherits", name, base.id, target))
+                    elif isinstance(base, ast.Attribute):            # a base of another module, as the import spells it
+                        head = editreach._dotted(base)
+                        first = head.split(".")[0]
+                        edges.append(("inherits", name, base.attr, imports.get(first, first) + head[len(first):]))
                 for stmt in child.body:
                     if isinstance(stmt, ast.Assign):
                         symbols.extend((f"{name}.{t.id}", "variable") for t in stmt.targets if isinstance(t, ast.Name))
                 walk(child, name, True)
             elif isinstance(child, ast.Assign) and prefix == module:
                 symbols.extend((f"{module}.{t.id}", "variable") for t in child.targets if isinstance(t, ast.Name))
+                edges.extend(("writes_attribute", module, t.attr, None) for t in child.targets
+                             if isinstance(t, ast.Attribute))
             else:
                 walk(child, prefix, in_class)
 

@@ -74,11 +74,13 @@ reaches the protected set and whether the protected set reaches it, and so is ea
 whose attribute it stores. A path is `unknown` when the file is not a Python file of the index, the index holds a
 different version of it (a stale index), the hook handed the point no text for it (`bind_edits`, and only a Write, Edit
 or MultiEdit hands one), a lookup fails or times out, Context Cloud says `unknown`, a forward `no` has an unresolved
-call in its reach, any engine disagrees, the change touches code outside every function, a special method or a
-decorated function, it adds a call through a value, by a computed name or of an attribute no function names, it stores
-into a module's attribute or the program's tables, an added construct may run a special method or property that
-reaches the protected set, a file an answer rests on changed on the disk, or a Python file of the project's packages
-is not in the index. A path is `none` only when every question answered `no`. Each `unknown` names its reasons (contextcloud.UNKNOWN_REASONS).
+call in its reach, any engine disagrees, the change touches code outside every function or a function code runs
+without naming it, it adds a call through a value, by a computed name or of an attribute no function names, it gives an
+argument to outside code not known pure, it stores into a module's attribute or the program's tables, an added
+construct or call may run an implicitly run function (information/editreach.py, `IMPLICIT_RUN`) that reaches the
+protected set, a file an answer rests on changed on the disk, or a Python file of the project's packages is not in the
+index. A path is `none` only when every question answered `no`, and what that establishes, with the limits that
+remain, is in spec AF1. Each `unknown` names its reasons (contextcloud.UNKNOWN_REASONS).
 """
 from __future__ import annotations
 

@@ -189,7 +189,8 @@ def test_a_file_emptied_reads_its_functions_and_its_module_code(world):
     world.add("pkg/d.py", "import os\n\n\ndef h():\n    return os.sep\n", ["h"])
     world.answer()
     point = _point(world).bind_edits({"pkg/a.py": "", "pkg/d.py": ""})
-    assert point.reach("pkg/a.py", world.config()) == "none"         # two functions that reach nothing, either way
+    assert point.reach("pkg/a.py", world.config()) == "unknown"      # two module level defs removed: a name may now
+    assert {"reason": "outside_function", "name": None, "direction": None} in point.unknown_log   # mean another
     assert point.reach("pkg/d.py", world.config()) == "unknown"      # and module code, which an importer runs
     world.answer(back_pkg__a__g="certain")
     assert _point(world).bind_edits({"pkg/a.py": ""}).reach("pkg/a.py", world.config()) == "protected"

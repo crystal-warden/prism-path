@@ -398,7 +398,7 @@ CALLBACKS = [       # (the function the review edited, Context Cloud's reverse a
     ("app.table.tidy", "certain", "protected"),
     ("app.plugins.ldap.run", "unknown", "cc_unknown"),         # a module loaded by a computed name
     ("app.plugins.ldap.lookup", "unknown", "cc_unknown"),      # what that module's run calls
-    ("app.auth.order", "function_value", "cc_unknown"),        # called by Gate.rank, handed to sorted as key
+    ("app.auth.order", "function_value", "function_value"),    # called by Gate.rank, handed to sorted as key
 ]
 
 
