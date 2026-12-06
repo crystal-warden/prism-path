@@ -679,6 +679,41 @@ def test_case_353_a_start_back_in_the_records_domain_reads_no_dropped_set(tmp_pa
     assert point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1].cause == "dist:seq-replay"
 
 
+def _state_bytes(root) -> dict:
+    """Every file under `root` by its path, with its bytes and mode, and every directory with its mode."""
+    import os
+    found = {}
+    for where, directories, files in os.walk(root):
+        for name in directories + files:
+            path = os.path.join(where, name)
+            mode = os.lstat(path).st_mode
+            found[os.path.relpath(path, root)] = (mode, None if os.path.isdir(path) else open(path, "rb").read())
+    return found
+
+
+@pytest.mark.parametrize("make", [_dist.HostPep, _dist.MeshPep], ids=["host", "mesh"])
+def test_case_353_a_start_in_another_domain_that_is_refused_forgets_nothing(tmp_path, make):
+    """case_353: CL4, X10. A start built with another domain that X10 refuses, a `mesh` PEP started with the expiry
+    response it was not provisioned with, is no start: it writes nothing, as in C, where `pp_pep_open` returns before
+    the install record is opened. The start built with the PEP's own domain then holds both sets with nothing lost.
+    A `host` PEP has no HOLD setting and is refused before it reads anything, which holds the same."""
+    from prismpath.distribution.pep import HOLD
+    point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
+    listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6), image(9)])}
+    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    assert point.send(point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True))[-1].event \
+        == "install-widened"
+    adapter = point.adapter()
+    adapter.domain = b"another domain this PEP is built with"
+    before = _state_bytes(point.state_dir / "dist" / "install")
+    with pytest.raises(PepRefused):
+        Pep(str(point.state_dir), adapter, point.key, point.clock, has_clock=point.has_clock, expiry_response=HOLD)
+    assert _state_bytes(point.state_dir / "dist" / "install") == before
+    pep = _reopen(point)
+    assert pep.installed.held(CEILING) is not None and pep.installed.held(FALLBACK) is not None
+    assert not pep.installed.ceiling_lost
+
+
 @pytest.mark.parametrize("make", [_dist.HostPep, _dist.MeshPep], ids=["host", "mesh"])
 def test_case_322_a_ceiling_mark_that_failed_to_write_is_written_again(tmp_path, monkeypatch, make):
     """case_322: P4, CL4, IS9, IS10, a failed write of the marks. A PEP's first ceiling is sent while the write of

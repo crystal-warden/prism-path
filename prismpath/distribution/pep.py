@@ -373,6 +373,12 @@ class Pep:
             self.installed.lose_all()
             self.lost = []
         self._check_separation(self.trust)
+        if not self.exposed:
+            # SI4, CL4: a start the checks above did not refuse, over a store it can believe, finishes the write of
+            # the record a cut ended after its first copy, then forgets on disk the sets a record of another domain
+            # held, so no later start reads them again
+            self.installed.settle_copies()
+            self.installed.forget_domain()
         self._recover()
         for kind in self.lost:                                       # IS10: a set no copy of which reads
             self._refuse(install.INSTALL_LOST, subject=kind)
@@ -408,8 +414,6 @@ class Pep:
         self.lost = self.installed.load()                           # apart from the store Q5 can lose (IS10)
         if self.installed.hold_domain(install.domain_sha256(self.adapter)):
             self.lost = []                                           # P4, CL4: a record of another domain holds no set
-            if not self.exposed:
-                self.installed.forget_domain()                       # CL4: forgotten on disk too, so no start reads it
         self.trust = load_trust(self.store, os.path.join(self.dir, TRUST_FILE))
         try:                                                         # H3: the counter is kept apart from the floor
             counter = self.store.read("counter.json", _COUNTER)["counter"]
