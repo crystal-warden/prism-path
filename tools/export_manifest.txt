@@ -292,6 +292,7 @@ prismpath/distribution/envelope.py
 prismpath/distribution/export.py
 prismpath/distribution/floor.py
 prismpath/distribution/frames.py
+prismpath/distribution/gemara.py
 prismpath/distribution/heartbeat.py
 prismpath/distribution/http.py
 prismpath/distribution/install.py
@@ -876,6 +877,7 @@ prismpath/tests/test_distribution_export.py
 prismpath/tests/test_distribution_floor.py
 prismpath/tests/test_distribution_frames.py
 prismpath/tests/test_distribution_gateway.py
+prismpath/tests/test_distribution_gemara.py
 prismpath/tests/test_distribution_hatches.py
 prismpath/tests/test_distribution_heartbeat.py
 prismpath/tests/test_distribution_http.py

@@ -56,7 +56,7 @@ def add_parser(subparsers) -> None:
     dist = subparsers.add_parser(
         'dist', help='Policy distribution: seal and verify signed releases, run the reference controller, and run a '
                      'host enforcement point that pulls from it (seal, verify, serve, enroll, offer, commit, abort, '
-                     'pep, fleet, revoke, rotate, rekey, anchor, install, install-trust, acknowledge)')
+                     'pep, fleet, export, revoke, rotate, rekey, anchor, install, install-trust, acknowledge)')
     commands = dist.add_subparsers(dest='dist_command', metavar='<action>')
     commands.required = True
 
@@ -249,6 +249,28 @@ def add_parser(subparsers) -> None:
                        help='write each state record and finding as JSON lines: OpenTelemetry events, OCSF 1.10.0, '
                             'or an in-toto statement about each commit signed by the controller\'s instance key')
     fleet.set_defaults(func=fleet_cmd)
+
+    exp = commands.add_parser(
+        'export',
+        help='read only export of PrismPath decision receipts and zone readings as OpenSSF Gemara logs',
+    )
+    exp.add_argument('--format', choices=('gemara',), default='gemara',
+                     help='the export format (default gemara)')
+    exp.add_argument('--run', default=None, metavar='DIR',
+                     help='a PrismPath run directory (journal.jsonl or sealed core run), read only')
+    exp.add_argument('--floor-log', dest='floor_log', default=None, metavar='FILE',
+                     help='a floor-receipts.jsonl file (FloorLog), read only')
+    exp.add_argument('--receipts', default=None, metavar='FILE',
+                     help='a JSONL file of decision receipts, read only')
+    exp.add_argument('--crosswalk', default=None, metavar='FILE',
+                     help='path to cause-crosswalk.json (default docs/standards/cause-crosswalk.json when present)')
+    exp.add_argument('--kind', choices=('all', 'enforcement', 'evaluation', 'mapping'), default='all',
+                     help='which Gemara document to emit: all (default), enforcement, evaluation, or mapping')
+    exp.add_argument('--timestamp', default=None, metavar='RFC3339',
+                     help='fallback RFC 3339 UTC timestamp for an unsealed run that carries no clock')
+    exp.add_argument('--out', default=None, metavar='DIR',
+                     help='write each Gemara JSON document to this directory instead of stdout')
+    exp.set_defaults(func=export_cmd)
 
     revoke = commands.add_parser('revoke', help='seal the next revocation list (the owner, where the key is)')
     revoke.add_argument('--entry', action='append', default=[], metavar='KIND=VALUE',
@@ -1148,6 +1170,95 @@ def fleet_cmd(args) -> int:
                 print(json.dumps(doc, sort_keys=True))
             return 0
         _print(controller.fleet())
+    return 0
+
+
+def export_cmd(args) -> int:
+    """Read only export of PrismPath decision receipts and readings as OpenSSF Gemara JSON documents."""
+    from prismpath.distribution import gemara
+    has_source = bool(args.run or args.floor_log or args.receipts)
+    try:
+        if args.kind == "mapping" and not has_source:
+            doc = gemara.export_cause_mapping(crosswalk_path=args.crosswalk)
+            if args.out:
+                os.makedirs(args.out, exist_ok=True)
+                target = os.path.join(args.out, "cause-mapping.json")
+                _write(target, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+                _print({"written": [target]})
+            else:
+                print(json.dumps(doc, indent=2, sort_keys=True))
+            return 0
+
+        if not has_source:
+            print("prismpath dist export: name at least one source (--run, --floor-log, or --receipts), "
+                  "or use --kind mapping to export the cause crosswalk", file=sys.stderr)
+            return 2
+
+        records = []
+        target_id = None
+        if args.run:
+            target_id, run_records = gemara.load_run_records(args.run, fallback_timestamp=args.timestamp)
+            records.extend(run_records)
+        if args.floor_log:
+            floor_records = gemara.load_receipt_jsonl(
+                args.floor_log, fallback_timestamp=args.timestamp, start_index=len(records)
+            )
+            records.extend(floor_records)
+            if target_id is None and floor_records:
+                target_id = floor_records[0].case_id
+        if args.receipts:
+            raw_records = gemara.load_receipt_jsonl(
+                args.receipts, fallback_timestamp=args.timestamp, start_index=len(records)
+            )
+            records.extend(raw_records)
+            if target_id is None and raw_records:
+                target_id = raw_records[0].case_id
+
+        bundle = gemara.export_records(
+            records,
+            target_id=target_id or "prismpath",
+            crosswalk_path=args.crosswalk,
+            fallback_timestamp=args.timestamp,
+        )
+    except gemara.GemaraExportError as error:
+        print(f"prismpath dist export: {error}", file=sys.stderr)
+        return 1
+
+    named_files = (
+        ("enforcement", "enforcement_log", "enforcement-log.json"),
+        ("evaluation", "evaluation_log", "evaluation-log.json"),
+        ("mapping", "mapping_document", "cause-mapping.json"),
+    )
+    if args.kind != "all":
+        key = next(k for kind_name, k, _fn in named_files if kind_name == args.kind)
+        filename = next(fn for kind_name, _k, fn in named_files if kind_name == args.kind)
+        doc = bundle[key]
+        if doc is None:
+            print(f"prismpath dist export: no {args.kind} document could be produced for these receipts",
+                  file=sys.stderr)
+            return 1
+        if args.out:
+            os.makedirs(args.out, exist_ok=True)
+            target = os.path.join(args.out, filename)
+            _write(target, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+            _print({"written": [target]})
+        else:
+            print(json.dumps(doc, indent=2, sort_keys=True))
+        return 0
+
+    if args.out:
+        os.makedirs(args.out, exist_ok=True)
+        written = []
+        for _kind_name, key, filename in named_files:
+            doc = bundle[key]
+            if doc is None:
+                continue
+            target = os.path.join(args.out, filename)
+            _write(target, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+            written.append(target)
+        _print({"written": written})
+    else:
+        print(json.dumps(bundle, indent=2, sort_keys=True))
     return 0
 
 
