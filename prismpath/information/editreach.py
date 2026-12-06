@@ -31,6 +31,15 @@ level, is a change outside every function (`outside`), since every unchanged lin
 else. So is a changed decorator, default or annotation of such a def, or base or keyword of such a class, which runs at
 import.
 
+An unchanged tree. When the old and the new text parse to the same tree, compared by `ast.dump` with line and column
+attributes left out, and both name the same source encoding, the edit reads nothing (`unchanged_tree`) and the point
+asks no question and reads `none`. The tree must be equal in every node, field and constant, so a changed docstring
+(which code reads through `__doc__`), constant, decorator, name or operator is a change and is read by the rules below.
+What such an edit can change is whitespace, comments, line breaks and parentheses that group nothing new. It is sound
+because Python compiles the code from the tree, so the compiled code is the same apart from line and column numbers,
+and no value protected code computes depends on those. The one limit is that a traceback, `inspect` or a frame's line
+number can still show the moved lines. A text that does not parse reads `unknown` as before.
+
 The rules, by node kind (`RULES`), with why each is sound.
 
   inert       Contexts, operator tokens, constants, `pass`, `break`, `continue`, `return`, an expression statement,
@@ -133,6 +142,7 @@ comprehension in such a position). Outside code or a call through a value may ru
   own_calls     each call on `self` or `cls` as (its class, name)
   arg_calls     each call given any argument, as in `handed_calls`
   unsupported   each node or name kind with no rule
+  unchanged_tree  the two texts are the same tree, and nothing else is read
 
 Nothing here asks Context Cloud. A text that does not parse raises SyntaxError (the point reads `unknown`). This module
 imports no other prismpath package.
@@ -268,6 +278,7 @@ class EditReading:
     drops: int = 0                                    # stores, deletes and rebindings read, which may drop a value
     own_calls: Counter = field(default_factory=Counter)      # (the class of `self`, method name) for a call on `self`
     arg_calls: Counter = field(default_factory=Counter)      # (receiver, name) as `handed_calls`, a call given any argument
+    unchanged_tree: bool = False                      # the two texts parse to the same tree, so nothing is read
 
 
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
@@ -1057,6 +1068,26 @@ def level_bindings(tree: ast.AST, package: List[str]) -> Tuple[Counter, Set[Tupl
     return defs, others, header
 
 
+# A comment on the first or second line that names the source encoding (PEP 263) decides how the bytes of every
+# constant are read at import, so a change to it is a change even though the tree read from the text is the same.
+_CODING = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
+
+
+def _coding(lines: List[str]) -> Optional[str]:
+    for line in lines[:2]:
+        found = _CODING.match(line)
+        if found:
+            return found.group(1)
+    return None
+
+
+def same_tree(old_tree: ast.AST, new_tree: ast.AST, old_lines: List[str], new_lines: List[str]) -> bool:
+    """Whether two parsed texts are the same code: the same tree in every node, field and constant, compared without
+    line and column attributes, under the same source encoding (see the module docstring, an unchanged tree)."""
+    return _coding(old_lines) == _coding(new_lines) and \
+        ast.dump(old_tree, include_attributes=False) == ast.dump(new_tree, include_attributes=False)
+
+
 def read_edit(old: str, new: str, module: str, package: bool = False) -> EditReading:
     """What the edit from `old` to `new` changes and adds, in the module `module` (see the module docstring). `package`
     says the file is a package's `__init__.py`, which relative imports are read from. Raises ValueError when a text's
@@ -1065,6 +1096,8 @@ def read_edit(old: str, new: str, module: str, package: bool = False) -> EditRea
     old_text, new_text = split_lines(old), split_lines(new)
     check_lines(old_tree, old_text)
     check_lines(new_tree, new_text)
+    if same_tree(old_tree, new_tree, old_text, new_text):
+        return EditReading(unchanged_tree=True)
     old_lines, new_lines = changed_lines(old, new)
     reading = EditReading()
     old_functions, new_functions = _functions(old_tree, module), _functions(new_tree, module)
