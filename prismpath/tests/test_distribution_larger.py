@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Python's replay of portable/conformance/install_larger.json, the IS12 table of what makes an install set larger
-(spec-policy-distribution.md IS10, IS12, AF8, OP4). Every row runs on a `host` and a `mesh` PEP: the set the row
-holds is applied, withdrawn or lost first, then the row's set is sent and the PEP's state record must carry the row's
-event and cause. The committed file must also be what portable/gen_install_larger_fixtures.py writes. Rust and the
+(spec-policy-distribution.md IS1, IS6, IS10, IS12, AF8, OP4). Every row runs on a `host` and a `mesh` PEP: the set
+the row holds is applied or lost first, then the row's set is sent and the PEP's state record must carry the row's
+event and cause. An action floor and a ceiling are never withdrawn, so a row whose set is the empty one is sent it by
+hand and answers `dist:bad-format`. The committed file must also be what portable/gen_install_larger_fixtures.py writes. Rust and the
 C core replay the same file."""
 import importlib.util
 import json
@@ -15,6 +16,7 @@ pytest.importorskip("cryptography")
 
 from prismpath import canon  # noqa: E402
 from prismpath.distribution import install, kinds  # noqa: E402
+from prismpath.tests import _dist  # noqa: E402
 from prismpath.tests._dist import GEN, image  # noqa: E402
 from prismpath.tests.test_distribution_floor import LAYOUT, HostFloor, MeshFloor, table  # noqa: E402
 
@@ -42,7 +44,7 @@ def _rate(pair):
 
 def _statements(point, kind: str, spec, seq: int, *, widens: bool, replaces: str):
     if spec == "empty":
-        return point.install_set(kind, {kinds.NONE: b""}, seq, widens=widens, replaces=replaces)
+        return _dist.empty_set(point, kind, seq, widens=widens, replaces=replaces)
     if kind == install.CEILING:
         body = install.ceiling_body([TABLES[name] for name in spec["list"]])
         return point.install_set(kind, {kinds.POLICY_LIST: body}, seq, widens=widens, replaces=replaces)
@@ -61,10 +63,6 @@ def replay(row: dict, target: str, directory: Path) -> dict:
         first = point.send(_statements(point, kind, row["held"], 1, widens=kind == install.FLOOR, replaces=""))[-1]
         assert first.event in ("install-applied", "install-widened"), (row["name"], first.cause)
         held, seq = point.pep.installed.record.sets[kind].policy_sha256, 2
-    if row["before"] == "withdrawn":
-        withdrawn = point.send(_statements(point, kind, "empty", 2, widens=kind == install.CEILING, replaces=held))[-1]
-        assert withdrawn.event in ("install-applied", "install-widened"), (row["name"], withdrawn.cause)
-        seq = 3
     if row["before"] == "lost":
         for copy in (directory / "dist" / "install" / "blobs", directory / "dist" / "install-copy" / "blobs"):
             for blob in copy.iterdir():
@@ -81,11 +79,14 @@ def test_the_corpus_is_what_its_generator_writes():
     assert json.dumps(_generator().corpus(), indent=1, sort_keys=True) + "\n" == CORPUS_PATH.read_text(encoding="utf-8")
 
 
-def test_the_corpus_holds_ceiling_and_floor_rows_held_lost_and_withdrawn():
+def test_the_corpus_holds_ceiling_and_floor_rows_held_and_lost_and_the_empty_set_is_a_bad_format():
+    """IS1, IS6: no row withdraws a floor or a ceiling, and every row that sends the empty set expects it refused."""
     rows = CORPUS["rows"]
-    assert len(rows) == 47 and len({row["name"] for row in rows}) == len(rows)
+    assert len(rows) == 41 and len({row["name"] for row in rows}) == len(rows)
     assert {(row["set"], row["before"]) for row in rows} == {(kind, before) for kind in SETS
-                                                             for before in ("none", "held", "lost", "withdrawn")}
+                                                             for before in ("none", "held", "lost")}
+    empty = [row for row in rows if row["new"] == "empty"]
+    assert empty and all(row["expect"] == {"event": "refused", "cause": "dist:bad-format"} for row in empty)
 
 
 @pytest.mark.parametrize("target", ["host", "mesh"])

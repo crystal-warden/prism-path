@@ -62,6 +62,14 @@ SUBJECT = {FLOOR: 1, FALLBACK: 2, CEILING: 3, TRUST: 4, "operator.answer": 5}   
 CHANGE = kinds.INSTALL_CHANGE                         # IS14: an install change statement
 BUILT = frozenset({FLOOR, FALLBACK, CEILING, TRUST, CHANGE})   # the install kinds this version admits
 INSTALL_LOST, ABOVE_CEILING, WIDENED = "dist:install-lost", "dist:above-ceiling", "dist:install-widened"
+BOUNDS_MISSING = "dist:bounds-missing"             # IS3: a release on a PEP that does not hold both bounds
+TABLE_KINDS = frozenset({"host", "mesh", "cfs"})   # AF9, AF10: the kinds whose floor needs a layout to read it
+
+
+def takes_floor(kind: str, layout: Optional[bytes]) -> bool:
+    """IS3, AF9: whether a PEP of `kind` built with the layout `layout` can hold an action floor. A table kind built
+    with no layout that labels a command field cannot, so it needs only a ceiling."""
+    return kind not in TABLE_KINDS or layout is not None
 UNKNOWN_KEY, INVALID, REVOKED_KEY = "dist:unknown-key", "sig:invalid", "sig:revoked-key"
 ROTATION_INVALID, UNSIGNED = "dist:rotation-invalid", "dist:widening-unsigned"
 
@@ -529,6 +537,13 @@ def inside(kind: str, ceiling: Optional[HeldSet], bodies: Mapping[str, bytes], *
     names = set(bodies) - kinds.TRUST_ARTIFACTS
     if whole:
         names |= {"agent.zones"} & set(ceiling.bodies)
+    if kind == "gateway" and "policy.core" in names and "gateway.routes" in ceiling.bodies:
+        from prismpath.distribution import widening      # 9.4: the gateway's classes are its ceiling's routes
+        if widening.compare_gateway_policies(ceiling.bodies["policy.core"], bodies["policy.core"],
+                                             ceiling.bodies["gateway.routes"],
+                                             bodies.get("gateway.routes")) != NOT_LARGER:
+            return False
+        names.discard("policy.core")
     return all(artifact_inside(name, ceiling.bodies.get(name), bodies.get(name)) for name in sorted(names)
                if name in bodies or name == "agent.zones")
 
@@ -835,6 +850,11 @@ class Staged:
         pairs = [(name, envelope.body_sha256) for name, envelope in self.envelopes.items()]
         return bool(pairs) and env.install_release_id(pairs) == self.release
 
+    def pair(self) -> Optional[Tuple[int, str]]:
+        """IS16: the (`seq`, release id) of the partner this set names as one of a bound pair, or None."""
+        first = next(iter(self.envelopes.values()), None)
+        return None if first is None else kinds.pair_of(self.kind, first.meta)
+
     def held(self) -> HeldSet:
         return HeldSet(self.kind, self.seq, env.set_id(one[0] for one in self.statements.values()),
                        self.policy_sha256, self.release, self.replaces, self.widens, dict(self.statements),
@@ -873,6 +893,9 @@ class Installed:
         self.marks = {"ceiling": False, "install": False}
         self.streams: FrozenSet[str] = frozenset()
         self.zones: Optional[List[str]] = None
+        self.on_disk: Optional[str] = None                 # SI4: the digest of the record a start takes now
+        self.copies: Dict[str, bytes] = {}                 # the bytes of each copy the last load read
+        self.dropped = False                               # CL4: `hold_domain` dropped sets `forget_domain` must write
 
     # ------------------------------------------------------------------ the marks of the anchor part
     def _read_marks(self) -> None:
@@ -986,17 +1009,24 @@ class Installed:
         self.witness_lost = False
         named = {self.witness.record, self.witness.prior} - {""} if self.witness is not None else set()
         taken = ""
+        self.on_disk, self.copies = "", {}
         for path in self._paths():
             try:
                 with open(path, "rb") as handle:
-                    raw = handle.read()
-                if self.witness is not None and canon.sha256_hex(raw) not in named:
-                    continue                                 # SI3: a record the witness does not name is never held
-                self.record = Record.from_bytes(raw)
-                taken = canon.sha256_hex(raw)
-                break
-            except (OSError, Refused):
+                    self.copies[path] = handle.read()
+            except OSError:
                 continue
+        for path in self.copies:
+            raw = self.copies[path]
+            if self.witness is not None and canon.sha256_hex(raw) not in named:
+                continue                                     # SI3: a record the witness does not name is never held
+            try:
+                self.record = Record.from_bytes(raw)
+            except Refused:
+                continue
+            taken = canon.sha256_hex(raw)
+            self.on_disk = taken
+            break
         if self.record is None:
             self.record_lost = (self.marks["install"] or any(os.path.exists(path) for path in self._paths())
                                 or bool(named))
@@ -1030,7 +1060,8 @@ class Installed:
         install trust sequence, set sequences and counts, so the provisioning that follows is held to IS6 and K4 as any
         provisioning over a held record is. A dropped set is not named anywhere, not even as a lost one, so no write of
         the record can bring it back, and it comes back only at a new `seq`. A kind the empty set withdrew stays
-        withdrawn, since the empty set allows nothing in any domain. Nothing is removed from disk. None for `domain`
+        withdrawn, since the empty set allows nothing in any domain. Nothing is written here, so a reader in another
+        process changes nothing on disk. The PEP makes the drop durable with `forget_domain`. None for `domain`
         checks nothing. True when the record was dropped here."""
         if domain is None or self.record is None or self.record.domain == domain:
             return False
@@ -1039,8 +1070,56 @@ class Installed:
         self.ceiling_lost = self.ceiling_lost or (held[CEILING] is not None and not held[CEILING].empty)
         self.record = replace(self.record, sets={kind: one if one is not None and one.empty else None
                                                  for kind, one in held.items()})
+        self.dropped = bool(self.lost or self.staged
+                            or any(one is not None and not one.empty for one in held.values()))
         self.record_lost, self.lost, self.staged = True, {}, {}
         return True
+
+    def forget_domain(self) -> None:
+        """CL4 at a start of the PEP after `hold_domain` dropped the record: the drop is made durable, so that no later
+        start, one back in the record's own domain included, reads the dropped sets again at their old `seq`. Nothing
+        staged is written first, as a provisioning over a record of another domain writes it (CL4), then the record
+        without its sets by `save`. The commit point is the first copy of the record (SI4): a cut before it leaves the
+        old record, which the next start drops again, and a cut after it the new one, whose second copy the next start
+        writes (`settle_copies`). An owed event of a set the record no longer holds is dropped (SI8). The record keeps
+        its set sequences, so the witness floors stay where they are and a dropped set sent again at its old `seq` is
+        `dist:seq-replay` (IS6, SI2). The ceiling stays lost by its mark and its sequence above 0 (`named_lost`, SI5,
+        IS10). A record whose sets were dropped already writes nothing. A write that fails raises, so the PEP does not
+        start with the drop in memory only."""
+        if not self.record_lost or self.record is None or not self.dropped:
+            return
+        self.save_staged({}, keep=False)
+        self.save(self.record, forget_owed=True)
+        self.record_lost, self.dropped = True, False
+
+    def settle_copies(self) -> None:
+        """SI4 at a start of the PEP: a write of the record that a cut or a failed write ended after its first copy is
+        finished, so no copy and no `prior` the witness names outlives the start. When the record taken is the
+        witness's `record` and `prior` is named, every copy that differs is written with it and then `prior` is
+        cleared, so a later loss of the first copy never brings back the record the write replaced (CL4,
+        IS10). A record taken as the witness's `prior` is a write that never reached a copy, and the next write names
+        it as the one it replaces (`on_disk`). A reader writes nothing."""
+        witness, record = self.witness, self.record
+        if (self.signer is None or witness is None or record is None or not self.on_disk
+                or self.on_disk != witness.record):
+            return
+        if not witness.prior:
+            return                  # no write was under way, so a copy that differs is a loss the start reports (IS10)
+        raw = next(data for data in self.copies.values() if canon.sha256_hex(data) == self.on_disk)
+        for path in self._paths():
+            if self.copies.get(path) != raw:
+                _write(path, raw)
+                self.copies[path] = raw
+        self.write_witness(prior="")
+
+    @property
+    def floor_lost(self) -> bool:
+        """IS10: an action floor the PEP held and no longer holds. Nothing withdraws one (IS6), so a record whose floor
+        sequence is above 0 and that holds no floor lost it, whether its copies did not read or a domain change
+        dropped it. A record no copy of which reads is `record_lost` instead."""
+        record = self.record
+        return (not self.record_lost and record is not None and record.seqs[FLOOR] > 0
+                and (record.sets[FLOOR] is None or record.sets[FLOOR].empty))
 
     def named_lost(self, record: Record) -> bool:
         """IS10: `record` holds no ceiling while the mark says one was held and its ceiling sequence is not 0. A
@@ -1119,7 +1198,7 @@ class Installed:
         lost = self.lost.get(CEILING)
         return lost[1] if lost is not None else None
 
-    def save(self, record: Record, owed: Optional[Mapping[str, str]] = None) -> None:
+    def save(self, record: Record, owed: Optional[Mapping[str, str]] = None, *, forget_owed: bool = False) -> None:
         """Both copies of the record, the first then the second, each whole, between two writes of the witness (SI4):
         the first names the new record, the one it replaces, the floors raised to its sequences and any event `owed`
         (SI8), and the second clears the one it replaced. Every statement it names is already in both copies (`put`).
@@ -1133,12 +1212,17 @@ class Installed:
                 del self.lost[kind]
         data = replace(record, sets=sets).to_bytes()
         digest = canon.sha256_hex(data)
-        old = self.witness.record if self.witness is not None else ""
+        # SI4: the record this write replaces is the one on disk, which a start takes first, and not a record the
+        # witness names that a cut kept from the disk
+        old = self.on_disk if self.on_disk is not None else (self.witness.record if self.witness is not None else "")
         owing = {**(self.witness.owed if self.witness is not None else {}), **(owed or {})}
+        if forget_owed:                                      # SI8, CL4: no event for a set the record no longer holds
+            owing = {kind: event for kind, event in owing.items() if sets[kind] is not None}
         self.write_witness(record=digest, prior=old if old != digest else "", owed=owing,
                            seqs={**{kind: record.seqs[kind] for kind in SET_KINDS}, TRUST: record.trust_seq})
         for path in self._paths():
             _write(path, data)
+            self.on_disk = digest                            # a start takes this copy first from now on
         self.record, self.record_lost = record, False
         self.owed = dict(owing)
         try:
@@ -1185,7 +1269,7 @@ class Installed:
 
     def clear(self) -> None:
         """A provisioning that holds no install part: nothing is held, and the marks and the floors stay (IS9, SI2)."""
-        old = self.witness.record if self.witness is not None else ""
+        old = self.on_disk if self.on_disk is not None else (self.witness.record if self.witness is not None else "")
         self.write_witness(record="", prior=old, owed={})
         for path in self._paths() + (os.path.join(self.dir, "staged.json"),):
             try:
@@ -1193,7 +1277,7 @@ class Installed:
             except OSError:
                 pass
         self.record, self.record_lost, self.ceiling_lost, self.staged = None, False, False, {}
-        self.lost, self.owed = {}, {}
+        self.lost, self.owed, self.on_disk = {}, {}, ""
         try:
             self.write_witness(prior="")
         except OSError:
@@ -1228,6 +1312,13 @@ class Installed:
     @property
     def ceiling(self) -> Optional[HeldSet]:
         return self.held(CEILING)
+
+    @property
+    def ceiling_bound(self) -> bool:
+        """IS3: the PEP holds a ceiling, or knows the one it held is lost (IS10). Until then a fallback set is refused,
+        a fallback policy it holds does not decide and an action floor it holds allows nothing, for the PEP machine
+        and for every reader of the install part in another process."""
+        return self.ceiling is not None or self.ceiling_lost or self.record_lost
 
     @property
     def fallback(self) -> Optional[HeldSet]:

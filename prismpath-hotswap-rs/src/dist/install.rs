@@ -41,7 +41,7 @@ use super::pep::HeldDoc;
 use super::trust::TrustStore;
 use super::{
     load, require, ArtifactKind, Canon2Tag, CeilingFormat, ChangeBasis, Hex64, InstallChangeFormat, InstallTrustFormat, MarksFormat, MaybeHex64, Meta, PepView,
-    RecordFormat, Refused, SortedSet, StagedSetsFormat, Verdict, WitnessFormat, BAD_FORMAT, MAX_SEQ, ROTATION_INVALID, SIG_INVALID, SIG_REVOKED_KEY, TOO_LARGE, UNKNOWN_KEY, WIDENING_UNSIGNED,
+    RecordFormat, Refused, SortedSet, StagedSetsFormat, TargetKind, Verdict, WitnessFormat, BAD_FORMAT, MAX_SEQ, ROTATION_INVALID, SIG_INVALID, SIG_REVOKED_KEY, TOO_LARGE, UNKNOWN_KEY, WIDENING_UNSIGNED,
 };
 use crate::host::{atomic_write_private_bytes, HostError};
 use ed25519_dalek::{Signer, SigningKey};
@@ -179,17 +179,20 @@ pub struct InstallMeta {
     pub answer_rate: Option<Rate>,
     pub command: Option<i64>,
     pub layout: Option<Hex64>,
+    /// IS16: the `seq` and the release id of the other set of a bound pair, on an action floor and a ceiling only.
+    pub pair: Option<(i64, Hex64)>,
 }
 
 /// E11 for an install kind's `meta`. An `install.trust` has none (`floor` false and no `as`), which the
 /// envelope reader holds it to (IS11).
-pub fn read_meta(doc: Doc, floor: bool) -> Result<Meta, codec::Error> {
+pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Error> {
     let Doc::Obj(members) = doc else { return Err(de::Error::custom("meta is not an object")) };
     if members.is_empty() {
         return Ok(Meta::None); // an install.trust; a set's statement without `as` is refused by the reader
     }
     let mut rest = Vec::new();
     let (mut as_name, mut rate, mut answer_rate, mut command, mut layout) = (None, None, None, None, None);
+    let (mut pair_seq, mut pair_release) = (None, None);
     for (name, value) in members {
         match name.as_str() {
             "as" => as_name = Some(codec::from_doc::<AsName>(value)?),
@@ -203,15 +206,29 @@ pub fn read_meta(doc: Doc, floor: bool) -> Result<Meta, codec::Error> {
                 command = Some(register);
             }
             "layout" if floor => layout = Some(codec::from_doc::<Hex64>(value)?),
+            "pair_seq" if paired => {
+                let seq = codec::from_doc::<i64>(value)?;
+                if !(1..=MAX_SEQ).contains(&seq) {
+                    return Err(de::Error::custom("a pair_seq is 1 to 2^53 minus 1"));
+                }
+                pair_seq = Some(seq);
+            }
+            "pair_release" if paired => pair_release = Some(codec::from_doc::<Hex64>(value)?),
             _ => rest.push((name, value)),
         }
     }
     let as_name = as_name.ok_or_else(|| de::Error::custom("an install statement names its artifact in as"))?;
+    // IS16: both pair members or neither
+    let pair = match (pair_seq, pair_release) {
+        (Some(seq), Some(release)) => Some((seq, release)),
+        (None, None) => None,
+        _ => return Err(de::Error::custom("a bound pair names both pair_seq and pair_release")),
+    };
     let inner = match as_name {
         AsName::Artifact(artifact) => (artifact.row().meta)(Doc::Obj(rest))?,
         AsName::PolicyList | AsName::None => codec::from_doc::<super::NoMeta>(Doc::Obj(rest)).map(|_| Meta::None)?,
     };
-    Ok(Meta::Install(Box::new(InstallMeta { as_name, inner, rate, answer_rate, command, layout })))
+    Ok(Meta::Install(Box::new(InstallMeta { as_name, inner, rate, answer_rate, command, layout, pair })))
 }
 
 /// The install meta of an envelope of an install set's kind.
@@ -244,10 +261,10 @@ pub fn set_id<'a>(envelope_ids: impl IntoIterator<Item = &'a Hex64>) -> Hex64 {
 }
 
 /// IS1, IS11, OP2: an install statement's and an answer's own members, which E1's forms do not carry. A set names
-/// exactly one kind and the PEP's stream. The empty set has `as` `none`, an empty body, 64 zeros for its policy hash
-/// and the release id of `[none, the hash of no bytes]`. A policy list is a ceiling's, and its policy hash is the
-/// list's. An `install.trust` carries 64 zeros for its policy hash and release, no `replaces` and no `meta`. An
-/// answer lives at most 600 seconds, at `seq` 1, with no release, no `replaces`, `widens` false and one target.
+/// exactly one kind and the PEP's stream. The empty set, of the fallback policy alone (IS6), has `as` `none`, an
+/// empty body, 64 zeros for its policy hash and the release id of `[none, the hash of no bytes]`. A policy list is a
+/// ceiling's, and its policy hash is the list's. An `install.trust` carries 64 zeros for its policy hash and release,
+/// no `replaces` and no `meta`. An answer lives at most 600 seconds, at `seq` 1, with no release, no `replaces`, `widens` false and one target.
 pub fn check_envelope(envelope: &Envelope) -> Result<(), Refused> {
     let on_trust = envelope.stream == env::TRUST_STREAM;
     match envelope.artifact {
@@ -278,7 +295,10 @@ pub fn check_envelope(envelope: &Envelope) -> Result<(), Refused> {
             let meta = install_meta(envelope).ok_or_else(|| Refused::new(BAD_FORMAT, "an install statement names its artifact in as"))?;
             match meta.as_name {
                 AsName::None => require(
-                    envelope.body_size == 0
+                    // IS1, IS6: only the fallback policy has an empty set, since an action floor and a ceiling are
+                    // never withdrawn
+                    envelope.artifact == ArtifactKind::InstallFallback
+                        && envelope.body_size == 0
                         && envelope.policy_sha256 == Hex64::zero()
                         && envelope.release == install_release_id(&[(AsName::None, empty_sha256())])?,
                     "the empty set (IS1)",
@@ -485,6 +505,11 @@ impl InstallSet {
             .collect()
     }
 
+    /// IS16: the (`seq`, release id) of the partner this set names as one of a bound pair, or None for a set sent alone.
+    pub fn pair(&self) -> Option<(i64, Hex64)> {
+        self.envelopes.values().next().and_then(install_meta).and_then(|meta| meta.pair.clone())
+    }
+
     /// AF8: the signed rate of an action floor, shared by every statement (V10).
     pub fn rate(&self) -> Option<Rate> {
         self.envelopes.values().next().and_then(install_meta).and_then(|meta| meta.rate)
@@ -516,7 +541,7 @@ impl InstallSet {
 
 /// IS3: the `as` a set of `kind` may hold on a `host` PEP. An action floor and a fallback policy are a
 /// `policy.ppt`, with a `policy.spiral` when it declares packing, and a ceiling is one policy list (CL1). The
-/// empty set is allowed of every kind.
+/// empty set reads only for a fallback policy (`check_envelope`).
 pub fn allowed_as(kind: SetKind, name: AsName) -> bool {
     match (kind, name) {
         (_, AsName::None) => true,
@@ -524,6 +549,12 @@ pub fn allowed_as(kind: SetKind, name: AsName) -> bool {
         (_, AsName::Artifact(ArtifactKind::PolicyPpt | ArtifactKind::PolicySpiral)) => true,
         _ => false,
     }
+}
+
+/// IS3, AF9: whether a PEP of `kind` built with the layout `layout` can hold an action floor. A table kind built with
+/// no layout that labels a command field cannot, so it needs only a ceiling.
+pub fn takes_floor(kind: TargetKind, layout: Option<&[u8]>) -> bool {
+    !matches!(kind, TargetKind::Host | TargetKind::Mesh | TargetKind::Cfs) || layout.is_some()
 }
 
 // ------------------------------------------------------------------ the install record (IS10)
@@ -1349,11 +1380,50 @@ pub mod fault {
 
     thread_local! {
         static ARMED: RefCell<Option<(String, usize)>> = const { RefCell::new(None) };
+        static CUT: RefCell<Option<usize>> = const { RefCell::new(None) };
+    }
+
+    /// A power cut: the `nth` write from now (1 for the next) and every write after it do not reach the store, on
+    /// this thread, until `restore`. The writes before it took, so the store holds what a cut there leaves.
+    pub fn cut(nth: usize) {
+        CUT.with(|cut| *cut.borrow_mut() = Some(nth));
+    }
+
+    /// The power is back: no write is cut any more.
+    pub fn restore() {
+        CUT.with(|cut| *cut.borrow_mut() = None);
+    }
+
+    /// Whether a cut has come, so nothing reaches the store, a removal neither.
+    pub(crate) fn is_cut() -> bool {
+        CUT.with(|cut| *cut.borrow() == Some(0))
+    }
+
+    pub(crate) fn cut_off() -> bool {
+        CUT.with(|cut| {
+            let mut cut = cut.borrow_mut();
+            match cut.as_mut() {
+                Some(left) if *left <= 1 => {
+                    *left = 0;
+                    true
+                }
+                Some(left) => {
+                    *left -= 1;
+                    false
+                }
+                None => false,
+            }
+        })
     }
 
     /// The `nth` write from now (1 for the next) of a path that ends with `suffix` fails, once, on this thread.
     pub fn fail_write(suffix: &str, nth: usize) {
         ARMED.with(|armed| *armed.borrow_mut() = Some((suffix.to_string(), nth)));
+    }
+
+    /// Whether a failure is still armed, so the armed write has not come.
+    pub fn pending() -> bool {
+        ARMED.with(|armed| armed.borrow().is_some())
     }
 
     pub(crate) fn fails(path: &str) -> bool {
@@ -1404,6 +1474,12 @@ pub struct Installed {
     pub lost_named: [Option<SetDoc>; 3],
     pub staged: BTreeMap<SetKind, InstallSet>,
     pub marks: Marks,
+    /// CL4: `hold_domain` dropped sets or staged statements that `forget_domain` must still write.
+    dropped: bool,
+    /// SI4: the digest of the record a start takes now, None before any load, and the bytes of each copy the last load
+    /// read, by path.
+    on_disk: Option<Option<Hex64>>,
+    copies: Vec<(String, Vec<u8>)>,
 }
 
 impl Installed {
@@ -1427,6 +1503,9 @@ impl Installed {
             lost_named: [None, None, None],
             staged: BTreeMap::new(),
             marks: Marks::default(),
+            dropped: false,
+            on_disk: None,
+            copies: Vec::new(),
         }
     }
 
@@ -1597,18 +1676,20 @@ impl Installed {
         }
         let mut taken: Option<Hex64> = None;
         let mut read = None;
-        for path in self.record_paths() {
-            let Ok(raw) = std::fs::read(&path) else { continue };
-            let digest = Hex64::of(&raw);
+        self.copies =
+            self.record_paths().into_iter().filter_map(|path| std::fs::read(&path).ok().map(|raw| (path, raw))).collect();
+        for (_, raw) in &self.copies {
+            let digest = Hex64::of(raw);
             if self.witness.is_some() && !named.contains(&digest) {
                 continue; // SI3: a record the witness does not name is never held
             }
-            if let Ok(parsed) = Record::from_bytes(&raw) {
+            if let Ok(parsed) = Record::from_bytes(raw) {
                 read = Some(parsed);
                 taken = Some(digest);
                 break;
             }
         }
+        self.on_disk = Some(taken.clone());
         let Some((mut record, named_sets)) = read else {
             self.record_lost = self.marks.install
                 || self.record_paths().iter().any(|path| std::path::Path::new(path).exists())
@@ -1648,12 +1729,14 @@ impl Installed {
     /// trust sequence, set sequences and counts, so the provisioning that follows is held to IS6 and K4 as any
     /// provisioning over a held record is. A dropped set is forgotten, its set id too (`applied`), so it comes back
     /// only at a new `seq`, and so is a set `load` found lost (`lost`). A kind the empty set withdrew keeps that
-    /// withdrawal. Nothing is removed from disk. True when the record was dropped here.
+    /// withdrawal. Nothing is written here, so a reader changes nothing on disk. The PEP makes the drop durable with
+    /// `forget_domain`. True when the record was dropped here.
     pub fn hold_domain(&mut self, domain: &Hex64, lost: &[SetKind]) -> bool {
         let Some(record) = self.record.as_mut() else { return false };
         if &record.domain == domain {
             return false;
         }
+        self.dropped = !lost.is_empty() || !self.staged.is_empty() || record.sets.iter().flatten().any(|set| !set.is_empty_set());
         // a ceiling lost already (IS10) stays lost, and so does one held now; a withdrawal cleared the mark
         self.ceiling_lost |= record.sets[SetKind::Ceiling.index()].is_some();
         for kind in SetKind::ALL {
@@ -1665,6 +1748,54 @@ impl Installed {
         (self.record_lost, self.lost_ceiling, self.lost_named) = (true, None, [None, None, None]);
         self.staged.clear();
         true
+    }
+
+    /// CL4 at a start of the PEP after `hold_domain` dropped the record: the drop is made durable, so that no later
+    /// start, one back in the record's own domain included, reads the dropped sets again at their old `seq`. Nothing
+    /// staged is written first, as a provisioning over a record of another domain writes it (CL4), then the record
+    /// without its sets. The commit point is the first copy of the record (SI4): a cut before it leaves the old record,
+    /// which the next start drops again, and a cut after it the new one, whose second copy the next start writes
+    /// (`settle_copies`). An owed event of a set the record no longer holds is dropped (SI8, `save_provisioned`). The
+    /// record keeps its set sequences, so the witness floors stay where they are and a dropped set sent again at its
+    /// old `seq` is `dist:seq-replay` (IS6, SI2). The ceiling stays lost by its mark, its sequence above 0 and no set
+    /// id (`named_lost`, SI5, IS10). A record whose sets were dropped already writes nothing. A write that fails is an
+    /// error, so the PEP does not start with the drop in memory only.
+    pub fn forget_domain(&mut self) -> Result<(), HostError> {
+        if !self.record_lost || !self.dropped {
+            return Ok(());
+        }
+        let Some(record) = self.record.clone() else { return Ok(()) };
+        self.clear_staged_only()?;
+        self.save_provisioned(record)?; // SI8: no owed event for a set the record no longer holds
+        (self.record_lost, self.dropped) = (true, false);
+        Ok(())
+    }
+
+    /// SI4 at a start of the PEP: a write of the record that a cut or a failed write ended after its first copy is
+    /// finished, so no copy and no `prior` the witness names outlives the start. When the record taken is the
+    /// witness's `record` and `prior` is named, every copy that differs is written with it and then `prior` is
+    /// cleared, so a later loss of the first copy never brings back the record the write replaced (CL4,
+    /// IS10). A record taken as the witness's `prior` is a write that never reached a copy, and the next write names it
+    /// as the one it replaces (`on_disk`). A reader writes nothing.
+    pub fn settle_copies(&mut self) -> Result<(), HostError> {
+        let (Some(_), Some(witness), Some(Some(taken))) = (&self.signer, self.witness.clone(), self.on_disk.clone())
+        else {
+            return Ok(());
+        };
+        if self.record.is_none() || witness.record.as_ref() != Some(&taken) || witness.prior.is_none() {
+            return Ok(()); // no write was under way, so a copy that differs is a loss the start reports (IS10)
+        }
+        let Some(raw) = self.copies.iter().find(|(_, raw)| Hex64::of(raw) == taken).map(|(_, raw)| raw.clone()) else {
+            return Ok(());
+        };
+        for path in self.record_paths() {
+            if !self.copies.iter().any(|(at, data)| *at == path && *data == raw) {
+                write(&path, &raw)?;
+                self.copies.retain(|(at, _)| *at != path);
+                self.copies.push((path, raw.clone()));
+            }
+        }
+        self.write_witness(WitnessPatch { prior: Some(None), ..WitnessPatch::default() })
     }
 
     /// One statement from the first copy whose sealed envelope is the one named, with the signed body hash. The
@@ -1762,6 +1893,17 @@ impl Installed {
         Ok(())
     }
 
+    /// IS16: drop the staged sets of both kinds of a bound pair in one write.
+    pub fn drop_staged_pair(&mut self) -> Result<(), HostError> {
+        let mut staged = self.staged.clone();
+        staged.remove(&SetKind::Ceiling);
+        staged.remove(&SetKind::Floor);
+        if staged.len() != self.staged.len() {
+            self.save_staged_as(staged)?;
+        }
+        Ok(())
+    }
+
     pub fn drop_staged(&mut self, kind: SetKind) -> Result<(), HostError> {
         if self.staged.contains_key(&kind) {
             let mut staged = self.staged.clone();
@@ -1807,6 +1949,13 @@ impl Installed {
         self.save_with(record, owing)
     }
 
+    /// IS16: `save_owed` for a bound pair, one write of the record naming both owed events.
+    pub fn save_owed_pair(&mut self, record: Record, owed: [(SetKind, &'static str); 2]) -> Result<(), HostError> {
+        let mut owing = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
+        owing.extend(owed);
+        self.save_with(record, owing)
+    }
+
     /// SI4, SI8: save a provisioned record, dropping any owed event whose set was dropped by the provisioning.
     pub fn save_provisioned(&mut self, record: Record) -> Result<(), HostError> {
         let mut owing = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
@@ -1829,10 +1978,15 @@ impl Installed {
         }
         let raw = codec::to_bytes(&doc).map_err(|error| HostError::Canonical(format!("install record: {error}")))?;
         let digest = Hex64::of(&raw);
-        let old = self.witness.as_ref().and_then(|witness| witness.record.clone());
+        // SI4: the record this write replaces is the one on disk, which a start takes first, and not a record the
+        // witness names that a cut kept from the disk
+        let old = match &self.on_disk {
+            Some(on_disk) => on_disk.clone(),
+            None => self.witness.as_ref().and_then(|witness| witness.record.clone()),
+        };
         let prior = old.filter(|old| *old != digest);
         self.write_witness(WitnessPatch {
-            record: Some(Some(digest)),
+            record: Some(Some(digest.clone())),
             prior: Some(prior),
             floors: Some(Floors { sets: record.seqs, trust: record.trust_seq }),
             owed: Some(owing.clone()),
@@ -1840,6 +1994,7 @@ impl Installed {
         })?;
         for path in self.record_paths() {
             write(&path, &raw)?;
+            self.on_disk = Some(Some(digest.clone())); // a start takes this copy first from now on
         }
         if named[SetKind::Ceiling.index()].is_none() {
             self.lost_ceiling = None;
@@ -1886,7 +2041,7 @@ impl Installed {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if !Hex64::try_from(name.as_str()).is_ok_and(|hash| keep.contains(&hash)) {
-                    let _ = std::fs::remove_file(entry.path());
+                    let _ = crate::host::remove_file(entry.path());
                 }
             }
         }
@@ -1894,7 +2049,10 @@ impl Installed {
 
     /// A provisioning that leaves no install part: nothing is held, and the marks and floors stay (IS9, SI2, SI4).
     pub fn clear(&mut self) -> Result<(), HostError> {
-        let old = self.witness.as_ref().and_then(|witness| witness.record.clone());
+        let old = match &self.on_disk {
+            Some(on_disk) => on_disk.clone(),
+            None => self.witness.as_ref().and_then(|witness| witness.record.clone()),
+        };
         self.write_witness(WitnessPatch {
             record: Some(None),
             prior: Some(old),
@@ -1902,7 +2060,7 @@ impl Installed {
             ..WitnessPatch::default()
         })?;
         for path in self.record_paths().into_iter().chain([format!("{}/staged.json", self.dir)]) {
-            match std::fs::remove_file(&path) {
+            match crate::host::remove_file(&path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(HostError::Io(format!("{path}: {error}"))),
@@ -1912,9 +2070,20 @@ impl Installed {
         self.lost_named = [None, None, None];
         self.staged.clear();
         self.owed.clear();
+        self.on_disk = Some(None);
         let _ = self.write_witness(WitnessPatch { prior: Some(None), ..WitnessPatch::default() });
         self.keep();
         Ok(())
+    }
+
+    /// IS10: an action floor the PEP held and no longer holds. Nothing withdraws one (IS6), so a record whose floor
+    /// sequence is above 0 and that holds no floor lost it, whether its copies did not read or a domain change
+    /// dropped it. A record no copy of which reads is `record_lost` instead.
+    pub fn floor_lost(&self) -> bool {
+        !self.record_lost
+            && self.record.as_ref().is_some_and(|record| {
+                record.seq(SetKind::Floor) > 0 && record.held(SetKind::Floor).is_none_or(InstallSet::is_empty_set)
+            })
     }
 
     /// The held set of `kind`, None when none is held or the record is lost.

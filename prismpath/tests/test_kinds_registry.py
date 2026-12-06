@@ -160,7 +160,7 @@ def test_each_kind_is_checked_against_its_own_domain_and_the_rest_against_the_ag
     assert install.built_categories("xdp") == frozenset(profile.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
     assert install.built_categories("agent") == frozenset(profile.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
     from prismpath.gateway import reading
-    assert install.built_categories("gateway") == frozenset(reading.FIELDS)
+    assert install.built_categories("gateway") == frozenset(reading.WORKLOAD_FIELDS)   # CL4: a ceiling may state `workload`
 
 
 def test_the_registered_readers_and_comparators_are_the_kinds_own():

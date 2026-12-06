@@ -495,7 +495,7 @@ FRESH = [
     ("uses() calls a.helper, which on disk now calls protected code", "app/a.py",
      A4.replace("def helper(token):\n    return token", "def helper(token):\n    from app.auth import verify\n"
                                                          "    return verify(token)"),
-     "    return helper(token)", "    return helper(token)  # x"),
+     "    return helper(token)", "    pass\n    return helper(token)"),     # a comment alone is an unchanged tree
     ("plain() adds a call to a.lonely, which on disk now calls protected code", "app/a.py",
      A4.replace("def lonely(token):\n    return token", "def lonely(token):\n    from app.auth import verify\n"
                                                          "    return verify(token)"),
@@ -577,10 +577,10 @@ def test_the_reaching_edit_through_a_shell_writer_is_not_allowed(world, default,
 
 
 def test_agreement_two_needs_an_agreeing_engine_on_every_no_the_edit_asked(world, default):
-    """f4's engine agreement 2 cases: a comment edit whose answers carry no agreeing engine, and a blank line outside
-    every function, which asks nothing."""
+    """f4's engine agreement 2 cases: an edit adding `pass` whose answers carry no agreeing engine, and a blank line
+    outside every function, which asks nothing."""
     _fresh_world(world)
-    comment = _edit(world, "app/b.py", "    return helper(token)", "    return helper(token)  # x")
+    comment = _edit(world, "app/b.py", "    return helper(token)", "    pass\n    return helper(token)")
     result = _run(world, _point(world, protected=("app.auth.verify",), agreement=2), comment, default)
     assert result.reading["zone_reach"] == "unknown" and "engine_agreement" in _reasons(result)
     blank = _edit(world, "app/b.py", "\n\ndef uses", "\n\n\ndef uses")

@@ -407,6 +407,69 @@ def test_a_default_changed_on_a_module_level_def_is_outside_every_function():
     assert editreach.read_edit(old, old.replace("x=1", "x=len('a')"), "app.m").outside
 
 
+# ---------------------------------------------------------------- an unchanged tree reads none and asks nothing
+DOC = 'def plain(token):\n    """one"""\n    return token'
+SAME_TREE = [
+    ("whitespace", P, "def plain( token ):\n    return  token"),
+    ("comments", P, "# a note above\ndef plain(token):  # why\n    # and here\n    return token  # done"),
+    ("a blank line", P, "def plain(token):\n\n    return token"),
+    ("parentheses", P, "def plain(token):\n    return (\n        token\n    )"),
+]
+CHANGED_TREE = [
+    ("a changed constant", P, "def plain(token):\n    return 'x'", "none"),
+    ("a changed docstring", DOC, DOC.replace("one", "two"), "none"),
+    ("an added docstring", P, DOC, "none"),
+    ("a changed decorator", P, "@go\n" + P, "unknown"),
+]
+
+
+@pytest.mark.parametrize("label,old,new", SAME_TREE, ids=[c[0] for c in SAME_TREE])
+def test_an_edit_that_leaves_the_tree_unchanged_reads_nothing(label, old, new):
+    old_text = "from app.auth import verify as go\n\n\n" + old + "\n"
+    new_text = "from app.auth import verify as go\n\n\n" + new + "\n"
+    assert old_text != new_text
+    assert editreach.read_edit(old_text, new_text, "app.m") == editreach.EditReading(unchanged_tree=True), label
+
+
+@pytest.mark.parametrize("label,old,new,_reach", CHANGED_TREE, ids=[c[0] for c in CHANGED_TREE])
+def test_an_edit_that_changes_the_tree_is_read_by_the_rules(label, old, new, _reach):
+    reading = editreach.read_edit(old + "\n", new + "\n", "app.m")
+    assert not reading.unchanged_tree, label
+    assert reading.changed or reading.outside, label
+
+
+@pytest.mark.parametrize("old,new", [
+    ("x = 1\n", "x = 1.0\n"), ("x = 1\n", "x = True\n"), ("x = 0.0\n", "x = -0.0\n"),
+    ("x = f'{a=}'\n", "x = f'{a = }'\n"), ("x = b'a'\n", "x = 'a'\n"),
+    ("# -*- coding: utf-8 -*-\nx = 'a'\n", "# -*- coding: latin-1 -*-\nx = 'a'\n"),
+])
+def test_a_tree_differs_in_any_constant_and_in_the_source_encoding(old, new):
+    assert not editreach.read_edit(old, new, "app.m").unchanged_tree
+
+
+@pytest.mark.parametrize("label,old,new,reach", [(c[0], c[1], c[2], "none") for c in SAME_TREE] + CHANGED_TREE,
+                         ids=[c[0] for c in SAME_TREE + CHANGED_TREE])
+def test_through_the_point_an_unchanged_tree_asks_nothing_and_a_changed_one_asks(world, default, label, old, new, reach):
+    files = {**A, "app/wa.py": A["app/wa.py"].replace(PLAIN, old + "\n")}
+    _index(world, files)
+    result, point = _edit(world, "app/wa.py", old, new, default, PROTECTED)
+    assert result.reading["zone_reach"] == reach, (label, result.zone_unknown)
+    if (label, old, new) in SAME_TREE:
+        assert point.stats["questions"] == 0, label
+        assert result.decision.kind == "allow", label
+    elif reach == "none":
+        assert point.stats["questions"] >= 1, label
+    else:
+        assert result.zone_unknown, label
+
+
+def test_an_unparsable_edit_still_reads_unknown(world, default):
+    _index(world, A)
+    result, point = _edit(world, "app/wa.py", P, "def plain(token):\n    return (token", default, PROTECTED)
+    assert result.reading["zone_reach"] == "unknown"
+    assert {e["reason"] for e in result.zone_unknown} == {"unparsable"}
+
+
 # ---------------------------------------------------------------- the checked table of implicitly run functions
 class _Log(list):
     pass

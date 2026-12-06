@@ -128,13 +128,14 @@ def test_case_240_a_failed_commit_withdraws_refuses_and_reports_committed_when_a
     entry = entered.reconciling
     assert (entry.owed, running(entry), entry.cause, entry.floor) == ("committed", None, None, ZERO)
     assert rig.host_active() is None                                     # withdrawn at once
-    assert rig.pep.decide(lambda: "ran") == {"decision": None, "cause": "dist:reconciling", "mark": None}
+    decided = rig.pep.decide(lambda: "ran")                              # with a receipt, as it holds its bounds
+    assert (decided["decision"], decided["cause"], decided["mark"]) == (None, "dist:reconciling", None)
     assert rig.pep.tick() is None and rig.pep.state() == "reconciling"
     beat = rig.read(rig.pep.record("beat"))
     assert beat.state == "reconciling" and beat.body == b"" and beat.reconciling is not None
     rig.switches.set(False, False)
     left = rig.read(rig.pep.tick())
-    assert said(left) == ("committed", "active", 2) and left.extensions == b""
+    assert said(left) == ("committed", "active", 2) and left.reconciling is None
     assert [record.event for record in rig.records()] == ["reconciling", "beat", "committed"]
     assert rig.host_active() == H(NEW) and rig.pep.decide(lambda: "ran")["decision"] == "ran"
     assert (rig.actions("committed"), rig.actions("reconciling"), rig.actions("reconciled")) == (2, 1, 1)
@@ -466,16 +467,17 @@ def test_case_267_an_agent_commit_never_reconciles_and_its_lapse_waits_for_every
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: _dist.NOW)
     home = HomePep(tmp_path / "agent")
     assert home.release(STRICT, 1)[-1].event == "committed"
-    sessions = [subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True),
+    # the sessions sleep longer than the commit takes, whose walk of the release against the ceiling is long
+    sessions = [subprocess.Popen([sys.executable, "-c", "import time; time.sleep(900)"], start_new_session=True),
                 subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, "
-                                  "signal.SIG_IGN); print('ready', flush=True); time.sleep(60)"],
+                                  "signal.SIG_IGN); print('ready', flush=True); time.sleep(900)"],
                                  start_new_session=True, stdout=subprocess.PIPE)]
     try:
         assert sessions[1].stdout.readline().strip() == b"ready"
         for proc in sessions:
             agent_home.register_session(home.state_dir, proc.pid, H(STRICT))
         committed = home.release(DEFAULT, 2)[-1]
-        assert (committed.event, committed.state, committed.extensions) == ("committed", "active", b"")
+        assert (committed.event, committed.state, committed.reconciling) == ("committed", "active", None)
         assert agent_home.committed(home.state_dir)["policy.core"] == DEFAULT        # the next call reads it
         assert all(proc.poll() is None for proc in sessions)                         # a commit ends no session
         home.pep.drain()
@@ -513,7 +515,8 @@ class Fleet:
         self.clock = self.rig.clock
         self.controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=self.clock)
         self.controller.add_anchor(self.rig.anchor(), dict(_dist.GEN.QUALIFICATION))
-        self.pep_id = self.controller.enroll(self.rig.key.public_raw, "host", STREAM, "fleet")
+        self.pep_id = self.controller.enroll(self.rig.key.public_raw, "host", STREAM, "fleet",
+                                            install_envelopes=self.rig.handed(self.controller))
         self.member = self.controller.members[self.pep_id]
         self.previous = ""
 
@@ -678,13 +681,17 @@ def test_case_266_a_new_fallback_policy_and_a_ceiling_lapse_reconcile_and_send_w
     runtime step fails, and another has its release lapsed by a ceiling whose runtime step fails. Each is
     `reconciling`, the first entry owes 11 (`install-applied`) and the second 10 (`fallback`) with
     `dist:above-ceiling`, and each sends that record, the first with the new fallback policy running and the second
-    with the held fallback policy, once a try works."""
+    with the held fallback policy, once a try works. The first PEP holds a ceiling first, as a fallback policy needs
+    one (IS3)."""
     from prismpath.distribution import install, kinds
     fallback_kind, ceiling_kind = "install.fallback", "install.ceiling"
     from prismpath.tests.test_distribution_floor import table
     first, second, narrower_table = _dist.image(9), table("cmd == 1", "cmd == 2"), table("cmd == 1")
 
     under = FlakyHost(tmp_path / "under", install_keys=["N1", "N2", "N3"], install_threshold=2)
+    listed = under.install_set(ceiling_kind, {kinds.POLICY_LIST: install.ceiling_body([second, narrower_table])}, 1,
+                               widens=False)
+    assert under.send(listed)[-1].event == "install-applied"
     held = under.send(under.install_set(fallback_kind, {"policy.ppt": second}, 1, widens=True))[-1]
     assert held.event == "install-widened" and under.pep.fallback_decides() and under.host_active() == H(second)
     under.pep.drain()

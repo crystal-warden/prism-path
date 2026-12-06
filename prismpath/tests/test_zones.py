@@ -7,6 +7,7 @@ The adapter is tested twice. Against a stand-in `contextcloud` program and a sma
 the real Context Cloud and the PyJWT demo index at ~/contextcloud-demo when they exist (skipped otherwise). The proof
 (formal/Classifier/Zone.lean) holds for every information point; these tests hold the Python point to what it says.
 """
+import ast
 import hashlib
 import json
 import os
@@ -314,13 +315,35 @@ print(json.dumps(payload))
 
 
 def touched(text):
-    """The file with a comment added to every line of code: a change to every function, which adds no reference."""
-    return "".join(line.rstrip("\n") + ("  # edited" if line.strip() and not line.lstrip().startswith("#") else "")
-                   + ("\n" if line.endswith("\n") else "") for line in text.splitlines(True))
+    """The file with a comment added to every line of code: a change to every function, which adds no reference. A
+    comment alone leaves the tree unchanged, which reads `none` (editreach's unchanged tree), so the first simple
+    statement of a function also gains `; pass`, or a module with code and no function a last `pass`."""
+    commented = "".join(line.rstrip("\n") + ("  # edited" if line.strip() and not line.lstrip().startswith("#") else "")
+                        + ("\n" if line.endswith("\n") else "") for line in text.splitlines(True))
+    try:
+        tree = ast.parse(commented)
+    except (SyntaxError, ValueError):
+        return commented
+    lines = commented.splitlines(True)
+    for fn in ast.walk(tree):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for stmt in ast.walk(fn):
+                if isinstance(stmt, ast.stmt) and stmt is not fn and not hasattr(stmt, "body"):
+                    line = lines[stmt.end_lineno - 1].encode("utf-8")
+                    lines[stmt.end_lineno - 1] = (line[:stmt.end_col_offset] + b"; pass" +
+                                                  line[stmt.end_col_offset:]).decode("utf-8")
+                    return "".join(lines)
+    if not tree.body:
+        return commented                     # no code: nothing to change
+    return commented + ("" if commented.endswith("\n") else "\n") + "pass\n"
 
 
 class Touching(zones.ContextCloudZones):
-    """The agent kind's point, reading a change to every line of a file when the test binds no text for it."""
+    """The agent kind's point, reading a change to every line of a file when the test binds no text for it. Its budget
+    is long unless a test names one, so a loaded runner never turns an answer these tests check into a timeout."""
+
+    def __init__(self, *args, budget_s=30.0, **kwargs):
+        super().__init__(*args, budget_s=budget_s, **kwargs)
 
     def certainty_names(self, raw, config, budget_s=None):
         if str(raw) not in self._edits:
@@ -578,13 +601,21 @@ def test_an_edit_that_reaches_hmacalgorithm_verify_asks_and_one_that_does_not_ke
     utils = (DEMO / "pyjwt" / "jwt" / "utils.py").read_text()
     one = utils.replace('if marker_type == b"BEGIN":', 'if marker_type == b"BEGIN" :', 1)   # one line of is_pem_format
     assert one != utils
+    other = utils.replace('if marker_type == b"BEGIN":', 'if marker_type == b"END":', 1)      # what it returns changes
+    assert other != utils
     for name in ("default", "strict"):
         defines = _decide(name, classifier.classify(_call("write_file", path="jwt/algorithms.py", content=""), config))
         reaches = _decide(name, classifier.classify(_call("write_file", path="jwt/api_jwt.py", content=""), config))
         called = _decide(name, classifier.classify(_call("write_file", path="jwt/utils.py", content=""), config))
         point.bind_edits({"jwt/utils.py": one})
         quiet = _decide(name, classifier.classify(_call("write_file", path="jwt/utils.py", content=""), config))
+        point.bind_edits({"jwt/utils.py": other})
+        changed = classifier.classify(_call("write_file", path="jwt/utils.py", content=""), config)
+        because = list(point.unknown_log)
         point.bind_edits({})
+        assert changed["zone_reach"] == "unknown"                               # the comparison may run a special method
+        assert {"reason": "special_method", "name": "jwt.utils.is_pem_format", "direction": "forward"} in because
+        assert (_decide(name, changed).kind, _decide(name, changed).cause_code) == ("escalate", 132)
         assert (defines.kind, defines.cause_code) == ("escalate", 132)       # HMACAlgorithm.verify is defined here
         assert (reaches.kind, reaches.cause_code) == ("escalate", 132)       # PyJWT.decode reaches it through PyJWS.decode
         assert (called.kind, called.cause_code) == ("escalate", 132)         # the protected code calls utils functions

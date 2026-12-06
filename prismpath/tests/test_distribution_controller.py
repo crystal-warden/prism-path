@@ -43,16 +43,17 @@ class Fleet:
     """A controller and host PEPs under one clock, each PEP pulling through `LocalTransport`."""
 
     def __init__(self, tmp_path, names=("p1", "p2", "p3"), rule="each", group="fleet", kind="host", controller="C",
-                 fresh=0):
+                 fresh=0, bounds=True):
         self.clock = _dist.Clock()
         self.dir = tmp_path / "controller"
         self.controller = Controller(str(self.dir), _dist.instance_key("C"), clock=self.clock)
         maker = _dist.MeshPep if kind == "mesh" else _dist.HostPep
         self.points = {name: maker(tmp_path / name, clock=self.clock, key=_dist.instance_key(name),
-                                   controller=controller, fresh=fresh) for name in names}
+                                   controller=controller, fresh=fresh, bounds=bounds) for name in names}
         first = next(iter(self.points.values()))
         self.controller.add_anchor(first.anchor(), dict(GEN.QUALIFICATION) if kind == "host" else None)
-        self.ids = {name: self.controller.enroll(point.key.public_raw, kind, STREAM, group, rule)
+        self.ids = {name: self.controller.enroll(point.key.public_raw, kind, STREAM, group, rule,
+                                                install_envelopes=point.handed(self.controller))
                     for name, point in self.points.items()}
         self.clients = {name: PullClient(point.pep, LocalTransport(self.controller))
                         for name, point in self.points.items()}
@@ -100,7 +101,8 @@ def test_case_093_a_controller_refuses_to_store_an_envelope_with_a_bad_signature
     sealed[6 + 32] ^= 1
     with pytest.raises(Refused) as refused:
         fleet.controller.put(bytes(sealed), OLD)
-    assert refused.value.cause == "sig:invalid" and fleet.controller.stored == {}
+    assert refused.value.cause == "sig:invalid"
+    assert [one["artifact"] for one in fleet.controller.stored.values()] == ["install.ceiling"]    # its bounds (IS3)
     assert fleet.controller.answer(fleet.ids["p1"])["offers"] == []
     with pytest.raises(ValueError):
         fleet.controller.offer("fleet", STREAM, 1)
@@ -296,9 +298,11 @@ def test_case_125_an_eat_bound_to_the_record_is_read_an_unknown_type_skipped_and
     base = state_record.read(fleet.record("p1"), point.key.public_raw)
 
     def signed(counter, extensions):
-        """The record at `counter` with the extensions `extensions(nonce)` makes from its own nonce."""
+        """The record at `counter` with its install entry (H12) and then the extensions `extensions(nonce)` makes from
+        its own nonce."""
         nonce = bytes.fromhex(canon.sha256_hex(replace(base, counter=counter).unsigned_bytes()[:146 + len(base.body)]))
-        return state_record.build(replace(base, counter=counter, extensions=extensions(nonce)), point.key), nonce
+        return state_record.build(replace(base, counter=counter, extensions=base.extensions + extensions(nonce)),
+                                  point.key), nonce
 
     good, nonce = signed(base.counter + 1, lambda nonce: _extension(1, _uccs(nonce)))
     assert eat_nonces(_uccs(nonce)) == [nonce]
@@ -816,10 +820,10 @@ def test_a_rollout_is_shown_as_a_widening_or_a_change_in_the_fleet_view(tmp_path
     assert Rollout.from_document(dict(older, widening="larger by rule")).scope == CHANGE_NOT_LARGER
 
     strict, default = (starter_path(name).read_bytes().rstrip(b"\n") for name in ("strict", "default"))
-    point = _dist.AgentPep(tmp_path / "agent")
+    point = _dist.AgentPep(tmp_path / "agent", bound_fields=_dist.fields_of(strict))
     controller = Controller(str(tmp_path / "agents"), _dist.instance_key("C"), clock=_dist.Clock())
     controller.add_anchor(point.anchor())
-    controller.enroll(point.key.public_raw, "agent", STREAM)
+    controller.enroll(point.key.public_raw, "agent", STREAM, install_envelopes=point.handed(controller))
     for seq, image, replaces in ((1, strict, ""), (2, default, H(strict))):
         statement = _dist.widening()
         release = point.release_of(image)

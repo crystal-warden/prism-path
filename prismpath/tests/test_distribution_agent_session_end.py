@@ -67,7 +67,11 @@ def joined(tmp_path, monkeypatch):
     project.mkdir()
     (project / "a.txt").write_text("x\n")
     env_vars["CLAUDE_PROJECT_DIR"] = str(project)
-    anchor_raw = _dist.trust_module.anchor_bytes([_dist.public("A")], target="agent", stream=STREAM)
+    from prismpath.distribution import install
+    part = install.anchor_part([_dist.public("N1"), _dist.public("N2")], threshold=2, operators=[], seq=0,
+                               domain=install.kind_domain_sha256("agent"))
+    anchor_raw = _dist.trust_module.anchor_bytes([_dist.public("A")], target="agent", stream=STREAM,
+                                                 controller=_dist.public("C"), install=part)
     anchor = tmp_path / "anchor.json"
     anchor.write_bytes(anchor_raw)
     first = _cli("agent", "init", "--follow", STREAM, "--anchor", str(anchor), "--project", str(project), "--json",
@@ -89,6 +93,17 @@ def joined(tmp_path, monkeypatch):
     controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"))
     controller.add_anchor(anchor_raw)
     controller.enroll((home / "instance.pub").read_bytes(), "agent", STREAM, "agents", "each")
+    # IS3: the controller offers the home a ceiling and an action floor before any release, the floor once the engineer
+    # acknowledges it, since a first floor widens (H13)
+    ceiling, floor = _dist.agent_bounds(_dist.fields_of(STRICT))
+    signers = [_dist.GEN.test_key("N1"), _dist.GEN.test_key("N2")]
+    for kind, bodies in ((install.CEILING, ceiling), (install.FLOOR, floor)):
+        bound = install.seal_set(kind, bodies, stream=STREAM, seq=1, target="agent", signers=signers,
+                                 not_before=now - 60, widens=kind == install.FLOOR)
+        for sealed, data in bound:
+            controller.put(sealed, data)
+        if kind == install.FLOOR:
+            controller.acknowledge([env.envelope_id(env.unseal(sealed)[0]) for sealed, _data in bound], by="engineer")
     statement = _dist.widening()
     controller.put(_dist.seal("trust.widening", statement, **shared), statement)
     for name, body in pairs:

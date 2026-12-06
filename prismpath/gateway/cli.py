@@ -19,7 +19,8 @@ attestation under the authority key, `runs/`), under `<config>/prismpath/gateway
 demo policy is recorded.
 
 A home that follows a stream (a PEP of kind `gateway`, `prismpath dist pep --kind gateway`) holds its instance key
-and no authority key. Its policy and route table are the release its PEP committed, so `serve` refuses `--routes`
+and no authority key, and takes no release until it holds a ceiling and an action floor (`provision --install`). Its
+policy and route table are the release its PEP committed, so `serve` refuses `--routes`
 there, `init` refuses to record a policy in it, a grant for it is issued where the authority key is (`grant
 --stream`), and a grant is revoked through the signed revocation list (`prismpath dist revoke`), not `revoke`.
 """

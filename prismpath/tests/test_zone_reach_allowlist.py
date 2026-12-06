@@ -667,7 +667,7 @@ G4_FILES = {
                 "    return helper(token)\n",
 }
 PL = ("def plain(token):\n    return token", "def plain(token):\n    return 'no'")
-US = ("    return helper(token)", "    return helper(token)  # x")
+US = ("    return helper(token)", "    pass\n    return helper(token)")     # a comment alone is an unchanged tree
 ADD = ("def plain(token):\n    return token", "def plain(token):\n    return helper(token)")
 HELPER_BAD = "from app import auth, backends\n\ndef helper(token):\n    return auth.verify(token, backends.Backend())\n"
 ZCHECK = "\nclass Z:\n    def check(self, token):\n        from app.b import plain\n        return plain(token) == 'secret'\n"
@@ -721,7 +721,7 @@ FRESH = [
     ("app/a.py, which b.uses calls into, renamed", _rename, US),
     ("app/a.py deleted", _delete, US),
     ("a new package app/a/__init__.py answers from app.a import helper and calls verify", _shadow, ADD),
-    ("the same disk, a comment in b.uses", _shadow, US),
+    ("the same disk, a statement added to b.uses", _shadow, US),
     ("app/z.py on the disk gains a class whose check calls b.plain", _namesake, PL),
     ("a new file app/z2.py holds that class", _new_file, PL),
     ("app/z.py gains a comment, the answer rests on every file", _comment, PL),

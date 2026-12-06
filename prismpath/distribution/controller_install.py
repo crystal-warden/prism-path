@@ -10,10 +10,9 @@ to store one that fails. A whole set is then held to the ceiling the controller 
 set it follows (IS12, W7): a set the controller computes as larger whose `widens` is false is refused, on `host` and
 `mesh` by its bytes and on `cfs` by the core image inside its table.
 
-H13 is detection and not prevention. A set whose `widens` is true, the empty ceiling that withdraws the held one, and
-an `install.trust` that adds a key of either role or lowers the threshold are held with `dist:install-widened` open,
-offered to nobody, and their install id is expected of no PEP until an acknowledger acknowledges them by the envelope
-ids of their statements. A widening is only a set that extends or enlarges scope: a ceiling that narrows below the
+H13 is detection and not prevention. A set whose `widens` is true and an `install.trust` that adds a key of either role
+or lowers the threshold are held with `dist:install-widened` open, offered to nobody, and their install id is expected
+of no PEP until an acknowledger acknowledges them by the envelope ids of their statements. A widening is only a set that extends or enlarges scope: a ceiling that narrows below the
 release the controller expects of a PEP is offered at once, and the fleet view names the PEPs it lapses. On `host`
 and `mesh` an action floor's or a fallback policy's table is compared by W8 (`table_compare`), and a set carried by
 an install change statement W8 bears out is offered at once, the statement before it (IS15). The acknowledger is a
@@ -331,6 +330,15 @@ class InstallDesk:
         if staged.whole(info["target"]):
             self._settle(key)
 
+    def _pair_ceiling(self, stream: str, pair) -> install.HeldSet:
+        """IS16: the ceiling a bound pair's floor names, stored whole. `Refused` with `dist:incomplete` until it is, so
+        the engineer hands the ceiling of a pair before its floor."""
+        key = set_key(stream, install.CEILING, *pair)
+        info = self.install_sets.get(key)
+        if info is None or info["state"] == PARTIAL_SET:
+            raise Refused("dist:incomplete", "hand the ceiling of a bound pair before its floor (IS16)")
+        return self.held_set(key)
+
     def _drop_set(self, key: str) -> None:
         for envelope_id in self.install_sets[key]["statements"].values():
             self.stored.pop(envelope_id, None)
@@ -349,10 +357,15 @@ class InstallDesk:
         real = {name: body for name, body in bodies.items() if name != kinds.NONE}
         try:
             ceiling = self.offered_set(stream, install.CEILING)
+            pair = kinds.pair_of(kind, next(iter(new.envelopes.values())).meta) if new.envelopes else None
+            if pair is not None and kind == install.FLOOR:
+                ceiling = self._pair_ceiling(stream, pair)        # IS16: the pair's ceiling, not the offered one
+                if "policy.core" in real and install.out_of_scope(target, kind, real["policy.core"], ceiling):
+                    raise Refused(install.OUT_OF_DOMAIN, "the floor uses grammar its pair's ceiling does not state (CL4)")
             if kind != install.CEILING and real and not install.inside(target, ceiling, real, whole=kind != install.FLOOR):
                 raise Refused(install.ABOVE_CEILING, "the set is above the ceiling the controller offers (CL3)")
             if kind == install.CEILING and real:
-                for other in (install.FLOOR, install.FALLBACK):
+                for other in ((install.FALLBACK,) if pair is not None else (install.FLOOR, install.FALLBACK)):
                     held = self.offered_set(stream, other)
                     if held is not None and not held.empty and not install.inside(
                             target, new, held.bodies, whole=other != install.FLOOR):
@@ -385,8 +398,6 @@ class InstallDesk:
             reasons.append("its widens is true" + (
                 ", though the table comparator finds it allows nothing more: an install change statement would carry "
                 "it without an acknowledgement (IS15)" if scope == CHANGE_NOT_LARGER else ""))
-        if kind == install.CEILING and not real and follows is not None and not follows.empty:
-            reasons.append("it withdraws the ceiling")
         lapsed = []
         if kind == install.CEILING and real:
             # CL3: a ceiling that narrows below a release is no widening; the release lapses and the PEP says so

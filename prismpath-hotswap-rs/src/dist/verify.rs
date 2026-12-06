@@ -420,10 +420,11 @@ fn verify_install(
     if let Some(staged) = kind.and_then(|kind| view.staged.get(&kind)).filter(|staged| staged.seq() == envelope.seq) {
         let first = staged.envelopes.values().next();
         let rates = |one: &Envelope| install::install_meta(one).map(|meta| (meta.rate, meta.answer_rate));
+        let pairs = |one: &Envelope| install::install_meta(one).map(|meta| meta.pair.clone());
         // the set the staged statements or the change statement staged before them name (IS15)
         let agrees = (&staged.doc.policy_sha256, &staged.doc.release, &staged.doc.replaces, staged.doc.widens)
             == (&envelope.policy_sha256, &envelope.release, &envelope.replaces, envelope.widens)
-            && first.is_none_or(|first| rates(first) == rates(&envelope));
+            && first.is_none_or(|first| rates(first) == rates(&envelope) && pairs(first) == pairs(&envelope)); // IS16: one pair a set
         let other = named.and_then(|name| staged.doc.statements.get(&name)).is_some_and(|held| held.envelope_id != envelope_id);
         if !agrees || other {
             return refuse(INCOMPLETE, envelope);
@@ -446,8 +447,10 @@ fn verify_install(
                     .flatten()
                     .map(str::to_string)
             };
+            // IS16: the floor of a bound pair is held to the pair's ceiling at the apply, not to the held one
+            let paired = kind == SetKind::Floor && install::install_meta(&envelope).is_some_and(|meta| meta.pair.is_some());
             let ceiling = || {
-                (kind != SetKind::Ceiling && inner == ArtifactKind::PolicyPpt && !install::table_inside(view.ceiling.as_ref(), Some(body)))
+                (kind != SetKind::Ceiling && !paired && inner == ArtifactKind::PolicyPpt && !install::table_inside(view.ceiling.as_ref(), Some(body)))
                     .then(|| ABOVE_CEILING.to_string())
             };
             return match own.or_else(floor).or_else(ceiling) {
