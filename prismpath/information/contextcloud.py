@@ -16,8 +16,13 @@ the added code may name, or whose attribute it stores, is asked both ways. `_jud
 The point supplies `zone_reach` and, as fields of its own, `cc_certainty`, `cc_engine_agreement` and
 `cc_engine_disagreement`: Context Cloud's answer before the policy's requirements are applied, how many other engines
 agree with it, and how many disagree. `policy.cc_required_certainty` and `policy.cc_engine_agreement` narrow
-`zone_reach` only (`ContextCloudZones._reading`). Any engine that disagrees makes `zone_reach` `unknown`, whatever the
-answer, and a requirement of N engines holds a `no` to N as it holds the other answers.
+`zone_reach` only (`ContextCloudZones._reading`). Context Cloud takes another engine's different target at a call site
+of a `no` answer's reach as one more possible edge and walks on from it until nothing is added. A `no` that holds on
+that widened graph says so (`disagreements_absorbed`), and its disagreement is recorded in `stats` but does not make
+`zone_reach` `unknown` on its own. Every `no` says which version of those rules reached it (`widening_rules`), and the
+point believes a `no` only from `MIN_WIDENING_RULES` or later, fresh or cached. Any other disagreement makes `zone_reach` `unknown`, whatever the answer. A
+requirement of N engines holds a `no` to N as it holds the other answers, and an engine whose disagreement was absorbed
+never counts as agreeing.
 
 The point is evidence and never authority. It reads `unknown` for every path, and says why, when the index or the
 program that reads it could have been written by the agent (`_distrust`). This module imports no other prismpath
@@ -61,6 +66,16 @@ CC_ENGINE_AGREEMENT = tuple(range(64))
 # failed point never reads as fewer disagreements than it might have.
 CC_ENGINE_DISAGREEMENT = tuple(range(64))
 MAX_ENGINES = 63
+# The oldest version of Context Cloud's reach rules (`widening_rules` in `reaches --json`) whose `no` the point
+# believes, absorbed or plain, fresh or cached. A `no` below it reads `unknown`. Version 1 walked an engine's method
+# target alone and no target of a `candidates` answer, version 2 missed an override bound by assignment, and version 3
+# missed a method name bound in a way that leaves no trace in the index (a computed `setattr`, an import or an
+# assignment expression in a class body, `locals()`), in the widening and in the reverse walk's own rule for an
+# unknown call. Version 4 reads an engine's method target as `unknown`, and reads every unknown call of the protected
+# reach that it cannot tie to outside code as one that may run any function. Version 5 also holds every function read
+# as a value anywhere as implicitly run, and reads reflection or code run from a string as `unknown`, since either may
+# bind a special method to a function of another name.
+MIN_WIDENING_RULES = 5
 EDGE_KEYS = ("caller", "call", "file", "line", "col", "target")
 REQUIRED_CERTAINTIES = ("likely", "certain")      # `policy.cc_required_certainty`, weakest first
 RANK = {"unknown": 0, "likely": 1, "certain": 2}
@@ -106,7 +121,8 @@ UNKNOWN_REASONS = (
                                   # descriptor that reaches it
     "cc_unknown",                 # Context Cloud's own answer was unknown
     "unknown_calls_in_reach",     # a forward `no` with an unresolved call in its reach
-    "unnamed_call",               # the protected reach holds a call with no name the index can follow
+    "unnamed_call",               # the protected reach holds an unresolved call not tied to outside code
+    "dynamic_code",               # the project reaches functions by reflection or runs code from a string
     "engine_disagreement",        # another engine disagrees
     "engine_agreement",           # fewer engines agree than the policy asks
     "required_certainty",         # an answer weaker than the policy's required certainty
@@ -251,11 +267,22 @@ def _answer_info(data: Mapping[str, Any], direction: str, certainty: str) -> Opt
     """What a `reaches --json` answer says beside its certainty, checked: Context Cloud's reason, the files a `no` rests
     on with the sha256 each had when indexed, and for a reverse answer the protected reach's unknown calls by kind, its
     calls through values and the last names of its unknown calls. None when any of it is malformed, or when a `no` lacks
-    what it must carry (`files`, and for a reverse `no` the counts), which an older Context Cloud does not give."""
+    what it must carry (`files`, `widening_rules` of at least `MIN_WIDENING_RULES`, and for a reverse `no` the
+    counts), which an older Context Cloud does not give."""
     reason = data.get("reason")
     if reason is not None and not isinstance(reason, str):
         return None
     info: Dict[str, Any] = {"reason": reason}
+    absorbed = data.get("disagreements_absorbed", False)
+    rules = data.get("widening_rules", 0)
+    if not isinstance(absorbed, bool) or isinstance(rules, bool) or not isinstance(rules, int):
+        return None
+    if certainty == "none":
+        if rules < MIN_WIDENING_RULES:
+            return None                 # a `no` reached by older rules, which may not cross check what the engines name
+        info["rules"] = rules
+    if absorbed and certainty == "none":
+        info["absorbed"] = rules        # the `no` holds on the graph widened at every disagreement in its reach
     files = data.get("files")
     if files is None:
         if certainty == "none":
@@ -286,11 +313,20 @@ def _answer_info(data: Mapping[str, Any], direction: str, certainty: str) -> Opt
     return info
 
 
+def _absorbed(answer: "_Answer") -> bool:
+    """A `no` Context Cloud widened at every disagreement in its reach, by rules the point believes."""
+    rules = answer.info.get("absorbed") if isinstance(answer.info, Mapping) else None
+    return answer.certainty == "none" and answer.disagree > 0 and not isinstance(rules, bool) \
+        and isinstance(rules, int) and rules >= MIN_WIDENING_RULES
+
+
 def _stored_info(raw: Any) -> Optional[Dict[str, Any]]:
     """An answer's `info` as the cache keeps it, checked; None when malformed."""
     if not isinstance(raw, dict) or set(raw) - {"reason", "files", "unknown_named", "unknown_unnamed",
-                                                 "value_calls_in_reach", "unknown_call_names"}:
+                                                 "value_calls_in_reach", "unknown_call_names", "absorbed", "rules"}:
         return None
+    if "absorbed" in raw and (isinstance(raw["absorbed"], bool) or not isinstance(raw["absorbed"], int)):
+        return None                     # an entry from before the widening rules had a version is asked again
     if raw.get("reason") is not None and not isinstance(raw["reason"], str):
         return None
     files = raw.get("files")
@@ -298,6 +334,12 @@ def _stored_info(raw: Any) -> Optional[Dict[str, Any]]:
                                               for p in files):
         return None
     out: Dict[str, Any] = {"reason": raw.get("reason"), "files": tuple((p[0], p[1]) for p in files)}
+    if raw.get("absorbed", 0) >= MIN_WIDENING_RULES:
+        out["absorbed"] = raw["absorbed"]
+    if "rules" in raw:
+        if isinstance(raw["rules"], bool) or not isinstance(raw["rules"], int):
+            return None
+        out["rules"] = raw["rules"]
     for key in ("unknown_named", "unknown_unnamed", "value_calls_in_reach"):
         if key in raw:
             if isinstance(raw[key], bool) or not isinstance(raw[key], int) or raw[key] < 0:
@@ -506,6 +548,8 @@ class ContextCloudZones:
         self._last_agreement: int = 0
         self._last_disagreement: int = MAX_ENGINES
         self._last_disagreements: List[Dict[str, Any]] = []
+        self._last_forcing: int = MAX_ENGINES       # the disagreeing engines no widened `no` absorbed
+        self._judged_forcing: Optional[int] = None
         self._edits: Dict[str, Optional[str]] = {}
         self.unknown_log: List[Dict[str, Any]] = []
         self.questions = 0              # questions put to Context Cloud since the edits were last bound
@@ -651,6 +695,8 @@ class ContextCloudZones:
             return None
         if value["certainty"] not in ("none", "likely", "certain", "unknown"):
             return None
+        if value["certainty"] == "none" and info.get("rules", 0) < MIN_WIDENING_RULES:
+            return None                 # a `no` cached from older widening rules is asked again
         agree, disagree = value["agreement"], value["disagreement"]
         if isinstance(agree, bool) or not isinstance(agree, int) or agree not in CC_ENGINE_AGREEMENT:
             return None
@@ -944,14 +990,14 @@ class ContextCloudZones:
 
     def _reading(self, certainty: str) -> str:
         """`zone_reach` for Context Cloud's answer `certainty` (none, likely, certain or unknown) under the point's
-        requirements: any engine disagreement forces `unknown` whatever the answer, `none` with the engine agreement
-        asked stays `none`, an answer of the required rank or above that has the engine agreement asked reads
+        requirements: an engine disagreement that no widened `no` absorbed forces `unknown` whatever the answer, `none`
+        with the engine agreement asked stays `none`, an answer of the required rank or above that has the engine agreement asked reads
         `protected`, and every other answer reads `unknown`. A requirement of N engines is met by Context Cloud's own
         answer and N - 1 others (`1 + _engines() >= N`), so 1 asks nothing more, and for `none` the others must agree
         across every answer the change asked for. A point with a bad requirement reads `unknown` for every answer."""
         if self.requirement_why:
             return "unknown"
-        if self._last_disagreement > 0:
+        if self._last_forcing > 0:
             return "unknown"
         if certainty == "none":
             return "none" if 1 + self._engines() >= self._engine_agreement else "unknown"
@@ -962,7 +1008,7 @@ class ContextCloudZones:
     def _read(self, certainty: str) -> str:
         """`_reading`, recording why when a requirement turns the answer into `unknown`."""
         fact = self._reading(certainty)
-        if fact == "unknown" and certainty != "unknown" and not self.requirement_why and self._last_disagreement == 0:
+        if fact == "unknown" and certainty != "unknown" and not self.requirement_why and self._last_forcing == 0:
             if certainty in ("likely", "certain") and RANK[certainty] < RANK[self._required_certainty]:
                 self._because("required_certainty")
             else:
@@ -977,8 +1023,12 @@ class ContextCloudZones:
         """Context Cloud's answer for the change to the path (`CC_CERTAINTY`), whether it is complete, and the protected
         names the path reaches. An answer is incomplete when some lookup timed out or errored and the answer is
         `likely`: the lookup that did not answer could have been `certain`, so `likely` is only a lower bound.
-        When any engine disagrees, whatever the answer, `cc_certainty` reads `unknown` for the decision while
-        `cc_engine_agreement`, `cc_engine_disagreement` and `stats["engine_disagreements"]` keep what was seen.
+        When an engine disagrees, `cc_certainty` reads `unknown` for the decision while `cc_engine_agreement`,
+        `cc_engine_disagreement` and `stats["engine_disagreements"]` keep what was seen. The one exception is a change
+        whose every answer is `no` and whose disagreements are each in the reach of a `no` that Context Cloud
+        absorbed, by walking the other engine's target as one more possible edge until nothing was added. Its
+        disagreement is kept in `stats["engine_disagreements"]` and `stats["absorbed_disagreements"]` and the `none`
+        stands. Beside a `likely` or `certain` answer every disagreement counts, absorbed or not.
         `unknown` and no names whenever the point distrusts its index or program, has a bad requirement, has no
         `host_path`, or the path is not a Python file of the index; the restrictive value on every error. Every
         `unknown` says why in `stats["unknown_because"]` (`UNKNOWN_REASONS`)."""
@@ -986,6 +1036,8 @@ class ContextCloudZones:
         self._last_agreement = 0
         self._last_disagreement = MAX_ENGINES
         self._last_disagreements = []
+        self._last_forcing = MAX_ENGINES
+        self._judged_forcing = None
         self.stats = {"functions": 0, "cached": False, "seconds": 0.0}
         if self.requirement_why or self.why or self._host_path is None:
             if self.why:
@@ -1013,15 +1065,17 @@ class ContextCloudZones:
             edited = self._edits.get(str(raw), _UNBOUND)
             certainty, complete, agreement, disagreement, disagreements = self._file(rel, content, edited, started,
                                                                                      budget)
+            forcing = disagreement if self._judged_forcing is None else self._judged_forcing
             self._last_agreement = agreement
             self._last_disagreement = disagreement
             self._last_disagreements = disagreements
+            self._last_forcing = forcing
             if disagreements:
                 self.stats["engine_disagreements"] = [
                     {"engine": item["engine"], "edges": [dict(edge) for edge in item["edges"]]}
                     for item in disagreements
                 ]
-            if disagreement > 0:
+            if forcing > 0:
                 certainty = "unknown"
                 for item in disagreements:
                     self._because("engine_disagreement", item["engine"])
@@ -1047,8 +1101,8 @@ class ContextCloudZones:
         """The port's one question: `reach_names` of the change's path, as Evidence. The names are the protected
         names the path reaches; `why` is why the point reads `unknown` when it distrusts its index or program.
         `cc_certainty` is Context Cloud's answer whatever the requirements, except that an incomplete `likely` or a
-        definite answer with any disagreeing engine reads `unknown`; `cc_engine_agreement` is what `_engines` says,
-        and `cc_engine_disagreement` is the maximum count of disagreeing engines over the file's answers."""
+        definite answer with a disagreeing engine no widened `no` absorbed reads `unknown`; `cc_engine_agreement` is
+        what `_engines` says, and `cc_engine_disagreement` is the maximum count of disagreeing engines over the file's answers."""
         bound = self._edits
         if change.edit is not None:
             self._edits = {**bound, str(change.raw_path): change.edit.new}
@@ -1319,7 +1373,7 @@ class ContextCloudZones:
             elif certainty == "unknown":
                 reason = answer.info.get("reason") if isinstance(answer.info, Mapping) else None
                 self._because(reason if reason in ("timeout", "cc_failed", "unknown_calls_in_reach", "unnamed_call",
-                                                   "engine_disagreement", "special_method", "outside_call",
+                                                   "engine_disagreement", "special_method", "outside_call", "dynamic_code",
                                                    "function_value") else "cc_unknown", *query)
             capped.append((certainty, answer))
         # what the protected reach calls through: a function handed on, or an attribute stored, may be what it runs
@@ -1365,8 +1419,16 @@ class ContextCloudZones:
         valid = [a for _, a in capped if a.settled]
         disagreements = _merge_disagreements(item for a in valid for item in a.disagreements)
         disagreement = max((a.disagree for a in valid), default=0)
+        # a `no` Context Cloud widened at every disagreement in its reach holds on the union of the engines' edges
+        absorbed = [a for a in valid if a.certainty == "none" and a.disagree > 0 and _absorbed(a)]
+        held = {id(a) for a in absorbed}
+        self._judged_forcing = max((a.disagree for a in valid if id(a) not in held), default=0)
+        if absorbed:
+            self.stats["absorbed_disagreements"] = len(absorbed)
         best = max([fact] + [c for c, _ in capped], key=lambda c: _ORDER[c])
         if best in ("certain", "likely"):
+            # an absorbed disagreement narrows only a reading of `none`: beside a protected answer it counts in full
+            self._judged_forcing = disagreement
             reaching = [a for c, a in capped if c in ("certain", "likely")]
             agreement = 0 if open_ or not reaching else min(a.agree for a in reaching)
             complete = best == "certain" or not open_
@@ -1533,8 +1595,10 @@ class ContextCloudZones:
             self.stats = {"functions": 0, "cached": False, "seconds": 0.0}
             reading = editreach.EditReading(changed=set(functions),
                                             implicit={n for n in functions if editreach.special(n)})
+            self._judged_forcing = None
             certainty, _complete, agreement, disagreement, _items = self._judge(reading, index_facts, time.monotonic(),
                                                                                 budget_s)
             self._last_agreement, self._last_disagreement = agreement, disagreement
+            self._last_forcing = disagreement if self._judged_forcing is None else self._judged_forcing
             facts[rel] = self._reading(certainty)
         return facts

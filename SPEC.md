@@ -693,11 +693,15 @@ Normatively, as follows.
   - Code may run some functions without naming them (`IMPLICIT_RUN` in editreach.py). These are every special method,
     every method named `keys`, `items`, `get`, `mro`, `send`, `throw`, `close`, `write` or `flush`, every generator and
     coroutine, every function a class binds under a special name, every decorated function and its decorator, and
-    every method of a class with a base outside the project that is not a builtin type. A construct, a call of outside
+    every method of a class with a base outside the project that is not a builtin type. Context Cloud also holds every
+    function read as a value anywhere in the project, every one a lambda names and every one imported in a class body
+    or under another name, since Python can bind a value to a special name the index never sees, and it reads
+    reflection or code run from a string anywhere in the project as `unknown` (`dynamic_code`). A construct, a call of outside
     or project code, a call of an attribute and a store ask them all forward. Context Cloud holds them all in both
-    directions, so a forward `no` also means none of them reaches the protected set. At an unresolved call whose last
-    name the index has or an import alias binds, Context Cloud adds every function of that name, and an unresolved
-    call with no usable name makes every reverse answer `unknown`.
+    directions, so a forward `no` also means none of them reaches the protected set. Every unresolved call of the protected
+    reach that Context Cloud cannot tie to outside code makes the reverse answer `unknown` (`unnamed_call`), whatever
+    its name, since Python can bind any name to a function in ways the index cannot see (a computed `setattr`, an
+    import or an assignment expression in a class body, `locals()`, `globals()`, `exec`).
   - Outside code handed a value may run any method of it. A call of outside code given an argument reads `unknown`
     (`outside_call`) unless the code is a listed builtin, a method of a builtin type or of a listed module
     (`editreach.pure`).
@@ -727,8 +731,25 @@ Normatively, as follows.
   reading 0 when an older Context Cloud omits the keys or on any error. `cc_engine_disagreement` is `int min=0 max=63`,
   the number of engines other than Context Cloud that disagree with the answer (`engines_disagree`), taking the maximum
   over the answers the change asks for, reading 0 when omitted and 63 as its restrictive value on any error so a failed point never
-  reads as fewer disagreements than it might have. When `cc_engine_disagreement` is above 0, whatever the answer,
-  `cc_certainty` reads `unknown` for the decision and so does `zone_reach`.
+  reads as fewer disagreements than it might have. A disagreement at a call site in the reach of a `no` is one more
+  possible edge. Context Cloud adds the other engine's target there at `unknown` (each target inside the project
+  that Context Cloud does not name, when the engine names several), walks on from
+  it with every rule of the walk, and checks the call sites of the new reach in turn until nothing is added. A `no` that still holds on that
+  widened graph is reported with its disagreements absorbed (`disagreements_absorbed`), and its disagreement no longer
+  makes the answer `unknown` on its own. A target that is a method makes the answer `unknown`, since what runs may be an
+  override below the class the engine names, or a function of any name bound to the method's name in a way that
+  leaves no trace in the index (a computed `setattr`, an import or an assignment expression in a class body, a store
+  through `locals()`, a call of `type` with a dict). The point believes a `no` at all, absorbed or not, only with
+  `widening_rules` of at least 5, the version of Context Cloud's rules that walks every target of an engine that names
+  several, reads a method target `unknown`, reads every unresolved call of the protected reach as one that may run
+  any function, holds every function read as a value anywhere as implicitly run, and reads reflection or code run
+  from a string anywhere in the project as `unknown` (`dynamic_code`). A `no` below it reads `unknown`, and
+  one cached from older rules is asked again. When the widened reach meets protected code Context Cloud answers `unknown`.
+  An engine that names several targets of which some inside the project are not Context Cloud's disagrees in the
+  same way on a found path, so a `certain` or `likely` answer with such a call on its path counts it.
+  When `cc_engine_disagreement` is above 0 for a change with any other answer, a `likely` or `certain` one beside an
+  absorbed `no` included, `cc_certainty` reads `unknown` for the decision and so does `zone_reach`. `cc_engine_disagreement` counts an absorbed disagreement too, so a rule that asks for 0 still
+  asks for no disagreement at all.
   Neither side is erased: `cc_engine_agreement` and `cc_engine_disagreement` keep their counts, and the point carries
   each disagreeing engine and the edges it disagrees on in its evidence stats so the receipt's journal line records
   them. A requirement of N
@@ -740,7 +761,8 @@ Normatively, as follows.
   The two requirements can only move a reading of `zone_reach` to `unknown`, never to `none`
   (`policy.cc_required_certainty` `certain`: a `likely` answer reads `unknown`; `policy.cc_engine_agreement` above 1:
   any answer, `no` included, reads `unknown` unless Context Cloud reports at least N - 1 agreeing engines, for a `no`
-  across its whole reach). That narrows
+  across its whole widened reach, where an engine agrees only when it answers every call site of that reach with a
+  target Context Cloud names there, so an engine whose disagreement was absorbed never counts as agreeing). That narrows
   the decision only for a policy that treats `zone_reach` `unknown` at least as strictly as `protected`; a policy that
   refuses `protected` and escalates `unknown` is loosened by a stricter requirement, so a release that carries a
   requirement must hold that condition (the dominance check applied to `zone_reach`), and an agent home refuses a
