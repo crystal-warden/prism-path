@@ -587,3 +587,13 @@ def test_a_call_on_self_its_class_does_not_define_reads_unknown_despite_a_namesa
     result, point = _edit(world, "app/ws.py", "        return token", "        return self.helper()", default, PROTECTED)
     assert result.reading["zone_reach"] == "unknown"
     assert {"reason": "unresolved_attribute_call", "name": "own.helper", "direction": None} in result.zone_unknown
+
+
+def test_a_match_class_pattern_keyword_is_an_attribute_read_handed_on():
+    """Rules version 7 (B-0044 review finding 1). `case object(loud=fn)` reads the attribute `loud` with no Attribute
+    node, and binds it to a name the edit may hand on."""
+    old = "def plain(token):\n    return token\n"
+    new = "def plain(token):\n    match token:\n        case object(loud=fn):\n            return sorted([1], key=fn)\n    return token\n"
+    reading = editreach.read_edit(old, new, "app.m")
+    assert ("attr", "loud") in reading.references and reading.escapes[".loud"] and reading.attribute_access["loud"]
+

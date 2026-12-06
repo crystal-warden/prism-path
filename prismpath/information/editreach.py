@@ -883,6 +883,11 @@ class _Reader:
                         self._callee(target, handed=True)
             else:
                 r.constructs.append(kind)
+            if isinstance(child, ast.MatchClass):
+                for name in child.kwd_attrs:            # `case object(loud=fn)` reads `loud` and binds it, handed on
+                    r.attribute_access[name] += 1
+                    r.references[("attr", name)] += 1
+                    r.escapes["." + name] += 1
             if isinstance(child, (ast.Subscript, ast.Delete)):
                 self._subscript_store(child)
                 if isinstance(child, ast.Delete) or isinstance(child.ctx, (ast.Store, ast.Del)):
