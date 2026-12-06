@@ -729,11 +729,21 @@ Normatively, as follows.
     of project code. A name of a project module the index does not hold. A text that spells a dotted name of the index.
     A `no` whose digest of every indexed file (`index_digest`) is not the index's own, or while any indexed file
     changed on the disk, or beside a Python file of the project's packages the index does not hold. A write whose text the point is not handed, and a write that names no path.
-  - A `none` establishes that every question those rules put was answered `no` while every file the answers rest on
-    was the version the index holds. Data flow, outside code that keeps a value and calls it later, outside code that
-    imports project code on its own, a function held under a field named like a method of a builtin type, a pure listed
-    module the project patches, and git and the other writers that do not hand the point the new text are outside it.
-    The journal line of a `none` records how many questions were asked (`zone_questions`).
+  - When every question those rules put is answered `no` while every file the answers rest on is the version the index
+    holds, that is Context Cloud's general reading of `no`. Data flow, outside code that keeps a value and calls it
+    later, outside code that imports project code on its own, a function held under a field named like a method of a
+    builtin type, a pure listed module the project patches, and git and the other writers that do not hand the point
+    the new text are outside it.
+  - PrismPath does not allow an edit on Context Cloud's general reading. Each round of review found edits that it
+    answers `no` and that do reach protected code, so its `no` is kept as evidence (`cc_certainty` reads `none`, and
+    the point's stats say `context_cloud_said`) and `zone_reach` reads `unknown` with the reason
+    `general_none_not_trusted`. `zone_reach` reads `none` in exactly two ways, named in one place (`_file` in
+    prismpath/information/contextcloud.py). The edit leaves the program unchanged: the old and new texts, decoded as
+    Python decodes source (`tokenize.detect_encoding`, the coding cookie and the BOM), parse to the same syntax tree
+    (`unchanged_tree`), and a text whose cookie names any codec but UTF-8, that does not decode, or whose encoding line
+    the edit changes reads `unknown` (`source_encoding`). Or the edit is confined to the test roots of a held
+    test_roots statement, a hook (`_held_test_roots`) that holds nothing until the contract profiles fill it. Neither
+    asks Context Cloud anything. The journal line of a `none` records how many questions were asked (`zone_questions`).
   - Each `unknown` carries its reasons from a closed list (`UNKNOWN_REASONS`), with the function and direction asked,
     in the point's stats and on the receipt's journal line (`zone_unknown`).
 
@@ -754,8 +764,8 @@ Normatively, as follows.
   makes the answer `unknown` on its own. A target that is a method makes the answer `unknown`, since what runs may be an
   override below the class the engine names, or a function of any name bound to the method's name in a way that
   leaves no trace in the index (a computed `setattr`, an import or an assignment expression in a class body, a store
-  through `locals()`, a call of `type` with a dict). The point believes a `no` at all, absorbed or not, only with
-  `widening_rules` of at least 8, the version of Context Cloud's rules that walks every target of an engine that names
+  through `locals()`, a call of `type` with a dict). The point takes a `no` as Context Cloud's answer at all, absorbed
+  or not, only with `widening_rules` of at least 8, the version of Context Cloud's rules that walks every target of an engine that names
   several, reads a method target `unknown`, reads every unresolved call of the protected reach as one that may run
   any function, holds every function read as a value anywhere as implicitly run, reads reflection or code run
   from a string anywhere in the project as `unknown` (`dynamic_code`), walks the top level code an import runs and
@@ -776,7 +786,8 @@ Normatively, as follows.
   written as allows (`allow when cc_certainty == "none"`): the compile refuses a policy that decides a field's
   restrictive value, the value it reads when its point cannot answer, more permissively than another value of it
   (refuse < escalate < allow), as `refuse when cc_certainty == "certain"` does, with a finding on the field's line.
-  The two requirements can only move a reading of `zone_reach` to `unknown`, never to `none`
+  The two requirements can only move a reading of `zone_reach` to `unknown`, never to `none`, and they bind a `no`
+  that is kept as evidence just as they would bind one that allowed
   (`policy.cc_required_certainty` `certain`: a `likely` answer reads `unknown`; `policy.cc_engine_agreement` above 1:
   any answer, `no` included, reads `unknown` unless Context Cloud reports at least N - 1 agreeing engines, for a `no`
   across its whole widened reach, where an engine agrees only when it answers every call site of that reach with a

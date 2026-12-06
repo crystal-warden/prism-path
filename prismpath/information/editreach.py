@@ -7,7 +7,8 @@ The point asks Context Cloud about names, and this module says which names and c
 from the file's text before and after the edit and nothing else.
 
 The reader is an allowlist. Every node of the code it reads, and every name there, must be of a kind `RULES` and
-`NAME_KINDS` below give a rule for, and each rule says what the point must ask so that a `none` is sound. A node of any
+`NAME_KINDS` below give a rule for, and each rule says what the point must ask before Context Cloud's general
+reading can answer `no`. That reading is evidence, and never allows an edit on its own (contextcloud.py). A node of any
 other kind is recorded in `unsupported` by its kind, and the point reads `unknown` (`unsupported_construct`). So a
 construct nobody thought of, or one a later Python adds, fails closed. The test suite walks every node class of the
 `ast` module and checks each has a rule here or reads `unknown`.
@@ -31,7 +32,7 @@ level, is a change outside every function (`outside`), since every unchanged lin
 else. So is a changed decorator, default or annotation of such a def, or base or keyword of such a class, which runs at
 import.
 
-The rules, by node kind (`RULES`), with why each is sound.
+The rules, by node kind (`RULES`), with what each asks and why.
 
   inert       Contexts, operator tokens, constants, `pass`, `break`, `continue`, `return`, an expression statement,
               an assignment statement, `yield`, a slice, a keyword argument, `try`, an `except` clause, the argument
@@ -93,7 +94,7 @@ What is called. A local value, a module value, the result of a call or a subscri
 defined name, or an attribute of one, is asked by its full name, and is a computed call when any part of that name is
 in `DYNAMIC`. An attribute of anything else is asked by its last name, its receiver is handed to it, and it may be
 outside code (`handed_calls`). Outside code may run any method of what it is handed or of a value global state holds,
-or look a function up by a name in a text, so a call of outside code, given an argument or not, is sound only when the
+or look a function up by a name in a text, so a call of outside code, given an argument or not, is read as answered only when the
 code is pure (`pure`, a builtin of `PURE_BUILTINS`, a method of a builtin type other than one that looks an attribute up
 by a name, or a module of `PURE_MODULES` less `NOT_PURE`), and then it runs only implicitly run functions. A method of a value whose name no
 function of the index has and that is not a method of a builtin type may be a function a value holds under a field no
@@ -268,7 +269,7 @@ _CONSTRUCTS = ("BinOp", "UnaryOp", "BoolOp", "Compare", "Subscript", "Starred", 
                "AugAssign", "Delete", "Raise", "Assert", "If", "While", "For", "AsyncFor", "With", "AsyncWith",
                "Match", "match_case", "MatchValue", "MatchSingleton", "MatchSequence", "MatchMapping", "MatchClass",
                "MatchStar", "MatchAs", "MatchOr", "ClassDef")
-# node kind -> rule (see the module docstring for each rule and why it is sound); a kind not here reads `unknown`
+# node kind -> rule (see the module docstring for each rule and why); a kind not here reads `unknown`
 RULES: Dict[str, str] = {
     **{kind: "inert" for kind in _INERT},
     **{kind: "construct" for kind in _CONSTRUCTS},

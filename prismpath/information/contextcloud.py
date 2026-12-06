@@ -7,11 +7,17 @@ AF1); a value protected code is handed or reads is data flow, outside the readin
 (editreach.py): the functions its changed lines fall in are asked both ways, whether they reach the protected set
 (`contextcloud reaches`) and whether the protected set reaches them (`reaches --reverse`), a function the edit adds is
 asked whether the protected reach could run a function of its name (`reaches --reverse --added`), and every function
-the added code may name, or whose attribute it stores, is asked both ways. `_judge` lists what else reads `unknown`. A
-`none` stands only when it is sound for the calls the point reads: any question that cannot be answered soundly reads
-`unknown`, with its reason from `UNKNOWN_REASONS` and the question that caused it, in `stats["unknown_because"]` and
-`unknown_log` (which the hook puts on the decision's journal line). A `none` rests on every indexed file, since the
-walk reads facts of the whole project. It needs each `no` to carry the digest of every indexed file's path and sha256
+the added code may name, or whose attribute it stores, is asked both ways. `_judge` lists what else reads `unknown`. Any
+question that cannot be put or answered reads `unknown`, with its reason from `UNKNOWN_REASONS` and the question that
+caused it, in `stats["unknown_because"]` and `unknown_log` (which the hook puts on the decision's journal line).
+
+PrismPath does not allow an edit on Context Cloud's general reading (the owner's decision of 2026-12-06). Each round of
+review found edits that reading answers `no` and that do reach protected code, so a `no` to every question is kept as
+evidence (`cc_certainty` `none`, `stats["context_cloud_said"]`) and `zone_reach` reads `unknown` with the reason
+`general_none_not_trusted`. `zone_reach` reads `none` in exactly two ways, named in one place in `_file`: the program
+is unchanged (`unchanged_tree`, which decodes the source as Python does), or the edit is confined to the test roots of a
+held test_roots statement (`_held_test_roots`, a hook the contract profiles fill). A `no` rests on every indexed file,
+since the walk reads facts of the whole project. It needs each `no` to carry the digest of every indexed file's path and sha256
 that the point's own index gives (`index_digest`), and every indexed file to be, on the disk, the version the index
 holds, checked on every call and never cached.
 
@@ -22,7 +28,7 @@ agree with it, and how many disagree. `policy.cc_required_certainty` and `policy
 of a `no` answer's reach as one more possible edge and walks on from it until nothing is added. A `no` that holds on
 that widened graph says so (`disagreements_absorbed`), and its disagreement is recorded in `stats` but does not make
 `zone_reach` `unknown` on its own. Every `no` says which version of those rules reached it (`widening_rules`), and the
-point believes a `no` only from `MIN_WIDENING_RULES` or later, fresh or cached. Any other disagreement makes `zone_reach` `unknown`, whatever the answer. A
+point takes a `no` as Context Cloud's answer only from `MIN_WIDENING_RULES` or later, fresh or cached. Any other disagreement makes `zone_reach` `unknown`, whatever the answer. A
 requirement of N engines holds a `no` to N as it holds the other answers, and an engine whose disagreement was absorbed
 never counts as agreeing.
 
@@ -1311,7 +1317,8 @@ class ContextCloudZones:
     def _judge(self, reading: "editreach.EditReading", facts: SimpleNamespace, started: float, budget: float
                ) -> Tuple[str, bool, int, int, List[Dict[str, Any]]]:
         """The answer for an edit read by `editreach.read_edit`: the strongest over every question it puts, `unknown`
-        when any question cannot be put or answered soundly (each recorded with its reason).
+        when any question cannot be put or answered (each recorded with its reason). A `none` here is Context Cloud's
+        general reading, which `_file` keeps as evidence and never lets allow an edit.
 
         Each changed function is asked both ways. A function the edit adds is asked whether the protected reach could
         run a function of its name (`reaches --reverse --added`), and every function of its last name is asked as an
