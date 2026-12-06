@@ -728,8 +728,10 @@ Normatively, as follows.
   the number of engines other than Context Cloud that disagree with the answer (`engines_disagree`), taking the maximum
   over the answers the change asks for, reading 0 when omitted and 63 as its restrictive value on any error so a failed point never
   reads as fewer disagreements than it might have. A disagreement at a call site in the reach of a `no` is one more
-  possible edge. Context Cloud adds the other engine's target there at `unknown`, walks on from it with every rule of
-  the walk, and checks the call sites of the new reach in turn until nothing is added. A `no` that still holds on that
+  possible edge. Context Cloud adds the other engine's target there at `unknown` (each target inside the project
+  that Context Cloud does not name, when the engine names several, and for a method every function and method of its
+  last name and the lookup hooks, since an override below the class the engine names may be what runs), walks on from
+  it with every rule of the walk, and checks the call sites of the new reach in turn until nothing is added. A `no` that still holds on that
   widened graph is reported with its disagreements absorbed (`disagreements_absorbed`), and its disagreement no longer
   makes the answer `unknown` on its own. The point believes that report only with `widening_rules` of at least 2, the
   version of Context Cloud's rules that walks every function of a method target's last name and every target of an
