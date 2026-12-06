@@ -170,6 +170,31 @@ def test_python_a_provisioning_cut_after_the_witness_was_wiped_may_start_the_new
     assert not ctx.violations, ctx.violations
 
 
+@pytest.mark.parametrize("kind", ["host", "mesh"])
+def test_python_case_353_a_start_back_in_the_records_domain_holds_no_set_the_other_domain_dropped(tmp_path, kind):
+    """case_353: CL4, IS10, SI4, the path `ceil_new, fb_new, rel_under, startB, startA` with a change statement staged.
+    The explorer counts a start in another domain as a new domain generation, so a set held again after it fails. The
+    clean path finds nothing and holds neither set at the end, with the ceiling lost. The start in the other domain is
+    then cut by a power loss, and fails a write, at every count of its file steps in turn, and the start back in the
+    record's domain holds both old sets with nothing lost or neither with the ceiling lost, and nothing staged."""
+    clean = E.run_sequence(tmp_path / "clean", kind, "staged", ["startB", "startA"], probe_end=False)
+    assert not clean.violations, clean.violations
+    installed = clean.pep.installed
+    assert installed.held(E.CEILING) is None and installed.held(E.FALLBACK) is None and installed.ceiling_lost
+    probe = E.run_sequence(tmp_path / "probe", kind, "staged", [], probe_end=False)
+    _out, steps = probe.step("startB!c99")
+    assert steps > 2, steps
+    for mode in ("c", "f"):
+        for at in range(1, steps + 1):
+            ctx = E.run_sequence(tmp_path / f"{mode}{at}", kind, "staged", [f"startB!{mode}{at}", "startA"],
+                                 probe_end=False)
+            assert not ctx.violations, (mode, at, ctx.violations)
+            installed = ctx.pep.installed
+            held = (installed.held(E.CEILING) is not None, installed.held(E.FALLBACK) is not None)
+            assert held in ((True, True), (False, False)), (mode, at, held)
+            assert held == (True, True) or (installed.ceiling_lost and not installed.staged), (mode, at)
+
+
 @pytest.mark.cross_language
 def test_c_a_snapshot_taken_by_an_event_that_does_not_apply_reaches_the_replay(host_check, tmp_path):
     """Seed 351's path: `fb_old` takes the snapshot `restore_older_install` puts back and then finds it does not apply.

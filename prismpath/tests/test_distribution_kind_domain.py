@@ -618,11 +618,11 @@ def test_case_324_a_manifest_release_is_held_whole_to_the_ceiling_it_is_sealed_u
 
 
 
-def test_case_322_a_cut_before_the_new_record_leaves_the_old_build_its_whole_record(tmp_path, monkeypatch):
-    """case_322: P4, IS4, IS10, a cut provisioning seen by the old build. A `host` PEP holds a ceiling and a fallback
-    policy, restarts built with another domain, and its provisioning is cut before the new record is written. The old
-    build then starts and finds its whole record: both sets held, nothing lost, since no blob is removed before the new
-    record exists."""
+def test_case_322_a_cut_before_the_new_record_leaves_the_old_build_the_record_its_start_wrote(tmp_path, monkeypatch):
+    """case_322: P4, CL4, IS4, IS10, a cut provisioning seen by the old build. A `host` PEP holds a ceiling and a
+    fallback policy, restarts built with another domain, which forgets both sets on disk, and its provisioning is cut
+    before the new record is written. The old build then starts and reads the record that start wrote: it reads, holds
+    neither set and keeps the ceiling lost, and the start reports it with `dist:install-lost`."""
     point = _dist.HostPep(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
     listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(9)])}
     assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
@@ -638,9 +638,45 @@ def test_case_322_a_cut_before_the_new_record_leaves_the_old_build_its_whole_rec
         with pytest.raises(RuntimeError):
             point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
     old = _reopen(point)
-    assert all(event != "refused" for event, _cause in _drained(point, old))
-    assert old.installed.held(CEILING) is not None and old.installed.held(FALLBACK) is not None
-    assert not old.installed.record_lost and not old.installed.ceiling_lost
+    assert ("refused", "dist:install-lost") in _drained(point, old)
+    assert old.installed.held(CEILING) is None and old.installed.held(FALLBACK) is None
+    assert not old.installed.record_lost and old.installed.ceiling_lost
+
+
+@pytest.mark.parametrize("make", [_dist.HostPep, _dist.MeshPep], ids=["host", "mesh"])
+def test_case_353_a_start_back_in_the_records_domain_reads_no_dropped_set(tmp_path, make):
+    """case_353: CL4, IS10, SI5, the explorer's `ceil_new, fb_new, rel_under, startB, startA`. A `host` and a `mesh`
+    PEP hold a ceiling, a fallback policy and a release inside the ceiling, restart built with another domain and then
+    with their own, with no provisioning between. The start in the other domain forgets both sets on disk, so the start
+    back in the record's domain reads the record, holds neither set, reports the ceiling lost with its subject and
+    keeps it lost through a further start. The sequences stay, so the old ceiling at its `seq` is `dist:seq-replay`,
+    the old fallback policy and a release outside the ceiling are `dist:install-lost` while it is lost, and a ceiling
+    at a new `seq` comes back as a widening, after which the old fallback policy is `dist:seq-replay`."""
+    point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
+    fallback = {point.artifact: image(9)}
+    listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6), image(9)])}
+    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    assert point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1].event == "install-widened"
+    point.commit(image(5))
+    floors = dict(point.pep.installed.witness.floors)
+    point.pep = _reopen(point, b"another domain this PEP is built with")
+    assert ("refused", "dist:install-lost") in _drained(point, point.pep)
+    for _start in range(2):
+        point.pep = _reopen(point)
+        reported = [(one.event, one.cause, one.install.subject) for one in (_read(point, data)
+                                                                            for data in point.pep.drain())]
+        assert ("refused", "dist:install-lost", CEILING) in reported
+        installed = point.pep.installed
+        assert not installed.record_lost and installed.ceiling_lost
+        assert installed.held(CEILING) is None and installed.held(FALLBACK) is None
+        assert (installed.record.seqs[CEILING], installed.record.seqs[FALLBACK]) == (1, 1)
+        assert dict(installed.witness.floors) == floors
+        assert point.pep.decide(lambda: "release")["basis"] == "release"
+    assert point.send(point.install_set(CEILING, listed, 1))[-1].cause == "dist:seq-replay"
+    assert point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1].cause == "dist:install-lost"
+    assert _read(point, point.stage(image(7), 2)).cause == "dist:install-lost"
+    assert point.send(point.install_set(CEILING, listed, 2, widens=True))[-1].event == "install-widened"
+    assert point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1].cause == "dist:seq-replay"
 
 
 @pytest.mark.parametrize("make", [_dist.HostPep, _dist.MeshPep], ids=["host", "mesh"])

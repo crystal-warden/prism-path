@@ -893,6 +893,7 @@ class Installed:
         self.marks = {"ceiling": False, "install": False}
         self.streams: FrozenSet[str] = frozenset()
         self.zones: Optional[List[str]] = None
+        self.dropped = False                               # CL4: `hold_domain` dropped sets `forget_domain` must write
 
     # ------------------------------------------------------------------ the marks of the anchor part
     def _read_marks(self) -> None:
@@ -1050,7 +1051,8 @@ class Installed:
         install trust sequence, set sequences and counts, so the provisioning that follows is held to IS6 and K4 as any
         provisioning over a held record is. A dropped set is not named anywhere, not even as a lost one, so no write of
         the record can bring it back, and it comes back only at a new `seq`. A kind the empty set withdrew stays
-        withdrawn, since the empty set allows nothing in any domain. Nothing is removed from disk. None for `domain`
+        withdrawn, since the empty set allows nothing in any domain. Nothing is written here, so a reader in another
+        process changes nothing on disk. The PEP makes the drop durable with `forget_domain`. None for `domain`
         checks nothing. True when the record was dropped here."""
         if domain is None or self.record is None or self.record.domain == domain:
             return False
@@ -1059,8 +1061,26 @@ class Installed:
         self.ceiling_lost = self.ceiling_lost or (held[CEILING] is not None and not held[CEILING].empty)
         self.record = replace(self.record, sets={kind: one if one is not None and one.empty else None
                                                  for kind, one in held.items()})
+        self.dropped = bool(self.lost or self.staged
+                            or any(one is not None and not one.empty for one in held.values()))
         self.record_lost, self.lost, self.staged = True, {}, {}
         return True
+
+    def forget_domain(self) -> None:
+        """CL4 at a start of the PEP after `hold_domain` dropped the record: the drop is made durable, so that no later
+        start, one back in the record's own domain included, reads the dropped sets again at their old `seq`. Nothing
+        staged is written first, as a provisioning over a record of another domain writes it (CL4), then the record
+        without its sets by `save`, whose witness write is the one commit point (SI4). A cut before that write leaves
+        the old record, which the next start drops again, and a cut after it the new one. The record keeps its set
+        sequences, so the witness floors stay where they are and a dropped set sent again at its old `seq` is
+        `dist:seq-replay` (IS6, SI2). The ceiling stays lost by its mark and its sequence above 0 (`named_lost`, SI5,
+        IS10). A record whose sets were dropped already writes nothing. A write that fails raises, so the PEP does not
+        start with the drop in memory only."""
+        if not self.record_lost or self.record is None or not self.dropped:
+            return
+        self.save_staged({}, keep=False)
+        self.save(self.record)
+        self.record_lost, self.dropped = True, False
 
     @property
     def floor_lost(self) -> bool:

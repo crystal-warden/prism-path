@@ -408,6 +408,8 @@ class Pep:
         self.lost = self.installed.load()                           # apart from the store Q5 can lose (IS10)
         if self.installed.hold_domain(install.domain_sha256(self.adapter)):
             self.lost = []                                           # P4, CL4: a record of another domain holds no set
+            if not self.exposed:
+                self.installed.forget_domain()                       # CL4: forgotten on disk too, so no start reads it
         self.trust = load_trust(self.store, os.path.join(self.dir, TRUST_FILE))
         try:                                                         # H3: the counter is kept apart from the floor
             counter = self.store.read("counter.json", _COUNTER)["counter"]
