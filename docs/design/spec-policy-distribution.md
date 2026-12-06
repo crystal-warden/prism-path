@@ -2471,11 +2471,15 @@ Code may run some functions without naming them. These are every special method,
 `get`, `mro`, `send`, `throw`, `close`, `write` or `flush`, every generator and coroutine, every function a class
 binds under a special name, every decorated function and its decorator, and every method of a class with a base
 outside the project that is not a builtin type. Context Cloud also holds every function read as a value anywhere in
-the project, every one a lambda names and every one imported in a class body or under another name, since Python can
-bind a value to a special name the index never sees (a computed `setattr`, `globals()`, `locals()`, an assignment
+the project, every one a lambda names, every one imported in a class body or under another name, and every def,
+class or module whose own code holds a lambda or a generator expression, since Python can bind a value to a special
+name the index never sees, and anonymous code runs whenever its value is called or iterated (a computed `setattr`, `globals()`, `locals()`, an assignment
 expression in a class body, a dict handed to `type`). Reflection or code run from a string anywhere in the project
 reads `unknown` (`dynamic_code`) by an allowlist: a file is free of it only when every builtin, special, frame and
-outside name it reads and every text it holds is on a closed list and it stores into no outside state. A name a text
+outside name it reads, every name an import of any module spells, every `match` keyword and every text it holds
+is on a closed list, every outside chain names only what the listed module itself gives (never a module it imports or
+a mutable value it holds), and it stores into no outside state. A startup file anywhere in the project, or a project
+module that shadows a standard library module, reads `unknown`. A name a text
 spells, a `match` class pattern's keyword and a private method's mangled name are read as values. Every node kind of
 the running Python has a stated rule of the walk, and a file that holds one with none reads `unknown`. An import of project code anywhere in a reach runs that module's top level code, and a class statement runs
 its body, so both are walked. A call that looks its function up by name on an object or a module may run every

@@ -84,7 +84,10 @@ MAX_ENGINES = 63
 # rested on lists of words and named only some of the files a `no` rests on (the review of version 6). Version 7 reads
 # node kinds, reflection and the pure list by allowlists, and every `no` rests on every indexed file, which it names
 # with one digest over them (`index_digest`), which the point checks against its index and every file against the disk.
-MIN_WIDENING_RULES = 7
+# Version 7 missed a special name an import spells, a lambda or a generator expression held as data, a method call on a
+# mutable value of an allowed outside module, a module an allowed module imports, `match` keywords in the reflection
+# rule, startup files and a module that shadows the standard library (the review of version 7). Version 8 reads them.
+MIN_WIDENING_RULES = 8
 EDGE_KEYS = ("caller", "call", "file", "line", "col", "target")
 REQUIRED_CERTAINTIES = ("likely", "certain")      # `policy.cc_required_certainty`, weakest first
 RANK = {"unknown": 0, "likely": 1, "certain": 2}

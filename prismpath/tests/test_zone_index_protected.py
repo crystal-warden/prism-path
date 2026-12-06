@@ -26,7 +26,7 @@ ANSWER_NO = ("import json, sys\n"
              "\"SELECT file, sha256 FROM files WHERE tier = 'saved'\"))\n"
              "files = [{'file': f, 'sha256': h} for f, h in rows]\n"
              "digest = hashlib.sha256(''.join(f + '\\t' + h + '\\n' for f, h in rows).encode()).hexdigest()\n"
-             "print(json.dumps({'certainty': 'no', 'files': files, 'index_digest': digest, 'widening_rules': 7,"
+             "print(json.dumps({'certainty': 'no', 'files': files, 'index_digest': digest, 'widening_rules': 8,"
              " **(rev if '--reverse' in sys.argv else {})}))\n")
 
 CONTROL_WRITE = 128
@@ -487,7 +487,7 @@ def _answered_no(command):
     import sqlite3
     rows = sorted(sqlite3.connect(command[command.index("--index") + 1]).execute(
         "SELECT file, sha256 FROM files WHERE tier = 'saved'"))
-    out = {"certainty": "no", "files": [{"file": f, "sha256": h} for f, h in rows], "widening_rules": 7,
+    out = {"certainty": "no", "files": [{"file": f, "sha256": h} for f, h in rows], "widening_rules": 8,
            "index_digest": hashlib.sha256("".join(f"{f}\t{h}\n" for f, h in rows).encode()).hexdigest(),
            **(reverse if "--reverse" in command else {})}
     return type("R", (), {"returncode": 0, "stdout": __import__("json").dumps(out)})()
