@@ -2470,7 +2470,12 @@ function only when its module binds it once by a def or class and nothing may re
 Code may run some functions without naming them. These are every special method, every method named `keys`, `items`,
 `get`, `mro`, `send`, `throw`, `close`, `write` or `flush`, every generator and coroutine, every function a class
 binds under a special name, every decorated function and its decorator, and every method of a class with a base
-outside the project that is not a builtin type. Context Cloud holds all of them in both directions of the walk, so a
+outside the project that is not a builtin type. Context Cloud also holds every function read as a value anywhere in
+the project, every one a lambda names and every one imported in a class body or under another name, since Python can
+bind a value to a special name the index never sees (a computed `setattr`, `globals()`, `locals()`, an assignment
+expression in a class body, a dict handed to `type`). Reflection or code run from a string anywhere in the project
+(`exec`, `eval`, `compile`, a computed `getattr`, `globals`, `vars`, `__dict__`, `inspect` and the like) reads
+`unknown` (`dynamic_code`). Context Cloud holds all of them in both directions of the walk, so a
 forward `no` also means no such function reaches the zone. Outside code handed a value may run any method of it, so a
 call of outside code given an argument reads `unknown` unless the code is on a stated list known to run only those
 functions and the functions handed to it. A `none` establishes this much. Every question the rules put was answered
@@ -2497,7 +2502,7 @@ nothing is added. A function outside that final reach reads `no` and one inside 
 sound relative to the union of the targets inside the project that the engines name at Context Cloud's own call
 sites. An engine target outside the project, and an edge an engine records at a call site Context Cloud does not
 have, are not part of that union. The point believes any `none` only from the version of these rules that walks
-every target this way (`widening_rules` 4), so a `no` from an older Context Cloud reads `unknown`, and it asks again
+every target this way (`widening_rules` 5), so a `no` from an older Context Cloud reads `unknown`, and it asks again
 for one it cached from older rules. Such a disagreement is kept on the journal line and in `cc_engine_disagreement`,
 and an engine counts as agreeing only when it names Context Cloud's target at every call site of the widened reach. Each `unknown` names its reason on the decision's journal line,
 and the line of a `none` records how many questions were asked (`zone_questions`). For section 9.4 and cause 160 the domain of

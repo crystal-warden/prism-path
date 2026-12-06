@@ -693,7 +693,10 @@ Normatively, as follows.
   - Code may run some functions without naming them (`IMPLICIT_RUN` in editreach.py). These are every special method,
     every method named `keys`, `items`, `get`, `mro`, `send`, `throw`, `close`, `write` or `flush`, every generator and
     coroutine, every function a class binds under a special name, every decorated function and its decorator, and
-    every method of a class with a base outside the project that is not a builtin type. A construct, a call of outside
+    every method of a class with a base outside the project that is not a builtin type. Context Cloud also holds every
+    function read as a value anywhere in the project, every one a lambda names and every one imported in a class body
+    or under another name, since Python can bind a value to a special name the index never sees, and it reads
+    reflection or code run from a string anywhere in the project as `unknown` (`dynamic_code`). A construct, a call of outside
     or project code, a call of an attribute and a store ask them all forward. Context Cloud holds them all in both
     directions, so a forward `no` also means none of them reaches the protected set. Every unresolved call of the protected
     reach that Context Cloud cannot tie to outside code makes the reverse answer `unknown` (`unnamed_call`), whatever
@@ -737,9 +740,10 @@ Normatively, as follows.
   override below the class the engine names, or a function of any name bound to the method's name in a way that
   leaves no trace in the index (a computed `setattr`, an import or an assignment expression in a class body, a store
   through `locals()`, a call of `type` with a dict). The point believes a `no` at all, absorbed or not, only with
-  `widening_rules` of at least 4, the version of Context Cloud's rules that walks every target of an engine that names
-  several, reads a method target `unknown`, and reads every unresolved call of the protected reach as one that may run
-  any function. A `no` below it reads `unknown`, and
+  `widening_rules` of at least 5, the version of Context Cloud's rules that walks every target of an engine that names
+  several, reads a method target `unknown`, reads every unresolved call of the protected reach as one that may run
+  any function, holds every function read as a value anywhere as implicitly run, and reads reflection or code run
+  from a string anywhere in the project as `unknown` (`dynamic_code`). A `no` below it reads `unknown`, and
   one cached from older rules is asked again. When the widened reach meets protected code Context Cloud answers `unknown`.
   An engine that names several targets of which some inside the project are not Context Cloud's disagrees in the
   same way on a found path, so a `certain` or `likely` answer with such a call on its path counts it.

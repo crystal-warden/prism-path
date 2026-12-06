@@ -308,7 +308,7 @@ if added:
     payload["added"] = True
 if payload.get("certainty") == "no":
     payload.setdefault("files", [])
-    payload.setdefault("widening_rules", 4)
+    payload.setdefault("widening_rules", 5)
 print(json.dumps(payload))
 """
 
@@ -966,7 +966,7 @@ def test_disagreement_on_none_makes_zone_reach_unknown_and_records_disagreement(
 
 def _absorbed_no(**extra):
     payload = {"certainty": "no", "engines": [{"engine": "scip", "verdict": "disagree", "edges": [DISAGREE_EDGE]}],
-               "engines_agree": 0, "engines_disagree": 1, "disagreements_absorbed": True, "widening_rules": 4,
+               "engines_agree": 0, "engines_disagree": 1, "disagreements_absorbed": True, "widening_rules": 5,
                "disagreement_edges": {"added": 1, "by_engine": {"scip": 1}, "rounds": 1}}
     payload.update(extra)
     return {"payload": payload}
@@ -1020,7 +1020,7 @@ def test_a_no_with_a_disagreement_not_absorbed_still_reads_unknown(world):
     assert any(e["reason"] == "engine_disagreement" for e in evidence.stats["unknown_because"])
 
 
-@pytest.mark.parametrize("rules", [None, 1, 2, 3])
+@pytest.mark.parametrize("rules", [None, 1, 2, 3, 4])
 def test_an_absorbed_no_from_widening_rules_below_the_floor_reads_unknown(world, rules):
     """The review's cache finding. Context Cloud 6804731 gave absorbed `no` answers with no `widening_rules` (version 1,
     which walked an engine's method target alone). The point believes an absorbed `no` only from rules at or above
@@ -1037,12 +1037,12 @@ def test_a_plain_no_below_the_widening_rules_floor_reads_unknown_fresh(world):
     """The recheck's plain `no` finding, fresh. A Context Cloud older than the floor (main gave no `widening_rules`)
     did not cross check an engine that names several targets, so its plain `no` is not believed."""
     world.add("pkg/a.py", "def f(): pass\n", ["f"])
-    for rules in (0, 1, 2, 3):      # 0 stands for none at all, which the stand in would fill in
+    for rules in (0, 1, 2, 3, 4):   # 0 stands for none at all, which the stand in would fill in
         world.answer(pkg__a__f={"payload": {"certainty": "no", "engines": [], "engines_agree": 0,
                                             "engines_disagree": 0, "widening_rules": rules}})
         evidence = _facts(_point_with(world), world.config())
         assert evidence.readings["zone_reach"] == "unknown", rules
-    world.answer(pkg__a__f={"payload": {"certainty": "no", "widening_rules": 4}})
+    world.answer(pkg__a__f={"payload": {"certainty": "no", "widening_rules": 5}})
     assert _facts(_point_with(world), world.config()).readings["zone_reach"] == "none"
 
 
@@ -1052,7 +1052,7 @@ def test_a_plain_no_cached_from_older_widening_rules_is_asked_again(world):
     world.add("pkg/a.py", "def f(): pass\n", ["f"])
     point = _confined_point(world)
     for info in ({"reason": None, "files": []}, {"reason": None, "files": [], "rules": 2},
-                 {"reason": None, "files": [], "rules": 3}):
+                 {"reason": None, "files": [], "rules": 3}, {"reason": None, "files": [], "rules": 4}):
         entry = {"certainty": "none", "agreement": 0, "disagreement": 0, "disagreements": [], "unknown_calls": 0,
                  "info": info}
         assert point._cache_get("k", {"k": entry}) is None
@@ -1061,8 +1061,18 @@ def test_a_plain_no_cached_from_older_widening_rules_is_asked_again(world):
         world.answer(pkg__a__f="unknown")
         evidence = _facts(_confined_point(world), world.config())
         assert evidence.stats["cached"] is False and evidence.readings["zone_reach"] == "unknown"
-    entry = {**entry, "info": {"reason": None, "files": [], "rules": 4}}
-    assert point._cache_get("k", {"k": entry})["info"]["rules"] == 4
+    entry = {**entry, "info": {"reason": None, "files": [], "rules": 5}}
+    assert point._cache_get("k", {"k": entry})["info"]["rules"] == 5
+
+
+def test_context_clouds_dynamic_code_reason_reaches_the_journal_line(world):
+    """Reflection or code run from a string in the project makes Context Cloud read `unknown` (`dynamic_code`), and the
+    point keeps that reason rather than the generic `cc_unknown`."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    world.answer(pkg__a__f={"payload": {"certainty": "unknown", "reason": "dynamic_code"}})
+    evidence = _facts(_point_with(world), world.config())
+    assert evidence.readings["zone_reach"] == "unknown"
+    assert any(e["reason"] == "dynamic_code" for e in evidence.stats["unknown_because"])
 
 
 def test_a_cached_absorbed_no_from_before_the_rules_had_a_version_is_asked_again(world):

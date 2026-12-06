@@ -21,7 +21,7 @@ from prismpath.tests.test_zones import Touching
 ANSWER_NO = ("import json, sys\n"
              "rev = {'direction': 'reverse', 'unknown_named': 0, 'unknown_unnamed': 0, 'value_calls_in_reach': 0,"
              " 'unknown_call_names': []}\n"
-             "print(json.dumps({'certainty': 'no', 'files': [], 'widening_rules': 4, **(rev if '--reverse' in sys.argv else {})}))\n")
+             "print(json.dumps({'certainty': 'no', 'files': [], 'widening_rules': 5, **(rev if '--reverse' in sys.argv else {})}))\n")
 
 CONTROL_WRITE = 128
 SECURE = "def check():\n    return 1\n"
@@ -477,7 +477,7 @@ def _answered_no(command):
     """A finished run of the program that answered `no`, either way."""
     reverse = {"direction": "reverse", "unknown_named": 0, "unknown_unnamed": 0, "value_calls_in_reach": 0,
                "unknown_call_names": []}
-    out = {"certainty": "no", "files": [], "widening_rules": 4, **(reverse if "--reverse" in command else {})}
+    out = {"certainty": "no", "files": [], "widening_rules": 5, **(reverse if "--reverse" in command else {})}
     return type("R", (), {"returncode": 0, "stdout": __import__("json").dumps(out)})()
 
 

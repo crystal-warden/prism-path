@@ -72,8 +72,10 @@ MAX_ENGINES = 63
 # missed a method name bound in a way that leaves no trace in the index (a computed `setattr`, an import or an
 # assignment expression in a class body, `locals()`), in the widening and in the reverse walk's own rule for an
 # unknown call. Version 4 reads an engine's method target as `unknown`, and reads every unknown call of the protected
-# reach that it cannot tie to outside code as one that may run any function.
-MIN_WIDENING_RULES = 4
+# reach that it cannot tie to outside code as one that may run any function. Version 5 also holds every function read
+# as a value anywhere as implicitly run, and reads reflection or code run from a string as `unknown`, since either may
+# bind a special method to a function of another name.
+MIN_WIDENING_RULES = 5
 EDGE_KEYS = ("caller", "call", "file", "line", "col", "target")
 REQUIRED_CERTAINTIES = ("likely", "certain")      # `policy.cc_required_certainty`, weakest first
 RANK = {"unknown": 0, "likely": 1, "certain": 2}
@@ -120,6 +122,7 @@ UNKNOWN_REASONS = (
     "cc_unknown",                 # Context Cloud's own answer was unknown
     "unknown_calls_in_reach",     # a forward `no` with an unresolved call in its reach
     "unnamed_call",               # the protected reach holds an unresolved call not tied to outside code
+    "dynamic_code",               # the project reaches functions by reflection or runs code from a string
     "engine_disagreement",        # another engine disagrees
     "engine_agreement",           # fewer engines agree than the policy asks
     "required_certainty",         # an answer weaker than the policy's required certainty
@@ -1370,7 +1373,7 @@ class ContextCloudZones:
             elif certainty == "unknown":
                 reason = answer.info.get("reason") if isinstance(answer.info, Mapping) else None
                 self._because(reason if reason in ("timeout", "cc_failed", "unknown_calls_in_reach", "unnamed_call",
-                                                   "engine_disagreement", "special_method", "outside_call",
+                                                   "engine_disagreement", "special_method", "outside_call", "dynamic_code",
                                                    "function_value") else "cc_unknown", *query)
             capped.append((certainty, answer))
         # what the protected reach calls through: a function handed on, or an attribute stored, may be what it runs
