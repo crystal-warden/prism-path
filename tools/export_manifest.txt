@@ -806,6 +806,7 @@ prismpath/tests/test_agent_decider.py
 prismpath/tests/test_agent_doctor.py
 prismpath/tests/test_agent_egress.py
 prismpath/tests/test_agent_fields.py
+prismpath/tests/test_agent_git_control_files.py
 prismpath/tests/test_agent_launcher.py
 prismpath/tests/test_agent_mcp_proxy.py
 prismpath/tests/test_agent_nested.py
