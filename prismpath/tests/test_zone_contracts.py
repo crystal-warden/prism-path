@@ -66,8 +66,10 @@ if reverse:
                    unknown_call_names=[])
 if added:
     payload["added"] = True
-if certainty == "no":
-    payload.update(files=[], widening_rules=6, unknown_calls_in_reach=0)
+if certainty == "no":      # as Context Cloud: every indexed file, and one digest over them
+    rows = sorted(sqlite3.connect(index).execute("SELECT file, sha256 FROM files WHERE tier = 'saved'"))
+    payload.update(files=[{{"file": f, "sha256": h}} for f, h in rows], widening_rules=7, unknown_calls_in_reach=0,
+                   index_digest=hashlib.sha256("".join(f"{{f}}\\t{{h}}\\n" for f, h in rows).encode()).hexdigest())
 if handed is not None:
     payload["contracts"] = {{"format": 1, "binding": "0" * 64, "statements": [
         {{"statement": s["statement"], "state": "holds", "used": s["statement"] in table.get("uses", ["test_roots"]),
@@ -387,6 +389,6 @@ def test_the_contract_rules_match_context_clouds_globs_and_binding():
                                                                                                ["tests/**"])
     assert contract_rules.matches("a/b/test_x.py", ["**/test_*.py"]) and contract_rules.matches("test_x.py",
                                                                                                 ["**/test_*.py"])
+    from prismpath.information.contextcloud import index_digest
     rows = [("b.py", "2" * 64), ("a.py", "1" * 64)]
-    assert contract_rules.binding(rows) == hashlib.sha256(
-        f"a.py\t{'1' * 64}\nb.py\t{'2' * 64}\n".encode()).hexdigest()
+    assert index_digest(rows) == hashlib.sha256(f"a.py\t{'1' * 64}\nb.py\t{'2' * 64}\n".encode()).hexdigest()

@@ -12,7 +12,8 @@ with `statement` (its name) and its arguments. Two statements are known here, th
 
 Context Cloud checks each statement on the index (`contextcloud contracts --json`) and says `holds`, `broken` with a
 witness or `unchecked` with a reason. A statement is used for a call only when it holds and is bound: the digest of
-every indexed file's path and sha256 on the disk (`binding`) equals the digest Context Cloud checked it on. A statement
+every indexed file's path and sha256 on the disk (`disk_shas`, `index_digest`) equals the digest Context Cloud checked
+it on. A statement
 Context Cloud does not know reads `unchecked`, and one that is broken, unchecked or unbound is not used, so the
 question is the one without it and no statement's failure ever makes a reading `none`.
 
@@ -43,7 +44,8 @@ TEST_RUNNERS_NOT = ("unittest.mock",)
 _WORD = re.compile(r"[A-Za-z_][\w.]*")
 _DUNDER = re.compile(r"__\w+__")
 _CLASS_FIRST = ("__new__", "__init_subclass__", "__class_getitem__")
-# Context Cloud's reflection rule (contextcloud/implicit.py `dynamic_code`, widening rules version 6)
+# Context Cloud's reflection words of widening rules version 6 (contextcloud/implicit.py `dynamic_code`). Version 7 reads
+# reflection by an allowlist, so this list over the edit is a subset of what Context Cloud reads on the next index.
 DYNAMIC_NAMES = frozenset({"exec", "eval", "compile", "__import__", "globals", "locals", "vars", "dir"})
 REFLECTIVE_ATTRIBUTES = frozenset({"__dict__", "__globals__", "__builtins__", "__subclasses__", "f_globals", "f_locals",
                                    "__getattribute__", "__self__"})
@@ -113,20 +115,17 @@ def matches(path: str, globs: Iterable[str]) -> bool:
     return any(glob_regex(g).match(path) for g in globs)
 
 
-def binding(pairs: Iterable[Tuple[str, str]]) -> str:
-    """The digest a statement is bound to: one `path<TAB>sha256` line per file, in path order."""
-    return hashlib.sha256("".join(f"{f}\t{s}\n" for f, s in sorted(pairs)).encode("utf-8")).hexdigest()
-
-
-def disk_binding(project: Path, files: Iterable[str]) -> str:
-    """`binding` of the files as the disk holds them now (a file that cannot be read counts with an empty sha256)."""
+def disk_shas(project: Path, files: Iterable[str]) -> List[Tuple[str, str]]:
+    """(path, sha256) of each file as the disk holds it now (a file that cannot be read counts with an empty sha256).
+    The binding of a statement is the digest of these (contextcloud.py `index_digest`, one `path<TAB>sha256` line per
+    file in path order), the same digest a `no` rests on."""
     pairs = []
     for rel in files:
         try:
             pairs.append((rel, hashlib.sha256((project / rel).read_bytes()).hexdigest()))
         except OSError:
             pairs.append((rel, ""))
-    return binding(pairs)
+    return pairs
 
 
 class TestRoots:

@@ -10,8 +10,10 @@ asked whether the protected reach could run a function of its name (`reaches --r
 the added code may name, or whose attribute it stores, is asked both ways. `_judge` lists what else reads `unknown`. A
 `none` stands only when it is sound for the calls the point reads: any question that cannot be answered soundly reads
 `unknown`, with its reason from `UNKNOWN_REASONS` and the question that caused it, in `stats["unknown_because"]` and
-`unknown_log` (which the hook puts on the decision's journal line). A `none` also needs every file its answers rest on
-(`files` in `reaches --json`) to be, on the disk, the version the index holds, checked on every call and never cached.
+`unknown_log` (which the hook puts on the decision's journal line). A `none` rests on every indexed file, since the
+walk reads facts of the whole project. It needs each `no` to carry the digest of every indexed file's path and sha256
+that the point's own index gives (`index_digest`), and every indexed file to be, on the disk, the version the index
+holds, checked on every call and never cached.
 
 The zone document may hold a contract, statements about the program the owner signs beside the protected names
 (contracts.py). Context Cloud checks them on the index (`contextcloud contracts --json`), and each question is handed,
@@ -90,8 +92,11 @@ MAX_ENGINES = 63
 # for certain to one class that runs another class's method, outside code on its pure list that calls a plain method
 # of what it is handed, and a function reached by a name in a text (B-0044). Version 6 walks the first two, keeps such
 # code off the pure list, counts a call of outside code that is not pure whatever it is handed, reads a name a text
-# spells as a value, and reads the builtins module and `sys.modules` under any name as dynamic code.
-MIN_WIDENING_RULES = 6
+# spells as a value, and reads the builtins module and `sys.modules` under any name as dynamic code. Version 6 still
+# rested on lists of words and named only some of the files a `no` rests on (the review of version 6). Version 7 reads
+# node kinds, reflection and the pure list by allowlists, and every `no` rests on every indexed file, which it names
+# with one digest over them (`index_digest`), which the point checks against its index and every file against the disk.
+MIN_WIDENING_RULES = 7
 EDGE_KEYS = ("caller", "call", "file", "line", "col", "target")
 REQUIRED_CERTAINTIES = ("likely", "certain")      # `policy.cc_required_certainty`, weakest first
 RANK = {"unknown": 0, "likely": 1, "certain": 2}
@@ -271,6 +276,22 @@ def _requirement_problem(required_certainty: Any, engine_agreement: Any) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ the adapter
+def _last_names(symbol: str) -> List[str]:
+    """The names code outside a class may reach `symbol` by: its last name, and for a private name (`__rank` of class
+    `Loud`) the mangled name Python stores it under (`_Loud__rank`), as Context Cloud matches them."""
+    parts = symbol.rsplit(".", 2)
+    last = parts[-1]
+    if len(parts) == 3 and last.startswith("__") and not last.endswith("__") and parts[-2].strip("_"):
+        return [last, f"_{parts[-2].lstrip('_')}{last}"]
+    return [last]
+
+
+def index_digest(pairs: Iterable[Tuple[str, str]]) -> str:
+    """One digest over the indexed files: a `path<TAB>sha256` line per file, in path order (the digest the contract
+    and certificate designs bind to, and Context Cloud's `index_digest`)."""
+    return hashlib.sha256("".join(f"{f}\t{s}\n" for f, s in sorted(pairs)).encode("utf-8")).hexdigest()
+
+
 def _covered(name: str, protected: Sequence[str]) -> bool:
     """`name` is a protected name, or lies inside a protected module or class."""
     return any(name == p or name.startswith(p + ".") for p in protected)
@@ -299,6 +320,10 @@ def _answer_info(data: Mapping[str, Any], direction: str, certainty: str) -> Opt
         if rules < MIN_WIDENING_RULES:
             return None                 # a `no` reached by older rules, which may not cross check what the engines name
         info["rules"] = rules
+        digest = data.get("index_digest")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            return None                 # a `no` rests on every indexed file, and says so by one digest over them
+        info["digest"] = digest
     if absorbed and certainty == "none":
         info["absorbed"] = rules        # the `no` holds on the graph widened at every disagreement in its reach
     files = data.get("files")
@@ -342,7 +367,7 @@ def _stored_info(raw: Any) -> Optional[Dict[str, Any]]:
     """An answer's `info` as the cache keeps it, checked; None when malformed."""
     if not isinstance(raw, dict) or set(raw) - {"reason", "files", "unknown_named", "unknown_unnamed",
                                                  "value_calls_in_reach", "unknown_call_names", "absorbed", "rules",
-                                                 "contracts_used"}:
+                                                 "digest", "contracts_used"}:
         return None
     if "absorbed" in raw and (isinstance(raw["absorbed"], bool) or not isinstance(raw["absorbed"], int)):
         return None                     # an entry from before the widening rules had a version is asked again
@@ -353,6 +378,10 @@ def _stored_info(raw: Any) -> Optional[Dict[str, Any]]:
                                               for p in files):
         return None
     out: Dict[str, Any] = {"reason": raw.get("reason"), "files": tuple((p[0], p[1]) for p in files)}
+    if "digest" in raw:
+        if not isinstance(raw["digest"], str):
+            return None
+        out["digest"] = raw["digest"]
     if raw.get("absorbed", 0) >= MIN_WIDENING_RULES:
         out["absorbed"] = raw["absorbed"]
     if "rules" in raw:
@@ -517,7 +546,8 @@ def _implicit_set(symbols, kinds, symbol_file, module_of, decorated, bases, edge
     functions = {n for n, k in symbols.items() if k != "class"}
     by_last: Dict[str, List[str]] = {}
     for n in functions:
-        by_last.setdefault(n.rsplit(".", 1)[-1], []).append(n)
+        for last in _last_names(n):
+            by_last.setdefault(last, []).append(n)
 
     def methods(cls: str) -> set:
         return {m for m in functions if m.startswith(cls + ".") and m.count(".") == cls.count(".") + 1}
@@ -946,7 +976,8 @@ class ContextCloudZones:
         symbols = {n: k for n, k in kinds.items() if k in ("function", "method", "class")}
         by_last: Dict[str, List[str]] = {}
         for name in symbols:
-            by_last.setdefault(name.rsplit(".", 1)[-1], []).append(name)
+            for last in _last_names(name):
+                by_last.setdefault(last, []).append(name)
         decorated, bases, holders, property_calls = set(), {}, set(), False
         for kind, subject, name, target in edges:
             if kind == "decorated_by" and subject:
@@ -1104,8 +1135,8 @@ class ContextCloudZones:
 
     def statement_states(self, facts: SimpleNamespace, started: float, budget: float) -> Optional[List[Dict[str, Any]]]:
         """Each statement of the zone document's contract with its state on this call: `holds` when Context Cloud
-        says it holds on the index and the disk gives the digest it was checked on (`contracts.disk_binding`),
-        `unbound` when it holds and the digest differs, `broken` or `unchecked` as Context Cloud says, each with
+        says it holds on the index and the disk gives the digest it was checked on (`index_digest` of
+        `contracts.disk_shas`), `unbound` when it holds and the digest differs, `broken` or `unchecked` as Context Cloud says, each with
         Context Cloud's witness or reason (`what`). Context Cloud's check is asked once per index version (cached
         where the sandbox holds); the binding is read on every call, never cached. [] with no contract; None when
         Context Cloud's check could not be had."""
@@ -1124,9 +1155,8 @@ class ContextCloudZones:
         found = self._contract_states[1]
         if found is None:
             return None
-        index_digest = contract_rules.binding(facts.shas.items())
-        bound = found["binding"] == index_digest and \
-            contract_rules.disk_binding(self.project, sorted(facts.shas)) == index_digest
+        whole = index_digest(facts.shas.items())          # the digest a `no` rests on, and the contract is bound to
+        bound = found["binding"] == whole and index_digest(contract_rules.disk_shas(self.project, facts.shas)) == whole
         out = []
         for item in found["statements"]:
             state = item["state"]
@@ -1683,7 +1713,8 @@ class ContextCloudZones:
                 reason = answer.info.get("reason") if isinstance(answer.info, Mapping) else None
                 self._because(reason if reason in ("timeout", "cc_failed", "unknown_calls_in_reach", "unnamed_call",
                                                    "engine_disagreement", "special_method", "outside_call", "dynamic_code",
-                                                   "function_value", "module_import", "name_lookup") else "cc_unknown",
+                                                   "function_value", "module_import", "name_lookup",
+                                                   "unsupported_construct") else "cc_unknown",
                               *query)
             capped.append((certainty, answer))
         # what the protected reach calls through: a function handed on, or an attribute stored, may be what it runs
@@ -1745,11 +1776,22 @@ class ContextCloudZones:
             return best, complete, agreement, disagreement, disagreements
         if incomplete or best == "unknown" or because:
             return "unknown", True, 0, MAX_ENGINES if incomplete else disagreement, disagreements
-        stale = self._stale([a for a in valid if a.certainty == "none"]) or self._unlisted(facts)
+        nones = [a for a in valid if a.certainty == "none"]
+        stale = self._unlisted(facts) or self._whole_index(nones, facts) or self._stale(nones)
         if stale:
             self._because("stale_closure", stale)
             return "unknown", True, 0, disagreement, disagreements
         return "none", True, min((a.agree for a in valid), default=0), disagreement, disagreements
+
+    def _whole_index(self, answers: Sequence[_Answer], facts: SimpleNamespace) -> str:
+        """'' when every `no` among `answers` rests on the index the point holds (its `index_digest` is the digest of
+        every indexed file's path and sha256) and every indexed file is, on the disk, the version the index holds;
+        else what is not. A `no` rests on facts of the whole project, so a change to any file may change it. Read on
+        every call, never from the cache."""
+        whole = index_digest(facts.shas.items())
+        if any(a.info.get("digest") != whole for a in answers):
+            return "index_digest"
+        return self._stale([_Answer("none", 0, 0, (), True, 0, {"files": tuple(sorted(facts.shas.items()))})])
 
     def _stale(self, answers: Iterable[_Answer]) -> str:
         """The first file one of `answers` rests on that is not, on the disk, the version the index holds ('' when
