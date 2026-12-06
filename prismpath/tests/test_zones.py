@@ -338,7 +338,11 @@ def touched(text):
 
 
 class Touching(zones.ContextCloudZones):
-    """The agent kind's point, reading a change to every line of a file when the test binds no text for it."""
+    """The agent kind's point, reading a change to every line of a file when the test binds no text for it. Its budget
+    is long unless a test names one, so a loaded runner never turns an answer these tests check into a timeout."""
+
+    def __init__(self, *args, budget_s=30.0, **kwargs):
+        super().__init__(*args, budget_s=budget_s, **kwargs)
 
     def certainty_names(self, raw, config, budget_s=None):
         if str(raw) not in self._edits:
