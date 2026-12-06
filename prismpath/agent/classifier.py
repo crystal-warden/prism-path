@@ -85,9 +85,46 @@ GLOB_CHARS = set("*?[]{}")
 # link to one of them (same device and inode). A directory that holds one (the workspace root, `.git`, a hook
 # program's directory, a directory with a CLAUDE.md below it) is a *holder*: a change that removes or moves it
 # (`destroy_paths`) is a control change, but writing into it is decided by the file written.
-CONTROL_TREES = (".claude", ".git/hooks")     # the directory and everything below it
-CONTROL_FILES = (".mcp.json", ".git/config")  # at the workspace root
-CONTROL_ANCESTORS = (".git",)                 # holders: removing or moving the directory removes the hooks and config
+# Every path inside a git repository directory ($GIT_DIR: `.git`, `.git/worktrees/<id>`, `.git/modules/<name>`)
+# that changes which repository, common directory, config, object store, remotes, hooks or ancestry git uses
+# (man gitrepository-layout, man git-config). Ordinary git work (objects, refs, index, HEAD, logs) stays outside.
+GIT_CONTROL_TREES = (
+    "hooks",                        # hook scripts executed automatically by git commands
+    "info",                         # repository behaviour files (attributes, exclude, grafts, sparse-checkout, refs)
+    "branches",                     # legacy remote URL shorthand files read by git fetch, pull and push
+    "remotes",                      # legacy remote URL and refspec shorthand files read by git fetch, pull and push
+    "refs/replace",                 # replacement refs (git-replace) that silently substitute objects by SHA
+)
+GIT_CONTROL_FILES = (
+    "config",                       # repository git configuration (core.fsmonitor, core.hooksPath, remotes, filters, aliases)
+    "config.worktree",              # per-worktree git configuration read when extensions.worktreeConfig is set
+    "commondir",                    # redirects GIT_COMMON_DIR, substituting config, hooks, objects, refs, info and remotes
+    "gitdir",                       # linked worktree back-pointer naming the working tree's .git file
+    "objects/info/alternates",      # paths to alternate local object stores git borrows objects from
+    "objects/info/http-alternates", # URLs to alternate object stores borrowed over HTTP
+    "shallow",                      # shallow commit boundaries overriding commit ancestry like info/grafts
+)
+GIT_CONTROL_ANCESTORS = (
+    "objects",                      # holds objects/info/alternates and objects/info/http-alternates
+    "objects/info",                 # holds alternates and http-alternates object store redirectors
+    "refs",                         # holds refs/replace object replacement directory
+    "worktrees",                    # holds linked worktree directories and their gitdir, commondir and config files
+    "modules",                      # holds submodule git directories and their config and hooks
+)
+CONTROL_TREES = (
+    ".claude",                      # Claude Code settings, hooks, commands, agents and skills
+    *(f".git/{tree}" for tree in GIT_CONTROL_TREES),
+)
+CONTROL_FILES = (
+    ".mcp.json",                    # MCP server definitions and commands run by the harness
+    ".git",                         # root gitdir pointer file redirecting git to another repository directory
+    ".gitmodules",                  # submodule URLs, checkout paths and update settings read by git submodule
+    *(f".git/{name}" for name in GIT_CONTROL_FILES),
+)
+CONTROL_ANCESTORS = (
+    ".git",                         # holds repository config, hooks, commondir and other git control paths
+    *(f".git/{name}" for name in GIT_CONTROL_ANCESTORS),
+)
 CONTROL_NAMES = ("claude.md", "claude.local.md", "agents.md")   # at any depth, compared folded
 WALK_LIMIT = 20000                            # entries examined below a directory for a control file
 WALK_SKIP = frozenset({".git", "node_modules", "target", ".venv", "venv", "__pycache__"})
@@ -376,6 +413,109 @@ def zone_control_paths(config: Config) -> List[str]:
         return []
 
 
+_GIT_NON_MODULE_DIRS = frozenset({"objects", "refs", "logs"})
+_GIT_ORDINARY_FILES = frozenset({"head", "index", "packed-refs", "orig_head", "fetch_head", "merge_head",
+                                 "commit_editmsg", "description"})
+
+
+def _matches_git_control(tail: List[str]) -> bool:
+    """True when `tail` (folded components below a git directory) is a git control tree or file."""
+    for tree in GIT_CONTROL_TREES:
+        head = tree.split("/")
+        if tail[:len(head)] == head:
+            return True
+    return "/".join(tail) in GIT_CONTROL_FILES
+
+
+def _matches_git_ancestor(tail: List[str]) -> bool:
+    """True when `tail` (folded components below a git directory) is a directory holding git control paths."""
+    return "/".join(tail) in GIT_CONTROL_ANCESTORS
+
+
+def _git_sub_control(parts: List[str]) -> bool:
+    """True when `parts` (folded workspace-relative components) is a control path inside `.git/worktrees/<id>/`
+    or `.git/modules/<name>/` (submodule names may contain slashes or nested `modules/`)."""
+    if len(parts) < 4 or parts[0] != ".git":
+        return False
+    if parts[1] == "worktrees":
+        return _matches_git_control(parts[3:])
+    if parts[1] == "modules":
+        for i in range(3, len(parts)):
+            if _matches_git_control(parts[i:]):
+                return True
+            if parts[i] in _GIT_NON_MODULE_DIRS:
+                break
+    return False
+
+
+def _git_sub_holder(parts: List[str]) -> bool:
+    """True when `parts` is a directory under `.git/worktrees/` or `.git/modules/` that holds git control paths."""
+    if len(parts) < 3 or parts[0] != ".git":
+        return False
+    if parts[1] == "worktrees":
+        return len(parts) == 3 or _matches_git_ancestor(parts[3:])
+    if parts[1] == "modules":
+        if len(parts) == 3:
+            return True
+        if parts[-1] in _GIT_ORDINARY_FILES:
+            return False
+        for i in range(3, len(parts)):
+            if _matches_git_ancestor(parts[i:]):
+                return True
+            if parts[i] in _GIT_NON_MODULE_DIRS:
+                return False
+        return True
+    return False
+
+
+def git_sub_dirs(git_root: Path) -> List[Tuple[Path, bool]]:
+    """Existing linked worktree and submodule git directories below `git_root`, as `(path, is_worktree)` pairs.
+    Walks without following symlinks and stops at WALK_LIMIT entries."""
+    out: List[Tuple[Path, bool]] = []
+    seen = 0
+    skip_inside = _GIT_NON_MODULE_DIRS | frozenset(t.split("/")[0] for t in GIT_CONTROL_TREES)
+    markers = ("HEAD", "config", "hooks", "commondir", "gitdir", "objects", "refs")
+
+    def walk_gitdir(root: Path) -> None:
+        nonlocal seen
+        worktrees = root / "worktrees"
+        if worktrees.is_dir() and not worktrees.is_symlink():
+            try:
+                entries = sorted(worktrees.iterdir(), key=lambda p: p.name)
+            except OSError:
+                entries = []
+            for entry in entries:
+                seen += 1
+                if seen > WALK_LIMIT:
+                    return
+                if entry.is_dir() and not entry.is_symlink():
+                    out.append((entry, True))
+        modules = root / "modules"
+        if modules.is_dir() and not modules.is_symlink():
+            stack = [modules]
+            while stack and seen <= WALK_LIMIT:
+                here = stack.pop()
+                try:
+                    entries = sorted(here.iterdir(), key=lambda p: p.name)
+                except OSError:
+                    continue
+                for entry in entries:
+                    seen += 1
+                    if seen > WALK_LIMIT:
+                        return
+                    if not entry.is_dir() or entry.is_symlink():
+                        continue
+                    if any((entry / m).exists() for m in markers):
+                        out.append((entry, False))
+                        walk_gitdir(entry)
+                    elif fold(entry.name) not in skip_inside and entry.name != "worktrees":
+                        stack.append(entry)
+
+    if git_root.is_dir() and not git_root.is_symlink():
+        walk_gitdir(git_root)
+    return out
+
+
 def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] = ()):
     """(control test, holder test) on a path: the path-name part of what is control, and of what holds control.
     `extra` are the zone index paths, which are control paths wherever they are, with what is below them."""
@@ -405,7 +545,7 @@ def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] 
             head = tree.split("/")
             if parts[:len(head)] == head:
                 return True
-        return "/".join(parts) in CONTROL_FILES or folded in hooks
+        return "/".join(parts) in CONTROL_FILES or _git_sub_control(parts) or folded in hooks
 
     def holder(path: str) -> bool:
         folded, parts = parts_of(path)
@@ -413,17 +553,22 @@ def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] 
             return True
         if parts is None:
             return any(h.startswith(folded.rstrip("/") + "/") for h in hooks)
-        return not parts or "/".join(parts) in CONTROL_ANCESTORS or any(h.startswith(folded + "/") for h in hooks)
+        return (not parts or "/".join(parts) in CONTROL_ANCESTORS or _git_sub_holder(parts)
+                or any(h.startswith(folded + "/") for h in hooks))
 
     return control, holder
 
 
 def _control_inodes(config: Config, programs: List[str]) -> set:
-    """(device, inode) of every control file that exists: the fixed ones, what is below the control trees and the
-    CONTROL_NAMES files of the workspace."""
+    """(device, inode) of every control file that exists: the fixed ones, what is below the control trees, git
+    control files under linked worktrees and submodules, and the CONTROL_NAMES files of the workspace."""
     files: List[str] = [str(config.workspace / name) for name in CONTROL_FILES] + list(programs)
     files.extend(zone_control_paths(config))
-    for tree in [str(config.workspace / t) for t in CONTROL_TREES] + zone_control_paths(config):
+    trees = [str(config.workspace / t) for t in CONTROL_TREES] + zone_control_paths(config)
+    for sub, _is_wt in git_sub_dirs(config.workspace / ".git"):
+        files.extend(str(sub / name) for name in GIT_CONTROL_FILES)
+        trees.extend(str(sub / tree) for tree in GIT_CONTROL_TREES)
+    for tree in trees:
         for here, _dirs, names in os.walk(tree):
             files.extend(os.path.join(here, name) for name in names)
     files.extend(walk_names(str(config.workspace)))
@@ -439,10 +584,11 @@ def _control_inodes(config: Config, programs: List[str]) -> set:
 
 def _control_facts(resolved: str, normal: str, config: Config) -> Tuple[bool, bool]:
     """(control, holder) of a path, compared case insensitively, reading the disk at the moment of the call.
-    control: a control file or tree (`.claude/`, `.mcp.json`, `.git/config`, `.git/hooks/`), a CLAUDE.md,
-    CLAUDE.local.md or AGENTS.md at any depth, the program an installed PrismPath hook runs, or a hard link to a
-    control file. holder: the workspace root, `.git`, a directory that holds a hook program, or a directory with
-    a CLAUDE.md, CLAUDE.local.md or AGENTS.md below it."""
+    control: a control file or tree (`.claude/`, `.mcp.json`, `.git` as a file, `.gitmodules`, git control files and
+    trees under `.git/`, `.git/worktrees/*/` and `.git/modules/*/`), a CLAUDE.md, CLAUDE.local.md or AGENTS.md at any
+    depth, the program an installed PrismPath hook runs, or a hard link to a control file. holder: the workspace root,
+    `.git` and its control-holding subdirectories, a directory that holds a hook program, or a directory with a
+    CLAUDE.md, CLAUDE.local.md or AGENTS.md below it."""
     programs = hook_programs(config)
     control, holder = _control_tests(config.workspace, programs, tuple(zone_control_paths(config)))
     is_control = control(resolved) or control(normal)
