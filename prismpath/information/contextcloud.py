@@ -152,6 +152,7 @@ UNKNOWN_REASONS = (
                                   # functions of what it is handed (`editreach.pure`)
     "general_none_not_trusted",   # Context Cloud's general reading said `no`, which does not allow an edit (the owner's
                                   # decision of 2026-12-06); only an unchanged program or a held test_roots statement does
+    "source_encoding",            # the source encoding is not UTF-8, does not decode, or the edit changes its line
 )
 METACLASS_HOOKS = ("__call__", "__instancecheck__", "__subclasscheck__", "__prepare__", "__new__", "__class_getitem__",
                    "__mro_entries__")
@@ -279,14 +280,44 @@ def _last_names(symbol: str) -> List[str]:
     return [last]
 
 
+UTF8_NAMES = frozenset({"utf-8", "utf_8", "utf8", "u8", "utf", "cp65001", "utf-8-sig"})
+
+
 def unchanged_tree(old: bytes, new: bytes) -> str:
-    """`unchanged` when the old and new source bytes, read as UTF-8, parse to the same syntax tree (without positions
-    or type comments, which run nothing), else `changed`."""
+    """`unchanged` when the old and new source bytes are the same program, `changed` when they are not, or why they
+    cannot be compared. Each is decoded exactly as Python decodes source (`tokenize.detect_encoding`, which reads a
+    PEP 263 coding cookie and a UTF-8 BOM), and the syntax trees of the decoded texts are compared, without positions
+    or type comments, which run nothing. A text that does not decode or parse, a coding cookie that names any codec
+    but UTF-8 (whose bytes may read as a comment to one reader and as statements to Python), and an encoding line that
+    the edit changes are not compared."""
+    import io
+    import tokenize
     try:
-        return "unchanged" if ast.dump(ast.parse(old.decode("utf-8"))) == ast.dump(ast.parse(new.decode("utf-8"))) \
-            else "changed"
-    except (SyntaxError, ValueError, RecursionError, UnicodeDecodeError):
-        return "changed"
+        old_codec, _ = tokenize.detect_encoding(io.BytesIO(old).readline)
+        new_codec, _ = tokenize.detect_encoding(io.BytesIO(new).readline)
+    except (SyntaxError, LookupError, UnicodeDecodeError):
+        return "encoding_unreadable"
+    if old_codec.lower() not in UTF8_NAMES or new_codec.lower() not in UTF8_NAMES:
+        return "encoding_not_utf8"
+    if _encoding_lines(old) != _encoding_lines(new):
+        return "encoding_line_changed"
+    try:
+        old_tree = ast.dump(ast.parse(old.decode(old_codec)))
+        new_tree = ast.dump(ast.parse(new.decode(new_codec)))
+    except (SyntaxError, ValueError, RecursionError, UnicodeDecodeError, LookupError):
+        return "changed"                # the general reader decides what a text that does not parse reads
+    return "unchanged" if old_tree == new_tree else "changed"
+
+
+_COOKIE = re.compile(rb"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
+
+
+def _encoding_lines(source: bytes) -> Tuple[Any, ...]:
+    """What declares a source encoding: a UTF-8 BOM, and a PEP 263 coding cookie on either of the first two lines
+    (the cookie as written, on the line it is on)."""
+    head = source.split(b"\n", 2)[:2]
+    cookies = tuple(m.group(1) if m else None for m in (_COOKIE.match(line) for line in head))
+    return (source[:3] == b"\xef\xbb\xbf",) + cookies + (None,) * (2 - len(cookies))
 
 
 def index_digest(pairs: Iterable[Tuple[str, str]]) -> str:
@@ -1214,12 +1245,15 @@ class ContextCloudZones:
             self._because("no_edit_text")
             return "unknown", True, 0, MAX_ENGINES, []
         # The two ways an edit reads `none`, and the only two (the owner's decision of 2026-12-06):
-        # 1. The program is unchanged: the old and new texts parse to equal syntax
-        #    trees, so nothing that runs can differ (`unchanged_tree`).
+        # 1. The program is unchanged: the old and new bytes decode, as Python decodes source, to texts whose syntax
+        #    trees are equal, so nothing that runs can differ (`unchanged_tree`).
         unchanged = unchanged_tree(content, edited.encode("utf-8"))
         if unchanged == "unchanged":
             self._unchanged = True      # no engine is asked and no requirement of engines applies
             return "none", True, 0, 0, []
+        if unchanged != "changed":
+            self._because("source_encoding", unchanged)
+            return "unknown", True, 0, MAX_ENGINES, []
         try:
             reading = editreach.read_edit(content.decode("utf-8"), edited, module, rel.endswith("__init__.py"))
         except (SyntaxError, ValueError, RecursionError, UnicodeDecodeError):
