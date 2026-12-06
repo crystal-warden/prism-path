@@ -51,6 +51,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 from prismpath.agent import classifier, commands, controls as controls_module, decider as decider_module, egress, egress_policy, hook_client, local_route, sandbox_exec, sandbox_hook
 from prismpath.agent.profile import Profile, ProfileError, compile_profile
+from prismpath.onion.bwrap import empty_env
 
 STAGE_BASE = "/var/tmp"
 HOME_IN = "/home/agent"
@@ -279,7 +280,7 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
         read_fd, write_fd = os.pipe()
         argv = [argv[0], "--info-fd", str(write_fd), *argv[1:]]
         try:
-            proc = subprocess.Popen(argv, pass_fds=(write_fd,), start_new_session=True)
+            proc = subprocess.Popen(argv, pass_fds=(write_fd,), start_new_session=True, env=empty_env())
         except OSError as exc:
             raise LaunchError(f"{sandbox_exec.BWRAP} could not be started: {exc}") from exc
         finally:
