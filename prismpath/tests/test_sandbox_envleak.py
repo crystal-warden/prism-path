@@ -163,26 +163,27 @@ def test_caller_env_does_not_leak_into_bwrap_proc_environ(monkeypatch, capsys):
         for key, value in EXPECTED_PROFILE_ENV.items():
             assert cli_data["env"].get(key) == value
 
-        # 4. prismpath.agent.launcher.launch(...) outer sandbox
-        (ws / "probe_launcher.py").write_text(LAUNCHER_SCRIPT, encoding="utf-8")
-        launch_rc = launcher.launch(
-            ["/usr/bin/python3", "probe_launcher.py"],
-            str(ws),
-            stage_base=str(stages),
-            hook="true",
-            egress_settings=launcher.EgressSettings(decider=egress.refuse_all),
-            confinement=launcher.Confinement(env=(("PP_PROFILE_KEPT", "kept-value"),)),
-        )
-        assert launch_rc == 0
-        launch_data = json.loads((ws / "envleak_out.json").read_text(encoding="utf-8"))
-        _assert_no_decoy(launch_data, "launcher.launch")
-        assert launch_data["env"].get("HOME") == launcher.HOME_IN
-        assert launch_data["env"].get("CLAUDE_CONFIG_DIR") == launcher.CONFIG_IN
-        assert launch_data["env"].get("PATH") == "/usr/bin:/bin"
-        assert launch_data["env"].get("HTTPS_PROXY") == f"http://127.0.0.1:{sandbox_exec.PROXY_PORT}"
-        assert launch_data["env"].get("PP_PROFILE_KEPT") == "kept-value"
-        for key, value in launcher.AGENT_ENV:
-            assert launch_data["env"].get(key) == value
+        # 4. prismpath.agent.launcher.launch(...) outer sandbox, where its socat relay exists (as needs_socat)
+        if os.access(sandbox_exec.RELAY, os.X_OK):
+            (ws / "probe_launcher.py").write_text(LAUNCHER_SCRIPT, encoding="utf-8")
+            launch_rc = launcher.launch(
+                ["/usr/bin/python3", "probe_launcher.py"],
+                str(ws),
+                stage_base=str(stages),
+                hook="true",
+                egress_settings=launcher.EgressSettings(decider=egress.refuse_all),
+                confinement=launcher.Confinement(env=(("PP_PROFILE_KEPT", "kept-value"),)),
+            )
+            assert launch_rc == 0
+            launch_data = json.loads((ws / "envleak_out.json").read_text(encoding="utf-8"))
+            _assert_no_decoy(launch_data, "launcher.launch")
+            assert launch_data["env"].get("HOME") == launcher.HOME_IN
+            assert launch_data["env"].get("CLAUDE_CONFIG_DIR") == launcher.CONFIG_IN
+            assert launch_data["env"].get("PATH") == "/usr/bin:/bin"
+            assert launch_data["env"].get("HTTPS_PROXY") == f"http://127.0.0.1:{sandbox_exec.PROXY_PORT}"
+            assert launch_data["env"].get("PP_PROFILE_KEPT") == "kept-value"
+            for key, value in launcher.AGENT_ENV:
+                assert launch_data["env"].get(key) == value
 
         # 5. prismpath.workers.sandbox.SandboxRunner (prismpath/onion/bwrap.py caller)
         worker_data = worker_sandbox.SandboxRunner(allow_unsandboxed=False)(
