@@ -206,6 +206,10 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
     root = Path(os.path.realpath(workspace))
     if not root.is_dir():
         raise LaunchError(f"the workspace {workspace} is not a directory, so nothing was run")
+    home_dir = Path(home) if home else commands.config_dir()
+    overlap = commands.home_workspace_problem(home_dir, root)
+    if overlap:
+        raise LaunchError(f"{overlap}, so nothing was run")
     model_target = None
     if local_model:
         try:
@@ -220,7 +224,6 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
     gate = None
     follow = None
     zone_paths: Tuple[str, ...] = ()
-    home_dir = Path(home) if home else commands.config_dir()
     if decider is None:
         profile, policy, store = _policy_profile(home_dir, max_processes)
         session = session or f"egress-{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}"
@@ -233,6 +236,8 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
         zone_paths = tuple(getattr(zone_module.information_point(home_dir, policy.image, root), "control_paths", ()))
     else:
         profile = Profile(net="proxy_model", max_processes=max_processes)
+    if profile.host_write:
+        raise LaunchError("the agent sandbox never binds the host filesystem read write, so nothing was run")
     real = resolve_program(command[0])
     inside, program_binds = pin_program(real, profile.ro_mounts)
     settings = commands.merged_settings({}, hook if hook is not None else client_hook_command())

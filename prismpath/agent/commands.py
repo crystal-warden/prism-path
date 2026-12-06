@@ -41,7 +41,8 @@ from prismpath.onion import home as onion_home
 # The home, its keys and its attestation live in the onion (prismpath/onion/home.py), which the gateway reads too.
 # The names stay here for every caller that reads them from the agent's commands.
 from prismpath.onion.home import (AGENT_DIR, ATTESTATION_FILE, KEY_ROLES, LOCAL_KINDS, POLICY_CASE,  # noqa: F401
-                                  POLICY_FILE, RUNS_DIR, AgentError, Committed, config_dir, load_distributed)
+                                  POLICY_FILE, RUNS_DIR, AgentError, Committed, config_dir, home_workspace_problem,
+                                  load_distributed)
 
 HOOK_ERROR = "agent:hook-error"
 SANDBOX_ERROR = "agent:sandbox-unavailable"
@@ -1118,6 +1119,10 @@ def run(program: List[str], workspace: Optional[str] = None, credential: Optiona
     from prismpath.agent import launcher
     if program[:1] == ["--"]:
         program = program[1:]
+    ws = workspace or os.getcwd()
+    overlap = home_workspace_problem(config_dir(), Path(ws))
+    if overlap:
+        raise AgentError(f"{overlap}; nothing was run")
     # the decider decides every tool call with the recorded keys and policy; without them it would refuse each call
     # with cause 126, so say what is missing now and run nothing
     from prismpath.agent.policy import classifier_mismatch
@@ -1158,7 +1163,7 @@ def run(program: List[str], workspace: Optional[str] = None, credential: Optiona
         print(f"note: this run is not covered by the signed policy, since {', '.join(flags)} "
               f"{'is' if len(flags) == 1 else 'are'} not part of it; every receipt of the run is marked with "
               f"{'it' if len(flags) == 1 else 'them'}", file=sys.stderr)
-    return launcher.launch(program, workspace or os.getcwd(), credential=credential, egress_log=egress_log,
+    return launcher.launch(program, ws, credential=credential, egress_log=egress_log,
                            egress_settings=launcher.EgressSettings(**egress_kwargs),
                            confinement=launcher.Confinement(**confinement_kwargs), uncovered=flags)
 
