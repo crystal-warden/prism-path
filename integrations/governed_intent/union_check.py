@@ -25,7 +25,7 @@ only atoms on those fields are `harm_bp >= T_h`, `intent_margin_bp >= T_m`, `sem
 decision is a function of the truth values of its atoms taken in rule order, so two readings that agree on
 every other field and on which side of each of those three atoms they fall are decided identically. The
 classes are represented by the values on each side of the boundary (T_h - 1 and T_h, T_m - 1 and T_m, L
-and "other", N - 1 and N), so 870,912 x 7 x 2 x 2 x 2 x 2 x 2 = 195,084,288 readings cover the whole space. A boundary sweep
+and "other", N - 1 and N), so 2,032,128 x 7 x 2 x 2 x 2 x 2 x 2 = 455,196,672 readings cover the whole space. A boundary sweep
 then decides every value 0..10000 of harm_bp and of intent_margin_bp, and 0..1000 of probing_count, at each of
 the floor's allow rules,
 and the response image is enumerated in full (every harm_bp value, both statuses, two locks).
@@ -137,7 +137,7 @@ def _init():
     _STATE["lock"] = intent_policy.lock_id()
 
 
-ORACLE_BATCH = 16384       # readings per oracle process: one process on all 870,912 holds gigabytes
+ORACLE_BATCH = 16384       # readings per oracle process: one process on all 2,032,128 holds gigabytes
 
 
 def _oracle_verdicts(image: bytes, readings: List[bytes]) -> List[Dict[str, Any]]:
@@ -160,7 +160,7 @@ def _same(lean, mine) -> bool:
 
 
 def check_floor() -> Dict[str, Any]:
-    """Claim 1 and the Lean oracle on every zeroed reading (the floor, 870,912 readings)."""
+    """Claim 1 and the Lean oracle on every zeroed reading (the floor, 2,032,128 readings)."""
     calls, harness, = _STATE["calls"], _STATE["harness"]
     readings, raws, problems = [], [], []
     for floor in floor_space():
