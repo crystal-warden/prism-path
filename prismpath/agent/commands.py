@@ -784,7 +784,7 @@ def _home_control_paths(home: Path, workspace: str) -> Tuple[str, ...]:
     """The PrismPath home as a sandbox control path when it sits inside `workspace`, else empty."""
     from prismpath.agent import controls as controls_module
     home_control = str(home).rstrip("/") + "/"
-    return (home_control,) if controls_module._extra_path(home_control, Path(workspace))[0] is not None else ()
+    return (home_control,) if controls_module.extra_path(home_control, Path(workspace))[0] is not None else ()
 
 
 def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
