@@ -696,15 +696,21 @@ Normatively, as follows.
     every method of a class with a base outside the project that is not a builtin type. Context Cloud also holds every
     function read as a value anywhere in the project, every one a lambda names and every one imported in a class body
     or under another name, since Python can bind a value to a special name the index never sees, and it reads
-    reflection or code run from a string anywhere in the project as `unknown` (`dynamic_code`). A construct, a call of outside
+    reflection or code run from a string anywhere in the project as `unknown` (`dynamic_code`), reaching the builtins module
+    or `sys.modules` under any name among it. It reads a name a text spells as a value. It walks the top level code an
+    import of project code runs, anywhere in a reach, and the body a class statement runs, and a call that looks its
+    function up by name on an object or a module (an attribute, or a name another module binds) may run every function of
+    that last name, since the object may be of another class than the code names or the module replaced. A construct, a call of outside
     or project code, a call of an attribute and a store ask them all forward. Context Cloud holds them all in both
     directions, so a forward `no` also means none of them reaches the protected set. Every unresolved call of the protected
     reach that Context Cloud cannot tie to outside code makes the reverse answer `unknown` (`unnamed_call`), whatever
     its name, since Python can bind any name to a function in ways the index cannot see (a computed `setattr`, an
     import or an assignment expression in a class body, `locals()`, `globals()`, `exec`).
-  - Outside code handed a value may run any method of it. A call of outside code given an argument reads `unknown`
-    (`outside_call`) unless the code is a listed builtin, a method of a builtin type or of a listed module
-    (`editreach.pure`).
+  - Outside code may run any method of a value it is handed or that global state holds, or look a function up by a
+    name in a text. A call of outside code, given an argument or not, reads `unknown` (`outside_call`) unless the code is
+    a listed builtin, a method of a builtin type other than one that looks an attribute up by a name, or of a listed
+    module (`editreach.pure`). The list holds only code read for a call of a plain method of what it is handed, so
+    `input`, `json.load`, `array.array.fromfile` and the like are not on it.
   - These read `unknown`. A forward `no` with an unresolved call in its reach (`unknown_calls_in_reach`). A change
     outside every function. A changed function code runs without naming it. An added reference to a decorated
     function. A call through a value, by a computed name, or of an attribute no function names or a value may be held
@@ -740,10 +746,12 @@ Normatively, as follows.
   override below the class the engine names, or a function of any name bound to the method's name in a way that
   leaves no trace in the index (a computed `setattr`, an import or an assignment expression in a class body, a store
   through `locals()`, a call of `type` with a dict). The point believes a `no` at all, absorbed or not, only with
-  `widening_rules` of at least 5, the version of Context Cloud's rules that walks every target of an engine that names
+  `widening_rules` of at least 6, the version of Context Cloud's rules that walks every target of an engine that names
   several, reads a method target `unknown`, reads every unresolved call of the protected reach as one that may run
-  any function, holds every function read as a value anywhere as implicitly run, and reads reflection or code run
-  from a string anywhere in the project as `unknown` (`dynamic_code`). A `no` below it reads `unknown`, and
+  any function, holds every function read as a value anywhere as implicitly run, reads reflection or code run
+  from a string anywhere in the project as `unknown` (`dynamic_code`), walks the top level code an import runs and
+  every function of the last name a call looks up, and counts every call of outside code that is not pure. A `no`
+  below it reads `unknown`, and
   one cached from older rules is asked again. When the widened reach meets protected code Context Cloud answers `unknown`.
   An engine that names several targets of which some inside the project are not Context Cloud's disagrees in the
   same way on a found path, so a `certain` or `likely` answer with such a call on its path counts it.

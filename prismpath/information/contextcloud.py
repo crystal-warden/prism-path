@@ -74,8 +74,12 @@ MAX_ENGINES = 63
 # unknown call. Version 4 reads an engine's method target as `unknown`, and reads every unknown call of the protected
 # reach that it cannot tie to outside code as one that may run any function. Version 5 also holds every function read
 # as a value anywhere as implicitly run, and reads reflection or code run from a string as `unknown`, since either may
-# bind a special method to a function of another name.
-MIN_WIDENING_RULES = 5
+# bind a special method to a function of another name. Version 5 missed top level code an import runs, a call resolved
+# for certain to one class that runs another class's method, outside code on its pure list that calls a plain method
+# of what it is handed, and a function reached by a name in a text (B-0044). Version 6 walks the first two, keeps such
+# code off the pure list, counts a call of outside code that is not pure whatever it is handed, reads a name a text
+# spells as a value, and reads the builtins module and `sys.modules` under any name as dynamic code.
+MIN_WIDENING_RULES = 6
 EDGE_KEYS = ("caller", "call", "file", "line", "col", "target")
 REQUIRED_CERTAINTIES = ("likely", "certain")      # `policy.cc_required_certainty`, weakest first
 RANK = {"unknown": 0, "likely": 1, "certain": 2}
@@ -123,6 +127,8 @@ UNKNOWN_REASONS = (
     "unknown_calls_in_reach",     # a forward `no` with an unresolved call in its reach
     "unnamed_call",               # the protected reach holds an unresolved call not tied to outside code
     "dynamic_code",               # the project reaches functions by reflection or runs code from a string
+    "name_lookup",                # a call looks its function up by name on an object or module that may be of another
+                                  # class or replaced, and a function of that name reaches it
     "engine_disagreement",        # another engine disagrees
     "engine_agreement",           # fewer engines agree than the policy asks
     "required_certainty",         # an answer weaker than the policy's required certainty
@@ -131,7 +137,7 @@ UNKNOWN_REASONS = (
     "stale_closure",              # a file an answer rests on is not, on the disk, the version the index holds, or a
                                   # Python file of the project's packages is not in the index
     "unsupported_construct",      # the edit holds a node or a name of a kind the reader has no rule for
-    "module_import",              # an import in a function of project code, whose top level code may run for the first time
+    "module_import",              # an import of project code, whose top level code may run for the first time
     "module_value",               # the change hands a project module to code that may look up any function of it
     "no_path",                    # the call writes, and names no path the point could be asked about
     "outside_call",               # the change gives an argument to outside code not known to run only implicitly run
@@ -1374,7 +1380,8 @@ class ContextCloudZones:
                 reason = answer.info.get("reason") if isinstance(answer.info, Mapping) else None
                 self._because(reason if reason in ("timeout", "cc_failed", "unknown_calls_in_reach", "unnamed_call",
                                                    "engine_disagreement", "special_method", "outside_call", "dynamic_code",
-                                                   "function_value") else "cc_unknown", *query)
+                                                   "function_value", "module_import", "name_lookup") else "cc_unknown",
+                              *query)
             capped.append((certainty, answer))
         # what the protected reach calls through: a function handed on, or an attribute stored, may be what it runs
         profile = [a for (n, d), a in answers.items() if d in (REVERSE, ADDED) and a.settled

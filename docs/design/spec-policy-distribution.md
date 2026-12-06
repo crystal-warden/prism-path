@@ -2474,11 +2474,17 @@ outside the project that is not a builtin type. Context Cloud also holds every f
 the project, every one a lambda names and every one imported in a class body or under another name, since Python can
 bind a value to a special name the index never sees (a computed `setattr`, `globals()`, `locals()`, an assignment
 expression in a class body, a dict handed to `type`). Reflection or code run from a string anywhere in the project
-(`exec`, `eval`, `compile`, a computed `getattr`, `globals`, `vars`, `__dict__`, `inspect` and the like) reads
-`unknown` (`dynamic_code`). Context Cloud holds all of them in both directions of the walk, so a
-forward `no` also means no such function reaches the zone. Outside code handed a value may run any method of it, so a
-call of outside code given an argument reads `unknown` unless the code is on a stated list known to run only those
-functions and the functions handed to it. A `none` establishes this much. Every question the rules put was answered
+(`exec`, `eval`, `compile`, a computed `getattr`, `globals`, `vars`, `__dict__`, `inspect`, the builtins module or
+`sys.modules` under any name, and the like) reads `unknown` (`dynamic_code`), and a name a text spells is read as a
+value. An import of project code anywhere in a reach runs that module's top level code, and a class statement runs
+its body, so both are walked. A call that looks its function up by name on an object or a module may run every
+function of that last name, since the object may be of another class than the code names (`__new__`, a metaclass, a
+store into `__class__` or `__bases__`, `cast` or a wrong annotation) or the module replaced in `sys.modules`. Context
+Cloud holds all of them in both directions of the walk, so a
+forward `no` also means no such function reaches the zone. Outside code may run any method of a value it is handed
+or that global state holds, or look a function up by a name in a text, so a call of outside code, given an argument
+or not, reads `unknown` unless the code is on a stated list known to run only those functions and the functions
+handed to it, read for a call of a plain method of what it is handed (`json.load` and `input` are not on it). A `none` establishes this much. Every question the rules put was answered
 `no`, so no call the edit adds or changes, and no function the edit changes, reaches the zone along a call Context
 Cloud follows, through a function code runs without naming it, through a function handed on as a value it sees, or
 through a name it cannot resolve, while every file those answers rest on is the version the index holds. Every other
