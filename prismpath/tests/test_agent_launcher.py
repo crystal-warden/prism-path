@@ -104,12 +104,13 @@ def _make_ca(directory: Path):
 def agent_home(tmp_path_factory):
     """A recorded policy (keys, starter, attestation) in a home of its own, so `launch` never reads the real one."""
     home = tmp_path_factory.mktemp("agent-home")
+    project = tmp_path_factory.mktemp("agent-project")
     saved = {k: os.environ.get(k) for k in ("HOME", "XDG_CONFIG_HOME", "APPDATA")}
     os.environ["HOME"] = str(home)
     os.environ.pop("XDG_CONFIG_HOME", None)
     os.environ.pop("APPDATA", None)
     try:
-        assert commands.init(home, yes=True, as_json=False, out=open(os.devnull, "w")) == 0
+        assert commands.init(project, yes=True, as_json=False, out=open(os.devnull, "w")) == 0
         yield home
     finally:
         for key, value in saved.items():

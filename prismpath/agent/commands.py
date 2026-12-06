@@ -208,6 +208,9 @@ def follow(project: Path, stream: str, anchor: Optional[Path], fingerprint: Opti
     from prismpath.ledgers import root_statement
     out = out or sys.stdout
     home = config_dir()
+    overlap = home_workspace_problem(home, Path(project))
+    if overlap:
+        raise AgentError(f"{overlap}; nothing was changed")
     _make_dir(home)
     if any(path.exists() for path in key_paths(home, "authority")):
         raise AgentError(f"{home} holds an authority key; a home that follows a stream holds none, so move it aside")
@@ -422,6 +425,9 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
     is made before anything in the home is written, so a refused `init` changes nothing."""
     out = out or sys.stdout
     home = config_dir()
+    overlap = home_workspace_problem(home, Path(project))
+    if overlap:
+        raise AgentError(f"{overlap}; nothing was changed")
     from prismpath.agent import manifest_home
     from prismpath.agent.policy import DEFAULT_STARTER, STARTERS, Policy, older_starter_of, starter_of, starter_path
     accepted_list = list(accept_loosening or ())
