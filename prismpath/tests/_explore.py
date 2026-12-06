@@ -899,6 +899,10 @@ class Explorer:
             return
 
         ghost.had_record = True
+        if base.startswith("start") and rec.domain != dom_hash(self.kind, dom):
+            # CL4: a start in another domain forgets every set it held, so none of them is held again at its old
+            # `seq` by any later start, one back in the record's own domain included
+            ghost.domgen += 1
         held_keys = set(rec.keys)
         for tag, names in KEYSETS.items():
             ids = {_dist.key_id(n) for n in names}
