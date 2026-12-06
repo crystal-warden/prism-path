@@ -988,6 +988,9 @@ impl<A: Adapter> Pep<A> {
         self.lost = self.installed.load(); // apart from the store Q5 can lose (IS10)
         if self.installed.hold_domain(&install::domain_sha256(self.adapter.qualification().as_ref()), &self.lost) {
             self.lost.clear(); // P4, CL4: a record of another domain holds no set
+            if self.exposed.is_empty() {
+                self.installed.forget_domain()?; // CL4: forgotten on disk too, so no start reads it
+            }
         }
         self.trust = TrustStore::load(&self.trust_path());
         // H3: the counter is kept apart from the floor. One that cannot be read must still never repeat: the PEP

@@ -1474,6 +1474,8 @@ pub struct Installed {
     pub lost_named: [Option<SetDoc>; 3],
     pub staged: BTreeMap<SetKind, InstallSet>,
     pub marks: Marks,
+    /// CL4: `hold_domain` dropped sets or staged statements that `forget_domain` must still write.
+    dropped: bool,
 }
 
 impl Installed {
@@ -1497,6 +1499,7 @@ impl Installed {
             lost_named: [None, None, None],
             staged: BTreeMap::new(),
             marks: Marks::default(),
+            dropped: false,
         }
     }
 
@@ -1718,12 +1721,14 @@ impl Installed {
     /// trust sequence, set sequences and counts, so the provisioning that follows is held to IS6 and K4 as any
     /// provisioning over a held record is. A dropped set is forgotten, its set id too (`applied`), so it comes back
     /// only at a new `seq`, and so is a set `load` found lost (`lost`). A kind the empty set withdrew keeps that
-    /// withdrawal. Nothing is removed from disk. True when the record was dropped here.
+    /// withdrawal. Nothing is written here, so a reader changes nothing on disk. The PEP makes the drop durable with
+    /// `forget_domain`. True when the record was dropped here.
     pub fn hold_domain(&mut self, domain: &Hex64, lost: &[SetKind]) -> bool {
         let Some(record) = self.record.as_mut() else { return false };
         if &record.domain == domain {
             return false;
         }
+        self.dropped = !lost.is_empty() || !self.staged.is_empty() || record.sets.iter().flatten().any(|set| !set.is_empty_set());
         // a ceiling lost already (IS10) stays lost, and so does one held now; a withdrawal cleared the mark
         self.ceiling_lost |= record.sets[SetKind::Ceiling.index()].is_some();
         for kind in SetKind::ALL {
@@ -1735,6 +1740,26 @@ impl Installed {
         (self.record_lost, self.lost_ceiling, self.lost_named) = (true, None, [None, None, None]);
         self.staged.clear();
         true
+    }
+
+    /// CL4 at a start of the PEP after `hold_domain` dropped the record: the drop is made durable, so that no later
+    /// start, one back in the record's own domain included, reads the dropped sets again at their old `seq`. Nothing
+    /// staged is written first, as a provisioning over a record of another domain writes it (CL4), then the record
+    /// without its sets by `save`, whose witness write is the one commit point (SI4). A cut before that write leaves
+    /// the old record, which the next start drops again, and a cut after it the new one. The record keeps its set
+    /// sequences, so the witness floors stay where they are and a dropped set sent again at its old `seq` is
+    /// `dist:seq-replay` (IS6, SI2). The ceiling stays lost by its mark, its sequence above 0 and no set id
+    /// (`named_lost`, SI5, IS10). A record whose sets were dropped already writes nothing. A write that fails is an
+    /// error, so the PEP does not start with the drop in memory only.
+    pub fn forget_domain(&mut self) -> Result<(), HostError> {
+        if !self.record_lost || !self.dropped {
+            return Ok(());
+        }
+        let Some(record) = self.record.clone() else { return Ok(()) };
+        self.clear_staged_only()?;
+        self.save(record)?;
+        (self.record_lost, self.dropped) = (true, false);
+        Ok(())
     }
 
     /// One statement from the first copy whose sealed envelope is the one named, with the signed body hash. The
