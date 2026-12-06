@@ -576,7 +576,13 @@ written `refuse_<code>`) is a flow and parses as one.
 (`prismpath/agent/target.py`): every value a rule names is inside its field's reading domain, every
 declared field is one the agent's classifier reads with the kind it gives it, the required fields are
 declared, every change to a control file and every connection but the model's API is refused, and a
-sandbox profile can be built. docs/guides/writing-agent-rules.md lists the fields and their values.
+sandbox profile can be built. The control files are `.claude/`, `.mcp.json`, `CLAUDE.md`, `CLAUDE.local.md` and
+`AGENTS.md` at any depth, the installed hook program and zone index paths, and the git control paths that change
+which repository, common directory, configuration, object store, hooks, remotes or ancestry git uses (`.git` as a
+file, `.gitmodules`, and `config`, `config.worktree`, `commondir`, `gitdir`, `hooks/`, `info/`, `branches/`,
+`remotes/`, `objects/info/alternates`, `objects/info/http-alternates`, `refs/replace/` and `shallow` under `.git/`,
+`.git/worktrees/*/` and `.git/modules/*/`), while ordinary git data (`objects/`, `refs/`, `index`, `HEAD`, `logs/`)
+stays writable. docs/guides/writing-agent-rules.md lists the fields and their values.
 `--target gateway` runs the gateway's checks (`prismpath/gateway/target.py`): the declared fields are the seven fields
 of the HTTP reading, with `workload` when the policy reads it, each of the kind the reading gives it, every value a rule
 names is one of the reading's classes, and a category that lists values lists the reading's own. `--target cfs` runs the
