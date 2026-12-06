@@ -2151,7 +2151,7 @@ start, at V11, at the sealing tool and at the controller.
 | 346 | An `agent` PEP whose zone protects a function is asked for an Edit to a function the protected one calls, and for an Edit to a function that calls the protected one | `zone_reach` `protected` for both, never `none`, and each escalated by `agent_default` | AF1 | P |
 | 347 | An `agent` PEP whose zone protects a function is asked for an Edit that adds a call to it inside a function that reached nothing before the edit | `zone_reach` `protected` from the edit's own text, never `none`, and escalated | AF1 | P |
 | 348 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` with one unresolved call in its reach | `zone_reach` `unknown`, never `none`, and escalated | AF1 | P |
-| 349 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` and one other engine disagrees with a call in its reach | `zone_reach` and `cc_certainty` `unknown`, `cc_engine_disagreement` 1 with the disagreeing engine in the evidence, and escalated | AF1 | P |
+| 349 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` and one other engine disagrees with a call in its reach, first where the reach widened at the other target is not reported clear of the zone, then where Context Cloud reports the disagreement absorbed | `zone_reach` and `cc_certainty` `unknown`, `cc_engine_disagreement` 1 with the disagreeing engine in the evidence, and escalated, then `none` and allowed with `cc_engine_disagreement` 1 and the engine still in the evidence | AF1 | P |
 | 350 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` with no second engine, under `policy.cc_engine_agreement` 2 and then 1 | `zone_reach` `unknown` and escalated under 2, then `none` and allowed under 1 | AF1 | P |
 | 351 | An `agent` PEP answers `no` for a file from its cache, then the file changes on disk and is not indexed again | `none` from the cache, then `unknown` for the changed file, never the cached `none` | AF1 | P |
 
@@ -2479,14 +2479,20 @@ Cloud follows, through a function code runs without naming it, through a functio
 through a name it cannot resolve, while every file those answers rest on is the version the index holds. Every other
 answer is `unknown`, as for an unresolved call in the reach of a forward `no`, an unresolved call with no usable name in
 the zone's own reach, a construct or call that may run an implicitly run function that reaches the zone, an import in
-a function of project code, a name the index does not hold, an engine that disagrees, a file an answer rests on that
+a function of project code, a name the index does not hold, an engine that disagrees about a call whose other target
+leads the widened reach to the zone, a file an answer rests on that
 changed since it was indexed, and a Python file of the project's packages the index does not hold. These limits remain.
 Data flow is not read. Outside code that keeps a value it was handed and calls it later (a registered handler, an
 `atexit` or signal callback, a weak reference's finalizer) is followed only as far as the function value rule sees.
 Outside code that imports project code on its own is not read. A function held under a field whose name is a method
 of a builtin type is taken to be that method. A module of the stated pure list that the project replaces or patches is
 still taken as pure. Git and the other writers that do not hand the point the new text are not read. Under
-`policy.cc_engine_agreement` of N a `no` needs N engines that agree across its reach. Each `unknown` names its reason on the decision's journal line,
+`policy.cc_engine_agreement` of N a `no` needs N engines that agree across its reach. An engine that names another
+target at a call site of a `no` answer's reach adds that target as one more possible edge. Context Cloud walks on from
+it at `unknown` with the same rules and checks the call sites of the new reach in turn until nothing is added. A
+function outside that final reach reads `no` and one inside it reads `unknown`, so a `none` is sound relative to the
+union of what the engines resolve. Such a disagreement is kept on the journal line and in `cc_engine_disagreement`,
+and an engine counts as agreeing only when it names Context Cloud's target at every call site of the widened reach. Each `unknown` names its reason on the decision's journal line,
 and the line of a `none` records how many questions were asked (`zone_questions`). For section 9.4 and cause 160 the domain of
 `zone_name` is the empty name and every name an `agent.zones` can hold. A rule tests it only for equality
 with one name, and a rule that tests it in any other way, or names a value that is not a name the zone

@@ -727,8 +727,14 @@ Normatively, as follows.
   reading 0 when an older Context Cloud omits the keys or on any error. `cc_engine_disagreement` is `int min=0 max=63`,
   the number of engines other than Context Cloud that disagree with the answer (`engines_disagree`), taking the maximum
   over the answers the change asks for, reading 0 when omitted and 63 as its restrictive value on any error so a failed point never
-  reads as fewer disagreements than it might have. When `cc_engine_disagreement` is above 0, whatever the answer,
-  `cc_certainty` reads `unknown` for the decision and so does `zone_reach`.
+  reads as fewer disagreements than it might have. A disagreement at a call site in the reach of a `no` is one more
+  possible edge. Context Cloud adds the other engine's target there at `unknown`, walks on from it with every rule of
+  the walk, and checks the call sites of the new reach in turn until nothing is added. A `no` that still holds on that
+  widened graph is reported with its disagreements absorbed (`disagreements_absorbed`), and its disagreement no longer
+  makes the answer `unknown` on its own. When the widened reach meets protected code Context Cloud answers `unknown`.
+  When `cc_engine_disagreement` is above 0 for any other answer, `cc_certainty` reads `unknown` for the decision and so
+  does `zone_reach`. `cc_engine_disagreement` counts an absorbed disagreement too, so a rule that asks for 0 still
+  asks for no disagreement at all.
   Neither side is erased: `cc_engine_agreement` and `cc_engine_disagreement` keep their counts, and the point carries
   each disagreeing engine and the edges it disagrees on in its evidence stats so the receipt's journal line records
   them. A requirement of N
@@ -740,7 +746,8 @@ Normatively, as follows.
   The two requirements can only move a reading of `zone_reach` to `unknown`, never to `none`
   (`policy.cc_required_certainty` `certain`: a `likely` answer reads `unknown`; `policy.cc_engine_agreement` above 1:
   any answer, `no` included, reads `unknown` unless Context Cloud reports at least N - 1 agreeing engines, for a `no`
-  across its whole reach). That narrows
+  across its whole widened reach, where an engine agrees only when it answers every call site of that reach with a
+  target Context Cloud names there, so an engine whose disagreement was absorbed never counts as agreeing). That narrows
   the decision only for a policy that treats `zone_reach` `unknown` at least as strictly as `protected`; a policy that
   refuses `protected` and escalates `unknown` is loosened by a stricter requirement, so a release that carries a
   requirement must hold that condition (the dominance check applied to `zone_reach`), and an agent home refuses a

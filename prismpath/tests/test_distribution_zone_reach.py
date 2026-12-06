@@ -2,7 +2,8 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """What reaching a zone means (spec-policy-distribution.md AF1, cases 346 to 351): a change reaches a zone when it can
 alter what the zone's code does, read from the edit itself in both directions, with an unresolved call in a `no`
-answer's reach and any disagreeing engine reading `unknown`, and a requirement of N engines holding a `no` too.
+answer's reach and a disagreeing engine reading `unknown` unless Context Cloud reports the disagreement absorbed by its
+widened walk, and a requirement of N engines holding a `no` too.
 
 Each case runs the Claude Code hook's own function (`claude_code.evaluate`) under `agent_default`, with the agent kind's
 Context Cloud point over the stand-in `contextcloud` and the small index of prismpath/tests/test_zones.py. The edit is
@@ -125,6 +126,25 @@ def test_case_349_a_no_that_another_engine_disagrees_with_reads_unknown(world, d
     assert evidence.readings == {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0,
                                  "cc_engine_disagreement": 1}
     assert evidence.stats["engine_disagreements"] == [{"engine": "pyrefly", "edges": [EDGE]}]
+
+
+def test_case_349_a_no_whose_disagreement_the_widened_walk_absorbed_is_allowed(world, default):
+    """case_349, its second half. Context Cloud walked the other engine's target as one more possible edge until
+    nothing was added and the `no` held, so the disagreement is kept in the evidence and does not force `unknown`."""
+    _project(world)
+    absorbed = world.reaches("no", engines=[{"engine": "pyrefly", "verdict": "disagree", "edges": [EDGE]}],
+                             engines_agree=0, engines_disagree=1)
+    absorbed["payload"]["disagreements_absorbed"] = True
+    world.answer(pkg__a__f=absorbed, back_pkg__a__f=absorbed)
+    hook = _edit(world, "pkg/a.py", "return 1", "return 10")
+    point = _point(world)
+    assert _decide(world, point, hook, default) == ("none", "allow")
+    claude_code.bind_edits(point, hook, claude_code.hook_call(hook, {"CLAUDE_PROJECT_DIR": str(world.project)}))
+    evidence = point.facts(Change(str(world.project / "pkg/a.py"), world.config()), 5.0)
+    assert evidence.readings == {"zone_reach": "none", "cc_certainty": "none", "cc_engine_agreement": 0,
+                                 "cc_engine_disagreement": 1}
+    assert evidence.stats["engine_disagreements"] == [{"engine": "pyrefly", "edges": [EDGE]}]
+    assert _decide(world, _point(world, engine_agreement=2), hook, default) == ("unknown", "escalate")
 
 
 def test_case_350_a_no_with_no_second_engine_needs_the_agreement_the_policy_asks(world, default):
