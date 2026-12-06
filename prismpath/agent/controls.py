@@ -4,9 +4,12 @@
 
 A control path is a file or directory whose content the agent harness reads as instructions or hooks, or that holds a
 fact the policy relies on: the zone index (`.contextcloud/` by default, named by the signed zone file, zones.py), which
-`discover` takes as `extra` and the hook reads off the zone information point's `control_paths`. The fixed ones are `.claude/`,
-`.mcp.json`, every CLAUDE.md, CLAUDE.local.md and AGENTS.md, `.git/config` and `.git/hooks/` (the classifier's
-`CONTROL_NAMES` and walker decide which names count, so this list cannot drift from the hook's own rule). The
+`discover` takes as `extra` and the hook reads off the zone information point's `control_paths`. The fixed ones are `.claude/`, `.mcp.json`, every CLAUDE.md, CLAUDE.local.md and AGENTS.md, `.git` when it is a file
+(a gitdir pointer), `.gitmodules`, and the git control files and trees under `.git/`, `.git/worktrees/*/` and
+`.git/modules/*/` (`config`, `config.worktree`, `commondir`, `gitdir`, `objects/info/alternates`,
+`objects/info/http-alternates`, `shallow`, `hooks/`, `info/`, `branches/`, `remotes/`, `refs/replace/`; the
+classifier's `CONTROL_NAMES`, `GIT_CONTROL_FILES`, `GIT_CONTROL_TREES` and walkers decide which names count, so this
+list cannot drift from the hook's own rule). The
 launcher binds them read only over the writable workspace for the whole run (launcher.prepare_controls), and the per
 call sandbox does so for each call, with bubblewrap by a bind mount and with Landlock by leaving them out of the write
 rules (landlock.py, `workspace_rules`), because a Landlock rule can only add access to a tree, never take it away.
@@ -28,11 +31,22 @@ import stat
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence
 
 from prismpath.agent import classifier
 
 ROOT_CONTROL_NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
+_COMMONDIR_PLACEHOLDERS = (b".\n", b"../..\n")
+
+
+def _removable_file(path: Path) -> bool:
+    """True when `path` is still an empty placeholder or a commondir placeholder PrismPath created."""
+    size = path.stat().st_size
+    if size == 0:
+        return True
+    if path.name == "commondir" and size <= 8:
+        return path.read_bytes() in _COMMONDIR_PLACEHOLDERS
+    return False
 
 
 @dataclass
@@ -46,7 +60,7 @@ class Controls:
     def remove_created(self) -> None:
         for path in self.created_files:
             try:
-                if path.is_file() and not path.is_symlink() and path.stat().st_size == 0:
+                if path.is_file() and not path.is_symlink() and _removable_file(path):
                     path.unlink()
             except OSError:
                 pass
@@ -94,11 +108,18 @@ def _private(directory: Path) -> bool:
 
 def _sweepable(workspace: Path, extra: Sequence[str] = ()) -> set:
     """The only paths a sweep may remove: the control paths `discover` can create at this workspace's root and in its
-    `.git`, whatever a marker says."""
+    `.git` (never `.git` itself), whatever a marker says."""
     root = Path(os.path.realpath(workspace))
-    names = [root / n for n in (".claude", ".mcp.json") + ROOT_CONTROL_NAMES]
+    names = [root / n for n in (".claude", ".mcp.json", ".gitmodules") + ROOT_CONTROL_NAMES]
     named = [Path(os.path.realpath(Path(e.rstrip("/")).parent)) / Path(e.rstrip("/")).name for e in extra]
-    return set(names + named + [root / ".git" / "config", root / ".git" / "hooks"])
+    git_paths: List[Path] = []
+    git_root = root / ".git"
+    gitdirs = [git_root] + [sub for sub, _is_wt in classifier.git_sub_dirs(git_root)]
+    for gitdir in gitdirs:
+        git_paths.extend(gitdir / name for name in classifier.GIT_CONTROL_FILES)
+        git_paths.extend(gitdir / tree for tree in classifier.GIT_CONTROL_TREES)
+        git_paths.extend(gitdir / anc for anc in classifier.GIT_CONTROL_ANCESTORS)
+    return set(names + named + git_paths)
 
 
 def _in(path: Path, allowed: set) -> bool:
@@ -153,11 +174,98 @@ def _write_marker(out: "Controls", workspace: Path, directory: Optional[Path], f
 @dataclass
 class Found:
     """`binds` are the control paths to protect (existing ones and the ones `create_*` would make), `create_files` and
-    `create_dirs` are the root ones that are missing."""
+    `create_dirs` are the root and git ones that are missing, and `seed_bytes` holds non-empty placeholder bytes
+    (`.\\n` for a missing `commondir`, so git keeps working while the bind holds it read only)."""
     binds: List[str] = field(default_factory=list)
     create_files: List[Path] = field(default_factory=list)
     create_dirs: List[Path] = field(default_factory=list)
+    seed_bytes: Dict[Path, bytes] = field(default_factory=dict)
     workspace: str = ""
+
+
+def _discover_gitdir(gitdir: Path, found: Found, is_worktree: bool = False) -> None:
+    """Collect every git control file and tree under `gitdir` (`.git`, a linked worktree, or a submodule gitdir),
+    scheduling missing ones to be materialized so bubblewrap can bind them read only."""
+    def bind(path: Path) -> None:
+        if not path.is_symlink():
+            found.binds.append(str(path))
+
+    def ensure_parent(parent: Path) -> bool:
+        if parent == gitdir:
+            return True
+        if parent.is_symlink():
+            return False
+        if parent.is_dir():
+            return True
+        if os.path.lexists(parent):
+            return False
+        if not ensure_parent(parent.parent):
+            return False
+        if parent not in found.create_dirs:
+            found.create_dirs.append(parent)
+        return True
+
+    def ensure_file(rel: str, seed: Optional[bytes] = None) -> None:
+        path = gitdir / rel
+        if path.is_symlink():
+            return
+        if not os.path.lexists(path):
+            if not ensure_parent(path.parent):
+                return
+            if path not in found.create_files:
+                found.create_files.append(path)
+            if seed is not None:
+                found.seed_bytes[path] = seed
+        bind(path)
+
+    def ensure_dir(rel: str) -> None:
+        path = gitdir / rel
+        if path.is_symlink():
+            return
+        if not os.path.lexists(path):
+            if not ensure_parent(path.parent):
+                return
+            if path not in found.create_dirs:
+                found.create_dirs.append(path)
+        bind(path)
+
+    for name in classifier.GIT_CONTROL_FILES:
+        if name == "gitdir" and not is_worktree and not os.path.lexists(gitdir / name):
+            continue        # `gitdir` lives in linked worktrees; protect in main `.git` only if already present
+        if is_worktree and name.startswith("objects/") and not (gitdir / "objects").is_dir():
+            continue        # linked worktrees share the common object store
+        seed = (b"../..\n" if is_worktree else b".\n") if name == "commondir" else None
+        ensure_file(name, seed=seed)
+
+    for tree in classifier.GIT_CONTROL_TREES:
+        if is_worktree and tree.startswith("refs/") and not (gitdir / "refs").is_dir():
+            continue
+        ensure_dir(tree)
+
+    if not is_worktree:
+        worktrees = gitdir / "worktrees"
+        if not os.path.lexists(worktrees):
+            ensure_dir("worktrees")
+        elif worktrees.is_dir() and not worktrees.is_symlink():
+            wt_dirs = [p for p in sorted(worktrees.iterdir(), key=lambda p: p.name)
+                       if p.is_dir() and not p.is_symlink()]
+            if not wt_dirs:
+                bind(worktrees)
+            else:
+                for wt in wt_dirs:
+                    _discover_gitdir(wt, found, is_worktree=True)
+
+        modules = gitdir / "modules"
+        if not os.path.lexists(modules):
+            ensure_dir("modules")
+        elif modules.is_dir() and not modules.is_symlink():
+            sub_mods = [sub for sub, is_wt in classifier.git_sub_dirs(gitdir)
+                        if not is_wt and str(sub).startswith(str(modules).rstrip("/") + "/")]
+            if not sub_mods:
+                bind(modules)
+            else:
+                for sub in sub_mods:
+                    _discover_gitdir(sub, found, is_worktree=False)
 
 
 def _extra_path(named: str, workspace: Path):
@@ -190,13 +298,20 @@ def discover(workspace: Path, extra: Sequence[str] = ()) -> Found:
             (found.create_dirs if name == ".claude" else found.create_files).append(path)
             existing[classifier.fold(name)] = name
         bind(workspace / existing[classifier.fold(name)])
-    git = workspace / ".git"
-    if git.is_dir() and not git.is_symlink():
-        for name, files in (("config", found.create_files), ("hooks", found.create_dirs)):
-            path = git / name
-            if not path.exists() and not path.is_symlink():
-                files.append(path)
-            bind(path)
+    git_name = existing.get(".git")
+    git = (workspace / git_name) if git_name else (workspace / ".git")
+    if git_name and not git.is_symlink() and (git.is_dir() or git.is_file()):
+        if ".gitmodules" not in existing:
+            gm = workspace / ".gitmodules"
+            found.create_files.append(gm)
+            existing[".gitmodules"] = ".gitmodules"
+        bind(workspace / existing[".gitmodules"])
+        if git.is_file():
+            bind(git)
+        else:
+            _discover_gitdir(git, found, is_worktree=False)
+    elif ".gitmodules" in existing:
+        bind(workspace / existing[".gitmodules"])
     for named in extra:
         path, parent = _extra_path(named, workspace)
         if path is None:
@@ -215,21 +330,29 @@ def discover(workspace: Path, extra: Sequence[str] = ()) -> Found:
 
 
 def materialize(found: Found, out: Controls, directory: Optional[Path] = None) -> Controls:
-    """Create what `found` says is missing (empty), so that it can be bound, and record it in `out` as it goes.
-    The marker is written before the creating, so that a crash cannot lose what was made."""
+    """Create what `found` says is missing (empty, or `seed_bytes`), so that it can be bound, and record it in `out`
+    as it goes. The marker is written before the creating, so that a crash cannot lose what was made."""
+    planned_dirs: List[Path] = []
+    will_exist = set()
+    for p in found.create_dirs:
+        if p.parent.is_dir() or p.parent in will_exist:
+            planned_dirs.append(p)
+            will_exist.add(p)
+    planned_files = [p for p in found.create_files if p.parent.is_dir() or p.parent in will_exist]
     workspace = Path(found.workspace) if found.workspace else None
-    if workspace is not None:
-        files = [p for p in found.create_files if p.parent.is_dir()]
-        dirs = [p for p in found.create_dirs if p.parent.is_dir()]
-        if files or dirs:
-            _write_marker(out, workspace, directory, files, dirs)
-    for path in found.create_dirs:
+    if workspace is not None and (planned_files or planned_dirs):
+        _write_marker(out, workspace, directory, planned_files, planned_dirs)
+    for path in planned_dirs:
         if path.parent.is_dir():
             path.mkdir(exist_ok=True)
             out.created_dirs.append(path)
-    for path in found.create_files:
+    for path in planned_files:
         if path.parent.is_dir():
-            path.touch()
+            seed = found.seed_bytes.get(path)
+            if seed is not None:
+                path.write_bytes(seed)
+            else:
+                path.touch()
             out.created_files.append(path)
     out.binds = list(found.binds)
     return out
