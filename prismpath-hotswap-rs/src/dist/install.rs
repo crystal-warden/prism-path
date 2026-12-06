@@ -1476,6 +1476,10 @@ pub struct Installed {
     pub marks: Marks,
     /// CL4: `hold_domain` dropped sets or staged statements that `forget_domain` must still write.
     dropped: bool,
+    /// SI4: the digest of the record a start takes now, None before any load, and the bytes of each copy the last load
+    /// read, by path.
+    on_disk: Option<Option<Hex64>>,
+    copies: Vec<(String, Vec<u8>)>,
 }
 
 impl Installed {
@@ -1500,6 +1504,8 @@ impl Installed {
             staged: BTreeMap::new(),
             marks: Marks::default(),
             dropped: false,
+            on_disk: None,
+            copies: Vec::new(),
         }
     }
 
@@ -1670,18 +1676,20 @@ impl Installed {
         }
         let mut taken: Option<Hex64> = None;
         let mut read = None;
-        for path in self.record_paths() {
-            let Ok(raw) = std::fs::read(&path) else { continue };
-            let digest = Hex64::of(&raw);
+        self.copies =
+            self.record_paths().into_iter().filter_map(|path| std::fs::read(&path).ok().map(|raw| (path, raw))).collect();
+        for (_, raw) in &self.copies {
+            let digest = Hex64::of(raw);
             if self.witness.is_some() && !named.contains(&digest) {
                 continue; // SI3: a record the witness does not name is never held
             }
-            if let Ok(parsed) = Record::from_bytes(&raw) {
+            if let Ok(parsed) = Record::from_bytes(raw) {
                 read = Some(parsed);
                 taken = Some(digest);
                 break;
             }
         }
+        self.on_disk = Some(taken.clone());
         let Some((mut record, named_sets)) = read else {
             self.record_lost = self.marks.install
                 || self.record_paths().iter().any(|path| std::path::Path::new(path).exists())
@@ -1745,11 +1753,12 @@ impl Installed {
     /// CL4 at a start of the PEP after `hold_domain` dropped the record: the drop is made durable, so that no later
     /// start, one back in the record's own domain included, reads the dropped sets again at their old `seq`. Nothing
     /// staged is written first, as a provisioning over a record of another domain writes it (CL4), then the record
-    /// without its sets by `save`, whose witness write is the one commit point (SI4). A cut before that write leaves
-    /// the old record, which the next start drops again, and a cut after it the new one. The record keeps its set
-    /// sequences, so the witness floors stay where they are and a dropped set sent again at its old `seq` is
-    /// `dist:seq-replay` (IS6, SI2). The ceiling stays lost by its mark, its sequence above 0 and no set id
-    /// (`named_lost`, SI5, IS10). A record whose sets were dropped already writes nothing. A write that fails is an
+    /// without its sets. The commit point is the first copy of the record (SI4): a cut before it leaves the old record,
+    /// which the next start drops again, and a cut after it the new one, whose second copy the next start writes
+    /// (`settle_copies`). An owed event of a set the record no longer holds is dropped (SI8, `save_provisioned`). The
+    /// record keeps its set sequences, so the witness floors stay where they are and a dropped set sent again at its
+    /// old `seq` is `dist:seq-replay` (IS6, SI2). The ceiling stays lost by its mark, its sequence above 0 and no set
+    /// id (`named_lost`, SI5, IS10). A record whose sets were dropped already writes nothing. A write that fails is an
     /// error, so the PEP does not start with the drop in memory only.
     pub fn forget_domain(&mut self) -> Result<(), HostError> {
         if !self.record_lost || !self.dropped {
@@ -1757,9 +1766,41 @@ impl Installed {
         }
         let Some(record) = self.record.clone() else { return Ok(()) };
         self.clear_staged_only()?;
-        self.save(record)?;
+        self.save_provisioned(record)?; // SI8: no owed event for a set the record no longer holds
         (self.record_lost, self.dropped) = (true, false);
         Ok(())
+    }
+
+    /// SI4 at a start of the PEP: a write of the record that a cut or a failed write ended after its first copy is
+    /// finished, so no copy and no `prior` the witness names outlives the start. When the record taken is the
+    /// witness's `record` and `prior` is named or a copy differs, every copy that differs is written with it and then
+    /// `prior` is cleared, so a later loss of the first copy never brings back the record the write replaced (CL4,
+    /// IS10). A record taken as the witness's `prior` is a write that never reached a copy, and the next write names it
+    /// as the one it replaces (`on_disk`). A reader writes nothing.
+    pub fn settle_copies(&mut self) -> Result<(), HostError> {
+        let (Some(_), Some(witness), Some(Some(taken))) = (&self.signer, self.witness.clone(), self.on_disk.clone())
+        else {
+            return Ok(());
+        };
+        if self.record.is_none() || witness.record.as_ref() != Some(&taken) {
+            return Ok(());
+        }
+        let Some(raw) = self.copies.iter().find(|(_, raw)| Hex64::of(raw) == taken).map(|(_, raw)| raw.clone()) else {
+            return Ok(());
+        };
+        let paths = self.record_paths();
+        let same = paths.iter().all(|path| self.copies.iter().any(|(at, data)| at == path && *data == raw));
+        if witness.prior.is_none() && same {
+            return Ok(());
+        }
+        for path in paths {
+            if !self.copies.iter().any(|(at, data)| *at == path && *data == raw) {
+                write(&path, &raw)?;
+                self.copies.retain(|(at, _)| *at != path);
+                self.copies.push((path, raw.clone()));
+            }
+        }
+        self.write_witness(WitnessPatch { prior: Some(None), ..WitnessPatch::default() })
     }
 
     /// One statement from the first copy whose sealed envelope is the one named, with the signed body hash. The
@@ -1942,10 +1983,15 @@ impl Installed {
         }
         let raw = codec::to_bytes(&doc).map_err(|error| HostError::Canonical(format!("install record: {error}")))?;
         let digest = Hex64::of(&raw);
-        let old = self.witness.as_ref().and_then(|witness| witness.record.clone());
+        // SI4: the record this write replaces is the one on disk, which a start takes first, and not a record the
+        // witness names that a cut kept from the disk
+        let old = match &self.on_disk {
+            Some(on_disk) => on_disk.clone(),
+            None => self.witness.as_ref().and_then(|witness| witness.record.clone()),
+        };
         let prior = old.filter(|old| *old != digest);
         self.write_witness(WitnessPatch {
-            record: Some(Some(digest)),
+            record: Some(Some(digest.clone())),
             prior: Some(prior),
             floors: Some(Floors { sets: record.seqs, trust: record.trust_seq }),
             owed: Some(owing.clone()),
@@ -1953,6 +1999,7 @@ impl Installed {
         })?;
         for path in self.record_paths() {
             write(&path, &raw)?;
+            self.on_disk = Some(Some(digest.clone())); // a start takes this copy first from now on
         }
         if named[SetKind::Ceiling.index()].is_none() {
             self.lost_ceiling = None;
@@ -2007,7 +2054,10 @@ impl Installed {
 
     /// A provisioning that leaves no install part: nothing is held, and the marks and floors stay (IS9, SI2, SI4).
     pub fn clear(&mut self) -> Result<(), HostError> {
-        let old = self.witness.as_ref().and_then(|witness| witness.record.clone());
+        let old = match &self.on_disk {
+            Some(on_disk) => on_disk.clone(),
+            None => self.witness.as_ref().and_then(|witness| witness.record.clone()),
+        };
         self.write_witness(WitnessPatch {
             record: Some(None),
             prior: Some(old),
@@ -2025,6 +2075,7 @@ impl Installed {
         self.lost_named = [None, None, None];
         self.staged.clear();
         self.owed.clear();
+        self.on_disk = Some(None);
         let _ = self.write_witness(WitnessPatch { prior: Some(None), ..WitnessPatch::default() });
         self.keep();
         Ok(())

@@ -1189,6 +1189,111 @@ fn case_353_a_cut_at_any_write_of_the_start_in_another_domain_leaves_the_old_rec
     assert!(seen.contains(&old) && seen.last() == Some(&new), "{seen:?}");
 }
 
+/// The start of `point`'s PEP built with another domain, with a write failed or cut as armed before it: whether it
+/// started, and whether an armed failure never came.
+fn start_in_another_domain(point: &Installer, cut: Option<usize>, fail: Option<(&str, usize)>) -> (bool, bool) {
+    use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
+    if let Some(nth) = cut {
+        install::fault::cut(nth);
+    }
+    if let Some((suffix, nth)) = fail {
+        install::fault::fail_write(suffix, nth);
+    }
+    let dir = point.state_dir();
+    let host = prismpath_hotswap_rs::host::PolicyHost::new(dir.to_str().unwrap(), Vec::new(), other_qualification(1),
+                                                             Vec::new()).unwrap();
+    let started = Pep::with_install_copy(dir.to_str().unwrap(), HostAdapter::new(host), point.key.clone(),
+                                         clock_of(&point.now), REFUSE, true, None).is_ok();
+    let armed = install::fault::pending();
+    install::fault::fail_write("\0never-match", usize::MAX);
+    install::fault::restore();
+    (started, armed)
+}
+
+/// case_353: CL4, IS10, SI4, a cut between the two record copies, the `host` half. The start in another domain of the
+/// PEP of case 353 fails, or is cut, at every count of its writes in turn, among them the one between the first copy
+/// of the record and the second. The PEP then starts built with its own domain, starts again, loses the first copy of
+/// its record and starts once more. No start after one that held neither set holds an old set again, and no ceiling
+/// comes back unless a start held it with nothing lost from the first.
+#[test]
+fn case_353_a_cut_between_the_record_copies_never_brings_the_forgotten_sets_back() {
+    for cut in [false, true] {
+        for nth in 1usize..=14 {
+            let mut point = held_for_353(&format!("353_copies_{cut}_{nth}"));
+            if cut {
+                start_in_another_domain(&point, Some(nth), None);
+            } else {
+                start_in_another_domain(&point, None, Some(("", nth)));
+            }
+            point.reopen();
+            let first = (point.held(CEILING).is_some(), point.held(FALLBACK).is_some(), point.pep.installed.ceiling_lost);
+            assert!(first == (true, true, false) || first == (false, false, true), "{cut} {nth}: {first:?}");
+            point.reopen();
+            std::fs::remove_file(point.dist().join("install").join("record.json")).unwrap();
+            point.reopen();
+            let after = (point.held(CEILING).is_some(), point.held(FALLBACK).is_some(), point.pep.installed.ceiling_lost);
+            assert_eq!(after, first, "cut {cut} at write {nth}, then the first copy lost");
+            assert!(!point.pep.installed.record_lost, "cut {cut} at write {nth}");
+        }
+    }
+}
+
+/// case_353: CL4, SI4, a start in another domain tried again while the first copy of the record cannot be written,
+/// the `host` half. Once, twice and three times in a row the start fails at that write. The PEP then starts built
+/// with its own domain and reads its record: it holds both old sets with nothing lost, never a lost record.
+#[test]
+fn case_353_starts_in_another_domain_that_fail_again_and_again_never_lose_the_record() {
+    for tries in 1..=3 {
+        let mut point = held_for_353(&format!("353_tries_{tries}"));
+        for _ in 0..tries {
+            let (started, armed) = start_in_another_domain(&point, None, Some(("install/record.json", 1)));
+            assert!(!started && !armed, "the write of the first copy fails");
+        }
+        point.reopen();
+        assert!(!point.pep.installed.record_lost, "after {tries} failed starts");
+        assert!(point.held(CEILING).is_some() && point.held(FALLBACK).is_some() && !point.pep.installed.ceiling_lost);
+    }
+}
+
+/// case_353: CL4, SI8, the `host` half. A fallback policy at a new `seq` whose apply fails at the first copy of the
+/// record leaves an owed event in the witness for a record that never reached the disk. A start built with the PEP's
+/// own domain makes no event and holds the old fallback policy. A start built with another domain makes no
+/// `install-applied` or `install-widened` either, since the set was never in force and the forget drops it.
+#[test]
+fn case_353_a_start_in_another_domain_makes_no_event_for_a_set_never_in_force() {
+    for other in [false, true] {
+        let mut point = held_for_353(&format!("353_owed_{other}"));
+        install::fault::fail_write("install/record.json", 1);
+        let (sealed, body) = &fallback_set(&image(5), &seq(2))[0];
+        assert!(point.pep.stage(sealed, body).is_err());
+        install::fault::fail_write("\0never-match", usize::MAX);
+        point.pep = if other { open_built_with(&point, other_qualification(1)) } else { point.open().unwrap() };
+        let events: Vec<_> = point.pep.drain().iter().map(|one| point.read(one).event).collect();
+        assert!(!events.iter().any(|event| event.starts_with("install-")), "{other}: {events:?}");
+        if !other {
+            assert_eq!(point.seq_of(FALLBACK), 1);
+        }
+    }
+}
+
+/// case_353: CL4, IS4, the `host` half of the staged statement. A host PEP holds a ceiling and a fallback policy and
+/// has an install change statement of its fallback policy staged. Built with another domain and then with its own, it
+/// holds neither set and nothing staged, and the ceiling is lost.
+#[test]
+fn case_353_a_statement_staged_before_a_start_in_another_domain_is_not_staged_after_it() {
+    let mut point = Installer::with("353_staged", &anchor2(&INSTALL_KEYS, 2, &[], 2), &[], false);
+    ceil(&mut point, &[&narrower_table()]);
+    assert_eq!(point.send(&fallback_set(&image(9), &seq(1))).event, "install-widened");
+    let old = h(&image(9));
+    assert_eq!(point.send(&[install_change(FALLBACK, &narrower_table(), &carried(2, &old), &old)]).event, "staged");
+    assert!(!point.pep.installed.staged.is_empty());
+    point.pep = open_built_with(&point, other_qualification(1));
+    point.reopen();
+    assert!(point.pep.installed.staged.is_empty());
+    assert!(point.held(CEILING).is_none() && point.held(FALLBACK).is_none());
+    assert!(point.pep.installed.ceiling_lost && !point.pep.installed.record_lost);
+}
+
 /// case_322: IS6, IS10, a ceiling after a replacement cut between its mark and its record, the `host` half. A host
 /// PEP replaces its ceiling at a higher seq and is then sent a ceiling whose record cannot be written after its mark
 /// is. At the next start no ceiling is lost, since the record still holds the replacement, and a release inside it
