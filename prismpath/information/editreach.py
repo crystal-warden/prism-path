@@ -639,10 +639,10 @@ def rebinds_itself(tree: ast.AST) -> bool:
     return False
 
 
-def module_bindings(text: str, module: str, package: bool = False) -> "_Module":
-    """What a module's text binds at its top level (`_Module`), for the point to check a name another module defines."""
+def module_bindings(tree: ast.Module, module: str, package: bool = False) -> "_Module":
+    """What a module's tree binds at its top level (`_Module`), for the point to check a name another module defines."""
     parts = module.split(".")
-    return _Module(ast.parse(text), module, parts if package else parts[:-1])
+    return _Module(tree, module, parts if package else parts[:-1])
 
 
 def _bound_names(node: ast.AST, package: List[str]) -> List[str]:
@@ -1023,7 +1023,7 @@ class _Reader:
             r.value_calls.append(type(func).__name__)
 
 
-def _level_bindings(tree: ast.AST, package: List[str]) -> Tuple[Counter, Set[Tuple[str, str]], Set[int]]:
+def level_bindings(tree: ast.AST, package: List[str]) -> Tuple[Counter, Set[Tuple[str, str]], Set[int]]:
     """What the module and its class bodies bind, outside every function: (each def or class as (the dotted path of the
     class body or `` for the module, name) with how many times, every other binding the same way, and the lines of every
     def's decorators, defaults and annotations and every class's decorators, bases and keywords, which run there)."""
@@ -1087,8 +1087,8 @@ def read_edit(old: str, new: str, module: str, package: bool = False) -> EditRea
     # changed decorator, default or annotation of such a def, which runs at import.
     parts = module.split(".")
     package_parts = parts if package else parts[:-1]
-    old_defs, old_others, old_header = _level_bindings(old_tree, package_parts)
-    new_defs, new_others, new_header = _level_bindings(new_tree, package_parts)
+    old_defs, old_others, old_header = level_bindings(old_tree, package_parts)
+    new_defs, new_others, new_header = level_bindings(new_tree, package_parts)
     star = any(isinstance(s, ast.ImportFrom) and any(a.name == "*" for a in s.names) for s in new_tree.body)
     for key in set(old_defs) | set(new_defs):
         if new_defs[key] < old_defs[key]:

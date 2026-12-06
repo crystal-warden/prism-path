@@ -1455,8 +1455,7 @@ class ContextCloudZones:
         tree = facts.sources.tree(file)
         if tree is None:
             return "stale:" + file             # the module on the disk is not the version the index holds
-        mod_parts = module.split(".")
-        top = editreach._Module(tree, module, mod_parts if file.endswith("__init__.py") else mod_parts[:-1])
+        top = editreach.module_bindings(tree, module, file.endswith("__init__.py"))
         if top.star:
             return "its module has a star import or rebinds itself"
         if len(top.bindings.get(rest[0], [])) != 1 or not top.bindings[rest[0]][0].startswith("def:"):
@@ -1465,7 +1464,7 @@ class ContextCloudZones:
         for part in rest[1:]:
             if not isinstance(node, ast.ClassDef):
                 return "not a member of a class"
-            defs, others, _header = editreach._level_bindings(ast.Module(body=node.body, type_ignores=[]), [])
+            defs, others, _header = editreach.level_bindings(ast.Module(body=node.body, type_ignores=[]), [])
             if defs[("", part)] != 1 or ("", part) in others:
                 return "its class binds it more than once or not by a def"
             node = _node_of(ast.Module(body=node.body, type_ignores=[]), [part])
