@@ -248,6 +248,27 @@ for `widening`, a release that allows more than the one it replaces. A change th
 exported as a widening, and neither is the older mark `larger by rule`, which says only that a table
 changed. A 64 bit field above 2^53 - 1 is written as a decimal string.
 
+### OpenSSF Gemara exports
+
+Decision receipts, zone readings, and cause mappings can also be exported as OpenSSF Gemara JSON documents.
+The exporter is read only and never locks, seals, or modifies the run directory or floor log it reads.
+
+```bash
+prismpath dist export --format gemara --run runs/session1 --out gemara/
+prismpath dist export --format gemara --floor-log floor-receipts.jsonl --kind enforcement
+prismpath dist export --format gemara --kind mapping
+```
+
+Each decision receipt becomes an action in a Gemara EnforcementLog. Refusals map to Enforced, owner
+approvals and operator answers map to Tolerated with the exception named, undecidable or unanswered
+escalations map to Undetermined, and allows map to Clear only when every cited assessment passed. Zone and
+information point readings become assessments with evidence in a paired Gemara EvaluationLog, and cause
+codes map to NIST control identifiers from the cause crosswalk in a Gemara MappingDocument.
+
+Gemara marks its EnforcementLog schema as experimental upstream, so its field layout may change in future
+Gemara releases. Because core decision receipts do not carry a per decision clock, the exporter uses the
+signed root statement timestamp on a sealed run or an explicit timestamp flag rather than inventing a time.
+
 ## 7. Revoking and rotating keys
 
 A revocation list replaces the one before it and is applied as soon as a PEP verifies it. `revoke` starts
