@@ -187,38 +187,74 @@ BUILTIN_METHODS = frozenset(n for t in (str, bytes, bytearray, list, dict, set, 
 # `input` reads `sys.stdin`), may run anything.
 PURE_BUILTINS = frozenset({
     "abs", "all", "any", "ascii", "bin", "bool", "bytearray", "bytes", "callable", "chr", "classmethod", "complex",
-    "dict", "divmod", "enumerate", "filter", "float", "format", "frozenset", "hasattr", "hash", "hex", "id", "int", "isinstance", "issubclass", "iter", "len", "list", "map", "max", "memoryview", "min", "next", "object", "oct",
+    "dict", "divmod", "enumerate", "filter", "float", "format", "frozenset", "hasattr", "hash", "hex", "id", "int",
+    "isinstance", "issubclass", "iter", "len", "list", "map", "max", "memoryview", "min", "next", "object", "oct",
     "open", "ord", "pow", "print", "property", "range", "repr", "reversed", "round", "set", "slice", "sorted",
     "staticmethod", "str", "sum", "super", "tuple", "type", "zip", "aiter", "anext",
 })
-# The same list as Context Cloud's (contextcloud/implicit.py), read for a call of a plain method of what each is
-# handed: `input` reads `sys.stdin`, `textwrap`, `copy`, `fractions`, `statistics`, most of `hmac` and of `shlex` and
-# the entries of `NOT_PURE` call one (`json.load` calls `read`), so they are not on it.
+# The same list as Context Cloud's (contextcloud/implicit.py), whose tests run every name of it against probe objects
+# whose plain methods record a call, on the running Python. A name is pure only as a public function or class of a
+# listed module (or a public method of such a class), not a submodule or a private name, and not in `NOT_PURE`.
+# prismpath/tests/test_zone_reach_rules.py keeps these lists equal to a recorded copy of Context Cloud's.
 PURE_MODULES = ("math", "cmath", "re", "string", "os.path", "posixpath", "ntpath", "json", "time", "datetime", "random",
                 "itertools", "functools", "collections", "hashlib", "hmac.compare_digest", "base64", "binascii",
-                "struct", "bisect", "heapq", "decimal", "uuid", "pathlib", "shlex.quote", "shlex.join", "fnmatch",
-                "glob", "keyword", "unicodedata", "zlib", "array", "dataclasses", "enum.auto", "typing.cast",
-                "operator.add", "operator.sub", "operator.mul", "operator.eq", "operator.lt", "operator.itemgetter")
-NOT_PURE = ("json.load", "array.array.fromfile", "base64.encode", "base64.decode", "hashlib.file_digest",
-            "string.capwords", "bisect.insort", "bisect.insort_left", "bisect.insort_right", "functools.singledispatch",
-            "functools.singledispatchmethod", "dataclasses.asdict", "dataclasses.astuple", "uuid.UUID",
-            "pathlib.Path.samefile")
+                "struct", "bisect", "heapq", "decimal", "uuid", "shlex.quote", "shlex.join", "fnmatch", "glob",
+                "keyword", "unicodedata", "zlib", "array", "dataclasses", "enum.auto", "typing.cast", "operator.add",
+                "operator.sub", "operator.mul", "operator.eq", "operator.lt", "operator.itemgetter")
+NOT_PURE = ("json.load", "json.detect_encoding", "json.JSONDecodeError", "json.JSONDecoder", "json.JSONEncoder",
+            "array.array.fromfile", "base64.encode", "base64.decode", "hashlib.file_digest", "string.capwords",
+            "string.Formatter", "string.Template", "re.Scanner", "random.Random", "random.SystemRandom",
+            "bisect.insort", "bisect.insort_left", "bisect.insort_right", "functools.singledispatch",
+            "functools.singledispatchmethod", "functools.update_wrapper", "functools.wraps", "dataclasses.asdict",
+            "dataclasses.astuple", "dataclasses.fields", "dataclasses.replace", "collections.ChainMap",
+            "collections.Counter", "collections.UserDict", "collections.UserList", "collections.UserString",
+            "uuid.UUID")
+# the builtin types whose methods are pure, each held by Context Cloud's probes on a sample value
+BUILTIN_SAMPLES = ("str", "bytes", "bytearray", "list", "dict", "set", "frozenset", "tuple", "int", "float", "complex",
+                   "bool", "object", "range", "slice", "memoryview")
+# a pure call that gives this parameter, or may through `**`, builds the class it names and calls a plain method of it
+CLASS_PARAMETERS = {"json.dumps": "cls", "json.dump": "cls", "json.loads": "cls"}
 # the methods of the builtin types that look an attribute up by a name they are handed
 LOOKUP_METHODS = frozenset({"__getattribute__", "__getattr__"})
-_BUILTIN_TYPES = frozenset(n for n in dir(builtins) if isinstance(getattr(builtins, n), type))
+_MODULE_ENTRIES = frozenset({"os.path"})
+_PUBLIC: Dict[str, frozenset] = {}
+
+
+def public_callables(module: str) -> frozenset:
+    """The public functions and classes of an outside module on the running Python (not its submodules), cached."""
+    if module not in _PUBLIC:
+        import importlib
+        import inspect
+        try:
+            mod = importlib.import_module(module)
+            _PUBLIC[module] = frozenset(n for n in dir(mod) if not n.startswith("_") and callable(getattr(mod, n))
+                                        and not inspect.ismodule(getattr(mod, n)))
+        except Exception:   # noqa: BLE001 - a module this Python lacks names nothing pure
+            _PUBLIC[module] = frozenset()
+    return _PUBLIC[module]
 
 
 def pure(full: str) -> bool:
     """Outside code of the full name `full` runs only implicitly run functions and the functions it is handed."""
     if full.startswith("builtins."):
-        rest = full[len("builtins."):]
-        head = rest.split(".", 1)[0]
-        if "." in rest:
-            return head in _BUILTIN_TYPES and rest.rsplit(".", 1)[-1] not in LOOKUP_METHODS
-        return rest in PURE_BUILTINS
+        rest = full[len("builtins."):].split(".")
+        if len(rest) == 2:
+            return rest[0] in BUILTIN_SAMPLES and rest[1] not in LOOKUP_METHODS
+        return len(rest) == 1 and rest[0] in PURE_BUILTINS
     if any(full == m or full.startswith(m + ".") for m in NOT_PURE):
         return False
-    return any(full == m or full.startswith(m + ".") for m in PURE_MODULES)
+    for m in PURE_MODULES:
+        if full == m or full.startswith(m + "."):
+            name = m.rpartition(".")[2] if "." in m and m not in _MODULE_ENTRIES else ""
+            rest = full[len(m) + 1:].split(".") if full != m else []
+            if name:                    # a single function of a module
+                return not rest
+            if not rest or len(rest) > 2 or any(p.startswith("_") for p in rest):
+                return False
+            return rest[0] in public_callables(m)
+    return False
+
+
 DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -992,12 +1028,22 @@ class _Reader:
         if receiver not in ("own", "value"):
             r.module_stores.append(f"{receiver}.{node.attr}")
 
+    @staticmethod
+    def _given_class(full: str, keywords: Set[Optional[str]]) -> str:
+        """`full`, marked so that no name is pure when the call gives the class parameter of `CLASS_PARAMETERS` or
+        may through `**` (`json.dumps(o, cls=enc)` builds `enc` and calls its `encode`)."""
+        if full in CLASS_PARAMETERS and (CLASS_PARAMETERS[full] in keywords or None in keywords):
+            return full + "#" + CLASS_PARAMETERS[full]
+        return full
+
     def _call(self, node: ast.Call) -> None:
         handed = any(not isinstance(a, ast.Constant) for a in node.args) or \
             any(not isinstance(k.value, ast.Constant) for k in node.keywords)
-        self._callee(node.func, handed, bool(node.args or node.keywords))
+        self._callee(node.func, handed, bool(node.args or node.keywords),
+                     {k.arg for k in node.keywords} & (set(CLASS_PARAMETERS.values()) | {None}))
 
-    def _callee(self, func: ast.AST, handed: bool, given: bool = True) -> None:
+    def _callee(self, func: ast.AST, handed: bool, given: bool = True, keywords: Set[Optional[str]] = frozenset()
+                ) -> None:
         """A call of `func` (a call's target, a decorator, a class's base or keyword), handed values when `handed`."""
         r = self.r
         if isinstance(func, ast.Name):
@@ -1013,12 +1059,12 @@ class _Reader:
             elif kind == "builtin":
                 if handed:
                     r.handed_calls[("name", full)] += 1
-                r.arg_calls[("name", full)] += 1
+                r.arg_calls[("name", self._given_class(full, keywords))] += 1
             else:
                 r.references[("call_name", full)] += 1
                 if handed:
                     r.handed_calls[("name", full)] += 1
-                r.arg_calls[("name", full)] += 1
+                r.arg_calls[("name", self._given_class(full, keywords))] += 1
         elif isinstance(func, ast.Attribute):
             self._attribute(func)
             receiver = self._receiver(func.value)
@@ -1032,7 +1078,7 @@ class _Reader:
                 r.references[("name", full)] += 1
             r.attribute_calls[(receiver, func.attr)] += 1
             r.handed_calls[(receiver, func.attr)] += 1       # the receiver is handed to the method
-            r.arg_calls[(receiver, func.attr)] += 1
+            r.arg_calls[(receiver, self._given_class(f"{receiver}.{func.attr}", keywords).rsplit(".", 1)[-1])] += 1
             if receiver == "own" and self.cls:
                 r.own_calls[(self.cls, func.attr)] += 1
         else:
