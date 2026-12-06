@@ -737,15 +737,15 @@ Normatively, as follows.
   - PrismPath does not allow an edit on Context Cloud's general reading. Each round of review found edits that it
     answers `no` and that do reach protected code, so its `no` is kept as evidence (`cc_certainty` reads `none`, and
     the point's stats say `context_cloud_said`) and `zone_reach` reads `unknown` with the reason
-    `general_none_not_trusted`. `zone_reach` reads `none` in exactly two ways, named in one place (`_file` in
+    `general_none_not_trusted`. `zone_reach` reads `none` in one way, named in one place (`_file` in
     prismpath/information/contextcloud.py). The edit leaves the source text identical: the old and new bytes, decoded
     as Python decodes source (`tokenize.detect_encoding`, the coding cookie and the BOM), are the same text character
     for character (`identical_source`). Any other difference, a blank line, spacing or a comment included, goes to the
     general reading, since a program can read its own line numbers (a frame, a traceback, `co_firstlineno`) and its
     own text (`open(__file__)`, `inspect`, a parse with type comments). A text whose cookie names any codec but UTF-8,
-    that does not decode, or whose encoding line the edit changes reads `unknown` (`source_identity_unreadable`). Or the edit is confined to the test roots of a held
-    test_roots statement, a hook (`_held_test_roots`) that holds nothing until the contract profiles fill it. Neither
-    asks Context Cloud anything. The journal line of a `none` records how many questions were asked (`zone_questions`).
+    that does not decode, or whose encoding line the edit changes reads `unknown` (`source_identity_unreadable`). It
+    asks Context Cloud nothing. A second way, an edit confined to the test roots of a held test_roots statement
+    (`_held_test_roots`), is parked and gives nothing. The journal line of a `none` records how many questions were asked (`zone_questions`).
   - Each `unknown` carries its reasons from a closed list (`UNKNOWN_REASONS`), with the function and direction asked,
     in the point's stats and on the receipt's journal line (`zone_unknown`).
   - The zone file may hold a contract beside the protected names, signed with them (`agent zones set --contract`,
@@ -755,9 +755,11 @@ Normatively, as follows.
     or unbound statement is not used, so the question is the one without it, and no statement's failure makes the
     reading `none`. test_roots holds only when no production file can read a file under the roots as data (the
     reflection allowlist holds and no production file names an outside name that reaches the file system by a path),
-    else it is unchecked. Under a held `test_roots`, protected behaviour is what the code does when no test runs,
-    Context Cloud's walks drop every test file, and an edit of an indexed file confined to the test roots reads `none`
-    without a question, the only `none` a contract gives.
+    else it is unchecked. Under a held `test_roots`, Context Cloud's walks drop every test file, which changes only the
+    evidence. No contract statement allows an edit today (the owner's decision of 2026-12-06): a review of the held
+    test roots allow found 34 edits under held test roots that changed what protected code returns, because the check
+    rests on what it cannot show (that the index is the program, that a module has one name, that its allowlist reads
+    no file, and how the program is started), so an edit confined to the test roots reads as any other edit does.
     `no_rebinding` is checked and kept and narrows nothing at widening rules version 8.
   - `zone_contract` reads `breaks` for a change that would break a held statement (an import of a test module or a
     test runner, a text that names one, or a name by which the file may read a file, for `test_roots`; reflection, `setattr`, a `global` statement, a second

@@ -14,11 +14,11 @@ caused it, in `stats["unknown_because"]` and `unknown_log` (which the hook puts 
 PrismPath does not allow an edit on Context Cloud's general reading (the owner's decision of 2026-12-06). Each round of
 review found edits that reading answers `no` and that do reach protected code, so a `no` to every question is kept as
 evidence (`cc_certainty` `none`, `stats["context_cloud_said"]`) and `zone_reach` reads `unknown` with the reason
-`general_none_not_trusted`. `zone_reach` reads `none` in exactly two ways, named in one place in `_file`: the source
-text is identical (`identical_source`, which decodes the source as Python does and asks for the same text, since a
-program can read its own line numbers and text), or the edit is confined to the test roots of a held test_roots
-statement (`_held_test_roots`, a hook the contract profiles fill). A `no` rests on every indexed file, since the walk
-reads facts of the whole project. It needs each `no` to carry the digest of every indexed file's path and sha256
+`general_none_not_trusted`. `zone_reach` reads `none` in one way today, named in `_file`: the source text is
+identical (`identical_source`, which decodes the source as Python does and asks for the same text, since a program can
+read its own line numbers and text). The second way, an edit confined to the test roots of a held test_roots statement
+(`_held_test_roots`), is parked and gives nothing, so no contract statement allows an edit. A `no` rests on every
+indexed file, since the walk reads facts of the whole project. It needs each `no` to carry the digest of every indexed file's path and sha256
 that the point's own index gives (`index_digest`), and every indexed file to be, on the disk, the version the index
 holds, checked on every call and never cached.
 
@@ -1375,9 +1375,8 @@ class ContextCloudZones:
         `unknown` and no names whenever the point distrusts its index or program, has a bad requirement, has no
         `host_path`, or the path is not a Python file of the index; the restrictive value on every error. Every
         `unknown` says why in `stats["unknown_because"]` (`UNKNOWN_REASONS`).
-        It also reads `zone_contract` for the path (`contract_of`) and merges its statements into `contract_log`. An
-        edit of an indexed file inside the test roots of a held test_roots that breaks no statement reads `none`
-        without a question (`_held_test_roots`), since it cannot change what production code does."""
+        It also reads `zone_contract` for the path (`contract_of`) and merges its statements into `contract_log`. No
+        contract statement makes an edit read `none` (`_held_test_roots` is parked)."""
         self._contract_text, self._used, self._pending_log = "", set(), None
         self._test_root_edit, self._test_root_globs = False, ()
         self._contract_fact = "unknown" if self.contract else "none"
@@ -1392,8 +1391,8 @@ class ContextCloudZones:
     def _contracts_for(self, rel: str, content: Optional[bytes], edited: Any, started: float, budget: float) -> bool:
         """Read the contract for the change to `rel`: the statements that hold and are bound and that the change does
         not break are the contract each question is asked with (`_contract_text`), and `zone_contract` is read. True
-        when the change is confined to the test roots of a held test_roots it does not break, which `_held_test_roots`
-        reads in `_file`."""
+        when the change is confined to the test roots of a held test_roots it does not break (evidence only:
+        `_held_test_roots` is parked)."""
         if not self.contract:
             return False
         try:
@@ -1592,13 +1591,16 @@ class ContextCloudZones:
         return answer
 
     def _held_test_roots(self, rel: str, reading: "editreach.EditReading") -> bool:
-        """Whether the edit is confined to the test roots of a held `test_roots` statement, the second way an edit
-        reads `none`: Context Cloud reports the statement holds on the index, it is bound (the digest of every indexed
-        file on the disk is the one it was checked on), no protected name lies in the roots, the edited file matches
-        the statement's globs, and the edit adds no witness of the statement (`_contracts_for`, which read this path's
-        contract before `_file`). Nothing else of a contract makes an edit read `none`."""
-        return bool(getattr(self, "_test_root_edit", False)) and \
-            contract_rules.matches(rel, self._test_root_globs or ())
+        """The second way an edit could read `none`: confined to the test roots of a held `test_roots` statement. It is
+        parked (the owner's decision of 2026-12-06) and returns nothing (False), so no contract statement allows an
+        edit. A review of it found 34 edits under held test roots that changed what protected code returns, in nine
+        findings resting on assumptions the check cannot make: that the index is the program (links, ignored, oversize
+        and compiled files, files added later), that a module has one name (a `src` layout, a script's directory,
+        `PYTHONPATH`, a package's `__path__`), that the allowlist reads no file (argparse, warnings, traceback, shlex,
+        platform, logging, the standard streams), and how the program is started, which no code shows. The statement
+        stays checked, signed, bound and kept by its edit side, and `_contracts_for` still records whether an edit is
+        confined to held roots (`_test_root_edit`), which is evidence only."""
+        return False
 
     # --- what the edit puts in question
     def _named(self, name: str, facts: SimpleNamespace) -> set:

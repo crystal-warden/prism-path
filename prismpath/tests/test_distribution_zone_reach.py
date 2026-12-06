@@ -328,11 +328,11 @@ def proj(tmp_path, home, image):  # noqa: F811
     return Project(tmp_path, home, image)
 
 
-def test_case_360_an_edit_to_a_test_file_under_a_held_test_roots_reads_none_and_puts_no_question(proj):
-    """case_360"""
+def test_case_360_an_edit_to_a_test_file_under_a_held_test_roots_reads_unknown_and_is_asked(proj):
+    """case_360. The test roots way is parked (the owner's decision of 2026-12-06): no contract statement allows."""
     result = _contract_decide(proj, "tests/test_app.py", "assert 1", "assert 2")
-    assert (result.reading["zone_reach"], result.reading["zone_contract"]) == ("none", "none")
-    assert result.decision.kind == "allow" and proj.calls() == ["contracts"]
+    assert (result.reading["zone_reach"], result.reading["zone_contract"]) == ("unknown", "none")
+    assert result.decision.kind == "escalate" and result.decision.cause_code == 132
     assert {e["statement"]: e["state"] for e in result.zone_contracts} == {"test_roots": "holds",
                                                                           "no_rebinding": "holds"}
 

@@ -797,6 +797,7 @@ prismpath/tests/fixtures/mcp_fake_server.py
 prismpath/tests/fixtures/ocsf/ocsf-1.10.0-subset.json
 prismpath/tests/fixtures/refactor_golden.json
 prismpath/tests/fixtures/reference_hashes.json
+prismpath/tests/fixtures/test_roots_review_cases.json
 prismpath/tests/test__sandbox_child.py
 prismpath/tests/test_agent_adversary.py
 prismpath/tests/test_agent_claude_code.py
@@ -1050,6 +1051,7 @@ prismpath/tests/test_zone_reach_allowlist.py
 prismpath/tests/test_zone_reach_general_none.py
 prismpath/tests/test_zone_reach_rules.py
 prismpath/tests/test_zone_reach_sound.py
+prismpath/tests/test_zone_test_roots_parked.py
 prismpath/tests/test_zones.py
 prismpath/trail.py
 prismpath/workers/__init__.py

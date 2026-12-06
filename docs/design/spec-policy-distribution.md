@@ -2154,9 +2154,9 @@ start, at V11, at the sealing tool and at the controller.
 | 349 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` and one other engine disagrees with a call in its reach, first where the reach widened at the other target is not reported clear of the zone, then where Context Cloud reports the disagreement absorbed | `zone_reach` and `cc_certainty` `unknown`, `cc_engine_disagreement` 1 with the disagreeing engine in the evidence, and escalated, then `cc_certainty` `none` kept as evidence with `cc_engine_disagreement` 1 and the engine still in the evidence, `zone_reach` `unknown` with `general_none_not_trusted`, and escalated | AF1 | P |
 | 350 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` with no second engine, under `policy.cc_engine_agreement` 2 and then 1 | `zone_reach` `unknown` with `engine_agreement` and escalated under 2, then `zone_reach` `unknown` with `general_none_not_trusted` and escalated under 1 | AF1 | P |
 | 351 | An `agent` PEP answers `no` for a file from its cache, then the file changes on disk and is not indexed again | `none` from the cache, then `unknown` for the changed file, never the cached `none` | AF1 | P |
-| 360 | An `agent` PEP whose zone file holds a `test_roots` that Context Cloud reports holds and that is bound is asked for an Edit to a test file under its globs | `zone_reach` `none` with no question put, and `zone_contract` `none` | AF1 | P |
+| 360 | An `agent` PEP whose zone file holds a `test_roots` that Context Cloud reports holds and that is bound is asked for an Edit to a test file under its globs | `zone_reach` `unknown` and escalated, since no contract statement allows an edit, and `zone_contract` `none` | AF1 | P |
 | 361 | The same PEP is asked for an Edit in production code that adds `import tests.helpers` | `zone_contract` `breaks`, the journal line names `test_roots` as broken by the edit, and every reach question of the edit is asked without it | AF1 | P |
-| 362 | An `agent` PEP whose zone file holds a held `test_roots` asks for a function outside the protected reach whose only unnamed call is in a test | Context Cloud answers `no` reverse, using `test_roots`, and the reading is `none` | AF1 | P |
+| 362 | An `agent` PEP whose zone file holds a held `test_roots` asks for a function outside the protected reach whose only unnamed call is in a test | Context Cloud answers `no` reverse, using `test_roots`, kept as evidence, and the reading is `unknown` (`general_none_not_trusted`) | AF1 | P |
 | 363 | The same with `test_roots` broken by a production import of a test module | `unknown`, exactly the answer without a contract, with the statement named broken on the journal line | AF1 | P |
 | 366 | A held statement whose binding digest no longer matches the disk (a test file changed and not indexed again) | the agnostic answer, the statement named `unbound` and handed to no question | AF1 | P |
 | 367 | A contract naming a statement this Context Cloud does not know | the agnostic answer, the statement named `unchecked` and handed to no question | AF1 | P |
@@ -2544,9 +2544,13 @@ roots is bound once and looked up by name, and it narrows no walk at `widening_r
 reading only when Context Cloud reports it holds on the index the answer comes from, and the digest of every indexed
 file's path and sha256 it is bound to matches the disk on that call. A statement that is broken, unchecked, unknown
 to Context Cloud or unbound is not used, and the question is asked as if it were not there. No statement's failure
-makes a reading `none`. An edit of an indexed file confined to the test roots of a held `test_roots` reads `zone_reach`
-`none` without a question unless it breaks the statement, and that is the only `none` a contract gives: a statement
-that narrows a Context Cloud walk only changes evidence, since a general `none` does not allow an edit. An edit that would break a statement that holds reads `zone_contract`
+makes a reading `none`. No contract statement allows an edit today (the owner's decision of 2026-12-06). A review of the
+held test roots allow found 34 edits under held test roots that changed what protected code returns, because the check
+rests on what it cannot show: that the index is the program (links, ignored, oversize and compiled files, files added
+later), that a module has one name (a `src` layout, a script's directory, `PYTHONPATH`, a package's `__path__`), that
+its allowlist reads no file, and how the program is started, which no code shows. So an edit confined to the test
+roots of a held `test_roots` reads as any other edit does, and a statement that narrows a Context Cloud walk changes
+only evidence, since a general `none` does not allow an edit. An edit that would break a statement that holds reads `zone_contract`
 `breaks`, and its own reach questions are asked without that statement. An edit the point cannot read for that
 purpose (no text, a text that does not parse, a path that is not a Python file) reads `unknown`, and so does every
 change when Context Cloud's check of the statements cannot be had. Every starter asks about both with cause 173

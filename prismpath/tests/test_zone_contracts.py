@@ -275,13 +275,14 @@ def test_no_statements_failure_makes_a_reading_none(proj):
 
 # -- the edit side -----------------------------------------------------------------------------------------------------
 
-def test_an_edit_to_a_test_file_under_a_held_test_roots_reads_none_without_a_question(proj):
+def test_an_edit_to_a_test_file_under_a_held_test_roots_reads_unknown_since_the_test_roots_way_is_parked(proj):
+    """No contract statement allows an edit (the owner's decision of 2026-12-06): the statement holds and the edit is
+    confined to the roots, and the reading is the general one, which does not allow."""
     point = proj.point()
-    evidence = proj.read(point, "tests/test_app.py", "import pkg.secure\n\n\ndef test_run():\n"
-                                                     "    assert pkg.secure.check(1)\n")
-    assert evidence.readings["zone_reach"] == "none" and evidence.readings["zone_contract"] == "none"
-    assert proj.calls() == ["contracts"]                          # no reach question was put
-    # a test file the index does not hold yet is not read by the hook (`_file` needs the indexed version)
+    evidence = proj.read(point, "tests/test_app.py", "def test_run():\n    assert 2\n")
+    assert evidence.readings["zone_reach"] == "unknown" and evidence.readings["zone_contract"] == "none"
+    assert point._test_root_edit is True                          # confined to the held roots: evidence only
+    assert _log(point)["test_roots"]["state"] == "holds"
     new_file = proj.read(point, "tests/test_new.py", "def test_x():\n    pass\n")
     assert new_file.readings["zone_reach"] == "unknown"
 

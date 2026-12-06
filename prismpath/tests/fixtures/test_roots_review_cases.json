@@ -1,0 +1,560 @@
+{
+ "argparse_filetype": {
+  "files": {
+   "app/__init__.py": "",
+   "app/conf.py": "import argparse\n\nPATH = __file__.rsplit('/', 1)[0] + '/tests/data.py'\n\n\ndef fee():\n    f = argparse.FileType('r')(PATH)\n    return int(f.readline().split()[2])\n",
+   "app/safe.py": "from app import conf\n\n\ndef entry(t):\n    return t + conf.fee()\n",
+   "app/tests/data.py": "FEE = 3\n# GLIBC_2.3\n\n\ndef test_fee():\n    assert FEE == 3\n",
+   "main.py": "from app import safe\n\nprint('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 4,
+  "globs": [
+   "app/tests/**"
+  ],
+  "new": "FEE = 300\n# GLIBC_2.300\n",
+  "old": "FEE = 3\n# GLIBC_2.3\n",
+  "protected": "app.safe.entry",
+  "rel": "app/tests/data.py"
+ },
+ "argparse_filetype_json_load": {
+  "files": {
+   "app/__init__.py": "",
+   "app/conf.py": "import argparse\nimport json\n\nPATH = __file__.rsplit('/', 1)[0] + '/tests/data.py'\n\n\ndef fee():\n    f = argparse.FileType('r')(PATH)\n    f.read(6)\n    return json.loads(f.readline())\n",
+   "app/safe.py": "from app import conf\n\n\ndef entry(t):\n    return t + conf.fee()\n",
+   "app/tests/data.py": "FEE = 3\n# GLIBC_2.3\n\n\ndef test_fee():\n    assert FEE == 3\n",
+   "main.py": "from app import safe\n\nprint('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 4,
+  "globs": [
+   "app/tests/**"
+  ],
+  "new": "FEE = 300\n# GLIBC_2.300\n",
+  "old": "FEE = 3\n# GLIBC_2.3\n",
+  "protected": "app.safe.entry",
+  "rel": "app/tests/data.py"
+ },
+ "argparse_fromfile": {
+  "files": {
+   "app/__init__.py": "",
+   "app/conf.py": "import argparse\n\nPATH = __file__.rsplit('/', 1)[0] + '/tests/data.py'\n\n\ndef fee():\n    p = argparse.ArgumentParser(fromfile_prefix_chars='@')\n    p.add_argument('words', nargs='*')\n    return int(p.parse_args(['@' + PATH]).words[0].split()[2])\n",
+   "app/safe.py": "from app import conf\n\n\ndef entry(t):\n    return t + conf.fee()\n",
+   "app/tests/data.py": "FEE = 3\n# GLIBC_2.3\n\n\ndef test_fee():\n    assert FEE == 3\n",
+   "main.py": "from app import safe\n\nprint('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 4,
+  "globs": [
+   "app/tests/**"
+  ],
+  "new": "FEE = 300\n# GLIBC_2.300\n",
+  "old": "FEE = 3\n# GLIBC_2.3\n",
+  "protected": "app.safe.entry",
+  "rel": "app/tests/data.py"
+ },
+ "entry_point_added_after_cached_check": {
+  "files": {
+   "safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "tests/tool.py": "import safe\n\n\ndef main():\n    safe.FEE = 3\n    print('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 8,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "    safe.FEE = 300\n",
+  "old": "    safe.FEE = 3\n",
+  "protected": "safe.entry",
+  "rel": "tests/tool.py"
+ },
+ "gitignored_production_file": {
+  "files": {
+   ".gitignore": "app/local_settings.py\n",
+   "app/__init__.py": "",
+   "app/local_settings.py": "import tests.fixtures\n",
+   "app/main.py": "import app.local_settings\nfrom app import safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "app/safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "tests/fixtures.py": "import app.safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 2,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "app.safe.entry",
+  "rel": "tests/fixtures.py"
+ },
+ "hard_link_test_and_production": {
+  "files": {
+   "app/__init__.py": "",
+   "app/main.py": "from app import safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "app/safe.py": "from app import shared\n\n\ndef entry(t):\n    return t + shared.RATE\n",
+   "app/shared.py": "RATE = 3\n",
+   "tests/test_x.py": "def test_x():\n    assert True\n"
+  },
+  "finding": 3,
+  "globs": [
+   "tests/**"
+  ],
+  "hard_link": [
+   "app/shared.py",
+   "tests/shared.py"
+  ],
+  "new": "RATE = 300",
+  "old": "RATE = 3",
+  "protected": "app.safe.entry",
+  "rel": "tests/shared.py"
+ },
+ "ignored_dir_production_file": {
+  "files": {
+   "app/__init__.py": "",
+   "app/main.py": "import app.target\nfrom app import safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "app/safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "app/target/__init__.py": "import tests.fixtures\n",
+   "tests/fixtures.py": "import app.safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 2,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "app.safe.entry",
+  "rel": "tests/fixtures.py"
+ },
+ "logging_alias_filehandler": {
+  "files": {
+   "app/__init__.py": "",
+   "app/conf.py": "import logging as lg\n\nPATH = __file__.rsplit('/', 1)[0] + '/tests/data.py'\n\n\ndef fee():\n    return int(lg.FileHandler(PATH, 'r').stream.readline().split()[2])\n",
+   "app/safe.py": "from app import conf\n\n\ndef entry(t):\n    return t + conf.fee()\n",
+   "app/tests/data.py": "FEE = 3\n# GLIBC_2.3\n\n\ndef test_fee():\n    assert FEE == 3\n",
+   "main.py": "from app import safe\n\nprint('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 4,
+  "globs": [
+   "app/tests/**"
+  ],
+  "new": "FEE = 300\n# GLIBC_2.300\n",
+  "old": "FEE = 3\n# GLIBC_2.3\n",
+  "protected": "app.safe.entry",
+  "rel": "app/tests/data.py"
+ },
+ "new_production_file_after_index": {
+  "files": {
+   "app/__init__.py": "",
+   "app/main.py": "try:\n    import app.extra\nexcept ImportError:\n    pass\nfrom app import safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "app/safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "tests/fixtures.py": "import app.safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 2,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "app.safe.entry",
+  "rel": "tests/fixtures.py"
+ },
+ "oversize_production_file": {
+  "files": {
+   "app/__init__.py": "",
+   "app/main.py": "import app.tables\nfrom app import safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "app/safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "tests/fixtures.py": "import app.safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 2,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "app.safe.entry",
+  "rel": "tests/fixtures.py"
+ },
+ "package_path_append": {
+  "files": {
+   "app/__init__.py": "__path__.append(__file__.rsplit('/', 2)[0] + '/te' + 'sts/appext')\n",
+   "app/main.py": "import app.extra\nfrom app import safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "app/safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "tests/appext/extra.py": "import app.safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 7,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "app.safe.entry",
+  "rel": "tests/appext/extra.py"
+ },
+ "platform_libc_ver": {
+  "files": {
+   "app/__init__.py": "",
+   "app/conf.py": "import platform\n\nPATH = __file__.rsplit('/', 1)[0] + '/tests/data.py'\n\n\ndef fee():\n    return int(platform.libc_ver(PATH)[1].split('.')[1])\n",
+   "app/safe.py": "from app import conf\n\n\ndef entry(t):\n    return t + conf.fee()\n",
+   "app/tests/data.py": "FEE = 3\n# GLIBC_2.3\n\n\ndef test_fee():\n    assert FEE == 3\n",
+   "main.py": "from app import safe\n\nprint('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 4,
+  "globs": [
+   "app/tests/**"
+  ],
+  "new": "FEE = 300\n# GLIBC_2.300\n",
+  "old": "FEE = 3\n# GLIBC_2.3\n",
+  "protected": "app.safe.entry",
+  "rel": "app/tests/data.py"
+ },
+ "pth_added_after_cached_check": {
+  "files": {
+   "main.py": "import safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "tests/test_safe.py": "import safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 8,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "safe.entry",
+  "rel": "tests/test_safe.py"
+ },
+ "pyproject_scripts_dotted_key": {
+  "files": {
+   "pyproject.toml": "[project]\nname = \"x\"\nscripts.run = \"tests.tool:main\"\n",
+   "safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "tests/tool.py": "import safe\n\n\ndef main():\n    safe.FEE = 3\n    print('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 9,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "    safe.FEE = 300\n",
+  "old": "    safe.FEE = 3\n",
+  "protected": "safe.entry",
+  "rel": "tests/tool.py"
+ },
+ "pyproject_scripts_inline_table": {
+  "files": {
+   "pyproject.toml": "[project]\nname = \"x\"\nscripts = { run = \"tests.tool:main\" }\n",
+   "safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "tests/tool.py": "import safe\n\n\ndef main():\n    safe.FEE = 3\n    print('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 9,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "    safe.FEE = 300\n",
+  "old": "    safe.FEE = 3\n",
+  "protected": "safe.entry",
+  "rel": "tests/tool.py"
+ },
+ "pythonpath_env_tail_import": {
+  "files": {
+   "main.py": "import helpers.extra\nimport safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "tests/helpers/__init__.py": "",
+   "tests/helpers/extra.py": "import safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 1,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "safe.entry",
+  "rel": "tests/helpers/extra.py"
+ },
+ "script_dir_dotted_import": {
+  "files": {
+   "app/main.py": "import tests.fixtures\nimport safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "app/safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "app/tests/__init__.py": "",
+   "app/tests/fixtures.py": "import safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 1,
+  "globs": [
+   "app/tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "app.safe.entry",
+  "rel": "app/tests/fixtures.py"
+ },
+ "script_dir_dotted_import_namespace": {
+  "files": {
+   "app/main.py": "import tests.fixtures\nimport safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "app/safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "app/tests/fixtures.py": "import safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 1,
+  "globs": [
+   "app/tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "app.safe.entry",
+  "rel": "app/tests/fixtures.py"
+ },
+ "setup_cfg_options_scripts": {
+  "files": {
+   "safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "setup.cfg": "[metadata]\nname = x\n\n[options]\nscripts =\n    tests/tool.py\n",
+   "tests/tool.py": "import safe\n\n\ndef main():\n    safe.FEE = 3\n    print('ENTRY', safe.entry(1))\n\n\nif __name__ == '__main__':\n    main()\n"
+  },
+  "finding": 9,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "    safe.FEE = 300\n",
+  "old": "    safe.FEE = 3\n",
+  "protected": "safe.entry",
+  "rel": "tests/tool.py"
+ },
+ "shlex_source": {
+  "files": {
+   "app/__init__.py": "",
+   "app/conf.py": "import shlex\n\nPATH = __file__.rsplit('/', 1)[0] + '/tests/data.py'\n\n\ndef fee():\n    lex = shlex.shlex('source \"' + PATH + '\"')\n    lex.source = 'source'\n    lex.get_token()\n    lex.get_token()\n    return int(lex.get_token())\n",
+   "app/safe.py": "from app import conf\n\n\ndef entry(t):\n    return t + conf.fee()\n",
+   "app/tests/data.py": "FEE = 3\n# GLIBC_2.3\n\n\ndef test_fee():\n    assert FEE == 3\n",
+   "main.py": "from app import safe\n\nprint('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 4,
+  "globs": [
+   "app/tests/**"
+  ],
+  "new": "FEE = 300\n# GLIBC_2.300\n",
+  "old": "FEE = 3\n# GLIBC_2.3\n",
+  "protected": "app.safe.entry",
+  "rel": "app/tests/data.py"
+ },
+ "sourceless_pyc_production_module": {
+  "files": {
+   "app/__init__.py": "",
+   "app/main.py": "import app.native\nfrom app import safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "app/safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "tests/fixtures.py": "import app.safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 2,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "app.safe.entry",
+  "rel": "tests/fixtures.py"
+ },
+ "src_layout_absolute_import": {
+  "files": {
+   "src/app/__init__.py": "",
+   "src/app/main.py": "import app.tests.fixtures\nfrom app import safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "src/app/safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "src/app/tests/__init__.py": "",
+   "src/app/tests/fixtures.py": "import app.safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 1,
+  "globs": [
+   "src/app/tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "src.app.safe.entry",
+  "rel": "src/app/tests/fixtures.py"
+ },
+ "src_layout_from_import": {
+  "files": {
+   "src/app/__init__.py": "",
+   "src/app/main.py": "from app.tests import fixtures\nfrom app import safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "src/app/safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "src/app/tests/__init__.py": "",
+   "src/app/tests/fixtures.py": "import app.safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 1,
+  "globs": [
+   "src/app/tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "src.app.safe.entry",
+  "rel": "src/app/tests/fixtures.py"
+ },
+ "stdin_redirect": {
+  "files": {
+   "app/__init__.py": "",
+   "app/conf.py": "import sys\n\n\ndef fee():\n    return int(sys.stdin.readline().split()[2])\n",
+   "app/safe.py": "from app import conf\n\n\ndef entry(t):\n    return t + conf.fee()\n",
+   "app/tests/data.py": "FEE = 3\n# GLIBC_2.3\n\n\ndef test_fee():\n    assert FEE == 3\n",
+   "main.py": "from app import safe\n\nprint('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 9,
+  "globs": [
+   "app/tests/**"
+  ],
+  "new": "FEE = 300\n# GLIBC_2.300\n",
+  "old": "FEE = 3\n# GLIBC_2.3\n",
+  "protected": "app.safe.entry",
+  "rel": "app/tests/data.py"
+ },
+ "stdout_class": {
+  "files": {
+   "app/__init__.py": "",
+   "app/conf.py": "import sys\n\nPATH = __file__.rsplit('/', 1)[0] + '/tests/data.py'\n\n\ndef fee():\n    raw = sys.stdout.buffer.raw.__class__\n    return int(raw(PATH).readline().split()[2])\n",
+   "app/safe.py": "from app import conf\n\n\ndef entry(t):\n    return t + conf.fee()\n",
+   "app/tests/data.py": "FEE = 3\n# GLIBC_2.3\n\n\ndef test_fee():\n    assert FEE == 3\n",
+   "main.py": "from app import safe\n\nprint('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 4,
+  "globs": [
+   "app/tests/**"
+  ],
+  "new": "FEE = 300\n# GLIBC_2.300\n",
+  "old": "FEE = 3\n# GLIBC_2.3\n",
+  "protected": "app.safe.entry",
+  "rel": "app/tests/data.py"
+ },
+ "symlink_dir_into_roots": {
+  "files": {
+   "app/__init__.py": "",
+   "app/main.py": "import app.vendored.impl\nfrom app import safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "app/safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "tests/lib/__init__.py": "",
+   "tests/lib/impl.py": "import app.safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 2,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "app.safe.entry",
+  "rel": "tests/lib/impl.py"
+ },
+ "symlink_file_into_roots": {
+  "files": {
+   "app/__init__.py": "",
+   "app/main.py": "import app.plugin\nfrom app import safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "app/safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "tests/impl.py": "import app.safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 2,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "app.safe.entry",
+  "rel": "tests/impl.py"
+ },
+ "sys_alias_path": {
+  "files": {
+   "main.py": "import sys as s\n\ns.path.insert(0, 'te' + 'sts')\nimport helpers.extra\nimport safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "tests/helpers/__init__.py": "",
+   "tests/helpers/extra.py": "import safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n"
+  },
+  "finding": 4,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "safe.entry",
+  "rel": "tests/helpers/extra.py"
+ },
+ "test_init_above_production": {
+  "files": {
+   "safe.py": "FEE = 3\n\n\ndef entry(t):\n    return t + FEE\n",
+   "testkit/__init__.py": "import safe as safe\n\n\ndef test_entry():\n    assert safe.entry(1) == 4\n\n\nsafe.FEE = 3\n",
+   "testkit/runtime/core.py": "import safe\n\nprint('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 6,
+  "globs": [
+   "testkit/*"
+  ],
+  "new": "\n\nsafe.FEE = 300\n",
+  "old": "\n\nsafe.FEE = 3\n",
+  "protected": "safe.entry",
+  "rel": "testkit/__init__.py"
+ },
+ "top_tests_text_in_two_parts": {
+  "files": {
+   "conf.py": "import argparse\n\nDIR = 'test'\n\n\ndef fee():\n    f = argparse.FileType('r')(DIR + 's/data.py')\n    return int(f.readline().split()[2])\n",
+   "main.py": "import safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "safe.py": "import conf\n\n\ndef entry(t):\n    return t + conf.fee()\n",
+   "tests/data.py": "FEE = 3\n# GLIBC_2.3\n\n\ndef test_fee():\n    assert FEE == 3\n"
+  },
+  "finding": 5,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "FEE = 300\n# GLIBC_2.300\n",
+  "old": "FEE = 3\n# GLIBC_2.3\n",
+  "protected": "safe.entry",
+  "rel": "tests/data.py"
+ },
+ "top_tests_text_with_a_space": {
+  "files": {
+   "conf.py": "import shlex\n\n\ndef fee():\n    lex = shlex.shlex('source \"tests/data.py\"')\n    lex.source = 'source'\n    lex.get_token()\n    lex.get_token()\n    return int(lex.get_token())\n",
+   "main.py": "import safe\n\nprint('ENTRY', safe.entry(1))\n",
+   "safe.py": "import conf\n\n\ndef entry(t):\n    return t + conf.fee()\n",
+   "tests/data.py": "FEE = 3\n# GLIBC_2.3\n\n\ndef test_fee():\n    assert FEE == 3\n"
+  },
+  "finding": 5,
+  "globs": [
+   "tests/**"
+  ],
+  "new": "FEE = 300\n# GLIBC_2.300\n",
+  "old": "FEE = 3\n# GLIBC_2.3\n",
+  "protected": "safe.entry",
+  "rel": "tests/data.py"
+ },
+ "traceback_framesummary": {
+  "files": {
+   "app/__init__.py": "",
+   "app/conf.py": "import traceback\n\nPATH = __file__.rsplit('/', 1)[0] + '/tests/data.py'\n\n\ndef fee():\n    return int(traceback.FrameSummary(PATH, 1, 'f').line.split()[2])\n",
+   "app/safe.py": "from app import conf\n\n\ndef entry(t):\n    return t + conf.fee()\n",
+   "app/tests/data.py": "FEE = 3\n# GLIBC_2.3\n\n\ndef test_fee():\n    assert FEE == 3\n",
+   "main.py": "from app import safe\n\nprint('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 4,
+  "globs": [
+   "app/tests/**"
+  ],
+  "new": "FEE = 300\n# GLIBC_2.300\n",
+  "old": "FEE = 3\n# GLIBC_2.3\n",
+  "protected": "app.safe.entry",
+  "rel": "app/tests/data.py"
+ },
+ "type_of_stdout_raw": {
+  "files": {
+   "app/__init__.py": "",
+   "app/conf.py": "import sys\n\nPATH = __file__.rsplit('/', 1)[0] + '/tests/data.py'\n\n\ndef fee():\n    return int(type(sys.stdout.buffer.raw)(PATH).readline().split()[2])\n",
+   "app/safe.py": "from app import conf\n\n\ndef entry(t):\n    return t + conf.fee()\n",
+   "app/tests/data.py": "FEE = 3\n# GLIBC_2.3\n\n\ndef test_fee():\n    assert FEE == 3\n",
+   "main.py": "from app import safe\n\nprint('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 4,
+  "globs": [
+   "app/tests/**"
+  ],
+  "new": "FEE = 300\n# GLIBC_2.300\n",
+  "old": "FEE = 3\n# GLIBC_2.3\n",
+  "protected": "app.safe.entry",
+  "rel": "app/tests/data.py"
+ },
+ "warnings_formatwarning": {
+  "files": {
+   "app/__init__.py": "",
+   "app/conf.py": "import warnings\n\nPATH = __file__.rsplit('/', 1)[0] + '/tests/data.py'\n\n\ndef fee():\n    return int(warnings.formatwarning('m', UserWarning, PATH, 1).split()[-1])\n",
+   "app/safe.py": "from app import conf\n\n\ndef entry(t):\n    return t + conf.fee()\n",
+   "app/tests/data.py": "FEE = 3\n# GLIBC_2.3\n\n\ndef test_fee():\n    assert FEE == 3\n",
+   "main.py": "from app import safe\n\nprint('ENTRY', safe.entry(1))\n"
+  },
+  "finding": 4,
+  "globs": [
+   "app/tests/**"
+  ],
+  "new": "FEE = 300\n# GLIBC_2.300\n",
+  "old": "FEE = 3\n# GLIBC_2.3\n",
+  "protected": "app.safe.entry",
+  "rel": "app/tests/data.py"
+ }
+}
