@@ -2418,6 +2418,13 @@ static void pp_open_install(pp_pep_machine *pep) {
         pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_INSTALL_LOST);
         return;
     }
+    /* SI4: the write a cut ended is finished or undone before anything else is written, so no medium keeps an install
+     * part the witness names as its prior and a later write names as its prior the part the store holds. A write that
+     * does not take locks the PEP with dist:save-failed until a start reads the store again */
+    if (pep->settle && d->provisioned && d->setting_reads && d->has_install) {
+        pep->settle = 0;
+        if (pp_persist(pep, PP_PART_INSTALL) != 0) pp_lock_unsaved(pep);
+    }
     if (d->has_install && (!pep->config.has_domain || memcmp(d->install.domain, pep->config.domain_sha256, 32) != 0)) {
         /* P4, CL4: the record is kept in memory without its sets, so the next provisioning is held to IS6 and K4 */
         pep->record_lost = pep->domain_lost = 1;
@@ -2426,6 +2433,15 @@ static void pp_open_install(pp_pep_machine *pep) {
         pep->set_lost[PP_SET_CEILING] = d->install.sets[PP_SET_CEILING].held || pp_ceiling_named_lost(d);
         int dropped = 0;
         for (int k = 0; k < PP_SETS; k++) { /* a dropped set is forgotten, ids and all, and keeps only its seq (IS6) */
+            pp_install_slot *named = &d->install.sets[k];
+            pp_install_set *set = &d->sets[k];
+            if (named->held && set->has_staged && memcmp(set->staged.envelope.envelope_id, named->envelope_id, 32) == 0 &&
+                !(set->has_held && memcmp(set->held.envelope.envelope_id, named->envelope_id, 32) == 0)) {
+                /* an apply cut off between the record and the set part: the statement the record names is held, so
+                 * the set parts written first below keep it, and a cut before the install part leaves the old state */
+                set->held = set->staged;
+                set->has_held = 1;
+            }
             dropped |= d->sets[k].has_staged || d->sets[k].has_change;
             d->sets[k].has_staged = d->sets[k].has_change = 0; /* IS4: nothing staged in the old domain is staged */
             pp_install_slot *slot = &d->install.sets[k];
@@ -2436,13 +2452,13 @@ static void pp_open_install(pp_pep_machine *pep) {
             dropped = 1;
         }
         /* CL4: the drop is made durable, so no later start, one back in the record's own domain included, reads a
-         * dropped set again at its old seq. The set parts with nothing staged are written first, as a provisioning
-         * over a record of another domain writes them, then the install part, whose witness write is the one commit
-         * point (SI4). A cut before it leaves the old record, which the next start drops again, and a cut after it the
-         * new one, whose held statements a start in the record's domain clears as a withdrawal cut off after its
-         * record. The slots keep their seqs, so the witness floors stay and an old set at its old seq is
-         * dist:seq-replay, and the ceiling stays lost by the mark (pp_ceiling_named_lost, SI5, IS10). A write that does
-         * not take locks the PEP with dist:save-failed until a start reads the store again. */
+         * dropped set again at its old seq. The set parts with nothing staged are written first, as a provisioning over
+         * a record of another domain writes them, then the install part, which is the commit point (SI4). A cut before
+         * it leaves the old record, which the next start drops again, and a cut after it the new one, whose held
+         * statements a start in the record's domain clears as a withdrawal cut off after its record. The slots keep
+         * their seqs, so the witness floors stay and an old set at its old seq is dist:seq-replay, and the ceiling
+         * stays lost by the mark (pp_ceiling_named_lost, SI5, IS10). A write that does not take locks the PEP with
+         * dist:save-failed until a start reads the store again. */
         if (dropped && d->provisioned && d->setting_reads) {
             int failed = pp_persist(pep, PP_PART_SET_FLOOR | PP_PART_SET_FALLBACK | PP_PART_SET_CEILING) != 0 ||
                          pp_persist(pep, PP_PART_INSTALL) != 0;
@@ -2516,6 +2532,15 @@ static void pp_open_witness(pp_pep_machine *pep) {
     if (d->install_reads && !named) {
         d->install_reads = d->has_install = 0;
         d->install_mark = 1;
+    }
+    /* SI4: a part read that the witness names as its prior is one whose replacement never reached the store, so the
+     * witness names it as the record again, and the start writes it with no prior (pp_open_install) */
+    if (d->install_reads && d->has_install && is_prior && !is_record) {
+        memcpy(d->witness.record, digest, 32);
+        memset(d->witness.prior, 0, 32);
+        pep->settle = 1;
+    } else if (d->install_reads && d->has_install && is_record && memcmp(d->witness.prior, zero, 32) != 0) {
+        pep->settle = 1;
     }
 }
 
