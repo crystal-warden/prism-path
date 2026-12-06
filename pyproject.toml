@@ -102,6 +102,7 @@ prismpath = ["flows/*.md",                    # example + reference flows
 "share/doc/prismpath/docs/guides" = ["docs/guides/*.md"]
 "share/doc/prismpath/docs/design" = ["docs/design/*.md"]
 "share/doc/prismpath/docs/research" = ["docs/research/*.md"]
+"share/doc/prismpath/docs/standards" = ["docs/standards/*.json"]   # the cause crosswalk `dist export --format gemara` reads
 
 [tool.pytest.ini_options]
 # tests marked cross_language drive another toolchain (the Lean oracle, cargo) and are excluded from single

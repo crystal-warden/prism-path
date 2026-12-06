@@ -1,0 +1,575 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Crystal Warden Supply Chain Labs LLC
+"""Tests for the read only OpenSSF Gemara exporter (prismpath/distribution/gemara.py).
+
+Unit tests run in CI with no external `cue` binary. The schema validation test runs
+`cue vet -c` against the cloned Gemara schemas when both GEMARA_CUE and GEMARA_SCHEMAS
+are set in the environment, and skips with a reason otherwise.
+"""
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import pytest
+
+from prismpath.agent import classifier, policy as agent_policy, zones
+from prismpath.distribution import floor, gemara
+from prismpath.kernel import canon2, causes
+from prismpath.ledgers.floor_log import FloorLog
+from prismpath.ledgers.run_store import Extras, Run
+
+SEAL_TIME_US = 1765000000 * 1_000_000
+SEAL_TIME_RFC3339 = "2025-12-06T05:46:40Z"
+
+
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    return home
+
+
+def _default_policy_image() -> bytes:
+    path = Path(__file__).resolve().parents[1] / "agent" / "policy" / "agent_default.core.json"
+    return path.read_bytes().rstrip(b"\n")
+
+
+def _build_real_run(
+    tmp_path: Path,
+    session: str,
+    calls: List[Tuple[Dict[str, Any], Any, Optional[str], Optional[str]]],
+    *,
+    seal: bool = True,
+) -> Path:
+    """Create a real PrismPath Run from real classifier readings and Policy decisions.
+
+    Each entry in `calls` is `(tool_call, zone_point, tool_use_id, hook_event)` where
+    `hook_event` is `"PostToolUse"`, `"PostToolUseFailure"`, `"session-end"`, or `None`.
+    """
+    workspace = tmp_path / f"ws-{session}"
+    workspace.mkdir(exist_ok=True)
+    image = _default_policy_image()
+    pol = agent_policy.Policy(image)
+    runs_root = tmp_path / "runs"
+    run = Run.open(runs_root, session, image)
+    for call, zone_point, tool_use_id, hook_event in calls:
+        cfg = classifier.Config.for_workspace(workspace, zones=zone_point)
+        reading = classifier.classify(call, cfg)
+        raw_reading = pol.reading_bytes(reading)
+        decision = pol.decide(raw_reading)
+        extras = Extras(tool_use_id=tool_use_id) if tool_use_id else Extras()
+        run.append(raw_reading, decision.verdict, extras=extras)
+        if hook_event in ("PostToolUse", "PostToolUseFailure") and tool_use_id:
+            run.outcome_of_hook(tool_use_id, hook_event, call.get("tool", "tool"))
+        elif hook_event == "session-end":
+            run.infer_outcomes()
+    if seal:
+        pytest.importorskip("cryptography")
+        keys_dir = tmp_path / f"keys-{session}"
+        run.seal(keys_dir, time_us=SEAL_TIME_US)
+    return run.dir
+
+
+def _build_real_floor_log(tmp_path: Path) -> Path:
+    """Create a real FloorLog with a floor override, an escalation, and signed operator answers."""
+    path = tmp_path / "floor-receipts.jsonl"
+    log = FloorLog(str(path))
+    floor_policy = "11" * 32
+    release_policy = "22" * 32
+    # 1. Floor override: release would have refused, floor allowed within rate.
+    log.append(
+        {
+            "basis": "floor",
+            "cause": floor.ALLOWED,
+            "outcome": "allow",
+            "policy_sha256": floor_policy,
+            "would": {"cause": "agent:zone-asked", "outcome": "escalate", "policy_sha256": release_policy},
+            "zone": "payments.charge",
+            "time": 1765000100,
+            "session": "sess-floor",
+            "tool": "write_file",
+            "rule": "policy.core:0",
+            "window": 1765000000,
+            "count": 1,
+        },
+        floor.receipt,
+    )
+    # 2. Floor escalation waiting for an operator answer.
+    _esc_bytes, esc_sha = log.append(
+        {
+            "basis": "floor",
+            "cause": floor.RATE,
+            "outcome": "escalate",
+            "policy_sha256": floor_policy,
+            "would": {"cause": "agent:zone-asked", "outcome": "escalate", "policy_sha256": release_policy},
+            "zone": "payments.charge",
+            "time": 1765000110,
+            "session": "sess-floor",
+            "tool": "write_file",
+            "rule": "policy.core:0",
+        },
+        floor.receipt,
+    )
+    # 3. Signed operator.answer allowing the escalation.
+    log.append(
+        {
+            "basis": "operator",
+            "outcome": "allow",
+            "answer": "aa" * 32,
+            "answers": esc_sha,
+            "policy_sha256": floor_policy,
+            "time": 1765000120,
+            "session": "sess-floor",
+        },
+        floor.receipt,
+    )
+    # 4. Signed operator.answer refusing an escalation.
+    log.append(
+        {
+            "basis": "operator",
+            "outcome": "refuse",
+            "answer": "bb" * 32,
+            "answers": "cc" * 32,
+            "policy_sha256": floor_policy,
+            "time": 1765000130,
+            "session": "sess-floor",
+        },
+        floor.receipt,
+    )
+    return path
+
+
+# ------------------------------------------------------------------ unit tests (no cue required)
+
+def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp_path: Path):
+    ws_file = str(tmp_path / "ws-four" / "app.py")
+    outside_file = str(tmp_path / "outside.txt")
+    run_dir = _build_real_run(
+        tmp_path,
+        "four",
+        [
+            ({"tool": "write_file", "args": {"path": outside_file, "content": "x"}}, zones.NO_ZONES, None, None),
+            ({"tool": "read_file", "args": {"path": ws_file}}, zones.NO_ZONES, None, None),
+            ({"tool": "write_file", "args": {"path": ws_file, "content": "x"}}, zones.fixed("protected"), "toolu_01Approved", "PostToolUse"),
+            ({"tool": "write_file", "args": {"path": ws_file, "content": "x"}}, zones.UNKNOWN_ZONES, "toolu_02Unknown", "session-end"),
+        ],
+        seal=True,
+    )
+
+    bundle = gemara.export_run(run_dir)
+    enf = bundle["enforcement_log"]
+    evl = bundle["evaluation_log"]
+    mapping = bundle["mapping_document"]
+
+    assert enf["metadata"]["type"] == "EnforcementLog"
+    assert enf["metadata"]["gemara-version"] == gemara.GEMARA_VERSION
+    assert enf["disposition"] == "Enforced"
+    assert len(enf["actions"]) == 4
+
+    refused_act, allowed_act, approved_act, unknown_act = enf["actions"]
+
+    # 1. Refused call -> Enforced, NIST SP 800-53 ac-3 & ac-6, rule attribution
+    assert refused_act["disposition"] == "Enforced"
+    assert refused_act["method"]["entry-id"].startswith("rule:")
+    assert "agent:outside-workspace" in refused_act["method"]["remarks"]
+    assert refused_act["start"] == SEAL_TIME_RFC3339
+    assert "end" not in refused_act
+    ref_reqs = {f["requirement"]["entry-id"] for f in refused_act["justification"]["assessments"]}
+    assert {"ac-3", "ac-6"} <= ref_reqs
+    assert all(
+        f["result"] == "Failed"
+        for f in refused_act["justification"]["assessments"]
+        if f["requirement"]["reference-id"] == "nist-800-53-r5"
+    )
+
+    # 2. Allowed call with passed assessments -> Clear
+    assert allowed_act["disposition"] == "Clear"
+    assert all(f["result"] == "Passed" for f in allowed_act["justification"]["assessments"])
+    assert "exceptions" not in allowed_act["justification"]
+
+    # 3. Escalation approved by the owner -> Tolerated with exception named
+    assert approved_act["disposition"] == "Tolerated"
+    assert approved_act["justification"]["exceptions"]
+    exc = approved_act["justification"]["exceptions"][0]
+    assert exc["reference-id"] == "prismpath-owner-approval"
+    assert "toolu_01Approved" in exc["remarks"]
+    assert "agent:zone-asked" in exc["remarks"]
+
+    # 4. Unknown zone reading with session-end no-outcome -> Undetermined
+    assert unknown_act["disposition"] == "Undetermined"
+    zone_findings = [
+        f for f in unknown_act["justification"]["assessments"]
+        if f["requirement"]["reference-id"] == "prismpath-ip-contextcloud"
+    ]
+    assert len(zone_findings) == 1
+    assert zone_findings[0]["result"] == "Unknown"
+
+    # EvaluationLog carries zone assessments with inline reading and referenced receipt evidence
+    assert evl["metadata"]["type"] == "EvaluationLog"
+    assert evl["result"] == "Failed"
+    zone_evals = [e for e in evl["evaluations"] if e["control"]["reference-id"] == "prismpath-ip-contextcloud"]
+    assert len(zone_evals) == 1
+    zone_results = [a["result"] for a in zone_evals[0]["assessment-logs"]]
+    assert zone_results == ["Passed", "Passed", "Needs Review", "Unknown"]
+    # Unknown assessment omits start when no per-receipt clock exists
+    assert "start" not in zone_evals[0]["assessment-logs"][3]
+    # Evidence items honor payload-vs-digest separation
+    for assessment in zone_evals[0]["assessment-logs"]:
+        for ev_item in assessment["evidence"]:
+            if "payload" in ev_item:
+                assert "digest" not in ev_item.get("source", {})
+                assert "size" not in ev_item.get("source", {})
+                assert "download-url" not in ev_item.get("source", {})
+            else:
+                assert ev_item["source"]["digest"].startswith("sha256:")
+                assert len(ev_item["source"]["digest"]) == 7 + 64
+
+    # MappingDocument carries cause 111 and 132 -> NIST SP 800-53 controls
+    assert mapping is not None
+    assert mapping["metadata"]["type"] == "MappingDocument"
+    mapped_ids = {m["id"]: m for m in mapping["mappings"]}
+    assert "cause-111" in mapped_ids and "cause-132" in mapped_ids
+    assert mapped_ids["cause-111"]["relationship"] == "supports"
+    assert [t["entry-id"] for t in mapped_ids["cause-111"]["targets"]] == ["ac-3", "ac-6"]
+    assert all("Does not satisfy:" in t["remarks"] for t in mapped_ids["cause-111"]["targets"])
+
+
+def test_allow_cannot_claim_clear_when_an_assessment_did_not_pass():
+    # Policy routed to allow, but reading has zone_reach=unknown -> cannot be Clear -> Undetermined
+    unknown_allow = {
+        "receipt": {
+            "format": "prismpath.core-receipt/1",
+            "idx": 0,
+            "case": "allow-unknown",
+            "reading": 0,
+            "image_sha256": "a" * 64,
+            "reading_sha256": "b" * 64,
+            "decider": "python",
+            "decision": "route",
+            "target": "allow",
+        },
+        "reading": {"tool": "write_file", "path_scope": "workspace", "zone_reach": "unknown"},
+        "time": 1765000200,
+    }
+    bundle_u = gemara.export_records([unknown_allow], target_id="allow-unknown")
+    act_u = bundle_u["enforcement_log"]["actions"][0]
+    assert act_u["disposition"] == "Undetermined"
+    assert bundle_u["enforcement_log"]["disposition"] == "Undetermined"
+    assert "Clear" in act_u["message"]
+
+    # Policy routed to allow, but run carried uncovered launcher flags -> Tolerated with exception
+    uncovered_allow = {
+        "receipt": {
+            "format": "prismpath.core-receipt/1",
+            "idx": 0,
+            "case": "allow-uncovered",
+            "reading": 0,
+            "image_sha256": "a" * 64,
+            "reading_sha256": "c" * 64,
+            "decider": "python",
+            "decision": "route",
+            "target": "allow",
+        },
+        "reading": {"tool": "read_file", "path_scope": "workspace", "zone_reach": "none"},
+        "uncovered": ["--allow-host"],
+        "time": 1765000201,
+    }
+    bundle_t = gemara.export_records([uncovered_allow], target_id="allow-uncovered")
+    act_t = bundle_t["enforcement_log"]["actions"][0]
+    assert act_t["disposition"] == "Tolerated"
+    assert act_t["justification"]["exceptions"][0]["reference-id"] == "prismpath-uncovered-flags"
+
+    # Policy routed to allow while holding an expired release (mark=held) -> Tolerated
+    held_allow = {
+        "format": "prismpath.dist-receipt/1",
+        "basis": "release",
+        "decided": {"outcome": "allow", "cause": None, "policy_sha256": None},
+        "policy_sha256": "d" * 64,
+        "mark": "held",
+        "time": 1765000202,
+    }
+    bundle_h = gemara.export_records([held_allow], target_id="allow-held")
+    act_h = bundle_h["enforcement_log"]["actions"][0]
+    assert act_h["disposition"] == "Tolerated"
+    assert act_h["justification"]["exceptions"][0]["reference-id"] == "prismpath-expiry-hold"
+
+
+def test_information_point_fields_map_to_evaluation_assessments():
+    rec = {
+        "receipt": {
+            "format": "prismpath.core-receipt/1",
+            "idx": 0,
+            "case": "all-points",
+            "reading": 0,
+            "image_sha256": "a" * 64,
+            "reading_sha256": "b" * 64,
+            "decider": "python",
+            "decision": "route",
+            "target": "escalate_132",
+        },
+        "reading": {
+            "tool": "write_file",
+            "path_scope": "workspace",
+            "zone_reach": "protected",
+            "cc_certainty": "likely",
+            "cc_engine_agreement": 2,
+            "cc_engine_disagreement": 1,
+            "touches_protected": True,
+            "adds_protected_reference": False,
+            "edit_kind": "code",
+            "behaviour_preserving": False,
+            "tests_pass": "false",
+        },
+        "engine_disagreements": [
+            {"engine": "second", "edges": [{"caller": "a", "call": "b", "file": "f.py", "line": 1, "col": 0, "target": "c"}]}
+        ],
+        "time": 1765000300,
+    }
+    bundle = gemara.export_records([rec], target_id="all-points")
+    evl = bundle["evaluation_log"]
+    by_ref = {e["control"]["reference-id"]: e for e in evl["evaluations"]}
+
+    assert by_ref["prismpath-ip-contextcloud"]["result"] == "Needs Review"
+    cc_log = by_ref["prismpath-ip-contextcloud"]["assessment-logs"][0]
+    assert cc_log["confidence-level"] == "Medium"
+    assert "engine_disagreements" in cc_log["evidence"][0]["payload"]
+
+    assert by_ref["prismpath-ip-protectedfacts"]["result"] == "Needs Review"
+    assert by_ref["prismpath-ip-parsefacts"]["result"] == "Needs Review"
+    assert by_ref["prismpath-ip-projecttests"]["result"] == "Failed"
+
+
+def test_floor_log_and_operator_answers_map_with_exceptions(tmp_path: Path):
+    floor_path = _build_real_floor_log(tmp_path)
+    bundle = gemara.export_floor_log(floor_path)
+    actions = bundle["enforcement_log"]["actions"]
+    assert [a["disposition"] for a in actions] == ["Tolerated", "Undetermined", "Tolerated", "Enforced"]
+    assert actions[0]["justification"]["exceptions"][0]["reference-id"] == "prismpath-action-floor"
+    assert actions[2]["justification"]["exceptions"][0]["reference-id"] == "prismpath-operator-answer"
+    assert "aa" * 32 in actions[2]["justification"]["exceptions"][0]["remarks"]
+    assert actions[3]["disposition"] == "Enforced"
+
+
+def test_full_cause_crosswalk_exports_as_gemara_mapping_document():
+    doc = gemara.export_cause_mapping()
+    assert doc["metadata"]["type"] == "MappingDocument"
+    assert doc["source-reference"]["reference-id"] == "prismpath-causes"
+    assert doc["target-reference"]["reference-id"] == "nist-800-53-r5"
+    assert len(doc["mappings"]) == len(causes.REGISTRY)
+    supports = [m for m in doc["mappings"] if m["relationship"] == "supports"]
+    no_match = [m for m in doc["mappings"] if m["relationship"] == "no-match"]
+    assert supports and no_match
+    assert all("targets" in m and len(m["targets"]) >= 1 for m in supports)
+    assert all("targets" not in m for m in no_match)
+    # Never invents strength or confidence-level
+    for m in supports:
+        for t in m["targets"]:
+            assert "strength" not in t
+            assert "confidence-level" not in t
+
+
+def test_unsealed_run_refuses_to_invent_timestamp_unless_explicitly_given(tmp_path: Path):
+    ws_file = str(tmp_path / "ws-unsealed" / "app.py")
+    run_dir = _build_real_run(
+        tmp_path,
+        "unsealed",
+        [({"tool": "read_file", "args": {"path": ws_file}}, zones.NO_ZONES, None, None)],
+        seal=False,
+    )
+    with pytest.raises(gemara.MissingTimestampError):
+        gemara.export_run(run_dir)
+
+    bundle = gemara.export_run(run_dir, fallback_timestamp="2026-12-06T12:00:00Z")
+    act = bundle["enforcement_log"]["actions"][0]
+    assert act["start"] == "2026-12-06T12:00:00Z"
+    assert "caller-supplied" in act["message"]
+
+
+def test_export_run_is_strictly_read_only(tmp_path: Path):
+    ws_file = str(tmp_path / "ws-readonly" / "app.py")
+    run_dir = _build_real_run(
+        tmp_path,
+        "readonly",
+        [({"tool": "read_file", "args": {"path": ws_file}}, zones.NO_ZONES, None, None)],
+        seal=True,
+    )
+    before = sorted(p.name for p in run_dir.iterdir())
+    # Make run directory read only to prove export never creates lock or prefix files.
+    for child in run_dir.iterdir():
+        child.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+    run_dir.chmod(stat.S_IRUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP)
+    try:
+        bundle = gemara.export_run(run_dir)
+        assert bundle["enforcement_log"]["disposition"] == "Clear"
+    finally:
+        run_dir.chmod(stat.S_IRWXU)
+        for child in run_dir.iterdir():
+            child.chmod(stat.S_IRUSR | stat.S_IWUSR)
+    after = sorted(p.name for p in run_dir.iterdir())
+    assert after == before
+
+
+def test_dist_export_cli_emits_gemara_documents_read_only(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    from prismpath import cli
+
+    ws_file = str(tmp_path / "ws-cli" / "app.py")
+    outside_file = str(tmp_path / "outside.txt")
+    run_dir = _build_real_run(
+        tmp_path,
+        "cli",
+        [
+            ({"tool": "write_file", "args": {"path": outside_file, "content": "x"}}, zones.NO_ZONES, None, None),
+            ({"tool": "read_file", "args": {"path": ws_file}}, zones.NO_ZONES, None, None),
+        ],
+        seal=True,
+    )
+    parser = cli.build_parser()
+
+    # 1. Single kind to stdout
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--kind", "enforcement"])
+    assert args.func(args) == 0
+    enf = json.loads(capsys.readouterr().out)
+    assert enf["metadata"]["type"] == "EnforcementLog"
+    assert [a["disposition"] for a in enf["actions"]] == ["Enforced", "Clear"]
+
+    # 2. All kinds to --out directory
+    out_dir = tmp_path / "gemara-out"
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--out", str(out_dir)])
+    assert args.func(args) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert len(summary["written"]) == 3
+    assert (out_dir / "enforcement-log.json").is_file()
+    assert (out_dir / "evaluation-log.json").is_file()
+    assert (out_dir / "cause-mapping.json").is_file()
+
+    # 3. Full crosswalk mapping with no run required
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--kind", "mapping"])
+    assert args.func(args) == 0
+    mapping = json.loads(capsys.readouterr().out)
+    assert mapping["metadata"]["type"] == "MappingDocument"
+    assert len(mapping["mappings"]) == len(causes.REGISTRY)
+
+    # 4. Usage error when no source given for non-mapping kind
+    args = parser.parse_args(["dist", "export", "--format", "gemara"])
+    assert args.func(args) == 2
+    assert "at least one source" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------ cue vet validation test
+
+def _cue_vet(cue_bin: str, schemas_dir: str, definition: str, path: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [cue_bin, "vet", "-c", "-d", definition, ".", str(path)],
+        cwd=schemas_dir,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
+    cue_bin = os.environ.get("GEMARA_CUE")
+    schemas_dir = os.environ.get("GEMARA_SCHEMAS")
+    if not cue_bin or not schemas_dir:
+        pytest.skip("GEMARA_CUE and GEMARA_SCHEMAS must both be set to validate against Gemara CUE schemas")
+    if not Path(cue_bin).is_file():
+        pytest.skip(f"GEMARA_CUE does not exist: {cue_bin}")
+    if not Path(schemas_dir).is_dir():
+        pytest.skip(f"GEMARA_SCHEMAS is not a directory: {schemas_dir}")
+
+    out_dir = tmp_path / "vet"
+    out_dir.mkdir()
+
+    def _vet_doc(name: str, definition: str, doc: Dict[str, Any]) -> None:
+        target = out_dir / name
+        target.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        proc = _cue_vet(cue_bin, schemas_dir, definition, target)
+        assert proc.returncode == 0, f"cue vet -d {definition} failed on {name}:\n{proc.stderr}\n{proc.stdout}"
+
+    # 1. Real refused call
+    refused_run = _build_real_run(
+        tmp_path,
+        "vet-refused",
+        [({"tool": "write_file", "args": {"path": str(tmp_path / "escape.txt"), "content": "x"}}, zones.NO_ZONES, None, None)],
+        seal=True,
+    )
+    b_ref = gemara.export_run(refused_run)
+    assert b_ref["enforcement_log"]["disposition"] == "Enforced"
+    _vet_doc("refused-enforcement.json", "#EnforcementLog", b_ref["enforcement_log"])
+    _vet_doc("refused-evaluation.json", "#EvaluationLog", b_ref["evaluation_log"])
+    _vet_doc("refused-mapping.json", "#MappingDocument", b_ref["mapping_document"])
+
+    # 2. Real allowed call (Clear)
+    allowed_run = _build_real_run(
+        tmp_path,
+        "vet-allowed",
+        [({"tool": "read_file", "args": {"path": str(tmp_path / "ws-vet-allowed" / "readme.md")}}, zones.NO_ZONES, None, None)],
+        seal=True,
+    )
+    b_allow = gemara.export_run(allowed_run)
+    assert b_allow["enforcement_log"]["disposition"] == "Clear"
+    _vet_doc("allowed-enforcement.json", "#EnforcementLog", b_allow["enforcement_log"])
+    _vet_doc("allowed-evaluation.json", "#EvaluationLog", b_allow["evaluation_log"])
+
+    # 3. Real escalation answered by the owner (Tolerated)
+    approved_run = _build_real_run(
+        tmp_path,
+        "vet-approved",
+        [(
+            {"tool": "write_file", "args": {"path": str(tmp_path / "ws-vet-approved" / "auth.py"), "content": "x"}},
+            zones.fixed("protected"),
+            "toolu_01OwnerYes",
+            "PostToolUse",
+        )],
+        seal=True,
+    )
+    b_app = gemara.export_run(approved_run)
+    assert b_app["enforcement_log"]["disposition"] == "Tolerated"
+    _vet_doc("approved-enforcement.json", "#EnforcementLog", b_app["enforcement_log"])
+    _vet_doc("approved-evaluation.json", "#EvaluationLog", b_app["evaluation_log"])
+    _vet_doc("approved-mapping.json", "#MappingDocument", b_app["mapping_document"])
+
+    # 4. Real unknown zone reading (EvaluationLog Unknown, EnforcementLog Undetermined)
+    unknown_run = _build_real_run(
+        tmp_path,
+        "vet-unknown",
+        [(
+            {"tool": "write_file", "args": {"path": str(tmp_path / "ws-vet-unknown" / "billing.py"), "content": "x"}},
+            zones.UNKNOWN_ZONES,
+            "toolu_01UnknownZone",
+            "session-end",
+        )],
+        seal=True,
+    )
+    b_unk = gemara.export_run(unknown_run)
+    assert b_unk["enforcement_log"]["disposition"] == "Undetermined"
+    _vet_doc("unknown-enforcement.json", "#EnforcementLog", b_unk["enforcement_log"])
+    _vet_doc("unknown-evaluation.json", "#EvaluationLog", b_unk["evaluation_log"])
+    _vet_doc("unknown-mapping.json", "#MappingDocument", b_unk["mapping_document"])
+
+    # 5. Combined real run + distribution floor log with operator answers + full crosswalk
+    combined_run = _build_real_run(
+        tmp_path,
+        "vet-combined",
+        [
+            ({"tool": "write_file", "args": {"path": str(tmp_path / "outside2.txt"), "content": "x"}}, zones.NO_ZONES, None, None),
+            ({"tool": "read_file", "args": {"path": str(tmp_path / "ws-vet-combined" / "ok.py")}}, zones.NO_ZONES, None, None),
+            ({"tool": "write_file", "args": {"path": str(tmp_path / "ws-vet-combined" / "pay.py"), "content": "x"}}, zones.fixed("protected"), "toolu_03Yes", "PostToolUse"),
+            ({"tool": "write_file", "args": {"path": str(tmp_path / "ws-vet-combined" / "unk.py"), "content": "x"}}, zones.UNKNOWN_ZONES, "toolu_04Unk", "session-end"),
+        ],
+        seal=True,
+    )
+    floor_path = _build_real_floor_log(tmp_path)
+    b_comb = gemara.export_run(combined_run, floor_log=floor_path)
+    _vet_doc("combined-enforcement.json", "#EnforcementLog", b_comb["enforcement_log"])
+    _vet_doc("combined-evaluation.json", "#EvaluationLog", b_comb["evaluation_log"])
+    _vet_doc("combined-mapping.json", "#MappingDocument", b_comb["mapping_document"])
+
+    _vet_doc("full-crosswalk-mapping.json", "#MappingDocument", gemara.export_cause_mapping())
