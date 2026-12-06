@@ -134,7 +134,7 @@ def test_case_349_a_no_whose_disagreement_the_widened_walk_absorbed_is_allowed(w
     _project(world)
     absorbed = world.reaches("no", engines=[{"engine": "pyrefly", "verdict": "disagree", "edges": [EDGE]}],
                              engines_agree=0, engines_disagree=1)
-    absorbed["payload"].update(disagreements_absorbed=True, widening_rules=2)
+    absorbed["payload"].update(disagreements_absorbed=True, widening_rules=3)
     world.answer(pkg__a__f=absorbed, back_pkg__a__f=absorbed)
     hook = _edit(world, "pkg/a.py", "return 1", "return 10")
     point = _point(world)

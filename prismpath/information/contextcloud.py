@@ -66,10 +66,10 @@ CC_ENGINE_AGREEMENT = tuple(range(64))
 CC_ENGINE_DISAGREEMENT = tuple(range(64))
 MAX_ENGINES = 63
 # The oldest version of Context Cloud's disagreement widening (`widening_rules` in `reaches --json`) whose absorbed
-# `no` the point believes. Version 1 walked an engine's method target alone and no target of a `candidates` answer, so
-# its absorbed `no` could miss the override that runs. An absorbed `no` below this version, fresh or cached, is read
-# as a `no` with a disagreement, which reads `unknown`.
-MIN_WIDENING_RULES = 2
+# `no` the point believes. Version 1 walked an engine's method target alone and no target of a `candidates` answer,
+# and version 2 missed an override bound by assignment, so their absorbed `no` could miss the function that runs. An
+# absorbed `no` below this version, fresh or cached, is read as a `no` with a disagreement, which reads `unknown`.
+MIN_WIDENING_RULES = 3
 EDGE_KEYS = ("caller", "call", "file", "line", "col", "target")
 REQUIRED_CERTAINTIES = ("likely", "certain")      # `policy.cc_required_certainty`, weakest first
 RANK = {"unknown": 0, "likely": 1, "certain": 2}

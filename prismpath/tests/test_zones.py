@@ -965,7 +965,7 @@ def test_disagreement_on_none_makes_zone_reach_unknown_and_records_disagreement(
 
 def _absorbed_no(**extra):
     payload = {"certainty": "no", "engines": [{"engine": "scip", "verdict": "disagree", "edges": [DISAGREE_EDGE]}],
-               "engines_agree": 0, "engines_disagree": 1, "disagreements_absorbed": True, "widening_rules": 2,
+               "engines_agree": 0, "engines_disagree": 1, "disagreements_absorbed": True, "widening_rules": 3,
                "disagreement_edges": {"added": 1, "by_engine": {"scip": 1}, "rounds": 1}}
     payload.update(extra)
     return {"payload": payload}
@@ -1019,7 +1019,7 @@ def test_a_no_with_a_disagreement_not_absorbed_still_reads_unknown(world):
     assert any(e["reason"] == "engine_disagreement" for e in evidence.stats["unknown_because"])
 
 
-@pytest.mark.parametrize("rules", [None, 1])
+@pytest.mark.parametrize("rules", [None, 1, 2])
 def test_an_absorbed_no_from_widening_rules_below_the_floor_reads_unknown(world, rules):
     """The review's cache finding. Context Cloud 6804731 gave absorbed `no` answers with no `widening_rules` (version 1,
     which walked an engine's method target alone). The point believes an absorbed `no` only from rules at or above

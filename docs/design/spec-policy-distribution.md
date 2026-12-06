@@ -2490,13 +2490,15 @@ still taken as pure. Git and the other writers that do not hand the point the ne
 `policy.cc_engine_agreement` of N a `no` needs N engines that agree across its reach. An engine that names another
 target at a call site of a `no` answer's reach, or several targets of which some are not Context Cloud's, adds each
 such target inside the project as one more possible edge. A method target stands for every function and method of
-its last name and the lookup hooks, since an override below the class the engine names may be what runs. Context
+its last name and the lookup hooks, since an override below the class the engine names may be what runs. When that
+last name is one a value is held under, the answer is `unknown`, since an override bound by assignment runs a
+function of another name. Context
 Cloud walks on from them at `unknown` with the same rules and checks the call sites of the new reach in turn until
 nothing is added. A function outside that final reach reads `no` and one inside it reads `unknown`, so a `none` is
 sound relative to the union of the targets inside the project that the engines name at Context Cloud's own call
 sites. An engine target outside the project, and an edge an engine records at a call site Context Cloud does not
 have, are not part of that union. The point believes such a `none` only from the version of these rules that walks
-every target this way (`widening_rules` 2), and asks again for one it cached before. Such a disagreement is kept on the journal line and in `cc_engine_disagreement`,
+every target this way (`widening_rules` 3), and asks again for one it cached before. Such a disagreement is kept on the journal line and in `cc_engine_disagreement`,
 and an engine counts as agreeing only when it names Context Cloud's target at every call site of the widened reach. Each `unknown` names its reason on the decision's journal line,
 and the line of a `none` records how many questions were asked (`zone_questions`). For section 9.4 and cause 160 the domain of
 `zone_name` is the empty name and every name an `agent.zones` can hold. A rule tests it only for equality

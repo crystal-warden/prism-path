@@ -730,12 +730,14 @@ Normatively, as follows.
   reads as fewer disagreements than it might have. A disagreement at a call site in the reach of a `no` is one more
   possible edge. Context Cloud adds the other engine's target there at `unknown` (each target inside the project
   that Context Cloud does not name, when the engine names several, and for a method every function and method of its
-  last name and the lookup hooks, since an override below the class the engine names may be what runs), walks on from
+  last name and the lookup hooks, since an override below the class the engine names may be what runs, and `unknown`
+  outright when that last name is one a value is held under, since an override bound by assignment runs a function
+  of another name), walks on from
   it with every rule of the walk, and checks the call sites of the new reach in turn until nothing is added. A `no` that still holds on that
   widened graph is reported with its disagreements absorbed (`disagreements_absorbed`), and its disagreement no longer
-  makes the answer `unknown` on its own. The point believes that report only with `widening_rules` of at least 2, the
+  makes the answer `unknown` on its own. The point believes that report only with `widening_rules` of at least 3, the
   version of Context Cloud's rules that walks every function of a method target's last name and every target of an
-  engine that names several, and an absorbed `no` it cached before the rules had a version is asked again. When the widened reach meets protected code Context Cloud answers `unknown`.
+  engine that names several, and reads a held last name `unknown`, and an absorbed `no` it cached before the rules had a version is asked again. When the widened reach meets protected code Context Cloud answers `unknown`.
   When `cc_engine_disagreement` is above 0 for a change with any other answer, a `likely` or `certain` one beside an
   absorbed `no` included, `cc_certainty` reads `unknown` for the decision and so does `zone_reach`. `cc_engine_disagreement` counts an absorbed disagreement too, so a rule that asks for 0 still
   asks for no disagreement at all.
