@@ -518,7 +518,7 @@ def test_case_187_an_xdp_floor_passes_its_own_addresses_and_leaves_a_third_to_th
 
 
 def test_case_346_an_xdp_floor_with_no_ceiling_passes_nothing_until_the_ceiling_is_applied(tmp_path, evaluator):
-    """case_346: IS3, AF1, the `xdp` half. An edge sent an action floor and no ceiling loads no `floor` node, so a
+    """case_352: IS3, AF1, the `xdp` half. An edge sent an action floor and no ceiling loads no `floor` node, so a
     packet to the floor's address is dropped as any other. Applying the first ceiling is the runtime step that loads
     the floor, and the same packet then passes by it."""
     point = EdgePep(tmp_path / "edge", **INSTALL)

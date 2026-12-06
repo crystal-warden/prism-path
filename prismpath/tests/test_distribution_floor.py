@@ -1152,7 +1152,7 @@ def test_case_344_a_lost_floor_freezes_the_pep_until_a_floor_comes_at_a_new_seq(
 @pytest.mark.parametrize("make", [HostFloor, MeshFloor, _dist.HostPep, _dist.MeshPep],
                          ids=["host", "mesh", "host-no-layout", "mesh-no-layout"])
 def test_case_346_a_pep_that_holds_no_ceiling_refuses_a_fallback_set(make, tmp_path):
-    """case_346: IS3. A PEP that holds no ceiling, built with a layout that labels a command field or with none, is sent
+    """case_352: IS3. A PEP that holds no ceiling, built with a layout that labels a command field or with none, is sent
     a fallback policy: `dist:bounds-missing` with the fallback's subject, nothing held, and with no release it keeps
     plain refusal. Holding a ceiling, the same set is applied and decides."""
     body = image(5)
@@ -1170,7 +1170,7 @@ def test_case_346_a_pep_that_holds_no_ceiling_refuses_a_fallback_set(make, tmp_p
 
 @pytest.mark.parametrize("make", [HostFloor, MeshFloor], ids=["host", "mesh"])
 def test_case_346_an_action_floor_alone_allows_nothing_and_a_held_fallback_does_not_decide(make, tmp_path, monkeypatch):
-    """case_346: IS3, AF1, FB1. A PEP that holds an action floor and no ceiling is asked for a request the floor allows:
+    """case_352: IS3, AF1, FB1. A PEP that holds an action floor and no ceiling is asked for a request the floor allows:
     plain refusal with no basis. A fallback policy held with no ceiling, as a PEP of an earlier version may hold one,
     does not decide. Once a ceiling is applied the floor allows the request and the fallback policy decides."""
     body = image(5)
@@ -1193,7 +1193,7 @@ def test_case_346_an_action_floor_alone_allows_nothing_and_a_held_fallback_does_
 
 @pytest.mark.parametrize("make", [HostFloor, MeshFloor], ids=["host", "mesh"])
 def test_case_346_a_runtime_is_never_given_a_fallback_policy_with_no_ceiling(make, tmp_path, monkeypatch):
-    """case_346: IS3, FB1, the runtime. A PEP that holds a fallback policy and no ceiling, as a PEP of an earlier
+    """case_352: IS3, FB1, the runtime. A PEP that holds a fallback policy and no ceiling, as a PEP of an earlier
     version may hold one, starts again: its runtime is withdrawn to nothing, as the C core's is, and is never given the
     fallback set to run."""
     body = image(5)

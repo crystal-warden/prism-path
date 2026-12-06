@@ -64,13 +64,23 @@ write any file or directory below it, or when it is inside the project (`package
 (`_confined`), since otherwise the agent can write it. An index that cannot be examined is not trusted. Running as root
 counts as able to write.
 
-A path is `protected` when the file defines a protected name (or sits under a protected module), or any function of
-the file reaches the protected set with certainty `certain` or `likely` (or only `certain`, when the point is built with
-that required certainty, a `likely` answer then reading `unknown`); `unknown` when the file is not a Python
-file of the index, the index holds a different version of it (a stale index), a lookup fails or times out, or Context
-Cloud says `unknown`; `none` only when every function of the file answered `no`. The file is the unit because a
-write names a file and not a line. Code at module level (outside every function) is not a function in Context
-Cloud's index, so a change to it is read by the file's functions only.
+A path is `protected` when the file defines a protected name (or sits under a protected module), or the change to it
+reaches the protected set with certainty `certain` or `likely` (or only `certain`, when the point is built with that
+required certainty, a `likely` answer then reading `unknown`). A change reaches the protected set when it can alter
+what that code does through calls (spec-policy-distribution.md, AF1). Data flow, a value protected code is handed or
+reads, is outside the reading. It is read from the edit itself by an allowlist (information/editreach.py, `RULES`),
+so a node or name of a kind with no rule reads `unknown`. Each function a changed line falls in is asked whether it
+reaches the protected set and whether the protected set reaches it, and so is each function the code read may name or
+whose attribute it stores. A path is `unknown` when the file is not a Python file of the index, the index holds a
+different version of it (a stale index), the hook handed the point no text for it (`bind_edits`, and only a Write, Edit
+or MultiEdit hands one), a lookup fails or times out, Context Cloud says `unknown`, a forward `no` has an unresolved
+call in its reach, any engine disagrees, the change touches code outside every function or a function code runs
+without naming it, it adds a call through a value, by a computed name or of an attribute no function names, it gives an
+argument to outside code not known pure, it stores into a module's attribute or the program's tables, an added
+construct or call may run an implicitly run function (information/editreach.py, `IMPLICIT_RUN`) that reaches the
+protected set, a file an answer rests on changed on the disk, or a Python file of the project's packages is not in the
+index. A path is `none` only when every question answered `no`, and what that establishes, with the limits that
+remain, is in spec AF1. Each `unknown` names its reasons (contextcloud.UNKNOWN_REASONS).
 """
 from __future__ import annotations
 

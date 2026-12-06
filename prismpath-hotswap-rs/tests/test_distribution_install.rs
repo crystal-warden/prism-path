@@ -2178,15 +2178,15 @@ fn case_344_a_lost_floor_freezes_the_pep_until_a_floor_comes_at_a_new_seq() {
     assert_eq!(stage_release(&mut point, &second, 2).event, "staged");
 }
 
-// ------------------------------------------------------------------ IS3: no fallback policy and no floor answer unbounded (case 346)
+// ------------------------------------------------------------------ IS3: no fallback policy and no floor answer unbounded (case 352)
 
-/// case_346: IS3, the `host` half. A host PEP that holds no ceiling, built with a layout that labels a command field or
+/// case_352: IS3, the `host` half. A host PEP that holds no ceiling, built with a layout that labels a command field or
 /// with none, is sent a fallback policy: `dist:bounds-missing` with the fallback's subject, nothing held, and with no
 /// release it keeps plain refusal. Holding a ceiling, the same set is applied and decides.
 #[test]
 fn case_346_a_pep_that_holds_no_ceiling_refuses_a_fallback_set() {
     let body = image(5);
-    for (tag, mut point) in [("layout", Installer::new("346_fb", 2)), ("no layout", Installer::plain("346_fb_plain", 2))] {
+    for (tag, mut point) in [("layout", Installer::new("352_fb", 2)), ("no layout", Installer::plain("352_fb_plain", 2))] {
         let fallback = fallback_set(&body, &seq(1));
         let refused = point.send(&fallback);
         assert_eq!(about(&refused), ("refused", Some("dist:bounds-missing")), "{tag}");
@@ -2201,11 +2201,11 @@ fn case_346_a_pep_that_holds_no_ceiling_refuses_a_fallback_set() {
     }
 }
 
-/// case_346: IS3, AF1, the `host` half. A host PEP that holds an action floor and no ceiling is asked for a request the
+/// case_352: IS3, AF1, the `host` half. A host PEP that holds an action floor and no ceiling is asked for a request the
 /// floor allows: plain refusal with no basis. Once a ceiling is applied the floor allows it.
 #[test]
 fn case_346_an_action_floor_alone_allows_nothing() {
-    let mut point = Installer::new("346_floor", 2);
+    let mut point = Installer::new("352_floor", 2);
     assert_eq!(point.send(&floor_set(&good_table(), &seq(1))).event, "install-widened");
     let decided = point.pep.decide_request(Some(&request([3, 3, 0, 0])), || "release").unwrap();
     assert_eq!((decided.decision, decided.basis), (None, None));
@@ -2213,12 +2213,12 @@ fn case_346_an_action_floor_alone_allows_nothing() {
     assert_eq!(floor_decides(&mut point, [3, 3, 0, 0]), Some("floor"));
 }
 
-/// case_346: IS3, FB1, the `host` half of the runtime. A host PEP that holds a fallback policy and no ceiling, as a
+/// case_352: IS3, FB1, the `host` half of the runtime. A host PEP that holds a fallback policy and no ceiling, as a
 /// PEP of an earlier version may hold one (the ceiling taken out of the record in memory stands in for it), lapses:
 /// its runtime is given nothing to run, as the C core's, and never the fallback set. With the ceiling it runs it.
 #[test]
 fn case_346_a_runtime_is_never_given_a_fallback_policy_with_no_ceiling() {
-    let mut point = Installer::new("346_withdraw", 2);
+    let mut point = Installer::new("352_withdraw", 2);
     let body = image(5);
     assert_eq!(point.send(&ceiling_set(&[&body, &good_table()], &SetArgs { widens: false, ..seq(1) })).event, "install-applied");
     assert_eq!(point.send(&fallback_set(&body, &seq(1))).event, "install-widened");

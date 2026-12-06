@@ -3566,10 +3566,10 @@ def test_case_344_a_floor_lost_by_its_seq_is_reported_at_every_start_until_one_c
     assert _last(out[14])["event"] == "committed"
 
 
-# ------------------------------------------------------------------ case 346: no fallback policy and no floor answer unbounded
+# ------------------------------------------------------------------ case 352: no fallback policy and no floor answer unbounded
 
 def test_case_346_a_node_that_holds_no_ceiling_refuses_a_fallback_set(host_check):
-    """case_346: IS3, the mesh half. A node that holds no ceiling, built with a layout that labels a command field or
+    """case_352: IS3, the mesh half. A node that holds no ceiling, built with a layout that labels a command field or
     with none, is sent a fallback policy: refused with dist:bounds-missing and the fallback's subject, nothing held,
     and a request no release decides is refused with no basis. Holding a ceiling, the same set is applied and
     decides."""
@@ -3587,7 +3587,7 @@ def test_case_346_a_node_that_holds_no_ceiling_refuses_a_fallback_set(host_check
 
 
 def test_case_346_an_action_floor_alone_allows_nothing(host_check):
-    """case_346: IS3, AF1, the mesh half. A node that holds an action floor and no ceiling is asked for a request the
+    """case_352: IS3, AF1, the mesh half. A node that holds an action floor and no ceiling is asked for a request the
     floor allows: refused with no basis. Once a ceiling is applied the floor allows it."""
     out = _run21(host_check, [*_node(), *_anchor(), f"provision {S} {N}", _stage(_install("install.floor", _floor_table((7, 3)))),
                               f"ask {N} {_regs(7)} -", _stage(_install("install.ceiling", _wide())),
