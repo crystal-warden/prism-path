@@ -84,7 +84,7 @@ inside the function has no rule. Both read `unknown`.
               value call, and handed on it may hold a function (`escapes`).
   builtin     A builtin the module does not bind, in a module with no star import. Outside code. A builtin of
               `PURE_BUILTINS` handed a value may run that value's implicitly run functions (`handed_calls`). Any other
-              builtin given an argument may run anything (`arg_calls`). A builtin that reaches code by a computed name
+              builtin called, given an argument or not, may run anything (`arg_calls`). A builtin that reaches code by a computed name
               (`getattr`, `exec` and the rest of `DYNAMIC`), called or handed on, is a computed call.
 
 Any other name (one a star import may bind, or one no binding explains) reads `unknown` (`unsupported`).
@@ -92,9 +92,10 @@ Any other name (one a star import may bind, or one no binding explains) reads `u
 What is called. A local value, a module value, the result of a call or a subscript are value calls. An imported or
 defined name, or an attribute of one, is asked by its full name, and is a computed call when any part of that name is
 in `DYNAMIC`. An attribute of anything else is asked by its last name, its receiver is handed to it, and it may be
-outside code (`handed_calls`). Outside code may run any method of what it is handed, so a call of outside code given
-an argument is sound only when the code is pure (`pure`, a builtin of `PURE_BUILTINS`, a method of a builtin type, or
-a module of `PURE_MODULES`), and then it runs only implicitly run functions. A method of a value whose name no
+outside code (`handed_calls`). Outside code may run any method of what it is handed or of a value global state holds,
+or look a function up by a name in a text, so a call of outside code, given an argument or not, is sound only when the
+code is pure (`pure`, a builtin of `PURE_BUILTINS`, a method of a builtin type other than one that looks an attribute up
+by a name, or a module of `PURE_MODULES` less `NOT_PURE`), and then it runs only implicitly run functions. A method of a value whose name no
 function of the index has and that is not a method of a builtin type may be a function a value holds under a field no
 store names. A call on `self` (`own_calls`) is project code when its class or a base of it the index holds defines the
 method. A decorator is a call of the function or class it decorates, and a class's bases and keywords are read as calls
@@ -131,7 +132,8 @@ comprehension in such a position). Outside code or a call through a value may ru
   texts         each string or bytes constant read
   drops         how many stores, deletes and rebindings were read
   own_calls     each call on `self` or `cls` as (its class, name)
-  arg_calls     each call given any argument, as in `handed_calls`
+  arg_calls     each call, given an argument or not, as in `handed_calls` (outside code that is not pure may run a
+                method of a value global state holds, or look a function up by a name in a text, with nothing handed)
   unsupported   each node or name kind with no rule
 
 Nothing here asks Context Cloud. A text that does not parse raises SyntaxError (the point reads `unknown`). This module
@@ -181,20 +183,28 @@ BUILTIN_METHODS = frozenset(n for t in (str, bytes, bytearray, list, dict, set, 
 # Outside code known to run, of what it is handed, only implicitly run functions and the functions handed to it as
 # values (which the point reads as handed on). A builtin of PURE_BUILTINS, a method of a builtin type, or a function or
 # class of a module of PURE_MODULES, each pure Python or C over values with no registry it looks a name up in. Any other
-# outside call given an argument (a text may name code, as `timeit.timeit` and `pickle.loads` read it) may run anything.
+# outside call, given an argument or not (a text may name code, as `timeit.timeit` and `pickle.loads` read it, and
+# `input` reads `sys.stdin`), may run anything.
 PURE_BUILTINS = frozenset({
     "abs", "all", "any", "ascii", "bin", "bool", "bytearray", "bytes", "callable", "chr", "classmethod", "complex",
-    "dict", "divmod", "enumerate", "filter", "float", "format", "frozenset", "hasattr", "hash", "hex", "id", "input",
-    "int", "isinstance", "issubclass", "iter", "len", "list", "map", "max", "memoryview", "min", "next", "object", "oct",
+    "dict", "divmod", "enumerate", "filter", "float", "format", "frozenset", "hasattr", "hash", "hex", "id", "int", "isinstance", "issubclass", "iter", "len", "list", "map", "max", "memoryview", "min", "next", "object", "oct",
     "open", "ord", "pow", "print", "property", "range", "repr", "reversed", "round", "set", "slice", "sorted",
     "staticmethod", "str", "sum", "super", "tuple", "type", "zip", "aiter", "anext",
 })
+# The same list as Context Cloud's (contextcloud/implicit.py), read for a call of a plain method of what each is
+# handed: `input` reads `sys.stdin`, `textwrap`, `copy`, `fractions`, `statistics`, most of `hmac` and of `shlex` and
+# the entries of `NOT_PURE` call one (`json.load` calls `read`), so they are not on it.
 PURE_MODULES = ("math", "cmath", "re", "string", "os.path", "posixpath", "ntpath", "json", "time", "datetime", "random",
-                "itertools", "functools", "collections", "hashlib", "hmac", "base64", "binascii", "struct",
-                "textwrap", "bisect", "heapq", "decimal", "fractions", "statistics", "uuid", "pathlib", "shlex",
-                "fnmatch", "glob", "keyword", "unicodedata", "zlib", "array", "copy", "dataclasses", "enum.auto",
-                "typing.cast", "operator.add", "operator.sub", "operator.mul", "operator.eq", "operator.lt",
-                "operator.itemgetter")
+                "itertools", "functools", "collections", "hashlib", "hmac.compare_digest", "base64", "binascii",
+                "struct", "bisect", "heapq", "decimal", "uuid", "pathlib", "shlex.quote", "shlex.join", "fnmatch",
+                "glob", "keyword", "unicodedata", "zlib", "array", "dataclasses", "enum.auto", "typing.cast",
+                "operator.add", "operator.sub", "operator.mul", "operator.eq", "operator.lt", "operator.itemgetter")
+NOT_PURE = ("json.load", "array.array.fromfile", "base64.encode", "base64.decode", "hashlib.file_digest",
+            "string.capwords", "bisect.insort", "bisect.insort_left", "bisect.insort_right", "functools.singledispatch",
+            "functools.singledispatchmethod", "dataclasses.asdict", "dataclasses.astuple", "uuid.UUID",
+            "pathlib.Path.samefile")
+# the methods of the builtin types that look an attribute up by a name they are handed
+LOOKUP_METHODS = frozenset({"__getattribute__", "__getattr__"})
 _BUILTIN_TYPES = frozenset(n for n in dir(builtins) if isinstance(getattr(builtins, n), type))
 
 
@@ -203,7 +213,11 @@ def pure(full: str) -> bool:
     if full.startswith("builtins."):
         rest = full[len("builtins."):]
         head = rest.split(".", 1)[0]
-        return head in _BUILTIN_TYPES if "." in rest else rest in PURE_BUILTINS
+        if "." in rest:
+            return head in _BUILTIN_TYPES and rest.rsplit(".", 1)[-1] not in LOOKUP_METHODS
+        return rest in PURE_BUILTINS
+    if any(full == m or full.startswith(m + ".") for m in NOT_PURE):
+        return False
     return any(full == m or full.startswith(m + ".") for m in PURE_MODULES)
 DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -267,7 +281,7 @@ class EditReading:
     unsupported: List[str] = field(default_factory=list)
     drops: int = 0                                    # stores, deletes and rebindings read, which may drop a value
     own_calls: Counter = field(default_factory=Counter)      # (the class of `self`, method name) for a call on `self`
-    arg_calls: Counter = field(default_factory=Counter)      # (receiver, name) as `handed_calls`, a call given any argument
+    arg_calls: Counter = field(default_factory=Counter)      # (receiver, name) as `handed_calls`, every call
 
 
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
@@ -994,14 +1008,12 @@ class _Reader:
             elif kind == "builtin":
                 if handed:
                     r.handed_calls[("name", full)] += 1
-                if given:
-                    r.arg_calls[("name", full)] += 1
+                r.arg_calls[("name", full)] += 1
             else:
                 r.references[("call_name", full)] += 1
                 if handed:
                     r.handed_calls[("name", full)] += 1
-                if given:
-                    r.arg_calls[("name", full)] += 1
+                r.arg_calls[("name", full)] += 1
         elif isinstance(func, ast.Attribute):
             self._attribute(func)
             receiver = self._receiver(func.value)
@@ -1015,8 +1027,7 @@ class _Reader:
                 r.references[("name", full)] += 1
             r.attribute_calls[(receiver, func.attr)] += 1
             r.handed_calls[(receiver, func.attr)] += 1       # the receiver is handed to the method
-            if given or receiver in ("own", "value"):
-                r.arg_calls[(receiver, func.attr)] += 1
+            r.arg_calls[(receiver, func.attr)] += 1
             if receiver == "own" and self.cls:
                 r.own_calls[(self.cls, func.attr)] += 1
         else:

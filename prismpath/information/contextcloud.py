@@ -1205,8 +1205,8 @@ class ContextCloudZones:
         a class may be built (`raise`, a class definition, outside code) and `__del__` when a value may be dropped. A
         call of a name an import or def binds stands for the function the index holds only when its module binds it
         once, by a def or class, and no store may rebind it (`_not_single`); else it is a value call, and handed on
-        a function value. A call of outside code given an argument reads `unknown` (`outside_call`) unless the code
-        is pure (`editreach.pure`). A call of a method of a value whose name no function of the index has reads
+        a function value. A call of outside code, given an argument or not, reads `unknown` (`outside_call`) unless the
+        code is pure (`editreach.pure`). A call of a method of a value whose name no function of the index has reads
         `unknown` unless it is a method of a builtin type. A call on `self` is project code when its class or a base
         the index holds defines the method, else a method inherited from outside code, else `unknown`. An added call of an
         attribute no function of the index names reads `unknown` on `self`, a module or class of the project, or a name
@@ -1328,7 +1328,7 @@ class ContextCloudZones:
                 return f"{receiver}.{name}" in symbols
             return receiver in symbols and bool(facts.by_last.get(name))
         outside_calls = sum(1 for (receiver, name) in reading.handed_calls if not project(receiver, name))
-        # outside code that is not known to run only implicitly run functions, given any argument, may run anything
+        # outside code that is not known to run only implicitly run functions, given an argument or not, may run anything
         for (receiver, name) in sorted(reading.arg_calls):
             if receiver in ("own", "value") or project(receiver, name):
                 continue
