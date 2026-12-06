@@ -727,6 +727,21 @@ Normatively, as follows.
     The journal line of a `none` records how many questions were asked (`zone_questions`).
   - Each `unknown` carries its reasons from a closed list (`UNKNOWN_REASONS`), with the function and direction asked,
     in the point's stats and on the receipt's journal line (`zone_unknown`).
+  - The zone file may hold a contract beside the protected names, signed with them (`agent zones set --contract`,
+    information/contracts.py). Context Cloud checks each statement on the index (`contextcloud contracts --json`), and
+    the point hands a question only a statement that holds, is bound (the digest of every indexed file's path and
+    sha256 on the disk equals the one Context Cloud checked) and that the change does not break. A broken, unchecked
+    or unbound statement is not used, so the question is the one without it, and no statement's failure makes the
+    reading `none`. Under a held `test_roots`, protected behaviour is what the code does when no test runs, Context
+    Cloud's walks drop every test file, and an edit confined to the test roots reads `none` without a question.
+    `no_rebinding` is checked and kept and narrows nothing at widening rules version 6.
+  - `zone_contract` reads `breaks` for a change that would break a held statement (an import of a test module or a
+    test runner, or a text that names one, for `test_roots`; reflection, `setattr`, a `global` statement, a second
+    binding of a def, class or import, an import in a class body, an assignment expression, or a store into a module
+    or class, for `no_rebinding`), `unknown` for one the point cannot read for it or when the statements' state cannot
+    be had, else `none`, and `none` whenever the zone file holds no contract. The starters ask about `breaks` and
+    `unknown` with cause 173 (`agent:zone-contract-asked`), and the journal line names each statement's state, use and
+    witness (`zone_contracts`).
 
   It reads `unknown` on every error, a missing or stale index, an untrusted program
   or index, a bad requirement, and when the answer is incomplete, as when a function timed out or errored and no function was

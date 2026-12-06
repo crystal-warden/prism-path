@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""What reaching a zone means (spec-policy-distribution.md AF1, cases 346 to 351): a change reaches a zone when it can
-alter what the zone's code does, read from the edit itself in both directions, with an unresolved call in a `no`
-answer's reach and a disagreeing engine reading `unknown` unless Context Cloud reports the disagreement absorbed by its
-widened walk, and a requirement of N engines holding a `no` too.
+"""What reaching a zone means (spec-policy-distribution.md AF1, cases 346 to 351, and 360 to 363, 366 and 367 for the
+contract statements): a change reaches a zone when it can alter what the zone's code does, read from the edit itself
+in both directions, with an unresolved call in a `no` answer's reach and a disagreeing engine reading `unknown` unless
+Context Cloud reports the disagreement absorbed by its widened walk, and a requirement of N engines holding a `no` too.
 
 Each case runs the Claude Code hook's own function (`claude_code.evaluate`) under `agent_default`, with the agent kind's
 Context Cloud point over the stand-in `contextcloud` and the small index of prismpath/tests/test_zones.py. The edit is
@@ -304,3 +304,83 @@ def test_the_hook_hands_the_point_the_text_each_write_gives_its_file(tmp_path):
     hook = {**HOOK_INPUT, "cwd": str(tmp_path), "tool_name": "Read", "tool_input": {"file_path": str(path)}}
     assert claude_code.edit_texts(hook, claude_code.hook_call(hook, {})) == {}
 
+
+# -- contract statements (AF1, cases 360 to 363, 366 and 367; 364, 365, 368 and 369 are for statements not built yet)
+
+def _contract_hook(proj, rel, old, new):
+    return {**HOOK_INPUT, "cwd": str(proj.project), "tool_name": "Edit",
+            "tool_input": {"file_path": str(proj.project / rel), "old_string": old, "new_string": new}}
+
+
+def _contract_decide(proj, rel, old, new):
+    from prismpath.tests.test_zone_contracts import Project  # noqa: F401 - the stand in that answers `contracts`
+    result = claude_code.evaluate(_contract_hook(proj, rel, old, new), {"CLAUDE_PROJECT_DIR": str(proj.project)},
+                                  Policy.load(starter_path("default")), proj.point())
+    return result
+
+
+@pytest.fixture()
+def proj(tmp_path, home, image):  # noqa: F811
+    from prismpath.tests.test_zone_contracts import Project
+    return Project(tmp_path, home, image)
+
+
+def test_case_360_an_edit_to_a_test_file_under_a_held_test_roots_reads_none_and_puts_no_question(proj):
+    """case_360"""
+    result = _contract_decide(proj, "tests/test_app.py", "assert 1", "assert 2")
+    assert (result.reading["zone_reach"], result.reading["zone_contract"]) == ("none", "none")
+    assert result.decision.kind == "allow" and proj.calls() == ["contracts"]
+    assert {e["statement"]: e["state"] for e in result.zone_contracts} == {"test_roots": "holds",
+                                                                          "no_rebinding": "holds"}
+
+
+def test_case_361_a_production_import_of_a_test_module_reads_zone_contract_breaks_and_is_asked(proj):
+    """case_361"""
+    result = _contract_decide(proj, "pkg/app.py", "    return t + 1", "    import tests.test_app\n    return t + 1")
+    assert result.reading["zone_contract"] == "breaks"
+    assert (result.decision.kind, result.decision.cause_code) == ("escalate", 173)
+    broken = {e["statement"]: e for e in result.zone_contracts}["test_roots"]
+    assert broken["breaks"] is True and broken["what"] == "imports tests.test_app"
+    assert all("test_roots" not in c for c in proj.calls() if c != "contracts")
+
+
+def test_case_362_a_reverse_no_that_rests_on_a_held_test_roots_reads_none(proj):
+    """case_362"""
+    proj.say(answers={"pkg.app.run": "unknown", "<-pkg.app.run": "unknown",
+                      "pkg.app.run+no_rebinding,test_roots": "no", "<-pkg.app.run+no_rebinding,test_roots": "no"})
+    result = _contract_decide(proj, "pkg/app.py", "t + 1", "t + 2")
+    assert (result.reading["zone_reach"], result.decision.kind) == ("none", "allow")
+    assert {e["statement"]: e["used"] for e in result.zone_contracts}["test_roots"] is True
+
+
+def test_case_363_the_same_with_test_roots_broken_reads_as_without_a_contract(proj):
+    """case_363"""
+    proj.say(states={"test_roots": ["broken", "imports tests.test_app"], "no_rebinding": ["broken", "setattr"]},
+             answers={"pkg.app.run": "unknown", "<-pkg.app.run": "unknown",
+                      "pkg.app.run+no_rebinding,test_roots": "no", "<-pkg.app.run+no_rebinding,test_roots": "no"})
+    result = _contract_decide(proj, "pkg/app.py", "t + 1", "t + 2")
+    assert (result.reading["zone_reach"], result.decision.kind) == ("unknown", "escalate")
+    assert result.decision.cause_code == 132
+    assert {e["statement"]: e["state"] for e in result.zone_contracts} == {"test_roots": "broken",
+                                                                          "no_rebinding": "broken"}
+    assert not any("+" in c for c in proj.calls() if c != "contracts")
+
+
+def test_case_366_a_statement_whose_binding_no_longer_matches_the_disk_is_unbound_and_not_used(proj):
+    """case_366"""
+    proj.say(answers={"pkg.app.run": "unknown", "pkg.app.run+no_rebinding,test_roots": "no"})
+    (proj.project / "tests" / "test_app.py").write_text("def test_run():\n    assert 3\n")
+    result = _contract_decide(proj, "pkg/app.py", "t + 1", "t + 2")
+    assert result.reading["zone_reach"] == "unknown"
+    assert {e["state"] for e in result.zone_contracts} == {"unbound"}
+    assert not any("+" in c for c in proj.calls() if c != "contracts")
+
+
+def test_case_367_a_statement_context_cloud_does_not_know_is_unchecked_and_not_used(proj):
+    """case_367"""
+    proj.contract = {"format": 1, "statements": [{"statement": "zone_values", "classes": ["A"]}]}
+    proj.say(states={}, answers={"pkg.app.run": "unknown", "pkg.app.run+zone_values": "no"})
+    result = _contract_decide(proj, "pkg/app.py", "t + 1", "t + 2")
+    assert result.reading["zone_reach"] == "unknown"
+    assert [(e["statement"], e["state"], e["used"]) for e in result.zone_contracts] == [
+        ("zone_values", "unchecked", False)]

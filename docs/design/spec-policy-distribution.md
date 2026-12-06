@@ -2154,6 +2154,12 @@ start, at V11, at the sealing tool and at the controller.
 | 349 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` and one other engine disagrees with a call in its reach, first where the reach widened at the other target is not reported clear of the zone, then where Context Cloud reports the disagreement absorbed | `zone_reach` and `cc_certainty` `unknown`, `cc_engine_disagreement` 1 with the disagreeing engine in the evidence, and escalated, then `none` and allowed with `cc_engine_disagreement` 1 and the engine still in the evidence | AF1 | P |
 | 350 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` with no second engine, under `policy.cc_engine_agreement` 2 and then 1 | `zone_reach` `unknown` and escalated under 2, then `none` and allowed under 1 | AF1 | P |
 | 351 | An `agent` PEP answers `no` for a file from its cache, then the file changes on disk and is not indexed again | `none` from the cache, then `unknown` for the changed file, never the cached `none` | AF1 | P |
+| 360 | An `agent` PEP whose zone file holds a `test_roots` that Context Cloud reports holds and that is bound is asked for an Edit to a test file under its globs | `zone_reach` `none` with no question put, and `zone_contract` `none` | AF1 | P |
+| 361 | The same PEP is asked for an Edit in production code that adds `import tests.helpers` | `zone_contract` `breaks`, the journal line names `test_roots` as broken by the edit, and every reach question of the edit is asked without it | AF1 | P |
+| 362 | An `agent` PEP whose zone file holds a held `test_roots` asks for a function outside the protected reach whose only unnamed call is in a test | Context Cloud answers `no` reverse, using `test_roots`, and the reading is `none` | AF1 | P |
+| 363 | The same with `test_roots` broken by a production import of a test module | `unknown`, exactly the answer without a contract, with the statement named broken on the journal line | AF1 | P |
+| 366 | A held statement whose binding digest no longer matches the disk (a test file changed and not indexed again) | the agnostic answer, the statement named `unbound` and handed to no question | AF1 | P |
+| 367 | A contract naming a statement this Context Cloud does not know | the agnostic answer, the statement named `unchecked` and handed to no question | AF1 | P |
 
 Cases 311 to 321 are specified and not yet built. Cases 346 to 351 are what reaching a zone means (AF1). Cases 326 to 341 are the state integrity of section 21.8, and each
 stays on the open list until every implementation its row names has its tests. The trace test keeps them on an open cases list that only shrinks, and a case leaves it when every implementation its row names has tests for it.
@@ -2511,7 +2517,26 @@ have, are not part of that union. The point believes any `none` only from the ve
 every target this way (`widening_rules` 5), so a `no` from an older Context Cloud reads `unknown`, and it asks again
 for one it cached from older rules. Such a disagreement is kept on the journal line and in `cc_engine_disagreement`,
 and an engine counts as agreeing only when it names Context Cloud's target at every call site of the widened reach. Each `unknown` names its reason on the decision's journal line,
-and the line of a `none` records how many questions were asked (`zone_questions`). For section 9.4 and cause 160 the domain of
+and the line of a `none` records how many questions were asked (`zone_questions`). The zone document may hold a
+contract beside the protected names, a list of statements from a closed set signed with the names, so a change to it
+needs the owner's signature as a protected name does. In a distributed home it is the `contracts` member of an
+`agent.zones` body of format `prismpath.dist-zones/2`, and format `/1` is still read, with no contract. Two statements
+are checked today. `test_roots` names globs of test files that no other file reaches (no import of a test module or a
+test runner, no text an outside loader may import that names one, no entry point that names one), and under it
+protected behaviour means what the zone's code does when no test runs. `no_rebinding` says every name outside the test
+roots is bound once and looked up by name, and it narrows no walk at `widening_rules` 6. A statement narrows the
+reading only when Context Cloud reports it holds on the index the answer comes from, and the digest of every indexed
+file's path and sha256 it is bound to matches the disk on that call. A statement that is broken, unchecked, unknown
+to Context Cloud or unbound is not used, and the question is asked as if it were not there. No statement's failure
+makes a reading `none`. An edit confined to the test roots of a held `test_roots` reads `zone_reach` `none` without a
+question unless it breaks the statement. An edit that would break a statement that holds reads `zone_contract`
+`breaks`, and its own reach questions are asked without that statement. An edit the point cannot read for that
+purpose (no text, a text that does not parse, a path that is not a Python file) reads `unknown`, and so does every
+change when Context Cloud's check of the statements cannot be had. Every starter asks about both with cause 173
+`agent:zone-contract-asked`, a break before the zone question. Each answer names the statements it used on the
+decision's journal line (`zone_contracts`), and each statement not used names its state and witness or reason. A
+profile is named and versioned, binds to the installed framework's source hash, and adds an edge only where its
+precondition holds. No profile is built yet. For section 9.4 and cause 160 the domain of
 `zone_name` is the empty name and every name an `agent.zones` can hold. A rule tests it only for equality
 with one name, and a rule that tests it in any other way, or names a value that is not a name the zone
 point can read, is refused with `policy:out-of-domain`. The walk of 9.4 needs no list of every name,
