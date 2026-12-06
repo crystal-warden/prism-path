@@ -163,6 +163,10 @@ fn run_op(
             remove_if_exists(&dist.join("marks.json"));
             "lost".to_string()
         }
+        "lose_first_copy" => {
+            remove_if_exists(&dist.join("install/record.json"));
+            "lost".to_string()
+        }
         "lose_one_witness" => {
             remove_if_exists(&dist.join("witness.json"));
             "lost".to_string()
@@ -315,7 +319,10 @@ fn replay_one(doc: &Value, idx: usize) -> Value {
             // Disarm if the event made fewer writes than `fail_at`.
             install::fault::fail_write("\0never-match", usize::MAX);
             install::fault::restore();
-            if let Some(dom) = fail_reopen {
+            // a start the fault ended is tried again in its own build domain, as the explorer starts again after it
+            let start_dom = event["ops"].as_array().unwrap().iter()
+                .find(|op| op["op"] == "start").and_then(|op| op["dom"].as_str());
+            if let Some(dom) = fail_reopen.or(if pep.is_none() { start_dom } else { None }) {
                 let start_op = json!({"op": "start", "dom": dom});
                 let got = run_op(&start_op, &mut pep, &mut pending_fp, &state_dir, &snap_dir, &now, &key);
                 results.push(json!({"event": "fail_reopen", "op": "start", "py": Value::Null, "rs": got}));

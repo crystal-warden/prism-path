@@ -492,6 +492,34 @@ def test_c_a_start_is_cut_by_startstop_and_the_mid_cut_judge_reaches_it(host_che
     assert not findings, _format_mid_findings(0, "C mid-cut of a start", findings)
 
 
+def test_the_mid_cut_samplers_fault_a_start():
+    """CL4: a start in another domain writes the forget, so the mid cut samplers draw a start as the faulted event."""
+    assert {"startA", "startB"} <= set(E.MID_WRITING_EVENTS)
+
+
+@pytest.mark.cross_language
+def test_c_case_353_a_start_in_another_domain_cut_or_failed_mid_sequence_leaves_the_old_state_or_the_new(host_check,
+                                                                                                         tmp_path):
+    """case_353: CL4, SI4, the mesh half of the mid cut judge. The start in another domain of a node holding a ceiling,
+    a fallback policy and a release, then a start in its own domain and a release, is failed at each of its first eight
+    write calls and cut after each count of its first eight part writes, and the judge finds every one leaves the old
+    state or the new one."""
+    findings = E.c_mid_cut_case(host_check, tmp_path / "c_mid_353", "held", ["startB", "startA", "rel_under"], 0,
+                                max_writes=8)
+    assert not findings, _format_mid_findings(0, "C mid-cut of a start in another domain", findings)
+
+
+@pytest.mark.cross_language
+def test_rust_case_353_a_start_in_another_domain_failed_mid_sequence_is_started_again(rust_cargo, tmp_path):
+    """case_353: CL4, SI4, the host half of the mid cut judge. The start in another domain of a host PEP holding a
+    ceiling, a fallback policy and a release is failed at each of its first six writes and going on, failed and started
+    again, and cut, and the Rust replay starts a start that did not open again in its own build domain, as the
+    explorer does, so it never runs a step with no PEP. The judge finds every one leaves the old state or the new."""
+    findings = E.run_rust_mid_fails(ROOT, rust_cargo, tmp_path / "rs_mid_353", 0, max_writes=6,
+                                    cases=[("held", ["startB", "rel_under", "startA"], 0)])
+    assert not findings, _format_mid_findings(0, "Rust mid-fail of a start in another domain", findings)
+
+
 @pytest.mark.cross_language
 def test_c_a_disjoint_provisioning_cut_at_any_write_takes_no_ceiling_of_the_old_keys_unsigned(host_check, tmp_path):
     """After a cut at any part write of that provisioning, a ceiling the old install keys signed at a new `seq` with
