@@ -15,6 +15,13 @@ from prismpath.information import contextcloud
 from prismpath.agent.policy import Policy, starter_path
 from prismpath.agent.profile import Profile
 from prismpath.agent.sandbox_exec import SandboxUnavailable
+from prismpath.tests.test_zones import Touching
+
+# the stand-in's answer, `no` either way (a point reads a change to every line of a file the test hands no text for)
+ANSWER_NO = ("import json, sys\n"
+             "rev = {'direction': 'reverse', 'unknown_named': 0, 'unknown_unnamed': 0, 'value_calls_in_reach': 0,"
+             " 'unknown_call_names': []}\n"
+             "print(json.dumps({'certainty': 'no', 'files': [], **(rev if '--reverse' in sys.argv else {})}))\n")
 
 CONTROL_WRITE = 128
 SECURE = "def check():\n    return 1\n"
@@ -55,6 +62,7 @@ class Project:
         db = sqlite3.connect(self.index)
         db.execute("CREATE TABLE files (file TEXT, tier TEXT, module TEXT, sha256 TEXT)")
         db.execute("CREATE TABLE symbols (file TEXT, tier TEXT, symbol TEXT, symbol_kind TEXT)")
+        db.execute("CREATE TABLE edges (file TEXT, tier TEXT, kind TEXT, subject TEXT, name TEXT, target TEXT)")
         for rel, text, fn in (("pkg/secure.py", SECURE, "check"), ("pkg/caller.py", CALLER, "go")):
             module = rel[:-3].replace("/", ".")
             db.execute("INSERT INTO files VALUES (?, 'saved', ?, ?)", (rel, module, hashlib.sha256(text.encode()).hexdigest()))
@@ -64,7 +72,7 @@ class Project:
         self.bin = tmp_path / "ccbin"
         self.bin.mkdir()
         self.exe = self.bin / "contextcloud"
-        self.exe.write_text(f"#!{sys.executable}\nprint('{{\"certainty\": \"no\"}}')\n")
+        self.exe.write_text(f"#!{sys.executable}\n{ANSWER_NO}")
         self.exe.chmod(0o555)
         self.pkg = self.bin / "ccpkg"
         self.pkg.mkdir()
@@ -77,7 +85,7 @@ class Project:
         return zones.zone_document(["pkg.secure.check"], self.root, index or self.index, image, program=record)
 
     def point(self, image=b"image", index=None):
-        return zones.ContextCloudZones(self.doc(index, image), self.home, str(self.exe), budget_s=5.0)
+        return Touching(self.doc(index, image), self.home, str(self.exe), budget_s=5.0)
 
     def config(self, point):
         return classifier.Config.for_workspace(self.root, zones=point)
@@ -261,11 +269,11 @@ def test_an_index_outside_the_project_is_trusted_under_the_sandbox_and_not_when_
     point = project.point(index=target)
     assert point.why == "" and point.reach("pkg/caller.py", project.config(point)) == "none"
     doc = project.doc(target)
-    writes_host = zones.ContextCloudZones(doc, project.home, str(project.exe), host_write=True)
+    writes_host = Touching(doc, project.home, str(project.exe), host_write=True)
     assert "owns or can write" in writes_host.why and writes_host.reach("pkg/caller.py", project.config(writes_host)) == "unknown"
     target.chmod(0o444)
     outside.chmod(0o555)
-    read_only = zones.ContextCloudZones(doc, project.home, str(project.exe), host_write=True)
+    read_only = Touching(doc, project.home, str(project.exe), host_write=True)
     assert read_only.why == "" and read_only.reach("pkg/caller.py", project.config(read_only)) == "none"
 
 
@@ -298,7 +306,7 @@ def test_an_index_path_that_goes_through_a_link_is_not_trusted(project, tmp_path
     link.symlink_to(real)
     doc = project.doc(real / "index.sqlite")
     doc["index"] = str(link / "index.sqlite")                        # the signed document names a path through a link
-    point = zones.ContextCloudZones(doc, project.home, str(project.exe))
+    point = Touching(doc, project.home, str(project.exe))
     assert "link" in point.why and point.reach("pkg/caller.py", project.config(point)) == "unknown"
 
 
@@ -385,12 +393,12 @@ def test_3_an_existing_wal_with_another_hard_link_is_untrusted(project):
 
 def test_4_under_host_write_an_inner_directory_is_not_trusted_and_the_cache_is_not_read(project, other_user):
     doc = project.doc()
-    point = zones.ContextCloudZones(doc, project.home, str(project.exe), host_write=True)
+    point = Touching(doc, project.home, str(project.exe), host_write=True)
     assert "owns or can write" in point.why and point.reach("pkg/caller.py", project.config(point)) == "unknown"
-    trusted = zones.ContextCloudZones(doc, project.home, str(project.exe))
+    trusted = Touching(doc, project.home, str(project.exe))
     assert trusted.reach("pkg/caller.py", project.config(trusted)) == "none"        # filled the cache
     assert any(project.home.glob(zones.CACHE_FILE))
-    trusted_ro = zones.ContextCloudZones(doc, project.home, str(project.exe), host_write=True)
+    trusted_ro = Touching(doc, project.home, str(project.exe), host_write=True)
     trusted_ro.why = ""                                                              # as if the index were read only
     calls = []
     trusted_ro._run = lambda *a, **k: calls.append(a) or (_ for _ in ()).throw(OSError("asked"))
@@ -411,13 +419,13 @@ def test_6_a_program_inside_the_project_is_never_trusted_and_runs_outside_the_wo
     inside.write_text(project.exe.read_text())
     inside.chmod(0o755)
     doc = project.doc(exe=inside)
-    point = zones.ContextCloudZones(doc, project.home, str(inside))
+    point = Touching(doc, project.home, str(inside))
     assert "inside the project" in point.why and point.reach("pkg/caller.py", project.config(point)) == "unknown"
     link = tmp_path / "linked-cc"
     link.symlink_to(inside)
-    assert "inside the project" in zones.ContextCloudZones(doc, project.home, str(link)).why      # the real path is tested
+    assert "inside the project" in Touching(doc, project.home, str(link)).why      # the real path is tested
     seen = {}
-    good = zones.ContextCloudZones(project.doc(), project.home, str(project.exe))
+    good = Touching(project.doc(), project.home, str(project.exe))
 
     def run(command, **kwargs):
         seen.update(kwargs)
@@ -465,6 +473,14 @@ def test_7_zones_set_refuses_an_existing_index_it_cannot_rebuild_and_records_not
 
 
 # ------------------------------------------------------------------------------------------------ the second review
+def _answered_no(command):
+    """A finished run of the program that answered `no`, either way."""
+    reverse = {"direction": "reverse", "unknown_named": 0, "unknown_unnamed": 0, "value_calls_in_reach": 0,
+               "unknown_call_names": []}
+    out = {"certainty": "no", "files": [], **(reverse if "--reverse" in command else {})}
+    return type("R", (), {"returncode": 0, "stdout": __import__("json").dumps(out)})()
+
+
 def test_the_cache_follows_the_index_rule_so_a_planted_entry_is_not_used_without_a_sandbox(project, monkeypatch, other_user):
     point = project.point()
     assert point.reach("pkg/caller.py", project.config(point)) == "none"           # confined: asked, then cached
@@ -478,7 +494,7 @@ def test_the_cache_follows_the_index_rule_so_a_planted_entry_is_not_used_without
     unconfined._run = lambda *a, **k: calls.append(a) or (_ for _ in ()).throw(OSError("asked"))
     assert unconfined.reach("pkg/caller.py", project.config(unconfined)) == "unknown" and calls    # the cache entry was not used
     (project.home / zones.CACHE_FILE).unlink()
-    unconfined._run = lambda *a, **k: type("R", (), {"returncode": 0, "stdout": '{"certainty": "no"}'})()
+    unconfined._run = lambda command, **k: _answered_no(command)
     assert unconfined.reach("pkg/caller.py", project.config(unconfined)) == "none"
     assert not (project.home / zones.CACHE_FILE).exists()                           # and none was written
 
@@ -486,7 +502,7 @@ def test_the_cache_follows_the_index_rule_so_a_planted_entry_is_not_used_without
 def test_a_package_inside_the_project_reads_unknown(project):
     inside = project.root / "vendor" / "contextcloud"
     inside.mkdir(parents=True)
-    point = zones.ContextCloudZones(project.doc(package=inside), project.home, str(project.exe))
+    point = Touching(project.doc(package=inside), project.home, str(project.exe))
     assert "package" in point.why and "inside the project" in point.why
     assert point.reach("pkg/caller.py", project.config(point)) == "unknown"
 
@@ -495,17 +511,17 @@ def test_recorded_paths_that_no_longer_match_the_program_read_unknown(project, t
     other = tmp_path / "other-cc"
     other.write_text(project.exe.read_text())
     other.chmod(0o755)
-    point = zones.ContextCloudZones(project.doc(), project.home, str(other))
+    point = Touching(project.doc(), project.home, str(other))
     assert "not the" in point.why and point.reach("pkg/caller.py", project.config(point)) == "unknown"
 
 
 def test_a_zone_document_without_the_program_reads_unknown(project):
     doc = project.doc()
     del doc["program"]
-    point = zones.ContextCloudZones(doc, project.home, str(project.exe))
+    point = Touching(doc, project.home, str(project.exe))
     assert "does not record" in point.why and point.reach("pkg/caller.py", project.config(point)) == "unknown"
     doc["program"] = {"path": 3}
-    assert zones.ContextCloudZones(doc, project.home, str(project.exe)).why
+    assert Touching(doc, project.home, str(project.exe)).why
 
 
 def test_a_package_of_a_host_without_a_sandbox_is_tested_by_owner_and_mode(project, monkeypatch, other_user):
@@ -553,9 +569,9 @@ def test_status_says_what_is_checked(project, tmp_path):
 def test_the_program_that_runs_is_the_real_path_that_was_tested(project, tmp_path):
     link = tmp_path / "cc-link"
     link.symlink_to(project.exe)
-    point = zones.ContextCloudZones(project.doc(), project.home, str(link))
+    point = Touching(project.doc(), project.home, str(link))
     seen = []
-    point._run = lambda command, **k: seen.append(command) or type("R", (), {"returncode": 0, "stdout": '{"certainty": "no"}'})()
+    point._run = lambda command, **k: seen.append(command) or _answered_no(command)
     assert point.reach("pkg/caller.py", project.config(point)) == "none"
     assert seen and seen[0][:3] == [sys.executable, "-I", os.path.realpath(project.exe)]     # its own interpreter, -I, the real path
 
@@ -570,7 +586,7 @@ def _planting_program(project, tmp_path):
     (plant / "__init__.py").write_text(f"open({str(marker)!r}, 'w').write('imported')\n")
     exe = project.bin / "contextcloud-imports"
     project.bin.chmod(0o755)
-    exe.write_text(f"#!{sys.executable}\ntry:\n    import contextcloud\nexcept ImportError:\n    pass\nprint('{{\"certainty\": \"no\"}}')\n")
+    exe.write_text(f"#!{sys.executable}\ntry:\n    import contextcloud\nexcept ImportError:\n    pass\n{ANSWER_NO}")
     exe.chmod(0o555)
     project.bin.chmod(0o555)
     return exe, marker, project.root / "plant"
@@ -584,7 +600,7 @@ def test_a_pythonpath_inside_the_project_never_reaches_the_program(project, tmp_
     subprocess.run([sys.executable, str(exe)], capture_output=True, text=True)       # the plant works against an unscrubbed run
     assert marker.exists()
     marker.unlink()
-    point = zones.ContextCloudZones(project.doc(exe=exe), project.home, str(exe))
+    point = Touching(project.doc(exe=exe), project.home, str(exe))
     assert point.why == "" and point.reach("pkg/caller.py", project.config(point)) == "none"
     assert not marker.exists()                                                        # never imported
     env = zones.clean_env(project.home)

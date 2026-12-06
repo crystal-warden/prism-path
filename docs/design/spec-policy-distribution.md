@@ -2148,8 +2148,14 @@ start, at V11, at the sealing tool and at the controller.
 | 340 | An `agent` home's action floor is replaced in the middle of a session, then the hook and the MCP proxy ask it | each answered by the new floor in its own run, and the file records only answers in force | SI11, AF1 | P |
 | 341 | An `agent` home's egress floor allows a host with no rate, then its receipt cannot be written, and the MCP proxy's floor cannot be asked | the receipt names the host, then the tunnel refused and the call refused, never decided by the release unseen | SI11, AF1 | P |
 | 342 | An `agent` home that follows a stream answers a call on its action floor and ends the session, then its floor run is verified by `prismpath agent verify` and the Rust core evidence verifier, and so are copies whose attestation the authority keys signed in place of the install keys and whose statement another install key signed | the floor run sealed with the floor's install statement as its attestation and reported verified, then each copy refused | SI10, RC4 | P R |
+| 346 | An `agent` PEP whose zone protects a function is asked for an Edit to a function the protected one calls, and for an Edit to a function that calls the protected one | `zone_reach` `protected` for both, never `none`, and each escalated by `agent_default` | AF1 | P |
+| 347 | An `agent` PEP whose zone protects a function is asked for an Edit that adds a call to it inside a function that reached nothing before the edit | `zone_reach` `protected` from the edit's own text, never `none`, and escalated | AF1 | P |
+| 348 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` with one unresolved call in its reach | `zone_reach` `unknown`, never `none`, and escalated | AF1 | P |
+| 349 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` and one other engine disagrees with a call in its reach | `zone_reach` and `cc_certainty` `unknown`, `cc_engine_disagreement` 1 with the disagreeing engine in the evidence, and escalated | AF1 | P |
+| 350 | An `agent` PEP is asked for an Edit to a function whose Context Cloud answer is `no` with no second engine, under `policy.cc_engine_agreement` 2 and then 1 | `zone_reach` `unknown` and escalated under 2, then `none` and allowed under 1 | AF1 | P |
+| 351 | An `agent` PEP answers `no` for a file from its cache, then the file changes on disk and is not indexed again | `none` from the cache, then `unknown` for the changed file, never the cached `none` | AF1 | P |
 
-Cases 311 to 321 are specified and not yet built. Cases 326 to 341 are the state integrity of section 21.8, and each
+Cases 311 to 321 are specified and not yet built. Cases 346 to 351 are what reaching a zone means (AF1). Cases 326 to 341 are the state integrity of section 21.8, and each
 stays on the open list until every implementation its row names has its tests. The trace test keeps them on an open cases list that only shrinks, and a case leaves it when every implementation its row names has tests for it.
 
 ## 21. The action floor, the fallback policy and the ceiling
@@ -2451,7 +2457,37 @@ profile from the policy in force and the floor's together, so the sandbox never 
 floor allows. A zone yields to the action floor only where a floor rule names it. The reading of an `agent` call
 carries `zone_reach`, which is `none`, `protected` or `unknown`, and from this version `zone_name`, the
 one `agent.zones` name the call reaches. `zone_name` is empty when the call reaches none, and when it
-reaches more than one `zone_reach` is `unknown`. For section 9.4 and cause 160 the domain of
+reaches more than one `zone_reach` is `unknown`. A call reaches a zone when its change can alter what the zone's code
+does through calls, because the change calls into the zone or the zone calls what it changes. Data flow is outside
+the reading. A value the zone's code is handed or reads, such as a setting another function returns, is not read,
+except that a store into a module's or class's attribute reads `unknown`. The reading is taken from the edit itself by
+an allowlist. Every node and name of the code it reads must be of a kind with a stated rule, any other kind reads
+`unknown`, and names are resolved through the scopes as Python resolves them. Lines are counted as the parser counts
+them, and every added line is read with the whole statement around it, so an argument on an unchanged line of a changed
+call is read. A def or class at module or class level that the edit removes, renames, or adds under a name bound another
+way reads `unknown`, as does any other change outside every function. A name an import or def binds stands for one
+function only when its module binds it once by a def or class and nothing may rebind it, and otherwise it is a value.
+Code may run some functions without naming them. These are every special method, every method named `keys`, `items`,
+`get`, `mro`, `send`, `throw`, `close`, `write` or `flush`, every generator and coroutine, every function a class
+binds under a special name, every decorated function and its decorator, and every method of a class with a base
+outside the project that is not a builtin type. Context Cloud holds all of them in both directions of the walk, so a
+forward `no` also means no such function reaches the zone. Outside code handed a value may run any method of it, so a
+call of outside code given an argument reads `unknown` unless the code is on a stated list known to run only those
+functions and the functions handed to it. A `none` establishes this much. Every question the rules put was answered
+`no`, so no call the edit adds or changes, and no function the edit changes, reaches the zone along a call Context
+Cloud follows, through a function code runs without naming it, through a function handed on as a value it sees, or
+through a name it cannot resolve, while every file those answers rest on is the version the index holds. Every other
+answer is `unknown`, as for an unresolved call in the reach of a forward `no`, an unresolved call with no usable name in
+the zone's own reach, a construct or call that may run an implicitly run function that reaches the zone, an import in
+a function of project code, a name the index does not hold, an engine that disagrees, a file an answer rests on that
+changed since it was indexed, and a Python file of the project's packages the index does not hold. These limits remain.
+Data flow is not read. Outside code that keeps a value it was handed and calls it later (a registered handler, an
+`atexit` or signal callback, a weak reference's finalizer) is followed only as far as the function value rule sees.
+Outside code that imports project code on its own is not read. A function held under a field whose name is a method
+of a builtin type is taken to be that method. A module of the stated pure list that the project replaces or patches is
+still taken as pure. Git and the other writers that do not hand the point the new text are not read. Under
+`policy.cc_engine_agreement` of N a `no` needs N engines that agree across its reach. Each `unknown` names its reason on the decision's journal line,
+and the line of a `none` records how many questions were asked (`zone_questions`). For section 9.4 and cause 160 the domain of
 `zone_name` is the empty name and every name an `agent.zones` can hold. A rule tests it only for equality
 with one name, and a rule that tests it in any other way, or names a value that is not a name the zone
 point can read, is refused with `policy:out-of-domain`. The walk of 9.4 needs no list of every name,

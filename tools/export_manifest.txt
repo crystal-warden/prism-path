@@ -398,6 +398,7 @@ prismpath/hotswap/ppt_eval.py
 prismpath/information/__init__.py
 prismpath/information/catalog.py
 prismpath/information/contextcloud.py
+prismpath/information/editreach.py
 prismpath/information/indexstatement.py
 prismpath/information/parsefacts.py
 prismpath/information/projecttests.py
@@ -900,6 +901,7 @@ prismpath/tests/test_distribution_verify.py
 prismpath/tests/test_distribution_widening.py
 prismpath/tests/test_distribution_write_order.py
 prismpath/tests/test_distribution_xdp.py
+prismpath/tests/test_distribution_zone_reach.py
 prismpath/tests/test_doc_references.py
 prismpath/tests/test_doc_snippets.py
 prismpath/tests/test_egress_policy.py
@@ -1040,6 +1042,9 @@ prismpath/tests/test_wait_event.py
 prismpath/tests/test_witness.py
 prismpath/tests/test_workflows_parse.py
 prismpath/tests/test_zone_index_protected.py
+prismpath/tests/test_zone_reach_allowlist.py
+prismpath/tests/test_zone_reach_rules.py
+prismpath/tests/test_zone_reach_sound.py
 prismpath/tests/test_zones.py
 prismpath/trail.py
 prismpath/workers/__init__.py
