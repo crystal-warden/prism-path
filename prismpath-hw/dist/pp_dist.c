@@ -2424,13 +2424,31 @@ static void pp_open_install(pp_pep_machine *pep) {
         /* a held ceiling is lost, never open, and so is one lost already: the mark says one was held and the record
          * names none at a seq above 0 (IS10) */
         pep->set_lost[PP_SET_CEILING] = d->install.sets[PP_SET_CEILING].held || pp_ceiling_named_lost(d);
+        int dropped = 0;
         for (int k = 0; k < PP_SETS; k++) { /* a dropped set is forgotten, ids and all, and keeps only its seq (IS6) */
+            dropped |= d->sets[k].has_staged || d->sets[k].has_change;
             d->sets[k].has_staged = d->sets[k].has_change = 0; /* IS4: nothing staged in the old domain is staged */
             pp_install_slot *slot = &d->install.sets[k];
             if (!slot->held) continue;       /* a kind the empty set withdrew keeps that withdrawal */
             long long seq = slot->seq;
             memset(slot, 0, sizeof *slot);
             slot->seq = seq;
+            dropped = 1;
+        }
+        /* CL4: the drop is made durable, so no later start, one back in the record's own domain included, reads a
+         * dropped set again at its old seq. The set parts with nothing staged are written first, as a provisioning
+         * over a record of another domain writes them, then the install part, whose witness write is the one commit
+         * point (SI4). A cut before it leaves the old record, which the next start drops again, and a cut after it the
+         * new one, whose held statements a start in the record's domain clears as a withdrawal cut off after its
+         * record. The slots keep their seqs, so the witness floors stay and an old set at its old seq is
+         * dist:seq-replay, and the ceiling stays lost by the mark (pp_ceiling_named_lost, SI5, IS10). A write that does
+         * not take locks the PEP with dist:save-failed until a start reads the store again. */
+        if (dropped && d->provisioned && d->setting_reads) {
+            int failed = pp_persist(pep, PP_PART_SET_FLOOR | PP_PART_SET_FALLBACK | PP_PART_SET_CEILING) != 0 ||
+                         pp_persist(pep, PP_PART_INSTALL) != 0;
+            for (int k = 0; k < PP_SETS && !failed; k++) d->sets[k].has_held = 0;
+            if (!failed) (void)pp_persist(pep, PP_PART_SET_FLOOR | PP_PART_SET_FALLBACK | PP_PART_SET_CEILING);
+            if (failed) pp_lock_unsaved(pep);
         }
         pp_emit(pep, PP_EV_REFUSED, PP_CAUSE_INSTALL_LOST);
         return;
