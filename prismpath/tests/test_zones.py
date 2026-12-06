@@ -644,7 +644,7 @@ def test_the_required_certainty_decides_what_a_likely_answer_reads(world, said, 
     world.answer(pkg__a__f=said)
     for required, want in (("likely", default), ("certain", strict)):
         got = _facts(_point_with(world, required_certainty=required), cfg).readings
-        assert got == {"zone_reach": want, "cc_certainty": certainty, "cc_engine_agreement": 0,
+        assert got == {"zone_reach": want, "zone_contract": "none", "cc_certainty": certainty, "cc_engine_agreement": 0,
                        "cc_engine_disagreement": disagree}, (said, required)
         assert (got["zone_reach"] == "none") == (certainty == "none")     # a likely answer is never read as none
         (world.home / zones.CACHE_FILE).unlink(missing_ok=True)
@@ -722,7 +722,8 @@ def test_every_error_path_reads_the_restrictive_values_of_both_fields(world, tmp
     world.add("pkg/stale.py", "def f(): pass\n", ["f"], index_text="an older version\n")
     (world.project / "README.md").write_text("x")
     cfg, point = world.config(), world.point()
-    restrictive = dict(point.restrictive)
+    # a zone file with no contract holds no statement a change could break, so `zone_contract` reads `none`
+    restrictive = {**point.restrictive, "zone_contract": "none"}
     # a file the index does not hold, a stale file, a file that is not Python, a path outside the project, a missing file
     for rel in ("pkg/none.py", "pkg/stale.py", "README.md", "../outside.py", "pkg/gone.py"):
         (world.project / "pkg" / "none.py").write_text("x = 1\n") if rel == "pkg/none.py" else None
@@ -742,9 +743,9 @@ def test_every_error_path_reads_the_restrictive_values_of_both_fields(world, tmp
         raise RuntimeError("no")
     for blind in (_cc.ContextCloudZones(doc, world.home, str(world.exe)),
                   _cc.ContextCloudZones(doc, world.home, str(world.exe), host_path=boom)):
-        assert _facts(blind, cfg).readings == restrictive
+        assert _facts(blind, cfg).readings == dict(point.restrictive)      # a point that cannot answer at all
     other = dict(doc, program={"path": "/usr/bin/elsewhere", "package": str(world.pkg)})
-    assert _facts(zones.ContextCloudZones(other, world.home, str(world.exe)), cfg).readings == restrictive
+    assert _facts(zones.ContextCloudZones(other, world.home, str(world.exe)), cfg).readings == dict(point.restrictive)
 
 
 def test_a_cache_entry_from_before_engine_agreement_was_kept_is_not_believed(world):
@@ -858,7 +859,7 @@ def test_a_requirement_of_n_engines_is_met_by_context_cloud_and_n_minus_one_othe
             (others, required)
     world.answer(pkg__a__f=world.reaches("certain", engines=[], engines_agree=64, engines_disagree=0))
     (world.home / zones.CACHE_FILE).unlink(missing_ok=True)
-    assert _facts(_point_with(world), cfg).readings == dict(zones.ContextCloudZones.restrictive)
+    assert _facts(_point_with(world), cfg).readings == {**zones.ContextCloudZones.restrictive, "zone_contract": "none"}
 
 
 # ------------------------------------------------------------------ engine agreement and disagreement (B-0027)
@@ -874,7 +875,7 @@ def test_one_agreeing_engine_meets_requirement_two(world):
         engines_agree=1, engines_disagree=0))
     point = _point_with(world, engine_agreement=2)
     evidence = _facts(point, world.config())
-    assert evidence.readings == {"zone_reach": "protected", "cc_certainty": "certain",
+    assert evidence.readings == {"zone_reach": "protected", "zone_contract": "none", "cc_certainty": "certain",
                                  "cc_engine_agreement": 1, "cc_engine_disagreement": 0}
     assert point._engines() == 1
     assert "engine_disagreements" not in evidence.stats
@@ -888,7 +889,7 @@ def test_one_disagreeing_engine_forces_unknown_and_keeps_engine_and_edge(world):
         engines_agree=0, engines_disagree=1))
     point = _point_with(world, engine_agreement=1)
     evidence = _facts(point, world.config())
-    assert evidence.readings == {"zone_reach": "unknown", "cc_certainty": "unknown",
+    assert evidence.readings == {"zone_reach": "unknown", "zone_contract": "none", "cc_certainty": "unknown",
                                  "cc_engine_agreement": 0, "cc_engine_disagreement": 1}
     assert evidence.names == frozenset()
     assert evidence.stats["engine_disagreements"] == [{"engine": "scip", "edges": [DISAGREE_EDGE]}]
@@ -903,7 +904,7 @@ def test_one_agreeing_plus_one_disagreeing_keeps_both_counts_and_stays_unknown(w
         engines_agree=1, engines_disagree=1))
     point = _point_with(world, engine_agreement=2)
     evidence = _facts(point, world.config())
-    assert evidence.readings == {"zone_reach": "unknown", "cc_certainty": "unknown",
+    assert evidence.readings == {"zone_reach": "unknown", "zone_contract": "none", "cc_certainty": "unknown",
                                  "cc_engine_agreement": 1, "cc_engine_disagreement": 1}
     assert evidence.stats["engine_disagreements"] == [{"engine": "scip", "edges": [DISAGREE_EDGE]}]
 
@@ -916,7 +917,7 @@ def test_old_context_cloud_without_engine_keys_reads_zero_and_zero(world):
         world.answer(pkg__a__f=said)
         (world.home / zones.CACHE_FILE).unlink(missing_ok=True)
         evidence = _facts(_point_with(world), cfg)
-        assert evidence.readings == {"zone_reach": reach, "cc_certainty": cert,
+        assert evidence.readings == {"zone_reach": reach, "zone_contract": "none", "cc_certainty": cert,
                                      "cc_engine_agreement": 0, "cc_engine_disagreement": 0}
         assert "engine_disagreements" not in evidence.stats
 
@@ -928,7 +929,7 @@ def test_two_functions_take_minimum_agreement_and_maximum_disagreement(world):
         pkg__a__f=world.reaches("certain", engines=[], engines_agree=3, engines_disagree=0),
         pkg__a__g=world.reaches("certain", engines=[], engines_agree=1, engines_disagree=0))
     got = _facts(_point_with(world, engine_agreement=2), cfg)
-    assert got.readings == {"zone_reach": "protected", "cc_certainty": "certain",
+    assert got.readings == {"zone_reach": "protected", "zone_contract": "none", "cc_certainty": "certain",
                             "cc_engine_agreement": 1, "cc_engine_disagreement": 0}
     assert _facts(_point_with(world, engine_agreement=3), cfg).readings["zone_reach"] == "unknown"
 
@@ -943,7 +944,7 @@ def test_two_functions_take_minimum_agreement_and_maximum_disagreement(world):
                                 engines_agree=1, engines_disagree=2))
     (world.home / zones.CACHE_FILE).unlink(missing_ok=True)
     got = _facts(_point_with(world), cfg)
-    assert got.readings == {"zone_reach": "unknown", "cc_certainty": "unknown",
+    assert got.readings == {"zone_reach": "unknown", "zone_contract": "none", "cc_certainty": "unknown",
                             "cc_engine_agreement": 1, "cc_engine_disagreement": 2}
     assert got.stats["engine_disagreements"] == [
         {"engine": "pyrefly", "edges": [DISAGREE_EDGE]},
@@ -959,7 +960,7 @@ def test_disagreement_on_none_makes_zone_reach_unknown_and_records_disagreement(
         engines=[{"engine": "scip", "verdict": "disagree", "edges": [DISAGREE_EDGE]}],
         engines_agree=0, engines_disagree=1))
     evidence = _facts(_point_with(world), world.config())
-    assert evidence.readings == {"zone_reach": "unknown", "cc_certainty": "unknown",
+    assert evidence.readings == {"zone_reach": "unknown", "zone_contract": "none", "cc_certainty": "unknown",
                                  "cc_engine_agreement": 0, "cc_engine_disagreement": 1}
     assert evidence.stats["engine_disagreements"] == [{"engine": "scip", "edges": [DISAGREE_EDGE]}]
 
@@ -978,7 +979,7 @@ def test_a_disagreement_the_widened_walk_absorbed_leaves_the_no_and_is_kept_in_t
     world.add("pkg/a.py", "def f(): pass\n", ["f"])
     world.answer(pkg__a__f=_absorbed_no())
     evidence = _facts(_point_with(world), world.config())
-    assert evidence.readings == {"zone_reach": "none", "cc_certainty": "none",
+    assert evidence.readings == {"zone_reach": "none", "zone_contract": "none", "cc_certainty": "none",
                                  "cc_engine_agreement": 0, "cc_engine_disagreement": 1}
     assert evidence.stats["engine_disagreements"] == [{"engine": "scip", "edges": [DISAGREE_EDGE]}]
     assert evidence.stats["absorbed_disagreements"] == 2           # the forward and the reverse answer
@@ -1132,7 +1133,7 @@ def test_a_protected_answer_beside_an_absorbed_no_counts_the_disagreement_in_ful
                  back_pkg__a__f=_absorbed_no(files=[], unknown_named=0, unknown_unnamed=0, value_calls_in_reach=0,
                                              unknown_call_names=[], direction="reverse"))
     evidence = _facts(_point_with(world), world.config())
-    assert evidence.readings == {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0,
+    assert evidence.readings == {"zone_reach": "unknown", "zone_contract": "none", "cc_certainty": "unknown", "cc_engine_agreement": 0,
                                  "cc_engine_disagreement": 1}
 
 
@@ -1167,7 +1168,7 @@ def test_cached_disagreement_keeps_counts_and_edges(world):
     world.answer(pkg__a__f="error")
     second = _facts(_confined_point(world), world.config())
     assert second.stats["cached"] is True
-    assert second.readings == {"zone_reach": "unknown", "cc_certainty": "unknown",
+    assert second.readings == {"zone_reach": "unknown", "zone_contract": "none", "cc_certainty": "unknown",
                                "cc_engine_agreement": 1, "cc_engine_disagreement": 1}
     assert second.stats["engine_disagreements"] == [{"engine": "scip", "edges": [DISAGREE_EDGE]}]
 

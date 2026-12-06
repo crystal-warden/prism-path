@@ -433,17 +433,17 @@ def test_zone_evidence_asks_each_path_once_and_combines_toward_unknown(tmp_path)
         "a": ("none", "none", 3, 0), "b": ("protected", "likely", 1, 0), "c": ("unknown", "unknown", 0, 63)}))
     reading = {"tool": "run_command", "command_class": "mutating"}
     both = classifier.zone_evidence({"tool": "run_command", "args": {"argv": ["rm", "a", "b"]}}, reading, config)
-    assert both == {"zone_reach": "protected", "cc_certainty": "unknown", "cc_engine_agreement": 0,
+    assert both == {"zone_reach": "protected", "zone_contract": "none", "cc_certainty": "unknown", "cc_engine_agreement": 0,
                     "cc_engine_disagreement": 0}   # agreement/certainty disagree, disagreement agrees (0)
     assert config.zones.calls == ["a", "b"]
     three = classifier.zone_evidence({"tool": "run_command", "args": {"argv": ["rm", "a", "b", "c"]}}, reading, config)
-    assert three == {"zone_reach": "protected", "cc_certainty": "unknown", "cc_engine_agreement": 0,
+    assert three == {"zone_reach": "protected", "zone_contract": "none", "cc_certainty": "unknown", "cc_engine_agreement": 0,
                      "cc_engine_disagreement": 63}
     assert classifier.zone_evidence({"tool": "read_file", "args": {"path": "a"}}, {"tool": "read_file"}, config) == \
-        {"zone_reach": "none", "cc_certainty": "none", "cc_engine_agreement": 0, "cc_engine_disagreement": 0}
+        {"zone_reach": "none", "zone_contract": "none", "cc_certainty": "none", "cc_engine_agreement": 0, "cc_engine_disagreement": 0}
     broken = classifier.Config.for_workspace(str(tmp_path), zones=Answers({"a": ("none", "nonsense", 0, 0)}))
     assert classifier.zone_evidence({"tool": "write_file", "args": {"path": "a"}}, {"tool": "write_file"}, broken) == \
-        {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0, "cc_engine_disagreement": 63}
+        {"zone_reach": "unknown", "zone_contract": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0, "cc_engine_disagreement": 63}
 
 
 # ------------------------------------------------------------------------------------------- the run flags and the mark

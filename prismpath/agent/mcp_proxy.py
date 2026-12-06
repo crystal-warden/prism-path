@@ -203,6 +203,7 @@ class Governor:
             from prismpath.agent import claude_code
             unknown = claude_code.zone_unknown(point, reading)
             questions = claude_code.zone_questions(point, reading)
+            contracts = claude_code.zone_contracts(point, reading)
         except Exception as exc:   # noqa: BLE001
             return Outcome("refuse", failure=f"the call could not be decided ({type(exc).__name__}: {exc})")
         from prismpath.agent import dist_kind as agent_home, run as run_module
@@ -210,8 +211,8 @@ class Governor:
         # refusal. A home that follows a stream is told the reading for its heartbeat, after the decision.
         return onion_governor.Governor(self.policy, self.run).decide(
             reading, extras=run_module.Extras(engine_disagreements=disagreements or None, zone_unknown=unknown or None,
-                                              zone_questions=questions)
-            if disagreements or unknown or questions is not None else None,
+                                              zone_questions=questions, zone_contracts=contracts or None)
+            if disagreements or unknown or questions is not None or contracts else None,
             decided=lambda _decision: agent_home.note(self.home, reading), subject="call")
 
     def text(self, outcome: Outcome) -> str:

@@ -1,6 +1,6 @@
 {
  "adopted_revision": "386539913bf721e6f7fff42f2d49ddd38212406d",
- "cause_registry_sha256": "8137137fbb97707b40ec4a2f73aac9f868244fa0c216772986c6e225690d534f",
+ "cause_registry_sha256": "04829951a901adac52ef46395e7b3244d89b3e5c9cf09c0c24827a75438060cd",
  "compiler_references": {
   "checksum_list": "prismpath/tests/fixtures/compiler/SHA256SUMS",
   "checksum_list_sha256": "2b7c9d25fb90f54f6af9bd5300916dab398f8ba1b948bd4f120c42a753164045",

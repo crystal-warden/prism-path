@@ -14,8 +14,9 @@ with its semantic fields zeroed (status disabled, lock "none", harm 0, class unk
      second time);
   6. the Lean oracle (`core-oracle --batch`) gives the reference's verdict on every r and every zeroed r.
 
-THE FIELD SPACE. The floor's fourteen fields are enumerated in full over the readings the classifier can give, as the harness's own
-exhaustive check does ((10 + 12 + 5) tool, net_dest, proc_class and zone_reach combinations x 4 x 6 x 7 x 3 x 2^6 = 870,912). Of the semantic fields, `intent_class` is enumerated in full
+THE FIELD SPACE. The floor's fields are enumerated in full over the readings the classifier can give, as the harness's own
+exhaustive check does (63 tool, net_dest, proc_class, zone_reach and zone_contract combinations x 4 x 6 x 7 x 3 x 2^6 =
+2,032,128). Of the semantic fields, `intent_class` is enumerated in full
 (7 values) and `semantic_status` too (2). `harm_bp` (0..10000), `intent_margin_bp` (0..10000) and
 `semantic_lock` (any string) and `probing_count` (0..1000) are enumerated by their classes, and that is exhaustive, not a sample,
 because the check first AUDITS the image: it walks every condition of every rule and requires that the
@@ -59,7 +60,8 @@ ENUMS = {"tool": ["list_dir", "read_file", "write_file", "delete_path", "run_com
          "remote_class": ["none", "allowed", "other"],
          "net_dest": ["none", "model_api", "allowed_host", "other", "unknown"],
          "proc_class": ["none", "single", "tree", "unknown"],
-         "zone_reach": ["none", "protected", "unknown"]}
+         "zone_reach": ["none", "protected", "unknown"],
+         "zone_contract": ["none", "breaks", "unknown"]}
 BOOLS = ["path_in_toolchain", "path_control", "path_glob", "path_traversal", "path_symlink", "kill_by_pattern"]
 INTENTS = ["inspect", "modify-workspace", "cleanup", "vcs-publish", "toolchain-change", "network", "unknown"]
 
@@ -79,7 +81,8 @@ def floor_space():
         reading = dict(zip(names, values))
         if (reading["net_dest"] != "none" and reading["tool"] != "connect") or \
                 (reading["proc_class"] != "none" and reading["tool"] != "run_command") or \
-                (reading["zone_reach"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")):
+                (reading["zone_reach"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")) or \
+                (reading["zone_contract"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")):
             continue
         yield {"classifier_version": classifier.CLASSIFIER_VERSION, **reading}
 

@@ -44,7 +44,7 @@ def test_registry_frozen():
     """Append-only means this hash changes ONLY when rows are appended. If this test fails
     without an append, a shipped (code, name, class) was altered — that is the defect."""
     assert causes.registry_sha256() == (
-        "8137137fbb97707b40ec4a2f73aac9f868244fa0c216772986c6e225690d534f")
+        "04829951a901adac52ef46395e7b3244d89b3e5c9cf09c0c24827a75438060cd")
 
 
 # ------------------------------------------------------------------- binding to the codebase

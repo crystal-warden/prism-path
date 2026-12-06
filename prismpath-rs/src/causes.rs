@@ -11,7 +11,7 @@
 pub const CAUSE_NONE: u8 = 0;
 
 /// `registry_sha256()` of the Python registry when this file was generated.
-pub const REGISTRY_SHA256: &str = "8137137fbb97707b40ec4a2f73aac9f868244fa0c216772986c6e225690d534f";
+pub const REGISTRY_SHA256: &str = "04829951a901adac52ef46395e7b3244d89b3e5c9cf09c0c24827a75438060cd";
 
 /// The cause class, the semantic axis of the registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -317,6 +317,8 @@ pub const DIST_ANSWER_UNBOUND: u8 = 168;
 pub const DIST_RECONCILING: u8 = 169;
 /// `dist:save-failed`
 pub const DIST_SAVE_FAILED: u8 = 170;
+/// `agent:zone-contract-asked`
+pub const AGENT_ZONE_CONTRACT_ASKED: u8 = 173;
 
 /// Every registered cause, in registry order.
 pub const REGISTRY: &[Cause] = &[
@@ -456,6 +458,7 @@ pub const REGISTRY: &[Cause] = &[
     Cause { code: 168, name: "dist:answer-unbound", class: CauseClass::Authority, description: "an operator's signed answer that names no open escalation of this enforcement point, or one already answered" },
     Cause { code: 169, name: "dist:reconciling", class: CauseClass::State, description: "a decision the action floor and the fallback policy leave, a commit or a rollback asked of an enforcement point whose runtime may not run what it holds, after the runtime step of a commit, a rollback, a lapse, an install set or a start failed; marked in every state record while it lasts and filed by the controller" },
     Cause { code: 170, name: "dist:save-failed", class: CauseClass::State, description: "a step refused because a write the enforcement point makes before it acts did not take, which is an action floor override or an operator's answer allow whose count or answered mark did not save, the override not allowed and the escalation left open, and in the C core also an install set, a staged install statement or install change statement, an install trust statement, a revocation, a rotation, a controller statement, a time floor, a commit, a rollback or an abort; a C enforcement point locked by such a write answers it until a restart" },
+    Cause { code: 173, name: "agent:zone-contract-asked", class: CauseClass::Routing, description: "an agent call that would change a file and would break a contract statement the owner signed in the zone file beside the protected names and Context Cloud found to hold (zone_contract breaks), or whose effect on one the zone information point cannot read (zone_contract unknown), with none of the earlier refusals holding, under every starter policy; escalated and not run" },
 ];
 
 /// The engine's stop vocabulary mapped onto the registry; `terminal` and `waiting` are clean and have no cause.

@@ -33,7 +33,10 @@ OLD_NET = [p for p in OLD if "ccf2f60" in p.name]
 OLD_RO = [p for p in OLD if "2b73218" in p.name]
 # the three recorded between the read-only fix and the zone rule (commit 1b114af): classifier version 3, no zone_reach
 OLD_ZONE = [p for p in OLD if "1b114af" in p.name]
-OLD_CONTROL = [p for p in OLD if "ccf2f60" not in p.name and "2b73218" not in p.name and "1b114af" not in p.name]
+# the four recorded between the zone rule and the contract rule (commit ddab517): no zone_contract
+OLD_CONTRACT = [p for p in OLD if "ddab517" in p.name]
+OLD_CONTROL = [p for p in OLD if "ccf2f60" not in p.name and "2b73218" not in p.name and "1b114af" not in p.name
+               and "ddab517" not in p.name]
 
 
 def _image(path: Path) -> bytes:
@@ -48,8 +51,9 @@ def _with_extra_rule(image: bytes) -> bytes:
     return canon2.dumps(doc)
 
 
-def test_the_fixtures_are_the_thirteen_known_older_starters():
-    assert len(OLD) == 13 and len(OLD_NET) == 3 and len(OLD_RO) == 3 and len(OLD_ZONE) == 3 and len(OLD_CONTROL) == 4
+def test_the_fixtures_are_the_seventeen_known_older_starters():
+    assert len(OLD) == 17 and len(OLD_NET) == 3 and len(OLD_RO) == 3 and len(OLD_ZONE) == 3 and len(OLD_CONTROL) == 4
+    assert len(OLD_CONTRACT) == 4
     found = {hashlib.sha256(_image(p)).hexdigest()[:16]: p.name.split("-")[0] for p in OLD}
     assert found == {key: value[0] for key, value in OLDER_STARTERS.items()}
     for path in OLD:
@@ -94,6 +98,16 @@ def test_a_starter_from_before_the_zone_rule_is_named_and_has_no_zone_field(path
     assert name == path.name.split("-")[0] and "before the zone rule (cause 132" in what
     assert older_date(image) == "2026-11-21"
     assert "zone_reach" not in Policy(image).doc["fields"]
+    assert control_check(image) == {"refuses_control_changes": True}
+
+
+@pytest.mark.parametrize("path", OLD_CONTRACT, ids=lambda p: p.name)
+def test_a_starter_from_before_the_contract_rule_is_named_and_has_no_contract_field(path):
+    image = _image(path)
+    name, what = older_starter_of(image)
+    assert name == path.name.split("-")[0] and "before the contract rule (cause 173" in what
+    assert older_date(image) == "2026-12-06"
+    assert "zone_contract" not in Policy(image).doc["fields"] and "zone_reach" in Policy(image).doc["fields"]
     assert control_check(image) == {"refuses_control_changes": True}
 
 

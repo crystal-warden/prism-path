@@ -1,7 +1,7 @@
 {
  "version": 1,
  "comment": "FROZEN. The cause registry of prismpath.kernel.causes: every row, its hash, the engine stop mapping and the lookups a consumer must answer. prismpath-rs/src/causes.rs is generated from the same registry and prismpath-rs/tests/test_causes.rs replays this file. Appending a row regenerates it.",
- "registry_sha256": "8137137fbb97707b40ec4a2f73aac9f868244fa0c216772986c6e225690d534f",
+ "registry_sha256": "04829951a901adac52ef46395e7b3244d89b3e5c9cf09c0c24827a75438060cd",
  "registry": [
   {
    "code": 1,
@@ -818,6 +818,12 @@
    "name": "dist:save-failed",
    "class": "state",
    "description": "a step refused because a write the enforcement point makes before it acts did not take, which is an action floor override or an operator's answer allow whose count or answered mark did not save, the override not allowed and the escalation left open, and in the C core also an install set, a staged install statement or install change statement, an install trust statement, a revocation, a rotation, a controller statement, a time floor, a commit, a rollback or an abort; a C enforcement point locked by such a write answers it until a restart"
+  },
+  {
+   "code": 173,
+   "name": "agent:zone-contract-asked",
+   "class": "routing",
+   "description": "an agent call that would change a file and would break a contract statement the owner signed in the zone file beside the protected names and Context Cloud found to hold (zone_contract breaks), or whose effect on one the zone information point cannot read (zone_contract unknown), with none of the earlier refusals holding, under every starter policy; escalated and not run"
   }
  ],
  "engine_stop_to_cause": {

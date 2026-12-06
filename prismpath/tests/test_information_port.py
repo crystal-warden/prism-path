@@ -51,7 +51,8 @@ def test_every_point_has_the_port_shape(point):
 def test_a_fixed_point_answers_through_facts_and_through_reach(answer):
     point = zones.fixed(answer)
     evidence = point.facts(Change("src/a.py", None), 0.1)
-    assert evidence.readings == {"zone_reach": answer, "cc_certainty": "none" if answer == "none" else "unknown",
+    assert evidence.readings == {"zone_reach": answer, "zone_contract": "unknown" if answer == "unknown" else "none",
+                                 "cc_certainty": "none" if answer == "none" else "unknown",
                                  "cc_engine_agreement": 0, "cc_engine_disagreement": 0 if answer == "none" else 63}
     assert point.reach("src/a.py") == answer
     assert evidence.names == frozenset() and evidence.why == point.why
@@ -94,13 +95,16 @@ def test_a_context_cloud_point_without_what_the_agent_kind_hands_it_reads_unknow
 
 def test_the_information_package_imports_no_other_prismpath_package_but_the_port():
     import re
-    # the point's edit reader (editreach.py) is its own module of the package and imports nothing from prismpath
+    # the point's edit reader (editreach.py) and its contract rules (contracts.py) are its own modules of the package
+    # and import nothing from prismpath
     for path in (Path(contextcloud.__file__), Path(contextcloud.__file__).with_name("__init__.py"),
-                 Path(contextcloud.__file__).with_name("editreach.py")):
+                 Path(contextcloud.__file__).with_name("editreach.py"),
+                 Path(contextcloud.__file__).with_name("contracts.py")):
         text = path.read_text(encoding="utf-8")
         found = set(re.findall(r"^\s*(?:from|import)\s+(prismpath[\w.]*(?:\s+import\s+\w+)?)", text, re.M))
         allowed = {"prismpath.ports.information"} if path.name != "contextcloud.py" else \
-            {"prismpath.ports.information", "prismpath.information import editreach"}
+            {"prismpath.ports.information", "prismpath.information import editreach",
+             "prismpath.information import contracts"}
         assert {f.split(" import ")[0] if f.startswith("prismpath.ports") else f for f in found} <= allowed, found
 
 

@@ -325,6 +325,7 @@
       "information/__init__.py",
       "information/catalog.py",
       "information/contextcloud.py",
+      "information/contracts.py",
       "information/editreach.py",
       "information/indexstatement.py",
       "information/parsefacts.py",

@@ -922,7 +922,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                 sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
                 tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None,
                 engine_disagreements=result.engine_disagreements or None, zone_unknown=result.zone_unknown or None,
-                zone_questions=result.zone_questions))
+                zone_questions=result.zone_questions, zone_contracts=result.zone_contracts or None))
         governor = Governor(policy, lambda: store.open(session, policy.image), attempts=STATE_ATTEMPTS)
         try:
             outcome = governor.govern(propose, state=(lambda: session_state.read(store, session, launch or ()))
@@ -1168,8 +1168,9 @@ def confinement_state() -> Dict[str, Any]:
 
 
 def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protected_file: Optional[str],
-              index: Optional[str], as_json: bool, out=None) -> int:
-    """`prismpath agent zones set|status|warm` (prismpath/agent/zones.py)."""
+              index: Optional[str], as_json: bool, out=None, contract: Optional[str] = None) -> int:
+    """`prismpath agent zones set|status|warm` (prismpath/agent/zones.py). `contract`, for `set`, is a file holding
+    the contract signed with the names (prismpath/information/contracts.py)."""
     from prismpath.agent import zones
     out = out or sys.stdout
     home = config_dir()
@@ -1180,9 +1181,10 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
     project = Path(os.path.realpath(project))
     try:
         if action == "set" and distributed:
-            if protected or protected_file:
-                raise zones.ZoneError("this home follows a stream, so its protected names are the committed "
-                                      "agent.zones; `zones set` records only where the project and Context Cloud are")
+            if protected or protected_file or contract:
+                raise zones.ZoneError("this home follows a stream, so its protected names and contract are the "
+                                      "committed agent.zones; `zones set` records only where the project and Context "
+                                      "Cloud are")
             exe = zones.contextcloud_executable()
             if exe is None:
                 raise zones.ZoneError("Context Cloud is not installed (no `contextcloud` on the PATH and no $CONTEXTCLOUD), "
@@ -1209,7 +1211,14 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
             problem = zones.package_tree_problem(program["package"], project, confined)
             if problem:
                 raise zones.ZoneError(problem)
-            doc = zones.zone_document(names, project, Path(index) if index else None, image, program=program)
+            statements = None
+            if contract:
+                try:
+                    statements = json.loads(Path(contract).read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    raise zones.ZoneError(f"the contract {contract} does not read ({type(exc).__name__})") from None
+            doc = zones.zone_document(names, project, Path(index) if index else None, image, program=program,
+                                      contracts=statements)
             from prismpath.agent import manifest_home
             manifest = manifest_home.recorded_path(home)
 
@@ -1220,7 +1229,8 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
                     manifest_home.write_zones(home, image, doc["protected"])
             zones.rebuild_index_after_signing(home, doc, record_zones)
             result = {"recorded": True, "project": doc["project"], "index": doc["index"],
-                      "protected": doc["protected"], "policy_sha256": doc["policy_sha256"]}
+                      "protected": doc["protected"], "policy_sha256": doc["policy_sha256"],
+                      **({"contracts": doc["contracts"]} if "contracts" in doc else {})}
             if manifest is not None:
                 result["manifest"] = str(manifest)
         elif action == "status":

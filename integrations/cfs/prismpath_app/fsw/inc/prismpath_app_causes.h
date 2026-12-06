@@ -14,8 +14,8 @@
 
 #include <stdint.h>
 
-#define PP_CAUSE_REGISTRY_SHA256 "8137137fbb97707b40ec4a2f73aac9f868244fa0c216772986c6e225690d534f"
-#define PP_CAUSE_REGISTRY_COUNT 136
+#define PP_CAUSE_REGISTRY_SHA256 "04829951a901adac52ef46395e7b3244d89b3e5c9cf09c0c24827a75438060cd"
+#define PP_CAUSE_REGISTRY_COUNT 137
 
 typedef struct
 {
@@ -160,6 +160,7 @@ static const PP_CauseRow_t k_CauseRegistry[PP_CAUSE_REGISTRY_COUNT] = {
     {168, "dist:answer-unbound"},
     {169, "dist:reconciling"},
     {170, "dist:save-failed"},
+    {173, "agent:zone-contract-asked"},
 };
 
 #endif

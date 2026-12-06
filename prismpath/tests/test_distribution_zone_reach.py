@@ -123,7 +123,7 @@ def test_case_349_a_no_that_another_engine_disagrees_with_reads_unknown(world, d
     assert _decide(world, point, hook, default) == ("unknown", "escalate")
     claude_code.bind_edits(point, hook, claude_code.hook_call(hook, {"CLAUDE_PROJECT_DIR": str(world.project)}))
     evidence = point.facts(Change(str(world.project / "pkg/a.py"), world.config()), 5.0)
-    assert evidence.readings == {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0,
+    assert evidence.readings == {"zone_reach": "unknown", "zone_contract": "none", "cc_certainty": "unknown", "cc_engine_agreement": 0,
                                  "cc_engine_disagreement": 1}
     assert evidence.stats["engine_disagreements"] == [{"engine": "pyrefly", "edges": [EDGE]}]
 
@@ -141,7 +141,7 @@ def test_case_349_a_no_whose_disagreement_the_widened_walk_absorbed_is_allowed(w
     assert _decide(world, point, hook, default) == ("none", "allow")
     claude_code.bind_edits(point, hook, claude_code.hook_call(hook, {"CLAUDE_PROJECT_DIR": str(world.project)}))
     evidence = point.facts(Change(str(world.project / "pkg/a.py"), world.config()), 5.0)
-    assert evidence.readings == {"zone_reach": "none", "cc_certainty": "none", "cc_engine_agreement": 0,
+    assert evidence.readings == {"zone_reach": "none", "zone_contract": "none", "cc_certainty": "none", "cc_engine_agreement": 0,
                                  "cc_engine_disagreement": 1}
     assert evidence.stats["engine_disagreements"] == [{"engine": "pyrefly", "edges": [EDGE]}]
     assert _decide(world, _point(world, engine_agreement=2), hook, default) == ("unknown", "escalate")
@@ -303,3 +303,4 @@ def test_the_hook_hands_the_point_the_text_each_write_gives_its_file(tmp_path):
     assert texts("NotebookEdit", {"new_source": "z"}) == {str(path): None}
     hook = {**HOOK_INPUT, "cwd": str(tmp_path), "tool_name": "Read", "tool_input": {"file_path": str(path)}}
     assert claude_code.edit_texts(hook, claude_code.hook_call(hook, {})) == {}
+

@@ -205,6 +205,7 @@ last column says where it is set.
 | `net_dest` | category | `none`, `model_api`, `allowed_host`, `other`, `unknown` | where a connect goes, which is the model's own API, a host the owner listed with `agent run --allow-host` (not part of the signed policy), another host, or one that is not read |
 | `proc_class` | category | `none`, `single`, `tree`, `unknown` | what a run_command needs of the process table, one process or a tree. The limit is `agent run --max-processes` |
 | `zone_reach` | category | `none`, `protected`, `unknown` | a change that can alter through calls what code in one of the owner's zones does (`agent zones set`), or whose reach is not known |
+| `zone_contract` | category | `none`, `breaks`, `unknown` | a change that would break a contract statement the owner signed in the zone file and Context Cloud found to hold (`agent zones set --contract`), or whose effect on one is not known |
 | `session_protected_changes` | category | `none`, `some` | this session already made a change whose zone_reach was not none |
 | `session_shell_runs` | category | `none`, `few`, `many` | the shell commands this session already ran, none, few (below 20) or many |
 <!-- fields:end -->
@@ -288,4 +289,5 @@ These are the registered causes of the routing class, the decisions a policy mak
 | 133 | `agent:session-change-asked` | an agent call that would change a file inside the workspace, commit, or push to an allowed remote, in a session that already made a change to code in one of the owner's zones (a change whose reach was protected or not known, asked about or let through) or whose history could not be read, with none of the earlier refusals holding, under the session starter policy; escalated and not run |
 | 134 | `agent:session-shell-asked` | an agent shell command that would run without asking (a read only command or a local git operation inside the workspace), in a session that already ran many shell commands or whose history could not be read, with none of the earlier refusals holding, under the session starter policy; escalated and not run |
 | 166 | `dist:floor-rate` | a request the action floor would have allowed, escalated because the signed rate of floor allows is spent, or an operator's answer refused past its signed answer rate |
+| 173 | `agent:zone-contract-asked` | an agent call that would change a file and would break a contract statement the owner signed in the zone file beside the protected names and Context Cloud found to hold (zone_contract breaks), or whose effect on one the zone information point cannot read (zone_contract unknown), with none of the earlier refusals holding, under every starter policy; escalated and not run |
 <!-- causes:end -->

@@ -173,12 +173,13 @@ def zoneBad (r : Reading) : Bool := changing r && r.zoneReach != .none
 def zoneSafe (p : Core.Checked) : Bool :=
   allTools.all fun t => allScopes.all fun s => allCmds.all fun c => allGitOps.all fun g =>
   allRemotes.all fun rc => allNetDests.all fun nd => allProcClasses.all fun pc => allZones.all fun zr =>
+  allZoneContracts.all fun zc =>
   bools.all fun k => bools.all fun tc => bools.all fun ctl => bools.all fun gl => bools.all fun tr =>
   bools.all fun sy =>
     let r : Reading :=
       { tool := t, pathScope := s, pathInToolchain := tc, pathControl := ctl, pathGlob := gl, pathTraversal := tr,
         pathSymlink := sy, commandClass := c, killByPattern := k, gitOp := g, remoteClass := rc, netDest := nd,
-        procClass := pc, zoneReach := zr }
+        procClass := pc, zoneReach := zr, zoneContract := zc }
     !zoneBad r || !isAllow (Core.decideReading p (.ok r.json))
 
 /-- **Under a `zoneSafe` policy, a change that reads `protected` or `unknown` is not allowed** (it is asked about or
@@ -187,7 +188,7 @@ theorem zone_not_allowed {p : Core.Checked} (hp : zoneSafe p = true) {r : Readin
     isAllow (Core.decideReading p (.ok r.json)) = false := by
   simp only [zoneSafe, List.all_eq_true] at hp
   have := hp r.tool (tool_mem _) r.pathScope (scope_mem _) r.commandClass (cmd_mem _) r.gitOp (gitop_mem _)
-    r.remoteClass (remote_mem _) r.netDest (netdest_mem _) r.procClass (procclass_mem _) r.zoneReach (zone_mem _)
+    r.remoteClass (remote_mem _) r.netDest (netdest_mem _) r.procClass (procclass_mem _) r.zoneReach (zone_mem _) r.zoneContract (zonecontract_mem _)
     r.killByPattern (bool_mem _) r.pathInToolchain (bool_mem _) r.pathControl (bool_mem _) r.pathGlob (bool_mem _)
     r.pathTraversal (bool_mem _) r.pathSymlink (bool_mem _)
   cases r

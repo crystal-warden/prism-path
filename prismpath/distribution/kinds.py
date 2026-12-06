@@ -384,14 +384,31 @@ def read_profile(body: bytes) -> dict:
 
 
 ZONES_FORMAT = "prismpath.dist-zones/1"
+ZONES_FORMAT_2 = "prismpath.dist-zones/2"         # /1 and a `contracts` member, the owner's contract statements
 ZONES_MAX, ZONE_NAME_MAX = 10000, 512
+CONTRACT_STATEMENTS_MAX = 64
 
 
 def read_zones(body: bytes) -> dict:
     """`agent.zones`: a canon/2 object with `encoding`, `format` and `protected`, the owner's protected names,
-    sorted, without repeats, at most 10,000 names of 1 to 512 characters, none of them a path. `Refused` with
-    `dist:bad-format` otherwise. Where the names are looked up is the home's own setting (section 3)."""
-    doc = _trust_body(body, ZONES_FORMAT, frozenset({"encoding", "format", "protected"}))
+    sorted, without repeats, at most 10,000 names of 1 to 512 characters, none of them a path. Format
+    `prismpath.dist-zones/2` also holds `contracts`, the contract the owner signs beside the names: an object with an
+    integer `format` and `statements`, a list of 1 to 64 objects each with a `statement` name and its arguments,
+    which the zone point reads (prismpath/information/contracts.py). Format /1 is still read, with no contract.
+    `Refused` with `dist:bad-format` otherwise. Where the names are looked up is the home's own setting (section 3)."""
+    doc = load_canonical(body, f"{ZONES_FORMAT} body")
+    if isinstance(doc, dict) and doc.get("format") == ZONES_FORMAT_2:
+        doc = _trust_body(body, ZONES_FORMAT_2, frozenset({"contracts", "encoding", "format", "protected"}))
+        contract = doc["contracts"]
+        items = contract.get("statements") if isinstance(contract, dict) else None
+        if (not isinstance(contract, dict) or set(contract) != {"format", "statements"}
+                or isinstance(contract["format"], bool) or not isinstance(contract["format"], int)
+                or not isinstance(items, list) or not 1 <= len(items) <= CONTRACT_STATEMENTS_MAX
+                or not all(isinstance(item, dict) and isinstance(item.get("statement"), str) and item["statement"]
+                           for item in items)):
+            raise Refused(BAD_FORMAT, "agent.zones holds a contract of 1 to 64 named statements and its format")
+    else:
+        doc = _trust_body(body, ZONES_FORMAT, frozenset({"encoding", "format", "protected"}))
     names = doc["protected"]
     if (not isinstance(names, list) or len(names) > ZONES_MAX or names != sorted(set(names))
             or not all(isinstance(name, str) and 1 <= len(name) <= ZONE_NAME_MAX and "/" not in name

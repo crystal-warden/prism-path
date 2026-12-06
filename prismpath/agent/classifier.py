@@ -29,6 +29,7 @@ declares:
   net_dest            none | model_api | allowed_host | other | unknown   (a connect's host and port)
   proc_class          none | single | tree | unknown            (what a run_command needs of the process table)
   zone_reach          none | protected | unknown                (a call that changes files, against the owner's zones)
+  zone_contract       none | breaks | unknown                   (a call that changes files, against the zone's contract)
 
 `zone_reach` is read off an information point (`Config.zones`, prismpath/agent/zones.py), an observation like the
 disk's and outside the proof. A call that changes files (the write and delete tools and a mutating command) asks the
@@ -36,6 +37,12 @@ point about each path it names that the syntactic check passes (`zone_fact`), an
 protected, else `unknown` when any answers anything but none, else `none`. A changing call with no such path, or with no
 information point (`Config.zones` is None), reads `unknown`; a call that changes no file reads `none`. It is never
 `none` unless a point answered `none` for every path it was asked about.
+
+`zone_contract` is read off the same point for the same paths (`zone_contract_fact`, the point's `contract_of`): `breaks`
+when the change would break a contract statement that holds (a statement the owner signed in the zone file beside the
+protected names, which Context Cloud checks, information/contracts.py), `unknown` when the point cannot read the change
+for it, else `none`. A point with no contract, and a call with no point or no path it asks about, read `none`, since no
+statement holds that the change could break; `zone_reach` reads `unknown` for the last two all the same.
 
 A `connect` is a connection the sandboxed agent asks the egress proxy to open. Its call is
 `{"tool": "connect", "args": {"host": str, "port": int}}` (the port a true `int`, not a bool), and nothing in the
@@ -228,7 +235,7 @@ def base_reading() -> Dict[str, Any]:
     return {"classifier_version": CLASSIFIER_VERSION, "tool": "unknown", "path_scope": "none",
             "path_in_toolchain": False, "path_control": False, "path_glob": False, "path_traversal": False, "path_symlink": False,
             "command_class": "none", "kill_by_pattern": False, "git_op": "none", "remote_class": "none",
-            "net_dest": "none", "proc_class": "none", "zone_reach": "none"}
+            "net_dest": "none", "proc_class": "none", "zone_reach": "none", "zone_contract": "none"}
 
 
 def unknown_reading() -> Dict[str, Any]:
@@ -719,6 +726,39 @@ def zone_fact(raw: str, config: Config) -> str:
     return answer
 
 
+ZONE_CONTRACT = ("none", "breaks", "unknown")
+_CONTRACT_RANK = {"none": 0, "unknown": 1, "breaks": 2}
+
+
+def zone_contract_fact(raw: str, config: Config) -> str:
+    """What the zone information point says of one path against the contract: `none`, `breaks` or `unknown`. A point
+    that has no contract reading (`contract_of`) holds no statement, so `none`; an answer outside the three or an error
+    is `unknown`."""
+    point = config.zones
+    reader = getattr(point, "contract_of", None) if point is not None else None
+    if not callable(reader):
+        return "none"
+    try:
+        answer = reader(raw)
+    except Exception:   # noqa: BLE001 - a point that fails says nothing, which is unknown
+        return "unknown"
+    return answer if answer in ZONE_CONTRACT else "unknown"
+
+
+def zone_contract(call: Any, reading: Dict[str, Any], config: Config) -> str:
+    """`zone_contract` of a call that was read, after `zone_reach` asked the point about its paths: `breaks` when any
+    path breaks a statement, else `unknown` when any reads so, else `none` (see the module docstring)."""
+    tool, args = reading["tool"], call.get("args", {})
+    if tool in ("write_file", "delete_path"):
+        raws = [args.get("path", ".")]
+    elif tool == "run_command" and reading["command_class"] == "mutating":
+        raws = _path_like_args(args["argv"][1:])
+    else:
+        return "none"
+    answers = [zone_contract_fact(raw, config) for raw in raws if path_ok(raw)]
+    return max(answers, key=lambda a: _CONTRACT_RANK[a], default="none")
+
+
 def _note(point: Any, reason: str) -> None:
     """Tell a point that records why it reads `unknown` (`note_unknown`) the reason the classifier read it so."""
     note = getattr(point, "note_unknown", None)
@@ -795,6 +835,32 @@ def clean_engine_disagreements(raw: Any) -> Tuple[Dict[str, Any], ...]:
     )
 
 
+ZONE_CONTRACT_KEYS = ("statement", "state", "used", "breaks", "what")
+ZONE_CONTRACT_STATES = ("holds", "broken", "unchecked", "unbound", "unknown")
+
+
+def clean_zone_contracts(raw: Any) -> Tuple[Dict[str, Any], ...]:
+    """A zone point's `contract_log`, checked and in a fixed order: each entry `{"statement", "state", "used", "breaks",
+    "what"}`, the state one of `ZONE_CONTRACT_STATES`, `used` and `breaks` booleans, `what` a text or None. Anything
+    else is left out."""
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    out = []
+    for item in raw:
+        if not isinstance(item, dict) or set(item) != set(ZONE_CONTRACT_KEYS):
+            continue
+        if not isinstance(item["statement"], str) or not item["statement"] or item["state"] not in ZONE_CONTRACT_STATES:
+            continue
+        if not isinstance(item["used"], bool) or not isinstance(item["breaks"], bool):
+            continue
+        if item["what"] is not None and not isinstance(item["what"], str):
+            continue
+        entry = {k: item[k] for k in ZONE_CONTRACT_KEYS}
+        if entry not in out:
+            out.append(entry)
+    return tuple(sorted(out, key=lambda e: e["statement"]))
+
+
 ZONE_UNKNOWN_KEYS = ("reason", "name", "direction")
 ZONE_UNKNOWN_DIRECTIONS = ("forward", "reverse", "added")
 
@@ -826,8 +892,8 @@ def zone_evidence_details(call: Any, reading: Dict[str, Any], config: Config) ->
     asked once through `point.facts`, so the four fields and any disagreeing engine records come from one answer
     per path."""
     tool, args = reading["tool"], call.get("args", {}) if isinstance(call, dict) else {}
-    unknown = {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0,
-               "cc_engine_disagreement": _CC_MAX_ENGINES}
+    unknown = {"zone_reach": "unknown", "zone_contract": "unknown", "cc_certainty": "unknown",
+               "cc_engine_agreement": 0, "cc_engine_disagreement": _CC_MAX_ENGINES}
     args = args if isinstance(args, dict) else {}
     if tool in ("write_file", "delete_path"):
         raws = [args.get("path", ".")]
@@ -836,14 +902,14 @@ def zone_evidence_details(call: Any, reading: Dict[str, Any], config: Config) ->
             return unknown, ()      # a reading the hazard scan made of a command the classifier could not split
         raws = _path_like_args(args["argv"][1:])
     else:
-        return {"zone_reach": "none", "cc_certainty": "none", "cc_engine_agreement": 0,
+        return {"zone_reach": "none", "zone_contract": "none", "cc_certainty": "none", "cc_engine_agreement": 0,
                 "cc_engine_disagreement": 0}, ()
     queried = [raw for raw in raws if path_ok(raw)]
     point = config.zones
     if not queried or point is None or not hasattr(point, "facts"):
         return unknown, ()
     from prismpath.ports.information import Change
-    reaches, certainties, agreements, disagreements = [], [], [], []
+    reaches, contracts, certainties, agreements, disagreements = [], [], [], [], []
     raw_details: List[Dict[str, Any]] = []
     for raw in queried:
         try:
@@ -854,14 +920,18 @@ def zone_evidence_details(call: Any, reading: Dict[str, Any], config: Config) ->
                 readings.get("cc_engine_agreement"), readings.get("cc_engine_disagreement"))
         except Exception:   # noqa: BLE001 - a point that fails says nothing
             return unknown, clean_engine_disagreements(raw_details)
+        contract = readings.get("zone_contract", "none")
         if isinstance(evidence.stats, dict) and evidence.stats.get("engine_disagreements"):
             raw_details.extend(evidence.stats["engine_disagreements"])
+        if contract not in ZONE_CONTRACT:
+            return unknown, clean_engine_disagreements(raw_details)
         if reach not in ("none", "protected", "unknown") or certainty not in (*_CC_RANK, "unknown") \
                 or isinstance(agreement, bool) or not isinstance(agreement, int) or not 0 <= agreement <= _CC_MAX_ENGINES \
                 or isinstance(disagreement, bool) or not isinstance(disagreement, int) \
                 or not 0 <= disagreement <= _CC_MAX_ENGINES:
             return unknown, clean_engine_disagreements(raw_details)
         reaches.append(reach)
+        contracts.append(contract)
         certainties.append(certainty)
         agreements.append(agreement)
         disagreements.append(disagreement)
@@ -871,7 +941,8 @@ def zone_evidence_details(call: Any, reading: Dict[str, Any], config: Config) ->
     certainty = certainties[0] if len(set(certainties)) == 1 else "unknown"
     agreement = agreements[0] if len(set(agreements)) == 1 else 0
     disagreement = disagreements[0] if len(set(disagreements)) == 1 else _CC_MAX_ENGINES
-    return {"zone_reach": reach, "cc_certainty": certainty, "cc_engine_agreement": agreement,
+    contract = max(contracts, key=lambda a: _CONTRACT_RANK[a])
+    return {"zone_reach": reach, "zone_contract": contract, "cc_certainty": certainty, "cc_engine_agreement": agreement,
             "cc_engine_disagreement": disagreement}, clean_engine_disagreements(raw_details)
 
 
@@ -924,6 +995,7 @@ def _classify(call: Any, config: Config) -> Dict[str, Any]:
     reading = _classify_base(call, config)
     if reading["tool"] != "unknown":
         reading["zone_reach"] = zone_reach(call, reading, config)
+        reading["zone_contract"] = zone_contract(call, reading, config)
     if reading["tool"] != "unknown":
         for raw in destroy_paths(call, reading):
             if isinstance(raw, str) and raw and "\x00" not in raw and len(raw) <= MAX_PATH \
