@@ -1476,11 +1476,28 @@ class ContextCloudZones:
         if incomplete or best == "unknown" or because:
             return "unknown", True, 0, MAX_ENGINES if incomplete else disagreement, disagreements
         nones = [a for a in valid if a.certainty == "none"]
+        startup = self._startup_file()
+        if startup:
+            self._because("unsupported_construct", startup)
+            return "unknown", True, 0, disagreement, disagreements
         stale = self._unlisted(facts) or self._whole_index(nones, facts) or self._stale(nones)
         if stale:
             self._because("stale_closure", stale)
             return "unknown", True, 0, disagreement, disagreements
         return "none", True, min((a.agree for a in valid), default=0), disagreement, disagreements
+
+    def _startup_file(self) -> str:
+        """The first `.pth`, `sitecustomize.py` or `usercustomize.py` anywhere in the project, outside a virtual
+        environment, a hidden directory or `__pycache__` ('' when none). The interpreter runs each at startup when its
+        directory is a site directory, before any project code, and none is a file the index's digest names, so it is
+        read from the disk on every call."""
+        for here, dirs, names in os.walk(self.project):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "__pycache__" and
+                             not os.path.exists(os.path.join(here, d, "pyvenv.cfg")))
+            for name in sorted(names):
+                if name.endswith(".pth") or name in ("sitecustomize.py", "usercustomize.py"):
+                    return Path(here, name).relative_to(self.project).as_posix()
+        return ""
 
     def _whole_index(self, answers: Sequence[_Answer], facts: SimpleNamespace) -> str:
         """'' when every `no` among `answers` rests on the index the point holds (its `index_digest` is the digest of

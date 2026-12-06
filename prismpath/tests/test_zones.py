@@ -1306,3 +1306,16 @@ def test_a_change_to_a_file_no_answer_names_reads_unknown_fresh_and_cached(world
     assert cached.readings["zone_reach"] == "unknown"
     assert any(e["reason"] == "stale_closure" and e["name"] == "pkg/boot.py" for e in cached.stats["unknown_because"])
     assert _facts(_point_with(world), world.config()).readings["zone_reach"] == "unknown"
+
+
+@pytest.mark.parametrize("rel", ["hook.pth", "sitecustomize.py", "pkg/usercustomize.py"])
+def test_a_startup_file_anywhere_in_the_project_reads_unknown(world, rel):
+    """Rules version 8: a `.pth`, `sitecustomize.py` or `usercustomize.py` runs at startup when its directory is a site
+    directory, and no digest names it, so the point reads the disk for one on every call."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    assert _facts(_point_with(world), world.config()).readings["zone_reach"] == "none"
+    (world.project / rel).parent.mkdir(parents=True, exist_ok=True)
+    (world.project / rel).write_text("import pkg\n")
+    evidence = _facts(_point_with(world), world.config())
+    assert evidence.readings["zone_reach"] == "unknown"
+    assert any(e["reason"] == "unsupported_construct" and e["name"] == rel for e in evidence.stats["unknown_because"])
