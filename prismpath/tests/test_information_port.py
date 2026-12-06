@@ -94,10 +94,14 @@ def test_a_context_cloud_point_without_what_the_agent_kind_hands_it_reads_unknow
 
 def test_the_information_package_imports_no_other_prismpath_package_but_the_port():
     import re
-    for path in (Path(contextcloud.__file__), Path(contextcloud.__file__).with_name("__init__.py")):
+    # the point's edit reader (editreach.py) is its own module of the package and imports nothing from prismpath
+    for path in (Path(contextcloud.__file__), Path(contextcloud.__file__).with_name("__init__.py"),
+                 Path(contextcloud.__file__).with_name("editreach.py")):
         text = path.read_text(encoding="utf-8")
-        found = set(re.findall(r"^\s*(?:from|import)\s+(prismpath[\w.]*)", text, re.M))
-        assert found <= {"prismpath.ports.information"}, found
+        found = set(re.findall(r"^\s*(?:from|import)\s+(prismpath[\w.]*(?:\s+import\s+\w+)?)", text, re.M))
+        allowed = {"prismpath.ports.information"} if path.name != "contextcloud.py" else \
+            {"prismpath.ports.information", "prismpath.information import editreach"}
+        assert {f.split(" import ")[0] if f.startswith("prismpath.ports") else f for f in found} <= allowed, found
 
 
 def _built(tmp_path, **kwargs):

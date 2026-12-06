@@ -147,6 +147,21 @@ def _valid_engine_disagreements(items: Any) -> bool:
     return True
 
 
+def _valid_zone_unknown(items: Any) -> bool:
+    if not isinstance(items, list) or not items:
+        return False
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"reason", "name", "direction"}:
+            return False
+        if not isinstance(item["reason"], str) or not item["reason"]:
+            return False
+        if item["name"] is not None and not isinstance(item["name"], str):
+            return False
+        if item["direction"] not in (None, "forward", "reverse", "added"):
+            return False
+    return True
+
+
 @dataclass(frozen=True)
 class Extras:
     """What a journal line carries beside its reading and receipt. Each field is optional and is kept on the line
@@ -165,7 +180,10 @@ class Extras:
     `uncovered` names the `prismpath agent run` flags the signed policy does not cover (`UNCOVERED_FLAGS`) that the
     run was started with, so a receipt decided in a run the policy does not fully describe says so on its line.
     `engine_disagreements` records each Context Cloud second engine that disagreed with the answer and the edges it
-    disagreed on, so the disagreement is kept on the decision's journal line."""
+    disagreed on, so the disagreement is kept on the decision's journal line. `zone_unknown` records why the zone
+    point read `zone_reach` `unknown`: each reason from the point's closed list with the question (function name and
+    direction) that caused it. `zone_questions` records, for a call the zone point read `none` for, how many questions
+    it put to Context Cloud, so an audit can tell a `none` that asked forty things from one that asked two."""
     sandbox_profile: Optional[str] = None
     sandbox_backend: Optional[str] = None
     tool_use_id: Optional[str] = None
@@ -174,9 +192,12 @@ class Extras:
     hosts_sha256: Optional[str] = None
     uncovered: Optional[tuple] = None
     engine_disagreements: Optional[tuple] = None
+    zone_unknown: Optional[tuple] = None
+    zone_questions: Optional[int] = None
 
     #: the keys a journal line may hold beside `i`, `reading` and `receipt`
-    KEYS = ("sandbox", "tool_use_id", "grant", *BOUND_DIGESTS, "uncovered", "engine_disagreements")
+    KEYS = ("sandbox", "tool_use_id", "grant", *BOUND_DIGESTS, "uncovered", "engine_disagreements", "zone_unknown",
+            "zone_questions")
 
     def apply(self, entry: Dict[str, Any]) -> None:
         """Add the given extras to the journal line `entry`."""
@@ -198,6 +219,11 @@ class Extras:
                 {"engine": item["engine"], "edges": [dict(edge) for edge in item["edges"]]}
                 for item in self.engine_disagreements
             ]
+        if self.zone_unknown:
+            entry["zone_unknown"] = [{"reason": item["reason"], "name": item["name"], "direction": item["direction"]}
+                                     for item in self.zone_unknown]
+        if self.zone_questions is not None:
+            entry["zone_questions"] = int(self.zone_questions)
 
     @staticmethod
     def valid(entry: Dict[str, Any]) -> bool:
@@ -224,6 +250,11 @@ class Extras:
                                      and _HEX64.fullmatch(str(grant["grant_sha256"]))):
             return False
         if "engine_disagreements" in entry and not _valid_engine_disagreements(entry["engine_disagreements"]):
+            return False
+        if "zone_unknown" in entry and not _valid_zone_unknown(entry["zone_unknown"]):
+            return False
+        questions = entry.get("zone_questions")
+        if "zone_questions" in entry and (isinstance(questions, bool) or not isinstance(questions, int) or questions < 0):
             return False
         return True
 

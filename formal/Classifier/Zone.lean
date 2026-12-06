@@ -31,8 +31,7 @@ What is proved, in claims kept apart:
   theorem about the other fields (the control and network refusals, the scan) holds for it.
 
 What is not proved: that the point tells the truth (that a file it calls `none` cannot reach protected code), that
-the owner's zone file lists every name that matters, and that a change to code outside every function (module level
-code) is seen at all.
+the owner's zone file lists every name that matters, and that the point reads the edit it is handed.
 -/
 
 namespace Classifier

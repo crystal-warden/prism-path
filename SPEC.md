@@ -672,18 +672,63 @@ Normatively, as follows.
   and the sealing tool and an agent home refuse a manifest whose `policy.points` names more or fewer. A policy built so
   from its image alone is held to the same check of its rules over evidence fields (below) as the compile holds it.
 - **Context Cloud certainty.** The `contextcloud` point supplies three fields besides `zone_reach`. `cc_certainty` is
-  `none`, `likely`, `certain` or `unknown`: Context Cloud's strongest answer over the file's functions (`certain` for a
-  file that defines protected code). It reads `unknown` on every error, a missing or stale index, an untrusted program
-  or index, a bad requirement, and when the answer is incomplete: a function timed out or errored and no function was
+  `none`, `likely`, `certain` or `unknown`: Context Cloud's strongest answer over what the edit changes, in both
+  directions (`certain` for a file that defines protected code). That is read from the edit itself and is about calls.
+  A value protected code is handed or reads is data flow, outside the reading.
+
+  - The functions the changed lines fall in are asked whether they reach the protected set and whether the protected
+    set reaches them.
+  - The edit reader is an allowlist (`RULES` in prismpath/information/editreach.py). Every node and name of the code
+    it reads must be of a kind it has a stated rule for, and any other kind reads `unknown` (`unsupported_construct`).
+  - Every function a name, attribute or call in the code read may name, and every function of the last name of an
+    attribute it stores, is asked both ways. A function the edit adds is asked whether the protected reach could run a
+    function of its name (`reaches --reverse --added`).
+  - Nothing added is discounted because the old text held its like. Lines are counted as the parser counts them, and
+    each added line is read with the whole statement around it (a def's or class's header from its first decorator).
+    A binding the edit adds or removes inside a function, or a changed header, makes the whole function count. A def
+    or class at module or class level removed, renamed, or added under a name bound another way counts as a change
+    outside every function, as does a changed decorator, default or annotation of one.
+  - Names are resolved through the scopes as Python resolves them. A name an import or def binds stands for one
+    function only when its module binds it once by a def or class and nothing may rebind it. Otherwise it is a value.
+  - Code may run some functions without naming them (`IMPLICIT_RUN` in editreach.py). These are every special method,
+    every method named `keys`, `items`, `get`, `mro`, `send`, `throw`, `close`, `write` or `flush`, every generator and
+    coroutine, every function a class binds under a special name, every decorated function and its decorator, and
+    every method of a class with a base outside the project that is not a builtin type. A construct, a call of outside
+    or project code, a call of an attribute and a store ask them all forward. Context Cloud holds them all in both
+    directions, so a forward `no` also means none of them reaches the protected set. At an unresolved call whose last
+    name the index has or an import alias binds, Context Cloud adds every function of that name, and an unresolved
+    call with no usable name makes every reverse answer `unknown`.
+  - Outside code handed a value may run any method of it. A call of outside code given an argument reads `unknown`
+    (`outside_call`) unless the code is a listed builtin, a method of a builtin type or of a listed module
+    (`editreach.pure`).
+  - These read `unknown`. A forward `no` with an unresolved call in its reach (`unknown_calls_in_reach`). A change
+    outside every function. A changed function code runs without naming it. An added reference to a decorated
+    function. A call through a value, by a computed name, or of an attribute no function names or a value may be held
+    under. A store into a module's or class's attribute or into the program's own tables. A construct or call when an
+    implicitly run function reaches the protected set. A class variable that may hold a descriptor. A function handed
+    on when the protected reach calls through values, and a module or held value handed on. An import in a function
+    of project code. A name of a project module the index does not hold. A text that spells a dotted name of the index.
+    A `no` resting on a file that changed on the disk, or beside a Python file of the project's packages the index
+    does not hold. A write whose text the point is not handed, and a write that names no path.
+  - A `none` establishes that every question those rules put was answered `no` while every file the answers rest on
+    was the version the index holds. Data flow, outside code that keeps a value and calls it later, outside code that
+    imports project code on its own, a function held under a field named like a method of a builtin type, a pure listed
+    module the project patches, and git and the other writers that do not hand the point the new text are outside it.
+    The journal line of a `none` records how many questions were asked (`zone_questions`).
+  - Each `unknown` carries its reasons from a closed list (`UNKNOWN_REASONS`), with the function and direction asked,
+    in the point's stats and on the receipt's journal line (`zone_unknown`).
+
+  It reads `unknown` on every error, a missing or stale index, an untrusted program
+  or index, a bad requirement, and when the answer is incomplete, as when a function timed out or errored and no function was
   `certain`, which includes a `likely` beside a function that did not answer (that function could have been `certain`).
   `zone_reach` still reads such a `likely` as `likely` does, so the default is unchanged, and only a complete answer is
   cached. `cc_engine_agreement` is `int min=0 max=63`, the number of engines other than Context Cloud that agree with
-  the answer (`engines_agree` from `contextcloud reaches --json`), taking the minimum over the file's functions and
+  the answer (`engines_agree` from `contextcloud reaches --json`), taking the minimum over the answers the change asks for and
   reading 0 when an older Context Cloud omits the keys or on any error. `cc_engine_disagreement` is `int min=0 max=63`,
   the number of engines other than Context Cloud that disagree with the answer (`engines_disagree`), taking the maximum
-  over the file's functions, reading 0 when omitted and 63 as its restrictive value on any error so a failed point never
-  reads as fewer disagreements than it might have. When `cc_engine_disagreement` is above 0 on a definite answer,
-  `cc_certainty` reads `unknown` for the decision and so `zone_reach` reads `unknown` unless the answer was `none`.
+  over the answers the change asks for, reading 0 when omitted and 63 as its restrictive value on any error so a failed point never
+  reads as fewer disagreements than it might have. When `cc_engine_disagreement` is above 0, whatever the answer,
+  `cc_certainty` reads `unknown` for the decision and so does `zone_reach`.
   Neither side is erased: `cc_engine_agreement` and `cc_engine_disagreement` keep their counts, and the point carries
   each disagreeing engine and the edges it disagrees on in its evidence stats so the receipt's journal line records
   them. A requirement of N
@@ -692,9 +737,10 @@ Normatively, as follows.
   written as allows (`allow when cc_certainty == "none"`): the compile refuses a policy that decides a field's
   restrictive value, the value it reads when its point cannot answer, more permissively than another value of it
   (refuse < escalate < allow), as `refuse when cc_certainty == "certain"` does, with a finding on the field's line.
-  The two requirements can only move a `protected` reading of `zone_reach` to `unknown`, never to `none`
+  The two requirements can only move a reading of `zone_reach` to `unknown`, never to `none`
   (`policy.cc_required_certainty` `certain`: a `likely` answer reads `unknown`; `policy.cc_engine_agreement` above 1:
-  a `certain` or `likely` answer reads `unknown` unless Context Cloud reports at least N - 1 agreeing engines). That narrows
+  any answer, `no` included, reads `unknown` unless Context Cloud reports at least N - 1 agreeing engines, for a `no`
+  across its whole reach). That narrows
   the decision only for a policy that treats `zone_reach` `unknown` at least as strictly as `protected`; a policy that
   refuses `protected` and escalates `unknown` is loosened by a stricter requirement, so a release that carries a
   requirement must hold that condition (the dominance check applied to `zone_reach`), and an agent home refuses a
