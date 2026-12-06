@@ -646,3 +646,13 @@ def test_the_pure_lists_are_context_clouds_as_recorded():
     assert editreach.PURE_BUILTINS == RECORDED_PURE_BUILTINS
     assert editreach.BUILTIN_SAMPLES == RECORDED_BUILTIN_SAMPLES
     assert editreach.CLASS_PARAMETERS == {"json.dumps": "cls", "json.dump": "cls", "json.loads": "cls"}
+
+
+def test_a_special_name_imported_in_a_function_is_a_computed_access():
+    """Rules version 8 (B-0044 review of version 7, finding 1): `from shapes import __dict__` hands out a namespace."""
+    old = "def plain(token):\n    return token\n"
+    for line in ("from app import __dict__ as ns", "from . import __dict__", "from app import __builtins__"):
+        new = f"def plain(token):\n    {line}\n    return token\n"
+        assert editreach.read_edit(old, new, "app.m", package=True).dynamic, line
+    assert not editreach.read_edit(old, "def plain(token):\n    from app import __version__\n    return token\n",
+                                   "app.m").dynamic

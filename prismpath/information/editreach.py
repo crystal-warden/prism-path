@@ -947,6 +947,9 @@ class _Reader:
             for name, full in _import_names(child, self.package):
                 r.references[("import", full)] += 1
                 r.imports.append(full)
+            for alias in child.names:            # `from shapes import __dict__` hands out a namespace
+                if any(dunder(part) and part not in PLAIN_DUNDERS for part in alias.name.split(".")):
+                    r.dynamic.append(alias.name)
             return
         if rule == "name":
             self._name(child)
