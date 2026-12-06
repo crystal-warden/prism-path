@@ -365,3 +365,13 @@ def test_an_edit_reader_region_gap_cannot_reach_the_unchanged_tree_rule(name):
     assert case["old"] in text
     assert contextcloud.unchanged_tree(text.encode(), text.replace(case["old"], case["new"], 1).encode()) == "changed"
 
+
+@pytest.mark.parametrize("name", sorted(REVIEW_EIGHT))
+def test_every_case_of_the_version_eight_review_is_not_allowed(world, default, name):
+    """Each case of the review of rules version 8, by its own name, reads `unknown` (or `protected`) and is not
+    allowed, for Context Cloud's general `none` or for a rule that fires before it."""
+    case = REVIEW_EIGHT[name]
+    _index(world, dict(case["files"]))
+    result, _ = _edit(world, case["rel"], case["old"], case["new"], default, (case["protected"],))
+    assert result.reading["zone_reach"] in ("unknown", "protected"), (name, result.zone_unknown)
+    assert result.decision.kind != "allow", name
