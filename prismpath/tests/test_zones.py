@@ -306,9 +306,16 @@ if reverse:
     payload.setdefault("unknown_call_names", [])
 if added:
     payload["added"] = True
-if payload.get("certainty") == "no":
-    payload.setdefault("files", [])
-    payload.setdefault("widening_rules", 6)
+if payload.get("certainty") == "no":      # as Context Cloud: every indexed file, and one digest over them
+    import hashlib, sqlite3
+    try:
+        rows = sorted(sqlite3.connect(sys.argv[sys.argv.index("--index") + 1]).execute(
+            "SELECT file, sha256 FROM files WHERE tier = 'saved'"))
+    except Exception:
+        rows = []
+    payload.setdefault("files", [{{"file": f, "sha256": h}} for f, h in rows])
+    payload.setdefault("index_digest", hashlib.sha256("".join(f + "\\t" + h + "\\n" for f, h in rows).encode()).hexdigest())
+    payload.setdefault("widening_rules", 7)
 print(json.dumps(payload))
 """
 
@@ -454,6 +461,9 @@ def test_the_adapter_never_reads_none_from_anything_it_cannot_check(world, tmp_p
     assert point.reach("pkg/a.py", cfg) == "unknown"                      # a file of the package the index lacks
     assert {"reason": "stale_closure", "name": "pkg/unindexed.py", "direction": None} in point.unknown_log
     (world.project / "pkg" / "unindexed.py").unlink()
+    assert point.reach("pkg/a.py", cfg) == "unknown"                      # a `no` rests on every indexed file
+    assert {"reason": "stale_closure", "name": "pkg/stale.py", "direction": None} in point.unknown_log
+    (world.project / "pkg" / "stale.py").write_text("an older version\n")
     assert point.reach("pkg/a.py", cfg) == "none"                         # and the one case that can be checked
     (tmp_path / "gone").write_text("")
     broken = zones.ContextCloudZones(zones.zone_document(["pkg.x"], world.project, tmp_path / "no.sqlite", world.image,
@@ -966,7 +976,7 @@ def test_disagreement_on_none_makes_zone_reach_unknown_and_records_disagreement(
 
 def _absorbed_no(**extra):
     payload = {"certainty": "no", "engines": [{"engine": "scip", "verdict": "disagree", "edges": [DISAGREE_EDGE]}],
-               "engines_agree": 0, "engines_disagree": 1, "disagreements_absorbed": True, "widening_rules": 6,
+               "engines_agree": 0, "engines_disagree": 1, "disagreements_absorbed": True, "widening_rules": 7,
                "disagreement_edges": {"added": 1, "by_engine": {"scip": 1}, "rounds": 1}}
     payload.update(extra)
     return {"payload": payload}
@@ -1020,7 +1030,7 @@ def test_a_no_with_a_disagreement_not_absorbed_still_reads_unknown(world):
     assert any(e["reason"] == "engine_disagreement" for e in evidence.stats["unknown_because"])
 
 
-@pytest.mark.parametrize("rules", [None, 1, 2, 3, 4, 5])
+@pytest.mark.parametrize("rules", [None, 1, 2, 3, 4, 5, 6])
 def test_an_absorbed_no_from_widening_rules_below_the_floor_reads_unknown(world, rules):
     """The review's cache finding. Context Cloud 6804731 gave absorbed `no` answers with no `widening_rules` (version 1,
     which walked an engine's method target alone). The point believes an absorbed `no` only from rules at or above
@@ -1037,12 +1047,12 @@ def test_a_plain_no_below_the_widening_rules_floor_reads_unknown_fresh(world):
     """The recheck's plain `no` finding, fresh. A Context Cloud older than the floor (main gave no `widening_rules`)
     did not cross check an engine that names several targets, so its plain `no` is not believed."""
     world.add("pkg/a.py", "def f(): pass\n", ["f"])
-    for rules in (0, 1, 2, 3, 4, 5):   # 0 stands for none at all, which the stand in would fill in
+    for rules in (0, 1, 2, 3, 4, 5, 6):   # 0 stands for none at all, which the stand in would fill in
         world.answer(pkg__a__f={"payload": {"certainty": "no", "engines": [], "engines_agree": 0,
                                             "engines_disagree": 0, "widening_rules": rules}})
         evidence = _facts(_point_with(world), world.config())
         assert evidence.readings["zone_reach"] == "unknown", rules
-    world.answer(pkg__a__f={"payload": {"certainty": "no", "widening_rules": 6}})
+    world.answer(pkg__a__f={"payload": {"certainty": "no", "widening_rules": 7}})
     assert _facts(_point_with(world), world.config()).readings["zone_reach"] == "none"
 
 
@@ -1053,7 +1063,7 @@ def test_a_plain_no_cached_from_older_widening_rules_is_asked_again(world):
     point = _confined_point(world)
     for info in ({"reason": None, "files": []}, {"reason": None, "files": [], "rules": 2},
                  {"reason": None, "files": [], "rules": 3}, {"reason": None, "files": [], "rules": 4},
-                 {"reason": None, "files": [], "rules": 5}):
+                 {"reason": None, "files": [], "rules": 5}, {"reason": None, "files": [], "rules": 6}):
         entry = {"certainty": "none", "agreement": 0, "disagreement": 0, "disagreements": [], "unknown_calls": 0,
                  "info": info}
         assert point._cache_get("k", {"k": entry}) is None
@@ -1062,8 +1072,8 @@ def test_a_plain_no_cached_from_older_widening_rules_is_asked_again(world):
         world.answer(pkg__a__f="unknown")
         evidence = _facts(_confined_point(world), world.config())
         assert evidence.stats["cached"] is False and evidence.readings["zone_reach"] == "unknown"
-    entry = {**entry, "info": {"reason": None, "files": [], "rules": 6}}
-    assert point._cache_get("k", {"k": entry})["info"]["rules"] == 6
+    entry = {**entry, "info": {"reason": None, "files": [], "rules": 7}}
+    assert point._cache_get("k", {"k": entry})["info"]["rules"] == 7
 
 
 def test_context_clouds_dynamic_code_reason_reaches_the_journal_line(world):
@@ -1262,3 +1272,37 @@ def test_disagreeing_engine_and_edge_reach_the_receipt_journal(world, home, imag
                 [{"engine": "scip", "edges": [{**DISAGREE_EDGE, "line": -1}]}],
                 [{"engine": "scip", "edges": [{**DISAGREE_EDGE, "col": True}]}]):
         assert not run_module.Extras.valid({"i": 0, "reading": "00", "receipt": {}, "engine_disagreements": bad})
+
+
+def test_a_no_whose_digest_is_not_the_index_it_rests_on_reads_unknown(world):
+    """Rules version 7 (B-0044 review finding 9). A `no` rests on every indexed file and says so by one digest over
+    them. A digest of fewer files, or none, is not believed."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    world.add("pkg/b.py", "def g(): pass\n", ["g"])
+    world.answer(pkg__a__f={"payload": {"certainty": "no", "index_digest": "0" * 64}})
+    evidence = _facts(_point_with(world), world.config())
+    assert evidence.readings["zone_reach"] == "unknown"
+    assert any(e["reason"] == "stale_closure" and e["name"] == "index_digest" for e in evidence.stats["unknown_because"])
+    world.answer(pkg__a__f={"payload": {"certainty": "no", "index_digest": None}})
+    assert _facts(_point_with(world), world.config()).readings["zone_reach"] == "unknown"     # `cc_failed`
+    world.answer()
+    (world.home / zones.CACHE_FILE).unlink(missing_ok=True)     # the first `no` was cached, and stays refused
+    last = _facts(_point_with(world), world.config())
+    assert last.readings["zone_reach"] == "none", last.stats
+
+
+@pytest.mark.parametrize("later", ["import safe\n", "X = 2\n", "class Other:\n    pass\n"])
+def test_a_change_to_a_file_no_answer_names_reads_unknown_fresh_and_cached(world, later):
+    """The review's three stale scenarios: the answers name no file but rest on every indexed one, so a change on the
+    disk to a file nothing in either reach holds, with no new index, reads `unknown`, whether the answer is asked
+    again or read from the cache."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    world.add("pkg/boot.py", "X = 1\n", [])
+    world.answer(pkg__a__f={"payload": {"certainty": "no", "files": []}})
+    point = _confined_point(world)
+    assert _facts(point, world.config()).readings["zone_reach"] == "none"
+    (world.project / "pkg" / "boot.py").write_text(later)
+    cached = _facts(point, world.config())
+    assert cached.readings["zone_reach"] == "unknown"
+    assert any(e["reason"] == "stale_closure" and e["name"] == "pkg/boot.py" for e in cached.stats["unknown_because"])
+    assert _facts(_point_with(world), world.config()).readings["zone_reach"] == "unknown"

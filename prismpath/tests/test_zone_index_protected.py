@@ -21,7 +21,13 @@ from prismpath.tests.test_zones import Touching
 ANSWER_NO = ("import json, sys\n"
              "rev = {'direction': 'reverse', 'unknown_named': 0, 'unknown_unnamed': 0, 'value_calls_in_reach': 0,"
              " 'unknown_call_names': []}\n"
-             "print(json.dumps({'certainty': 'no', 'files': [], 'widening_rules': 6, **(rev if '--reverse' in sys.argv else {})}))\n")
+             "import hashlib, sqlite3\n"
+             "rows = sorted(sqlite3.connect(sys.argv[sys.argv.index('--index') + 1]).execute("
+             "\"SELECT file, sha256 FROM files WHERE tier = 'saved'\"))\n"
+             "files = [{'file': f, 'sha256': h} for f, h in rows]\n"
+             "digest = hashlib.sha256(''.join(f + '\\t' + h + '\\n' for f, h in rows).encode()).hexdigest()\n"
+             "print(json.dumps({'certainty': 'no', 'files': files, 'index_digest': digest, 'widening_rules': 7,"
+             " **(rev if '--reverse' in sys.argv else {})}))\n")
 
 CONTROL_WRITE = 128
 SECURE = "def check():\n    return 1\n"
@@ -477,7 +483,13 @@ def _answered_no(command):
     """A finished run of the program that answered `no`, either way."""
     reverse = {"direction": "reverse", "unknown_named": 0, "unknown_unnamed": 0, "value_calls_in_reach": 0,
                "unknown_call_names": []}
-    out = {"certainty": "no", "files": [], "widening_rules": 6, **(reverse if "--reverse" in command else {})}
+    import hashlib
+    import sqlite3
+    rows = sorted(sqlite3.connect(command[command.index("--index") + 1]).execute(
+        "SELECT file, sha256 FROM files WHERE tier = 'saved'"))
+    out = {"certainty": "no", "files": [{"file": f, "sha256": h} for f, h in rows], "widening_rules": 7,
+           "index_digest": hashlib.sha256("".join(f"{f}\t{h}\n" for f, h in rows).encode()).hexdigest(),
+           **(reverse if "--reverse" in command else {})}
     return type("R", (), {"returncode": 0, "stdout": __import__("json").dumps(out)})()
 
 
