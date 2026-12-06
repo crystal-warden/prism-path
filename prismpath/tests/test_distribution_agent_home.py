@@ -346,6 +346,7 @@ def test_init_follow_provisions_a_home_with_no_authority_key(tmp_path, monkeypat
     and its fingerprint shown, then confirmed, and the home holds an instance key, no authority key and both bounds.
     Confirmed with no bounds, it warns that the home takes no release."""
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)    # CI sets it, which would share one home across both runs
     monkeypatch.setattr(commands.sys, "platform", "linux")
     anchor = tmp_path / "anchor.json"
     project = tmp_path / "project"
