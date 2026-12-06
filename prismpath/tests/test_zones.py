@@ -309,6 +309,7 @@ if added:
     payload["added"] = True
 if payload.get("certainty") == "no":
     payload.setdefault("files", [])
+    payload.setdefault("widening_rules", 5)
 print(json.dumps(payload))
 """
 
@@ -981,7 +982,8 @@ def test_two_functions_take_minimum_agreement_and_maximum_disagreement(world):
 
 
 def test_disagreement_on_none_makes_zone_reach_unknown_and_records_disagreement(world):
-    """B-0038: any engine that disagrees makes the answer unknown, a `no` included."""
+    """B-0038: an engine that disagrees makes the answer unknown, a `no` included, unless Context Cloud reports the
+    disagreement absorbed by its widened walk (the tests below)."""
     world.add("pkg/a.py", "def f(): pass\n", ["f"])
     world.answer(pkg__a__f=world.reaches(
         "no",
@@ -991,6 +993,184 @@ def test_disagreement_on_none_makes_zone_reach_unknown_and_records_disagreement(
     assert evidence.readings == {"zone_reach": "unknown", "cc_certainty": "unknown",
                                  "cc_engine_agreement": 0, "cc_engine_disagreement": 1}
     assert evidence.stats["engine_disagreements"] == [{"engine": "scip", "edges": [DISAGREE_EDGE]}]
+
+
+def _absorbed_no(**extra):
+    payload = {"certainty": "no", "engines": [{"engine": "scip", "verdict": "disagree", "edges": [DISAGREE_EDGE]}],
+               "engines_agree": 0, "engines_disagree": 1, "disagreements_absorbed": True, "widening_rules": 5,
+               "disagreement_edges": {"added": 1, "by_engine": {"scip": 1}, "rounds": 1}}
+    payload.update(extra)
+    return {"payload": payload}
+
+
+def test_a_disagreement_the_widened_walk_absorbed_leaves_the_no_and_is_kept_in_the_stats(world):
+    """B-0039: Context Cloud walked the other engine's target as one more possible edge and the `no` held, so the
+    disagreement no longer forces `unknown`. Its count, engine and edge are kept."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    world.answer(pkg__a__f=_absorbed_no())
+    evidence = _facts(_point_with(world), world.config())
+    assert evidence.readings == {"zone_reach": "none", "cc_certainty": "none",
+                                 "cc_engine_agreement": 0, "cc_engine_disagreement": 1}
+    assert evidence.stats["engine_disagreements"] == [{"engine": "scip", "edges": [DISAGREE_EDGE]}]
+    assert evidence.stats["absorbed_disagreements"] == 2           # the forward and the reverse answer
+    assert "unknown_because" not in evidence.stats
+
+
+def test_an_absorbed_disagreement_still_needs_the_engine_agreement_asked(world):
+    """`policy.cc_engine_agreement` of 2 needs one more engine that agrees at every site of the widened closure, and an
+    engine whose disagreement was absorbed is not one."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    world.answer(pkg__a__f=_absorbed_no())
+    point = _point_with(world, engine_agreement=2)
+    evidence = _facts(point, world.config())
+    assert evidence.readings["zone_reach"] == "unknown" and evidence.readings["cc_certainty"] == "none"
+    assert any(e["reason"] == "engine_agreement" for e in evidence.stats["unknown_because"])
+    world.answer(pkg__a__f=_absorbed_no(engines=[
+        {"engine": "pyrefly", "verdict": "agree", "edges": []},
+        {"engine": "scip", "verdict": "disagree", "edges": [DISAGREE_EDGE]}], engines_agree=1))
+    (world.home / zones.CACHE_FILE).unlink(missing_ok=True)
+    assert _facts(_point_with(world, engine_agreement=2), world.config()).readings["zone_reach"] == "none"
+
+
+def test_absorbed_is_read_only_on_a_no(world):
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    world.answer(pkg__a__f=_absorbed_no(certainty="likely"))
+    evidence = _facts(_point_with(world), world.config())
+    assert evidence.readings["zone_reach"] == "unknown" and evidence.readings["cc_certainty"] == "unknown"
+    assert any(e["reason"] == "engine_disagreement" for e in evidence.stats["unknown_because"])
+
+
+def test_a_no_with_a_disagreement_not_absorbed_still_reads_unknown(world):
+    """One answer absorbed, another `no` that says nothing of the widening (an older Context Cloud): `unknown`."""
+    world.add("pkg/a.py", "def f(): pass\ndef g(): pass\n", ["f", "g"])
+    world.answer(pkg__a__f=_absorbed_no(), pkg__a__g=world.reaches(
+        "no", engines=[{"engine": "scip", "verdict": "disagree", "edges": [DISAGREE_EDGE]}],
+        engines_agree=0, engines_disagree=1))
+    evidence = _facts(_point_with(world), world.config())
+    assert evidence.readings["zone_reach"] == "unknown" and evidence.readings["cc_certainty"] == "unknown"
+    assert any(e["reason"] == "engine_disagreement" for e in evidence.stats["unknown_because"])
+
+
+@pytest.mark.parametrize("rules", [None, 1, 2, 3, 4])
+def test_an_absorbed_no_from_widening_rules_below_the_floor_reads_unknown(world, rules):
+    """The review's cache finding. Context Cloud 6804731 gave absorbed `no` answers with no `widening_rules` (version 1,
+    which walked an engine's method target alone). The point believes an absorbed `no` only from rules at or above
+    `MIN_WIDENING_RULES`."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    answer = _absorbed_no(widening_rules=0 if rules is None else rules)    # the stand in fills a missing one in
+    world.answer(pkg__a__f=answer)
+    evidence = _facts(_point_with(world), world.config())
+    assert evidence.readings["zone_reach"] == "unknown" and evidence.readings["cc_certainty"] == "unknown"
+    assert evidence.stats["unknown_because"]          # a `no` below the floor is not read at all (`cc_failed`)
+
+
+def test_a_plain_no_below_the_widening_rules_floor_reads_unknown_fresh(world):
+    """The recheck's plain `no` finding, fresh. A Context Cloud older than the floor (main gave no `widening_rules`)
+    did not cross check an engine that names several targets, so its plain `no` is not believed."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    for rules in (0, 1, 2, 3, 4):   # 0 stands for none at all, which the stand in would fill in
+        world.answer(pkg__a__f={"payload": {"certainty": "no", "engines": [], "engines_agree": 0,
+                                            "engines_disagree": 0, "widening_rules": rules}})
+        evidence = _facts(_point_with(world), world.config())
+        assert evidence.readings["zone_reach"] == "unknown", rules
+    world.answer(pkg__a__f={"payload": {"certainty": "no", "widening_rules": 5}})
+    assert _facts(_point_with(world), world.config()).readings["zone_reach"] == "none"
+
+
+def test_a_plain_no_cached_from_older_widening_rules_is_asked_again(world):
+    """The recheck's plain `no` finding, cached. A `no` cached by a point that kept no rules version (or a low one)
+    outlived an upgrade of Context Cloud at the same path. It is asked again, so the program's answer decides."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    point = _confined_point(world)
+    for info in ({"reason": None, "files": []}, {"reason": None, "files": [], "rules": 2},
+                 {"reason": None, "files": [], "rules": 3}, {"reason": None, "files": [], "rules": 4}):
+        entry = {"certainty": "none", "agreement": 0, "disagreement": 0, "disagreements": [], "unknown_calls": 0,
+                 "info": info}
+        assert point._cache_get("k", {"k": entry}) is None
+        for direction in (zones_forward(), zones_reverse()):
+            point._cache_put(point._cache_key("pkg.a.f", direction), entry)
+        world.answer(pkg__a__f="unknown")
+        evidence = _facts(_confined_point(world), world.config())
+        assert evidence.stats["cached"] is False and evidence.readings["zone_reach"] == "unknown"
+    entry = {**entry, "info": {"reason": None, "files": [], "rules": 5}}
+    assert point._cache_get("k", {"k": entry})["info"]["rules"] == 5
+
+
+def test_context_clouds_dynamic_code_reason_reaches_the_journal_line(world):
+    """Reflection or code run from a string in the project makes Context Cloud read `unknown` (`dynamic_code`), and the
+    point keeps that reason rather than the generic `cc_unknown`."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    world.answer(pkg__a__f={"payload": {"certainty": "unknown", "reason": "dynamic_code"}})
+    evidence = _facts(_point_with(world), world.config())
+    assert evidence.readings["zone_reach"] == "unknown"
+    assert any(e["reason"] == "dynamic_code" for e in evidence.stats["unknown_because"])
+
+
+def test_a_cached_absorbed_no_from_before_the_rules_had_a_version_is_asked_again(world):
+    """An absorbed `no` cached by the point at 59ab59d0 (`absorbed: true`, no version) outlived a change of Context Cloud
+    at the same path. It is no longer read from the cache, so the program's current answer decides."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    point = _confined_point(world)
+    entry = {"certainty": "none", "agreement": 0, "disagreement": 1,
+             "disagreements": [{"engine": "scip", "edges": [DISAGREE_EDGE]}], "unknown_calls": 0,
+             "info": {"reason": None, "files": [], "absorbed": True}}
+    assert point._cache_get("k", {"k": entry}) is None
+    for direction in (zones_forward(), zones_reverse()):
+        point._cache_put(point._cache_key("pkg.a.f", direction), entry)
+    world.answer(pkg__a__f=world.reaches("unknown", engines=[{"engine": "scip", "verdict": "disagree",
+                                                              "edges": [DISAGREE_EDGE]}], engines_agree=0,
+                                         engines_disagree=1))
+    evidence = _facts(_confined_point(world), world.config())
+    assert evidence.stats["cached"] is False and evidence.readings["zone_reach"] == "unknown"
+
+
+def zones_forward():
+    from prismpath.information import contextcloud
+    return contextcloud.FORWARD
+
+
+def zones_reverse():
+    from prismpath.information import contextcloud
+    return contextcloud.REVERSE
+
+
+@pytest.mark.parametrize("bad", ["yes", 1, None])
+def test_an_absorbed_flag_that_is_not_a_bool_is_not_read(world, bad):
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    world.answer(pkg__a__f=_absorbed_no(disagreements_absorbed=bad))
+    evidence = _facts(_point_with(world), world.config())
+    assert evidence.readings["zone_reach"] == "unknown"
+
+
+def test_a_protected_answer_beside_an_absorbed_no_counts_the_disagreement_in_full(world):
+    """The review's mixed reading. Forward `likely` with no disagreement, reverse `no` with an absorbed disagreement.
+    The absorbed disagreement narrows only a `none`, so the change reads `unknown` and `unknown`, as before."""
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    world.answer(pkg__a__f=world.reaches("likely", engines=[], engines_agree=0, engines_disagree=0),
+                 back_pkg__a__f=_absorbed_no(files=[], unknown_named=0, unknown_unnamed=0, value_calls_in_reach=0,
+                                             unknown_call_names=[], direction="reverse"))
+    evidence = _facts(_point_with(world), world.config())
+    assert evidence.readings == {"zone_reach": "unknown", "cc_certainty": "unknown", "cc_engine_agreement": 0,
+                                 "cc_engine_disagreement": 1}
+
+
+def test_context_cloud_reading_the_widened_reach_as_unknown_reads_unknown(world):
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    world.answer(pkg__a__f=world.reaches("unknown", engines=[
+        {"engine": "scip", "verdict": "disagree", "edges": [DISAGREE_EDGE]}], engines_agree=0, engines_disagree=1))
+    evidence = _facts(_point_with(world), world.config())
+    assert evidence.readings["zone_reach"] == "unknown"
+
+
+def test_a_cached_absorbed_no_stays_absorbed(world):
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    world.answer(pkg__a__f=_absorbed_no())
+    first = _facts(_confined_point(world), world.config())
+    assert first.stats["cached"] is False and first.readings["zone_reach"] == "none"
+    world.answer(pkg__a__f="error")
+    second = _facts(_confined_point(world), world.config())
+    assert second.stats["cached"] is True
+    assert second.readings == first.readings
 
 
 def test_cached_disagreement_keeps_counts_and_edges(world):
