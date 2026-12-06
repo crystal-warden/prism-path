@@ -1842,6 +1842,105 @@ def test_case_322_a_cut_provisioning_after_a_domain_change_keeps_nothing_of_the_
         assert not any(one["event"].startswith("install-") for one in _recs(out[-1])), (writes, out[-1])
 
 
+def _held_for_353() -> list:
+    """A node built with no layout holding a ceiling of RELEASE and BODIES[1], a fallback policy of BODIES[1], release
+    1 and a staged change statement of its fallback policy, for case 353, then `held` and `isets`."""
+    body = _ceiling(RELEASE, BODIES[1])
+    return [*_node(layout=False), *_anchor(bring=[_install("install.ceiling", body)]), f"provision {S} {N}",
+            _stage(_install("install.fallback", BODIES[1])), *_release_steps21(RELEASE, 1),
+            _stage(_change("install.fallback", RELEASE, 2, canon.sha256_hex(BODIES[1]))), "held", "isets"]
+
+
+def test_case_353_a_start_back_in_the_records_domain_reads_no_dropped_set(host_check):
+    """case_353: CL4, IS10, SI5, the mesh half of the explorer's `ceil_new, fb_new, rel_under, startB, startA`. A node
+    holding a ceiling, a fallback policy, a release inside the ceiling and a staged change statement restarts built
+    with another domain and then with its own, with no provisioning between. The start in the other domain forgets
+    both sets and the staged statement in the store, so the start back in the record's domain holds neither set and
+    nothing staged, reports the ceiling lost with its subject and keeps it lost through a further start. The old
+    ceiling at its seq is dist:seq-replay, the old fallback policy and a release outside the ceiling are
+    dist:install-lost, and a ceiling at a new seq comes back as a widening, after which the old fallback policy is
+    dist:seq-replay."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    body = _ceiling(RELEASE, BODIES[1])
+    fallback = _stage(_install("install.fallback", BODIES[1]))
+    out = _run21(host_check, [
+        *_held_for_353(), f"domain {other}", f"restart {N}", f"domain {DOMAIN}", f"restart {N}", "held", "frozen",
+        "isets", f"restart {N}", "held", "frozen", _stage(_install("install.ceiling", body)), fallback,
+        *_release_steps21(BODIES[2], 2, replaces=canon.sha256_hex(RELEASE))[:2],
+        _stage(_install("install.ceiling", body, seq=2, widens=True)), fallback])
+    at = len(_run21(host_check, _held_for_353()))
+    assert out[at - 2].startswith("held - ") and "-" not in out[at - 2].split()[2:] and out[at - 1] == "isets 00 01 00"
+    assert _recs(out[at])[-1]["cause"] == "dist:install-lost"
+    assert ("refused", "dist:install-lost", 3) in [(one["event"], one["cause"], one["subject"]) for one in
+                                                   _recs(out[at + 1])]
+    assert out[at + 2:at + 5] == ["held - - -", "frozen 0 1 0", "isets 00 00 00"]
+    assert _recs(out[at + 5])[-1]["cause"] == "dist:install-lost" and out[at + 6:at + 8] == ["held - - -", "frozen 0 1 0"]
+    assert _refused(out[at + 8]) == ("dist:seq-replay", 3)
+    assert _refused(out[at + 9]) == ("dist:install-lost", 2)
+    assert _refused(out[at + 10])[0] == _refused(out[at + 11])[0] == "dist:install-lost"
+    assert _last(out[at + 12])["event"] == "install-widened"
+    assert _refused(out[at + 13]) == ("dist:seq-replay", 2)
+    assert len(out) == at + 14
+
+
+def test_case_353_a_cut_at_any_write_of_the_start_in_another_domain_leaves_the_old_record_or_the_forgotten_one(
+        host_check):
+    """case_353: CL4, IS10, SI4, a cut, the mesh half. The start in another domain of the node of case 353 is cut by a
+    power loss after each count of part writes in turn (`startstop`), and the node then starts built with its own
+    domain. It holds both old sets with no ceiling lost, or neither with the ceiling lost and nothing staged, and both
+    are seen."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    built = _held_for_353()
+    held = _run21(host_check, built)[-2]
+    seen = []
+    for writes in range(0, 16):
+        out = _run21(host_check, built + [f"domain {other}", f"startstop {writes}", f"restart {N}", f"domain {DOMAIN}",
+                                           f"restart {N}", "held", "frozen", "isets"])
+        after = tuple(out[-3:-1])
+        assert after in ((held, "frozen 0 0 0"), ("held - - -", "frozen 0 1 0")), (writes, after)
+        assert after[0] == held or out[-1] == "isets 00 00 00", (writes, out[-1])
+        seen.append(after[0] == held)
+    assert seen[0] and not seen[-1], seen
+
+
+def test_case_353_a_start_finishes_the_write_a_cut_start_in_another_domain_left_naming_a_prior_part(host_check):
+    """case_353: CL4, SI4, the mesh half of a cut between the media. The start in another domain of the node of case 353
+    is cut after each count of part writes in turn, and the node then starts built with its own domain. Whatever the
+    cut, that start leaves a witness that names no prior install part, so no medium that missed the write can be read
+    later as the part the witness names, and it holds both old sets or neither."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    built = _held_for_353()
+    held = _run21(host_check, built)[-2]
+    named = []
+    for writes in range(0, 16):
+        out = _run21(host_check, built + [f"domain {other}", f"startstop {writes}", f"restart {N}", "witness",
+                                           f"domain {DOMAIN}", f"restart {N}", "witness", "held"])
+        named.append(out[-4] == "witness 1")
+        assert out[-2] == "witness 0", (writes, out[-5:])
+        assert out[-1] in (held, "held - - -"), (writes, out[-1])
+    assert any(named), "some cut leaves a prior install part named"
+
+
+def test_case_353_an_apply_cut_then_a_start_in_another_domain_cut_leaves_the_old_record_or_the_forgotten_one(
+        host_check):
+    """case_353: CL4, SI4, IS4, two cuts in a row, the mesh half. A fallback policy at a new seq is cut after each count
+    of part writes in turn, then the start in another domain is cut after each count of its part writes, and the node
+    then starts built with its own domain. It holds what a start in its own domain after the first cut alone holds,
+    or neither set with the ceiling lost, and never loses its install record or holds a ceiling with its fallback
+    policy lost."""
+    other = hashlib.sha256(b"another domain this node is built with").hexdigest()
+    body = _ceiling(RELEASE, BODIES[1])
+    built = [*_node(layout=False), *_anchor(bring=[_install("install.ceiling", body)]), f"provision {S} {N}",
+             _stage(_install("install.fallback", BODIES[1])), *_release_steps21(RELEASE, 1)]
+    fallback = _stage(_install("install.fallback", RELEASE, seq=2, replaces=canon.sha256_hex(BODIES[1])))
+    for cut in range(0, 8):
+        alone = _run21(host_check, built + [f"stop {cut}", fallback, f"restart {N}", "held", "frozen"])[-2:]
+        for writes in range(0, 12):
+            out = _run21(host_check, built + [f"stop {cut}", fallback, f"domain {other}", f"startstop {writes}",
+                                               f"restart {N}", f"domain {DOMAIN}", f"restart {N}", "held", "frozen"])
+            assert out[-2:] in (alone, ["held - - -", "frozen 0 1 0"]), (cut, writes, out[-2:], alone)
+
+
 def test_case_322_a_ceiling_that_did_not_save_is_not_applied(host_check):
     """case_322: IS4, RC4, IS10, a failed write of the set apply, the mesh half. A node built with no layout, so its
     ceiling is all the bounds it needs (IS3, AF9), holds a release and a wide ceiling and is sent a narrower ceiling

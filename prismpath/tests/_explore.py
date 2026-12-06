@@ -58,7 +58,7 @@ CROSS_EVENTS: Tuple[str, ...] = (
 )
 
 # Extra lost-file events specific to directory-backed stores (Python and Rust).
-DIR_LOST_EVENTS: Tuple[str, ...] = ("lose_record_and_marks", "lose_one_witness", "lose_witness")
+DIR_LOST_EVENTS: Tuple[str, ...] = ("lose_record_and_marks", "lose_one_witness", "lose_witness", "lose_first_copy")
 
 ALL_EVENTS: Tuple[str, ...] = CROSS_EVENTS + DIR_LOST_EVENTS
 
@@ -283,6 +283,7 @@ class Ghost:
     witness_wiped: bool = False
     snap_gen: Optional[int] = None
     cut_send: Optional[Tuple[str, str, int]] = None   # a send a power cut ended: its event, domain and provisioning
+    cut_forget: Optional[frozenset] = None            # CL4: the set ids a start in another domain a fault ended held
 
 
 class Explorer:
@@ -534,6 +535,15 @@ class Explorer:
                     path.unlink()
             self.ghost.corrupted = "lose_record_and_marks"
             self._ops.append({"op": "lose_record_and_marks", "py": "lost"})
+            return "lost"
+
+        if base == "lose_first_copy":
+            # one medium loses the first copy of the record, and the second copy is the one a start reads (IS10)
+            first = Path(self.point.state_dir) / "dist" / "install" / "record.json"
+            if not self.ghost.had_record or not first.exists():
+                return None
+            first.unlink()
+            self._ops.append({"op": "lose_first_copy", "py": "lost"})
             return "lost"
 
         if base == "lose_one_witness":
@@ -794,6 +804,11 @@ class Explorer:
         self._ops = list(self._carried)        # a snapshot taken by a dropped event goes on the wire with the next one
         bound_before = self.ghost.binding
         out: Optional[str] = None
+        held_before: Optional[frozenset] = None
+        if base.startswith("start") and self.live and self.pep.installed.record is not None:
+            record = self.pep.installed.record
+            if record.domain != dom_hash(self.kind, base[5:]):
+                held_before = frozenset(one.set_id for one in record.sets.values() if one is not None and not one.empty)
         try:
             if fault:
                 out = self.faults.run(lambda: self._run_event(base), at=at, mode=mode)
@@ -816,6 +831,10 @@ class Explorer:
                 self.live = False
         except PepRefused as error:
             out = "raised:" + str(error)[:60]
+        if not self.live and base.startswith("start") and held_before:
+            # CL4: a start in another domain a fault ended may have forgotten its sets before the fault, which the
+            # next start that runs shows (`observe`)
+            self.ghost.cut_forget = held_before
         if out is None:
             # the event did not apply, so its ops are dropped, all but a snapshot it took before it knew that, which
             # Python holds now and the C and Rust replays must take at the same point
@@ -899,6 +918,18 @@ class Explorer:
             return
 
         ghost.had_record = True
+        if base.startswith("start") and ghost.cut_forget is not None:
+            # CL4: the start in another domain a fault ended forgot its sets when none of them is in the record now,
+            # so that was a new domain generation and none of them may be held again
+            named = {one.set_id for one in rec.sets.values() if one is not None}
+            named |= {held.set_id for _seq, held in inst.lost.values()}      # named and lost at this start (IS10)
+            if not named & ghost.cut_forget:
+                ghost.domgen += 1
+            ghost.cut_forget = None
+        if base.startswith("start") and rec.domain != dom_hash(self.kind, dom):
+            # CL4: a start in another domain forgets every set it held, so none of them is held again at its old
+            # `seq` by any later start, one back in the record's own domain included
+            ghost.domgen += 1
         held_keys = set(rec.keys)
         for tag, names in KEYSETS.items():
             ids = {_dist.key_id(n) for n in names}
@@ -1402,6 +1433,7 @@ def format_diffs(seed: Optional[int], label: str, diffs: Sequence[dict]) -> str:
 # ------------------------------------------------------------------ step 3: mid-sequence failed writes and power cuts
 
 MID_WRITING_EVENTS: Tuple[str, ...] = (
+    "startA", "startB",                                  # a start in another domain writes the forget (CL4)
     "prov_good", "prov_up", "prov_disjoint", "prov_bring_ceil",
     "ceil_new", "ceil_narrow", "ceil_empty", "fb_new", "chg", "chg_set", "rel_under",
 )
