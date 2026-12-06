@@ -157,11 +157,12 @@ def test_case_308_a_withheld_artifact_at_commit_on_host_is_incomplete(point):
 
 def test_case_046_staged_and_refused_are_acked_and_in_the_audit_log(point):
     """case_046: G1."""
+    logged = len(point.pep.audit.events)                 # after the provisioning, which staged the point's bounds
     record = _read(point, point.stage(OLD))
     assert record.event == "staged" and record.staged and record.staged_seq == 1 and record.cause is None
     refused = _read(point, point.pep.stage(point.seal(NEW, seq=2, signer="U"), NEW))
     assert refused.event == "refused" and refused.cause == "dist:unknown-key"
-    staged_events = [event for event in point.pep.audit.events if event["action"] in ("staged", "refused")]
+    staged_events = [event for event in point.pep.audit.events[logged:] if event["action"] in ("staged", "refused")]
     assert [(event["action"], event["data"].get("artifact"), event["data"].get("cause"))
             for event in staged_events] == [("staged", "trust.widening", None), ("staged", "policy.ppt", None),
                                             ("refused", None, "dist:unknown-key")]
@@ -259,8 +260,9 @@ def test_case_083_an_anchor_the_operator_has_not_confirmed_follows_no_stream(tmp
     point = _dist.HostPep.__new__(_dist.HostPep)
     point.state_dir, point.clock, point.key, point.authorities = tmp_path, _dist.Clock(), _dist.instance_key(), ["A"]
     point.expiry_response = "refuse"
+    point.install_keys, point.bounded = _dist.BOUND_KEYS, True          # IS3: the bounds come with the anchor
     pep = point.open(provision=False)
-    fingerprint = pep.provision(point.anchor())
+    fingerprint = pep.provision(point.anchor(), point.bound_sets())
     assert fingerprint == H(point.anchor())
     assert _read(point, point.stage(OLD, pep=pep)).cause == "dist:unknown-key"
     pep = point.open(provision=False)
@@ -300,16 +302,20 @@ def test_case_101_a_pep_that_committed_refuses_the_older_pack_form(point, tmp_pa
 
 
 def test_the_older_pack_form_still_swaps_where_nothing_was_distributed(tmp_path):
-    """L2, L3: a host whose state directory holds no distribution floor, or one that was provisioned and
-    committed nothing, swaps a ppt-pack/1 as before."""
+    """L2, L3, IS9: a host whose state directory holds no distribution floor, or one that was provisioned from a `/1`
+    anchor and committed nothing, swaps a ppt-pack/1 as before. One provisioned with its bounds has held an install
+    statement, so it refuses the older form."""
     keys = pp.keygen(str(tmp_path / "keys"))
     ppt = tmp_path / "policy.ppt"
     ppt.write_bytes(NEW)
     pp.build_pack(str(ppt), {"x": "int"}, 1, "dist-demo", keys["private"], keys["public"])
     from prismpath.hotswap.policy_host import PolicyHost
-    point = _dist.HostPep(tmp_path / "host")
+    point = _dist.HostPep(tmp_path / "host", bounds=False)
     host = PolicyHost(str(point.state_dir), [keys["public"]], dict(_dist.GEN.QUALIFICATION), instance_key=point.key)
     assert host.swap(str(ppt))["ok"]
+    bounded = _dist.HostPep(tmp_path / "bounded")
+    host = PolicyHost(str(bounded.state_dir), [keys["public"]], dict(_dist.GEN.QUALIFICATION), instance_key=bounded.key)
+    assert host.swap(str(ppt)) == {"ok": False, "reasons": ["dist:legacy-refused"]}
 
 
 def test_case_103_the_forms_that_are_not_distributed_verify_as_before(point, tmp_path):
@@ -685,7 +691,7 @@ def test_case_054_a_rollback_is_held_to_what_a_commit_is_held_to(tmp_path):
     point.revoke(1, keys=[_dist.key_id("A")])
     assert refused(point) == "sig:revoked-key"
     point, _kept_id = _kept(tmp_path, "retired_key")
-    point.rotate(1, add="C", retire="A")
+    point.rotate(1, add="E", retire="A")                 # C is the controller key of the point's anchor
     assert refused(point) == "sig:revoked-key"
     point, _kept_id = _kept(tmp_path, "floor")
     point.revoke(1, floors={STREAM: 2})

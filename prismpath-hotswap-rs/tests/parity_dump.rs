@@ -72,7 +72,7 @@ fn decide_widening(entry: &Value) -> Value {
 
 fn decide_commit(entry: &Value) -> Value {
     let name = entry["name"].as_str().unwrap();
-    let mut point = Point::new(&format!("parity_{name}"));
+    let mut point = Point::for_entry(&format!("parity_{name}"), entry);
     point.now.set(entry["now"].as_i64().unwrap());
     let mut last = None;
     for step in entry["steps"].as_array().unwrap() {
@@ -131,10 +131,6 @@ fn decide_larger(row: &Value) -> Value {
         point.send(&statements(kind, &row["held"], 1, kind == FLOOR, None));
         held = point.pep.installed.record.as_ref().and_then(|record| record.held(set_kind)).map(|set| set.policy_sha256().clone());
         seq = 2;
-    }
-    if before == "withdrawn" {
-        point.send(&statements(kind, &json!("empty"), 2, kind == CEILING, held.clone()));
-        seq = 3;
     }
     if before == "lost" {
         for dir in ["install/blobs", "install-copy/blobs"] {

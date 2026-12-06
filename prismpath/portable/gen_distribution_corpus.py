@@ -20,10 +20,13 @@ whose `widens` and `replaces` are read, `table` its body and `active_table` the 
 byte for byte (W2), `active_policy` the PEP's active policy hash or null, `statement` the body of the
 `trust.widening` envelope staged for the same release or null, and `expect` the cause, null when it may stage.
 
-`commits` holds the commit cases of C2 and E10 for the PEP machine: `{case, name, runs_on, kind, now, steps,
-expect}`. A PEP of `kind` provisioned to trust A on the corpus stream runs each step, `{op: "stage", sealed,
-body}` or `{op: "commit", seq, policy_sha256}`, at `now`, and `expect` is `{cause, active_seq}`, the cause of the
-last state record and the seq of the release active after it, 0 for none.
+`commits` holds the commit cases of C2 and E10 for the PEP machine: `{case, name, runs_on, kind, now, anchor, steps,
+expect}`. A PEP of `kind` provisioned with `anchor`, the hex of an anchor that trusts A on the corpus stream, names the
+controller key C and has an install part of the two install keys N1 and N2 at threshold 2, runs each step,
+`{op: "stage", sealed, body}` or `{op: "commit", seq, policy_sha256}`, at `now`, and `expect` is `{cause, active_seq}`,
+the cause of the last state record and the seq of the release active after it, 0 for none. The first step stages a
+ceiling that lists every table the entry stages, since a PEP takes no release until it holds its bounds and a table
+kind built with no layout needs only a ceiling (IS3).
 
 `frames` holds the frame binding's cases (B6, B7, B9, B10) for a PEP that assembles a transfer from frames:
 `{case, name, runs_on, trust, pep, now, limit, ordered, steps, expect}`, where each step is `{at, frame}`, the
@@ -243,28 +246,63 @@ def build_widening(spec: Dict[int, dict]) -> List[dict]:
     return out
 
 
+def _commit_adapter(kind: str, state_dir: str, key):
+    """The adapter of a `kind` PEP of the commit cases over `state_dir`."""
+    if kind == "host":
+        from prismpath.distribution.adapters.host import HostAdapter
+        from prismpath.hotswap.policy_host import PolicyHost
+        return HostAdapter(PolicyHost(state_dir, [], dict(QUALIFICATION), instance_key=key))
+    from prismpath.distribution.adapters.mesh import MeshAdapter
+    return MeshAdapter()
+
+
+def _instance_key():
+    from prismpath.ledgers.root_statement import InstanceKey
+    private = test_key("I")
+    return InstanceKey(private, public_raw(private))
+
+
+def commit_anchor(kind: str) -> bytes:
+    """The anchor of the commit cases on `kind`: trust A on STREAM with the controller key C, and an install part of the
+    install keys N1 and N2 at threshold 2 in the domain the kind's PEP is built with (IS2, P4, K6)."""
+    import tempfile
+    from prismpath.distribution import install
+    from prismpath.distribution import trust as trust_module
+    with tempfile.TemporaryDirectory() as state_dir:
+        domain = install.domain_sha256(_commit_adapter(kind, state_dir, _instance_key()))
+    part = install.anchor_part([public_raw(test_key(name)) for name in ("N1", "N2")], threshold=2, operators=[],
+                               seq=0, domain=domain)
+    return trust_module.anchor_bytes([public_raw(test_key("A"))], target=kind, stream=STREAM,
+                                     controller=public_raw(test_key("C")), install=part)
+
+
+def ceiling_step(kind: str, steps: List[dict]) -> dict:
+    """IS3, CL1: the step that stages a ceiling listing every `policy.ppt` the steps `steps` stage, signed by N1 and
+    N2 at install sequence 1."""
+    from prismpath.distribution import install
+    tables = []
+    for step in steps:
+        if step["op"] == "stage" and env.read(env.unseal(bytes.fromhex(step["sealed"]))[0]).artifact == "policy.ppt":
+            if bytes.fromhex(step["body"]) not in tables:
+                tables.append(bytes.fromhex(step["body"]))
+    [(sealed, body)] = install.seal_set(install.CEILING, {"policy.list": install.ceiling_body(tables)}, stream=STREAM,
+                                        seq=1, target=kind, signers=[test_key("N1"), test_key("N2")],
+                                        not_before=NOT_BEFORE)
+    return {"op": "stage", "sealed": sealed.hex(), "body": body.hex()}
+
+
 def replay_commits(entry: dict) -> dict:
-    """The Python PEP machine on one commit case: a PEP of `entry["kind"]` provisioned to trust A on STREAM runs
+    """The Python PEP machine on one commit case: a PEP of `entry["kind"]` provisioned with `entry["anchor"]` runs
     each step, `stage` or `commit`, at `now`. The result is the cause of the last state record and the seq of the
     release active after it, 0 for none."""
     import tempfile
     from prismpath.distribution.pep import Pep
     from prismpath.distribution import state_record
-    from prismpath.ledgers.root_statement import InstanceKey
-    from prismpath.distribution import trust as trust_module
-    private = test_key("I")
-    key = InstanceKey(private, public_raw(private))
+    key = _instance_key()
     with tempfile.TemporaryDirectory() as state_dir:
-        if entry["kind"] == "host":
-            from prismpath.distribution.adapters.host import HostAdapter
-            from prismpath.hotswap.policy_host import PolicyHost
-            adapter = HostAdapter(PolicyHost(state_dir, [], dict(QUALIFICATION), instance_key=key))
-        else:
-            from prismpath.distribution.adapters.mesh import MeshAdapter
-            adapter = MeshAdapter()
+        adapter = _commit_adapter(entry["kind"], state_dir, key)
         pep = Pep(state_dir, adapter, key, lambda: entry["now"])
-        pep.confirm(pep.provision(trust_module.anchor_bytes([public_raw(test_key("A"))], target=entry["kind"],
-                                                            stream=STREAM)))
+        pep.confirm(pep.provision(bytes.fromhex(entry["anchor"])))
         record = None
         for step in entry["steps"]:
             if step["op"] == "stage":
@@ -285,6 +323,7 @@ def build_commits(spec: Dict[int, dict]) -> List[dict]:
     spiral = canon.sha256_hex(b"a spiral sidecar the transport withheld")
     for kind in ("host", "mesh"):
         implementations = {"host": "PR", "mesh": "PC"}[kind]
+        anchor = commit_anchor(kind)
 
         def release(body, seq, *, replaces, names_spiral):
             artifacts = [("policy.ppt", canon.sha256_hex(body))] + ([("policy.spiral", spiral)] if names_spiral else [])
@@ -304,7 +343,8 @@ def build_commits(spec: Dict[int, dict]) -> List[dict]:
         def add(number, name, steps, expected, active_seq):
             runs_on = [one for one in spec[number]["runs_on"] if one in implementations]
             entry = {"case": number, "name": f"{number:03d}_{name}" + ("" if kind == "host" else f"_on_{kind}"),
-                     "runs_on": runs_on, "kind": kind, "now": NOW, "steps": steps}
+                     "runs_on": runs_on, "kind": kind, "now": NOW, "anchor": anchor.hex(),
+                     "steps": [ceiling_step(kind, steps)] + steps}
             entry["expect"] = replay_commits(entry)
             assert entry["expect"] == {"cause": expected, "active_seq": active_seq}, (entry["name"], entry["expect"])
             out.append(entry)

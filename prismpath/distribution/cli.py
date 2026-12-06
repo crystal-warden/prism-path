@@ -115,7 +115,8 @@ def add_parser(subparsers) -> None:
     anchor.add_argument('--fresh', type=int, default=0, metavar='SECONDS',
                         help='with --controller, the longest lifetime of a fresh statement; 0 leaves freshness off (H16)')
     anchor.add_argument('--install-pub', action='append', default=[], metavar='FILE',
-                        help='an install public key, 32 raw bytes, repeatable; writes the anchor\'s install part (P4)')
+                        help='an install public key, 32 raw bytes, repeatable and needed; writes the anchor\'s install '
+                             'part, without which a PEP takes no release (P4, IS3)')
     anchor.add_argument('--install-threshold', type=int, default=1, help='the install threshold (IS2)')
     anchor.add_argument('--operator-pub', action='append', default=[], metavar='FILE',
                         help='an operator public key, 32 raw bytes, repeatable (OP1)')
@@ -134,7 +135,9 @@ def add_parser(subparsers) -> None:
                       help='an artifact of the set and its body, repeatable, such as policy.ppt=table.ppt')
     inst.add_argument('--list', dest='tables', action='append', default=[], metavar='FILE',
                       help='for a ceiling of a kind that cannot decide, a table the list holds, repeatable (CL1)')
-    inst.add_argument('--empty', action='store_true', help='the empty set, which withdraws the held one (IS6)')
+    inst.add_argument('--empty', action='store_true',
+                      help='the empty set of the fallback policy, which withdraws the held one (IS6). An action floor '
+                           'and a ceiling are never withdrawn, so their empty set is refused (IS1)')
     inst.add_argument('--stream', required=True)
     inst.add_argument('--seq', type=int, required=True, help='the install sequence of this kind on the stream')
     inst.add_argument('--target', required=True, help='the one target kind of the set (IS1)')
@@ -145,6 +148,12 @@ def add_parser(subparsers) -> None:
     inst.add_argument('--follows', default=None, metavar='DIR',
                       help='the set this one follows, as this command wrote it; sets replaces and is compared (IS12)')
     inst.add_argument('--ceiling', default=None, metavar='DIR', help='the held ceiling, as this command wrote it (CL3)')
+    inst.add_argument('--pair-seq', type=int, default=None, metavar='SEQ',
+                      help='a floor or a ceiling sent as a bound pair with the other: that set\'s install sequence '
+                           '(IS16)')
+    inst.add_argument('--pair-set', dest='pair_bodies', action='append', default=[], metavar='AS=FILE',
+                      help='with --pair-seq, an artifact of the other set of the pair and its body, repeatable. A floor '
+                           'is held to the pair\'s ceiling and not to --ceiling, and a ceiling holds the pair\'s floor')
     inst.add_argument('--widens', action='store_true', help='say the set allows more than the one it follows')
     inst.add_argument('--yes', action='store_true',
                       help='sign the install change statement for a floor or fallback table the comparator finds '
@@ -286,6 +295,9 @@ def add_parser(subparsers) -> None:
     pep.add_argument('--anchor', default=None, metavar='FILE', help='provision: the trust anchor')
     pep.add_argument('--qualification', default=None, metavar='FILE', help='provision: the qualification envelope')
     pep.add_argument('--confirm', default=None, metavar='FINGERPRINT', help='provision: the anchor\'s fingerprint')
+    pep.add_argument('--install', action='append', default=[], metavar='DIR',
+                     help='provision, with --anchor: a set `dist install` wrote, taken with the anchor, repeatable. A '
+                          'PEP takes no release until it holds a ceiling and an action floor (IS3)')
     pep.add_argument('--url', default=None, help='poll: the controller, http://host:port')
     pep.add_argument('--once', action='store_true', help='poll: one round, then exit')
     pep.add_argument('--interval', type=float, default=30.0, help='poll: seconds between rounds (B3)')
@@ -745,6 +757,10 @@ def anchor_cmd(args) -> int:
     try:
         if args.fresh and not args.controller:
             return _fail("dist:bad-format", "freshness needs a controller key to sign it (--controller)")
+        if not args.install_pub:
+            return _fail("dist:bad-format", "an anchor with no install part can never carry install statements, so a "
+                                            "PEP that follows a controller with it takes no release (IS3, P4); give "
+                                            "--controller and --install-pub")
         part = None
         if args.install_pub:
             from prismpath.distribution import install
@@ -855,6 +871,24 @@ def _show_preview(preview: dict, args) -> None:
           else "the controller offers it to every machine at once", file=sys.stderr)
 
 
+def _pair_partner(args, kind: str):
+    """IS16: the other set of a bound pair given by --pair-seq and --pair-set, as a held set of the other kind, or
+    None. `Refused` with `dist:bad-format` for one flag without the other or for a fallback policy."""
+    from prismpath.distribution import install
+    if args.pair_seq is None and not args.pair_bodies:
+        return None
+    if args.pair_seq is None or not args.pair_bodies or kind not in kinds.PAIR_SETS:
+        raise Refused(kinds.BAD_FORMAT, "a bound pair is a floor and a ceiling, each named by --pair-seq and "
+                                        "--pair-set (IS16)")
+    bodies = {}
+    for item in args.pair_bodies:
+        named, _, path = item.partition("=")
+        bodies[named] = _read(path)
+    release = env.install_release_id([(name, canon.sha256_hex(body)) for name, body in bodies.items()])
+    other = install.CEILING if kind == install.FLOOR else install.FLOOR
+    return install.HeldSet(other, args.pair_seq, "", "", release, "", False, {}, {}, bodies)
+
+
 def install_cmd(args) -> int:
     """The sealing tool's install set (section 21). It compares the set with the one it follows and refuses one it
     computes as larger whose `widens` is false, on a `cfs` table by the core image inside it (IS12, H13), and holds
@@ -867,6 +901,9 @@ def install_cmd(args) -> int:
     from prismpath.distribution import floor, install, widening
     kind = {"floor": install.FLOOR, "fallback": install.FALLBACK, "ceiling": install.CEILING}[args.kind]
     try:
+        if args.empty and kind != install.FALLBACK:
+            return _fail(kinds.BAD_FORMAT, "an action floor and a ceiling have no empty set, since neither is ever "
+                                            "withdrawn (IS1, IS6)")
         if args.empty:
             bodies = {kinds.NONE: b""}
         elif args.tables:
@@ -880,6 +917,12 @@ def install_cmd(args) -> int:
             return _fail(kinds.BAD_FORMAT, "a set holds at least one artifact (--set, --list or --empty)")
         follows = read_set_dir(args.follows) if args.follows else None
         ceiling = read_set_dir(args.ceiling) if args.ceiling else None
+        partner = _pair_partner(args, kind)
+        if partner is not None and kind == install.FLOOR:
+            ceiling = partner                         # IS16: the floor of a pair is held to the pair's ceiling
+        if partner is not None and kind == install.CEILING and not install.inside(args.target, install.HeldSet(
+                kind, args.seq, "", "", "", "", False, {}, {}, bodies), partner.bodies, whole=False):
+            return _fail(install.ABOVE_CEILING, "the pair's floor is above the pair's ceiling (CL3, IS16)")
         real = {name: body for name, body in bodies.items() if name != kinds.NONE}
         if "policy.core" in real:                     # CL4, before CL1: the grammar a ceiling states and a set uses
             check_scope(args.target, kind if kind == install.CEILING else "policy.core", real["policy.core"],
@@ -897,6 +940,9 @@ def install_cmd(args) -> int:
         for name in ("policy.ppt", "cfs.table"):
             if kind == install.FLOOR and name in bodies and args.command_register is not None:
                 metas.setdefault(name, {})["command"] = args.command_register
+        if partner is not None:
+            for name in bodies:                       # IS16: every statement names the other set of the pair
+                metas.setdefault(name, {}).update(pair_seq=partner.seq, pair_release=partner.release)
         larger = install.set_larger(args.target, kind, follows, bodies, _rated(kind, rates))
         if larger is None:                          # H13: a cfs table, by the core image inside it
             larger = widening.compare_release(dict(follows.bodies), real) != widening.NOT_LARGER
@@ -1128,6 +1174,38 @@ def _host_pep(args):
     return Pep(args.state, HostAdapter(host), key, time.time)
 
 
+def install_statements(directories) -> list:
+    """P2 step 3, IS3: the (sealed, body) pairs of every install statement in `directories`, each a directory `dist
+    install` wrote, in the order given and by name within one. ValueError naming one that holds none."""
+    pairs = []
+    for directory in directories:
+        names = sorted(name for name in os.listdir(directory) if name.endswith(".sealed"))
+        if not names:
+            raise ValueError(f"{directory} holds no install statement")
+        pairs += [(_read(os.path.join(directory, name)),
+                   _read(os.path.join(directory, name[:-len(".sealed")] + ".body"))) for name in names]
+    return pairs
+
+
+def check_install_part(anchor: bytes, pep) -> None:
+    """IS3, P4: a PEP that holds no install record is not provisioned with an anchor that has no install part, since
+    it could then never hold a ceiling and would take no release. PepRefused otherwise."""
+    from prismpath.distribution.pep import PepRefused
+    from prismpath.distribution.trust import read_anchor
+    if read_anchor(anchor).install is None and pep.installed.record is None:
+        raise PepRefused("the anchor has no install part, so the PEP could never hold a ceiling and an action floor "
+                         "and would take no release (IS3, P4)")
+
+
+def warn_bounds(pep, out=None) -> Optional[str]:
+    """IS3: after a provisioning, warn on stderr while the PEP lacks a bound it needs, and return the cause."""
+    cause = pep.bounds_missing()
+    if cause is not None:
+        print(f"warning: {cause}: the PEP takes no release until it holds a ceiling and an action floor (IS3)",
+              file=out or sys.stderr)
+    return cause
+
+
 def _status(pep) -> dict:
     record = state_record.read(pep.record("beat"), pep.instance_key.public_raw)
     return {"state": record.state, "stream": pep.stream, "active_seq": record.active_seq,
@@ -1144,12 +1222,15 @@ def pep_cmd(args) -> int:
         if args.pep_command == "provision":
             if args.confirm:
                 pep.confirm(args.confirm)
+                warn_bounds(pep)
                 _print(_status(pep))
                 return 0
             if not args.anchor:
                 print("provision needs --anchor, then --confirm with the fingerprint it prints", file=sys.stderr)
                 return 2
-            _print({"fingerprint": pep.provision(_read(args.anchor)),
+            raw = _read(args.anchor)
+            check_install_part(raw, pep)
+            _print({"fingerprint": pep.provision(raw, install_statements(args.install)),
                     "next": "compare it with the owner's, then run provision again with --confirm"})
             return 0
         if args.pep_command == "status":

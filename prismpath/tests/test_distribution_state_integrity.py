@@ -103,19 +103,17 @@ def test_case_327_a_removed_marks_file_keeps_a_ceiling_lost_by_a_domain_change_l
 
 @MAKES
 def test_case_328_an_older_install_part_is_found_and_a_whole_older_copy_is_the_named_limit(tmp_path, make):
-    """case_328: SI1, SI3. The install part copied while the ceiling was withdrawn, put back after a narrower
+    """case_328: SI1, SI3. The install part copied while a wider ceiling was held, put back after a narrower
     ceiling was applied, is not the record the witness names: `dist:install-lost` and frozen, so the release outside
     the ceiling never commits. The whole state copied with its witness on every medium is taken, the limit SI1
     names, which the controller's counter check catches."""
     point = _make(make, tmp_path, "pep")
-    assert point.send(_list(point, 1, image(5), image(6)))[-1].event == "install-applied"
-    held = point.pep.installed.held(CEILING).policy_sha256
-    assert point.send(point.install_set(CEILING, {kinds.NONE: b""}, 2, widens=True, replaces=held))[-1].event \
-        == "install-widened"
+    assert point.send(_list(point, 1, image(5), image(6), image(8)))[-1].event == "install-applied"
     dist = point.state_dir / "dist"
     older = tmp_path / "older"
     shutil.copytree(dist, older / "dist")
-    assert point.send(_list(point, 3, image(5), widens=True))[-1].event == "install-widened"
+    assert point.send(_list(point, 2, image(5), image(6)))[-1].event == "install-applied"
+    assert _read(point, point.stage(image(8), 1)).cause == "dist:above-ceiling"
     for name in ("install", "install-copy"):
         _remove(dist / name)
         shutil.copytree(older / "dist" / name, dist / name)
@@ -127,7 +125,7 @@ def test_case_328_an_older_install_part_is_found_and_a_whole_older_copy_is_the_n
     _remove(dist)
     shutil.copytree(older / "dist", dist)                           # the whole older state, the witness with it
     point.pep = point.open()
-    assert not point.pep.installed.record_lost and point.pep.installed.ceiling is None
+    assert not point.pep.installed.record_lost and point.pep.installed.ceiling.seq == 1
     assert _read(point, point.stage(image(8), 1)).event == "staged"
 
 
@@ -140,9 +138,7 @@ def test_case_329_another_nodes_state_is_not_taken(tmp_path, make):
         y = _make(make, tmp_path, f"y-{part}", key=_dist.instance_key("Y"))
         for point in (x, y):
             assert point.send(_list(point, 1, image(5), image(6)))[-1].event == "install-applied"
-        held = y.pep.installed.held(CEILING).policy_sha256
-        assert y.send(y.install_set(CEILING, {kinds.NONE: b""}, 2, widens=True, replaces=held))[-1].event \
-            == "install-widened"
+        assert y.send(_list(y, 2, image(5), image(6), image(8), widens=True))[-1].event == "install-widened"
         names = ("install", "install-copy") if part == "install" else ("",)
         for name in names:
             source, target = y.state_dir / "dist" / name, x.state_dir / "dist" / name
@@ -205,9 +201,10 @@ def test_case_331_the_state_is_owner_only_and_an_exposed_one_locks(tmp_path):
     write, and over a second medium others can write, is locked with `dist:floor-lost` and its install record lost,
     and a provisioning sets the modes again and unlocks it."""
     point = _make(_dist.HostPep, tmp_path, "pep", install_copy=tmp_path / "second")
+    assert point.send(point.bound_sets())[-1].event == "install-applied"            # IS3: its ceiling
     assert point.send(point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True))[-1].event \
         == "install-widened"
-    point.commit(image(5))
+    assert _read(point, point.commit(image(5))).event == "committed"
     for top in (point.state_dir / "dist", tmp_path / "second"):
         for directory, subdirectories, files in os.walk(top):
             assert _mode(directory) == 0o700, directory
@@ -273,12 +270,19 @@ def test_case_332_a_frozen_or_locked_pep_says_so_in_every_beat_and_in_status(tmp
 
 @MAKES
 @pytest.mark.parametrize("then", ["resend", "restart"])
-def test_case_333_a_set_in_force_after_a_late_failed_write_makes_its_event(tmp_path, monkeypatch, make, then):
-    """case_333: SI8, SF4, IS12. The apply of a fallback policy that widens fails at the write after its record. The
-    set is in force, and the resend of its statement, or the next start, makes `install-widened` once, never a beat
-    for it."""
+@pytest.mark.parametrize("applied", ["widening", "empty"])
+def test_case_333_a_set_in_force_after_a_late_failed_write_makes_its_event(tmp_path, monkeypatch, make, then, applied):
+    """case_333: SI8, SF4, IS12. The apply of a fallback policy that widens, or of the empty set of the fallback policy
+    after one, fails at the write after its record. The set is in force, and the resend of its statement, or the next
+    start, makes `install-widened` or `install-applied` once, never a beat for it. The PEP holds a ceiling first."""
     point = _make(make, tmp_path, "pep")
+    assert point.send(_list(point, 1, image(9)))[-1].event == "install-applied"
     pairs = point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True)
+    event = "install-widened"
+    if applied == "empty":
+        assert point.send(pairs)[-1].event == "install-widened"
+        pairs = point.install_set(FALLBACK, {"none": b""}, 2, replaces=canon.sha256_hex(image(9)))
+        event = "install-applied"
     real = install.Installed.save_staged
     calls = {"n": 0}
 
@@ -291,16 +295,17 @@ def test_case_333_a_set_in_force_after_a_late_failed_write_makes_its_event(tmp_p
     with pytest.raises(OSError):
         point.send(pairs)
     monkeypatch.setattr(install.Installed, "save_staged", real)
-    assert point.pep.installed.held(FALLBACK) is not None
+    assert (point.pep.installed.held(FALLBACK) is not None) == (applied == "widening")
+    assert point.pep.installed.record.seqs[FALLBACK] == (1 if applied == "widening" else 2)
     point.pep.drain()
     if then == "restart":
         point.pep = point.open()
-        assert ("install-widened", "dist:install-widened") in _events(point)
+        assert [one for one, _cause in _events(point)].count(event) == 1
     else:
-        assert point.send(pairs[-1:])[-1].event == "install-widened"
+        assert point.send(pairs[-1:])[-1].event == event
     assert point.send(pairs[-1:])[-1].event == "beat"
     point.pep = point.open()
-    assert all(event != "install-widened" for event, _cause in _events(point))
+    assert all(one != event for one, _cause in _events(point))
 
 
 def test_case_334_a_python_provisioning_whose_file_step_fails_says_no_policy(tmp_path, monkeypatch):
@@ -309,7 +314,7 @@ def test_case_334_a_python_provisioning_whose_file_step_fails_says_no_policy(tmp
     from prismpath.onion import dir_store
     real = dir_store.DirStore.write_bytes
     for step in ("floor.json", "counter.json", "setting.json", "anchor.json"):
-        point = _make(_dist.HostPep, tmp_path, f"pep-{step.split('.')[0]}")
+        point = _dist.HostPep(tmp_path / f"pep-{step.split('.')[0]}")        # provisioned with its bounds (IS3)
         point.commit(image(5))
         assert point.pep.state() == "active"
         fingerprint = point.pep.provision(point.anchor(seq=1))
@@ -349,3 +354,60 @@ def test_case_335_a_record_whose_counter_write_fails_is_not_sent(tmp_path, monke
     later = [_read(point, one).counter for one in point.pep.drain()]
     later.append(_read(point, point.pep.record("beat")).counter)
     assert min(later) > max(sent)
+
+
+@MAKES
+def test_case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_ceiling(tmp_path, monkeypatch, make):
+    """case_343: P4, CL4, SI5, IS10. An anchor with no install part is refused while the install record is lost or
+    the ceiling is lost, whether or not any set is held. A release outside the ceiling stays `dist:install-lost`
+    before and after a restart. A healthy PEP that holds a ceiling, and then another that replaced it at a higher
+    `seq`, takes the anchor each time as on main."""
+    from prismpath.distribution.pep import PepRefused
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+    # 1. Held ceiling + lose both record copies + restart -> bare anchor refused, release outside ceiling refused.
+    point = _make(make, tmp_path, "lost-ceiling")
+    assert point.send(_list(point, 1, image(5), image(7)))[-1].event == "install-applied"
+    dist = point.state_dir / "dist"
+    _remove(dist / "install" / "record.json", dist / "install-copy" / "record.json")
+    point.pep = point.open()
+    assert point.pep.installed.record_lost and point.pep.installed.ceiling_lost
+    bare = point.anchor(keys=[])
+    with pytest.raises(PepRefused, match="target-mismatch"):
+        point.pep.provision(bare)
+    assert point.pep.installed.record_lost and point.pep.installed.ceiling_lost
+    assert _read(point, point.stage(image(6), 1)).cause == "dist:install-lost"
+    point.pep = point.open()
+    assert _read(point, point.stage(image(6), 1)).cause == "dist:install-lost"
+
+    # 2. Lost record with no ceiling ever held -> bare anchor still refused while record is lost.
+    no_ceil = _make(make, tmp_path, "lost-no-ceiling")
+    dist2 = no_ceil.state_dir / "dist"
+    _remove(dist2 / "install" / "record.json", dist2 / "install-copy" / "record.json")
+    no_ceil.pep = no_ceil.open()
+    assert no_ceil.pep.installed.record_lost and not no_ceil.pep.installed.ceiling_lost
+    with pytest.raises(PepRefused, match="target-mismatch"):
+        no_ceil.pep.provision(no_ceil.anchor(keys=[]))
+
+    # 3. Wiped dist/ with a second medium witness holding a ceiling (SI3.4: the record is not lost, the ceiling is).
+    wiped = _make(make, tmp_path, "wiped-dist", install_copy=tmp_path / "second-medium")
+    assert wiped.send(_list(wiped, 1, image(5), image(7)))[-1].event == "install-applied"
+    _remove(wiped.state_dir / "dist")
+    wiped.pep = _reopen(wiped)
+    assert not wiped.pep.provisioned and not wiped.pep.installed.record_lost and wiped.pep.installed.ceiling_lost
+    with pytest.raises(PepRefused, match="target-mismatch"):
+        wiped.pep.provision(wiped.anchor(keys=[]))
+
+    # 4. An intact record holding a ceiling, then one whose ceiling was replaced at a higher seq: the anchor is taken
+    # (P4). A ceiling is never withdrawn (IS6).
+    intact = _make(make, tmp_path, "intact-ceiling")
+    assert intact.send(_list(intact, 1, image(5), image(7)))[-1].event == "install-applied"
+    assert _read(intact, intact.pep.confirm(intact.pep.provision(intact.anchor(keys=[])))).event == "provisioned"
+    assert intact.pep.installed.held(CEILING) is not None and not intact.pep.installed.ceiling_lost
+    assert intact.send(_list(intact, 2, image(5)))[-1].event == "install-applied"
+    assert intact.pep.installed.floors()[CEILING] == 2
+    assert _read(intact, intact.pep.confirm(intact.pep.provision(intact.anchor(keys=[])))).event == "provisioned"
+
+    # 5. Control: fresh PEP with no ceiling and intact record still accepts a bare anchor (P4).
+    fresh = _make(make, tmp_path, "fresh-control")
+    assert _read(fresh, fresh.pep.confirm(fresh.pep.provision(fresh.anchor(keys=[])))).event == "provisioned"

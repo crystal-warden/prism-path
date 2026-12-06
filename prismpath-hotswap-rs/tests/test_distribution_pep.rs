@@ -167,6 +167,7 @@ fn case_308_a_withheld_artifact_at_commit_on_host_is_incomplete() {
 #[test]
 fn case_046_staged_and_refused_are_acked_and_in_the_audit_log() {
     let mut point = Point::new("046");
+    let logged = point.pep.audit.events().len(); // after the provisioning, which staged the point's bounds
     let record = point.stage(&ppt(&old(), &at(1)), &old());
     assert_eq!((record.event, record.staged, record.staged_seq, record.cause.as_deref()), ("staged", true, 1, None));
     let signed = point.pep.stage(&ppt(&new(), &by(2, "U")), &new()).unwrap();
@@ -176,6 +177,7 @@ fn case_046_staged_and_refused_are_acked_and_in_the_audit_log() {
         .audit
         .events()
         .iter()
+        .skip(logged)
         .filter(|event| event["data"]["artifact"] != "trust.widening")
         .filter(|event| event["action"] == "staged" || event["action"] == "refused")
         .map(|event| (event["action"].as_str().unwrap().to_string(), event["data"]["cause"].as_str().map(str::to_string)))
@@ -751,7 +753,7 @@ fn an_anchor_beyond_the_key_bound_is_refused_and_leaves_the_running_policy() {
     assert_eq!((point.pep.state(), point.host_active()), ("active", json!(h(&old()).as_str())));
     assert_eq!(point.pep.decide(|| "ran").unwrap().decision, Some("ran"));
     point.reopen();
-    assert_eq!((point.pep.state(), point.pep.trust().keys.len()), ("active", 1));
+    assert_eq!((point.pep.state(), point.pep.trust().keys.len()), ("active", 2)); // the authority and the controller key
 }
 
 /// The PKCS8 PEM of the test key `name`, as the Python tools write an Ed25519 private key.
@@ -1084,7 +1086,7 @@ fn case_294_295_the_corpus_change_statements_answer_on_the_rust_host_as_recorded
     assert_eq!(entries.len(), 6);
     for entry in entries {
         let name = entry["name"].as_str().unwrap();
-        let mut point = Point::new(&format!("corpus_{name}"));
+        let mut point = Point::for_entry(&format!("corpus_{name}"), entry);
         point.now.set(entry["now"].as_i64().unwrap());
         let mut last = None;
         for step in entry["steps"].as_array().unwrap() {
@@ -1222,12 +1224,12 @@ fn a_confirm_whose_write_fails_after_the_withdrawal_holds_nothing() {
     assert_eq!(point.pep.decide(|| "ran").unwrap().decision, None);
 }
 
-/// Runs one `commits` entry of the corpus on a host PEP provisioned to trust A on the corpus stream, as the Python
-/// replay does: each `stage` step and each `commit` step at the entry's `now`. The cause of the last state record
+/// Runs one `commits` entry of the corpus on a host PEP provisioned from the entry's anchor, as the Python replay
+/// does: each `stage` step and each `commit` step at the entry's `now`. The cause of the last state record
 /// and the seq of the release active after it.
 fn replay_commit_entry(entry: &serde_json::Value, tag: &str) -> (Option<String>, i64) {
     assert_eq!(entry["kind"], "host", "{}", entry["name"]);
-    let mut point = Point::new(tag);
+    let mut point = Point::for_entry(tag, entry);
     point.now.set(entry["now"].as_i64().unwrap());
     let mut last = None;
     for step in entry["steps"].as_array().unwrap() {
