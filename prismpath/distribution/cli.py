@@ -1153,25 +1153,50 @@ def fleet_cmd(args) -> int:
 
 # ------------------------------------------------------------------ a host PEP
 
-def _host_pep(args):
+# CL4: the one `pep` subcommand that is the PEP starting. `poll` runs the enforcement point, which decides and takes
+# statements, so its start forgets the sets of a record of another domain and finishes a write a cut ended. `status`
+# reads, and `provision` and `rollback` are an operator's one action on the state, so none of them forgets a set, and a
+# wrong `--kind` or `--qualification` given to them costs nothing once it is put right.
+STARTS = ("poll",)
+
+
+def _host_pep(args, state: Optional[str] = None):
+    """The PEP over `state` (by default `--state`), opened as a start only for a subcommand in STARTS. Only
+    `provision` keeps the `--qualification` it is given; another subcommand reads it without writing it."""
     from prismpath.distribution.adapters.host import HostAdapter
     from prismpath.distribution.pep import Pep
     from prismpath.hotswap.policy_host import PolicyHost
+    state = state or args.state
+    starts = getattr(args, "pep_command", "poll") in STARTS
     key = _instance(args.key)
     if getattr(args, "kind", "host") == "agent":
         from prismpath.agent.dist_kind import AgentHomeAdapter
-        return Pep(args.state, AgentHomeAdapter(args.state), key, time.time)
+        return Pep(state, AgentHomeAdapter(state), key, time.time, starts=starts)
     if getattr(args, "kind", "host") == "gateway":
         from prismpath.gateway.dist_kind import GatewayHomeAdapter
-        return Pep(args.state, GatewayHomeAdapter(args.state), key, time.time)
-    saved = os.path.join(args.state, "dist-qualification.json")
-    if args.qualification:
-        os.makedirs(args.state, exist_ok=True)
+        return Pep(state, GatewayHomeAdapter(state), key, time.time, starts=starts)
+    saved = os.path.join(state, "dist-qualification.json")
+    if args.qualification and getattr(args, "pep_command", "provision") == "provision":
+        os.makedirs(state, exist_ok=True)
         _write(saved, _read(args.qualification))
-    if not os.path.exists(saved):
+    qualification = args.qualification if args.qualification else saved
+    if not os.path.exists(qualification):
         raise ValueError("a host PEP is provisioned with --qualification first")
-    host = PolicyHost(args.state, [], _json(saved), instance_key=key)
-    return Pep(args.state, HostAdapter(host), key, time.time)
+    host = PolicyHost(state, [], _json(qualification), instance_key=key)
+    return Pep(state, HostAdapter(host), key, time.time, starts=starts)
+
+
+def _status_read(args) -> dict:
+    """`pep status`: the PEP's status read from a copy of its state, so the command writes nothing where the PEP keeps
+    its state, not a counter, an audit line or a record, whatever `--kind` or `--qualification` it is given (CL4)."""
+    import shutil
+    import tempfile
+    if not os.path.isdir(args.state):
+        raise ValueError(f"{args.state} is not a PEP's state directory")
+    with tempfile.TemporaryDirectory(prefix="pp-status-") as scratch:
+        copy = os.path.join(scratch, "state")
+        shutil.copytree(args.state, copy, symlinks=True)
+        return _status(_host_pep(args, copy))
 
 
 def install_statements(directories) -> list:
@@ -1218,6 +1243,9 @@ def _status(pep) -> dict:
 def pep_cmd(args) -> int:
     from prismpath.distribution.pep import PepRefused
     try:
+        if args.pep_command == "status":
+            _print(_status_read(args))
+            return 0
         pep = _host_pep(args)
         if args.pep_command == "provision":
             if args.confirm:
@@ -1232,9 +1260,6 @@ def pep_cmd(args) -> int:
             check_install_part(raw, pep)
             _print({"fingerprint": pep.provision(raw, install_statements(args.install)),
                     "next": "compare it with the owner's, then run provision again with --confirm"})
-            return 0
-        if args.pep_command == "status":
-            _print(_status(pep))
             return 0
         if args.pep_command == "rollback":
             record = state_record.read(pep.rollback(), pep.instance_key.public_raw)

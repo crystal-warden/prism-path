@@ -691,6 +691,50 @@ def _state_bytes(root) -> dict:
     return found
 
 
+def test_case_353_pep_status_with_the_wrong_kind_or_qualification_leaves_the_state_byte_for_byte(tmp_path, capsys):
+    """case_353: CL4, the owner's note of 2026-12-06. Only `pep poll` is the PEP starting (cli.STARTS). `prismpath dist
+    pep status` run over a host PEP holding a ceiling, a fallback policy and a release, with the wrong `--kind` and with
+    a `--qualification` of another domain, prints a status and leaves every file and directory of the state byte for
+    byte and mode for mode as it was. `pep rollback` with a qualification of another domain forgets no set either. A
+    start built with the PEP's own domain then holds both sets with nothing lost."""
+    import json
+    from cryptography.hazmat.primitives import serialization as ser
+    from prismpath import cli
+    from prismpath.distribution import cli as dist_cli
+    assert dist_cli.STARTS == ("poll",)
+    point = _dist.HostPep(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
+    listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6), image(9)])}
+    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    assert point.send(point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True))[-1].event \
+        == "install-widened"
+    point.commit(image(5))
+    state = str(point.state_dir)
+    key = tmp_path / "instance.pem"
+    key.write_bytes(GEN.test_key("I").private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
+    key.chmod(0o600)
+    saved = tmp_path / "pep" / "dist-qualification.json"
+    saved.write_text(json.dumps(GEN.QUALIFICATION))
+    other = dict(GEN.QUALIFICATION, fields={**GEN.QUALIFICATION["fields"], "y1": "int"})
+    wrong = tmp_path / "other-qualification.json"
+    wrong.write_text(json.dumps(other))
+    before = _state_bytes(state)
+
+    def run(*argv):
+        args = cli.build_parser().parse_args(["dist", "pep", *argv, "--state", state, "--key", str(key)])
+        code = args.func(args)
+        return code, capsys.readouterr()
+
+    for extra in (["--kind", "agent"], ["--kind", "gateway"], ["--kind", "host", "--qualification", str(wrong)]):
+        code, printed = run("status", *extra)
+        assert _state_bytes(state) == before, extra
+    assert code == 0 and json.loads(printed.out)["install"]["record_lost"]
+    run("rollback", "--qualification", str(wrong))
+    pep = _reopen(point)
+    assert all(event != "refused" for event, _cause in _drained(point, pep))
+    assert pep.installed.held(CEILING) is not None and pep.installed.held(FALLBACK) is not None
+    assert not pep.installed.ceiling_lost and not pep.installed.record_lost
+
+
 @pytest.mark.parametrize("make", [_dist.HostPep, _dist.MeshPep], ids=["host", "mesh"])
 def test_case_353_a_start_in_another_domain_that_is_refused_forgets_nothing(tmp_path, make):
     """case_353: CL4, X10. A start built with another domain that X10 refuses, a `mesh` PEP started with the expiry
