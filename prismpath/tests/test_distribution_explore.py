@@ -170,6 +170,107 @@ def test_python_a_provisioning_cut_after_the_witness_was_wiped_may_start_the_new
     assert not ctx.violations, ctx.violations
 
 
+@pytest.mark.parametrize("kind", ["host", "mesh"])
+def test_python_case_353_a_start_back_in_the_records_domain_holds_no_set_the_other_domain_dropped(tmp_path, kind):
+    """case_353: CL4, IS10, SI4, the path `ceil_new, fb_new, rel_under, startB, startA` with a change statement staged.
+    The explorer counts a start in another domain as a new domain generation, so a set held again after it fails. The
+    clean path finds nothing and holds neither set at the end, with the ceiling lost. The start in the other domain is
+    then cut by a power loss, and fails a write, at every count of its file steps in turn, and the start back in the
+    record's domain holds both old sets with nothing lost or neither with the ceiling lost, and nothing staged."""
+    clean = E.run_sequence(tmp_path / "clean", kind, "staged", ["startB", "startA"], probe_end=False)
+    assert not clean.violations, clean.violations
+    installed = clean.pep.installed
+    assert installed.held(E.CEILING) is None and installed.held(E.FALLBACK) is None and installed.ceiling_lost
+    probe = E.run_sequence(tmp_path / "probe", kind, "staged", [], probe_end=False)
+    _out, steps = probe.step("startB!c99")
+    assert steps > 2, steps
+    for mode in ("c", "f"):
+        for at in range(1, steps + 1):
+            ctx = E.run_sequence(tmp_path / f"{mode}{at}", kind, "staged", [f"startB!{mode}{at}", "startA"],
+                                 probe_end=False)
+            assert not ctx.violations, (mode, at, ctx.violations)
+            installed = ctx.pep.installed
+            held = (installed.held(E.CEILING) is not None, installed.held(E.FALLBACK) is not None)
+            assert held in ((True, True), (False, False)), (mode, at, held)
+            assert held == (True, True) or (installed.ceiling_lost and not installed.staged), (mode, at)
+
+
+def _bounds_state(ctx) -> tuple:
+    """(ceiling held, fallback policy held, ceiling lost, record lost) of the explorer's live PEP."""
+    installed = ctx.pep.installed
+    return (installed.held(E.CEILING) is not None, installed.held(E.FALLBACK) is not None, installed.ceiling_lost,
+            installed.record_lost)
+
+
+OLD_STATE, NEW_STATE = (True, True, False, False), (False, False, True, False)
+
+
+@pytest.mark.parametrize("kind", ["host", "mesh"])
+def test_python_case_353_a_cut_between_the_record_copies_never_brings_the_forgotten_sets_back(tmp_path, kind):
+    """case_353: CL4, IS10, SI4. The start in another domain is cut, or fails a write, at every one of its file steps,
+    among them the one between the first copy of the record and the second. The PEP then starts built with its own
+    domain, loses the first copy of its record (`lose_first_copy`) and starts again. It holds after the loss what it
+    held before it, so no old set and no ceiling comes back, and its record never reads as lost."""
+    for mode in ("c", "f"):
+        for at in range(1, 19):
+            ctx = E.run_sequence(tmp_path / f"{mode}{at}", kind, "staged", [f"startB!{mode}{at}", "startA"],
+                                 probe_end=False)
+            before = _bounds_state(ctx)
+            assert before in (OLD_STATE, NEW_STATE), (mode, at, before)
+            ctx.step("lose_first_copy")
+            ctx.step("startA")
+            assert _bounds_state(ctx) == before, (mode, at, _bounds_state(ctx))
+            assert not ctx.violations, (mode, at, ctx.violations)
+
+
+def test_python_case_353_starts_in_another_domain_cut_twice_in_a_row_never_lose_the_record(tmp_path):
+    """case_353: CL4, SI4. The start in another domain is cut, or fails a write, at each of its first seven file steps,
+    and the start tried again is cut or fails the same way. The PEP then starts built with its own domain. It holds both
+    old sets with nothing lost, or neither with the ceiling lost, and its record never reads as lost."""
+    for m1 in ("c", "f"):
+        for j in range(1, 8):
+            for m2 in ("c", "f"):
+                for k in range(1, 8):
+                    ctx = E.run_sequence(tmp_path / f"{m1}{j}{m2}{k}", "host", "staged",
+                                         [f"startB!{m1}{j}", f"startB!{m2}{k}", "startA"], probe_end=False)
+                    assert _bounds_state(ctx) in (OLD_STATE, NEW_STATE), (m1, j, m2, k, _bounds_state(ctx))
+
+
+@pytest.mark.parametrize("kind", ["host", "mesh"])
+def test_python_case_353_an_apply_cut_then_a_start_in_another_domain_cut_never_loses_the_record(tmp_path, kind):
+    """case_353: CL4, SI4. A fallback policy at a new `seq` is cut by a power loss at the file steps around its record,
+    then the start in another domain is cut at each of its first six file steps, and the PEP starts built with its own
+    domain. Its record never reads as lost, so two cuts in a row never take more than either one alone."""
+    for k in range(4, 10):
+        for j in range(1, 7):
+            ctx = E.run_sequence(tmp_path / f"{k}_{j}", kind, "held", [f"fb_new!c{k}", f"startB!c{j}", "startA"],
+                                 probe_end=False)
+            assert not ctx.pep.installed.record_lost, (k, j)
+            assert not ctx.violations, (k, j, ctx.violations)
+
+
+def test_python_case_353_a_save_after_a_failed_one_names_the_record_on_disk_as_its_prior(tmp_path):
+    """case_353: SI4. A fallback policy whose record write fails at any one file step leaves the PEP running, and a
+    second fallback policy is then cut by a power loss at each file step. A start reads a record every time, since
+    the second write names as the record it replaces the one on disk and not the one the failed write never wrote."""
+    for k in range(4, 10):
+        for j in range(1, 10):
+            ctx = E.run_sequence(tmp_path / f"{k}_{j}", "host", "held", [f"fb_new!f{k}", f"fb_new!c{j}", "startA"],
+                                 probe_end=False)
+            assert not ctx.pep.installed.record_lost, (k, j)
+
+
+@pytest.mark.parametrize("kind", ["host", "mesh"])
+def test_python_case_353_a_start_in_another_domain_makes_no_event_for_a_set_it_forgets(tmp_path, kind):
+    """case_353: CL4, SI8. A fallback policy at a new `seq` is cut by a power loss at the file steps around its record,
+    so its event is owed for a record that never reached the disk or that did. A start built with another domain makes
+    no `install-applied` or `install-widened`, since the set it would name is not in force there."""
+    for k in range(5, 10):
+        ctx = E.run_sequence(tmp_path / f"{k}", kind, "held", [f"fb_new!c{k}"], probe_end=False)
+        out, _steps = ctx.step("startB")
+        assert "install-applied" not in out and "install-widened" not in out, (k, out)
+
+
 @pytest.mark.cross_language
 def test_c_a_snapshot_taken_by_an_event_that_does_not_apply_reaches_the_replay(host_check, tmp_path):
     """Seed 351's path: `fb_old` takes the snapshot `restore_older_install` puts back and then finds it does not apply.
@@ -465,6 +566,34 @@ def test_c_a_start_is_cut_by_startstop_and_the_mid_cut_judge_reaches_it(host_che
     findings = E.c_mid_cut_case(host_check, tmp_path / "c_mid_start", "held", ["lose_record", "startA", "rel_under"], 1,
                                 max_writes=8)
     assert not findings, _format_mid_findings(0, "C mid-cut of a start", findings)
+
+
+def test_the_mid_cut_samplers_fault_a_start():
+    """CL4: a start in another domain writes the forget, so the mid cut samplers draw a start as the faulted event."""
+    assert {"startA", "startB"} <= set(E.MID_WRITING_EVENTS)
+
+
+@pytest.mark.cross_language
+def test_c_case_353_a_start_in_another_domain_cut_or_failed_mid_sequence_leaves_the_old_state_or_the_new(host_check,
+                                                                                                         tmp_path):
+    """case_353: CL4, SI4, the mesh half of the mid cut judge. The start in another domain of a node holding a ceiling,
+    a fallback policy and a release, then a start in its own domain and a release, is failed at each of its first eight
+    write calls and cut after each count of its first eight part writes, and the judge finds every one leaves the old
+    state or the new one."""
+    findings = E.c_mid_cut_case(host_check, tmp_path / "c_mid_353", "held", ["startB", "startA", "rel_under"], 0,
+                                max_writes=8)
+    assert not findings, _format_mid_findings(0, "C mid-cut of a start in another domain", findings)
+
+
+@pytest.mark.cross_language
+def test_rust_case_353_a_start_in_another_domain_failed_mid_sequence_is_started_again(rust_cargo, tmp_path):
+    """case_353: CL4, SI4, the host half of the mid cut judge. The start in another domain of a host PEP holding a
+    ceiling, a fallback policy and a release is failed at each of its first six writes and going on, failed and started
+    again, and cut, and the Rust replay starts a start that did not open again in its own build domain, as the
+    explorer does, so it never runs a step with no PEP. The judge finds every one leaves the old state or the new."""
+    findings = E.run_rust_mid_fails(ROOT, rust_cargo, tmp_path / "rs_mid_353", 0, max_writes=6,
+                                    cases=[("held", ["startB", "rel_under", "startA"], 0)])
+    assert not findings, _format_mid_findings(0, "Rust mid-fail of a start in another domain", findings)
 
 
 @pytest.mark.cross_language

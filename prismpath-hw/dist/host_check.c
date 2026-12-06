@@ -40,6 +40,7 @@
  *                 do not read)
  *   stop <n>  after n more part writes nothing reaches the store, as a power loss; a restart restores the power
  *   startstop <n>  the next restart makes n part writes and then loses the power, so a start itself can be cut
+ *   witness        1 when the witness in the store names a prior install part, 0 otherwise (SI4)
  *   wfail <0|1>  every write from now on is answered as one that did not take, and keeps nothing (1), or takes (0)
  *   wfailat <n>  the n-th write call from now is answered as one that did not take, and keeps nothing, once
  *   lostflags    the sets the machine holds lost, its record lost and its ceiling mark
@@ -556,6 +557,10 @@ static int machine(const char *args, pp_trust *anchor) {
             for (int k = 0; k < PP_SETS; k++)
                 printf(" %d%d", pep.d.sets[k].has_staged ? 1 : 0, pep.d.sets[k].has_change ? 1 : 0);
             printf("\n");
+        } else if (strcmp(word, "witness") == 0) { /* SI4: whether the witness in the store names a prior install part */
+            const pp_durable *d = reread();
+            static const uint8_t zero[32];
+            printf("witness %d\n", d != NULL && memcmp(d->witness.prior, zero, 32) != 0);
         } else if (strcmp(word, "state") == 0) {
             const pp_durable *d = reread();
             if (d == NULL) printf("state - - -\n");

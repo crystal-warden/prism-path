@@ -701,6 +701,8 @@ typedef struct {
     int prior_mark;           /* SI4, IS10: the ceiling mark of the install part the witness names as the prior one */
     int record_lost;          /* IS10: no copy of the install record reads */
     int domain_lost;          /* P4, CL4: the record read is of another domain, held without its sets */
+    int settle;               /* SI4: a write a cut ended left the witness naming a prior install part, or naming as
+                               * its record one that never reached the store, so the start writes the part read again */
     int set_lost[PP_SETS];    /* IS10: a set the record names that no copy holds */
     uint8_t unreported[PP_SETS]; /* RC4, IS12: a set in force whose set part did not save and whose event is owed, 1
                                   * install-applied, 2 install-widened, made when its set part is next written (a

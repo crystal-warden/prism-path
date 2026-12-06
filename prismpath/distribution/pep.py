@@ -326,12 +326,14 @@ class Pep:
     """One enforcement point following one stream. `adapter` is the target's, `instance_key` the PEP's own
     `root_statement.InstanceKey`, `clock` a function answering Unix seconds. `has_clock` False is a PEP with
     no real time clock (T2, T3). `expiry_response` is the deployment's setting (X6), `refuse` unless the
-    target kind allows `hold`, and it is fixed for the life of the object (X10)."""
+    target kind allows `hold`, and it is fixed for the life of the object (X10). `starts` False opens the PEP to read
+    or to act on its state from a command and not as the PEP starting, so it finishes no cut write and forgets no set
+    of a record of another domain (CL4)."""
 
     def __init__(self, state_dir: str, adapter, instance_key, clock: Callable[[], int], *,
                  expiry_response: str = REFUSE, has_clock: bool = True,
                  monotonic: Callable[[], float] = _time.monotonic, install_copy: Optional[str] = None,
-                 store: Optional[StateStore] = None):
+                 store: Optional[StateStore] = None, starts: bool = True):
         target = kinds.TARGETS.get(adapter.kind)
         if target is None:
             raise PepRefused(f"no enforcement point of kind {adapter.kind!r} is built")
@@ -373,6 +375,13 @@ class Pep:
             self.installed.lose_all()
             self.lost = []
         self._check_separation(self.trust)
+        if starts and not self.exposed:
+            # SI4, CL4: a start the checks above did not refuse, over a store it can believe, finishes the write of
+            # the record a cut ended after its first copy, then forgets on disk the sets a record of another domain
+            # held, so no later start reads them again. Only the PEP starting does this, never a command that reads
+            # its state (`status`)
+            self.installed.settle_copies()
+            self.installed.forget_domain()
         self._recover()
         for kind in self.lost:                                       # IS10: a set no copy of which reads
             self._refuse(install.INSTALL_LOST, subject=kind)
