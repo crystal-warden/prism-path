@@ -151,7 +151,7 @@ UNKNOWN_REASONS = (
     "outside_call",               # the change gives an argument to outside code not known to run only implicitly run
                                   # functions of what it is handed (`editreach.pure`)
     "general_none_not_trusted",   # Context Cloud's general reading said `no`, which does not allow an edit (the owner's
-                                  # decision of 2026-12-06); only the ways `_file` names do
+                                  # decision of 2026-12-06); only an unchanged program or a held test_roots statement does
 )
 METACLASS_HOOKS = ("__call__", "__instancecheck__", "__subclasscheck__", "__prepare__", "__new__", "__class_getitem__",
                    "__mro_entries__")
@@ -277,6 +277,16 @@ def _last_names(symbol: str) -> List[str]:
     if len(parts) == 3 and last.startswith("__") and not last.endswith("__") and parts[-2].strip("_"):
         return [last, f"_{parts[-2].lstrip('_')}{last}"]
     return [last]
+
+
+def unchanged_tree(old: bytes, new: bytes) -> str:
+    """`unchanged` when the old and new source bytes, read as UTF-8, parse to the same syntax tree (without positions
+    or type comments, which run nothing), else `changed`."""
+    try:
+        return "unchanged" if ast.dump(ast.parse(old.decode("utf-8"))) == ast.dump(ast.parse(new.decode("utf-8"))) \
+            else "changed"
+    except (SyntaxError, ValueError, RecursionError, UnicodeDecodeError):
+        return "changed"
 
 
 def index_digest(pairs: Iterable[Tuple[str, str]]) -> str:
@@ -1042,6 +1052,8 @@ class ContextCloudZones:
             return "unknown"
         if self._last_forcing > 0:
             return "unknown"
+        if certainty == "none" and getattr(self, "_unchanged", False):
+            return "none"               # one of the two ways an edit reads `none` (`_file`), which no engine answers
         if certainty == "none":
             if 1 + self._engines() < self._engine_agreement:
                 return "unknown"
@@ -1055,6 +1067,7 @@ class ContextCloudZones:
         """`_reading`, recording why when a requirement turns the answer into `unknown`."""
         fact = self._reading(certainty)
         if fact == "unknown" and certainty != "unknown" and not self.requirement_why and self._last_forcing == 0 \
+                and not getattr(self, "_unchanged", False) \
                 and not (certainty == "none" and getattr(self, "_general_none", False)
                          and 1 + self._engines() >= self._engine_agreement):
             if certainty in ("likely", "certain") and RANK[certainty] < RANK[self._required_certainty]:
@@ -1087,6 +1100,7 @@ class ContextCloudZones:
         self._last_forcing = MAX_ENGINES
         self._judged_forcing = None
         self._general_none = False
+        self._unchanged = False
         self.stats = {"functions": 0, "cached": False, "seconds": 0.0}
         if self.requirement_why or self.why or self._host_path is None:
             if self.why:
@@ -1199,11 +1213,22 @@ class ContextCloudZones:
         if not isinstance(edited, str):
             self._because("no_edit_text")
             return "unknown", True, 0, MAX_ENGINES, []
+        # The two ways an edit reads `none`, and the only two (the owner's decision of 2026-12-06):
+        # 1. The program is unchanged: the old and new texts parse to equal syntax
+        #    trees, so nothing that runs can differ (`unchanged_tree`).
+        unchanged = unchanged_tree(content, edited.encode("utf-8"))
+        if unchanged == "unchanged":
+            self._unchanged = True      # no engine is asked and no requirement of engines applies
+            return "none", True, 0, 0, []
         try:
             reading = editreach.read_edit(content.decode("utf-8"), edited, module, rel.endswith("__init__.py"))
         except (SyntaxError, ValueError, RecursionError, UnicodeDecodeError):
             self._because("unparsable")
             return "unknown", True, 0, MAX_ENGINES, []
+        # 2. The edit is confined to the test roots of a held test_roots statement (`_held_test_roots`).
+        if self._held_test_roots(rel, reading):
+            self._unchanged = True
+            return "none", True, 0, 0, []
         try:
             facts = self._facts()
         except sqlite3.Error:
@@ -1219,6 +1244,11 @@ class ContextCloudZones:
             self._because("general_none_not_trusted", rel)
         return answer
 
+    def _held_test_roots(self, rel: str, reading: "editreach.EditReading") -> bool:
+        """Whether the edit is confined to the test roots of a held `test_roots` statement, the second way an edit
+        reads `none`. That statement is built on the contract profiles branch, which fills this hook when it merges.
+        Until then no statement is held, so this returns nothing (False)."""
+        return False
 
     # --- what the edit puts in question
     def _named(self, name: str, facts: SimpleNamespace) -> set:

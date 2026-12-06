@@ -31,3 +31,25 @@ def test_a_general_none_reads_unknown_and_keeps_what_context_cloud_said(world, d
     assert _reasons(result) == {"general_none_not_trusted"}
     assert point.stats["context_cloud_said"] == "none"
     assert point.stats["questions"] >= 1  # Context Cloud was asked, and its answer is kept as evidence
+
+
+@pytest.mark.parametrize("old,new", [("fee = 3", "fee = 3  # a note"), ("    return t + fee\n", "    return t + fee\n\n\n"),
+                                     ("fee = 3", "fee = (3)")])
+def test_an_unchanged_program_reads_none_and_asks_nothing(world, default, old, new):
+    """The first way: the old and new texts parse to the same tree, so nothing that runs can differ."""
+    _index(world, SIMPLE)
+    result, point = _edit(world, "shapes.py", old, new, default, ("safe.entry",))
+    assert result.reading["zone_reach"] == "none" and result.decision.kind == "allow"
+    assert "context_cloud_said" not in point.stats and not point.stats.get("questions")
+
+
+def test_the_test_roots_hook_holds_nothing_until_the_contract_branch_fills_it(world, default):
+    """The second way is a hook the contract profiles branch fills when it merges. Here no statement is held."""
+    _index(world, SIMPLE)
+    result, point = _edit(world, "shapes.py", "fee = 3", "fee = 300", default, ("safe.entry",))
+    assert point._held_test_roots("shapes.py", None) is False
+
+
+def test_the_unchanged_tree_rule_compares_trees_not_text():
+    assert contextcloud.unchanged_tree(b"x = 1\n", b"x  =  1   # c\n") == "unchanged"
+    assert contextcloud.unchanged_tree(b"x = 1\n", b"x = 2\n") == "changed"

@@ -585,15 +585,16 @@ def test_the_reaching_edit_through_a_shell_writer_is_not_allowed(world, default,
 
 def test_agreement_two_needs_an_agreeing_engine_on_every_no_the_edit_asked(world, default):
     """f4's engine agreement 2 cases: an edit whose answers carry no agreeing engine, and a blank line outside every
-    function, which asks nothing."""
+    function, which changes no program."""
     _fresh_world(world)
     comment = _edit(world, "app/b.py", "    return helper(token)", "    0\n    return helper(token)")
     result = _run(world, _point(world, protected=("app.auth.verify",), agreement=2), comment, default)
     assert result.reading["zone_reach"] == "unknown" and "engine_agreement" in _reasons(result)
     blank = _edit(world, "app/b.py", "\n\ndef uses", "\n\n\ndef uses")
+    # a blank line changes no program: the unchanged tree rule reads `none`, which no engine is asked for
     assert _run(world, _point(world, protected=("app.auth.verify",), agreement=2), blank,
-                default).reading["zone_reach"] == "unknown"
-    assert _belief(_run(world, _point(world, protected=("app.auth.verify",)), blank, default)) == "none"
+                default).reading["zone_reach"] == "none"
+    assert _run(world, _point(world, protected=("app.auth.verify",)), blank, default).reading["zone_reach"] == "none"
 
 
 # ----------------------------------------------------------------------------------------- the reason is carried
