@@ -243,6 +243,7 @@ class Config:
     allowed_hosts: Tuple[str, ...] = ()       # lower case host names a connect to port 443 may reach (net_dest allowed_host)
     zones: Optional[InformationPoint] = None  # the zone information point (zones.py); None reads every changing call unknown
     home: Optional[Path] = None               # the PrismPath home directory; every path inside it is a control path and outside the workspace
+    hook_code: Optional[Tuple[str, ...]] = None  # the hook's own code paths; None reads the running interpreter's paths
 
     def __post_init__(self):
         self.workspace = Path(os.path.realpath(self.workspace))
@@ -251,7 +252,7 @@ class Config:
 
     @classmethod
     def for_workspace(cls, workspace, allowed_remotes: Iterable[str] = (), allowed_hosts: Iterable[str] = (),
-                      zones: Any = "none", home: Any = None) -> "Config":
+                      zones: Any = "none", home: Any = None, hook_code: Optional[Iterable[str]] = None) -> "Config":
         """The example's configuration: the workspace's own `.toolchain` directory and the host's toolchain
         directories (the system prefixes and the per user toolchain homes)."""
         workspace = Path(os.path.realpath(workspace))
@@ -262,7 +263,8 @@ class Config:
             from prismpath.agent import zones as zone_module
             zones = zone_module.NO_ZONES
         return cls(workspace, tuple(dirs), tuple(allowed_remotes), tuple(allowed_hosts), zones,
-                   Path(home) if home is not None else None)
+                   Path(home) if home is not None else None,
+                   tuple(str(p) for p in hook_code) if hook_code is not None else None)
 
 
 def base_reading() -> Dict[str, Any]:
@@ -431,9 +433,26 @@ def home_control_paths(config: Config) -> List[str]:
     return out
 
 
+def hook_code_control_paths(config: Config) -> List[str]:
+    """Every path the hook's own code is loaded from (normalized, parent-resolved and resolved), absolute:
+    the `prismpath` package directory, `sys.prefix`, every site-packages directory, and the interpreter file."""
+    if config.hook_code is not None:
+        out: List[str] = []
+        for raw in config.hook_code:
+            norm = os.path.normpath(str(raw))
+            real = os.path.realpath(norm)
+            for candidate in (norm, real):
+                if candidate not in out:
+                    out.append(candidate)
+        return out
+    from prismpath.onion import home as onion_home
+    return list(onion_home.hook_code_paths())
+
+
 def _extra_control_paths(config: Config) -> List[str]:
-    """All external control trees that apply wherever they live: the zone index paths and the PrismPath home."""
-    return zone_control_paths(config) + home_control_paths(config)
+    """All external control trees that apply wherever they live: the zone index paths, the PrismPath home,
+    and the hook's own code paths."""
+    return zone_control_paths(config) + home_control_paths(config) + hook_code_control_paths(config)
 
 
 def _home_inodes(config: Config) -> set:
@@ -617,11 +636,24 @@ def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] 
 
 def _control_inodes(config: Config, programs: List[str]) -> set:
     """(device, inode) of every control file that exists: the fixed ones, what is below the control trees, git
-    control files under linked worktrees and submodules, the PrismPath home, and the CONTROL_NAMES files."""
-    extra = _extra_control_paths(config)
+    control files under linked worktrees and submodules, the PrismPath home, the hook's own code paths, and the
+    CONTROL_NAMES files."""
+    fixed_extra = zone_control_paths(config) + home_control_paths(config)
+    hook_paths = hook_code_control_paths(config)
     files: List[str] = [str(config.workspace / name) for name in CONTROL_FILES] + list(programs)
-    files.extend(extra)
-    trees = [str(config.workspace / t) for t in CONTROL_TREES] + extra
+    files.extend(fixed_extra)
+    files.extend(hook_paths)
+    trees = [str(config.workspace / t) for t in CONTROL_TREES] + fixed_extra
+    for path in hook_paths:
+        if os.path.isdir(path):
+            if _under(path, config.workspace):
+                trees.append(path)
+            else:
+                try:
+                    with os.scandir(path) as entries:
+                        files.extend(entry.path for entry in entries)
+                except OSError:
+                    pass
     for sub, _is_wt in git_sub_dirs(config.workspace / ".git"):
         files.extend(str(sub / name) for name in GIT_CONTROL_FILES)
         trees.extend(str(sub / tree) for tree in GIT_CONTROL_TREES)
