@@ -53,7 +53,7 @@ _DRY_RUN = (
     "from pathlib import Path\n"
     "from prismpath.agent import claude_code, commands\n"
     "policy, _ = commands.load_checked(Path(sys.argv[1]))\n"
-    "result = claude_code.evaluate(json.loads(sys.stdin.read()), None, policy)\n"
+    "result = claude_code.evaluate(json.loads(sys.stdin.read()), None, policy, home=Path(sys.argv[1]))\n"
     "print(result.answer['hookSpecificOutput']['permissionDecision'])\n")
 
 
@@ -76,14 +76,23 @@ def _mode(path: Path) -> int:
     return path.stat().st_mode & 0o777
 
 
-def _check_permissions(home: Path) -> List[Dict[str, Any]]:
+def _check_permissions(home: Path, project: Optional[Path] = None) -> List[Dict[str, Any]]:
+    overlap = commands.home_workspace_problem(home, project) if project is not None else None
+    overlap_fix = ("move the PrismPath home outside the workspace (set HOME or XDG_CONFIG_HOME outside it) "
+                   "and run `prismpath agent init`")
     if not home.is_dir():
+        if overlap:
+            return [_check("config-dir", "fail", overlap, overlap_fix)]
         return [_check("config-dir", "fail", f"{home} does not exist", "prismpath agent init")]
     if os.name == "nt":                                                         # pragma: no cover
+        if overlap:
+            return [_check("config-dir", "fail", overlap, overlap_fix)]
         return [_check("config-dir", "ok", f"{home} exists (file modes do not apply on Windows)")]
     rows = []
     mode = _mode(home)
-    if mode & 0o077:
+    if overlap:
+        rows.append(_check("config-dir", "fail", overlap, overlap_fix, mode=f"{mode:04o}"))
+    elif mode & 0o077:
         rows.append(_check("config-dir", "fail", f"{home} is mode {mode:04o}, readable or writable by others",
                            f"chmod 700 {_q(home)}", mode=f"{mode:04o}"))
     else:
@@ -191,17 +200,62 @@ def _interpreter(command: str) -> Optional[str]:
     return words[0] if words else None
 
 
-def _can_import(interpreter: str, project: Path) -> Optional[str]:
-    """None when `interpreter` can import prismpath, otherwise why not."""
+_INSPECT_HOOK = (
+    "import json, os, site, sys\n"
+    "del sys.path[0]\n"
+    "import prismpath\n"
+    "try:\n"
+    "    from prismpath.onion import home as _h\n"
+    "    print(json.dumps(_h.hook_code_locations()))\n"
+    "except Exception:\n"
+    "    out = []\n"
+    "    pf = getattr(prismpath, '__file__', None)\n"
+    "    if pf:\n"
+    "        out.append(['the PrismPath package', os.path.dirname(os.path.abspath(pf))])\n"
+    "    for p in getattr(prismpath, '__path__', ()) or ():\n"
+    "        out.append(['the PrismPath package', os.path.abspath(str(p))])\n"
+    "    if sys.prefix:\n"
+    "        out.append(['the hook Python prefix', os.path.abspath(sys.prefix)])\n"
+    "    if hasattr(site, 'getsitepackages'):\n"
+    "        for sp in site.getsitepackages():\n"
+    "            out.append(['the hook site-packages directory', os.path.abspath(sp)])\n"
+    "    if getattr(site, 'ENABLE_USER_SITE', False) and hasattr(site, 'getusersitepackages'):\n"
+    "        out.append(['the hook site-packages directory', os.path.abspath(site.getusersitepackages())])\n"
+    "    if sys.executable:\n"
+    "        out.append(['the hook interpreter', os.path.abspath(sys.executable)])\n"
+    "    print(json.dumps(out))\n"
+)
+
+_HOOK_CODE_FIX = "install PrismPath in a Python environment outside the workspace and run `prismpath agent init`"
+
+
+def _inspect_interpreter(interpreter: str, project: Path, running_overlap: Optional[str]):
+    """`(problem, fix_override)` for `interpreter` against `project`, or `(None, None)` when usable and separate."""
+    if running_overlap and os.path.normpath(os.path.abspath(interpreter)) == os.path.normpath(os.path.abspath(sys.executable)):
+        return running_overlap, _HOOK_CODE_FIX
+    interp_overlap = commands.workspace_overlap_problem(
+        Path(interpreter), project, "the hook interpreter", "keep the hook code outside the workspace"
+    )
+    if interp_overlap:
+        return interp_overlap, _HOOK_CODE_FIX
     try:
-        done = subprocess.run([interpreter, "-c", "import prismpath"], capture_output=True, timeout=60,
+        done = subprocess.run([interpreter, "-c", _INSPECT_HOOK], capture_output=True, timeout=60,
                               cwd=str(project) if project.is_dir() else None)
     except Exception as exc:  # noqa: BLE001
-        return home_detail(exc)
-    if done.returncode == 0:
-        return None
-    lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
-    return lines[-1] if lines else f"exit {done.returncode}"
+        return f"{interpreter} cannot import prismpath ({home_detail(exc)})", None
+    if done.returncode != 0:
+        lines = done.stderr.decode("utf-8", "replace").strip().splitlines()
+        err = lines[-1] if lines else f"exit {done.returncode}"
+        return f"{interpreter} cannot import prismpath ({err})", None
+    try:
+        raw_locs = json.loads(done.stdout.decode("utf-8", "replace"))
+        locations = tuple((str(label), str(loc)) for label, loc in raw_locs)
+    except Exception:  # noqa: BLE001
+        return f"{interpreter} did not report its PrismPath code locations cleanly", _HOOK_CODE_FIX
+    overlap = commands.hook_code_workspace_problem(project, locations)
+    if overlap:
+        return overlap, _HOOK_CODE_FIX
+    return None, None
 
 
 def _bad(event: str) -> str:
@@ -212,23 +266,36 @@ def _check_hooks(project: Path):
     """The rows for the two events and the first usable interpreter (None when there is none)."""
     path = project / ".claude" / "settings.json"
     fix = _init_fix(project)
+    running_overlap = commands.hook_code_workspace_problem(project)
     try:
         settings = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return [_check(f"hook-{e}", _bad(e), f"{path} does not exist", fix) for e in EVENTS], None
+        return [
+            _check(
+                f"hook-{e}",
+                _bad(e),
+                running_overlap if (running_overlap and e == "PreToolUse") else f"{path} does not exist",
+                _HOOK_CODE_FIX if (running_overlap and e == "PreToolUse") else fix,
+            )
+            for e in EVENTS
+        ], None
     except Exception as exc:  # noqa: BLE001
         return [_check(f"hook-{e}", _bad(e), f"{path} does not read as JSON ({home_detail(exc)})",
                        f"fix {_q(path)} by hand, then {fix}") for e in EVENTS], None
-    rows, usable, imports = [], None, {}
+    rows, usable, inspected = [], None, {}
     for event in EVENTS:
         name = f"hook-{event}"
         commands_found = _entries(settings, event)
         if not commands_found:
-            rows.append(_check(name, _bad(event), f"{path} has no PrismPath {event} entry, " + (
-                "so what became of each call is not recorded (calls are still decided)" if event in OUTCOME_EVENTS
-                else "so those calls are not governed"), fix))
+            if running_overlap and event == "PreToolUse":
+                rows.append(_check(name, _bad(event), running_overlap, _HOOK_CODE_FIX))
+            else:
+                rows.append(_check(name, _bad(event), f"{path} has no PrismPath {event} entry, " + (
+                    "so what became of each call is not recorded (calls are still decided)" if event in OUTCOME_EVENTS
+                    else "so those calls are not governed"), fix))
             continue
         problem = None
+        row_fix = fix
         for command in commands_found:
             tail = command.rstrip().endswith("|| exit 2")
             interpreter = _interpreter(command)
@@ -237,16 +304,22 @@ def _check_hooks(project: Path):
             elif not interpreter or not (os.path.isfile(interpreter) and os.access(interpreter, os.X_OK)):
                 problem = f"the interpreter {interpreter!r} does not exist or cannot run"
             else:
-                if interpreter not in imports:
-                    imports[interpreter] = _can_import(interpreter, project)
-                if imports[interpreter]:
-                    problem = f"{interpreter} cannot import prismpath ({imports[interpreter]})"
+                if interpreter not in inspected:
+                    inspected[interpreter] = _inspect_interpreter(interpreter, project, running_overlap)
+                prob, fix_override = inspected[interpreter]
+                if prob:
+                    problem = prob
+                    if fix_override:
+                        row_fix = fix_override
+                elif running_overlap:
+                    problem = running_overlap
+                    row_fix = _HOOK_CODE_FIX
                 elif usable is None:
                     usable = interpreter
             if problem:
                 break
         if problem:
-            rows.append(_check(name, _bad(event), problem, fix))
+            rows.append(_check(name, _bad(event), problem, row_fix))
         else:
             rows.append(_check(name, "ok", f"{event} runs {commands_found[0]}"))
     return rows, usable
@@ -345,7 +418,7 @@ def _control_rows(home: Path) -> List[Dict[str, Any]]:
 def diagnose(project: Path, budget_ms: float = BUDGET_MS, now: Optional[float] = None) -> Dict[str, Any]:
     home = commands.config_dir()
     project = Path(project)
-    checks = _check_permissions(home)
+    checks = _check_permissions(home, project)
     if home.is_dir():
         checks += [_check_key_pair(home, role) for role in KEY_ROLES] + [_check_policy(home)] + _control_rows(home)
     state = commands.confinement_state()

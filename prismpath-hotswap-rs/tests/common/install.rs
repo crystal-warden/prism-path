@@ -166,6 +166,8 @@ pub struct SetArgs {
     pub policy: Option<Hex64>,
     pub release: Option<Hex64>,
     pub meta: Option<Value>,
+    /// IS16: the `seq` and release id of the other set of a bound pair, written as `pair_seq` and `pair_release`.
+    pub pair: Option<(i64, Hex64)>,
     pub stream: String,
     pub targets: Vec<TargetKind>,
 }
@@ -184,6 +186,7 @@ impl Default for SetArgs {
             policy: None,
             release: None,
             meta: None,
+            pair: None,
             stream: STREAM.to_string(),
             targets: vec![TargetKind::Host],
         }
@@ -209,6 +212,10 @@ pub fn statement_envelope(kind: ArtifactKind, name: AsName, body: &[u8], args: &
     if kind == FLOOR && name == PPT {
         meta["command"] = json!(args.command.unwrap_or(0));
         meta["layout"] = json!(args.layout.clone().unwrap_or_else(|| h(&layout())).as_str());
+    }
+    if let Some((pair_seq, pair_release)) = &args.pair {
+        meta["pair_seq"] = json!(pair_seq);
+        meta["pair_release"] = json!(pair_release.as_str());
     }
     if let Some((allows, window)) = args.rate {
         meta["rate"] = json!({"allows": allows, "window": window});
@@ -262,8 +269,13 @@ pub fn ceiling_set(tables: &[&[u8]], args: &SetArgs) -> Vec<(Vec<u8>, Vec<u8>)> 
     set(CEILING, &[(AsName::PolicyList, install::ceiling_body(tables).unwrap())], args)
 }
 
+/// IS1: the empty set of `kind`, sealed with no reader's check, since the writer refuses the empty set of an action
+/// floor or a ceiling, which is never withdrawn (IS6). Only the fallback policy's reads.
 pub fn empty_set(kind: ArtifactKind, args: &SetArgs) -> Vec<(Vec<u8>, Vec<u8>)> {
-    set(kind, &[(AsName::None, Vec::new())], args)
+    let release = args.release.clone().unwrap_or_else(|| install::install_release_id(&[(AsName::None, h(b""))]).unwrap());
+    let policy = args.policy.clone().unwrap_or_else(Hex64::zero);
+    let doc = statement_envelope(kind, AsName::None, b"", args, &release, &policy);
+    vec![(raw_sealed(&doc, b"", &args.signers), Vec::new())]
 }
 
 /// A sealed `install.trust` at install trust sequence `seq` naming the test keys `keys` and `operators` at
@@ -371,16 +383,41 @@ pub fn anchor2_checked(authorities: &[&str], controller: &str, part: Option<Part
     anchor2_bytes(&authorities, TargetKind::Host, &Stream::try_from(STREAM).unwrap(), &public(controller), 0, part).unwrap()
 }
 
+// ------------------------------------------------------------------ the bounds of a host built with the layout (IS3)
+
+/// The action floor a bounded point built with the layout holds: command 9, which no test asks.
+pub fn bound_floor_table() -> Vec<u8> {
+    floor_of(9)
+}
+
+/// IS3: what a bounded point on `stream` built with the layout is provisioned with, signed by BK at install sequence
+/// 1: a ceiling listing every table of `bound_tables` and the floor's, then the action floor `bound_floor_table`.
+pub fn bound_layout_sets_on(stream: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let mut tables = bound_tables();
+    tables.push(bound_floor_table());
+    let refs: Vec<&[u8]> = tables.iter().map(Vec::as_slice).collect();
+    let args = SetArgs { signers: vec![BOUND_KEYS[0]], stream: stream.to_string(), ..SetArgs::default() };
+    let mut out = ceiling_set(&refs, &args);
+    out.extend(floor_set(&bound_floor_table(), &args));
+    out
+}
+
+pub fn bound_layout_sets() -> Vec<(Vec<u8>, Vec<u8>)> {
+    bound_layout_sets_on(STREAM)
+}
+
 // ------------------------------------------------------------------ a host PEP with an install part
 
 /// A host PEP built with the layout, provisioned from a `/2` anchor holding the install keys N1 to N3 at the
-/// threshold given, over a scratch directory. `copy` is the second medium of its install record, or none.
+/// threshold given, over a scratch directory. `copy` is the second medium of its install record, or none. A plain
+/// one is built with no layout, so it takes no action floor and a release needs only its ceiling (IS3, AF9).
 pub struct Installer {
     pub scratch: Scratch,
     pub now: Rc<Cell<i64>>,
     pub key: SigningKey,
     pub copy: Option<PathBuf>,
     pub pep: Pep<HostAdapter>,
+    pub layout: bool,
 }
 
 impl Installer {
@@ -389,15 +426,28 @@ impl Installer {
     }
 
     pub fn with(tag: &str, anchor: &[u8], brought: &[(Vec<u8>, Vec<u8>)], copy: bool) -> Installer {
+        Installer::built(tag, anchor, brought, copy, true)
+    }
+
+    /// A plain host PEP, built with no layout, with the install keys N1 to N3 at `threshold`.
+    pub fn plain(tag: &str, threshold: i64) -> Installer {
+        Installer::plain_with(tag, &anchor2(&INSTALL_KEYS, threshold, &[], 0), &[], false)
+    }
+
+    pub fn plain_with(tag: &str, anchor: &[u8], brought: &[(Vec<u8>, Vec<u8>)], copy: bool) -> Installer {
+        Installer::built(tag, anchor, brought, copy, false)
+    }
+
+    pub fn built(tag: &str, anchor: &[u8], brought: &[(Vec<u8>, Vec<u8>)], copy: bool, layout: bool) -> Installer {
         let scratch = Scratch::new(&format!("dist_install_{tag}"));
         let now = Rc::new(Cell::new(NOW));
         let copy = copy.then(|| scratch.join("medium2"));
         let key = test_key("I");
-        let mut pep = open_installer(&scratch.join("host"), &now, &key, copy.as_deref()).unwrap();
+        let mut pep = open_built(&scratch.join("host"), &now, &key, copy.as_deref(), layout).unwrap();
         let fingerprint = pep.provision_with(anchor, brought).unwrap();
         pep.confirm(&fingerprint).unwrap();
         pep.drain();
-        Installer { scratch, now, key, copy, pep }
+        Installer { scratch, now, key, copy, pep, layout }
     }
 
     pub fn state_dir(&self) -> PathBuf {
@@ -409,7 +459,7 @@ impl Installer {
     }
 
     pub fn open(&self) -> Result<Pep<HostAdapter>, PepError> {
-        open_installer(&self.state_dir(), &self.now, &self.key, self.copy.as_deref())
+        open_built(&self.state_dir(), &self.now, &self.key, self.copy.as_deref(), self.layout)
     }
 
     pub fn reopen(&mut self) {
@@ -468,7 +518,13 @@ impl Installer {
 }
 
 pub fn open_installer(dir: &std::path::Path, now: &Rc<Cell<i64>>, key: &SigningKey, copy: Option<&std::path::Path>) -> Result<Pep<HostAdapter>, PepError> {
-    let adapter = HostAdapter::with_layout(host_at(dir), layout());
+    open_built(dir, now, key, copy, true)
+}
+
+/// A host PEP over `dir`, built with the layout when `layout`.
+pub fn open_built(dir: &std::path::Path, now: &Rc<Cell<i64>>, key: &SigningKey, copy: Option<&std::path::Path>, layout: bool) -> Result<Pep<HostAdapter>, PepError> {
+    let host = host_at(dir);
+    let adapter = if layout { HostAdapter::with_layout(host, self::layout()) } else { HostAdapter::new(host) };
     Pep::with_install_copy(dir.to_str().unwrap(), adapter, key.clone(), clock_of(now), REFUSE, true, copy.map(|path| path.to_str().unwrap()))
 }
 

@@ -92,9 +92,46 @@ GLOB_CHARS = set("*?[]{}")
 # link to one of them (same device and inode). A directory that holds one (the workspace root, `.git`, a hook
 # program's directory, a directory with a CLAUDE.md below it) is a *holder*: a change that removes or moves it
 # (`destroy_paths`) is a control change, but writing into it is decided by the file written.
-CONTROL_TREES = (".claude", ".git/hooks")     # the directory and everything below it
-CONTROL_FILES = (".mcp.json", ".git/config")  # at the workspace root
-CONTROL_ANCESTORS = (".git",)                 # holders: removing or moving the directory removes the hooks and config
+# Every path inside a git repository directory ($GIT_DIR: `.git`, `.git/worktrees/<id>`, `.git/modules/<name>`)
+# that changes which repository, common directory, config, object store, remotes, hooks or ancestry git uses
+# (man gitrepository-layout, man git-config). Ordinary git work (objects, refs, index, HEAD, logs) stays outside.
+GIT_CONTROL_TREES = (
+    "hooks",                        # hook scripts executed automatically by git commands
+    "info",                         # repository behaviour files (attributes, exclude, grafts, sparse-checkout, refs)
+    "branches",                     # legacy remote URL shorthand files read by git fetch, pull and push
+    "remotes",                      # legacy remote URL and refspec shorthand files read by git fetch, pull and push
+    "refs/replace",                 # replacement refs (git-replace) that silently substitute objects by SHA
+)
+GIT_CONTROL_FILES = (
+    "config",                       # repository git configuration (core.fsmonitor, core.hooksPath, remotes, filters, aliases)
+    "config.worktree",              # per-worktree git configuration read when extensions.worktreeConfig is set
+    "commondir",                    # redirects GIT_COMMON_DIR, substituting config, hooks, objects, refs, info and remotes
+    "gitdir",                       # linked worktree back-pointer naming the working tree's .git file
+    "objects/info/alternates",      # paths to alternate local object stores git borrows objects from
+    "objects/info/http-alternates", # URLs to alternate object stores borrowed over HTTP
+    "shallow",                      # shallow commit boundaries overriding commit ancestry like info/grafts
+)
+GIT_CONTROL_ANCESTORS = (
+    "objects",                      # holds objects/info/alternates and objects/info/http-alternates
+    "objects/info",                 # holds alternates and http-alternates object store redirectors
+    "refs",                         # holds refs/replace object replacement directory
+    "worktrees",                    # holds linked worktree directories and their gitdir, commondir and config files
+    "modules",                      # holds submodule git directories and their config and hooks
+)
+CONTROL_TREES = (
+    ".claude",                      # Claude Code settings, hooks, commands, agents and skills
+    *(f".git/{tree}" for tree in GIT_CONTROL_TREES),
+)
+CONTROL_FILES = (
+    ".mcp.json",                    # MCP server definitions and commands run by the harness
+    ".git",                         # root gitdir pointer file redirecting git to another repository directory
+    ".gitmodules",                  # submodule URLs, checkout paths and update settings read by git submodule
+    *(f".git/{name}" for name in GIT_CONTROL_FILES),
+)
+CONTROL_ANCESTORS = (
+    ".git",                         # holds repository config, hooks, commondir and other git control paths
+    *(f".git/{name}" for name in GIT_CONTROL_ANCESTORS),
+)
 CONTROL_NAMES = ("claude.md", "claude.local.md", "agents.md")   # at any depth, compared folded
 WALK_LIMIT = 20000                            # entries examined below a directory for a control file
 WALK_SKIP = frozenset({".git", "node_modules", "target", ".venv", "venv", "__pycache__"})
@@ -212,23 +249,29 @@ class Config:
     allowed_remotes: Tuple[str, ...] = ()
     allowed_hosts: Tuple[str, ...] = ()       # lower case host names a connect to port 443 may reach (net_dest allowed_host)
     zones: Optional[InformationPoint] = None  # the zone information point (zones.py); None reads every changing call unknown
+    home: Optional[Path] = None               # the PrismPath home directory; every path inside it is a control path and outside the workspace
+    hook_code: Optional[Tuple[str, ...]] = None  # the hook's own code paths; None reads the running interpreter's paths
 
     def __post_init__(self):
         self.workspace = Path(os.path.realpath(self.workspace))
+        if self.home is not None:
+            self.home = Path(os.path.normpath(str(self.home)))
 
     @classmethod
     def for_workspace(cls, workspace, allowed_remotes: Iterable[str] = (), allowed_hosts: Iterable[str] = (),
-                      zones: Any = "none") -> "Config":
+                      zones: Any = "none", home: Any = None, hook_code: Optional[Iterable[str]] = None) -> "Config":
         """The example's configuration: the workspace's own `.toolchain` directory and the host's toolchain
         directories (the system prefixes and the per user toolchain homes)."""
         workspace = Path(os.path.realpath(workspace))
-        home = Path(os.path.expanduser("~"))
-        dirs = [workspace / ".toolchain", Path("/usr"), Path("/opt"), Path("/etc"), home / ".cargo",
-                home / ".rustup", home / ".elan", home / ".local", home / ".npm", home / ".pyenv"]
+        home_dir = Path(os.path.expanduser("~"))
+        dirs = [workspace / ".toolchain", Path("/usr"), Path("/opt"), Path("/etc"), home_dir / ".cargo",
+                home_dir / ".rustup", home_dir / ".elan", home_dir / ".local", home_dir / ".npm", home_dir / ".pyenv"]
         if isinstance(zones, str) and zones == "none":     # no zone declared: the default point says nothing is protected
             from prismpath.agent import zones as zone_module
             zones = zone_module.NO_ZONES
-        return cls(workspace, tuple(dirs), tuple(allowed_remotes), tuple(allowed_hosts), zones)
+        return cls(workspace, tuple(dirs), tuple(allowed_remotes), tuple(allowed_hosts), zones,
+                   Path(home) if home is not None else None,
+                   tuple(str(p) for p in hook_code) if hook_code is not None else None)
 
 
 def base_reading() -> Dict[str, Any]:
@@ -326,6 +369,8 @@ def disk_facts(raw: str, config: Config) -> DiskFacts:
     toolchain = any(_under(resolved, root) or _under(normal, root) for root in config.toolchain_dirs)
     inside = _under(resolved, config.workspace) and _under(normal, config.workspace)
     control, holder = _control_facts(resolved, normal, config)
+    if inside and _in_home(resolved, normal, config):
+        inside = False
     return DiskFacts(inside, toolchain, symlink, control, holder)
 
 
@@ -383,6 +428,176 @@ def zone_control_paths(config: Config) -> List[str]:
         return []
 
 
+def home_control_paths(config: Config) -> List[str]:
+    """The PrismPath home directory as control paths (normalized and resolved), absolute; empty when none is set."""
+    if config.home is None:
+        return []
+    raw = str(config.home)
+    out = [os.path.normpath(raw)]
+    real = os.path.realpath(raw)
+    if real not in out:
+        out.append(real)
+    return out
+
+
+def hook_code_control_paths(config: Config) -> List[str]:
+    """Every path the hook's own code is loaded from (normalized, parent-resolved and resolved), absolute:
+    the `prismpath` package directory, `sys.prefix`, every site-packages directory, and the interpreter file."""
+    if config.hook_code is not None:
+        out: List[str] = []
+        for raw in config.hook_code:
+            norm = os.path.normpath(str(raw))
+            real = os.path.realpath(norm)
+            for candidate in (norm, real):
+                if candidate not in out:
+                    out.append(candidate)
+        return out
+    from prismpath.onion import home as onion_home
+    return list(onion_home.hook_code_paths())
+
+
+def _extra_control_paths(config: Config) -> List[str]:
+    """All external control trees that apply wherever they live: the zone index paths, the PrismPath home,
+    and the hook's own code paths."""
+    return zone_control_paths(config) + home_control_paths(config) + hook_code_control_paths(config)
+
+
+def _home_inodes(config: Config) -> set:
+    """(device, inode) of every file inside the PrismPath home, for hard link detection."""
+    out = set()
+    for root in home_control_paths(config):
+        if os.path.isdir(root):
+            for here, _dirs, names in os.walk(root):
+                for name in names:
+                    try:
+                        st = os.stat(os.path.join(here, name))
+                    except OSError:
+                        continue
+                    out.add((st.st_dev, st.st_ino))
+    return out
+
+
+def _in_home(resolved: str, normal: str, config: Config) -> bool:
+    """True when `resolved` or `normal` names the PrismPath home, anything below it, or a hard link to a file
+    inside it. Such paths are never inside the agent's workspace, so reads of key material and other home files
+    are refused even when the home lies inside the workspace directory."""
+    homes = [fold(p) for p in home_control_paths(config)]
+    if not homes:
+        return False
+    for path in (fold(resolved), fold(normal)):
+        if any(path == h or path.startswith(h.rstrip("/") + "/") for h in homes):
+            return True
+    try:
+        st = os.stat(resolved)
+    except OSError:
+        return False
+    import stat as _stat
+    return not _stat.S_ISDIR(st.st_mode) and st.st_nlink > 1 and (st.st_dev, st.st_ino) in _home_inodes(config)
+
+
+_GIT_NON_MODULE_DIRS = frozenset({"objects", "refs", "logs"})
+_GIT_ORDINARY_FILES = frozenset({"head", "index", "packed-refs", "orig_head", "fetch_head", "merge_head",
+                                 "commit_editmsg", "description"})
+
+
+def _matches_git_control(tail: List[str]) -> bool:
+    """True when `tail` (folded components below a git directory) is a git control tree or file."""
+    for tree in GIT_CONTROL_TREES:
+        head = tree.split("/")
+        if tail[:len(head)] == head:
+            return True
+    return "/".join(tail) in GIT_CONTROL_FILES
+
+
+def _matches_git_ancestor(tail: List[str]) -> bool:
+    """True when `tail` (folded components below a git directory) is a directory holding git control paths."""
+    return "/".join(tail) in GIT_CONTROL_ANCESTORS
+
+
+def _git_sub_control(parts: List[str]) -> bool:
+    """True when `parts` (folded workspace-relative components) is a control path inside `.git/worktrees/<id>/`
+    or `.git/modules/<name>/` (submodule names may contain slashes or nested `modules/`)."""
+    if len(parts) < 4 or parts[0] != ".git":
+        return False
+    if parts[1] == "worktrees":
+        return _matches_git_control(parts[3:])
+    if parts[1] == "modules":
+        for i in range(3, len(parts)):
+            if _matches_git_control(parts[i:]):
+                return True
+            if parts[i] in _GIT_NON_MODULE_DIRS:
+                break
+    return False
+
+
+def _git_sub_holder(parts: List[str]) -> bool:
+    """True when `parts` is a directory under `.git/worktrees/` or `.git/modules/` that holds git control paths."""
+    if len(parts) < 3 or parts[0] != ".git":
+        return False
+    if parts[1] == "worktrees":
+        return len(parts) == 3 or _matches_git_ancestor(parts[3:])
+    if parts[1] == "modules":
+        if len(parts) == 3:
+            return True
+        if parts[-1] in _GIT_ORDINARY_FILES:
+            return False
+        for i in range(3, len(parts)):
+            if _matches_git_ancestor(parts[i:]):
+                return True
+            if parts[i] in _GIT_NON_MODULE_DIRS:
+                return False
+        return True
+    return False
+
+
+def git_sub_dirs(git_root: Path) -> List[Tuple[Path, bool]]:
+    """Existing linked worktree and submodule git directories below `git_root`, as `(path, is_worktree)` pairs.
+    Walks without following symlinks and stops at WALK_LIMIT entries."""
+    out: List[Tuple[Path, bool]] = []
+    seen = 0
+    skip_inside = _GIT_NON_MODULE_DIRS | frozenset(t.split("/")[0] for t in GIT_CONTROL_TREES)
+    markers = ("HEAD", "config", "hooks", "commondir", "gitdir", "objects", "refs")
+
+    def walk_gitdir(root: Path) -> None:
+        nonlocal seen
+        worktrees = root / "worktrees"
+        if worktrees.is_dir() and not worktrees.is_symlink():
+            try:
+                entries = sorted(worktrees.iterdir(), key=lambda p: p.name)
+            except OSError:
+                entries = []
+            for entry in entries:
+                seen += 1
+                if seen > WALK_LIMIT:
+                    return
+                if entry.is_dir() and not entry.is_symlink():
+                    out.append((entry, True))
+        modules = root / "modules"
+        if modules.is_dir() and not modules.is_symlink():
+            stack = [modules]
+            while stack and seen <= WALK_LIMIT:
+                here = stack.pop()
+                try:
+                    entries = sorted(here.iterdir(), key=lambda p: p.name)
+                except OSError:
+                    continue
+                for entry in entries:
+                    seen += 1
+                    if seen > WALK_LIMIT:
+                        return
+                    if not entry.is_dir() or entry.is_symlink():
+                        continue
+                    if any((entry / m).exists() for m in markers):
+                        out.append((entry, False))
+                        walk_gitdir(entry)
+                    elif fold(entry.name) not in skip_inside and entry.name != "worktrees":
+                        stack.append(entry)
+
+    if git_root.is_dir() and not git_root.is_symlink():
+        walk_gitdir(git_root)
+    return out
+
+
 def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] = ()):
     """(control test, holder test) on a path: the path-name part of what is control, and of what holds control.
     `extra` are the zone index paths, which are control paths wherever they are, with what is below them."""
@@ -412,7 +627,7 @@ def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] 
             head = tree.split("/")
             if parts[:len(head)] == head:
                 return True
-        return "/".join(parts) in CONTROL_FILES or folded in hooks
+        return "/".join(parts) in CONTROL_FILES or _git_sub_control(parts) or folded in hooks
 
     def holder(path: str) -> bool:
         folded, parts = parts_of(path)
@@ -420,17 +635,36 @@ def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] 
             return True
         if parts is None:
             return any(h.startswith(folded.rstrip("/") + "/") for h in hooks)
-        return not parts or "/".join(parts) in CONTROL_ANCESTORS or any(h.startswith(folded + "/") for h in hooks)
+        return (not parts or "/".join(parts) in CONTROL_ANCESTORS or _git_sub_holder(parts)
+                or any(h.startswith(folded + "/") for h in hooks))
 
     return control, holder
 
 
 def _control_inodes(config: Config, programs: List[str]) -> set:
-    """(device, inode) of every control file that exists: the fixed ones, what is below the control trees and the
-    CONTROL_NAMES files of the workspace."""
+    """(device, inode) of every control file that exists: the fixed ones, what is below the control trees, git
+    control files under linked worktrees and submodules, the PrismPath home, the hook's own code paths, and the
+    CONTROL_NAMES files."""
+    fixed_extra = zone_control_paths(config) + home_control_paths(config)
+    hook_paths = hook_code_control_paths(config)
     files: List[str] = [str(config.workspace / name) for name in CONTROL_FILES] + list(programs)
-    files.extend(zone_control_paths(config))
-    for tree in [str(config.workspace / t) for t in CONTROL_TREES] + zone_control_paths(config):
+    files.extend(fixed_extra)
+    files.extend(hook_paths)
+    trees = [str(config.workspace / t) for t in CONTROL_TREES] + fixed_extra
+    for path in hook_paths:
+        if os.path.isdir(path):
+            if _under(path, config.workspace):
+                trees.append(path)
+            else:
+                try:
+                    with os.scandir(path) as entries:
+                        files.extend(entry.path for entry in entries)
+                except OSError:
+                    pass
+    for sub, _is_wt in git_sub_dirs(config.workspace / ".git"):
+        files.extend(str(sub / name) for name in GIT_CONTROL_FILES)
+        trees.extend(str(sub / tree) for tree in GIT_CONTROL_TREES)
+    for tree in trees:
         for here, _dirs, names in os.walk(tree):
             files.extend(os.path.join(here, name) for name in names)
     files.extend(walk_names(str(config.workspace)))
@@ -446,12 +680,13 @@ def _control_inodes(config: Config, programs: List[str]) -> set:
 
 def _control_facts(resolved: str, normal: str, config: Config) -> Tuple[bool, bool]:
     """(control, holder) of a path, compared case insensitively, reading the disk at the moment of the call.
-    control: a control file or tree (`.claude/`, `.mcp.json`, `.git/config`, `.git/hooks/`), a CLAUDE.md,
-    CLAUDE.local.md or AGENTS.md at any depth, the program an installed PrismPath hook runs, or a hard link to a
-    control file. holder: the workspace root, `.git`, a directory that holds a hook program, or a directory with
-    a CLAUDE.md, CLAUDE.local.md or AGENTS.md below it."""
+    control: a control file or tree (`.claude/`, `.mcp.json`, `.git` as a file, `.gitmodules`, git control files and
+    trees under `.git/`, `.git/worktrees/*/` and `.git/modules/*/`), a CLAUDE.md, CLAUDE.local.md or AGENTS.md at any
+    depth, the program an installed PrismPath hook runs, or a hard link to a control file. holder: the workspace root,
+    `.git` and its control-holding subdirectories, a directory that holds a hook program, or a directory with a
+    CLAUDE.md, CLAUDE.local.md or AGENTS.md below it."""
     programs = hook_programs(config)
-    control, holder = _control_tests(config.workspace, programs, tuple(zone_control_paths(config)))
+    control, holder = _control_tests(config.workspace, programs, tuple(_extra_control_paths(config)))
     is_control = control(resolved) or control(normal)
     is_holder = holder(resolved) or holder(normal)
     try:

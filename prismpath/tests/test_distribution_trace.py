@@ -83,10 +83,14 @@ def test_the_spec_has_289_numbered_cases_each_naming_rules_and_implementations()
     # artifact at commit (C2, E10), and 309 and 310 the meta members of an envelope sealed from a policy manifest (E11).
     # 311 to 321 are the floor voice's, open until built (distribution_open_cases.json), and 322 to 325 the domain a PEP decides in at every
     # start, at V11, at the sealing tool and at the controller (P4, CL4, 9.4), and 326 to 341 the state integrity of
-    # section 21.8 (SI1 to SI11), and 346 to 351 what reaching a zone means (AF1); 343 to 345 are numbered by a pull
-    # request in flight, and 360 to 363, 366 and 367 the contract statements test_roots and no_rebinding keep (AF1);
-    # 352 to 359 are the negative certificates' and 364, 365 and 368 to 369 the statements not built yet
-    assert sorted(SPEC) == [*range(1, 144), *range(161, 343), *range(346, 352), *range(360, 364), 366, 367]
+    # section 21.8 (SI1 to SI11), and 343 a bare anchor provisioning over a lost record or ceiling (P4, CL4, SI5), and
+    # 344 the owner's decision that a PEP takes no release until it holds an action floor and a ceiling (IS3, IS6, IS10),
+    # and 345 the bound pair that moves both together (IS16), and 346 to 351 what reaching a zone means (AF1), and 352
+    # the owner's decision that the fallback policy and the action floor need the ceiling too (IS3), and 353 a start back
+    # in the record's own domain after a start in another (CL4), and 360 to 363, 366 and 367 the contract statements
+    # test_roots and no_rebinding keep (AF1); 354 to 359 are the negative certificates' and 364, 365, 368 and 369 the
+    # statements not built yet
+    assert sorted(SPEC) == [*range(1, 144), *range(161, 354), *range(360, 364), 366, 367]
     assert all(case["rules"].strip() and case["runs_on"] for case in SPEC.values())
 
 

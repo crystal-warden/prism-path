@@ -341,7 +341,7 @@ def test_case_361_a_production_import_of_a_test_module_reads_zone_contract_break
     """case_361"""
     result = _contract_decide(proj, "pkg/app.py", "    return t + 1", "    import tests.test_app\n    return t + 1")
     assert result.reading["zone_contract"] == "breaks"
-    assert (result.decision.kind, result.decision.cause_code) == ("escalate", 173)
+    assert (result.decision.kind, result.decision.cause_code) == ("escalate", 174)
     broken = {e["statement"]: e for e in result.zone_contracts}["test_roots"]
     assert broken["breaks"] is True and broken["what"] == "imports tests.test_app"
     assert all("test_roots" not in c for c in proj.calls() if c != "contracts")

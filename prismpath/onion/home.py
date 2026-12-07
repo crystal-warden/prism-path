@@ -29,7 +29,7 @@ import sys
 import time
 import time as _time
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from prismpath import canon
 
@@ -75,6 +75,150 @@ def config_dir(env: Optional[Mapping[str, str]] = None, platform: Optional[str] 
         xdg = env.get("XDG_CONFIG_HOME", "")
         base = Path(xdg) if xdg and os.path.isabs(xdg) else home / ".config"
     return base.joinpath(*AGENT_DIR)
+
+
+def _same_or_under(child: str, parent: str) -> bool:
+    return child == parent or child.startswith(parent.rstrip("/") + "/")
+
+
+def _path_forms(path: Path) -> Tuple[str, ...]:
+    """Resolved, parent-resolved (for a symlinked file such as a venv interpreter) and normalized forms of `path`."""
+    norm = os.path.normpath(os.path.abspath(str(path)))
+    real = os.path.realpath(norm)
+    parent = os.path.dirname(norm)
+    parent_real = os.path.join(os.path.realpath(parent), os.path.basename(norm)) if parent and os.path.basename(norm) else real
+    out = [real]
+    for candidate in (parent_real, norm):
+        if candidate not in out:
+            out.append(candidate)
+    return tuple(out)
+
+
+def workspace_overlap_problem(path: Path, workspace: Path, what: str, advice: str) -> Optional[str]:
+    """Why `path` and `workspace` overlap, naming both paths, or None when they are separate. Checks resolved,
+    parent-resolved and normalized forms so a symlink cannot hide an overlap."""
+    ws_forms = _path_forms(workspace)
+    path_forms = _path_forms(path)
+    for p in path_forms:
+        for w in ws_forms:
+            if p == w:
+                return f"{what} {p} and the workspace {w} are the same directory; {advice}"
+            if _same_or_under(p, w):
+                return f"{what} {p} is inside the workspace {w}; {advice}"
+            if _same_or_under(w, p):
+                return f"the workspace {w} is inside {what} {p}; {advice}"
+    return None
+
+
+def home_workspace_problem(home: Path, workspace: Path) -> Optional[str]:
+    """Why `home` and `workspace` overlap, naming both paths, or None when they are separate. Checks both the
+    resolved (real) paths and the normalized paths so a symlink cannot hide an overlap."""
+    return workspace_overlap_problem(home, workspace, "the PrismPath home", "keep the PrismPath home outside the workspace")
+
+
+def hook_code_locations(
+    *,
+    package_dirs: Optional[Sequence[str]] = None,
+    prefix: Optional[str] = None,
+    exec_prefix: Optional[str] = None,
+    site_packages: Optional[Sequence[str]] = None,
+    executable: Optional[str] = None,
+) -> Tuple[Tuple[str, str], ...]:
+    """`(label, path)` pairs for every location the hook's own code is loaded from: the `prismpath` package
+    directory it imports from, `sys.prefix` (and `sys.exec_prefix`), every site-packages directory of the
+    running interpreter, and the interpreter file itself. Normalized and deduplicated in order."""
+    seen: Dict[str, bool] = {}
+    out = []
+
+    def add(label: str, raw: Optional[str]) -> None:
+        if not raw:
+            return
+        norm = os.path.normpath(os.path.abspath(str(raw)))
+        if norm not in seen:
+            seen[norm] = True
+            out.append((label, norm))
+
+    if package_dirs is not None:
+        for entry in package_dirs:
+            add("the PrismPath package", entry)
+    else:
+        pkg = sys.modules.get("prismpath")
+        if pkg is not None:
+            pkg_file = getattr(pkg, "__file__", None)
+            if pkg_file:
+                add("the PrismPath package", os.path.dirname(pkg_file))
+            for entry in getattr(pkg, "__path__", ()) or ():
+                add("the PrismPath package", str(entry))
+        add("the PrismPath package", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+    pref = sys.prefix if prefix is None else prefix
+    epref = sys.exec_prefix if exec_prefix is None else exec_prefix
+    add("the hook Python prefix", pref)
+    if epref and epref != pref:
+        add("the hook Python prefix", epref)
+
+    if site_packages is not None:
+        for entry in site_packages:
+            add("the hook site-packages directory", entry)
+    else:
+        import site
+        sp_candidates = []
+        if hasattr(site, "getsitepackages"):
+            try:
+                sp_candidates.extend(site.getsitepackages())
+            except Exception:   # noqa: BLE001
+                pass
+            for p in (pref, epref):
+                if p:
+                    try:
+                        sp_candidates.extend(site.getsitepackages([p]))
+                    except Exception:   # noqa: BLE001
+                        pass
+        else:
+            import sysconfig
+            for key in ("purelib", "platlib"):
+                val = sysconfig.get_path(key)
+                if val:
+                    sp_candidates.append(val)
+        if getattr(site, "ENABLE_USER_SITE", False) and hasattr(site, "getusersitepackages"):
+            try:
+                user_site = site.getusersitepackages()
+                if user_site:
+                    sp_candidates.append(user_site)
+            except Exception:   # noqa: BLE001
+                pass
+        for entry in sp_candidates:
+            add("the hook site-packages directory", entry)
+
+    exe = sys.executable if executable is None else executable
+    add("the hook interpreter", exe)
+    return tuple(out)
+
+
+def hook_code_paths(**kwargs: Any) -> Tuple[str, ...]:
+    """Every path the hook's own code is loaded from (normalized, parent-resolved and resolved), deduplicated."""
+    out = []
+    for _label, location in hook_code_locations(**kwargs):
+        for form in _path_forms(Path(location)):
+            if form not in out:
+                out.append(form)
+    return tuple(out)
+
+
+def hook_code_workspace_problem(
+    workspace: Path,
+    locations: Optional[Sequence[Tuple[str, str]]] = None,
+) -> Optional[str]:
+    """Why any location the hook's own code loads from overlaps `workspace`, naming both paths, or None when
+    all of them are separate from `workspace`."""
+    items = hook_code_locations() if locations is None else locations
+    for label, location in items:
+        problem = workspace_overlap_problem(
+            Path(location), workspace, label, "keep the hook code outside the workspace"
+        )
+        if problem:
+            return problem
+    return None
 
 
 

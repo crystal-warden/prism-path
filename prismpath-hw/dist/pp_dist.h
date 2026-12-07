@@ -64,6 +64,7 @@
 #define PP_CAUSE_FLOOR_BROAD 167          /* dist:floor-broad */
 #define PP_CAUSE_ANSWER_UNBOUND 168       /* dist:answer-unbound */
 #define PP_CAUSE_SAVE_FAILED 170          /* dist:save-failed */
+#define PP_CAUSE_BOUNDS_MISSING 173       /* dist:bounds-missing */
 
 /* ------------------------------------------------------------------ bounds */
 #define PP_MAX_ENVELOPE 2048  /* E6 */
@@ -181,6 +182,9 @@ typedef struct {
     uint8_t layout[32];             /* AF10: the hash of the layout document of a table floor */
     int command;                    /* AF9: the register of the command field */
     long long rate_allows, rate_window, answer_allows, answer_window; /* AF8, OP4 */
+    int has_pair;                   /* IS16: a floor or a ceiling sent as a bound pair, naming the other set */
+    long long pair_seq;
+    uint8_t pair_release[32];
 } pp_envelope;
 
 #define PP_ROLE_AUTHORITY 0 /* K4: the role of every key of the trust store that counts */
@@ -694,8 +698,11 @@ typedef struct {
     pp_install_view install_view; /* what pp_pep_view points the verifier at */
     int message;              /* the statement being staged came in a message (IS4), not by provisioning */
     int stood_out;            /* an install set applied by the last call stood out (IS12) */
+    int prior_mark;           /* SI4, IS10: the ceiling mark of the install part the witness names as the prior one */
     int record_lost;          /* IS10: no copy of the install record reads */
     int domain_lost;          /* P4, CL4: the record read is of another domain, held without its sets */
+    int settle;               /* SI4: a write a cut ended left the witness naming a prior install part, or naming as
+                               * its record one that never reached the store, so the start writes the part read again */
     int set_lost[PP_SETS];    /* IS10: a set the record names that no copy holds */
     uint8_t unreported[PP_SETS]; /* RC4, IS12: a set in force whose set part did not save and whose event is owed, 1
                                   * install-applied, 2 install-widened, made when its set part is next written (a

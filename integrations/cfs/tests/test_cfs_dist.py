@@ -36,6 +36,26 @@ class CfsPep(_dist.Point):
     def policy_of(self, body: bytes) -> str:
         return hashlib.sha256(table.core_of(body)).hexdigest()
 
+    def bound_sets(self) -> list:
+        """IS3: a ceiling that lists every table a test here stages. An app built with no layout that labels a
+        command field takes no action floor, so a ceiling is all it needs."""
+        from prismpath.distribution import install
+        return self.install_set("install.ceiling", {kinds.POLICY_LIST: install.ceiling_body(_bound_tables())}, 1)
+
+
+def _escalating_table(version: int) -> bytes:
+    """The app's table whose last allow asks instead, at `version`."""
+    from prismpath.kernel import canon2
+    doc = canon2.loads(gen_image.CORE.read_bytes().rstrip(b"\n"))
+    doc["rules"][-1]["target"] = "escalate_34"
+    data = table.pack(gen_image.build(canon2.dumps(doc)))
+    table.set_version(data, version)
+    return bytes(data[:dist_kind.BODY_SIZE])
+
+
+def _bound_tables() -> list:
+    return [_body(version) for version in (1, 2, 3)] + [_escalating_table(2)]
+
 
 def _cfs(tmp_path):
     counter = iter(range(100))
@@ -102,12 +122,13 @@ def test_case_113_a_controller_files_a_cfs_app_held_while_its_records_carry_bit_
     point = CfsPep(tmp_path / "app", expiry_response="hold")
     controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=point.clock)
     controller.add_anchor(point.anchor())
-    pep_id = controller.enroll(point.key.public_raw, "cfs", _dist.STREAM)
+    pep_id = controller.enroll(point.key.public_raw, "cfs", _dist.STREAM,
+                               install_envelopes=point.handed(controller))
     first, second = _body(1), _body(2)
     point.commit(first)
     point.clock.now = _dist.EXPIRES
     controller.tick()
-    point.pep.take_statement(controller.statement(_dist.STREAM))   # a /1 anchor: no key to take it under
+    point.pep.take_statement(controller.statement(_dist.STREAM))
     point.pep.tick()
     controller.members[pep_id].expected = (point.policy_of(first), point.pep.active.release, 1)
     held = point.pep.drain()
@@ -172,7 +193,8 @@ def test_case_269_a_cfs_app_with_hold_cut_off_past_its_fresh_statement_is_held(t
     point = CfsPep(tmp_path / "app", expiry_response="hold", controller="C", fresh=3600)
     controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=point.clock)
     controller.add_anchor(point.anchor())
-    controller.enroll(point.key.public_raw, "cfs", _dist.STREAM)
+    controller.enroll(point.key.public_raw, "cfs", _dist.STREAM,
+                               install_envelopes=point.handed(controller))
     first = _body(1)
     for sealed, body in _dist.release_with_statement(point, first, 1, widen=True, replaces=""):
         controller.put(sealed, body)
@@ -187,9 +209,20 @@ def test_case_269_a_cfs_app_with_hold_cut_off_past_its_fresh_statement_is_held(t
 # ------------------------------------------------------------------ section 21 on a modelled cFS app
 
 def _install(tmp_path, name="app", **settings):
+    """A cFS app with install keys that holds the ceiling its releases need (IS3)."""
     settings.setdefault("install_keys", ["N1", "N2", "N3"])
     settings.setdefault("install_threshold", 2)
-    return CfsPep(tmp_path / name, **settings)
+    point = CfsPep(tmp_path / name, **settings)
+    assert _ceiled(point)[-1].event == "install-applied"
+    return point
+
+
+def _ceiled(point, *floors, seq=1):
+    """IS3: send `point` a ceiling at `seq` that lists every table a test here stages and the floor tables `floors`,
+    since an action floor is held inside the ceiling too (CL3)."""
+    from prismpath.distribution import install
+    body = install.ceiling_body(_bound_tables() + list(floors))
+    return point.send(point.install_set("install.ceiling", {kinds.POLICY_LIST: body}, seq))
 
 
 def _fallback(point, body, seq=1, **args):
@@ -296,6 +329,7 @@ def _ask(cmd_class, monitor=(True, 1), **reading):
 
 
 ALLOW_3 = _table_of(("allow", _cmd(3)))
+ALLOW_4 = _table_of(("allow", _cmd(4)))
 
 
 def _decide(point, request):
@@ -305,6 +339,7 @@ def _decide(point, request):
 def test_case_186_a_held_cfs_app_still_asks_its_floor(tmp_path):
     """case_186: AF1, the held `cfs` half. A held cFS app allows what its floor allows with basis `floor`."""
     point = _floor_point(tmp_path, expiry_response="hold")
+    _ceiled(point, ALLOW_3)
     assert point.send(_cfs_floor(point, ALLOW_3))[-1].event == "install-widened"
     point.commit(_body(1))
     point.clock.now = _dist.EXPIRES
@@ -317,7 +352,9 @@ def test_case_188_a_cfs_floor_escalates_with_its_own_cause(tmp_path):
     """case_188: AF2, the `cfs` half. A request the floor escalates is escalated with basis `floor` and the floor's
     cause on a cFS app whose release allows it."""
     point = _floor_point(tmp_path)
-    point.send(_cfs_floor(point, _table_of(("escalate_34", _cmd(2)))))
+    escalating = _table_of(("escalate_34", _cmd(2)))
+    _ceiled(point, escalating)
+    point.send(_cfs_floor(point, escalating))
     point.commit(_body(1))
     request = _ask(2, ground_contact=True)
     assert floor.ask("cfs", point.pep.active.bodies, request).outcome == "allow"
@@ -328,9 +365,11 @@ def test_case_188_a_cfs_floor_escalates_with_its_own_cause(tmp_path):
 def test_case_192_a_cfs_floor_reads_the_monitor_as_the_engineer_chose(tmp_path):
     """case_192: AF6, AF2. A cFS app whose floor allows a command only when the monitor agrees allows it with basis
     `floor` when the monitor's verdict is good, and with no release and no fallback policy refuses it with
-    `dist:policy-lapsed` when the verdict is bad."""
+    `dist:policy-lapsed` when the verdict is bad. The app holds a ceiling that lists the floor first."""
     point = _floor_point(tmp_path)
-    point.send(_cfs_floor(point, _table_of(("allow", _cmd(3, ["truthy", "monitor_ok"])))))
+    monitored = _table_of(("allow", _cmd(3, ["truthy", "monitor_ok"])))
+    assert _ceiled(point, monitored)[-1].event == "install-applied"
+    point.send(_cfs_floor(point, monitored))
     assert _decide(point, _ask(3))["basis"] == "floor"
     assert _decide(point, _ask(3, monitor=(False, 1)))["cause"] == "dist:policy-lapsed"
 
@@ -342,7 +381,9 @@ def test_case_194_a_cfs_floor_counts_overrides_per_rule_in_durable_windows(tmp_p
     The second rule's action is allowed once, an action the release allows is decided ten times with no count, and
     the first is allowed again in the next window."""
     point = _floor_point(tmp_path)
-    point.send(_cfs_floor(point, _table_of(("allow", _cmd(4)), ("allow", _cmd(5))), rate={"allows": 3, "window": 60}))
+    two = _table_of(("allow", _cmd(4)), ("allow", _cmd(5)))
+    _ceiled(point, two)
+    point.send(_cfs_floor(point, two, rate={"allows": 3, "window": 60}))
     point.commit(_body(1))
     answers = []
     for index in range(5):
@@ -392,12 +433,13 @@ def test_case_213_a_cfs_floor_is_narrow(tmp_path):
     the layout does not label as the command, one with no bound on a parameter and one whose bound is the whole
     domain are `dist:floor-broad`, one whose `layout` is another layout's hash is `dist:target-mismatch`, and one with
     eight rules each of one command with its parameters bounded is applied, allowing a command inside the bound with
-    basis `floor` and leaving it to the release outside."""
+    basis `floor` and leaving it to the release outside. The app holds a ceiling that lists the narrow floor first."""
     point = _floor_point(tmp_path)
+    eight = _table_of(*[("allow", _cmd(value)) for value in range(3, 11)])
+    assert _ceiled(point, eight)[-1].event == "install-applied"
     for seq, change in enumerate(BROAD_CFS, 1):
         assert point.send(_cfs_floor(point, seq=seq, **change))[-1].cause == floor.BROAD, seq
     assert point.send(_cfs_floor(point, ALLOW_3, 8, layout=OTHER_LAYOUT))[-1].cause == "dist:target-mismatch"
-    eight = _table_of(*[("allow", _cmd(value)) for value in range(3, 11)])
     assert point.send(_cfs_floor(point, eight, 9, check=True))[-1].event == "install-widened"
     assert _decide(point, _ask(6))["basis"] == "floor"
     assert _decide(point, _ask(6, slew_deg=50))["cause"] == "dist:policy-lapsed"
@@ -408,12 +450,13 @@ def test_case_216_a_cfs_floor_tests_only_what_the_proposer_cannot_write(tmp_path
     proposer's, a floor whose rule tests `ground_contact` is `dist:floor-broad` and one whose rule tests `monitor_ok`
     is applied. It is silent for a proposal that claims the monitor agrees while the monitor's own message says it
     does not, with the monitor's last message 6 seconds old, and with none ever received. The sealing tool refuses a
-    layout with a staleness bound of 0."""
+    layout with a staleness bound of 0. The app holds a ceiling that lists the applied floor first."""
     point = _floor_point(tmp_path)
+    monitored = _table_of(("allow", _cmd(3, ["truthy", "monitor_ok"])))
+    assert _ceiled(point, monitored)[-1].event == "install-applied"
     assert point.send(_cfs_floor(point, _table_of(("allow", _cmd(3, ["truthy", "ground_contact"])))))[-1].cause \
         == floor.BROAD
-    assert point.send(_cfs_floor(point, _table_of(("allow", _cmd(3, ["truthy", "monitor_ok"]))), 2))[-1].event \
-        == "install-widened"
+    assert point.send(_cfs_floor(point, monitored, 2))[-1].event == "install-widened"
     assert _decide(point, _ask(3))["basis"] == "floor"
     for monitor in ((False, 1), (True, 6), None):
         assert _decide(point, _ask(3, monitor=monitor))["cause"] == "dist:policy-lapsed"
@@ -437,8 +480,9 @@ def _escalating(tmp_path, name="app", **settings):
     past its release, which refuses it, so the next asks escalate with `dist:floor-rate`."""
     settings.setdefault("operators", ["O1"])
     point = _floor_point(tmp_path, name, **settings)
-    point.send(_cfs_floor(point, _table_of(("allow", _cmd(4))), rate={"allows": 1, "window": 60}))
-    point.commit(_body(1))
+    _ceiled(point, ALLOW_4)
+    point.send(_cfs_floor(point, ALLOW_4, rate={"allows": 1, "window": 60}))
+    assert point.commit(_body(1)) and point.pep.active is not None
     assert _decide(point, _ask(4))["decision"] == "allow"
     return point
 
@@ -535,9 +579,10 @@ def test_case_232_operator_answers_are_counted_against_a_signed_rate(tmp_path):
     applies a `refuse`. An `agent` PEP refuses a floor that can escalate and has no `answer_rate` with
     `dist:bad-format`."""
     point = _floor_point(tmp_path, operators=["O1"])
-    point.send(_cfs_floor(point, _table_of(("allow", _cmd(4))), rate={"allows": 1, "window": 60},
-                          answer_rate={"allows": 2, "window": 600}))
+    _ceiled(point, ALLOW_4)
+    point.send(_cfs_floor(point, ALLOW_4, rate={"allows": 1, "window": 60}, answer_rate={"allows": 2, "window": 600}))
     point.commit(_body(1))
+    assert point.pep.active is not None
     _decide(point, _ask(4))
     receipts = [_escalate(point) for _ in range(3)]
     sent = [_said(point, _answer(point, receipts[0]))]
@@ -608,14 +653,22 @@ def test_case_184_a_held_cfs_app_takes_a_widening_floor_and_its_finding_waits_fo
     with `install-applied` on the signers' word."""
     point = _floor_point(tmp_path, expiry_response="hold")
     controller = _controller(tmp_path, point)
-    pep_id = controller.enroll(point.key.public_raw, "cfs", _dist.STREAM)
+    from prismpath.distribution import install
+    narrow, wider_table = _table_of(("allow", NARROWER)), _table_of(("allow", _cmd(3)), ("allow", _cmd(4)))
+    ceiling = point.install_set("install.ceiling", {kinds.POLICY_LIST: install.ceiling_body(
+        _bound_tables() + [narrow, ALLOW_3, wider_table])}, 1)
+    first = _cfs_floor(point, narrow)
+    for sealed, body in ceiling + first:                          # IS3: the bounds come before the release
+        controller.put(sealed, body)
+    point.send(ceiling + first)
+    pep_id = controller.enroll(point.key.public_raw, "cfs", _dist.STREAM, install_envelopes=_ids(ceiling + first))
     point.commit(_body(1))
     controller.members[pep_id].expected = (point.policy_of(_body(1)), point.pep.active.release, 1)
     point.clock.now = _dist.EXPIRES
     point.pep.tick()
     assert point.pep.held
     point.pep.drain()
-    floor_pairs = _cfs_floor(point, ALLOW_3)
+    floor_pairs = _cfs_floor(point, ALLOW_3, 2, replaces=point.pep.floor_set().policy_sha256)
     applied = point.send(floor_pairs)[-1]
     assert (applied.event, applied.cause, applied.held) == ("install-widened", "dist:install-widened", True)
     point.pep.take_statement(controller.statement(_dist.STREAM))
@@ -628,8 +681,7 @@ def test_case_184_a_held_cfs_app_takes_a_widening_floor_and_its_finding_waits_fo
         controller.put(sealed, body)
     controller.acknowledge(_ids(floor_pairs), by="engineer")
     assert "dist:install-widened" not in controller.members[pep_id].findings
-    wider = _cfs_floor(point, _table_of(("allow", _cmd(3)), ("allow", _cmd(4))), 2, widens=False,
-                       replaces=point.pep.floor_set().policy_sha256)
+    wider = _cfs_floor(point, wider_table, 3, widens=False, replaces=point.pep.floor_set().policy_sha256)
     assert point.send(wider)[-1].event == "install-applied"
 
 
@@ -644,7 +696,7 @@ def test_case_203_a_cfs_app_with_a_list_takes_only_the_tables_on_it(tmp_path):
     """case_203: CL1, CL2, IS12, the `cfs` part. A cFS app with a list stages a table whose body hash is on it and
     refuses one off it, including one with the listed core image and other rules, refuses a floor table off it,
     refuses a list that adds that floor's hash with `widens` false, applies it with `widens` true, and then the
-    floor."""
+    floor. It holds an action floor on the list from the start, since it takes no release without one (IS3)."""
     from prismpath.distribution import install
     point = _floor_point(tmp_path)
     first = _body(1)
@@ -654,13 +706,16 @@ def test_case_203_a_cfs_app_with_a_list_takes_only_the_tables_on_it(tmp_path):
         held = point.pep.installed.record.sets["install.ceiling"]
         return point.install_set("install.ceiling", {kinds.POLICY_LIST: install.ceiling_body(tables)}, seq,
                                  widens=widens, replaces=held.policy_sha256 if held else "")
-    assert point.send(listed(1, first))[-1].event == "install-applied"
+    narrow = _table_of(("allow", NARROWER))
+    assert point.send(listed(1, first, narrow))[-1].event == "install-applied"
+    assert point.send(_cfs_floor(point, narrow))[-1].event == "install-widened"
     assert state_record.read(point.stage(first, 1), point.key.public_raw).event == "staged"
     assert state_record.read(point.stage(renumbered, 2), point.key.public_raw).cause == "dist:above-ceiling"
-    assert point.send(_cfs_floor(point, ALLOW_3))[-1].cause == "dist:above-ceiling"
-    assert point.send(listed(2, first, ALLOW_3))[-1].cause == "dist:widening-unsigned"
-    assert point.send(listed(2, first, ALLOW_3, widens=True))[-1].event == "install-widened"
-    assert point.send(_cfs_floor(point, ALLOW_3))[-1].event == "install-widened"
+    held = point.pep.floor_set().policy_sha256
+    assert point.send(_cfs_floor(point, ALLOW_3, 2, replaces=held))[-1].cause == "dist:above-ceiling"
+    assert point.send(listed(2, first, narrow, ALLOW_3))[-1].cause == "dist:widening-unsigned"
+    assert point.send(listed(2, first, narrow, ALLOW_3, widens=True))[-1].event == "install-widened"
+    assert point.send(_cfs_floor(point, ALLOW_3, 2, replaces=held))[-1].event == "install-widened"
 
 
 # ------------------------------------------------------------------ RC4: a cFS core run with one case per basis
@@ -803,9 +858,11 @@ def test_case_209_a_cfs_core_run_is_verified_per_basis_under_the_pinned_install_
 
 def test_case_161_a_cfs_app_provisioned_with_install_statements_prints_and_keeps_them(tmp_path):
     """case_161: IS1, IS2, IS8, IS10, P4, the `cfs` half. A cFS app is provisioned with an anchor that holds two
-    install keys, an action floor and a fallback policy, prints their envelope ids beside the fingerprint, names them
-    in its `provisioned` audit event and holds both after a restart."""
+    install keys, a ceiling, an action floor and a fallback policy, prints their envelope ids beside the fingerprint,
+    names them in its `provisioned` audit event and holds all three after a restart."""
+    from prismpath.distribution import install
     from prismpath.tests.test_distribution_install_controller import case_161_provisioned_with_a_floor_and_a_fallback
     point = _floor_point(tmp_path, install_keys=["N1", "N2"])
+    ceiling = point.install_set("install.ceiling", {kinds.POLICY_LIST: install.ceiling_body([ALLOW_3, _body(2)])}, 1)
     fallback = point.install_set("install.fallback", {"cfs.table": _body(2)}, 1, widens=True)
-    case_161_provisioned_with_a_floor_and_a_fallback(point, _cfs_floor(point, ALLOW_3), fallback)
+    case_161_provisioned_with_a_floor_and_a_fallback(point, ceiling, _cfs_floor(point, ALLOW_3), fallback)

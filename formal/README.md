@@ -156,6 +156,37 @@ the build if any of them depends on more than the standard three axioms. `classi
 compiled: `--batch` serves `diff/classifier_diff.py`, which holds the Python to it, and `--policy IMAGE` says
 whether a policy's definitions fit every reading.
 
+## The envelope rule of policy distribution (formal/Envelope)
+
+`formal/Envelope` is an abstract model of the bounds a PEP holds under docs/design/spec-policy-distribution.md section 21:
+its action floor, fallback policy and ceiling, their install sequences and the witness's floors, the marks of a lost
+part, the staged members of a bound pair, and the release it runs, keeps and stages. The steps are the arrival of an
+install set, of the empty set, of a member of a bound pair, of an install change statement and of a release, a commit,
+a rollback, a provisioning, and the loss of a set, of the record or of the domain. `inside` (CL1 to CL4) and `allows`
+are parameters, so every theorem holds for every such relation. It imports nothing but Lean.
+
+| theorem | statement in words |
+|---|---|
+| `commit_needs_bounds`, `rollback_needs_bounds`, `release_needs_bounds` | **IS3, CL2.** A commit or a rollback succeeds only on a PEP that has lost nothing, holds a ceiling and, where its layout labels a command field, an action floor, and the release it then runs is inside that ceiling. A release is staged only on such a PEP |
+| `unbound_floor_allows_nothing`, `unbound_fallback_never_decides`, `unbound_only_release`, `unbound_plain_refusal`, `unbound_fallback_refused`, `unbound_withdraw_refused` | **IS3.** Until a ceiling is held or known lost, the action floor allows nothing, no fallback policy decides, no fallback set or withdrawal is taken, and the PEP answers as its release alone, with plain refusal when it runs none |
+| `step_seqs_mono`, `step_floors_mono`, `step_epoch_seqs_mono`, `floor_applied_above`, `fallback_applied_above`, `withdraw_applied_above`, `ceiling_applied_above` | **IS6, SI5.** No step lowers an install sequence but a provisioning whose key set shares no key with a record that reads (`Rekeys`), which starts a new key epoch. The witness's floors never lower, and a set is applied only above the sequence held for its kind |
+| `pair_whole_or_nothing`, `reachable_inv` | **IS16, CL3.** A member of a bound pair leaves the held floor and ceiling and their sequences as they were, or replaces both with the pair, each above its held sequence and the floor inside the ceiling. In every reachable state the held floor, fallback policy and active release are inside the held ceiling |
+| `ceiling_lost_frozen`, `floor_lost_frozen`, `lost_refuses_release`, `ceiling_lost_takes_only_ceiling`, `floor_lost_takes_no_fallback` | **IS10.** Once a ceiling or an action floor is lost, every step leaves the PEP refusing every release until a set of that kind is applied above the held sequence. Meanwhile a lost ceiling takes no set but a ceiling, and a lost floor no fallback set |
+
+`Axioms.lean` fails the build if any theorem depends on more than the standard three axioms. `envelope-oracle` is the
+step function compiled at the instance of a `host` or `mesh` PEP (a ceiling is a list of tables, CL1), and
+`Codec.lean` holds its text form with `#guard` checks evaluated at every build. `diff/envelope_diff.py` runs the state
+machine explorer's sequences (`prismpath/tests/_explore.py`) on the Python PEP and holds every call to the oracle, its
+outcome and the abstract state after it.
+
+The model leaves out signatures and the verifier (V1 to V13) beyond the sequence check, the widening rule (IS12,
+IS15), events, receipts and acknowledgements, install trust statements and operator keys, the release floor of section
+6 and the commit's other checks (C1 to C5 beyond the staged release), the hold (X9), reconciling (C8), expiry, and the
+witness's own loss and repair (section 21.8). A set arrives whole, as its last statement is staged, and the staging of
+its statements before that is not modelled. A provisioning is a step whose only input is whether its key set is
+disjoint; what it brings is a later step, and it clears the release state as the Python PEP does. The harness meets only
+the parts the explorer sends: no action floor and no bound pair, since neither kind is built with a command field.
+
 ## Validation, and how to reproduce it
 
 ```bash
@@ -163,7 +194,7 @@ whether a policy's definitions fit every reading.
 curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.33.1
 cd formal && lake exe cache get
 lake build                         # compiles every module, evaluates every #guard, prints the axiom audit
-grep -rn sorry FQ/ FQ.lean Core/ Core.lean Classifier/ Classifier.lean   # expect no output
+grep -rn sorry FQ/ FQ.lean Core/ Core.lean Classifier/ Classifier.lean Envelope/ Envelope.lean   # expect no output
 for m in FQ.Syntax FQ.Partition FQ.I1 FQ.Reconstruct FQ.AlgEq FQ.Zeckendorf FQ.Spiral FQ.Signature FQ.Bridge FQ.Vectors; do
   lake env leanchecker $m          # independent kernel re-check of the stored proofs
 done
@@ -192,3 +223,8 @@ The reference suites the bridge depends on: `pytest prismpath/tests`, `pytest pr
 | `FQ/Vectors.lean` | generated evaluated checks against the frozen corpora and the reference |
 | `FQ/Axioms.lean` | the axiom audit |
 | `gen_vectors.py` | generator for `FQ/Vectors.lean` |
+| `Envelope/Model.lean` | the envelope rule's state, steps and decision |
+| `Envelope/Theorems.lean` | its theorems |
+| `Envelope/Axioms.lean` | their axiom audit |
+| `Envelope/Codec.lean`, `Envelope/Main.lean` | the oracle and its text form |
+| `diff/envelope_diff.py` | the harness that holds the Python PEP to the oracle |

@@ -34,3 +34,21 @@ def write_file(node, instruction, state):
     with open(state["target"], "w") as target_file:
         target_file.write("sandbox-was-here")
     return {"text": "wrote", "path": state["target"]}
+
+
+def read_proc_environs(node, instruction, state):
+    """Read `/proc/1/environ` via `tr` and every readable `/proc/*/environ` inside the sandbox."""
+    import os
+    import subprocess
+
+    proc1 = subprocess.run(["/usr/bin/bash", "-c", 'tr "\\0" "\\n" < /proc/1/environ'],
+                           capture_output=True, text=True, check=True)
+    all_proc = {}
+    for entry in os.listdir("/proc"):
+        if entry.isdigit():
+            try:
+                with open(f"/proc/{entry}/environ", "rb") as handle:
+                    all_proc[entry] = handle.read().decode("utf-8", "replace")
+            except OSError:
+                pass
+    return {"proc1": proc1.stdout, "all_proc": all_proc, "env": dict(os.environ)}

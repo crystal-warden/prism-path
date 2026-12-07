@@ -313,6 +313,7 @@
       "distribution/adapters/host.py",
       "distribution/adapters/mesh.py",
       "distribution/export.py",
+      "distribution/gemara.py",
       "distribution/http.py",
       "embedder.py",
       "gateway/__init__.py",

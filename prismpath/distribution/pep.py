@@ -196,11 +196,12 @@ def read_committed_release(state_dir: str, kind: str, now: int) -> "Release":
 
 def read_fallback(state_dir: str, kind: str) -> Optional["Release"]:
     """FB1, FB9, IS10: the fallback set the PEP over `state_dir` holds, each statement read from the first copy that
-    is the one the install record names, or None. On `agent` its `agent.zones` is the fallback's names and the
+    is the one the install record names, or None. None too while the PEP holds no ceiling and does not know one is
+    lost, since its fallback policy does not decide then (IS3). On `agent` its `agent.zones` is the fallback's names and the
     ceiling's, and the last committed release's where the ceiling has none. The reader of a home reads the copies at
     their default place, where a home keeps them."""
     installed = install.load_installed(os.path.join(state_dir, "dist"), kind)     # P4, CL4: as the PEP's start does
-    held = installed.fallback if not installed.record_lost else None
+    held = installed.fallback if not installed.record_lost and installed.ceiling_bound else None   # IS3
     if held is None:
         return None
     release = installed.release_of(held)
@@ -325,12 +326,14 @@ class Pep:
     """One enforcement point following one stream. `adapter` is the target's, `instance_key` the PEP's own
     `root_statement.InstanceKey`, `clock` a function answering Unix seconds. `has_clock` False is a PEP with
     no real time clock (T2, T3). `expiry_response` is the deployment's setting (X6), `refuse` unless the
-    target kind allows `hold`, and it is fixed for the life of the object (X10)."""
+    target kind allows `hold`, and it is fixed for the life of the object (X10). `starts` False opens the PEP to read
+    or to act on its state from a command and not as the PEP starting, so it finishes no cut write and forgets no set
+    of a record of another domain (CL4)."""
 
     def __init__(self, state_dir: str, adapter, instance_key, clock: Callable[[], int], *,
                  expiry_response: str = REFUSE, has_clock: bool = True,
                  monotonic: Callable[[], float] = _time.monotonic, install_copy: Optional[str] = None,
-                 store: Optional[StateStore] = None):
+                 store: Optional[StateStore] = None, starts: bool = True):
         target = kinds.TARGETS.get(adapter.kind)
         if target is None:
             raise PepRefused(f"no enforcement point of kind {adapter.kind!r} is built")
@@ -372,6 +375,13 @@ class Pep:
             self.installed.lose_all()
             self.lost = []
         self._check_separation(self.trust)
+        if starts and not self.exposed:
+            # SI4, CL4: a start the checks above did not refuse, over a store it can believe, finishes the write of
+            # the record a cut ended after its first copy, then forgets on disk the sets a record of another domain
+            # held, so no later start reads them again. Only the PEP starting does this, never a command that reads
+            # its state (`status`)
+            self.installed.settle_copies()
+            self.installed.forget_domain()
         self._recover()
         for kind in self.lost:                                       # IS10: a set no copy of which reads
             self._refuse(install.INSTALL_LOST, subject=kind)
@@ -379,6 +389,8 @@ class Pep:
             self._refuse(install.INSTALL_LOST)
         elif self.installed.ceiling_lost and install.CEILING not in self.lost:
             self._refuse(install.INSTALL_LOST, subject=install.CEILING)   # SI7, case 322: a ceiling lost by its mark
+        if self.installed.floor_lost and install.FLOOR not in self.lost:
+            self._refuse(install.INSTALL_LOST, subject=install.FLOOR)     # SI7, IS10: a floor lost by its sequence
         for kind in sorted(self.installed.owed):                    # SI8: a set in force whose event is owed
             self._report_owed(kind)
 
@@ -574,8 +586,9 @@ class Pep:
             self._withdraw(cause or refusal)
 
     def _withdraw(self, cause: str) -> None:
-        """C10, FB1: make the runtime run no release: the fallback set where the PEP holds one, else nothing."""
-        fallback = self.installed.fallback if not self.installed.record_lost else None
+        """C10, FB1: make the runtime run no release: the fallback set where the PEP holds one that may decide, else
+        nothing. A fallback policy held on a PEP that holds no ceiling, or under a hold, is never run (IS3, FB6)."""
+        fallback = self.installed.fallback if self._fallback_may_decide() else None
         if fallback is None:
             self.adapter.deactivate(cause)
         else:
@@ -585,11 +598,17 @@ class Pep:
         """FB3: a PEP that goes to its fallback policy reports `fallback` in place of `lapsed`."""
         return "fallback" if self.installed.fallback is not None and not self.installed.record_lost else "lapsed"
 
+    def _fallback_may_decide(self) -> bool:
+        """FB6, IS3: the PEP holds a fallback policy that may decide once no release does: its record reads, no hold is
+        on and it holds its ceiling or knows the one it held is lost."""
+        return (self.installed.fallback is not None and not self.installed.record_lost and not self.held
+                and self._ceiling_bound())
+
     def fallback_decides(self) -> bool:
         """FB1, FB2, C8: the fallback policy decides while no release does, in `no-policy`, in `locked` and while
         reconciling once the runtime is withdrawn, and never under a hold (FB6)."""
-        if self.installed.fallback is None or self.installed.record_lost or self.held:
-            return False
+        if not self._fallback_may_decide():
+            return False                                              # IS3: no fallback policy decides unbounded
         if self.reconciling is not None:
             return bool(self.reconciling["withdrawn"])
         return self.own_refusal() is not None
@@ -617,9 +636,12 @@ class Pep:
     def install_status(self) -> dict:
         """SI7: what the install part holds and whether it froze the PEP, for status."""
         installed = self.installed
-        lost = sorted(set(self.lost) | ({install.CEILING} if installed.ceiling_lost else set()))
+        lost = sorted(set(self.lost) | ({install.CEILING} if installed.ceiling_lost else set())
+                      | ({install.FLOOR} if installed.floor_lost else set()))
         record = installed.record
-        return {"frozen": bool(installed.record_lost or installed.ceiling_lost), "record_lost": installed.record_lost,
+        return {"frozen": bool(installed.record_lost or installed.ceiling_lost or installed.floor_lost),
+                "bounds_missing": self._bounds_refusal() == install.BOUNDS_MISSING,     # IS3: bounds never held
+                "record_lost": installed.record_lost,
                 "ceiling_lost": installed.ceiling_lost, "lost": lost, "witness_lost": installed.witness_lost,
                 "exposed": list(self.exposed),
                 "install_id": record.install_id().hex() if record is not None and not installed.record_lost else None}
@@ -669,6 +691,10 @@ class Pep:
                 cause, subject = install.INSTALL_LOST, None
             elif self.installed.ceiling_lost:
                 cause, subject = install.INSTALL_LOST, install.CEILING
+            elif self.installed.floor_lost:
+                cause, subject = install.INSTALL_LOST, install.FLOOR
+            elif self.provisioned and self._bounds_refusal() == install.BOUNDS_MISSING:
+                cause = install.BOUNDS_MISSING                         # IS3, SI7: bounds never held, so no release
         self.counter += 1
         if self.provisioned:
             self.store.write("counter.json", _COUNTER, {"counter": self.counter})
@@ -886,6 +912,9 @@ class Pep:
         if (self.installed.ceiling_lost and envelope is not None and envelope.artifact not in kinds.ON_TRUST_STREAM
                 and envelope.artifact not in (install.CEILING, install.TRUST, kinds.ANSWER)):
             return self._refuse(install.INSTALL_LOST, envelope_id=envelope_id, subject=subject)   # IS10: frozen
+        if (self.installed.floor_lost and envelope is not None and envelope.artifact not in kinds.ON_TRUST_STREAM
+                and envelope.artifact not in (install.FLOOR, install.CEILING, install.TRUST, kinds.ANSWER)):
+            return self._refuse(install.INSTALL_LOST, envelope_id=envelope_id, subject=subject)   # IS10: frozen
         if verdict.time_floor is not None and self.trust.readable and verdict.time_floor > self.trust.time_floor:
             self.trust = save_trust(self.store, replace(self.trust, time_floor=verdict.time_floor))      # V13, T1
         if not verdict.ok:
@@ -894,6 +923,8 @@ class Pep:
             if installing and envelope.artifact in self.installed.owed:
                 return self._report_owed(envelope.artifact)          # SI8: the resend makes the owed event
             return self._record("beat")                               # Q3, R1, IS6: changes nothing, reports its state
+        if installing and subject == install.FALLBACK and not self._ceiling_bound():
+            return self._refuse(install.BOUNDS_MISSING, envelope_id=envelope_id, subject=subject)  # IS3: no ceiling
         if installing:
             return self._stage_install(envelope, bytes(sealed), bytes(body))
         if answer:
@@ -904,6 +935,9 @@ class Pep:
             return self._apply_rotation(envelope, body)
         if envelope.artifact == "trust.controller":
             return self._apply_controller(envelope, body)
+        bounds = self._bounds_refusal()
+        if bounds is not None:
+            return self._refuse(bounds, envelope_id=envelope_id)    # IS3: no release until both bounds are held
         staged = self.staged
         if staged is not None and staged.stream == envelope.stream and envelope.seq < staged.seq:
             return self._refuse("dist:seq-replay", envelope_id=envelope_id)   # G2
@@ -935,6 +969,29 @@ class Pep:
                                                      "seq": envelope.seq, "release": envelope.release,
                                                      "result": "staged"})
         return self._record("staged")
+
+    def _ceiling_bound(self) -> bool:
+        """IS3: the PEP holds a ceiling, or knows the one it held is lost (IS10). Until then a fallback set is refused,
+        a fallback policy it holds does not decide and an action floor it holds allows nothing."""
+        return self.installed.ceiling_bound
+
+    def bounds_missing(self) -> Optional[str]:
+        """IS3: the cause every release is refused with while the PEP lacks a bound it needs, None when it holds them.
+        What a setup command warns about after a provisioning."""
+        return self._bounds_refusal()
+
+    def _bounds_refusal(self) -> Optional[str]:
+        """IS3, IS10: the refusal of every release, at staging, at commit and at a rollback, while the PEP does not hold
+        both an action floor and a ceiling. A lost record, ceiling or floor freezes it (`dist:install-lost`), and one
+        that never held both refuses with `dist:bounds-missing`. A PEP whose layout labels no command field takes no
+        action floor (AF9), so it needs only a ceiling. None when it holds what it needs."""
+        installed = self.installed
+        if installed.record_lost or installed.ceiling_lost or installed.floor_lost:
+            return install.INSTALL_LOST
+        floor = install.takes_floor(self.adapter.kind, getattr(self.adapter, "floor_layout", None))
+        if installed.record is None or installed.ceiling is None or (floor and installed.held(install.FLOOR) is None):
+            return install.BOUNDS_MISSING
+        return None
 
     def _widening(self, widens: bool, replaces: str, artifacts: Dict[str, bytes], staged: Dict[str, bytes], *,
                   whole: bool) -> Optional[str]:
@@ -987,7 +1044,14 @@ class Pep:
         ack = self._record("staged", subject=kind)
         if not staged.whole(self.adapter.kind):
             return ack
-        return self._apply_set(staged)
+        if staged.pair() is None:
+            return self._apply_set(staged)
+        # IS16: a set of a bound pair waits for its partner, whole and naming it back, and goes only with it
+        partner = self.installed.staged.get(install.CEILING if kind == install.FLOOR else install.FLOOR)
+        if (partner is None or not partner.whole(self.adapter.kind) or staged.pair() != (partner.seq, partner.release)
+                or partner.pair() != (staged.seq, staged.release)):
+            return ack
+        return self._apply_pair(*((staged, partner) if kind == install.CEILING else (partner, staged)))
 
     def _stage_install_change(self, envelope, sealed: bytes, body: bytes) -> bytes:
         """IS15: an install change statement is staged before the set it carries, durably and with event `staged`
@@ -1032,11 +1096,9 @@ class Pep:
         # CL3: a ceiling that narrows below the active release is no widening; the release lapses and says so itself
         lapses = (kind == install.CEILING and self.active is not None and bodies
                   and not install.inside(target, new, self.active.bodies))
-        before = self.fallback_decides()
+        before, bound_before = self.fallback_decides(), self._ceiling_bound()
         self.installed.mark(install=True, **({"ceiling": True} if kind == install.CEILING and bodies else {}))
-        for name, (envelope_id, sealed_name, body_name) in new.statements.items():
-            sealed = install._get(os.path.join(self.installed.dir, "blobs"), sealed_name)
-            self.installed.put(sealed, staged.bodies[name], both=True)
+        self._keep_both(staged, new)
         sets, seqs = dict(record.sets), dict(record.seqs)
         sets[kind], seqs[kind] = new, staged.seq
         event = "install-widened" if stands_out else "install-applied"
@@ -1057,8 +1119,71 @@ class Pep:
             self.installed.settle(kind)
             self.lapse(install.ABOVE_CEILING)                        # CL3, as under R5
             return applied
-        made = self._apply_runtime(kind, owed, before, floor_before)
+        made = self._apply_runtime(kind, owed, before, floor_before, bound_before=bound_before)
         self.installed.settle(kind)                                  # SI8: the event is made
+        return made
+
+    def _keep_both(self, staged: "install.Staged", new: "install.HeldSet") -> None:
+        """IS10: both copies of every statement of a set about to be applied, before the record names it."""
+        for name, (_envelope_id, sealed_name, _body_name) in new.statements.items():
+            sealed = install._get(os.path.join(self.installed.dir, "blobs"), sealed_name)
+            self.installed.put(sealed, staged.bodies[name], both=True)
+
+    def _apply_pair(self, ceiling: "install.Staged", floor: "install.Staged") -> bytes:
+        """IS16: apply a bound pair as one unit or not at all. Each set is held to IS6, IS10 and IS12 as if it came
+        alone, the ceiling to the held fallback policy and the floor to the pair's ceiling (CL3, CL4). When either is
+        refused both are dropped, each with its record. One write of the install record names both, with both events
+        owed (SI4, SI8), so no cut leaves a floor outside its ceiling. The ceiling's event comes first, then the
+        floor's, and a release the new ceiling is above lapses (CL3)."""
+        target, record = self.adapter.kind, self.installed.record
+        cause, ceiling_out = self._set_refusal(ceiling, record, ceiling_lost=self.installed.ceiling_lost, paired=True)
+        new_ceiling = ceiling.held()
+        floor_out = False
+        if cause is None and "policy.core" in floor.bodies:
+            cause = install.out_of_scope(target, install.FLOOR, floor.bodies["policy.core"], new_ceiling)   # CL4
+        if cause is None:
+            under = replace(record, sets={**record.sets, install.CEILING: new_ceiling})
+            cause, floor_out = self._set_refusal(floor, under, ceiling_lost=False)
+        if cause is not None:
+            self._drop_install_staged(install.CEILING)
+            self._drop_install_staged(install.FLOOR)
+            for one in (ceiling, floor):
+                made = self._refuse(cause, subject=one.kind, seq=one.seq)
+            return made
+        new_floor = floor.held()
+        floor_before = self._held_in(record, install.FLOOR)
+        floor_before = floor_before.set_id if floor_before is not None else ""
+        lapses = self.active is not None and not install.inside(target, new_ceiling, self.active.bodies)
+        before, bound_before = self.fallback_decides(), self._ceiling_bound()
+        self.installed.mark(install=True, ceiling=True)
+        for staged, new in ((ceiling, new_ceiling), (floor, new_floor)):
+            self._keep_both(staged, new)
+        events = {install.CEILING: "install-widened" if ceiling_out else "install-applied",
+                  install.FLOOR: "install-widened" if floor_out else "install-applied"}
+        sets = {**record.sets, install.CEILING: new_ceiling, install.FLOOR: new_floor}
+        seqs = {**record.seqs, install.CEILING: ceiling.seq, install.FLOOR: floor.seq}
+        self.installed.save(replace(record, sets=sets, seqs=seqs), owed=events)   # SI4, SI8: one write names both
+        self.installed.ceiling_lost = False
+        self.installed.save_staged({one: held for one, held in self.installed.staged.items()
+                                    if one not in (install.CEILING, install.FLOOR)})
+        floors.Book.begin(self._book_paths())                        # SI11: as for a floor applied alone
+        for kind, staged, new in ((install.CEILING, ceiling, new_ceiling), (install.FLOOR, floor, new_floor)):
+            detail = {"artifact": kind, "seq": staged.seq, "set_id": new.set_id,
+                      "envelopes": self.installed.statement_ids(), "pair": True, "result": events[kind]}
+            if kind == install.FLOOR and staged.change is not None and events[kind] != "install-widened":
+                detail["change"] = staged.change[0]                  # IS15: the statement the set was taken on
+            self.audit.append("distribution", events[kind], detail)
+        owed = {kind: (events[kind], install.WIDENED if events[kind] == "install-widened" else None, kind)
+                for kind in events}
+        self._record(*owed[install.CEILING])
+        self.installed.settle(install.CEILING)
+        if lapses:
+            applied = self._record(*owed[install.FLOOR])
+            self.installed.settle(install.FLOOR)
+            self.lapse(install.ABOVE_CEILING)                        # CL3, as under R5
+            return applied
+        made = self._apply_runtime(install.FLOOR, owed[install.FLOOR], before, floor_before, bound_before=bound_before)
+        self.installed.settle(install.FLOOR)
         return made
 
     def _report_owed(self, kind: str) -> bytes:
@@ -1068,11 +1193,16 @@ class Pep:
         self.installed.settle(kind)
         return made
 
-    def _apply_runtime(self, kind: str, owed: Tuple[str, Optional[str], str], before: bool, floor_before: str) -> bytes:
-        """FB8, C6: the runtime step after an install set is applied, which makes the set's record."""
+    def _apply_runtime(self, kind: str, owed: Tuple[str, Optional[str], str], before: bool, floor_before: str, *,
+                       bound_before: bool = True) -> bytes:
+        """FB8, C6: the runtime step after an install set is applied, which makes the set's record. The first ceiling,
+        `bound_before` false, lets a held action floor allow (IS3), so it runs the runtime step where the runtime holds
+        the floor (`xdp`)."""
+        floor_in_runtime = getattr(self.adapter, "floor_in_runtime", False)
+        bound_now = (not bound_before and floor_in_runtime and self._ceiling_bound()
+                     and self.floor_set() is not None)
         # FB8, C6: a set the runtime runs, a fallback policy, or an action floor where the runtime holds it (`xdp`)
-        in_runtime = kind == install.FALLBACK or (kind == install.FLOOR
-                                                  and getattr(self.adapter, "floor_in_runtime", False))
+        in_runtime = kind == install.FALLBACK or (kind == install.FLOOR and floor_in_runtime) or bound_now
         if in_runtime and self.reconciling is not None:
             state = self.reconciling
             if state["withdrawn"]:                                   # C8: the withdrawn runtime runs the new set
@@ -1085,7 +1215,7 @@ class Pep:
             return self._record(*owed)
         if kind == install.FALLBACK and (before or self.fallback_decides()):
             return self._runtime_step(owed, None)                    # FB8: the new fallback set decides at once
-        if in_runtime and kind == install.FLOOR:
+        if in_runtime and (kind == install.FLOOR or bound_now):
             return self._runtime_step(owed, self.active, floor_before=floor_before)   # C6, AF1: the runtime loads it
         return self._record(*owed)
 
@@ -1095,12 +1225,13 @@ class Pep:
         return None if held is None or held.empty else held
 
     def _set_refusal(self, staged: "install.Staged", record: "install.Record", *,
-                     ceiling_lost: bool) -> Tuple[Optional[str], bool]:
+                     ceiling_lost: bool, paired: bool = False) -> Tuple[Optional[str], bool]:
         """IS4, IS6, IS12, CL3: what applying the whole set `staged` over `record` meets, (cause or None, whether it
         stands out). It is held to its `seq` again, to the kind's own checks over the whole set, to the ceiling
         `record` holds (an action floor and a fallback policy inside it, and a ceiling the held ones are inside), and
         to the widening rule of IS12, under which a ceiling after a lost one, `ceiling_lost`, is larger unless it is
-        the lost one sent again (IS10)."""
+        the lost one sent again (IS10). The ceiling of a bound pair, `paired`, is not held to the held floor, which
+        its pair replaces (IS16)."""
         kind, target = staged.kind, self.adapter.kind
         if staged.seq <= record.seqs[kind]:
             return "dist:seq-replay", False
@@ -1116,7 +1247,7 @@ class Pep:
                                                                      bodies, whole=kind != install.FLOOR):
             return install.ABOVE_CEILING, False                      # CL3, IS4: the ceiling held at apply
         if kind == install.CEILING and bodies:
-            for other in (install.FLOOR, install.FALLBACK):
+            for other in ((install.FALLBACK,) if paired else (install.FLOOR, install.FALLBACK)):
                 held = self._held_in(record, other)
                 if held is not None and not install.inside(target, new, held.bodies, whole=other != install.FLOOR):
                     return install.ABOVE_CEILING, False              # CL3: the engineer narrows those first
@@ -1265,8 +1396,9 @@ class Pep:
             return self._refuse("dist:floor-lost")
         if self.reconciling is not None:
             return self._refuse(RECONCILING, seq=seq)                 # C8: nothing changes
-        if self.installed.record_lost or self.installed.ceiling_lost:
-            return self._refuse(install.INSTALL_LOST, seq=seq)        # IS10: a lost ceiling never fails open
+        bounds = self._bounds_refusal()
+        if bounds is not None:
+            return self._refuse(bounds, seq=seq)                       # IS3, IS10: a lost bound never fails open
         if not self.trust.readable:
             return self._refuse("dist:unknown-key")                 # K1: decides nothing, commits nothing
         staged = self.staged
@@ -1621,7 +1753,7 @@ class Pep:
         basis and the policy hash of the set that decided on every receipt (RC1), and `receipt` is its bytes."""
         self._check_active()
         held = self.floor_set()
-        if held is not None and request is not None:
+        if held is not None and request is not None and self._ceiling_bound():   # IS3: a floor alone allows nothing
             answered = self._floor_answer(held, request)
             if answered is not None:
                 return answered
@@ -1747,8 +1879,9 @@ class Pep:
             return self._refuse("dist:floor-lost")
         if self.reconciling is not None:
             return self._refuse(RECONCILING)
-        if self.installed.record_lost or self.installed.ceiling_lost:
-            return self._refuse(install.INSTALL_LOST)                 # IS10
+        bounds = self._bounds_refusal()
+        if bounds is not None:
+            return self._refuse(bounds)                                # IS3, IS10
         if not self.trust.readable:
             return self._refuse("dist:unknown-key")
         kept = self.previous
@@ -1817,6 +1950,9 @@ class Pep:
             if held is not None and self.installed.record_lost:
                 raise PepRefused("the install record is of another domain than this PEP is built with, so only an "
                                  "anchor whose install part names this PEP's domain replaces it (P4, CL4)")
+            if self.installed.record_lost or self.installed.ceiling_lost:
+                raise PepRefused("dist:target-mismatch: the install record or its ceiling is lost, so only an anchor "
+                                 "with an install part replaces it (P4, CL4, SI5)")
             return
         named = set(part.keys) | set(part.operators)
         if self.instance_key.key_id in named:
@@ -1999,10 +2135,31 @@ class Pep:
             one.envelopes[named], one.bodies[named] = envelope, body
             if not one.whole(self.adapter.kind):
                 continue
+            lost_ceiling = self.installed.ceiling_lost and self.installed.named_lost(record)
+            if one.pair() is not None:
+                # IS16: a set of a pair waits for its partner and goes with it, the ceiling first
+                partner = staged.get(install.CEILING if kind == install.FLOOR else install.FLOOR)
+                if (partner is None or not partner.whole(self.adapter.kind)
+                        or one.pair() != (partner.seq, partner.release) or partner.pair() != (one.seq, one.release)):
+                    continue
+                ceiling, floor_set = (one, partner) if kind == install.CEILING else (partner, one)
+                del staged[install.CEILING], staged[install.FLOOR]
+                cause, _stands_out = self._set_refusal(ceiling, record, ceiling_lost=lost_ceiling, paired=True)
+                under = replace(record, sets={**record.sets, install.CEILING: ceiling.held()})
+                if cause is None and "policy.core" in floor_set.bodies:
+                    cause = install.out_of_scope(self.adapter.kind, install.FLOOR, floor_set.bodies["policy.core"],
+                                                 ceiling.held())
+                if cause is None:
+                    cause, _stands_out = self._set_refusal(floor_set, under, ceiling_lost=False)
+                if cause is not None:
+                    raise refused(cause)
+                record = replace(record, sets={**record.sets, install.CEILING: ceiling.held(),
+                                               install.FLOOR: floor_set.held()},
+                                 seqs={**record.seqs, install.CEILING: ceiling.seq, install.FLOOR: floor_set.seq})
+                continue
             del staged[kind]
             # IS10: the provisioning keeps a lost ceiling lost while the record it leaves still names it lost
-            cause, _stands_out = self._set_refusal(
-                one, record, ceiling_lost=self.installed.ceiling_lost and self.installed.named_lost(record))
+            cause, _stands_out = self._set_refusal(one, record, ceiling_lost=lost_ceiling)
             if cause == "dist:seq-replay":
                 continue
             if cause is not None:

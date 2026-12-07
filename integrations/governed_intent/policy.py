@@ -109,9 +109,9 @@ def build_calls(thresholds: Dict[str, Any], lock: str) -> Dict[str, Any]:
     floor = policy_source.compile_full(FLOOR_SOURCE.read_text(encoding="utf-8"), str(FLOOR_SOURCE)).doc
     rules = floor["rules"]
     assert all(rule["target"].startswith("refuse_") for rule in rules[:FLOOR_REFUSALS])
-    assert [rule["target"] for rule in rules[FLOOR_REFUSALS:]] == ["escalate_173", "escalate_132", "escalate_173", "allow",
+    assert [rule["target"] for rule in rules[FLOOR_REFUSALS:]] == ["escalate_174", "escalate_132", "escalate_174", "allow",
                                                                     "escalate_113", "allow", "allow", "allow", "allow"]
-    # the floor's zone and contract questions (causes 132 and 173) come before its allows, so a call the floor allows is
+    # the floor's zone and contract questions (causes 132 and 174) come before its allows, so a call the floor allows is
     # one that reads no zone and breaks no contract statement
     zone_asked = ["or", *[copy.deepcopy(rule["when"]) for rule in rules[FLOOR_REFUSALS:FLOOR_REFUSALS + 3]]]
     allow_push, allow_rest = rules[FLOOR_REFUSALS + 3]["when"], [rule["when"] for rule in rules[FLOOR_REFUSALS + 5:]]

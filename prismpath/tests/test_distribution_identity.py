@@ -130,6 +130,14 @@ MAP = identity.map_body([{"match": "spiffe://example.org/ops/*", "class": "ops"}
                          {"match": "spiffe://other.test/ops/admin", "class": "ops"}])
 
 
+_FIELDS = canon2.loads(WORKLOAD_POLICY)["fields"]
+# IS3: the ceiling of the gateway here, which allows any reading of every workload class with the bundle and the map.
+# Its floor is the one every gateway point here holds, over the fields of the demo policy (CL4)
+CEILING = {"policy.core": _dist.core_over(_FIELDS, {"target": "allow", "when": [
+               "or", ["cmp", "workload", "==", ["str", "ops"]], ["cmp", "workload", "!=", ["str", "ops"]]]}),
+           "gateway.routes": ROUTES, "identity.bundle": BUNDLE, "identity.map": MAP}
+
+
 def reader(bundle=BUNDLE, mapping=MAP, setting=LOOPBACK, now=NOW):
     return identity.Identity.from_bodies(bundle, mapping, setting, clock=lambda: now)
 
@@ -177,7 +185,7 @@ def release(gw, policy: bytes, seq: int, extra=None, *, widens=True, froms=(), s
 def gw(tmp_path, monkeypatch):
     """A gateway PEP that committed the workload policy with the bundle and the map at seq 1."""
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
-    point = GatewayHome(tmp_path / "gateway")
+    point = GatewayHome(tmp_path / "gateway", bound_ceiling=CEILING)
     records = release(point, WORKLOAD_POLICY, 1, {"identity.bundle": BUNDLE, "identity.map": MAP})
     assert records[-1].event == "committed", records
     return point

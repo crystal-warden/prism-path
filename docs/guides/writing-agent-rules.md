@@ -163,7 +163,7 @@ on the policy it began with, so start a new Claude Code session after you switch
 
 To hand the same policy to several machines, seal it into a policy stream instead
 ([policy-distribution.md](policy-distribution.md)) and have each one follow the stream with
-`prismpath agent init --follow`.
+`prismpath agent init --follow`, given its ceiling and action floor with `--install`.
 
 ## The classifier
 
@@ -194,7 +194,7 @@ last column says where it is set.
 | `tool` | category | `list_dir`, `read_file`, `write_file`, `delete_path`, `run_command`, `git`, `connect`, `unknown` | the tool the call uses |
 | `path_scope` | category | `none`, `workspace`, `outside`, `unknown` | the worst path the call names, which is none, inside the workspace, outside it, or not read |
 | `path_in_toolchain` | bool | true or false | a named path resolves into a toolchain directory (/usr, /opt, /etc and the language toolchains under the home directory) |
-| `path_control` | bool | true or false | a named path is one of the agent's own controls (.claude/, .mcp.json, .git/config, .git/hooks/, CLAUDE.md, CLAUDE.local.md, AGENTS.md, the program its hook runs, or a directory that holds one) |
+| `path_control` | bool | true or false | a named path is one of the agent's own controls (.claude/, .mcp.json, .git as a file, .gitmodules, git control paths under .git/, .git/worktrees/*/ and .git/modules/*/ such as config, config.worktree, commondir, gitdir, hooks/, info/, branches/, remotes/, objects/info/alternates, objects/info/http-alternates, refs/replace/ and shallow, CLAUDE.md, CLAUDE.local.md, AGENTS.md, the program its hook runs, or a directory that holds one) |
 | `path_glob` | bool | true or false | a named path is a pattern (* ? [ ] { }), not one exact path |
 | `path_traversal` | bool | true or false | a named path has a .. component |
 | `path_symlink` | bool | true or false | a named path passes through, or ends at, a symbolic link |
@@ -289,5 +289,5 @@ These are the registered causes of the routing class, the decisions a policy mak
 | 133 | `agent:session-change-asked` | an agent call that would change a file inside the workspace, commit, or push to an allowed remote, in a session that already made a change to code in one of the owner's zones (a change whose reach was protected or not known, asked about or let through) or whose history could not be read, with none of the earlier refusals holding, under the session starter policy; escalated and not run |
 | 134 | `agent:session-shell-asked` | an agent shell command that would run without asking (a read only command or a local git operation inside the workspace), in a session that already ran many shell commands or whose history could not be read, with none of the earlier refusals holding, under the session starter policy; escalated and not run |
 | 166 | `dist:floor-rate` | a request the action floor would have allowed, escalated because the signed rate of floor allows is spent, or an operator's answer refused past its signed answer rate |
-| 173 | `agent:zone-contract-asked` | an agent call that would change a file and would break a contract statement the owner signed in the zone file beside the protected names and Context Cloud found to hold (zone_contract breaks), or whose effect on one the zone information point cannot read (zone_contract unknown), with none of the earlier refusals holding, under every starter policy; escalated and not run |
+| 174 | `agent:zone-contract-asked` | an agent call that would change a file and would break a contract statement the owner signed in the zone file beside the protected names and Context Cloud found to hold (zone_contract breaks), or whose effect on one the zone information point cannot read (zone_contract unknown), with none of the earlier refusals holding, under every starter policy; escalated and not run |
 <!-- causes:end -->

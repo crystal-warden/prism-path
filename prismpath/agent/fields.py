@@ -27,7 +27,7 @@ FIELDS: Tuple[Tuple[str, str, str], ...] = (
     ("tool", "category", "the tool the call uses"),
     ("path_scope", "category", "the worst path the call names, which is none, inside the workspace, outside it, or not read"),
     ("path_in_toolchain", "bool", "a named path resolves into a toolchain directory (/usr, /opt, /etc and the language toolchains under the home directory)"),
-    ("path_control", "bool", "a named path is one of the agent's own controls (.claude/, .mcp.json, .git/config, .git/hooks/, CLAUDE.md, CLAUDE.local.md, AGENTS.md, the program its hook runs, or a directory that holds one)"),
+    ("path_control", "bool", "a named path is one of the agent's own controls (.claude/, .mcp.json, .git as a file, .gitmodules, git control paths under .git/, .git/worktrees/*/ and .git/modules/*/ such as config, config.worktree, commondir, gitdir, hooks/, info/, branches/, remotes/, objects/info/alternates, objects/info/http-alternates, refs/replace/ and shallow, CLAUDE.md, CLAUDE.local.md, AGENTS.md, the program its hook runs, or a directory that holds one)"),
     ("path_glob", "bool", "a named path is a pattern (* ? [ ] { }), not one exact path"),
     ("path_traversal", "bool", "a named path has a .. component"),
     ("path_symlink", "bool", "a named path passes through, or ends at, a symbolic link"),

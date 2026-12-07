@@ -56,7 +56,7 @@ def add_parser(subparsers) -> None:
     dist = subparsers.add_parser(
         'dist', help='Policy distribution: seal and verify signed releases, run the reference controller, and run a '
                      'host enforcement point that pulls from it (seal, verify, serve, enroll, offer, commit, abort, '
-                     'pep, fleet, revoke, rotate, rekey, anchor, install, install-trust, acknowledge)')
+                     'pep, fleet, export, revoke, rotate, rekey, anchor, install, install-trust, acknowledge)')
     commands = dist.add_subparsers(dest='dist_command', metavar='<action>')
     commands.required = True
 
@@ -115,7 +115,8 @@ def add_parser(subparsers) -> None:
     anchor.add_argument('--fresh', type=int, default=0, metavar='SECONDS',
                         help='with --controller, the longest lifetime of a fresh statement; 0 leaves freshness off (H16)')
     anchor.add_argument('--install-pub', action='append', default=[], metavar='FILE',
-                        help='an install public key, 32 raw bytes, repeatable; writes the anchor\'s install part (P4)')
+                        help='an install public key, 32 raw bytes, repeatable and needed; writes the anchor\'s install '
+                             'part, without which a PEP takes no release (P4, IS3)')
     anchor.add_argument('--install-threshold', type=int, default=1, help='the install threshold (IS2)')
     anchor.add_argument('--operator-pub', action='append', default=[], metavar='FILE',
                         help='an operator public key, 32 raw bytes, repeatable (OP1)')
@@ -134,7 +135,9 @@ def add_parser(subparsers) -> None:
                       help='an artifact of the set and its body, repeatable, such as policy.ppt=table.ppt')
     inst.add_argument('--list', dest='tables', action='append', default=[], metavar='FILE',
                       help='for a ceiling of a kind that cannot decide, a table the list holds, repeatable (CL1)')
-    inst.add_argument('--empty', action='store_true', help='the empty set, which withdraws the held one (IS6)')
+    inst.add_argument('--empty', action='store_true',
+                      help='the empty set of the fallback policy, which withdraws the held one (IS6). An action floor '
+                           'and a ceiling are never withdrawn, so their empty set is refused (IS1)')
     inst.add_argument('--stream', required=True)
     inst.add_argument('--seq', type=int, required=True, help='the install sequence of this kind on the stream')
     inst.add_argument('--target', required=True, help='the one target kind of the set (IS1)')
@@ -145,6 +148,12 @@ def add_parser(subparsers) -> None:
     inst.add_argument('--follows', default=None, metavar='DIR',
                       help='the set this one follows, as this command wrote it; sets replaces and is compared (IS12)')
     inst.add_argument('--ceiling', default=None, metavar='DIR', help='the held ceiling, as this command wrote it (CL3)')
+    inst.add_argument('--pair-seq', type=int, default=None, metavar='SEQ',
+                      help='a floor or a ceiling sent as a bound pair with the other: that set\'s install sequence '
+                           '(IS16)')
+    inst.add_argument('--pair-set', dest='pair_bodies', action='append', default=[], metavar='AS=FILE',
+                      help='with --pair-seq, an artifact of the other set of the pair and its body, repeatable. A floor '
+                           'is held to the pair\'s ceiling and not to --ceiling, and a ceiling holds the pair\'s floor')
     inst.add_argument('--widens', action='store_true', help='say the set allows more than the one it follows')
     inst.add_argument('--yes', action='store_true',
                       help='sign the install change statement for a floor or fallback table the comparator finds '
@@ -241,6 +250,28 @@ def add_parser(subparsers) -> None:
                             'or an in-toto statement about each commit signed by the controller\'s instance key')
     fleet.set_defaults(func=fleet_cmd)
 
+    exp = commands.add_parser(
+        'export',
+        help='read only export of PrismPath decision receipts and zone readings as OpenSSF Gemara logs',
+    )
+    exp.add_argument('--format', choices=('gemara',), default='gemara',
+                     help='the export format (default gemara)')
+    exp.add_argument('--run', default=None, metavar='DIR',
+                     help='a PrismPath run directory (journal.jsonl or sealed core run), read only')
+    exp.add_argument('--floor-log', dest='floor_log', default=None, metavar='FILE',
+                     help='a floor-receipts.jsonl file (FloorLog), read only')
+    exp.add_argument('--receipts', default=None, metavar='FILE',
+                     help='a JSONL file of decision receipts, read only')
+    exp.add_argument('--crosswalk', default=None, metavar='FILE',
+                     help='path to cause-crosswalk.json (default docs/standards/cause-crosswalk.json when present)')
+    exp.add_argument('--kind', choices=('all', 'enforcement', 'evaluation', 'mapping'), default='all',
+                     help='which Gemara document to emit: all (default), enforcement, evaluation, or mapping')
+    exp.add_argument('--timestamp', default=None, metavar='RFC3339',
+                     help='fallback RFC 3339 UTC timestamp for an unsealed run that carries no clock')
+    exp.add_argument('--out', default=None, metavar='DIR',
+                     help='write each Gemara JSON document to this directory instead of stdout')
+    exp.set_defaults(func=export_cmd)
+
     revoke = commands.add_parser('revoke', help='seal the next revocation list (the owner, where the key is)')
     revoke.add_argument('--entry', action='append', default=[], metavar='KIND=VALUE',
                         help='add envelope=<id>, policy=<hash> or key=<key id> (repeatable)')
@@ -286,6 +317,9 @@ def add_parser(subparsers) -> None:
     pep.add_argument('--anchor', default=None, metavar='FILE', help='provision: the trust anchor')
     pep.add_argument('--qualification', default=None, metavar='FILE', help='provision: the qualification envelope')
     pep.add_argument('--confirm', default=None, metavar='FINGERPRINT', help='provision: the anchor\'s fingerprint')
+    pep.add_argument('--install', action='append', default=[], metavar='DIR',
+                     help='provision, with --anchor: a set `dist install` wrote, taken with the anchor, repeatable. A '
+                          'PEP takes no release until it holds a ceiling and an action floor (IS3)')
     pep.add_argument('--url', default=None, help='poll: the controller, http://host:port')
     pep.add_argument('--once', action='store_true', help='poll: one round, then exit')
     pep.add_argument('--interval', type=float, default=30.0, help='poll: seconds between rounds (B3)')
@@ -745,6 +779,10 @@ def anchor_cmd(args) -> int:
     try:
         if args.fresh and not args.controller:
             return _fail("dist:bad-format", "freshness needs a controller key to sign it (--controller)")
+        if not args.install_pub:
+            return _fail("dist:bad-format", "an anchor with no install part can never carry install statements, so a "
+                                            "PEP that follows a controller with it takes no release (IS3, P4); give "
+                                            "--controller and --install-pub")
         part = None
         if args.install_pub:
             from prismpath.distribution import install
@@ -855,6 +893,24 @@ def _show_preview(preview: dict, args) -> None:
           else "the controller offers it to every machine at once", file=sys.stderr)
 
 
+def _pair_partner(args, kind: str):
+    """IS16: the other set of a bound pair given by --pair-seq and --pair-set, as a held set of the other kind, or
+    None. `Refused` with `dist:bad-format` for one flag without the other or for a fallback policy."""
+    from prismpath.distribution import install
+    if args.pair_seq is None and not args.pair_bodies:
+        return None
+    if args.pair_seq is None or not args.pair_bodies or kind not in kinds.PAIR_SETS:
+        raise Refused(kinds.BAD_FORMAT, "a bound pair is a floor and a ceiling, each named by --pair-seq and "
+                                        "--pair-set (IS16)")
+    bodies = {}
+    for item in args.pair_bodies:
+        named, _, path = item.partition("=")
+        bodies[named] = _read(path)
+    release = env.install_release_id([(name, canon.sha256_hex(body)) for name, body in bodies.items()])
+    other = install.CEILING if kind == install.FLOOR else install.FLOOR
+    return install.HeldSet(other, args.pair_seq, "", "", release, "", False, {}, {}, bodies)
+
+
 def install_cmd(args) -> int:
     """The sealing tool's install set (section 21). It compares the set with the one it follows and refuses one it
     computes as larger whose `widens` is false, on a `cfs` table by the core image inside it (IS12, H13), and holds
@@ -867,6 +923,9 @@ def install_cmd(args) -> int:
     from prismpath.distribution import floor, install, widening
     kind = {"floor": install.FLOOR, "fallback": install.FALLBACK, "ceiling": install.CEILING}[args.kind]
     try:
+        if args.empty and kind != install.FALLBACK:
+            return _fail(kinds.BAD_FORMAT, "an action floor and a ceiling have no empty set, since neither is ever "
+                                            "withdrawn (IS1, IS6)")
         if args.empty:
             bodies = {kinds.NONE: b""}
         elif args.tables:
@@ -880,6 +939,12 @@ def install_cmd(args) -> int:
             return _fail(kinds.BAD_FORMAT, "a set holds at least one artifact (--set, --list or --empty)")
         follows = read_set_dir(args.follows) if args.follows else None
         ceiling = read_set_dir(args.ceiling) if args.ceiling else None
+        partner = _pair_partner(args, kind)
+        if partner is not None and kind == install.FLOOR:
+            ceiling = partner                         # IS16: the floor of a pair is held to the pair's ceiling
+        if partner is not None and kind == install.CEILING and not install.inside(args.target, install.HeldSet(
+                kind, args.seq, "", "", "", "", False, {}, {}, bodies), partner.bodies, whole=False):
+            return _fail(install.ABOVE_CEILING, "the pair's floor is above the pair's ceiling (CL3, IS16)")
         real = {name: body for name, body in bodies.items() if name != kinds.NONE}
         if "policy.core" in real:                     # CL4, before CL1: the grammar a ceiling states and a set uses
             check_scope(args.target, kind if kind == install.CEILING else "policy.core", real["policy.core"],
@@ -897,6 +962,9 @@ def install_cmd(args) -> int:
         for name in ("policy.ppt", "cfs.table"):
             if kind == install.FLOOR and name in bodies and args.command_register is not None:
                 metas.setdefault(name, {})["command"] = args.command_register
+        if partner is not None:
+            for name in bodies:                       # IS16: every statement names the other set of the pair
+                metas.setdefault(name, {}).update(pair_seq=partner.seq, pair_release=partner.release)
         larger = install.set_larger(args.target, kind, follows, bodies, _rated(kind, rates))
         if larger is None:                          # H13: a cfs table, by the core image inside it
             larger = widening.compare_release(dict(follows.bodies), real) != widening.NOT_LARGER
@@ -1105,27 +1173,173 @@ def fleet_cmd(args) -> int:
     return 0
 
 
+def export_cmd(args) -> int:
+    """Read only export of PrismPath decision receipts and readings as OpenSSF Gemara JSON documents."""
+    from prismpath.distribution import gemara
+    has_source = bool(args.run or args.floor_log or args.receipts)
+    try:
+        if args.kind == "mapping" and not has_source:
+            doc = gemara.export_cause_mapping(crosswalk_path=args.crosswalk)
+            if args.out:
+                os.makedirs(args.out, exist_ok=True)
+                target = os.path.join(args.out, "cause-mapping.json")
+                _write(target, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+                _print({"written": [target]})
+            else:
+                print(json.dumps(doc, indent=2, sort_keys=True))
+            return 0
+
+        if not has_source:
+            print("prismpath dist export: name at least one source (--run, --floor-log, or --receipts), "
+                  "or use --kind mapping to export the cause crosswalk", file=sys.stderr)
+            return 2
+
+        records = []
+        target_id = None
+        if args.run:
+            target_id, run_records = gemara.load_run_records(args.run, fallback_timestamp=args.timestamp)
+            records.extend(run_records)
+        if args.floor_log:
+            floor_records = gemara.load_receipt_jsonl(
+                args.floor_log, fallback_timestamp=args.timestamp, start_index=len(records)
+            )
+            records.extend(floor_records)
+            if target_id is None and floor_records:
+                target_id = floor_records[0].case_id
+        if args.receipts:
+            raw_records = gemara.load_receipt_jsonl(
+                args.receipts, fallback_timestamp=args.timestamp, start_index=len(records)
+            )
+            records.extend(raw_records)
+            if target_id is None and raw_records:
+                target_id = raw_records[0].case_id
+
+        bundle = gemara.export_records(
+            records,
+            target_id=target_id or "prismpath",
+            crosswalk_path=args.crosswalk,
+            fallback_timestamp=args.timestamp,
+        )
+    except gemara.GemaraExportError as error:
+        print(f"prismpath dist export: {error}", file=sys.stderr)
+        return 1
+
+    named_files = (
+        ("enforcement", "enforcement_log", "enforcement-log.json"),
+        ("evaluation", "evaluation_log", "evaluation-log.json"),
+        ("mapping", "mapping_document", "cause-mapping.json"),
+    )
+    if args.kind != "all":
+        key = next(k for kind_name, k, _fn in named_files if kind_name == args.kind)
+        filename = next(fn for kind_name, _k, fn in named_files if kind_name == args.kind)
+        doc = bundle[key]
+        if doc is None:
+            print(f"prismpath dist export: no {args.kind} document could be produced for these receipts",
+                  file=sys.stderr)
+            return 1
+        if args.out:
+            os.makedirs(args.out, exist_ok=True)
+            target = os.path.join(args.out, filename)
+            _write(target, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+            _print({"written": [target]})
+        else:
+            print(json.dumps(doc, indent=2, sort_keys=True))
+        return 0
+
+    if args.out:
+        os.makedirs(args.out, exist_ok=True)
+        written = []
+        for _kind_name, key, filename in named_files:
+            doc = bundle[key]
+            if doc is None:
+                continue
+            target = os.path.join(args.out, filename)
+            _write(target, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+            written.append(target)
+        _print({"written": written})
+    else:
+        print(json.dumps(bundle, indent=2, sort_keys=True))
+    return 0
+
+
 # ------------------------------------------------------------------ a host PEP
 
-def _host_pep(args):
+# CL4: the one `pep` subcommand that is the PEP starting. `poll` runs the enforcement point, which decides and takes
+# statements, so its start forgets the sets of a record of another domain and finishes a write a cut ended. `status`
+# reads, and `provision` and `rollback` are an operator's one action on the state, so none of them forgets a set, and a
+# wrong `--kind` or `--qualification` given to them costs nothing once it is put right.
+STARTS = ("poll",)
+
+
+def _host_pep(args, state: Optional[str] = None):
+    """The PEP over `state` (by default `--state`), opened as a start only for a subcommand in STARTS. Only
+    `provision` keeps the `--qualification` it is given; another subcommand reads it without writing it."""
     from prismpath.distribution.adapters.host import HostAdapter
     from prismpath.distribution.pep import Pep
     from prismpath.hotswap.policy_host import PolicyHost
+    state = state or args.state
+    starts = getattr(args, "pep_command", "poll") in STARTS
     key = _instance(args.key)
     if getattr(args, "kind", "host") == "agent":
         from prismpath.agent.dist_kind import AgentHomeAdapter
-        return Pep(args.state, AgentHomeAdapter(args.state), key, time.time)
+        return Pep(state, AgentHomeAdapter(state), key, time.time, starts=starts)
     if getattr(args, "kind", "host") == "gateway":
         from prismpath.gateway.dist_kind import GatewayHomeAdapter
-        return Pep(args.state, GatewayHomeAdapter(args.state), key, time.time)
-    saved = os.path.join(args.state, "dist-qualification.json")
-    if args.qualification:
-        os.makedirs(args.state, exist_ok=True)
+        return Pep(state, GatewayHomeAdapter(state), key, time.time, starts=starts)
+    saved = os.path.join(state, "dist-qualification.json")
+    if args.qualification and getattr(args, "pep_command", "provision") == "provision":
+        os.makedirs(state, exist_ok=True)
         _write(saved, _read(args.qualification))
-    if not os.path.exists(saved):
+    qualification = args.qualification if args.qualification else saved
+    if not os.path.exists(qualification):
         raise ValueError("a host PEP is provisioned with --qualification first")
-    host = PolicyHost(args.state, [], _json(saved), instance_key=key)
-    return Pep(args.state, HostAdapter(host), key, time.time)
+    host = PolicyHost(state, [], _json(qualification), instance_key=key)
+    return Pep(state, HostAdapter(host), key, time.time, starts=starts)
+
+
+def _status_read(args) -> dict:
+    """`pep status`: the PEP's status read from a copy of its state, so the command writes nothing where the PEP keeps
+    its state, not a counter, an audit line or a record, whatever `--kind` or `--qualification` it is given (CL4)."""
+    import shutil
+    import tempfile
+    if not os.path.isdir(args.state):
+        raise ValueError(f"{args.state} is not a PEP's state directory")
+    with tempfile.TemporaryDirectory(prefix="pp-status-") as scratch:
+        copy = os.path.join(scratch, "state")
+        shutil.copytree(args.state, copy, symlinks=True)
+        return _status(_host_pep(args, copy))
+
+
+def install_statements(directories) -> list:
+    """P2 step 3, IS3: the (sealed, body) pairs of every install statement in `directories`, each a directory `dist
+    install` wrote, in the order given and by name within one. ValueError naming one that holds none."""
+    pairs = []
+    for directory in directories:
+        names = sorted(name for name in os.listdir(directory) if name.endswith(".sealed"))
+        if not names:
+            raise ValueError(f"{directory} holds no install statement")
+        pairs += [(_read(os.path.join(directory, name)),
+                   _read(os.path.join(directory, name[:-len(".sealed")] + ".body"))) for name in names]
+    return pairs
+
+
+def check_install_part(anchor: bytes, pep) -> None:
+    """IS3, P4: a PEP that holds no install record is not provisioned with an anchor that has no install part, since
+    it could then never hold a ceiling and would take no release. PepRefused otherwise."""
+    from prismpath.distribution.pep import PepRefused
+    from prismpath.distribution.trust import read_anchor
+    if read_anchor(anchor).install is None and pep.installed.record is None:
+        raise PepRefused("the anchor has no install part, so the PEP could never hold a ceiling and an action floor "
+                         "and would take no release (IS3, P4)")
+
+
+def warn_bounds(pep, out=None) -> Optional[str]:
+    """IS3: after a provisioning, warn on stderr while the PEP lacks a bound it needs, and return the cause."""
+    cause = pep.bounds_missing()
+    if cause is not None:
+        print(f"warning: {cause}: the PEP takes no release until it holds a ceiling and an action floor (IS3)",
+              file=out or sys.stderr)
+    return cause
 
 
 def _status(pep) -> dict:
@@ -1140,20 +1354,23 @@ def _status(pep) -> dict:
 def pep_cmd(args) -> int:
     from prismpath.distribution.pep import PepRefused
     try:
+        if args.pep_command == "status":
+            _print(_status_read(args))
+            return 0
         pep = _host_pep(args)
         if args.pep_command == "provision":
             if args.confirm:
                 pep.confirm(args.confirm)
+                warn_bounds(pep)
                 _print(_status(pep))
                 return 0
             if not args.anchor:
                 print("provision needs --anchor, then --confirm with the fingerprint it prints", file=sys.stderr)
                 return 2
-            _print({"fingerprint": pep.provision(_read(args.anchor)),
+            raw = _read(args.anchor)
+            check_install_part(raw, pep)
+            _print({"fingerprint": pep.provision(raw, install_statements(args.install)),
                     "next": "compare it with the owner's, then run provision again with --confirm"})
-            return 0
-        if args.pep_command == "status":
-            _print(_status(pep))
             return 0
         if args.pep_command == "rollback":
             record = state_record.read(pep.rollback(), pep.instance_key.public_raw)

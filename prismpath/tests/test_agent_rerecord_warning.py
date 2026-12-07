@@ -105,7 +105,7 @@ def test_a_starter_from_before_the_zone_rule_is_named_and_has_no_zone_field(path
 def test_a_starter_from_before_the_contract_rule_is_named_and_has_no_contract_field(path):
     image = _image(path)
     name, what = older_starter_of(image)
-    assert name == path.name.split("-")[0] and "before the contract rule (cause 173" in what
+    assert name == path.name.split("-")[0] and "before the contract rule (cause 174" in what
     assert older_date(image) == "2026-12-06"
     assert "zone_contract" not in Policy(image).doc["fields"] and "zone_reach" in Policy(image).doc["fields"]
     assert control_check(image) == {"refuses_control_changes": True}

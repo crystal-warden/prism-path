@@ -281,9 +281,10 @@ def reading_domain():
 
 
 def categories() -> frozenset:
-    """CL4: the category fields of the domain a gateway PEP is built with, the fields its reading gives."""
+    """CL4: the category fields of the domain a gateway PEP is built with, the fields its reading gives, with the
+    `workload` it gives when it reads the identity kinds (ID6), so a ceiling can state it."""
     from prismpath.gateway import reading
-    return frozenset(reading.FIELDS)
+    return frozenset(reading.WORKLOAD_FIELDS)
 
 
 def compile_checks(image: bytes, values, points=()) -> list:

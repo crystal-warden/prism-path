@@ -576,7 +576,23 @@ written `refuse_<code>`) is a flow and parses as one.
 (`prismpath/agent/target.py`): every value a rule names is inside its field's reading domain, every
 declared field is one the agent's classifier reads with the kind it gives it, the required fields are
 declared, every change to a control file and every connection but the model's API is refused, and a
-sandbox profile can be built. docs/guides/writing-agent-rules.md lists the fields and their values.
+sandbox profile can be built. The control files are `.claude/`, `.mcp.json`, `CLAUDE.md`, `CLAUDE.local.md` and
+`AGENTS.md` at any depth, the installed hook program, the directories and interpreter file the hook's own code loads
+from (the `prismpath` package directory it imports from, `sys.prefix`, every site-packages directory of the interpreter
+running the hook, and the interpreter file, wherever they live), the zone index paths, every path inside the PrismPath
+home the hook runs from (wherever that home lies), and the git control paths that change
+which repository, common directory, configuration, object store, hooks, remotes or ancestry git uses (`.git` as a
+file, `.gitmodules`, and `config`, `config.worktree`, `commondir`, `gitdir`, `hooks/`, `info/`, `branches/`,
+`remotes/`, `objects/info/alternates`, `objects/info/http-alternates`, `refs/replace/` and `shallow` under `.git/`,
+`.git/worktrees/*/` and `.git/modules/*/`), while ordinary git data (`objects/`, `refs/`, `index`, `HEAD`, `logs/`)
+stays writable. Every path inside the PrismPath home (including `authority.key`, `instance.key` and any private key
+file the home holds, and hard links to them) is also treated as outside the workspace, so reads of key material and
+writes into the home are refused even if the home lies inside the workspace. The PrismPath home and the hook's own
+code must stay outside the workspace: `prismpath agent init` refuses to create a home or install a hook pointing at
+code inside a workspace, `prismpath agent run` refuses to launch before looking for its tools when the home or any
+hook code path lies inside the workspace or the workspace lies inside one of them and never binds the home read write,
+and `prismpath agent doctor` reports an overlap as a failure naming both paths. docs/guides/writing-agent-rules.md lists
+the fields and their values.
 `--target gateway` runs the gateway's checks (`prismpath/gateway/target.py`): the declared fields are the seven fields
 of the HTTP reading, with `workload` when the policy reads it, each of the kind the reading gives it, every value a rule
 names is one of the reading's classes, and a category that lists values lists the reading's own. `--target cfs` runs the
@@ -766,7 +782,7 @@ Normatively, as follows.
     binding of a def, class or import, an import in a class body, an assignment expression, or a store into a module
     or class, for `no_rebinding`), `unknown` for one the point cannot read for it or when the statements' state cannot
     be had, else `none`, and `none` whenever the zone file holds no contract. The starters ask about `breaks` and
-    `unknown` with cause 173 (`agent:zone-contract-asked`), and the journal line names each statement's state, use and
+    `unknown` with cause 174 (`agent:zone-contract-asked`), and the journal line names each statement's state, use and
     witness (`zone_contracts`).
 
   It reads `unknown` on every error, a missing or stale index, an untrusted program
@@ -925,7 +941,11 @@ image sealed is the compiled image, never the image file's bytes.
   `--artifact`, `--body`, `--stream`, `--seq`, `--target`, `--not-before`, `--expires`, `--release`, `--policy`,
   `--replaces`, `--widens`, `--yes`, `--meta`, `--qualification` and `--ceiling` each exit 2.
 
-**An agent home recorded from a manifest.** `prismpath agent init --policy NAME.policy.md` records a manifest in a home
+**An agent home recorded from a manifest.** An agent home (the directory holding `authority.key`, `instance.key`, the
+recorded policy, the zone file and `runs/`) must live outside any agent workspace: `prismpath agent init` refuses to
+create a home inside a workspace, `prismpath agent run` refuses to launch when the home and workspace overlap and never
+binds the home read write, `prismpath agent doctor` reports an overlap as a failure with the same message, and the hook
+treats every path inside the home it runs from as a control path and outside the workspace. `prismpath agent init --policy NAME.policy.md` records a manifest in a home
 that holds its own authority key. The manifest and every file it names are copied into the home's `manifest/`
 directory, the copy is signed there with the home's authority key at the version `policy.seq` (the owner of such a home
 is its authority, as `init` already attests the image it records), and the copy is held to the release check with the

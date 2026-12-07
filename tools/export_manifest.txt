@@ -62,6 +62,7 @@ prismpath-hotswap-rs/src/root_statement.rs
 prismpath-hotswap-rs/tests/common/dist.rs
 prismpath-hotswap-rs/tests/common/install.rs
 prismpath-hotswap-rs/tests/common/mod.rs
+prismpath-hotswap-rs/tests/explore_replay.rs
 prismpath-hotswap-rs/tests/fixtures/distribution.json
 prismpath-hotswap-rs/tests/fixtures/host_trace.json
 prismpath-hotswap-rs/tests/fixtures/hotswap.json
@@ -291,6 +292,7 @@ prismpath/distribution/envelope.py
 prismpath/distribution/export.py
 prismpath/distribution/floor.py
 prismpath/distribution/frames.py
+prismpath/distribution/gemara.py
 prismpath/distribution/heartbeat.py
 prismpath/distribution/http.py
 prismpath/distribution/install.py
@@ -712,6 +714,7 @@ prismpath/telemetry/wire.py
 prismpath/telemetry/zeckendorf.py
 prismpath/tests/__init__.py
 prismpath/tests/_dist.py
+prismpath/tests/_explore.py
 prismpath/tests/_repo.py
 prismpath/tests/_sandbox_probes.py
 prismpath/tests/distribution_open_cases.json
@@ -809,6 +812,9 @@ prismpath/tests/test_agent_decider.py
 prismpath/tests/test_agent_doctor.py
 prismpath/tests/test_agent_egress.py
 prismpath/tests/test_agent_fields.py
+prismpath/tests/test_agent_git_control_files.py
+prismpath/tests/test_agent_home_outside_workspace.py
+prismpath/tests/test_agent_hook_code_outside_workspace.py
 prismpath/tests/test_agent_launcher.py
 prismpath/tests/test_agent_mcp_proxy.py
 prismpath/tests/test_agent_nested.py
@@ -875,10 +881,12 @@ prismpath/tests/test_distribution_corpus.py
 prismpath/tests/test_distribution_crash.py
 prismpath/tests/test_distribution_end_to_end.py
 prismpath/tests/test_distribution_envelope.py
+prismpath/tests/test_distribution_explore.py
 prismpath/tests/test_distribution_export.py
 prismpath/tests/test_distribution_floor.py
 prismpath/tests/test_distribution_frames.py
 prismpath/tests/test_distribution_gateway.py
+prismpath/tests/test_distribution_gemara.py
 prismpath/tests/test_distribution_hatches.py
 prismpath/tests/test_distribution_heartbeat.py
 prismpath/tests/test_distribution_http.py
@@ -1028,6 +1036,7 @@ prismpath/tests/test_rust_conformance.py
 prismpath/tests/test_safety_vectors.py
 prismpath/tests/test_sandbox.py
 prismpath/tests/test_sandbox_adversary.py
+prismpath/tests/test_sandbox_envleak.py
 prismpath/tests/test_sandbox_exec.py
 prismpath/tests/test_sandbox_hook.py
 prismpath/tests/test_sandbox_net.py

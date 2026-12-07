@@ -8,7 +8,7 @@ policy.targets: agent
 policy.rules: agent_default.rules.md
 policy.rules_sha256: 7c8c3bb86f544322069066d383189883d37cf931da271f97cf8c9c63f3ac40ff
 policy.image: agent_default.core.json
-policy.image_sha256: 6f748fc1388fed6f83b6c7e337019fb01145f89ff79167221f33a5c534e0d4e9
+policy.image_sha256: 0c92bccd88e1f485fc2cc97e317798fa2e0be87e4bc889a828855720cc34068f
 policy.widens: yes
 policy.valid_days: 90
 policy.cc_required_certainty: likely

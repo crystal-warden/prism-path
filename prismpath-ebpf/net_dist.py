@@ -173,10 +173,10 @@ def edge_table(bodies: Optional[Mapping[str, bytes]], floor: Optional[Sequence[i
 def held_floor(state_dir, copy: Optional[str] = None, *, domain: str):
     """The action floor the PEP over `state_dir` holds, read as a start reads it (IS10), or None when it holds none or
     its install record is lost or of another domain than `domain`, the hash of the one the edge is built with (P4,
-    CL4)."""
+    CL4), and while the PEP holds no ceiling and does not know one is lost, since a floor alone allows nothing (IS3)."""
     from prismpath.distribution import install
     installed = install.load_installed(os.path.join(str(state_dir), "dist"), "xdp", copy, domain=domain)
-    if installed.record is None or installed.record_lost:
+    if installed.record is None or installed.record_lost or not installed.ceiling_bound:
         return None
     return installed.held(install.FLOOR)
 

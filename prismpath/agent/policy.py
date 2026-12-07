@@ -112,13 +112,13 @@ OLDER_STARTERS = {
     # The four recorded by `init` from the zone rule until the contract rule shipped. They read every field of
     # classifier version 3 but have no `zone_contract` field, so a change that would break a contract statement the
     # owner signed in the zone file is not asked about with its own cause.
-    "89bf2fa786fb0b80": ("default", "the agent_default from before the contract rule (cause 173), which does not ask "
+    "89bf2fa786fb0b80": ("default", "the agent_default from before the contract rule (cause 174), which does not ask "
                                     "about a change that would break a contract statement the owner signed"),
-    "f9f2f086b2e7bbf3": ("review", "the agent_review from before the contract rule (cause 173), which does not ask "
+    "f9f2f086b2e7bbf3": ("review", "the agent_review from before the contract rule (cause 174), which does not ask "
                                    "about a change that would break a contract statement the owner signed"),
-    "2c549ba28d366228": ("strict", "the agent_rules from before the contract rule (cause 173), which does not ask "
+    "2c549ba28d366228": ("strict", "the agent_rules from before the contract rule (cause 174), which does not ask "
                                    "about a change that would break a contract statement the owner signed"),
-    "0348bd85473386cc": ("session", "the agent_session from before the contract rule (cause 173), which does not ask "
+    "0348bd85473386cc": ("session", "the agent_session from before the contract rule (cause 174), which does not ask "
                                     "about a change that would break a contract statement the owner signed"),
 }
 RULE_DATE = "2026-11-19"          # the day the control-file rule shipped: the first four older images are "from before" it

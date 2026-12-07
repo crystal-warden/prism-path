@@ -81,7 +81,7 @@ def test_every_case_names_its_inputs_and_one_result():
         assert set(entry) == {"case", "name", "runs_on", "kind", "active_policy", "active_table", "table", "sealed",
                               "statement", "expect"}
     for entry in CORPUS["commits"]:
-        assert set(entry) == {"case", "name", "runs_on", "kind", "now", "steps", "expect"}
+        assert set(entry) == {"case", "name", "runs_on", "kind", "now", "anchor", "steps", "expect"}
         assert set(entry["expect"]) == {"cause", "active_seq"}
         assert all(step["op"] in ("stage", "commit") for step in entry["steps"])
     for entry in CORPUS["frames"]:

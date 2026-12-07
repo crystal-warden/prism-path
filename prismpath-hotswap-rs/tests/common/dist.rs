@@ -2,12 +2,15 @@
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
 //! What the Rust enforcement point tests share, `prismpath/tests/_dist.py` in Rust: the corpus generator's
 //! fixed keys, times and image, read from the shipped corpus so nothing here runs the generator, a signer that
-//! seals releases and trust statements, and a provisioned host PEP over a scratch directory.
+//! seals releases and trust statements, and a provisioned host PEP over a scratch directory. A PEP takes no release
+//! until it holds its bounds (IS3), so a point is provisioned from a `/2` anchor whose install part names the key BK
+//! and with a ceiling listing every table a test stages, which a host built with no layout needs alone.
 #![allow(dead_code)]
 
 use super::common::Scratch;
 use ed25519_dalek::SigningKey;
 use prismpath_hotswap_rs::dist::envelope::{self as env, EnvelopeDoc};
+use prismpath_hotswap_rs::dist::install::{self, AsName};
 use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, PepError, REFUSE};
 use prismpath_hotswap_rs::dist::state_record::{self, StateRecord};
 use prismpath_hotswap_rs::dist::statement::{self as statements, Statement};
@@ -81,6 +84,63 @@ pub fn image_meta() -> Value {
 
 pub fn release_of(body: &[u8]) -> Hex64 {
     env::release_id(&[(ArtifactKind::PolicyPpt, h(body))]).unwrap()
+}
+
+// ------------------------------------------------------------------ the bounds a point is provisioned with (IS3)
+
+/// The install key of a point provisioned with its bounds.
+pub const BOUND_KEYS: [&str; 1] = ["BK"];
+
+/// IS3, CL1: the tables the ceiling of a bounded point lists, every `image(n)` a test stages.
+pub fn bound_tables() -> Vec<Vec<u8>> {
+    (0..=20).chain([25, 50, 99, 100]).map(image).collect()
+}
+
+/// The domain the test host is built with (P4, CL4).
+pub fn bound_domain() -> Hex64 {
+    install::domain_sha256(Some(&qualification()))
+}
+
+/// The install part of a bounded point's anchor: BK at threshold 1, no operators, install trust sequence 0.
+pub fn bound_part() -> install::AnchorPart {
+    install::anchor_part(&[public(BOUND_KEYS[0])], 1, &[], 0, &bound_domain())
+}
+
+/// IS3: the ceiling a bounded point on `stream` is provisioned with, a policy list of `bound_tables` at install
+/// sequence 1 signed by BK, as the (sealed, body) pairs provisioning brings.
+pub fn bound_sets_on(stream: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let tables = bound_tables();
+    let refs: Vec<&[u8]> = tables.iter().map(Vec::as_slice).collect();
+    let body = install::ceiling_body(&refs).unwrap();
+    let doc = EnvelopeDoc {
+        artifact: ArtifactKind::InstallCeiling,
+        body_sha256: Hex64::zero(),
+        body_size: 0,
+        encoding: Canon2Tag,
+        expires: 0,
+        format: DistFormat,
+        meta: canon2::from_json(&json!({"as": "policy.list"})).unwrap(),
+        not_before: NOT_BEFORE,
+        policy_sha256: h(&body),
+        release: install::install_release_id(&[(AsName::PolicyList, h(&body))]).unwrap(),
+        replaces: MaybeHex64::default(),
+        seq: 1,
+        stream: stream.to_string(),
+        targets: vec![TargetKind::Host].into_iter().collect(),
+        widens: true,
+    };
+    vec![(env::seal(&env::build(doc, &body).unwrap(), &[test_key(BOUND_KEYS[0])]).unwrap(), body)]
+}
+
+pub fn bound_sets() -> Vec<(Vec<u8>, Vec<u8>)> {
+    bound_sets_on(STREAM)
+}
+
+/// Whether `anchor` is a bounded point's, a `/2` anchor whose install part names BK alone, and the stream it names.
+fn bounded_stream(anchor: &[u8]) -> Option<String> {
+    let read = prismpath_hotswap_rs::dist::trust::read_anchor(anchor).ok()?;
+    let part = read.install.as_ref()?;
+    (part.keys.len() == 1 && part.keys.contains_key(&key_id(BOUND_KEYS[0]))).then(|| read.stream.as_str().to_string())
 }
 
 /// What `seal` writes besides the body, each defaulting to a one artifact `policy.ppt` release at seq 1 that
@@ -325,8 +385,15 @@ impl Point {
         Point::with(tag, test_key("I"), &["A"], REFUSE).unwrap()
     }
 
+    /// A host PEP provisioned from a `/1` anchor trusting `authorities`, which names no controller key and has no
+    /// install part, so it holds no bounds and takes no release (IS3).
+    pub fn first_form(tag: &str, authorities: &[&'static str]) -> Point {
+        Point::anchored(tag, test_key("I"), authorities, anchor_of(authorities), REFUSE, true).unwrap()
+    }
+
+    /// A bounded host PEP whose anchor trusts `authorities`, with the test key C as its controller key (IS3).
     pub fn with(tag: &str, key: SigningKey, authorities: &[&'static str], expiry: &'static str) -> Result<Point, PepError> {
-        Point::anchored(tag, key, authorities, anchor_of(authorities), expiry, true)
+        Point::anchored(tag, key, authorities, anchor2_of(authorities, "C", 0), expiry, true)
     }
 
     /// A host PEP provisioned from a `/2` anchor whose controller key is the test key `controller`, with `fresh`
@@ -347,6 +414,13 @@ impl Point {
         let now = Rc::new(Cell::new(NOW));
         let pep = open_anchored(&scratch.join("host"), &now, &key, Some(&anchor), expiry, has_clock)?;
         Ok(Point { scratch, now, key, authorities: authorities.to_vec(), expiry, has_clock, anchor, pep })
+    }
+
+    /// A host PEP for a `commits` entry of the corpus, provisioned from the entry's own anchor, whose install part
+    /// names the corpus install keys, so the entry's first step brings the ceiling (IS3).
+    pub fn for_entry(tag: &str, entry: &Value) -> Point {
+        let anchor = hex::decode(entry["anchor"].as_str().expect("a commits entry names its anchor")).unwrap();
+        Point::anchored(tag, test_key("I"), &["A"], anchor, REFUSE, true).unwrap()
     }
 
     pub fn state_dir(&self) -> PathBuf {
@@ -441,9 +515,16 @@ pub fn anchor2_of(authorities: &[&str], controller: &str, fresh: i64) -> Vec<u8>
     anchor2_on(authorities, controller, fresh, STREAM)
 }
 
+/// A bounded `/2` anchor on `stream`, its install part `bound_part` (IS3).
 pub fn anchor2_on(authorities: &[&str], controller: &str, fresh: i64, stream: &str) -> Vec<u8> {
     let keys: Vec<[u8; 32]> = authorities.iter().map(|name| public(name)).collect();
-    anchor2_bytes(&keys, TargetKind::Host, &Stream::try_from(stream).unwrap(), &public(controller), fresh, None).unwrap()
+    anchor2_bytes(&keys, TargetKind::Host, &Stream::try_from(stream).unwrap(), &public(controller), fresh, Some(bound_part())).unwrap()
+}
+
+/// A `/2` anchor with no install part, whose PEP can hold no bounds and so takes no release (IS3).
+pub fn anchor2_unbounded(authorities: &[&str], controller: &str, fresh: i64) -> Vec<u8> {
+    let keys: Vec<[u8; 32]> = authorities.iter().map(|name| public(name)).collect();
+    anchor2_bytes(&keys, TargetKind::Host, &Stream::try_from(STREAM).unwrap(), &public(controller), fresh, None).unwrap()
 }
 
 pub fn host_at(dir: &std::path::Path) -> PolicyHost {
@@ -455,7 +536,8 @@ pub fn clock_of(now: &Rc<Cell<i64>>) -> Box<dyn Fn() -> i64> {
     Box::new(move || now.get())
 }
 
-/// A host PEP over `dir`, provisioned with an anchor trusting `authorities` on its first open when `provision`.
+/// A bounded host PEP over `dir`, provisioned with an anchor trusting `authorities` on its first open when
+/// `provision`.
 pub fn open_pep(
     dir: &std::path::Path,
     now: &Rc<Cell<i64>>,
@@ -464,11 +546,12 @@ pub fn open_pep(
     expiry: &str,
     provision: bool,
 ) -> Result<Pep<HostAdapter>, PepError> {
-    let anchor = provision.then(|| anchor_of(authorities));
+    let anchor = provision.then(|| anchor2_of(authorities, "C", 0));
     open_anchored(dir, now, key, anchor.as_deref(), expiry, true)
 }
 
-/// A host PEP over `dir`, provisioned with `anchor` on its first open when one is given.
+/// A host PEP over `dir`, provisioned with `anchor` on its first open when one is given, and with the bounds of
+/// `bound_sets_on` when the anchor is a bounded point's (IS3).
 pub fn open_anchored(
     dir: &std::path::Path,
     now: &Rc<Cell<i64>>,
@@ -480,7 +563,8 @@ pub fn open_anchored(
     let adapter = HostAdapter::new(host_at(dir));
     let mut pep = Pep::new(dir.to_str().unwrap(), adapter, key.clone(), clock_of(now), expiry, has_clock)?;
     if let Some(anchor) = anchor.filter(|_| !pep.is_provisioned()) {
-        let fingerprint = pep.provision(anchor)?;
+        let brought = bounded_stream(anchor).map(|stream| bound_sets_on(&stream)).unwrap_or_default();
+        let fingerprint = pep.provision_with(anchor, &brought)?;
         pep.confirm(&fingerprint)?;
     }
     Ok(pep)

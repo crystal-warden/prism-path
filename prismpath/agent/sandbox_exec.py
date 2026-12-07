@@ -52,7 +52,7 @@ if __name__ == "__main__":      # run by path under `python -I`, which puts noth
 from prismpath.agent import controls, landlock                           # noqa: E402
 from prismpath.agent.landlock import LandlockSandbox, landlock_refusal, run_landlock     # noqa: E402,F401 - the Landlock backend, named here as before
 from prismpath.agent.profile import Profile, ProfileError      # noqa: E402
-from prismpath.onion.bwrap import BwrapLine                     # noqa: E402
+from prismpath.onion.bwrap import BwrapLine, empty_env          # noqa: E402
 from prismpath.ports.sandbox import SandboxResult, SandboxUnavailable     # noqa: E402,F401 - the port's types, named here as before
 
 BWRAP = "/usr/bin/bwrap"
@@ -175,14 +175,16 @@ def run_sandboxed(command: Sequence[str], workspace: Path, profile: Optional[Pro
 
 def _run(argv: List[str], timeout_s: int, stdin: Optional[bytes]) -> SandboxResult:
     """Run a built bwrap line. `--info-fd` makes bwrap write a line once its sandbox exists, so a start
-    failure (no user namespaces, a bad mount) is told apart from the command failing."""
+    failure (no user namespaces, a bad mount) is told apart from the command failing. bwrap itself runs with an
+    empty environment so nothing the caller holds appears in `/proc/1/environ` inside."""
     if not os.access(BWRAP, os.X_OK):
         raise SandboxUnavailable(f"{BWRAP} is missing or not executable, so the command was not run")
     read_fd, write_fd = os.pipe()
     argv = [argv[0], "--info-fd", str(write_fd), *argv[1:]]
     try:
         try:
-            done = subprocess.run(argv, input=stdin, capture_output=True, timeout=timeout_s, pass_fds=(write_fd,))
+            done = subprocess.run(argv, input=stdin, capture_output=True, timeout=timeout_s, pass_fds=(write_fd,),
+                                  env=empty_env())
             timed_out, returncode, out, err = False, done.returncode, done.stdout, done.stderr
         except subprocess.TimeoutExpired as expired:
             timed_out, returncode, out, err = True, -9, expired.stdout or b"", expired.stderr or b""

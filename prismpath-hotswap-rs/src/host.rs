@@ -204,6 +204,10 @@ fn io_text(path: &str, error: &std::io::Error) -> String {
 /// `canon.atomic_write_bytes`: the old file or the new one, never a torn one. Parent created, temp
 /// file beside the target, flushed and fsynced, then renamed over it.
 pub(crate) fn atomic_write_bytes(path: &str, data: &[u8]) -> Result<(), HostError> {
+    #[cfg(feature = "test-support")]
+    if crate::dist::install::fault::cut_off() {
+        return Err(HostError::Io(format!("{path}: the power is cut")));
+    }
     let io = |error: std::io::Error| HostError::Io(io_text(path, &error));
     if let Some(dir) = std::path::Path::new(path).parent() {
         if !dir.as_os_str().is_empty() {
@@ -250,8 +254,21 @@ pub(crate) fn make_private_dirs(path: &std::path::Path) -> Result<(), HostError>
     Ok(())
 }
 
+/// A removal from the store, which a power cut of the tests stops as it stops a write.
+pub(crate) fn remove_file(path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
+    #[cfg(feature = "test-support")]
+    if crate::dist::install::fault::is_cut() {
+        return Err(std::io::Error::other("the power is cut"));
+    }
+    std::fs::remove_file(path)
+}
+
 /// SI6: `atomic_write_bytes` creating missing parent directories mode 0700 and writing the file mode 0600.
 pub(crate) fn atomic_write_private_bytes(path: &str, data: &[u8]) -> Result<(), HostError> {
+    #[cfg(feature = "test-support")]
+    if crate::dist::install::fault::cut_off() {
+        return Err(HostError::Io(format!("{path}: the power is cut")));
+    }
     #[cfg(feature = "test-support")]
     if crate::dist::install::fault::fails(path) {
         return Err(HostError::Io(format!("{path}: the write fails once")));
@@ -794,7 +811,7 @@ impl PolicyHost {
 
     fn clear_pending(&self) -> Result<(), HostError> {
         let path = self.pending_path();
-        match std::fs::remove_file(&path) {
+        match remove_file(&path) {
             Ok(()) => fsync_dir(&self.state_dir),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(HostError::Io(io_text(&path, &error))),
@@ -860,7 +877,7 @@ impl PolicyHost {
             .unwrap_or_default();
         let mut removed = false;
         for name in &leavings {
-            removed |= std::fs::remove_file(format!("{}/{name}", self.state_dir)).is_ok();
+            removed |= remove_file(format!("{}/{name}", self.state_dir)).is_ok();
         }
         if removed {
             let _ = fsync_dir(&self.state_dir);
@@ -1208,7 +1225,7 @@ impl PolicyHost {
             )?;
         }
         let path = self.active_record_path();
-        match std::fs::remove_file(&path) {
+        match remove_file(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(HostError::Io(io_text(&path, &error))),
