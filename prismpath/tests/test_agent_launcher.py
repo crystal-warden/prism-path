@@ -375,10 +375,14 @@ def test_the_cli_wiring_passes_the_program_after_double_dash(world, monkeypatch,
 
 
 def test_prepare_controls_creates_what_is_missing_and_never_a_git_directory(tmp_path):
+    from prismpath.agent import classifier
     controls = launcher.Controls()
     launcher.prepare_controls(tmp_path, controls)
     names = sorted(os.path.relpath(p, tmp_path) for p in controls.binds)
-    assert names == [".claude", ".mcp.json", "AGENTS.md", "CLAUDE.local.md", "CLAUDE.md"]
+    expected = sorted(
+        [".claude", ".mcp.json", *launcher.ROOT_CONTROL_NAMES]
+    )      # no tool config placeholders: only tool configs that already exist are held read only
+    assert names == expected
     assert not (tmp_path / ".git").exists()
     controls.remove_created()
     assert list(tmp_path.iterdir()) == []

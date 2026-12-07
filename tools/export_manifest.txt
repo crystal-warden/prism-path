@@ -820,6 +820,7 @@ prismpath/tests/test_agent_rules.py
 prismpath/tests/test_agent_run.py
 prismpath/tests/test_agent_starters.py
 prismpath/tests/test_agent_target.py
+prismpath/tests/test_agent_tool_config_control.py
 prismpath/tests/test_analysis.py
 prismpath/tests/test_analysis_spawn.py
 prismpath/tests/test_audit_log.py
