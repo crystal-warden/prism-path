@@ -687,7 +687,8 @@ def test_case_346_an_agent_home_with_no_ceiling_asks_no_floor_and_reads_no_fallb
                                             widens=True))
     assert held[-1].event == "install-widened"
     reading = {"tool": "read_file", "path_scope": "workspace", "command_class": "none", "git_op": "none",
-               "net_dest": "none", "path_control": False, "zone_reach": "none", "classifier_version": 3,
+               "net_dest": "none", "path_control": False, "zone_reach": "none", "zone_contract": "none",
+               "classifier_version": 3,
                "kill_by_pattern": False, "path_glob": False, "path_in_toolchain": False, "path_symlink": False,
                "path_traversal": False, "proc_class": "none", "remote_class": "none"}
     project = tmp_path / "project"

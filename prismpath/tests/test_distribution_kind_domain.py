@@ -379,7 +379,8 @@ def test_case_322_the_agent_hook_and_proxies_ask_no_floor_of_another_domain(tmp_
     environ = {"HOME": str(tmp_path), "CLAUDE_PROJECT_DIR": str(project)}
     receipts = home_dir / "dist" / "install" / agent_home.FLOOR_RECEIPTS
     reading = {"tool": "read_file", "path_scope": "workspace", "command_class": "none", "git_op": "none",
-               "net_dest": "none", "path_control": False, "zone_reach": "none", "classifier_version": 3,
+               "net_dest": "none", "path_control": False, "zone_reach": "none", "zone_contract": "none",
+               "classifier_version": 3,
                "kill_by_pattern": False, "path_glob": False, "path_in_toolchain": False, "path_symlink": False,
                "path_traversal": False, "proc_class": "none", "remote_class": "none"}   # the default starter's fields
     assert commands.hook(json.dumps(request).encode(), environ)["hookSpecificOutput"]["permissionDecision"] == "allow"
