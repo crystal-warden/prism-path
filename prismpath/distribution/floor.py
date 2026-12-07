@@ -639,6 +639,15 @@ def ask(kind: str, bodies: Mapping[str, bytes], request: Mapping[str, Any], *, f
         image, name = bodies.get("policy.core"), "policy.core"
     if image is None:
         return SILENT
+    if kind == "agent" and "zone_contract" not in reading:
+        # a reading from a client that predates the field reads as one whose effect on a contract is not known, so a
+        # rule that asks on it still asks, rather than the core refusing to read it and the floor falling silent
+        try:
+            declared = "zone_contract" in _policy(bytes(image)).doc["fields"]
+        except Exception:  # noqa: BLE001 - an image that does not read is _ask_core's to answer
+            declared = False
+        if declared:
+            reading["zone_contract"] = "unknown"
     answer, rule = _ask_core(bytes(image), reading, name)
     if not floor or answer.outcome not in (ALLOW, ESCALATE):
         return answer

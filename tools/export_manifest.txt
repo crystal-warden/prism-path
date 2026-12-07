@@ -930,6 +930,7 @@ prismpath/tests/test_fanout_engine.py
 prismpath/tests/test_fanout_tree.py
 prismpath/tests/test_field_definitions.py
 prismpath/tests/test_fleet_harness.py
+prismpath/tests/test_floor_absent_zone_contract.py
 prismpath/tests/test_flow_authority.py
 prismpath/tests/test_flow_authority_callers.py
 prismpath/tests/test_flow_authority_console.py
