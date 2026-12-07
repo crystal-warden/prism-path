@@ -15,13 +15,19 @@ from prismpath.information import contextcloud
 from prismpath.agent.policy import Policy, starter_path
 from prismpath.agent.profile import Profile
 from prismpath.agent.sandbox_exec import SandboxUnavailable
-from prismpath.tests.test_zones import Touching
+from prismpath.tests.test_zones import Touching, _reach
 
 # the stand-in's answer, `no` either way (a point reads a change to every line of a file the test hands no text for)
 ANSWER_NO = ("import json, sys\n"
              "rev = {'direction': 'reverse', 'unknown_named': 0, 'unknown_unnamed': 0, 'value_calls_in_reach': 0,"
              " 'unknown_call_names': []}\n"
-             "print(json.dumps({'certainty': 'no', 'files': [], 'widening_rules': 5, **(rev if '--reverse' in sys.argv else {})}))\n")
+             "import hashlib, sqlite3\n"
+             "rows = sorted(sqlite3.connect(sys.argv[sys.argv.index('--index') + 1]).execute("
+             "\"SELECT file, sha256 FROM files WHERE tier = 'saved'\"))\n"
+             "files = [{'file': f, 'sha256': h} for f, h in rows]\n"
+             "digest = hashlib.sha256(''.join(f + '\\t' + h + '\\n' for f, h in rows).encode()).hexdigest()\n"
+             "print(json.dumps({'certainty': 'no', 'files': files, 'index_digest': digest, 'widening_rules': 8,"
+             " **(rev if '--reverse' in sys.argv else {})}))\n")
 
 CONTROL_WRITE = 128
 SECURE = "def check():\n    return 1\n"
@@ -216,7 +222,7 @@ def _no_sandbox(monkeypatch):
 def test_an_index_in_a_direct_subdirectory_of_the_project_is_trusted_where_the_sandbox_confines_the_agent(project):
     point = project.point()
     assert point.why == ""
-    assert point.reach("pkg/caller.py", project.config(point)) == "none"
+    assert _reach(point, "pkg/caller.py", project.config(point)) == "none"
 
 
 def test_a_forged_index_that_claims_no_reach_reads_unknown_when_the_agent_could_have_written_it(project, monkeypatch):
@@ -241,7 +247,7 @@ def test_the_same_index_owned_by_another_user_and_read_only_is_trusted_without_a
     (project.root / ".contextcloud").chmod(0o555)
     point = project.point()
     assert point.why == ""
-    assert point.reach("pkg/caller.py", project.config(point)) == "none"
+    assert _reach(point, "pkg/caller.py", project.config(point)) == "none"
 
 
 def test_a_writable_sibling_or_directory_alone_makes_the_index_untrusted(project, monkeypatch, other_user):
@@ -267,14 +273,14 @@ def _outside(project, tmp_path):
 def test_an_index_outside_the_project_is_trusted_under_the_sandbox_and_not_when_the_profile_writes_the_host(project, tmp_path, other_user):
     outside, target = _outside(project, tmp_path)
     point = project.point(index=target)
-    assert point.why == "" and point.reach("pkg/caller.py", project.config(point)) == "none"
+    assert point.why == "" and _reach(point, "pkg/caller.py", project.config(point)) == "none"
     doc = project.doc(target)
     writes_host = Touching(doc, project.home, str(project.exe), host_write=True)
     assert "owns or can write" in writes_host.why and writes_host.reach("pkg/caller.py", project.config(writes_host)) == "unknown"
     target.chmod(0o444)
     outside.chmod(0o555)
     read_only = Touching(doc, project.home, str(project.exe), host_write=True)
-    assert read_only.why == "" and read_only.reach("pkg/caller.py", project.config(read_only)) == "none"
+    assert read_only.why == "" and _reach(read_only, "pkg/caller.py", project.config(read_only)) == "none"
 
 
 def test_an_index_outside_the_project_is_untrusted_without_a_sandbox_unless_read_only(project, tmp_path, monkeypatch, other_user):
@@ -396,7 +402,7 @@ def test_4_under_host_write_an_inner_directory_is_not_trusted_and_the_cache_is_n
     point = Touching(doc, project.home, str(project.exe), host_write=True)
     assert "owns or can write" in point.why and point.reach("pkg/caller.py", project.config(point)) == "unknown"
     trusted = Touching(doc, project.home, str(project.exe))
-    assert trusted.reach("pkg/caller.py", project.config(trusted)) == "none"        # filled the cache
+    assert _reach(trusted, "pkg/caller.py", project.config(trusted)) == "none"        # filled the cache
     assert any(project.home.glob(zones.CACHE_FILE))
     trusted_ro = Touching(doc, project.home, str(project.exe), host_write=True)
     trusted_ro.why = ""                                                              # as if the index were read only
@@ -477,13 +483,19 @@ def _answered_no(command):
     """A finished run of the program that answered `no`, either way."""
     reverse = {"direction": "reverse", "unknown_named": 0, "unknown_unnamed": 0, "value_calls_in_reach": 0,
                "unknown_call_names": []}
-    out = {"certainty": "no", "files": [], "widening_rules": 5, **(reverse if "--reverse" in command else {})}
+    import hashlib
+    import sqlite3
+    rows = sorted(sqlite3.connect(command[command.index("--index") + 1]).execute(
+        "SELECT file, sha256 FROM files WHERE tier = 'saved'"))
+    out = {"certainty": "no", "files": [{"file": f, "sha256": h} for f, h in rows], "widening_rules": 8,
+           "index_digest": hashlib.sha256("".join(f"{f}\t{h}\n" for f, h in rows).encode()).hexdigest(),
+           **(reverse if "--reverse" in command else {})}
     return type("R", (), {"returncode": 0, "stdout": __import__("json").dumps(out)})()
 
 
 def test_the_cache_follows_the_index_rule_so_a_planted_entry_is_not_used_without_a_sandbox(project, monkeypatch, other_user):
     point = project.point()
-    assert point.reach("pkg/caller.py", project.config(point)) == "none"           # confined: asked, then cached
+    assert _reach(point, "pkg/caller.py", project.config(point)) == "none"           # confined: asked, then cached
     assert (project.home / zones.CACHE_FILE).exists()
     _no_sandbox(monkeypatch)
     project.index.chmod(0o444)
@@ -495,7 +507,7 @@ def test_the_cache_follows_the_index_rule_so_a_planted_entry_is_not_used_without
     assert unconfined.reach("pkg/caller.py", project.config(unconfined)) == "unknown" and calls    # the cache entry was not used
     (project.home / zones.CACHE_FILE).unlink()
     unconfined._run = lambda command, **k: _answered_no(command)
-    assert unconfined.reach("pkg/caller.py", project.config(unconfined)) == "none"
+    assert _reach(unconfined, "pkg/caller.py", project.config(unconfined)) == "none"
     assert not (project.home / zones.CACHE_FILE).exists()                           # and none was written
 
 
@@ -572,7 +584,7 @@ def test_the_program_that_runs_is_the_real_path_that_was_tested(project, tmp_pat
     point = Touching(project.doc(), project.home, str(link))
     seen = []
     point._run = lambda command, **k: seen.append(command) or _answered_no(command)
-    assert point.reach("pkg/caller.py", project.config(point)) == "none"
+    assert _reach(point, "pkg/caller.py", project.config(point)) == "none"
     assert seen and seen[0][:3] == [sys.executable, "-I", os.path.realpath(project.exe)]     # its own interpreter, -I, the real path
 
 
@@ -601,7 +613,7 @@ def test_a_pythonpath_inside_the_project_never_reaches_the_program(project, tmp_
     assert marker.exists()
     marker.unlink()
     point = Touching(project.doc(exe=exe), project.home, str(exe))
-    assert point.why == "" and point.reach("pkg/caller.py", project.config(point)) == "none"
+    assert point.why == "" and _reach(point, "pkg/caller.py", project.config(point)) == "none"
     assert not marker.exists()                                                        # never imported
     env = zones.clean_env(project.home)
     assert not [k for k in env if k.startswith("PYTHON")] and env["PATH"] == "/usr/local/bin:/usr/bin:/bin"

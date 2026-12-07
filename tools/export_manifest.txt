@@ -808,6 +808,7 @@ prismpath/tests/test_agent_egress.py
 prismpath/tests/test_agent_fields.py
 prismpath/tests/test_agent_git_control_files.py
 prismpath/tests/test_agent_home_outside_workspace.py
+prismpath/tests/test_agent_hook_code_outside_workspace.py
 prismpath/tests/test_agent_launcher.py
 prismpath/tests/test_agent_mcp_proxy.py
 prismpath/tests/test_agent_nested.py
@@ -1050,6 +1051,7 @@ prismpath/tests/test_witness.py
 prismpath/tests/test_workflows_parse.py
 prismpath/tests/test_zone_index_protected.py
 prismpath/tests/test_zone_reach_allowlist.py
+prismpath/tests/test_zone_reach_general_none.py
 prismpath/tests/test_zone_reach_rules.py
 prismpath/tests/test_zone_reach_sound.py
 prismpath/tests/test_zones.py

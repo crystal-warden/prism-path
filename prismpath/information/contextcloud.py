@@ -7,11 +7,20 @@ AF1); a value protected code is handed or reads is data flow, outside the readin
 (editreach.py): the functions its changed lines fall in are asked both ways, whether they reach the protected set
 (`contextcloud reaches`) and whether the protected set reaches them (`reaches --reverse`), a function the edit adds is
 asked whether the protected reach could run a function of its name (`reaches --reverse --added`), and every function
-the added code may name, or whose attribute it stores, is asked both ways. `_judge` lists what else reads `unknown`. A
-`none` stands only when it is sound for the calls the point reads: any question that cannot be answered soundly reads
-`unknown`, with its reason from `UNKNOWN_REASONS` and the question that caused it, in `stats["unknown_because"]` and
-`unknown_log` (which the hook puts on the decision's journal line). A `none` also needs every file its answers rest on
-(`files` in `reaches --json`) to be, on the disk, the version the index holds, checked on every call and never cached.
+the added code may name, or whose attribute it stores, is asked both ways. `_judge` lists what else reads `unknown`. Any
+question that cannot be put or answered reads `unknown`, with its reason from `UNKNOWN_REASONS` and the question that
+caused it, in `stats["unknown_because"]` and `unknown_log` (which the hook puts on the decision's journal line).
+
+PrismPath does not allow an edit on Context Cloud's general reading (the owner's decision of 2026-12-06). Each round of
+review found edits that reading answers `no` and that do reach protected code, so a `no` to every question is kept as
+evidence (`cc_certainty` `none`, `stats["context_cloud_said"]`) and `zone_reach` reads `unknown` with the reason
+`general_none_not_trusted`. `zone_reach` reads `none` in exactly two ways, named in one place in `_file`: the source
+text is identical (`identical_source`, which decodes the source as Python does and asks for the same text, since a
+program can read its own line numbers and text), or the edit is confined to the test roots of a held test_roots
+statement (`_held_test_roots`, a hook the contract profiles fill). A `no` rests on every indexed file, since the walk
+reads facts of the whole project. It needs each `no` to carry the digest of every indexed file's path and sha256
+that the point's own index gives (`index_digest`), and every indexed file to be, on the disk, the version the index
+holds, checked on every call and never cached.
 
 The point supplies `zone_reach` and, as fields of its own, `cc_certainty`, `cc_engine_agreement` and
 `cc_engine_disagreement`: Context Cloud's answer before the policy's requirements are applied, how many other engines
@@ -20,7 +29,7 @@ agree with it, and how many disagree. `policy.cc_required_certainty` and `policy
 of a `no` answer's reach as one more possible edge and walks on from it until nothing is added. A `no` that holds on
 that widened graph says so (`disagreements_absorbed`), and its disagreement is recorded in `stats` but does not make
 `zone_reach` `unknown` on its own. Every `no` says which version of those rules reached it (`widening_rules`), and the
-point believes a `no` only from `MIN_WIDENING_RULES` or later, fresh or cached. Any other disagreement makes `zone_reach` `unknown`, whatever the answer. A
+point takes a `no` as Context Cloud's answer only from `MIN_WIDENING_RULES` or later, fresh or cached. Any other disagreement makes `zone_reach` `unknown`, whatever the answer. A
 requirement of N engines holds a `no` to N as it holds the other answers, and an engine whose disagreement was absorbed
 never counts as agreeing.
 
@@ -74,8 +83,18 @@ MAX_ENGINES = 63
 # unknown call. Version 4 reads an engine's method target as `unknown`, and reads every unknown call of the protected
 # reach that it cannot tie to outside code as one that may run any function. Version 5 also holds every function read
 # as a value anywhere as implicitly run, and reads reflection or code run from a string as `unknown`, since either may
-# bind a special method to a function of another name.
-MIN_WIDENING_RULES = 5
+# bind a special method to a function of another name. Version 5 missed top level code an import runs, a call resolved
+# for certain to one class that runs another class's method, outside code on its pure list that calls a plain method
+# of what it is handed, and a function reached by a name in a text (B-0044). Version 6 walks the first two, keeps such
+# code off the pure list, counts a call of outside code that is not pure whatever it is handed, reads a name a text
+# spells as a value, and reads the builtins module and `sys.modules` under any name as dynamic code. Version 6 still
+# rested on lists of words and named only some of the files a `no` rests on (the review of version 6). Version 7 reads
+# node kinds, reflection and the pure list by allowlists, and every `no` rests on every indexed file, which it names
+# with one digest over them (`index_digest`), which the point checks against its index and every file against the disk.
+# Version 7 missed a special name an import spells, a lambda or a generator expression held as data, a method call on a
+# mutable value of an allowed outside module, a module an allowed module imports, `match` keywords in the reflection
+# rule, startup files and a module that shadows the standard library (the review of version 7). Version 8 reads them.
+MIN_WIDENING_RULES = 8
 EDGE_KEYS = ("caller", "call", "file", "line", "col", "target")
 REQUIRED_CERTAINTIES = ("likely", "certain")      # `policy.cc_required_certainty`, weakest first
 RANK = {"unknown": 0, "likely": 1, "certain": 2}
@@ -123,6 +142,8 @@ UNKNOWN_REASONS = (
     "unknown_calls_in_reach",     # a forward `no` with an unresolved call in its reach
     "unnamed_call",               # the protected reach holds an unresolved call not tied to outside code
     "dynamic_code",               # the project reaches functions by reflection or runs code from a string
+    "name_lookup",                # a call looks its function up by name on an object or module that may be of another
+                                  # class or replaced, and a function of that name reaches it
     "engine_disagreement",        # another engine disagrees
     "engine_agreement",           # fewer engines agree than the policy asks
     "required_certainty",         # an answer weaker than the policy's required certainty
@@ -131,11 +152,15 @@ UNKNOWN_REASONS = (
     "stale_closure",              # a file an answer rests on is not, on the disk, the version the index holds, or a
                                   # Python file of the project's packages is not in the index
     "unsupported_construct",      # the edit holds a node or a name of a kind the reader has no rule for
-    "module_import",              # an import in a function of project code, whose top level code may run for the first time
+    "module_import",              # an import of project code, whose top level code may run for the first time
     "module_value",               # the change hands a project module to code that may look up any function of it
     "no_path",                    # the call writes, and names no path the point could be asked about
     "outside_call",               # the change gives an argument to outside code not known to run only implicitly run
                                   # functions of what it is handed (`editreach.pure`)
+    "general_none_not_trusted",   # Context Cloud's general reading said `no`, which does not allow an edit (the owner's
+                                  # decision of 2026-12-06); only an identical source or a held test_roots statement does
+    "source_identity_unreadable", # `identical_source` cannot compare: the source encoding is not UTF-8, does not
+                                  # decode, or the edit changes its line
 )
 METACLASS_HOOKS = ("__call__", "__instancecheck__", "__subclasscheck__", "__prepare__", "__new__", "__class_getitem__",
                    "__mro_entries__")
@@ -253,6 +278,63 @@ def _requirement_problem(required_certainty: Any, engine_agreement: Any) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ the adapter
+def _last_names(symbol: str) -> List[str]:
+    """The names code outside a class may reach `symbol` by: its last name, and for a private name (`__rank` of class
+    `Loud`) the mangled name Python stores it under (`_Loud__rank`), as Context Cloud matches them."""
+    parts = symbol.rsplit(".", 2)
+    last = parts[-1]
+    if len(parts) == 3 and last.startswith("__") and not last.endswith("__") and parts[-2].strip("_"):
+        return [last, f"_{parts[-2].lstrip('_')}{last}"]
+    return [last]
+
+
+UTF8_NAMES = frozenset({"utf-8", "utf_8", "utf8", "u8", "utf", "cp65001", "utf-8-sig"})
+
+
+def identical_source(old: bytes, new: bytes) -> str:
+    """`identical` when the old and new source bytes decode, exactly as Python decodes source
+    (`tokenize.detect_encoding`, which reads a PEP 263 coding cookie and a UTF-8 BOM), to the same text character for
+    character, `different` when they decode to different texts, or why they cannot be compared. Nothing less than the
+    same text will do: a program can read its own line numbers (a frame's `f_lineno`, a traceback, `co_firstlineno`)
+    and its own text (`open(__file__)`, `inspect`, `linecache`, a parse with type comments), so a blank line or a
+    comment can change what it does. A text that does not decode, a coding cookie that names any codec but UTF-8
+    (whose bytes may read as a comment to one reader and as statements to Python), and an encoding line that the edit
+    changes are not compared."""
+    import io
+    import tokenize
+    try:
+        old_codec, _ = tokenize.detect_encoding(io.BytesIO(old).readline)
+        new_codec, _ = tokenize.detect_encoding(io.BytesIO(new).readline)
+    except (SyntaxError, LookupError, UnicodeDecodeError):
+        return "encoding_unreadable"
+    if old_codec.lower() not in UTF8_NAMES or new_codec.lower() not in UTF8_NAMES:
+        return "encoding_not_utf8"
+    if _encoding_lines(old) != _encoding_lines(new):
+        return "encoding_line_changed"
+    try:
+        old_text, new_text = old.decode(old_codec), new.decode(new_codec)
+    except (UnicodeDecodeError, LookupError):
+        return "encoding_unreadable"
+    return "identical" if old_text == new_text else "different"
+
+
+_COOKIE = re.compile(rb"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
+
+
+def _encoding_lines(source: bytes) -> Tuple[Any, ...]:
+    """What declares a source encoding: a UTF-8 BOM, and a PEP 263 coding cookie on either of the first two lines
+    (the cookie as written, on the line it is on)."""
+    head = source.split(b"\n", 2)[:2]
+    cookies = tuple(m.group(1) if m else None for m in (_COOKIE.match(line) for line in head))
+    return (source[:3] == b"\xef\xbb\xbf",) + cookies + (None,) * (2 - len(cookies))
+
+
+def index_digest(pairs: Iterable[Tuple[str, str]]) -> str:
+    """One digest over the indexed files: a `path<TAB>sha256` line per file, in path order (the digest the contract
+    and certificate designs bind to, and Context Cloud's `index_digest`)."""
+    return hashlib.sha256("".join(f"{f}\t{s}\n" for f, s in sorted(pairs)).encode("utf-8")).hexdigest()
+
+
 def _covered(name: str, protected: Sequence[str]) -> bool:
     """`name` is a protected name, or lies inside a protected module or class."""
     return any(name == p or name.startswith(p + ".") for p in protected)
@@ -281,6 +363,10 @@ def _answer_info(data: Mapping[str, Any], direction: str, certainty: str) -> Opt
         if rules < MIN_WIDENING_RULES:
             return None                 # a `no` reached by older rules, which may not cross check what the engines name
         info["rules"] = rules
+        digest = data.get("index_digest")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            return None                 # a `no` rests on every indexed file, and says so by one digest over them
+        info["digest"] = digest
     if absorbed and certainty == "none":
         info["absorbed"] = rules        # the `no` holds on the graph widened at every disagreement in its reach
     files = data.get("files")
@@ -323,7 +409,8 @@ def _absorbed(answer: "_Answer") -> bool:
 def _stored_info(raw: Any) -> Optional[Dict[str, Any]]:
     """An answer's `info` as the cache keeps it, checked; None when malformed."""
     if not isinstance(raw, dict) or set(raw) - {"reason", "files", "unknown_named", "unknown_unnamed",
-                                                 "value_calls_in_reach", "unknown_call_names", "absorbed", "rules"}:
+                                                 "value_calls_in_reach", "unknown_call_names", "absorbed", "rules",
+                                                 "digest"}:
         return None
     if "absorbed" in raw and (isinstance(raw["absorbed"], bool) or not isinstance(raw["absorbed"], int)):
         return None                     # an entry from before the widening rules had a version is asked again
@@ -334,6 +421,10 @@ def _stored_info(raw: Any) -> Optional[Dict[str, Any]]:
                                               for p in files):
         return None
     out: Dict[str, Any] = {"reason": raw.get("reason"), "files": tuple((p[0], p[1]) for p in files)}
+    if "digest" in raw:
+        if not isinstance(raw["digest"], str):
+            return None
+        out["digest"] = raw["digest"]
     if raw.get("absorbed", 0) >= MIN_WIDENING_RULES:
         out["absorbed"] = raw["absorbed"]
     if "rules" in raw:
@@ -435,7 +526,8 @@ def _implicit_set(symbols, kinds, symbol_file, module_of, decorated, bases, edge
     functions = {n for n, k in symbols.items() if k != "class"}
     by_last: Dict[str, List[str]] = {}
     for n in functions:
-        by_last.setdefault(n.rsplit(".", 1)[-1], []).append(n)
+        for last in _last_names(n):
+            by_last.setdefault(last, []).append(n)
 
     def methods(cls: str) -> set:
         return {m for m in functions if m.startswith(cls + ".") and m.count(".") == cls.count(".") + 1}
@@ -848,7 +940,8 @@ class ContextCloudZones:
         symbols = {n: k for n, k in kinds.items() if k in ("function", "method", "class")}
         by_last: Dict[str, List[str]] = {}
         for name in symbols:
-            by_last.setdefault(name.rsplit(".", 1)[-1], []).append(name)
+            for last in _last_names(name):
+                by_last.setdefault(last, []).append(name)
         decorated, bases, holders, property_calls = set(), {}, set(), False
         for kind, subject, name, target in edges:
             if kind == "decorated_by" and subject:
@@ -999,8 +1092,13 @@ class ContextCloudZones:
             return "unknown"
         if self._last_forcing > 0:
             return "unknown"
+        if certainty == "none" and getattr(self, "_named_way", False):
+            return "none"               # one of the two ways an edit reads `none` (`_file`), which no engine answers
         if certainty == "none":
-            return "none" if 1 + self._engines() >= self._engine_agreement else "unknown"
+            if 1 + self._engines() < self._engine_agreement:
+                return "unknown"
+            # Context Cloud's general `none` is evidence, never an allow (the owner's decision of 2026-12-06)
+            return "unknown" if getattr(self, "_general_none", False) else "none"
         if certainty not in ("likely", "certain") or RANK[certainty] < RANK[self._required_certainty]:
             return "unknown"
         return "protected" if 1 + self._engines() >= self._engine_agreement else "unknown"
@@ -1008,7 +1106,10 @@ class ContextCloudZones:
     def _read(self, certainty: str) -> str:
         """`_reading`, recording why when a requirement turns the answer into `unknown`."""
         fact = self._reading(certainty)
-        if fact == "unknown" and certainty != "unknown" and not self.requirement_why and self._last_forcing == 0:
+        if fact == "unknown" and certainty != "unknown" and not self.requirement_why and self._last_forcing == 0 \
+                and not getattr(self, "_named_way", False) \
+                and not (certainty == "none" and getattr(self, "_general_none", False)
+                         and 1 + self._engines() >= self._engine_agreement):
             if certainty in ("likely", "certain") and RANK[certainty] < RANK[self._required_certainty]:
                 self._because("required_certainty")
             else:
@@ -1038,6 +1139,8 @@ class ContextCloudZones:
         self._last_disagreements = []
         self._last_forcing = MAX_ENGINES
         self._judged_forcing = None
+        self._general_none = False
+        self._named_way = False
         self.stats = {"functions": 0, "cached": False, "seconds": 0.0}
         if self.requirement_why or self.why or self._host_path is None:
             if self.why:
@@ -1079,7 +1182,8 @@ class ContextCloudZones:
                 certainty = "unknown"
                 for item in disagreements:
                     self._because("engine_disagreement", item["engine"])
-                if not disagreements and not self.stats.get("unknown_because"):
+                if not disagreements and not [e for e in self.stats.get("unknown_because", ())
+                                              if e.get("reason") != "general_none_not_trusted"]:
                     self._because("engine_disagreement")          # counted, with no engine named
             return certainty, complete, self.names
         finally:
@@ -1149,17 +1253,46 @@ class ContextCloudZones:
         if not isinstance(edited, str):
             self._because("no_edit_text")
             return "unknown", True, 0, MAX_ENGINES, []
+        # The two ways an edit reads `none`, and the only two (the owner's decision of 2026-12-06):
+        # 1. The source is identical: the old and new bytes decode, as Python decodes source, to the same text, so
+        #    nothing a program can read of itself differs (`identical_source`). Any other difference, a blank line or
+        #    a comment included, goes to the general reading.
+        identity = identical_source(content, edited.encode("utf-8"))
+        if identity == "identical":
+            self._named_way = True      # no engine is asked and no requirement of engines applies
+            return "none", True, 0, 0, []
+        if identity != "different":
+            self._because("source_identity_unreadable", identity)
+            return "unknown", True, 0, MAX_ENGINES, []
         try:
             reading = editreach.read_edit(content.decode("utf-8"), edited, module, rel.endswith("__init__.py"))
         except (SyntaxError, ValueError, RecursionError, UnicodeDecodeError):
             self._because("unparsable")
             return "unknown", True, 0, MAX_ENGINES, []
+        # 2. The edit is confined to the test roots of a held test_roots statement (`_held_test_roots`).
+        if self._held_test_roots(rel, reading):
+            self._named_way = True
+            return "none", True, 0, 0, []
         try:
             facts = self._facts()
         except sqlite3.Error:
             self._because("index_unreadable")
             return "unknown", True, 0, MAX_ENGINES, []
-        return self._judge(reading, facts, started, budget)
+        answer = self._judge(reading, facts, started, budget)
+        if answer[0] == "none":
+            # Context Cloud's general reading said `no` to every question. It stays the evidence (`cc_certainty` and
+            # `stats["context_cloud_said"]`), but it does not allow an edit: seven review rounds each found edits it
+            # reads `no` that do reach protected code, so `zone_reach` reads `unknown` (`_reading`).
+            self._general_none = True
+            self.stats["context_cloud_said"] = "none"
+            self._because("general_none_not_trusted", rel)
+        return answer
+
+    def _held_test_roots(self, rel: str, reading: "editreach.EditReading") -> bool:
+        """Whether the edit is confined to the test roots of a held `test_roots` statement, the second way an edit
+        reads `none`. That statement is built on the contract profiles branch, which fills this hook when it merges.
+        Until then no statement is held, so this returns nothing (False)."""
+        return False
 
     # --- what the edit puts in question
     def _named(self, name: str, facts: SimpleNamespace) -> set:
@@ -1188,7 +1321,8 @@ class ContextCloudZones:
     def _judge(self, reading: "editreach.EditReading", facts: SimpleNamespace, started: float, budget: float
                ) -> Tuple[str, bool, int, int, List[Dict[str, Any]]]:
         """The answer for an edit read by `editreach.read_edit`: the strongest over every question it puts, `unknown`
-        when any question cannot be put or answered soundly (each recorded with its reason).
+        when any question cannot be put or answered (each recorded with its reason). A `none` here is Context Cloud's
+        general reading, which `_file` keeps as evidence and never lets allow an edit.
 
         Each changed function is asked both ways. A function the edit adds is asked whether the protected reach could
         run a function of its name (`reaches --reverse --added`), and every function of its last name is asked as an
@@ -1205,8 +1339,8 @@ class ContextCloudZones:
         a class may be built (`raise`, a class definition, outside code) and `__del__` when a value may be dropped. A
         call of a name an import or def binds stands for the function the index holds only when its module binds it
         once, by a def or class, and no store may rebind it (`_not_single`); else it is a value call, and handed on
-        a function value. A call of outside code given an argument reads `unknown` (`outside_call`) unless the code
-        is pure (`editreach.pure`). A call of a method of a value whose name no function of the index has reads
+        a function value. A call of outside code, given an argument or not, reads `unknown` (`outside_call`) unless the
+        code is pure (`editreach.pure`). A call of a method of a value whose name no function of the index has reads
         `unknown` unless it is a method of a builtin type. A call on `self` is project code when its class or a base
         the index holds defines the method, else a method inherited from outside code, else `unknown`. An added call of an
         attribute no function of the index names reads `unknown` on `self`, a module or class of the project, or a name
@@ -1328,7 +1462,7 @@ class ContextCloudZones:
                 return f"{receiver}.{name}" in symbols
             return receiver in symbols and bool(facts.by_last.get(name))
         outside_calls = sum(1 for (receiver, name) in reading.handed_calls if not project(receiver, name))
-        # outside code that is not known to run only implicitly run functions, given any argument, may run anything
+        # outside code that is not known to run only implicitly run functions, given an argument or not, may run anything
         for (receiver, name) in sorted(reading.arg_calls):
             if receiver in ("own", "value") or project(receiver, name):
                 continue
@@ -1374,7 +1508,9 @@ class ContextCloudZones:
                 reason = answer.info.get("reason") if isinstance(answer.info, Mapping) else None
                 self._because(reason if reason in ("timeout", "cc_failed", "unknown_calls_in_reach", "unnamed_call",
                                                    "engine_disagreement", "special_method", "outside_call", "dynamic_code",
-                                                   "function_value") else "cc_unknown", *query)
+                                                   "function_value", "module_import", "name_lookup",
+                                                   "unsupported_construct") else "cc_unknown",
+                              *query)
             capped.append((certainty, answer))
         # what the protected reach calls through: a function handed on, or an attribute stored, may be what it runs
         profile = [a for (n, d), a in answers.items() if d in (REVERSE, ADDED) and a.settled
@@ -1435,11 +1571,39 @@ class ContextCloudZones:
             return best, complete, agreement, disagreement, disagreements
         if incomplete or best == "unknown" or because:
             return "unknown", True, 0, MAX_ENGINES if incomplete else disagreement, disagreements
-        stale = self._stale([a for a in valid if a.certainty == "none"]) or self._unlisted(facts)
+        nones = [a for a in valid if a.certainty == "none"]
+        startup = self._startup_file()
+        if startup:
+            self._because("unsupported_construct", startup)
+            return "unknown", True, 0, disagreement, disagreements
+        stale = self._unlisted(facts) or self._whole_index(nones, facts) or self._stale(nones)
         if stale:
             self._because("stale_closure", stale)
             return "unknown", True, 0, disagreement, disagreements
         return "none", True, min((a.agree for a in valid), default=0), disagreement, disagreements
+
+    def _startup_file(self) -> str:
+        """The first `.pth`, `sitecustomize.py` or `usercustomize.py` anywhere in the project, outside a virtual
+        environment, a hidden directory or `__pycache__` ('' when none). The interpreter runs each at startup when its
+        directory is a site directory, before any project code, and none is a file the index's digest names, so it is
+        read from the disk on every call."""
+        for here, dirs, names in os.walk(self.project):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d != "__pycache__" and
+                             not os.path.exists(os.path.join(here, d, "pyvenv.cfg")))
+            for name in sorted(names):
+                if name.endswith(".pth") or name in ("sitecustomize.py", "usercustomize.py"):
+                    return Path(here, name).relative_to(self.project).as_posix()
+        return ""
+
+    def _whole_index(self, answers: Sequence[_Answer], facts: SimpleNamespace) -> str:
+        """'' when every `no` among `answers` rests on the index the point holds (its `index_digest` is the digest of
+        every indexed file's path and sha256) and every indexed file is, on the disk, the version the index holds;
+        else what is not. A `no` rests on facts of the whole project, so a change to any file may change it. Read on
+        every call, never from the cache."""
+        whole = index_digest(facts.shas.items())
+        if any(a.info.get("digest") != whole for a in answers):
+            return "index_digest"
+        return self._stale([_Answer("none", 0, 0, (), True, 0, {"files": tuple(sorted(facts.shas.items()))})])
 
     def _stale(self, answers: Iterable[_Answer]) -> str:
         """The first file one of `answers` rests on that is not, on the disk, the version the index holds ('' when

@@ -7,7 +7,8 @@ The point asks Context Cloud about names, and this module says which names and c
 from the file's text before and after the edit and nothing else.
 
 The reader is an allowlist. Every node of the code it reads, and every name there, must be of a kind `RULES` and
-`NAME_KINDS` below give a rule for, and each rule says what the point must ask so that a `none` is sound. A node of any
+`NAME_KINDS` below give a rule for, and each rule says what the point must ask before Context Cloud's general
+reading can answer `no`. That reading is evidence, and never allows an edit on its own (contextcloud.py). A node of any
 other kind is recorded in `unsupported` by its kind, and the point reads `unknown` (`unsupported_construct`). So a
 construct nobody thought of, or one a later Python adds, fails closed. The test suite walks every node class of the
 `ast` module and checks each has a rule here or reads `unknown`.
@@ -33,14 +34,13 @@ import.
 
 An unchanged tree. When the old and the new text parse to the same tree, compared by `ast.dump` with line and column
 attributes left out, and both name the same source encoding, the edit reads nothing (`unchanged_tree`) and the point
-asks no question and reads `none`. The tree must be equal in every node, field and constant, so a changed docstring
-(which code reads through `__doc__`), constant, decorator, name or operator is a change and is read by the rules below.
-What such an edit can change is whitespace, comments, line breaks and parentheses that group nothing new. It is sound
-because Python compiles the code from the tree, so the compiled code is the same apart from line and column numbers,
-and no value protected code computes depends on those. The one limit is that a traceback, `inspect` or a frame's line
-number can still show the moved lines. A text that does not parse reads `unknown` as before.
+asks Context Cloud no question. That is no allow. The answer is Context Cloud's general reading, which PrismPath keeps
+as evidence and never lets allow an edit (contextcloud.py, `general_none_not_trusted`): a program can read its own line
+numbers (a frame, a traceback, `co_firstlineno`) and its own text (`open(__file__)`, `inspect`, a parse with type
+comments), so whitespace, comments and line breaks can change what it does. Only an identical source reads `none`
+(`contextcloud.identical_source`). A text that does not parse reads `unknown` as before.
 
-The rules, by node kind (`RULES`), with why each is sound.
+The rules, by node kind (`RULES`), with what each asks and why.
 
   inert       Contexts, operator tokens, constants, `pass`, `break`, `continue`, `return`, an expression statement,
               an assignment statement, `yield`, a slice, a keyword argument, `try`, an `except` clause, the argument
@@ -93,7 +93,7 @@ inside the function has no rule. Both read `unknown`.
               value call, and handed on it may hold a function (`escapes`).
   builtin     A builtin the module does not bind, in a module with no star import. Outside code. A builtin of
               `PURE_BUILTINS` handed a value may run that value's implicitly run functions (`handed_calls`). Any other
-              builtin given an argument may run anything (`arg_calls`). A builtin that reaches code by a computed name
+              builtin called, given an argument or not, may run anything (`arg_calls`). A builtin that reaches code by a computed name
               (`getattr`, `exec` and the rest of `DYNAMIC`), called or handed on, is a computed call.
 
 Any other name (one a star import may bind, or one no binding explains) reads `unknown` (`unsupported`).
@@ -101,9 +101,10 @@ Any other name (one a star import may bind, or one no binding explains) reads `u
 What is called. A local value, a module value, the result of a call or a subscript are value calls. An imported or
 defined name, or an attribute of one, is asked by its full name, and is a computed call when any part of that name is
 in `DYNAMIC`. An attribute of anything else is asked by its last name, its receiver is handed to it, and it may be
-outside code (`handed_calls`). Outside code may run any method of what it is handed, so a call of outside code given
-an argument is sound only when the code is pure (`pure`, a builtin of `PURE_BUILTINS`, a method of a builtin type, or
-a module of `PURE_MODULES`), and then it runs only implicitly run functions. A method of a value whose name no
+outside code (`handed_calls`). Outside code may run any method of what it is handed or of a value global state holds,
+or look a function up by a name in a text, so a call of outside code, given an argument or not, is read as answered only when the
+code is pure (`pure`, a builtin of `PURE_BUILTINS`, a method of a builtin type other than one that looks an attribute up
+by a name, or a module of `PURE_MODULES` less `NOT_PURE`), and then it runs only implicitly run functions. A method of a value whose name no
 function of the index has and that is not a method of a builtin type may be a function a value holds under a field no
 store names. A call on `self` (`own_calls`) is project code when its class or a base of it the index holds defines the
 method. A decorator is a call of the function or class it decorates, and a class's bases and keywords are read as calls
@@ -140,7 +141,8 @@ comprehension in such a position). Outside code or a call through a value may ru
   texts         each string or bytes constant read
   drops         how many stores, deletes and rebindings were read
   own_calls     each call on `self` or `cls` as (its class, name)
-  arg_calls     each call given any argument, as in `handed_calls`
+  arg_calls     each call, given an argument or not, as in `handed_calls` (outside code that is not pure may run a
+                method of a value global state holds, or look a function up by a name in a text, with nothing handed)
   unsupported   each node or name kind with no rule
   unchanged_tree  the two texts are the same tree, and nothing else is read
 
@@ -191,30 +193,78 @@ BUILTIN_METHODS = frozenset(n for t in (str, bytes, bytearray, list, dict, set, 
 # Outside code known to run, of what it is handed, only implicitly run functions and the functions handed to it as
 # values (which the point reads as handed on). A builtin of PURE_BUILTINS, a method of a builtin type, or a function or
 # class of a module of PURE_MODULES, each pure Python or C over values with no registry it looks a name up in. Any other
-# outside call given an argument (a text may name code, as `timeit.timeit` and `pickle.loads` read it) may run anything.
+# outside call, given an argument or not (a text may name code, as `timeit.timeit` and `pickle.loads` read it, and
+# `input` reads `sys.stdin`), may run anything.
 PURE_BUILTINS = frozenset({
     "abs", "all", "any", "ascii", "bin", "bool", "bytearray", "bytes", "callable", "chr", "classmethod", "complex",
-    "dict", "divmod", "enumerate", "filter", "float", "format", "frozenset", "hasattr", "hash", "hex", "id", "input",
-    "int", "isinstance", "issubclass", "iter", "len", "list", "map", "max", "memoryview", "min", "next", "object", "oct",
+    "dict", "divmod", "enumerate", "filter", "float", "format", "frozenset", "hasattr", "hash", "hex", "id", "int",
+    "isinstance", "issubclass", "iter", "len", "list", "map", "max", "memoryview", "min", "next", "object", "oct",
     "open", "ord", "pow", "print", "property", "range", "repr", "reversed", "round", "set", "slice", "sorted",
     "staticmethod", "str", "sum", "super", "tuple", "type", "zip", "aiter", "anext",
 })
+# The same list as Context Cloud's (contextcloud/implicit.py), whose tests run every name of it against probe objects
+# whose plain methods record a call, on the running Python. A name is pure only as a public function or class of a
+# listed module (or a public method of such a class), not a submodule or a private name, and not in `NOT_PURE`.
+# prismpath/tests/test_zone_reach_rules.py keeps these lists equal to a recorded copy of Context Cloud's.
 PURE_MODULES = ("math", "cmath", "re", "string", "os.path", "posixpath", "ntpath", "json", "time", "datetime", "random",
-                "itertools", "functools", "collections", "hashlib", "hmac", "base64", "binascii", "struct",
-                "textwrap", "bisect", "heapq", "decimal", "fractions", "statistics", "uuid", "pathlib", "shlex",
-                "fnmatch", "glob", "keyword", "unicodedata", "zlib", "array", "copy", "dataclasses", "enum.auto",
-                "typing.cast", "operator.add", "operator.sub", "operator.mul", "operator.eq", "operator.lt",
-                "operator.itemgetter")
-_BUILTIN_TYPES = frozenset(n for n in dir(builtins) if isinstance(getattr(builtins, n), type))
+                "itertools", "functools", "collections", "hashlib", "hmac.compare_digest", "base64", "binascii",
+                "struct", "bisect", "heapq", "decimal", "uuid", "shlex.quote", "shlex.join", "fnmatch", "glob",
+                "keyword", "unicodedata", "zlib", "array", "dataclasses", "enum.auto", "typing.cast", "operator.add",
+                "operator.sub", "operator.mul", "operator.eq", "operator.lt", "operator.itemgetter")
+NOT_PURE = ("json.load", "json.detect_encoding", "json.JSONDecodeError", "json.JSONDecoder", "json.JSONEncoder",
+            "array.array.fromfile", "base64.encode", "base64.decode", "hashlib.file_digest", "string.capwords",
+            "string.Formatter", "string.Template", "re.Scanner", "random.Random", "random.SystemRandom",
+            "bisect.insort", "bisect.insort_left", "bisect.insort_right", "functools.singledispatch",
+            "functools.singledispatchmethod", "functools.update_wrapper", "functools.wraps", "dataclasses.asdict",
+            "dataclasses.astuple", "dataclasses.fields", "dataclasses.replace", "collections.ChainMap",
+            "collections.Counter", "collections.UserDict", "collections.UserList", "collections.UserString",
+            "uuid.UUID")
+# the builtin types whose methods are pure, each held by Context Cloud's probes on a sample value
+BUILTIN_SAMPLES = ("str", "bytes", "bytearray", "list", "dict", "set", "frozenset", "tuple", "int", "float", "complex",
+                   "bool", "object", "range", "slice", "memoryview")
+# a pure call that gives this parameter, or may through `**`, builds the class it names and calls a plain method of it
+CLASS_PARAMETERS = {"json.dumps": "cls", "json.dump": "cls", "json.loads": "cls"}
+# the methods of the builtin types that look an attribute up by a name they are handed
+LOOKUP_METHODS = frozenset({"__getattribute__", "__getattr__"})
+_MODULE_ENTRIES = frozenset({"os.path"})
+_PUBLIC: Dict[str, frozenset] = {}
+
+
+def public_callables(module: str) -> frozenset:
+    """The public functions and classes of an outside module on the running Python (not its submodules), cached."""
+    if module not in _PUBLIC:
+        import importlib
+        import inspect
+        try:
+            mod = importlib.import_module(module)
+            _PUBLIC[module] = frozenset(n for n in dir(mod) if not n.startswith("_") and callable(getattr(mod, n))
+                                        and not inspect.ismodule(getattr(mod, n)))
+        except Exception:   # noqa: BLE001 - a module this Python lacks names nothing pure
+            _PUBLIC[module] = frozenset()
+    return _PUBLIC[module]
 
 
 def pure(full: str) -> bool:
     """Outside code of the full name `full` runs only implicitly run functions and the functions it is handed."""
     if full.startswith("builtins."):
-        rest = full[len("builtins."):]
-        head = rest.split(".", 1)[0]
-        return head in _BUILTIN_TYPES if "." in rest else rest in PURE_BUILTINS
-    return any(full == m or full.startswith(m + ".") for m in PURE_MODULES)
+        rest = full[len("builtins."):].split(".")
+        if len(rest) == 2:
+            return rest[0] in BUILTIN_SAMPLES and rest[1] not in LOOKUP_METHODS
+        return len(rest) == 1 and rest[0] in PURE_BUILTINS
+    if any(full == m or full.startswith(m + ".") for m in NOT_PURE):
+        return False
+    for m in PURE_MODULES:
+        if full == m or full.startswith(m + "."):
+            name = m.rpartition(".")[2] if "." in m and m not in _MODULE_ENTRIES else ""
+            rest = full[len(m) + 1:].split(".") if full != m else []
+            if name:                    # a single function of a module
+                return not rest
+            if not rest or len(rest) > 2 or any(p.startswith("_") for p in rest):
+                return False
+            return rest[0] in public_callables(m)
+    return False
+
+
 DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -228,7 +278,7 @@ _CONSTRUCTS = ("BinOp", "UnaryOp", "BoolOp", "Compare", "Subscript", "Starred", 
                "AugAssign", "Delete", "Raise", "Assert", "If", "While", "For", "AsyncFor", "With", "AsyncWith",
                "Match", "match_case", "MatchValue", "MatchSingleton", "MatchSequence", "MatchMapping", "MatchClass",
                "MatchStar", "MatchAs", "MatchOr", "ClassDef")
-# node kind -> rule (see the module docstring for each rule and why it is sound); a kind not here reads `unknown`
+# node kind -> rule (see the module docstring for each rule and why); a kind not here reads `unknown`
 RULES: Dict[str, str] = {
     **{kind: "inert" for kind in _INERT},
     **{kind: "construct" for kind in _CONSTRUCTS},
@@ -277,7 +327,7 @@ class EditReading:
     unsupported: List[str] = field(default_factory=list)
     drops: int = 0                                    # stores, deletes and rebindings read, which may drop a value
     own_calls: Counter = field(default_factory=Counter)      # (the class of `self`, method name) for a call on `self`
-    arg_calls: Counter = field(default_factory=Counter)      # (receiver, name) as `handed_calls`, a call given any argument
+    arg_calls: Counter = field(default_factory=Counter)      # (receiver, name) as `handed_calls`, every call
     unchanged_tree: bool = False                      # the two texts parse to the same tree, so nothing is read
 
 
@@ -880,6 +930,11 @@ class _Reader:
                         self._callee(target, handed=True)
             else:
                 r.constructs.append(kind)
+            if isinstance(child, ast.MatchClass):
+                for name in child.kwd_attrs:            # `case object(loud=fn)` reads `loud` and binds it, handed on
+                    r.attribute_access[name] += 1
+                    r.references[("attr", name)] += 1
+                    r.escapes["." + name] += 1
             if isinstance(child, (ast.Subscript, ast.Delete)):
                 self._subscript_store(child)
                 if isinstance(child, ast.Delete) or isinstance(child.ctx, (ast.Store, ast.Del)):
@@ -903,6 +958,9 @@ class _Reader:
             for name, full in _import_names(child, self.package):
                 r.references[("import", full)] += 1
                 r.imports.append(full)
+            for alias in child.names:            # `from shapes import __dict__` hands out a namespace
+                if any(dunder(part) and part not in PLAIN_DUNDERS for part in alias.name.split(".")):
+                    r.dynamic.append(alias.name)
             return
         if rule == "name":
             self._name(child)
@@ -984,12 +1042,22 @@ class _Reader:
         if receiver not in ("own", "value"):
             r.module_stores.append(f"{receiver}.{node.attr}")
 
+    @staticmethod
+    def _given_class(full: str, keywords: Set[Optional[str]]) -> str:
+        """`full`, marked so that no name is pure when the call gives the class parameter of `CLASS_PARAMETERS` or
+        may through `**` (`json.dumps(o, cls=enc)` builds `enc` and calls its `encode`)."""
+        if full in CLASS_PARAMETERS and (CLASS_PARAMETERS[full] in keywords or None in keywords):
+            return full + "#" + CLASS_PARAMETERS[full]
+        return full
+
     def _call(self, node: ast.Call) -> None:
         handed = any(not isinstance(a, ast.Constant) for a in node.args) or \
             any(not isinstance(k.value, ast.Constant) for k in node.keywords)
-        self._callee(node.func, handed, bool(node.args or node.keywords))
+        self._callee(node.func, handed, bool(node.args or node.keywords),
+                     {k.arg for k in node.keywords} & (set(CLASS_PARAMETERS.values()) | {None}))
 
-    def _callee(self, func: ast.AST, handed: bool, given: bool = True) -> None:
+    def _callee(self, func: ast.AST, handed: bool, given: bool = True, keywords: Set[Optional[str]] = frozenset()
+                ) -> None:
         """A call of `func` (a call's target, a decorator, a class's base or keyword), handed values when `handed`."""
         r = self.r
         if isinstance(func, ast.Name):
@@ -1005,14 +1073,12 @@ class _Reader:
             elif kind == "builtin":
                 if handed:
                     r.handed_calls[("name", full)] += 1
-                if given:
-                    r.arg_calls[("name", full)] += 1
+                r.arg_calls[("name", self._given_class(full, keywords))] += 1
             else:
                 r.references[("call_name", full)] += 1
                 if handed:
                     r.handed_calls[("name", full)] += 1
-                if given:
-                    r.arg_calls[("name", full)] += 1
+                r.arg_calls[("name", self._given_class(full, keywords))] += 1
         elif isinstance(func, ast.Attribute):
             self._attribute(func)
             receiver = self._receiver(func.value)
@@ -1026,8 +1092,7 @@ class _Reader:
                 r.references[("name", full)] += 1
             r.attribute_calls[(receiver, func.attr)] += 1
             r.handed_calls[(receiver, func.attr)] += 1       # the receiver is handed to the method
-            if given or receiver in ("own", "value"):
-                r.arg_calls[(receiver, func.attr)] += 1
+            r.arg_calls[(receiver, self._given_class(f"{receiver}.{func.attr}", keywords).rsplit(".", 1)[-1])] += 1
             if receiver == "own" and self.cls:
                 r.own_calls[(self.cls, func.attr)] += 1
         else:
