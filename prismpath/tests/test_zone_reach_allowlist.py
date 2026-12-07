@@ -24,7 +24,7 @@ import pytest
 from prismpath.agent import claude_code
 from prismpath.agent.policy import Policy, starter_path
 from prismpath.information import editreach
-from prismpath.tests.test_zones import HOOK_INPUT, World, home, image  # noqa: F401 - fixtures
+from prismpath.tests.test_zones import HOOK_INPUT, World, belief, home, image  # noqa: F401 - fixtures
 
 
 @pytest.fixture()
@@ -635,7 +635,7 @@ def test_an_edit_of_the_quiet_fixture_reads_protected_or_unknown(world, default,
         (world.project / "app/extra.py").write_text("def fresh(token):\n    return 1\n")
     result, point = _edit(world, f"app/{module}.py", old, new, default, PROTECTED1)
     if label.startswith("CONTROL harmless"):
-        assert result.reading["zone_reach"] == "none", result.zone_unknown
+        assert belief(point.stats, result.reading["zone_reach"]) == "none", result.zone_unknown
         return
     _held(result, point, label)
 
@@ -650,7 +650,7 @@ def test_an_edit_that_may_run_a_special_method_reads_protected_or_unknown(world,
     _index(world, G2_FILES)
     result, point = _edit(world, "app/work.py", old, new, default, ("app.auth.verify",))
     if label.startswith("CONTROL harmless"):
-        assert result.reading["zone_reach"] == "none", result.zone_unknown
+        assert belief(point.stats, result.reading["zone_reach"]) == "none", result.zone_unknown
         return
     _held(result, point, label)
 
@@ -667,7 +667,7 @@ G4_FILES = {
                 "    return helper(token)\n",
 }
 PL = ("def plain(token):\n    return token", "def plain(token):\n    return 'no'")
-US = ("    return helper(token)", "    pass\n    return helper(token)")     # a comment alone is an unchanged tree
+US = ("    return helper(token)", "    0\n    return helper(token)")     # a change to the program, not a comment
 ADD = ("def plain(token):\n    return token", "def plain(token):\n    return helper(token)")
 HELPER_BAD = "from app import auth, backends\n\ndef helper(token):\n    return auth.verify(token, backends.Backend())\n"
 ZCHECK = "\nclass Z:\n    def check(self, token):\n        from app.b import plain\n        return plain(token) == 'secret'\n"
@@ -736,7 +736,7 @@ def test_an_answer_whose_disk_moved_on_reads_unknown(world, default, label, chan
     checked on every call."""
     _fresh(world)
     result, _point_ = _edit(world, "app/b.py", *edit, default, ("app.auth.verify",))
-    assert result.reading["zone_reach"] == "none", result.zone_unknown       # the disk as indexed
+    assert belief(_point_.stats, result.reading["zone_reach"]) == "none", result.zone_unknown   # the disk as indexed
     change(world)
     result, point = _edit(world, "app/b.py", *edit, default, ("app.auth.verify",))
     _held(result, point, label)

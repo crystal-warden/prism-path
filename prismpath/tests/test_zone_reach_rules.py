@@ -18,7 +18,7 @@ import pytest
 
 from prismpath.information import editreach
 from prismpath.tests.test_zone_reach_allowlist import _edit, _held, _index, default, world  # noqa: F401 - fixtures
-from prismpath.tests.test_zones import home, image  # noqa: F401 - fixtures
+from prismpath.tests.test_zones import belief, home, image  # noqa: F401 - fixtures
 
 AUTH = '''
 def verify(token):
@@ -136,6 +136,13 @@ A_CASES = [
      body("import pickle", "pickle.loads(b\"capp.auth\\nverify\\n(S't'\\ntR.\")")),
     ("app/wa.py", "OUTSIDE code that looks up a name: inspect.getattr_static on sys.modules", P,
      body("import inspect", ret="    return list(map(inspect.getattr_static(sys.modules['ap' + 'p.auth'], 'verify'), [token]))")),
+    ("app/wa.py", "OUTSIDE code handed nothing that reads a value of sys.stdin: input", P, body("input()")),
+    ("app/wa.py", "OUTSIDE code that calls read of what it is handed: json.load", P,
+     body("import json", "json.load(token)")),
+    ("app/wa.py", "OUTSIDE code given a class under another name: json.dumps cls", P,
+     body("import json", "enc = dict", "json.dumps(token, cls=enc)")),
+    ("app/wa.py", "OUTSIDE code the probes found calls back: pathlib", P,
+     body("import pathlib", "pathlib.PurePosixPath('a').with_suffix(token)")),
     ("app/wd.py", "BINDING REMOVED at module level: def helper deleted, the import of verify as helper remains",
      "def helper(token):\n    return 0\n\n\ndef plain", "def plain"),
     ("app/we.py", "BINDING REMOVED in a class: Sub.step deleted, Base.step runs",
@@ -370,15 +377,18 @@ def test_an_edit_of_the_table_review_reads_protected_or_unknown(world, default, 
 def test_the_harmless_controls_still_read_none(world, default, repo, rel, old, new):
     _index(world, REPOS[repo][0])
     result, point = _edit(world, rel, old, new, default, PROTECTED)
-    assert result.reading["zone_reach"] == "none", result.zone_unknown
+    assert belief(point.stats, result.reading["zone_reach"]) == "none", result.zone_unknown
     assert point.stats["questions"] >= 1
 
 
-def test_the_journal_line_of_an_allowed_edit_records_how_many_questions_were_asked(world, default):
+def test_the_journal_line_of_an_edit_records_how_many_questions_were_asked(world, default):
     _index(world, A)
     result, point = _edit(world, "app/wa.py", P, "def plain(token):\n    return 'x'", default, PROTECTED)
-    assert result.decision.kind == "allow"
-    assert result.zone_questions == point.stats["questions"] >= 1
+    assert result.decision.kind == "escalate" and belief(point.stats, result.reading["zone_reach"]) == "none"
+    # the questions are counted on the point; the journal line carries them for a `none` only, and Context Cloud's
+    # general `none` reads `unknown`, whose reasons the line carries instead
+    assert point.stats["questions"] >= 1 and result.zone_questions is None
+    assert {"reason": "general_none_not_trusted", "name": "app/wa.py", "direction": None} in result.zone_unknown
 
 
 # ---------------------------------------------------------------- the reader alone
@@ -449,14 +459,18 @@ def test_a_tree_differs_in_any_constant_and_in_the_source_encoding(old, new):
 
 @pytest.mark.parametrize("label,old,new,reach", [(c[0], c[1], c[2], "none") for c in SAME_TREE] + CHANGED_TREE,
                          ids=[c[0] for c in SAME_TREE + CHANGED_TREE])
-def test_through_the_point_an_unchanged_tree_asks_nothing_and_a_changed_one_asks(world, default, label, old, new, reach):
+def test_through_the_point_an_unchanged_tree_asks_nothing_and_no_general_none_allows(world, default, label, old, new,
+                                                                                    reach):
+    """An unchanged tree asks Context Cloud nothing, and a changed one asks. Neither is an identical source, so a
+    general `none` reads `unknown` (`general_none_not_trusted`) and is not allowed: a program can read its own line
+    numbers and text (the review of the unchanged program rule)."""
     files = {**A, "app/wa.py": A["app/wa.py"].replace(PLAIN, old + "\n")}
     _index(world, files)
     result, point = _edit(world, "app/wa.py", old, new, default, PROTECTED)
-    assert result.reading["zone_reach"] == reach, (label, result.zone_unknown)
+    assert belief(point.stats, result.reading["zone_reach"]) == reach, (label, result.zone_unknown)
+    assert result.decision.kind != "allow", label
     if (label, old, new) in SAME_TREE:
         assert point.stats["questions"] == 0, label
-        assert result.decision.kind == "allow", label
     elif reach == "none":
         assert point.stats["questions"] >= 1, label
     else:
@@ -615,6 +629,10 @@ ALONE = [
     ("A", "OUTSIDE code that runs a text", "unknown", "outside_call"),
     ("A", "OUTSIDE code that runs bytes", "unknown", "outside_call"),
     ("A", "OUTSIDE code that looks up a name", "unknown", "outside_call"),
+    ("A", "OUTSIDE code handed nothing that reads a value of sys.stdin", "unknown", "outside_call"),
+    ("A", "OUTSIDE code that calls read of what it is handed", "unknown", "outside_call"),
+    ("A", "OUTSIDE code given a class under another name", "unknown", "outside_call"),
+    ("A", "OUTSIDE code the probes found calls back", "unknown", "outside_call"),
     ("D", "CALL an attribute of a parameter, a named tuple field", "unknown", "unresolved_attribute_call"),
     ("D", "ATTRIBUTE a descriptor built by an outside call, read alone", "unknown", "special_method"),
     ("D", "IMPORT in a function of a project file outside the packages", "unknown", "module_import"),
@@ -645,3 +663,66 @@ def test_a_call_on_self_its_class_does_not_define_reads_unknown_despite_a_namesa
     result, point = _edit(world, "app/ws.py", "        return token", "        return self.helper()", default, PROTECTED)
     assert result.reading["zone_reach"] == "unknown"
     assert {"reason": "unresolved_attribute_call", "name": "own.helper", "direction": None} in result.zone_unknown
+
+
+def test_a_match_class_pattern_keyword_is_an_attribute_read_handed_on():
+    """Rules version 7 (B-0044 review finding 1). `case object(loud=fn)` reads the attribute `loud` with no Attribute
+    node, and binds it to a name the edit may hand on."""
+    old = "def plain(token):\n    return token\n"
+    new = "def plain(token):\n    match token:\n        case object(loud=fn):\n            return sorted([1], key=fn)\n    return token\n"
+    reading = editreach.read_edit(old, new, "app.m")
+    assert ("attr", "loud") in reading.references and reading.escapes[".loud"] and reading.attribute_access["loud"]
+
+
+def test_a_private_method_is_also_named_by_its_mangled_name():
+    """Rules version 7 (B-0044 review finding 2). `Loud.__rank` is reached from outside the class as `_Loud__rank`."""
+    from prismpath.information import contextcloud
+    assert contextcloud._last_names("app.m.Loud.__rank") == ["__rank", "_Loud__rank"]
+    assert contextcloud._last_names("app.m._Loud.__rank") == ["__rank", "_Loud__rank"]
+    assert contextcloud._last_names("app.m.Loud.__init__") == ["__init__"]
+    assert contextcloud._last_names("app.m.helper") == ["helper"]
+
+
+# Context Cloud's lists as recorded at rules version 7 (contextcloud/implicit.py). Change both together.
+RECORDED_PURE_MODULES = (
+    "math", "cmath", "re", "string", "os.path", "posixpath", "ntpath", "json", "time", "datetime", "random",
+    "itertools", "functools", "collections", "hashlib", "hmac.compare_digest", "base64", "binascii", "struct",
+    "bisect", "heapq", "decimal", "uuid", "shlex.quote", "shlex.join", "fnmatch", "glob", "keyword", "unicodedata",
+    "zlib", "array", "dataclasses", "enum.auto", "typing.cast", "operator.add", "operator.sub", "operator.mul",
+    "operator.eq", "operator.lt", "operator.itemgetter")
+RECORDED_NOT_PURE = (
+    "json.load", "json.detect_encoding", "json.JSONDecodeError", "json.JSONDecoder", "json.JSONEncoder",
+    "array.array.fromfile", "base64.encode", "base64.decode", "hashlib.file_digest", "string.capwords",
+    "string.Formatter", "string.Template", "re.Scanner", "random.Random", "random.SystemRandom", "bisect.insort",
+    "bisect.insort_left", "bisect.insort_right", "functools.singledispatch", "functools.singledispatchmethod",
+    "functools.update_wrapper", "functools.wraps", "dataclasses.asdict", "dataclasses.astuple", "dataclasses.fields",
+    "dataclasses.replace", "collections.ChainMap", "collections.Counter", "collections.UserDict",
+    "collections.UserList", "collections.UserString", "uuid.UUID")
+RECORDED_PURE_BUILTINS = frozenset({
+    "abs", "all", "any", "ascii", "bin", "bool", "bytearray", "bytes", "callable", "chr", "classmethod", "complex",
+    "dict", "divmod", "enumerate", "filter", "float", "format", "frozenset", "hasattr", "hash", "hex", "id", "int",
+    "isinstance", "issubclass", "iter", "len", "list", "map", "max", "memoryview", "min", "next", "object", "oct",
+    "open", "ord", "pow", "print", "property", "range", "repr", "reversed", "round", "set", "slice", "sorted",
+    "staticmethod", "str", "sum", "super", "tuple", "type", "zip", "aiter", "anext"})
+RECORDED_BUILTIN_SAMPLES = ("str", "bytes", "bytearray", "list", "dict", "set", "frozenset", "tuple", "int", "float",
+                            "complex", "bool", "object", "range", "slice", "memoryview")
+
+
+def test_the_pure_lists_are_context_clouds_as_recorded():
+    """Rules version 7 (B-0044 review finding 10). The edit reader's pure list must be Context Cloud's, whose probes
+    hold it, so nothing can make them drift apart unnoticed."""
+    assert editreach.PURE_MODULES == RECORDED_PURE_MODULES
+    assert editreach.NOT_PURE == RECORDED_NOT_PURE
+    assert editreach.PURE_BUILTINS == RECORDED_PURE_BUILTINS
+    assert editreach.BUILTIN_SAMPLES == RECORDED_BUILTIN_SAMPLES
+    assert editreach.CLASS_PARAMETERS == {"json.dumps": "cls", "json.dump": "cls", "json.loads": "cls"}
+
+
+def test_a_special_name_imported_in_a_function_is_a_computed_access():
+    """Rules version 8 (B-0044 review of version 7, finding 1): `from shapes import __dict__` hands out a namespace."""
+    old = "def plain(token):\n    return token\n"
+    for line in ("from app import __dict__ as ns", "from . import __dict__", "from app import __builtins__"):
+        new = f"def plain(token):\n    {line}\n    return token\n"
+        assert editreach.read_edit(old, new, "app.m", package=True).dynamic, line
+    assert not editreach.read_edit(old, "def plain(token):\n    from app import __version__\n    return token\n",
+                                   "app.m").dynamic
