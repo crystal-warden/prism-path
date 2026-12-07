@@ -207,7 +207,8 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
     if not root.is_dir():
         raise LaunchError(f"the workspace {workspace} is not a directory, so nothing was run")
     home_dir = Path(home) if home else commands.config_dir()
-    overlap = commands.home_workspace_problem(home_dir, root)
+    overlap = (commands.home_workspace_problem(home_dir, Path(workspace))
+               or commands.hook_code_workspace_problem(Path(workspace)))
     if overlap:             # refused before the tools are looked for, so an unsafe layout is refused on any host
         raise LaunchError(f"{overlap}, so nothing was run")
     require_linux_tools()

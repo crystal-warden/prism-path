@@ -1145,7 +1145,7 @@ def run(program: List[str], workspace: Optional[str] = None, credential: Optiona
     if program[:1] == ["--"]:
         program = program[1:]
     ws = workspace or os.getcwd()
-    overlap = home_workspace_problem(config_dir(), Path(ws))
+    overlap = home_workspace_problem(config_dir(), Path(ws)) or hook_code_workspace_problem(Path(ws))
     if overlap:
         raise AgentError(f"{overlap}; nothing was run")
     # the decider decides every tool call with the recorded keys and policy; without them it would refuse each call
