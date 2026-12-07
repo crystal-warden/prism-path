@@ -30,3 +30,12 @@ def test_a_reading_without_zone_contract_asks_the_floor_as_unknown():
     assert absent.outcome == floors.ESCALATE and (absent.outcome, absent.cause) == (unknown.outcome, unknown.cause)
     held = floors.ask("agent", {"policy.core": FLOOR}, {"reading": {**WRITE, "zone_contract": "none"}}, floor=True)
     assert held.outcome == floors.ALLOW
+
+
+def test_a_reading_without_zone_reach_never_reads_as_reaching_nothing():
+    """The same for `zone_reach`: a reading without it is not one that reaches nothing, so no floor rule allows on it."""
+    from prismpath.agent import classifier
+    without = {k: v for k, v in WRITE.items() if k != "zone_reach"}
+    answer = floors.ask("agent", {"policy.core": FLOOR}, {"reading": {**without, "zone_contract": "none"}}, floor=True)
+    assert answer.outcome != floors.ALLOW
+    assert classifier.zone_of({}, {"tool": "write_file"}, None)[0] == "unknown"

@@ -1270,8 +1270,9 @@ def zone_of(call: Any, reading: Dict[str, Any], config: Config) -> Tuple[str, st
     """(`zone_reach`, `zone_name`) of a call for the action floor (spec-policy-distribution.md, AF1): `zone_name` is
     the one protected name the call reaches, empty when it reaches none. A call that reaches more than one name, or
     whose point cannot say which, has no name, and one that reaches more than one reads `zone_reach` `unknown`, so no
-    floor rule overrides it. The release's own reading keeps `zone_reach` as `zone_reach` gives it."""
-    reach = reading.get("zone_reach", "none")
+    floor rule overrides it. The release's own reading keeps `zone_reach` as `zone_reach` gives it. A reading with no
+    `zone_reach` reads `unknown`, never `none`."""
+    reach = reading.get("zone_reach", "unknown")
     if reading.get("tool") == "unknown" or reach != "protected":
         return reach, ""
     tool, args = reading["tool"], call.get("args", {}) if isinstance(call, dict) else {}

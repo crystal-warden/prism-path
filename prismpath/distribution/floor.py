@@ -658,7 +658,7 @@ def ask(kind: str, bodies: Mapping[str, bytes], request: Mapping[str, Any], *, f
         return SILENT                                  # AF10
     if kind == "agent":
         equal = dict(one for one in (_equality(conjunct) for conjunct in _conjuncts(rule.get("when"))) if one is not None)
-        reach = reading.get("zone_reach", "none")
+        reach = reading.get("zone_reach", "unknown")     # an absent reading is not one that reaches nothing
         zone = None
         if reach == "unknown":
             return SILENT
