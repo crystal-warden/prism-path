@@ -126,6 +126,51 @@ CONTROL_ANCESTORS = (
     *(f".git/{name}" for name in GIT_CONTROL_ANCESTORS),
 )
 CONTROL_NAMES = ("claude.md", "claude.local.md", "agents.md")   # at any depth, compared folded
+# Tool configuration files read by the owner's local tools (package managers, editors, debuggers, shells and
+# runtimes) that make those tools run a program or change where they fetch code from. Matched at any depth in the
+# workspace, case-folded, like CONTROL_NAMES; project source and build files (Makefile, package.json,
+# pyproject.toml, setup.py) stay ordinary project code.
+TOOL_CONTROL_NAMES = (
+    ".npmrc",                       # npm per-project config setting package registry URLs and script-shell
+    ".yarnrc",                      # Yarn v1 config setting registry URLs and yarn-path executable
+    ".yarnrc.yml",                  # Yarn Berry config setting yarnPath, plugins and npmRegistryServer
+    ".pnpmfile.cjs",                # pnpm hook module executed on install to rewrite package resolution
+    ".envrc",                       # direnv script executed automatically by the owner's shell on directory entry
+    ".pre-commit-config.yaml",      # pre-commit config naming hook repositories to fetch and run on git events
+    "pip.conf",                     # pip config setting index-url, extra-index-url, find-links or trusted-host
+    "pip.ini",                      # pip config (Windows spelling) setting package index URLs and trusted hosts
+    ".pypirc",                      # PyPI repository config naming index and upload endpoints for twine/setuptools
+    "pyvenv.cfg",                   # Python venv bootstrap config setting home, executable and system site-packages
+    "uv.toml",                      # uv per-project config (host uv --help) setting package index URLs and mirrors
+    "rust-toolchain",               # rustup directory override (host rustup) selecting or fetching a Rust toolchain
+    "rust-toolchain.toml",          # rustup TOML override (host rustup) setting toolchain channel or local path
+    ".gdbinit",                     # GDB startup script in cwd (host man gdb) executing commands and Python
+    ".gdbearlyinit",                # GDB early startup script (host man gdb) executing commands before normal init
+    ".vimrc",                       # Vim local startup script executed when exrc is enabled (host Vim options.txt)
+    ".exrc",                        # Vi/Vim local startup script executed when exrc is enabled (host Vim options.txt)
+    ".gvimrc",                      # GVim local GUI startup script executed when exrc is enabled (host Vim options.txt)
+    "sitecustomize.py",             # Python startup hook imported automatically by site (host python3 site docs)
+    "usercustomize.py",             # Python per-user startup hook imported automatically by site (host python3 site docs)
+)
+TOOL_CONTROL_FILES = (
+    ".cargo/config",                # legacy Cargo config (host Cargo docs) setting rustc-wrapper, runner, linker and registries
+    ".cargo/config.toml",           # Cargo config (host Cargo docs) setting rustc-wrapper, runner, linker and registries
+    ".vscode/settings.json",        # VS Code workspace settings naming interpreters, linters, language servers and terminals
+    ".vscode/tasks.json",           # VS Code task definitions executing shell commands, including runOn folderOpen
+    ".vscode/launch.json",          # VS Code debugger launch configs executing arbitrary programs and preLaunchTask
+    ".vscode/extensions.json",      # VS Code workspace extension recommendations prompting extension installs
+    ".idea/workspace.xml",          # JetBrains IDE workspace config holding run configs, external tools and startup tasks
+)
+TOOL_CONTROL_DIRS = tuple(dict.fromkeys(entry.split("/", 1)[0] for entry in TOOL_CONTROL_FILES))
+# Tool config files where creating an empty 0-byte placeholder at the workspace root breaks the tool itself
+# (rustup refuses to run cargo/rustc if an empty rust-toolchain or rust-toolchain.toml file is present).
+TOOL_PLACEHOLDER_SKIP = frozenset({"rust-toolchain", "rust-toolchain.toml"})
+# Dependency trees under the workspace: control for a direct Write or Edit of a file inside them so an agent
+# cannot hand-edit an installed package or binary, while shell package-manager installs stay allowed.
+DEPENDENCY_TREES = ("node_modules", ".venv", "venv", "site-packages", "target")
+_ALL_CONTROL_NAMES = frozenset(CONTROL_NAMES) | frozenset(TOOL_CONTROL_NAMES)
+_TOOL_CONTROL_FILES_SET = frozenset(TOOL_CONTROL_FILES)
+_TOOL_CONTROL_FILE_PARTS = tuple(entry.split("/") for entry in TOOL_CONTROL_FILES)
 WALK_LIMIT = 20000                            # entries examined below a directory for a control file
 WALK_SKIP = frozenset({".git", "node_modules", "target", ".venv", "venv", "__pycache__"})
 MAX_PATH = 4096
@@ -327,6 +372,7 @@ class DiskFacts:
     symlink: bool              # some prefix below the workspace root (or /) is a symbolic link
     control: bool = False      # resolves (or normalizes) onto one of the agent's control files
     holder: bool = False       # resolves (or normalizes) onto the workspace root or a directory that holds one
+    dependency: bool = False   # resolves (or normalizes) onto a file inside a workspace dependency tree
 
 
 def path_facts(raw: Any, config: Config) -> PathFacts:
@@ -360,9 +406,10 @@ def disk_facts(raw: str, config: Config) -> DiskFacts:
     toolchain = any(_under(resolved, root) or _under(normal, root) for root in config.toolchain_dirs)
     inside = _under(resolved, config.workspace) and _under(normal, config.workspace)
     control, holder = _control_facts(resolved, normal, config)
+    dependency = _in_dependency_tree(resolved, normal, config)
     if inside and _in_home(resolved, normal, config):
         inside = False
-    return DiskFacts(inside, toolchain, symlink, control, holder)
+    return DiskFacts(inside, toolchain, symlink, control, holder, dependency)
 
 
 def hook_programs(config: Config) -> List[str]:
@@ -392,16 +439,22 @@ def fold(path: str) -> str:
 
 
 def walk_names(top: str) -> List[str]:
-    """Every file or directory below `top` whose name is one of CONTROL_NAMES, examining at most WALK_LIMIT
-    entries and not entering WALK_SKIP directories met on the way. Past the limit it stops."""
+    """Every file or directory below `top` whose name is in CONTROL_NAMES or TOOL_CONTROL_NAMES, or whose
+    parent and name match TOOL_CONTROL_FILES, examining at most WALK_LIMIT entries and not entering WALK_SKIP
+    directories met on the way. Past the limit it stops."""
     found: List[str] = []
     seen = 0
     try:
         for here, dirs, files in os.walk(top):
             dirs[:] = [d for d in dirs if d not in WALK_SKIP]
+            parent_folded = fold(os.path.basename(here))
+            check_pair = parent_folded in TOOL_CONTROL_DIRS
             for name in dirs + files:
                 seen += 1
-                if fold(name) in CONTROL_NAMES:
+                name_folded = fold(name)
+                if name_folded in _ALL_CONTROL_NAMES or (
+                    check_pair and f"{parent_folded}/{name_folded}" in _TOOL_CONTROL_FILES_SET
+                ):
                     found.append(os.path.join(here, name))
             if seen > WALK_LIMIT:
                 break
@@ -572,6 +625,24 @@ def git_sub_dirs(git_root: Path) -> List[Tuple[Path, bool]]:
     return out
 
 
+def _matches_tool_control_file(parts: List[str]) -> bool:
+    """True when `parts` (folded workspace-relative components) ends with a multi-segment tool control file."""
+    return any(len(parts) >= len(seg) and parts[-len(seg):] == seg for seg in _TOOL_CONTROL_FILE_PARTS)
+
+
+def _in_dependency_tree(resolved: str, normal: str, config: Config) -> bool:
+    """True when `resolved` or `normal` names a file inside a workspace dependency tree
+    (`node_modules/`, `.venv/`, `venv/`, `site-packages/`, `target/` at any depth under the workspace)."""
+    ws = fold(str(config.workspace)).rstrip("/") + "/"
+    for path in (fold(resolved), fold(normal)):
+        if not path.startswith(ws):
+            continue
+        parts = path[len(ws):].split("/")
+        if len(parts) >= 2 and any(part in DEPENDENCY_TREES for part in parts[:-1]):
+            return True
+    return False
+
+
 def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] = ()):
     """(control test, holder test) on a path: the path-name part of what is control, and of what holds control.
     `extra` are the zone index paths, which are control paths wherever they are, with what is below them."""
@@ -595,7 +666,7 @@ def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] 
             return folded in hooks
         if not parts:
             return False
-        if parts[-1] in CONTROL_NAMES:
+        if parts[-1] in _ALL_CONTROL_NAMES or _matches_tool_control_file(parts):
             return True
         for tree in CONTROL_TREES:
             head = tree.split("/")
@@ -629,6 +700,9 @@ def _control_inodes(config: Config, programs: List[str]) -> set:
         for here, _dirs, names in os.walk(tree):
             files.extend(os.path.join(here, name) for name in names)
     files.extend(walk_names(str(config.workspace)))
+    for venv_dir in (".venv", "venv"):
+        for name in ("pyvenv.cfg", "pip.conf", "pip.ini"):
+            files.append(str(config.workspace / venv_dir / name))
     out = set()
     for name in files:
         try:
@@ -1131,6 +1205,11 @@ def _classify(call: Any, config: Config) -> Dict[str, Any]:
         for raw in destroy_paths(call, reading):
             if isinstance(raw, str) and raw and "\x00" not in raw and len(raw) <= MAX_PATH \
                     and disk_facts(raw, config).holder:
+                reading["path_control"] = True
+        if reading["tool"] == "write_file":
+            raw = call.get("args", {}).get("path")
+            if isinstance(raw, str) and raw and "\x00" not in raw and len(raw) <= MAX_PATH \
+                    and disk_facts(raw, config).dependency:
                 reading["path_control"] = True
     return reading
 
