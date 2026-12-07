@@ -290,8 +290,11 @@ def extra_path(named: str, workspace: Path):
 
 
 def _discover_tool_configs(workspace: Path, existing: Dict[str, str], found: Found) -> None:
-    """Collect root tool configuration files and tool config directories (and venv config files inside an existing
-    `.venv` or `venv`), scheduling missing safe placeholders so bwrap holds them read only."""
+    """Collect the tool configuration files that already exist at the root, inside tool config directories and inside
+    an existing `.venv` or `venv`, so bwrap holds them read only. It creates no placeholder for a missing one: dozens of
+    empty files in the owner's tree on every call would themselves change what the owner's tools do, and a placeholder
+    at the root would not stop one being created deeper. The hook refuses a Write or Edit of one at any depth; a shell
+    command that creates a new one inside the sandbox is a stated limit (SPEC.md)."""
     def bind(path: Path) -> None:
         if not path.is_symlink():
             found.binds.append(str(path))
@@ -300,11 +303,6 @@ def _discover_tool_configs(workspace: Path, existing: Dict[str, str], found: Fou
         folded = classifier.fold(name)
         if folded in existing:
             bind(workspace / existing[folded])
-        elif name not in classifier.TOOL_PLACEHOLDER_SKIP:
-            path = workspace / name
-            found.create_files.append(path)
-            existing[folded] = name
-            bind(path)
 
     tool_files_by_dir: Dict[str, List[str]] = {}
     for entry in classifier.TOOL_CONTROL_FILES:
@@ -314,10 +312,6 @@ def _discover_tool_configs(workspace: Path, existing: Dict[str, str], found: Fou
     for dir_name, children in tool_files_by_dir.items():
         folded_dir = classifier.fold(dir_name)
         if folded_dir not in existing:
-            path = workspace / dir_name
-            found.create_dirs.append(path)
-            existing[folded_dir] = dir_name
-            bind(path)
             continue
         parent_path = workspace / existing[folded_dir]
         if parent_path.is_symlink() or not parent_path.is_dir():
@@ -336,11 +330,6 @@ def _discover_tool_configs(workspace: Path, existing: Dict[str, str], found: Fou
             folded_child = classifier.fold(child)
             if folded_child in sub_existing:
                 bind(parent_path / sub_existing[folded_child])
-            else:
-                child_path = parent_path / child
-                found.create_files.append(child_path)
-                sub_existing[folded_child] = child
-                bind(child_path)
 
     for venv_name in (".venv", "venv"):
         actual_venv = existing.get(venv_name)
@@ -355,15 +344,9 @@ def _discover_tool_configs(workspace: Path, existing: Dict[str, str], found: Fou
             continue
         if "pyvenv.cfg" in venv_entries:
             bind(venv_path / venv_entries["pyvenv.cfg"])
-        ro_venv = on_read_only_mount(str(venv_path))
         for pip_cfg in ("pip.conf", "pip.ini"):
             if pip_cfg in venv_entries:
                 bind(venv_path / venv_entries[pip_cfg])
-            elif not ro_venv:
-                cfg_path = venv_path / pip_cfg
-                found.create_files.append(cfg_path)
-                venv_entries[pip_cfg] = pip_cfg
-                bind(cfg_path)
 
 
 def discover(workspace: Path, extra: Sequence[str] = ()) -> Found:

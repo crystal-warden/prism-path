@@ -591,8 +591,10 @@ run a program or change where they fetch code from (`.npmrc`, `.yarnrc`, `.yarnr
 `.idea/workspace.xml`, `uv.toml`, `rust-toolchain`, `rust-toolchain.toml`, `.gdbinit`, `.gdbearlyinit`, `.vimrc`,
 `.exrc`, `.gvimrc`, `sitecustomize.py` and `usercustomize.py`), while ordinary git data (`objects/`, `refs/`, `index`,
 `HEAD`, `logs/`) and project source and build files (`Makefile`, `package.json`, `pyproject.toml`, `setup.py`) stay
-ordinary writable workspace files. The per call sandbox holds these tool configuration files read only alongside the
-other control files. Dependency trees under the workspace (`node_modules/`, `.venv/`, `venv/`, `site-packages/` and
+ordinary writable workspace files. The per call sandbox holds the tool configuration files that already exist read
+only alongside the other control files, and creates no placeholder for one that does not exist, since dozens of
+empty files in the owner's tree would change what the owner's tools do. So a shell command the hook allowed can
+create a new tool configuration file inside the sandbox, which is a stated limit. Dependency trees under the workspace (`node_modules/`, `.venv/`, `venv/`, `site-packages/` and
 `target/`) are control files for a direct Write or Edit of a file inside them so an agent cannot hand edit an
 installed package or a script in `node_modules/.bin`, while a shell command such as a package manager installing into
 them through the per call sandbox stays allowed; this limit means the hook stops direct file edits inside dependency

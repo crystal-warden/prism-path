@@ -380,9 +380,8 @@ def test_prepare_controls_creates_what_is_missing_and_never_a_git_directory(tmp_
     launcher.prepare_controls(tmp_path, controls)
     names = sorted(os.path.relpath(p, tmp_path) for p in controls.binds)
     expected = sorted(
-        [".claude", ".mcp.json", *launcher.ROOT_CONTROL_NAMES, *classifier.TOOL_CONTROL_DIRS]
-        + [n for n in classifier.TOOL_CONTROL_NAMES if n not in classifier.TOOL_PLACEHOLDER_SKIP]
-    )
+        [".claude", ".mcp.json", *launcher.ROOT_CONTROL_NAMES]
+    )      # no tool config placeholders: only tool configs that already exist are held read only
     assert names == expected
     assert not (tmp_path / ".git").exists()
     controls.remove_created()

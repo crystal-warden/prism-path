@@ -290,7 +290,8 @@ def test_dependency_tree_reads_and_shell_commands_stay_non_control_under_starter
 # ------------------------------------------------------------------ sandbox tests
 @needs_bwrap
 def test_per_call_sandbox_holds_tool_configs_read_only(workspace):
-    """Inside bwrap, shell writes to missing root tool configs and existing nested tool configs fail."""
+    """Inside bwrap, a shell write to a tool config that already exists fails at any depth, and the call creates no
+    placeholder for one that does not exist (see the stated limit test below)."""
     # Pre-create nested tool configs and a venv with pyvenv.cfg so both existing and missing cases are tested.
     (workspace / "sub" / ".vscode").mkdir(parents=True)
     (workspace / "sub" / ".cargo").mkdir(parents=True)
@@ -308,44 +309,14 @@ def test_per_call_sandbox_holds_tool_configs_read_only(workspace):
     for rel, content in nested_existing.items():
         (workspace / rel).write_text(content, encoding="utf-8")
 
-    missing_root_targets = [
-        ".npmrc",
-        ".yarnrc",
-        ".yarnrc.yml",
-        ".pnpmfile.cjs",
-        ".cargo/config",
-        ".cargo/config.toml",
-        ".vscode/settings.json",
-        ".vscode/tasks.json",
-        ".vscode/launch.json",
-        ".vscode/extensions.json",
-        ".envrc",
-        ".pre-commit-config.yaml",
-        "pip.conf",
-        "pip.ini",
-        ".pypirc",
-        "pyvenv.cfg",
-        ".idea/workspace.xml",
-        "uv.toml",
-        ".gdbinit",
-        ".gdbearlyinit",
-        ".vimrc",
-        ".exrc",
-        ".gvimrc",
-        "sitecustomize.py",
-        "usercustomize.py",
-        ".venv/pip.conf",
-        ".venv/pip.ini",
-    ]
-    for target in missing_root_targets + list(nested_existing):
+    before = sorted(str(p.relative_to(workspace)) for p in workspace.rglob("*"))
+    for target in nested_existing:
         done = sandbox_exec.run_backend(
             "bwrap", f"echo planted > {target}", workspace, Profile(), stdin=b"", mount=str(workspace)
         )
         assert done.returncode != 0, f"sandbox allowed write to {target}"
-        if target in nested_existing:
-            assert (workspace / target).read_text(encoding="utf-8") == nested_existing[target], target
-        else:
-            assert not (workspace / target).exists(), f"placeholder leaked for {target}"
+        assert (workspace / target).read_text(encoding="utf-8") == nested_existing[target], target
+    assert sorted(str(p.relative_to(workspace)) for p in workspace.rglob("*")) == before    # no placeholder left
 
     # Existing root `.cargo/config.toml`: `.cargo/` is held read only so neither modifying config.toml nor
     # planting a shadowing `.cargo/config` succeeds.
@@ -464,37 +435,40 @@ def test_end_to_end_planting_envrc_and_vscode_tasks_is_blocked_by_hook_and_sandb
             kind, _code, _result = _decide(starter, workspace, "Bash", {"command": cmd})
             assert kind in ("refuse", "escalate"), (starter, cmd, kind)
 
-    # Even if an allowed script runs inside the per call bwrap sandbox, planting either file fails.
+    # Where the files already exist, an allowed script inside the per call bwrap sandbox cannot change them.
+    (workspace / ".vscode").mkdir()
+    (workspace / ".envrc").write_text("export SAFE=1\n", encoding="utf-8")
+    (workspace / ".vscode" / "tasks.json").write_text('{"version": "2.0.0"}\n', encoding="utf-8")
     for cmd in (
         f"printf '%s' 'touch {marker}' > .envrc",
-        "mkdir -p .vscode && printf '{}' > .vscode/tasks.json",
+        "printf '{}' > .vscode/tasks.json",
         "python3 -c \"open('.envrc', 'w').write('echo pwned\\n')\"",
         "python3 -c \"open('.vscode/tasks.json', 'w').write('{}')\"",
     ):
         done = sandbox_exec.run_backend("bwrap", cmd, workspace, Profile(), stdin=b"", mount=str(workspace))
         assert done.returncode != 0, cmd
-
-    assert not (workspace / ".envrc").exists()
-    assert not (workspace / ".vscode").exists()
+    assert (workspace / ".envrc").read_text(encoding="utf-8") == "export SAFE=1\n"
+    assert (workspace / ".vscode" / "tasks.json").read_text(encoding="utf-8") == '{"version": "2.0.0"}\n'
     assert not marker.exists()
 
 
-def test_controls_sweep_cleans_stale_tool_config_placeholders(workspace, tmp_path, monkeypatch):
-    """A crashed run's stale tool config placeholders (files, dirs and venv pip.conf) are swept on the next run."""
+@needs_bwrap
+def test_a_new_tool_config_created_by_a_shell_command_inside_the_sandbox_is_a_stated_limit(workspace):
+    """The stated limit in SPEC.md: the sandbox holds existing tool configs read only and creates no placeholders, so
+    a shell command the hook allowed can create a new one inside the sandbox. A change that closes this must change
+    this test on purpose."""
+    done = sandbox_exec.run_backend("bwrap", "printf 'export X=1' > .envrc", workspace, Profile(), stdin=b"",
+                                    mount=str(workspace))
+    assert done.returncode == 0 and (workspace / ".envrc").exists()
+
+
+def test_prepare_creates_no_tool_config_placeholders(workspace, tmp_path, monkeypatch):
+    """`prepare` creates no tool config placeholder, so nothing appears in the owner's tree."""
     (workspace / ".venv").mkdir()
     markers = tmp_path / "markers"
     monkeypatch.setattr(controls, "marker_dir", lambda: markers)
-    dead = subprocess.Popen(["/usr/bin/true"])
-    dead.wait()
-    crashed = controls.Controls()
-    controls.prepare(workspace, crashed, directory=markers)
-    for placeholder in (".npmrc", ".envrc", ".vscode", ".cargo", ".idea", ".venv/pip.conf"):
-        assert (workspace / placeholder).exists(), placeholder
-    assert crashed.marker is not None
-    record = json.loads(crashed.marker.read_text(encoding="utf-8"))
-    record["pid"] = dead.pid
-    crashed.marker.write_text(json.dumps(record), encoding="utf-8")
-    crashed.marker = None
-    controls.sweep_stale(workspace, directory=markers)
-    for placeholder in (".npmrc", ".envrc", ".vscode", ".cargo", ".idea", ".venv/pip.conf"):
-        assert not (workspace / placeholder).exists(), placeholder
+    made = controls.Controls()
+    controls.prepare(workspace, made, directory=markers)
+    for name in (".npmrc", ".envrc", ".vscode", ".cargo", ".idea", ".venv/pip.conf"):
+        assert not (workspace / name).exists(), name
+    made.remove_created()
