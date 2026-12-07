@@ -577,18 +577,21 @@ written `refuse_<code>`) is a flow and parses as one.
 declared field is one the agent's classifier reads with the kind it gives it, the required fields are
 declared, every change to a control file and every connection but the model's API is refused, and a
 sandbox profile can be built. The control files are `.claude/`, `.mcp.json`, `CLAUDE.md`, `CLAUDE.local.md` and
-`AGENTS.md` at any depth, the installed hook program, the zone index paths, every path inside the PrismPath home the
-hook runs from (wherever that home lies), and the git control paths that change
+`AGENTS.md` at any depth, the installed hook program, the directories and interpreter file the hook's own code loads
+from (the `prismpath` package directory it imports from, `sys.prefix`, every site-packages directory of the interpreter
+running the hook, and the interpreter file, wherever they live), the zone index paths, every path inside the PrismPath
+home the hook runs from (wherever that home lies), and the git control paths that change
 which repository, common directory, configuration, object store, hooks, remotes or ancestry git uses (`.git` as a
 file, `.gitmodules`, and `config`, `config.worktree`, `commondir`, `gitdir`, `hooks/`, `info/`, `branches/`,
 `remotes/`, `objects/info/alternates`, `objects/info/http-alternates`, `refs/replace/` and `shallow` under `.git/`,
 `.git/worktrees/*/` and `.git/modules/*/`), while ordinary git data (`objects/`, `refs/`, `index`, `HEAD`, `logs/`)
 stays writable. Every path inside the PrismPath home (including `authority.key`, `instance.key` and any private key
 file the home holds, and hard links to them) is also treated as outside the workspace, so reads of key material and
-writes into the home are refused even if the home lies inside the workspace. The PrismPath home must stay outside the
-workspace: `prismpath agent init` refuses to create a home inside a workspace, `prismpath agent run` refuses to launch
-when the home is inside the workspace or the workspace is inside the home and never binds the home read write, and
-`prismpath agent doctor` reports an overlap as a failure with the same message. docs/guides/writing-agent-rules.md lists
+writes into the home are refused even if the home lies inside the workspace. The PrismPath home and the hook's own
+code must stay outside the workspace: `prismpath agent init` refuses to create a home or install a hook pointing at
+code inside a workspace, `prismpath agent run` refuses to launch before looking for its tools when the home or any
+hook code path lies inside the workspace or the workspace lies inside one of them and never binds the home read write,
+and `prismpath agent doctor` reports an overlap as a failure naming both paths. docs/guides/writing-agent-rules.md lists
 the fields and their values.
 `--target gateway` runs the gateway's checks (`prismpath/gateway/target.py`): the declared fields are the seven fields
 of the HTTP reading, with `workload` when the policy reads it, each of the kind the reading gives it, every value a rule
