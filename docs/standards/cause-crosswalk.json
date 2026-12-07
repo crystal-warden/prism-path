@@ -3643,6 +3643,38 @@
     "ids": [],
     "none": "A fail closed configuration state of an enforcement point that holds no installed bounds yet. It enforces no SP 800-53 control itself. The ceiling it waits for is mapped under dist:above-ceiling (CM-5, AC-6)."
    }
+  },
+  "174": {
+   "name": "agent:zone-contract-asked",
+   "class": "routing",
+   "kind": "security-control",
+   "owasp_asi": {
+    "ids": [
+     "ASI02"
+    ],
+    "rationale": "A change that would break a contract statement the owner signed about the protected program, or whose effect on one is not known, waits for the person, whatever the agent that proposes it."
+   },
+   "mitre_atlas": {
+    "ids": [
+     "AML.T0053"
+    ],
+    "rationale": "An agent tool call that would change files so a signed statement about the owner's protected code no longer holds."
+   },
+   "cwe": {
+    "ids": [
+     "CWE-862"
+    ],
+    "rationale": "Nearest entry: a change that removes a fact the owner relies on for protected code, made without authorization; the cause asks for that authorization, it does not check it."
+   },
+   "nist_800_53_r5": {
+    "ids": [
+     "ac-3",
+     "ac-6",
+     "cm-3"
+    ],
+    "rationale": "Withholds autonomous changes to files reaching a contract statement the owner signed about protected code (or whose effect on one is unknown) until a person reviews them, enforcing access control (AC-3), least privilege (AC-6) and change review gating (CM-3).",
+    "does_not_satisfy": "Enforces the pause at the agent hook against the owner's signed zone contract only; approver authentication, formal change impact analysis and organizational change boards (CM-3) remain the deployer's."
+   }
   }
  }
 }

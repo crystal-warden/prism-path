@@ -564,6 +564,7 @@ class HookResult:
     engine_disagreements: Tuple[Dict[str, Any], ...] = ()
     zone_unknown: Tuple[Dict[str, Any], ...] = ()
     zone_questions: Optional[int] = None
+    zone_contracts: Tuple[Dict[str, Any], ...] = ()
 
 
 def zone_questions(point: Any, reading: Mapping[str, Any]) -> Optional[int]:
@@ -581,6 +582,18 @@ def zone_unknown(point: Any, reading: Mapping[str, Any]) -> Tuple[Dict[str, Any]
     if reading.get("zone_reach") != "unknown" or point is None:
         return ()
     return classifier.clean_zone_unknown(getattr(point, "unknown_log", None), getattr(point, "unknown_reasons", ()))
+
+
+def zone_contracts(point: Any, reading: Mapping[str, Any]) -> Tuple[Dict[str, Any], ...]:
+    """Each contract statement of the zone point as the call read it (`contract_log`: its state, whether an answer
+    used it, whether the change breaks it, and the witness or reason), for a call that changes files under a zone file
+    that holds a contract; empty otherwise."""
+    if point is None or reading.get("tool") == "unknown":
+        return ()
+    log = getattr(point, "contract_log", None)
+    if not isinstance(log, list):
+        return ()
+    return classifier.clean_zone_contracts(log)
 
 
 def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: Optional[Policy] = None,
@@ -613,6 +626,7 @@ def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: O
             disagreements = classifier.clean_engine_disagreements(point.stats.get("engine_disagreements"))
         unknown = zone_unknown(point, reading)
         questions = zone_questions(point, reading)
+        contracts = zone_contracts(point, reading)
     finally:
         release_edits(point)
     if policy.stateful:
@@ -620,7 +634,7 @@ def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: O
                                  else session_state.RESTRICTIVE)}
     decision = policy.decide(policy.reading_bytes(reading))
     return HookResult(decision, reading, hc.call, hc.workspace, hook_answer(decision), disagreements, unknown,
-                      questions)
+                      questions, contracts)
 
 
 _KIND_TO_PERMISSION = {"allow": "allow", "refuse": "deny", "escalate": "ask"}

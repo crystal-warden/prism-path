@@ -147,6 +147,27 @@ def _valid_engine_disagreements(items: Any) -> bool:
     return True
 
 
+ZONE_CONTRACT_STATES = ("holds", "broken", "unchecked", "unbound", "unknown")
+
+
+def _valid_zone_contracts(items: Any) -> bool:
+    """`zone_contracts`: a non empty list of `{"statement", "state", "used", "breaks", "what"}`, each statement a name,
+    its state one of `ZONE_CONTRACT_STATES`, `used` and `breaks` booleans and `what` a text or null."""
+    if not isinstance(items, list) or not items:
+        return False
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"statement", "state", "used", "breaks", "what"}:
+            return False
+        if not isinstance(item["statement"], str) or not item["statement"] or \
+                item["state"] not in ZONE_CONTRACT_STATES:
+            return False
+        if not isinstance(item["used"], bool) or not isinstance(item["breaks"], bool):
+            return False
+        if item["what"] is not None and not isinstance(item["what"], str):
+            return False
+    return True
+
+
 def _valid_zone_unknown(items: Any) -> bool:
     if not isinstance(items, list) or not items:
         return False
@@ -183,7 +204,10 @@ class Extras:
     disagreed on, so the disagreement is kept on the decision's journal line. `zone_unknown` records why the zone
     point read `zone_reach` `unknown`: each reason from the point's closed list with the question (function name and
     direction) that caused it. `zone_questions` records, for a call the zone point read `none` for, how many questions
-    it put to Context Cloud, so an audit can tell a `none` that asked forty things from one that asked two."""
+    it put to Context Cloud, so an audit can tell a `none` that asked forty things from one that asked two.
+    `zone_contracts` records, for a zone file that holds a contract, each statement's state on that call (`holds`,
+    `broken`, `unchecked`, `unbound` or `unknown`), whether an answer used it, whether the change breaks it, and the
+    witness or reason (`what`)."""
     sandbox_profile: Optional[str] = None
     sandbox_backend: Optional[str] = None
     tool_use_id: Optional[str] = None
@@ -194,10 +218,11 @@ class Extras:
     engine_disagreements: Optional[tuple] = None
     zone_unknown: Optional[tuple] = None
     zone_questions: Optional[int] = None
+    zone_contracts: Optional[tuple] = None
 
     #: the keys a journal line may hold beside `i`, `reading` and `receipt`
     KEYS = ("sandbox", "tool_use_id", "grant", *BOUND_DIGESTS, "uncovered", "engine_disagreements", "zone_unknown",
-            "zone_questions")
+            "zone_questions", "zone_contracts")
 
     def apply(self, entry: Dict[str, Any]) -> None:
         """Add the given extras to the journal line `entry`."""
@@ -224,6 +249,9 @@ class Extras:
                                      for item in self.zone_unknown]
         if self.zone_questions is not None:
             entry["zone_questions"] = int(self.zone_questions)
+        if self.zone_contracts:
+            entry["zone_contracts"] = [{k: item[k] for k in ("statement", "state", "used", "breaks", "what")}
+                                       for item in self.zone_contracts]
 
     @staticmethod
     def valid(entry: Dict[str, Any]) -> bool:
@@ -255,6 +283,8 @@ class Extras:
             return False
         questions = entry.get("zone_questions")
         if "zone_questions" in entry and (isinstance(questions, bool) or not isinstance(questions, int) or questions < 0):
+            return False
+        if "zone_contracts" in entry and not _valid_zone_contracts(entry["zone_contracts"]):
             return False
         return True
 

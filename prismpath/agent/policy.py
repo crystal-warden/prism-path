@@ -109,6 +109,17 @@ OLDER_STARTERS = {
                                    "change that reaches the owner's zones"),
     "eab548b3984ab34d": ("strict", "the agent_rules from before the zone rule (cause 132), which does not ask about a "
                                    "change that reaches the owner's zones"),
+    # The four recorded by `init` from the zone rule until the contract rule shipped. They read every field of
+    # classifier version 3 but have no `zone_contract` field, so a change that would break a contract statement the
+    # owner signed in the zone file is not asked about with its own cause.
+    "89bf2fa786fb0b80": ("default", "the agent_default from before the contract rule (cause 174), which does not ask "
+                                    "about a change that would break a contract statement the owner signed"),
+    "f9f2f086b2e7bbf3": ("review", "the agent_review from before the contract rule (cause 174), which does not ask "
+                                   "about a change that would break a contract statement the owner signed"),
+    "2c549ba28d366228": ("strict", "the agent_rules from before the contract rule (cause 174), which does not ask "
+                                   "about a change that would break a contract statement the owner signed"),
+    "0348bd85473386cc": ("session", "the agent_session from before the contract rule (cause 174), which does not ask "
+                                    "about a change that would break a contract statement the owner signed"),
 }
 RULE_DATE = "2026-11-19"          # the day the control-file rule shipped: the first four older images are "from before" it
 NET_RULE_DATE = "2026-11-20"      # the day the connect rule and classifier version 2 shipped: the next three are "from before" it
@@ -117,6 +128,8 @@ READONLY_RULE_DATE = "2026-11-21"   # the day classifier version 3 shipped: the 
 _READONLY_OLDER = ("b64f0e29805388f5", "4cb122afd5c105de", "0a079f267aab636c")
 ZONE_RULE_DATE = "2026-11-21"       # the day the zone rule shipped: the three after the read-only fix are "from before" it
 _ZONE_OLDER = ("ed284ba561434f93", "ec89bf03785d2aa1", "eab548b3984ab34d")
+CONTRACT_RULE_DATE = "2026-12-06"   # the day the contract rule shipped: the four after the zone rule are "from before" it
+_CONTRACT_OLDER = ("89bf2fa786fb0b80", "f9f2f086b2e7bbf3", "2c549ba28d366228", "0348bd85473386cc")
 
 
 def older_starter_of(image: bytes) -> Optional[Tuple[str, str]]:
@@ -125,10 +138,13 @@ def older_starter_of(image: bytes) -> Optional[Tuple[str, str]]:
 
 
 def older_date(image: bytes) -> Optional[str]:
-    """The day the shipped rule an older starter image lacks was added (`RULE_DATE`, `NET_RULE_DATE` or `ZONE_RULE_DATE`), or None."""
+    """The day the shipped rule an older starter image lacks was added (`RULE_DATE`, `NET_RULE_DATE`, `ZONE_RULE_DATE` or
+    `CONTRACT_RULE_DATE`), or None."""
     key = hashlib.sha256(image).hexdigest()[:16]
     if key not in OLDER_STARTERS:
         return None
+    if key in _CONTRACT_OLDER:
+        return CONTRACT_RULE_DATE
     if key in _ZONE_OLDER:
         return ZONE_RULE_DATE
     if key in _READONLY_OLDER:
@@ -215,6 +231,8 @@ def _base_reading(policy: "Policy") -> Dict[str, Any]:
         base["proc_class"] = "none"
     if "zone_reach" in fields:
         base["zone_reach"] = "none"
+    if "zone_contract" in fields:
+        base["zone_contract"] = "none"
     return base
 
 

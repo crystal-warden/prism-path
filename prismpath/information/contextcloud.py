@@ -14,13 +14,20 @@ caused it, in `stats["unknown_because"]` and `unknown_log` (which the hook puts 
 PrismPath does not allow an edit on Context Cloud's general reading (the owner's decision of 2026-12-06). Each round of
 review found edits that reading answers `no` and that do reach protected code, so a `no` to every question is kept as
 evidence (`cc_certainty` `none`, `stats["context_cloud_said"]`) and `zone_reach` reads `unknown` with the reason
-`general_none_not_trusted`. `zone_reach` reads `none` in exactly two ways, named in one place in `_file`: the source
-text is identical (`identical_source`, which decodes the source as Python does and asks for the same text, since a
-program can read its own line numbers and text), or the edit is confined to the test roots of a held test_roots
-statement (`_held_test_roots`, a hook the contract profiles fill). A `no` rests on every indexed file, since the walk
-reads facts of the whole project. It needs each `no` to carry the digest of every indexed file's path and sha256
+`general_none_not_trusted`. `zone_reach` reads `none` in one way today, named in `_file`: the source text is
+identical (`identical_source`, which decodes the source as Python does and asks for the same text, since a program can
+read its own line numbers and text). The second way, an edit confined to the test roots of a held test_roots statement
+(`_held_test_roots`), is parked and gives nothing, so no contract statement allows an edit. A `no` rests on every
+indexed file, since the walk reads facts of the whole project. It needs each `no` to carry the digest of every indexed file's path and sha256
 that the point's own index gives (`index_digest`), and every indexed file to be, on the disk, the version the index
 holds, checked on every call and never cached.
+
+The zone document may hold a contract, statements about the program the owner signs beside the protected names
+(contracts.py). Context Cloud checks them on the index (`contextcloud contracts --json`), and each question is handed,
+on standard input, only the statements that hold, are bound to the files on the disk and that the change does not
+break (`_contracts_for`), so a statement that fails in any way leaves the question exactly as it is without one. The
+point supplies `zone_contract` (`breaks`, `unknown` or `none`) beside `zone_reach`, and `contract_log` names each
+statement's state, use and witness for the journal line.
 
 The point supplies `zone_reach` and, as fields of its own, `cc_certainty`, `cc_engine_agreement` and
 `cc_engine_disagreement`: Context Cloud's answer before the policy's requirements are applied, how many other engines
@@ -57,6 +64,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
+from prismpath.information import contracts as contract_rules
 from prismpath.information import editreach
 from prismpath.ports.information import Change, Evidence
 
@@ -65,6 +73,10 @@ _UNBOUND = object()              # no text was bound for the path
 DEFAULT_BUDGET_S = 0.1          # what one path may spend asking Context Cloud before it reads unknown
 WORKERS = min(16, os.cpu_count() or 4)     # lookups run side by side: each one is a process start
 ZONE_REACH = ("none", "protected", "unknown")
+# Whether a change would break a contract statement that holds (contracts.py): `breaks`, `unknown` when the point
+# cannot read the change for it (no text, a file that does not parse, a path it cannot read, or the statements' state
+# could not be read), else `none` (and `none` whenever the zone document holds no statement that holds).
+ZONE_CONTRACT = ("none", "breaks", "unknown")
 # What Context Cloud says of a file: its strongest answer over the file's functions, in Context Cloud's own words
 # (`contextcloud reaches --json`, `certainty`: no, certain, likely or unknown; `no` is read as `none`).
 CC_CERTAINTY = ("none", "likely", "certain", "unknown")
@@ -410,7 +422,7 @@ def _stored_info(raw: Any) -> Optional[Dict[str, Any]]:
     """An answer's `info` as the cache keeps it, checked; None when malformed."""
     if not isinstance(raw, dict) or set(raw) - {"reason", "files", "unknown_named", "unknown_unnamed",
                                                  "value_calls_in_reach", "unknown_call_names", "absorbed", "rules",
-                                                 "digest"}:
+                                                 "digest", "contracts_used"}:
         return None
     if "absorbed" in raw and (isinstance(raw["absorbed"], bool) or not isinstance(raw["absorbed"], int)):
         return None                     # an entry from before the widening rules had a version is asked again
@@ -441,7 +453,70 @@ def _stored_info(raw: Any) -> Optional[Dict[str, Any]]:
         if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
             return None
         out["unknown_call_names"] = tuple(names)
+    if "contracts_used" in raw:
+        used = raw["contracts_used"]
+        if not isinstance(used, list) or not all(isinstance(n, str) for n in used):
+            return None
+        out["contracts_used"] = tuple(used)
     return out
+
+
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def _clean_states(raw: Any, contract: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    """A `contextcloud contracts --json` answer for `contract`, checked: its `binding` and, for each statement in the
+    contract's order, its name, its state (`holds`, `broken` or `unchecked`) and the witness or reason as one text
+    (`what`). None when anything is malformed or does not answer the contract's statements in order."""
+    if not contract or not isinstance(raw, dict) or not isinstance(raw.get("binding"), str) \
+            or not _HEX64.fullmatch(raw["binding"]) or not isinstance(raw.get("statements"), list):
+        return None
+    wanted = [s["statement"] for s in contract["statements"]]
+    items = raw["statements"]
+    if len(items) != len(wanted):
+        return None
+    out = []
+    for name, item in zip(wanted, items):
+        if not isinstance(item, dict) or item.get("statement") != name or \
+                item.get("state") not in ("holds", "broken", "unchecked"):
+            return None
+        witness, reason = item.get("witness"), item.get("reason")
+        if witness is not None:
+            if not isinstance(witness, dict) or not isinstance(witness.get("file"), str) \
+                    or not isinstance(witness.get("what"), str) or any(
+                        isinstance(witness.get(k), bool) or not isinstance(witness.get(k), int) for k in ("line", "col")):
+                return None
+            what: Optional[str] = f"{witness['file']}:{witness['line']}:{witness['col']} {witness['what']}"
+        elif reason is not None:
+            if not isinstance(reason, str):
+                return None
+            what = reason
+        else:
+            what = None
+        if item["state"] == "broken" and witness is None:
+            return None
+        out.append({"statement": name, "state": item["state"], "what": what})
+    return {"binding": raw["binding"], "statements": out}
+
+
+def _contracts_used(data: Mapping[str, Any], contract: str) -> Optional[Tuple[str, ...]]:
+    """The statements a `reaches --json` answer says its walk used (`contracts`), when the point handed it `contract`;
+    () when it handed none. None when a contract was handed and the answer does not name each statement's use, or
+    names one it was not handed."""
+    if not contract:
+        return ()
+    block = data.get("contracts")
+    if not isinstance(block, dict) or not isinstance(block.get("statements"), list):
+        return None
+    handed = [s.get("statement") for s in json.loads(contract)["statements"]]
+    used = []
+    for item in block["statements"]:
+        if not isinstance(item, dict) or not isinstance(item.get("used"), bool) \
+                or item.get("statement") not in handed:
+            return None
+        if item["used"]:
+            used.append(item["statement"])
+    return tuple(sorted(set(used)))
 
 
 class _Sources:
@@ -608,11 +683,12 @@ class ContextCloudZones:
     """The information point that asks Context Cloud (`contextcloud reaches --json`, whose JSON output is described in the Context Cloud repository)."""
 
     name = "contextcloud"
-    fields = {"zone_reach": ZONE_REACH, "cc_certainty": CC_CERTAINTY,
+    fields = {"zone_reach": ZONE_REACH, "zone_contract": ZONE_CONTRACT, "cc_certainty": CC_CERTAINTY,
               "cc_engine_agreement": CC_ENGINE_AGREEMENT, "cc_engine_disagreement": CC_ENGINE_DISAGREEMENT}
-    restrictive = {"zone_reach": "unknown", "cc_certainty": "unknown",
+    restrictive = {"zone_reach": "unknown", "zone_contract": "unknown", "cc_certainty": "unknown",
                    "cc_engine_agreement": 0, "cc_engine_disagreement": MAX_ENGINES}
-    classifier_fields = ("zone_reach",)     # fields the agent's classifier already has; the catalog lists the others
+    # fields the agent's classifier already has; the catalog lists the others
+    classifier_fields = ("zone_reach", "zone_contract")
     unknown_reasons = UNKNOWN_REASONS       # why a path reads `unknown` (`stats["unknown_because"]`, `unknown_log`)
 
     def __init__(self, doc: Dict[str, Any], home: Path, executable: str, budget_s: float = DEFAULT_BUDGET_S,
@@ -636,6 +712,14 @@ class ContextCloudZones:
         self.project = Path(doc["project"])
         self.index = Path(doc["index"])
         self.zones_sha = _sha256(json.dumps(doc, sort_keys=True).encode())
+        self.contract: Optional[Dict[str, Any]] = doc.get("contracts") or None
+        self._contract_text = ""        # the contract each question of the change is asked with ('' for none)
+        self._contract_states: Optional[Tuple[str, Optional[List[Dict[str, Any]]]]] = None
+        self.contract_log: List[Dict[str, Any]] = []    # each statement's state for the last change, for the journal
+        self.contract_facts: Dict[str, str] = {}        # `zone_contract` of each path the last call asked about
+        self._used: set = set()         # the statements an answer of the current path used
+        self._pending_log: Optional[tuple] = None
+        self._contract_fact = "none"
         self.stats: Dict[str, Any] = {}
         self._last_agreement: int = 0
         self._last_disagreement: int = MAX_ENGINES
@@ -829,12 +913,14 @@ class ContextCloudZones:
         """Context Cloud's answer for `name`: whether it reaches the protected set (forward), or whether the protected
         set reaches it (reverse). A forward `no` with an unknown call in its reach reads `unknown`. An answer that is
         not one Context Cloud gave (a timeout, an error, output it cannot read) is `_UNKNOWN`, which is not settled."""
+        contract = self._contract_text
         command = [*program_argv(self.real_exe), "reaches", name, "--json", "--no-color", "--index", str(self.index),
                    "--protected", ",".join(self.protected)] + \
-            (["--reverse"] if direction == REVERSE else ["--reverse", "--added"] if direction == ADDED else [])
+            (["--reverse"] if direction == REVERSE else ["--reverse", "--added"] if direction == ADDED else []) + \
+            (["--contract", "-"] if contract else [])
         try:
             done = self._run(command, capture_output=True, text=True, timeout=max(timeout, 0.001), cwd=str(self.home),
-                             env=clean_env(self.home))
+                             env=clean_env(self.home), **({"input": contract} if contract else {}))
             if done.returncode != 0:
                 return _UNKNOWN
             data = json.loads(done.stdout)
@@ -891,6 +977,11 @@ class ContextCloudZones:
         info = _answer_info(data, direction, certainty)
         if info is None:
             return _UNKNOWN
+        used = _contracts_used(data, contract)
+        if used is None:
+            return _UNKNOWN             # a contract was handed and the answer does not say how it was used
+        if used:
+            info = {**info, "contracts_used": used}
         if certainty == "none" and direction == FORWARD and unknown_calls > 0:
             certainty = "unknown"       # an unresolved call in a `no` answer's reach may run protected code
             info = {**info, "reason": "unknown_calls_in_reach"}
@@ -984,12 +1075,14 @@ class ContextCloudZones:
                                 implicit=implicit, variables=variables, files={r[0] for r in file_rows},
                                 roots=sorted(roots) or [""], all_kinds=all_kinds, module_files={m: f for f, m in
                                                                                                  file_rows},
-                                shas=shas, sources=sources, descriptors=descriptors, module_of=module_of)
+                                shas=shas, sources=sources, descriptors=descriptors, module_of=module_of,
+                                symbol_file=symbol_file)
         self._symbol_cache = (signature, facts)
         return facts
 
     def _cache_key(self, name: str, direction: str) -> str:
-        return _sha256("|".join((self._index_signature(), self.zones_sha, direction, name)).encode())
+        return _sha256("|".join((self._index_signature(), self.zones_sha, direction, name)
+                                + ((_sha256(self._contract_text.encode()),) if self._contract_text else ())).encode())
 
     def _ask(self, queries: Iterable[Tuple[str, str]], started: float, budget: float) -> Dict[Tuple[str, str], _Answer]:
         """Context Cloud's answer to each (name, direction), from the cache where the sandbox holds, the rest asked side
@@ -1001,11 +1094,13 @@ class ContextCloudZones:
         table = self._cache_table() if confined else {}
         signature = self._index_signature()
         for query in wanted:
-            key = _sha256("|".join((signature, self.zones_sha, query[1], query[0])).encode())
+            key = _sha256("|".join((signature, self.zones_sha, query[1], query[0])
+                                   + ((_sha256(self._contract_text.encode()),) if self._contract_text else ())).encode())
             cached = self._cache_get(key, table) if confined else None
             if cached is not None:
                 answers[query] = _Answer(cached["certainty"], cached["agreement"], cached["disagreement"],
                                          tuple(cached["disagreements"]), True, cached["unknown_calls"], cached["info"])
+                self._used |= set(cached["info"].get("contracts_used", ()))
             else:
                 ask.append(query)
         self.stats["functions"] = self.stats.get("functions", 0) + len(ask)
@@ -1026,11 +1121,14 @@ class ContextCloudZones:
             pool.shutdown(wait=False, cancel_futures=True)
         for query in ask:
             answer = answers.setdefault(query, _TIMED_OUT)
+            self._used |= set(answer.info.get("contracts_used", ()))
             if answer.settled and confined:
                 info = dict(answer.info)
                 info["files"] = [list(pair) for pair in info.get("files", ())]
                 if "unknown_call_names" in info:
                     info["unknown_call_names"] = list(info["unknown_call_names"])
+                if "contracts_used" in info:
+                    info["contracts_used"] = list(info["contracts_used"])
                 self._cache_put(self._cache_key(*query), {
                     "certainty": answer.certainty, "agreement": answer.agree, "disagreement": answer.disagree,
                     "disagreements": [dict(item) for item in answer.disagreements],
@@ -1044,12 +1142,156 @@ class ContextCloudZones:
         call is decided (`release_edits`), so a later call that binds nothing reads `unknown`, not the old text."""
         self._edits = {str(raw): text for raw, text in dict(edits).items()}
         self.unknown_log = []
+        self.contract_log = []
+        self.contract_facts = {}
         self.questions = 0
         return self
 
     def release_edits(self) -> None:
         """Forget the bound text: the call it was bound for is decided."""
         self._edits = {}
+
+    # --- contract statements (contracts.py)
+
+    def _contracts_cached(self, key: str) -> Optional[Dict[str, Any]]:
+        try:
+            value = self._cache_table().get(key)
+        except Exception:   # noqa: BLE001
+            return None
+        if not isinstance(value, dict) or set(value) != {"contracts"}:
+            return None
+        found = value["contracts"]
+        wanted = [s["statement"] for s in self.contract["statements"]] if self.contract else []
+        if not isinstance(found, dict) or set(found) != {"binding", "statements"} or not isinstance(
+                found["binding"], str) or not _HEX64.fullmatch(found["binding"]) or not isinstance(
+                    found["statements"], list) or len(found["statements"]) != len(wanted):
+            return None
+        for name, item in zip(wanted, found["statements"]):
+            if not isinstance(item, dict) or set(item) != {"statement", "state", "what"} or item["statement"] != name \
+                    or item["state"] not in ("holds", "broken", "unchecked") \
+                    or (item["what"] is not None and not isinstance(item["what"], str)):
+                return None
+        return found
+
+    def _ask_contracts(self, timeout: float) -> Optional[Dict[str, Any]]:
+        """Context Cloud's check of every statement of the zone document's contract on the index
+        (`contextcloud contracts --json`), or None when it did not answer or said something the point cannot read."""
+        command = [*program_argv(self.real_exe), "contracts", "--json", "--no-color", "--index", str(self.index),
+                   "--contract", "-"]
+        try:
+            done = self._run(command, capture_output=True, text=True, timeout=max(timeout, 0.001), cwd=str(self.home),
+                             env=clean_env(self.home), input=contract_rules.text(self.contract["statements"],
+                                                                                 self.contract["format"]))
+            if done.returncode != 0:
+                return None
+            return _clean_states(json.loads(done.stdout), self.contract)
+        except Exception:   # noqa: BLE001 - a timeout, a missing program and bad output all say nothing
+            return None
+
+    def statement_states(self, facts: SimpleNamespace, started: float, budget: float) -> Optional[List[Dict[str, Any]]]:
+        """Each statement of the zone document's contract with its state on this call: `holds` when Context Cloud
+        says it holds on the index and the disk gives the digest it was checked on (`index_digest` of
+        `contracts.disk_shas`), `unbound` when it holds and the digest differs, `broken` or `unchecked` as Context Cloud says, each with
+        Context Cloud's witness or reason (`what`). Context Cloud's check is asked once per index version (cached
+        where the sandbox holds); the binding is read on every call, never cached. [] with no contract; None when
+        Context Cloud's check could not be had."""
+        if not self.contract:
+            return []
+        signature = self._index_signature()
+        if self._contract_states is None or self._contract_states[0] != signature:
+            key = _sha256("|".join((signature, self.zones_sha, "contracts")).encode())
+            confined = self._confined()
+            found = self._contracts_cached(key) if confined else None
+            if found is None:
+                found = self._ask_contracts(started + budget - time.monotonic())
+                if found is not None and confined:
+                    self._cache_put(key, {"contracts": found})
+            self._contract_states = (signature, found)
+        found = self._contract_states[1]
+        if found is None:
+            return None
+        whole = index_digest(facts.shas.items())          # the digest a `no` rests on, and the contract is bound to
+        bound = found["binding"] == whole and index_digest(contract_rules.disk_shas(self.project, facts.shas)) == whole
+        out = []
+        for item in found["statements"]:
+            state = item["state"]
+            if state == "holds" and not bound:
+                state = "unbound"
+            out.append({"statement": item["statement"], "state": state, "what": item["what"]})
+        return out
+
+    def _roots(self, statement: Mapping[str, Any], facts: SimpleNamespace) -> "contract_rules.TestRoots":
+        symbol_file = getattr(facts, "symbol_file", None)
+        if symbol_file is None:
+            symbol_file = {}
+        return contract_rules.TestRoots(statement["globs"], facts.module_of, symbol_file)
+
+    def _contract_edit(self, rel: str, old: Optional[bytes], edited: Any, usable: Mapping[str, Mapping[str, Any]],
+                       facts: SimpleNamespace) -> Tuple[str, Dict[str, str]]:
+        """(`zone_contract`, {statement: witness}) of the change to `rel` for the statements that hold and are bound
+        (`usable`). An edit inside a held test_roots breaks neither statement (no_rebinding reads outside the roots).
+        Any other edit breaks a statement when its new text adds a witness of it (contracts.py), and reads `unknown`
+        when it is not a Python file, no text was handed, or a text does not parse."""
+        if not usable:
+            return "none", {}
+        roots = self._roots(usable["test_roots"], facts) if "test_roots" in usable else None
+        if roots is not None and rel.endswith(".py") and contract_rules.matches(rel, roots.globs):
+            return "none", {}
+        if not rel.endswith(".py") or not isinstance(edited, str):
+            return "unknown", {}
+        try:
+            old_tree = ast.parse((old or b"").decode("utf-8"))
+            new_tree = ast.parse(edited)
+        except (SyntaxError, ValueError, RecursionError, UnicodeDecodeError):
+            return "unknown", {}
+        module = facts.module_of.get(rel)
+        if module is None:
+            stem = rel[:-len(".py")]
+            stem = stem[:-len("/__init__")] if stem.endswith("/__init__") else stem
+            root = next((r for r in sorted(facts.roots, key=len, reverse=True) if not r or stem.startswith(r + "/")), "")
+            module = (stem[len(root) + 1:] if root else stem).replace("/", ".")
+        broken: Dict[str, str] = {}
+        if roots is not None:
+            found = contract_rules.added(contract_rules.test_roots_witnesses(old_tree, rel, module, roots),
+                                         contract_rules.test_roots_witnesses(new_tree, rel, module, roots))
+            if found:
+                broken["test_roots"] = found[0]
+        if "no_rebinding" in usable:
+            found = contract_rules.added(contract_rules.no_rebinding_witnesses(old_tree),
+                                         contract_rules.no_rebinding_witnesses(new_tree))
+            if found:
+                broken["no_rebinding"] = found[0]
+        return ("breaks" if broken else "none"), broken
+
+    def _contract_log(self, states: Optional[List[Dict[str, Any]]], usable: Mapping[str, Any],
+                      broken: Mapping[str, str], why_not: Mapping[str, str]) -> None:
+        """Merge one path's statements into `contract_log`: each statement's state, whether an answer used it,
+        whether the change breaks it, and the witness or reason (`what`)."""
+        statements = self.contract["statements"] if self.contract else []
+        for i, statement in enumerate(statements):
+            name = statement["statement"]
+            state = "unknown" if states is None else states[i]["state"]
+            what = None if states is None else states[i]["what"]
+            if name in broken:
+                what = broken[name]
+            elif name in why_not:
+                what = why_not[name]
+            entry = {"statement": name, "state": state, "used": name in self._used and name in usable,
+                     "breaks": name in broken, "what": what}
+            same = next((e for e in self.contract_log if e["statement"] == name), None)
+            if same is None:
+                self.contract_log.append(entry)
+            else:
+                same["used"] = same["used"] or entry["used"]
+                same["breaks"] = same["breaks"] or entry["breaks"]
+                if entry["breaks"] and not same["what"]:
+                    same["what"] = entry["what"]
+                if same["state"] != entry["state"]:
+                    same["state"] = "unknown" if "unknown" in (same["state"], entry["state"]) else same["state"]
+
+    def contract_of(self, raw: str) -> str:
+        """`zone_contract` of the path `raw` as the last call read it (`unknown` for a path it did not read)."""
+        return self.contract_facts.get(str(raw), "unknown")
 
     # --- why a path reads unknown
     def _because(self, reason: str, name: Optional[str] = None, direction: Optional[str] = None) -> None:
@@ -1132,7 +1374,57 @@ class ContextCloudZones:
         stands. Beside a `likely` or `certain` answer every disagreement counts, absorbed or not.
         `unknown` and no names whenever the point distrusts its index or program, has a bad requirement, has no
         `host_path`, or the path is not a Python file of the index; the restrictive value on every error. Every
-        `unknown` says why in `stats["unknown_because"]` (`UNKNOWN_REASONS`)."""
+        `unknown` says why in `stats["unknown_because"]` (`UNKNOWN_REASONS`).
+        It also reads `zone_contract` for the path (`contract_of`) and merges its statements into `contract_log`. No
+        contract statement makes an edit read `none` (`_held_test_roots` is parked)."""
+        self._contract_text, self._used, self._pending_log = "", set(), None
+        self._test_root_edit, self._test_root_globs = False, ()
+        self._contract_fact = "unknown" if self.contract else "none"
+        try:
+            return self._certainty_names(raw, config, budget_s)
+        finally:
+            self.contract_facts[str(raw)] = self._contract_fact
+            if self.contract:
+                self._contract_log(*(self._pending_log or (None, {}, {}, {})))
+            self._contract_text = ""
+
+    def _contracts_for(self, rel: str, content: Optional[bytes], edited: Any, started: float, budget: float) -> bool:
+        """Read the contract for the change to `rel`: the statements that hold and are bound and that the change does
+        not break are the contract each question is asked with (`_contract_text`), and `zone_contract` is read. True
+        when the change is confined to the test roots of a held test_roots it does not break (evidence only:
+        `_held_test_roots` is parked)."""
+        if not self.contract:
+            return False
+        try:
+            facts = self._facts()
+        except sqlite3.Error:
+            return False
+        states = self.statement_states(facts, started, budget)
+        usable: Dict[str, Mapping[str, Any]] = {}
+        why_not: Dict[str, str] = {}
+        if states is None:
+            self._pending_log = (None, {}, {}, {})
+            return False
+        for statement, item in zip(self.contract["statements"], states):
+            name = statement["statement"]
+            if item["state"] != "holds" or name in usable:
+                continue
+            if name not in contract_rules.STATEMENTS:
+                why_not[name] = "the point has no edit side for this statement"
+            elif name == "test_roots" and any(self._roots(statement, facts).covers(p) for p in self.protected):
+                why_not[name] = "a protected name is in the test roots"
+            else:
+                usable[name] = statement
+        fact, broken = self._contract_edit(rel, content, edited, usable, facts)
+        self._contract_fact = fact
+        asked = [usable[n] for n in sorted(usable) if n not in broken]
+        self._contract_text = contract_rules.text(asked, self.contract["format"]) if asked else ""
+        self._pending_log = (states, usable, broken, why_not)
+        self._test_root_globs = tuple(usable["test_roots"]["globs"]) if "test_roots" in usable else ()
+        return "test_roots" in usable and "test_roots" not in broken and rel.endswith(".py") and \
+            contract_rules.matches(rel, usable["test_roots"]["globs"])
+
+    def _certainty_names(self, raw: str, config: Any, budget_s: Optional[float] = None) -> Tuple[str, bool, frozenset]:
         self.names = frozenset()
         self._last_agreement = 0
         self._last_disagreement = MAX_ENGINES
@@ -1143,6 +1435,7 @@ class ContextCloudZones:
         self._named_way = False
         self.stats = {"functions": 0, "cached": False, "seconds": 0.0}
         if self.requirement_why or self.why or self._host_path is None:
+            self._contract_fact = "unknown"             # a point that cannot answer reads its restrictive values
             if self.why:
                 self.stats["untrusted_index"] = self.why
                 self._because("untrusted_index")
@@ -1157,15 +1450,21 @@ class ContextCloudZones:
         try:
             real = Path(os.path.realpath(self._host_path(raw, config)))
             rel = real.relative_to(self.project).as_posix()
-            if real.suffix != ".py" or not real.is_file():
-                self._because("not_indexed")
-                return "unknown", True, frozenset()
-            content = real.read_bytes()
         except (ValueError, OSError):
             self._because("not_indexed")
             return "unknown", True, frozenset()
+        edited = self._edits.get(str(raw), _UNBOUND)
         try:
-            edited = self._edits.get(str(raw), _UNBOUND)
+            content = real.read_bytes() if real.suffix == ".py" and real.is_file() else None
+        except OSError:
+            content = None
+        # the statements each question is handed, `zone_contract`, and whether the edit is confined to held test roots
+        # (read by `_held_test_roots` in `_file`, the one place an edit reads `none`)
+        self._test_root_edit = self._contracts_for(rel, content, edited, started, budget)
+        if content is None:
+            self._because("not_indexed")
+            return "unknown", True, frozenset()
+        try:
             certainty, complete, agreement, disagreement, disagreements = self._file(rel, content, edited, started,
                                                                                      budget)
             forcing = disagreement if self._judged_forcing is None else self._judged_forcing
@@ -1230,8 +1529,11 @@ class ContextCloudZones:
         finally:
             self._edits = bound
         why = self.requirement_why or self.why or ("no function that names the host path was supplied" if self._host_path is None else "")
-        return Evidence({"zone_reach": fact, "cc_certainty": certainty, "cc_engine_agreement": agreement,
-                         "cc_engine_disagreement": disagreement},
+        contract = self.contract_facts.get(str(change.raw_path), "unknown")
+        if contract not in ZONE_CONTRACT:
+            contract = "unknown"
+        return Evidence({"zone_reach": fact, "zone_contract": contract, "cc_certainty": certainty,
+                         "cc_engine_agreement": agreement, "cc_engine_disagreement": disagreement},
                         names if fact == "protected" else frozenset(), why, dict(self.stats))
 
     def _file(self, rel: str, content: bytes, edited: Any, started: float, budget: float
@@ -1289,9 +1591,15 @@ class ContextCloudZones:
         return answer
 
     def _held_test_roots(self, rel: str, reading: "editreach.EditReading") -> bool:
-        """Whether the edit is confined to the test roots of a held `test_roots` statement, the second way an edit
-        reads `none`. That statement is built on the contract profiles branch, which fills this hook when it merges.
-        Until then no statement is held, so this returns nothing (False)."""
+        """The second way an edit could read `none`: confined to the test roots of a held `test_roots` statement. It is
+        parked (the owner's decision of 2026-12-06) and returns nothing (False), so no contract statement allows an
+        edit. A review of it found 34 edits under held test roots that changed what protected code returns, in nine
+        findings resting on assumptions the check cannot make: that the index is the program (links, ignored, oversize
+        and compiled files, files added later), that a module has one name (a `src` layout, a script's directory,
+        `PYTHONPATH`, a package's `__path__`), that the allowlist reads no file (argparse, warnings, traceback, shlex,
+        platform, logging, the standard streams), and how the program is started, which no code shows. The statement
+        stays checked, signed, bound and kept by its edit side, and `_contracts_for` still records whether an edit is
+        confined to held roots (`_test_root_edit`), which is evidence only."""
         return False
 
     # --- what the edit puts in question
@@ -1745,9 +2053,19 @@ class ContextCloudZones:
         started = time.monotonic()
         rows = {rel: self._index_rows(rel) for rel in files}
         names = sorted({n for row in rows.values() if row for n in row[2]})
+        index_facts = self._facts()
+        # the answers are warmed with the contract a change that breaks no statement is asked with
+        self._contract_text = ""
+        states = self.statement_states(index_facts, started, budget_s) if self.contract else []
+        if states:
+            usable = [st for st, item in zip(self.contract["statements"], states) if item["state"] == "holds"
+                      and st["statement"] in contract_rules.STATEMENTS and not (
+                          st["statement"] == "test_roots" and any(self._roots(st, index_facts).covers(p)
+                                                                  for p in self.protected))]
+            usable = sorted({st["statement"]: st for st in usable}.values(), key=lambda st: st["statement"])
+            self._contract_text = contract_rules.text(usable, self.contract["format"]) if usable else ""
         self._ask([(n, d) for n in names for d in (FORWARD, REVERSE)], started, budget_s)
         facts: Dict[str, str] = {}
-        index_facts = self._facts()
         for rel, row in rows.items():
             if row is None:
                 facts[rel] = "unknown"
@@ -1765,4 +2083,5 @@ class ContextCloudZones:
             self._last_agreement, self._last_disagreement = agreement, disagreement
             self._last_forcing = disagreement if self._judged_forcing is None else self._judged_forcing
             facts[rel] = self._reading(certainty)
+        self._contract_text = ""
         return facts

@@ -87,8 +87,10 @@ def test_the_spec_has_289_numbered_cases_each_naming_rules_and_implementations()
     # 344 the owner's decision that a PEP takes no release until it holds an action floor and a ceiling (IS3, IS6, IS10),
     # and 345 the bound pair that moves both together (IS16), and 346 to 351 what reaching a zone means (AF1), and 352
     # the owner's decision that the fallback policy and the action floor need the ceiling too (IS3), and 353 a start back
-    # in the record's own domain after a start in another (CL4)
-    assert sorted(SPEC) == [*range(1, 144), *range(161, 354)]
+    # in the record's own domain after a start in another (CL4), and 360 to 363, 366 and 367 the contract statements
+    # test_roots and no_rebinding keep (AF1); 354 to 359 are the negative certificates' and 364, 365, 368 and 369 the
+    # statements not built yet
+    assert sorted(SPEC) == [*range(1, 144), *range(161, 354), *range(360, 364), 366, 367]
     assert all(case["rules"].strip() and case["runs_on"] for case in SPEC.values())
 
 

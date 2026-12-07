@@ -92,6 +92,9 @@ def register(subparsers) -> None:
                              help='set: a file with one protected name per line')
     agent_zones.add_argument('--index', default=None, metavar='FILE',
                              help='set: the Context Cloud index (default .contextcloud/index.sqlite in the project)')
+    agent_zones.add_argument('--contract', default=None, metavar='FILE',
+                             help='set: a contract (JSON, {"format": 1, "statements": [...]}) signed with the names, '
+                                  'whose statements Context Cloud checks and the hook keeps true')
     for sub in (agent_init, agent_hook, agent_verify, agent_status, agent_doctor, agent_rules, agent_approvals, agent_zones):
         sub.add_argument('--json', action='store_true', help='machine readable output')
     agent_run = agent_sub.add_parser(
@@ -144,7 +147,7 @@ def agent_cmd(args) -> int:
                 raise CliError(str(exc))
         if args.agent_action == 'zones':
             return commands.zones_cmd(args.zones_action, project, args.protected, args.protected_file, args.index,
-                                      args.json)
+                                      args.json, contract=args.contract)
         if args.agent_action == 'approvals':
             from prismpath.agent import rules as agent_rules_report
             try:

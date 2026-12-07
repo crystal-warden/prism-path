@@ -215,6 +215,14 @@ inductive Zone where
   | none | protectedZ | unknown
   deriving DecidableEq, Repr, Inhabited
 
+/-- Whether a change would break a contract statement the owner signed in the zone file and Context Cloud found to
+hold (`zone_contract`), as the information point answered for the paths the change names. `none` for every call that
+changes no file, and for a point with no contract. The model takes the point's answer as given and the classifier
+asks no point here, so every reading it makes holds `none`. -/
+inductive ZoneContract where
+  | none | breaks | unknown
+  deriving DecidableEq, Repr, Inhabited
+
 /-- One reading. `classifier_version` is the constant `CLASSIFIER_VERSION` and is written by `Reading.json`. -/
 structure Reading where
   tool : Tool := .unknown
@@ -231,6 +239,7 @@ structure Reading where
   netDest : NetDest := .none
   procClass : ProcClass := .none
   zoneReach : Zone := .none
+  zoneContract : ZoneContract := .none
   deriving DecidableEq, Repr, Inhabited
 
 /-- The unknown reading (`classifier.unknown_reading`): it routes to `agent:unclassifiable`. -/
@@ -257,6 +266,8 @@ def NetDest.name : NetDest → String
   | .unknown => "unknown"
 def Zone.name : Zone → String
   | .none => "none" | .protectedZ => "protected" | .unknown => "unknown"
+def ZoneContract.name : ZoneContract → String
+  | .none => "none" | .breaks => "breaks" | .unknown => "unknown"
 def ProcClass.name : ProcClass → String
   | .none => "none" | .single => "single" | .tree => "tree" | .unknown => "unknown"
 
@@ -277,6 +288,7 @@ def Reading.members (r : Reading) : List (String × J) :=
    ("proc_class", .str r.procClass.name),
    ("remote_class", .str r.remoteClass.name),
    ("tool", .str r.tool.name),
+   ("zone_contract", .str r.zoneContract.name),
    ("zone_reach", .str r.zoneReach.name)]
 
 def Reading.json (r : Reading) : J := .obj r.members

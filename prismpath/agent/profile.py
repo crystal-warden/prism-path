@@ -83,16 +83,18 @@ AGENT_DOMAIN = ReadingDomain(
         "net_dest": ("none", "model_api", "allowed_host", "other", "unknown"),
         "proc_class": ("none", "single", "tree", "unknown"),
         "zone_reach": ("none", "protected", "unknown"),
+        "zone_contract": ("none", "breaks", "unknown"),
         "session_protected_changes": ("none", "some"),
         "session_shell_runs": ("none", "few", "many"),
     },
     # What the classifier never produces: a `net_dest` other than none only for a `connect`, a `proc_class` other than
-    # none only for a `run_command`, a `zone_reach` other than none only for a file tool or a `run_command`. A group
-    # of values is skipped only when it holds no empty value and its gate group holds none of the gate values, so a
-    # policy whose rules cannot tell the gate values apart is still walked whole. Without this the three fields
-    # multiply the walk by their classes.
+    # none only for a `run_command`, a `zone_reach` or `zone_contract` other than none only for a file tool or a
+    # `run_command`. A group of values is skipped only when it holds no empty value and its gate group holds none of
+    # the gate values, so a policy whose rules cannot tell the gate values apart is still walked whole. Without this
+    # the four fields multiply the walk by their classes.
     unproduced=(("net_dest", "none", "tool", ("connect",)), ("proc_class", "none", "tool", ("run_command",)),
-                ("zone_reach", "none", "tool", ("write_file", "delete_path", "run_command"))),
+                ("zone_reach", "none", "tool", ("write_file", "delete_path", "run_command")),
+                ("zone_contract", "none", "tool", ("write_file", "delete_path", "run_command"))),
     name_field="zone_name",
     name_max=512,
     defaults={"session_protected_changes": "some", "session_shell_runs": "many"},

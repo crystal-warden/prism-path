@@ -120,12 +120,13 @@ without the fields, at most as restrictive as its own at the top state, and neve
 def sessionRefines (p base : Core.Checked) : Bool :=
   allTools.all fun t => allScopes.all fun s => allCmds.all fun c => allGitOps.all fun g =>
   allRemotes.all fun rc => allNetDests.all fun nd => allProcClasses.all fun pc => allZones.all fun zr =>
+  allZoneContracts.all fun zc =>
   bools.all fun k => bools.all fun tc => bools.all fun ctl => bools.all fun gl => bools.all fun tr =>
   bools.all fun sy =>
     let r : Reading :=
       { tool := t, pathScope := s, pathInToolchain := tc, pathControl := ctl, pathGlob := gl, pathTraversal := tr,
         pathSymlink := sy, commandClass := c, killByPattern := k, gitOp := g, remoteClass := rc, netDest := nd,
-        procClass := pc, zoneReach := zr }
+        procClass := pc, zoneReach := zr, zoneContract := zc }
     let low := rank (Core.decideReading base (.ok r.json))
     let high := rank (Core.decideReading p (.ok (r.jsonS Session.top)))
     allSessions.all fun st =>
@@ -138,7 +139,7 @@ theorem session_restricts {p base : Core.Checked} (hp : sessionRefines p base = 
     isContract (Core.decideReading p (.ok (r.jsonS s))) = false := by
   simp only [sessionRefines, List.all_eq_true] at hp
   have := hp r.tool (tool_mem _) r.pathScope (scope_mem _) r.commandClass (cmd_mem _) r.gitOp (gitop_mem _)
-    r.remoteClass (remote_mem _) r.netDest (netdest_mem _) r.procClass (procclass_mem _) r.zoneReach (zone_mem _)
+    r.remoteClass (remote_mem _) r.netDest (netdest_mem _) r.procClass (procclass_mem _) r.zoneReach (zone_mem _) r.zoneContract (zonecontract_mem _)
     r.killByPattern (bool_mem _) r.pathInToolchain (bool_mem _) r.pathControl (bool_mem _) r.pathGlob (bool_mem _)
     r.pathTraversal (bool_mem _) r.pathSymlink (bool_mem _) s (session_mem s)
   cases r

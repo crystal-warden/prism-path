@@ -21,7 +21,8 @@ ENUMS = {"tool": ["list_dir", "read_file", "write_file", "delete_path", "run_com
          "remote_class": ["none", "allowed", "other"],
          "net_dest": ["none", "model_api", "allowed_host", "other", "unknown"],
          "proc_class": ["none", "single", "tree", "unknown"],
-         "zone_reach": ["none", "protected", "unknown"]}
+         "zone_reach": ["none", "protected", "unknown"],
+         "zone_contract": ["none", "breaks", "unknown"]}
 BOOLS = ["path_in_toolchain", "path_control", "path_glob", "path_traversal", "path_symlink", "kill_by_pattern"]
 
 
@@ -33,7 +34,8 @@ def field_space():
         reading = dict(zip(names, values))
         if (reading["net_dest"] != "none" and reading["tool"] != "connect") or \
                 (reading["proc_class"] != "none" and reading["tool"] != "run_command") or \
-                (reading["zone_reach"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")):
+                (reading["zone_reach"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")) or \
+                (reading["zone_contract"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")):
             continue
         yield {"classifier_version": classifier.CLASSIFIER_VERSION, **reading}
 
@@ -59,7 +61,7 @@ def test_the_lean_port_accepts_the_image_and_every_target_names_a_registered_cau
         if kind != "allow":
             assert causes.code(cause) == code and causes.cause_class(code) == "routing"
             seen.add(cause)
-    assert seen == {name for code, name, _k, _d in causes._REGISTRY if 104 <= code <= 113 or code in (128, 130, 132)}
+    assert seen == {name for code, name, _k, _d in causes._REGISTRY if 104 <= code <= 113 or code in (128, 130, 132, 174)}
 
 
 def test_the_reading_fields_are_the_policy_fields(agent_policy):
@@ -79,14 +81,15 @@ def _want(reading):
 
 
 def test_every_reading_decides_as_the_owner_rules_say(agent_policy):
-    """The whole field space the classifier gives, 870,912 readings, through the reference: the image and the rules agree."""
+    """The whole field space the classifier gives, 2,032,128 readings, through the reference: the image and the rules
+    agree."""
     disagree, count = [], 0
     for reading in field_space():
         count += 1
         decision = agent_policy.decide(agent_policy.reading_bytes(reading))
         if (decision.kind, decision.cause) != _want(reading):
             disagree.append((reading, decision))
-    assert count == (10 + 12 + 5) * 4 * 6 * 7 * 3 * 2 ** 6
+    assert count == 63 * 4 * 6 * 7 * 3 * 2 ** 6     # 63 tool, net_dest, proc_class, zone_reach and zone_contract
     assert disagree == []
 
 
@@ -114,16 +117,20 @@ def test_the_lean_oracle_decides_every_reading_as_the_reference(agent_policy):
     oracle = _oracle()
     readings = [agent_policy.reading_bytes(reading) for reading in field_space()]
     image = agent_policy.image
-    data = bytearray(f"case all {len(readings)}\n{len(image)}\n".encode() + image + b"\n")
-    for raw in readings:
-        data += f"{len(raw)}\n".encode() + raw + b"\n"
-    out = subprocess.run([oracle, "--batch"], input=bytes(data), capture_output=True, check=True).stdout
-    row = json.loads(out.decode())     # the oracle's own output, not a hashed document
-    assert row["policy"] == {"policy": "accepted"}
-    for raw, lean in zip(readings, row["readings"]):
-        mine = agent_policy.verdict(raw)
-        assert (lean["verdict"], lean.get("target"), lean.get("cause")) == \
-            (mine["verdict"], mine.get("target"), mine.get("cause"))
+    batch = 262144          # readings per oracle process: one process on every reading holds too much memory
+    for start in range(0, len(readings), batch):
+        part = readings[start:start + batch]
+        data = bytearray(f"case all {len(part)}\n{len(image)}\n".encode() + image + b"\n")
+        for raw in part:
+            data += f"{len(raw)}\n".encode() + raw + b"\n"
+        out = subprocess.run([oracle, "--batch"], input=bytes(data), capture_output=True, check=True).stdout
+        row = json.loads(out.decode())     # the oracle's own output, not a hashed document
+        assert row["policy"] == {"policy": "accepted"}
+        assert len(row["readings"]) == len(part)
+        for raw, lean in zip(part, row["readings"]):
+            mine = agent_policy.verdict(raw)
+            assert (lean["verdict"], lean.get("target"), lean.get("cause")) == \
+                (mine["verdict"], mine.get("target"), mine.get("cause"))
 
 
 @pytest.mark.parametrize("change,cause", [

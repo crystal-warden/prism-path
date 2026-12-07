@@ -16,6 +16,7 @@ field.path_traversal: bool
 field.proc_class: category none|single|tree|unknown
 field.remote_class: category none|allowed|other
 field.tool: category list_dir|read_file|write_file|delete_path|run_command|git|connect|unknown
+field.zone_contract: category none|breaks|unknown
 field.zone_reach: category none|protected|unknown
 ---
 ## core_decision
@@ -40,9 +41,16 @@ are observations a later policy proposal may read; they never change the policy 
 -> refuse agent:outside-workspace: when path_scope == "outside"
 -> refuse agent:shell-mutation: when command_class == "mutating" or git_op == "mutating"
 
+A change that would break a statement of the contract the owner signed beside the protected names (a statement Context
+Cloud found to hold) waits for the person with its own cause, whatever its reach.
+-> escalate agent:zone-contract-asked: when tool in ["write_file", "delete_path"] and zone_contract == "breaks"
+
 A change to code the owner protects waits for the person, and so does one whose reach is not known (no zone information
 point answered, or the file is not one it can read). Only a change that reads `none` for every path it names goes on to the rules below.
 -> escalate agent:zone-asked: when tool in ["write_file", "delete_path"] and zone_reach in ["protected", "unknown"]
+
+A change whose effect on a held contract statement the zone information point cannot read waits for the person too.
+-> escalate agent:zone-contract-asked: when tool in ["write_file", "delete_path"] and zone_contract == "unknown"
 
 A push runs only to a remote the owner allowed; any other push waits for the owner.
 -> allow: when git_op == "push" and remote_class == "allowed"

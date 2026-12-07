@@ -94,6 +94,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple
 
 from prismpath.information import contextcloud
+from prismpath.information import contracts as contract_rules
 from prismpath.information.contextcloud import (CACHE_FILE, DEFAULT_BUDGET_S, clean_env, contextcloud_executable,
                                                 control_paths_of, program_argv)
 from prismpath.ports.information import Change, Evidence
@@ -114,10 +115,10 @@ class ZoneError(Exception):
 
 class _Fixed:
     name = "fixed"
-    fields = {"zone_reach": ANSWERS, "cc_certainty": contextcloud.CC_CERTAINTY,
+    fields = {"zone_reach": ANSWERS, "zone_contract": contextcloud.ZONE_CONTRACT, "cc_certainty": contextcloud.CC_CERTAINTY,
               "cc_engine_agreement": contextcloud.CC_ENGINE_AGREEMENT,
               "cc_engine_disagreement": contextcloud.CC_ENGINE_DISAGREEMENT}
-    restrictive = {"zone_reach": "unknown", "cc_certainty": "unknown",
+    restrictive = {"zone_reach": "unknown", "zone_contract": "unknown", "cc_certainty": "unknown",
                    "cc_engine_agreement": 0, "cc_engine_disagreement": contextcloud.MAX_ENGINES}
     control_paths: Tuple[str, ...] = ()
 
@@ -136,9 +137,15 @@ class _Fixed:
         """`reach` and the protected names the path reaches, none known for a fixed answer."""
         return self.answer, frozenset()
 
+    def contract_of(self, raw: str) -> str:
+        """`zone_contract`: a fixed answer holds no contract statement (`none`), and a zone file that cannot be used
+        cannot say which statements hold (`unknown`)."""
+        return "unknown" if self.answer == "unknown" else "none"
+
     def facts(self, change: Change, budget_s: float) -> Evidence:
-        return Evidence({"zone_reach": self.answer, "cc_certainty": self.certainty,
-                         "cc_engine_agreement": 0, "cc_engine_disagreement": self.disagreement},
+        return Evidence({"zone_reach": self.answer, "zone_contract": self.contract_of(change.raw_path),
+                         "cc_certainty": self.certainty, "cc_engine_agreement": 0,
+                         "cc_engine_disagreement": self.disagreement},
                         frozenset(), self.why, {})
 
     def __repr__(self) -> str:
@@ -170,7 +177,12 @@ def _sha256(data: bytes) -> str:
 
 
 def zone_document(protected: Iterable[str], project: Path, index: Optional[Path], policy_image: bytes,
-                  program: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
+                  program: Optional[Mapping[str, str]] = None,
+                  contracts: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """The zone document `sign` records: the protected names, the project, its index, the recorded policy's sha256
+    and the Context Cloud program, and, when given, `contracts`, the owner's contract statements about the program
+    (prismpath/information/contracts.py), signed with the rest so a change to them needs the owner's signature as a
+    protected name does. ZoneError for names or a contract that are not well formed."""
     names = sorted({name for name in protected})
     if not names or len(names) > MAX_NAMES:
         raise ZoneError(f"a zone file names between 1 and {MAX_NAMES} protected names, not {len(names)}")
@@ -183,6 +195,11 @@ def zone_document(protected: Iterable[str], project: Path, index: Optional[Path]
            "project": str(project), "protected": names}
     if program is not None:
         doc["program"] = {"package": str(program["package"]), "path": str(program["path"])}
+    if contracts is not None:
+        try:
+            doc["contracts"] = contract_rules.normalize(contracts)
+        except contract_rules.ContractError as exc:
+            raise ZoneError(str(exc)) from None
     return doc
 
 
@@ -292,6 +309,12 @@ def load(home: Path, policy_image: bytes, workspace: Optional[Path] = None) -> O
             or not doc["protected"] or not all(isinstance(n, str) and n for n in doc["protected"]) \
             or not isinstance(doc.get("project"), str) or not isinstance(doc.get("index"), str):
         raise ZoneError("the zone file is not a prismpath.zones/1 document")
+    if "contracts" in doc:
+        try:
+            if contract_rules.normalize(doc["contracts"]) != doc["contracts"]:
+                raise contract_rules.ContractError("the contract is not as `zones set` records one")
+        except contract_rules.ContractError as exc:
+            raise ZoneError(f"the zone file's contract does not read: {exc}") from None
     if doc.get("policy_sha256") != _sha256(policy_image):
         raise ZoneError("the zone file is bound to another policy than the recorded one; sign it again")
     if workspace is not None and os.path.realpath(workspace) != doc["project"]:
@@ -335,9 +358,10 @@ def _load_distributed(home: Path, policy_image: bytes, workspace: Optional[Path]
     if "agent.zones" not in bodies:
         return None
     try:
-        names = kinds.read_zones(bodies["agent.zones"])["protected"]
+        committed = kinds.read_zones(bodies["agent.zones"])
     except kinds.Refused as refused:
         raise ZoneError(f"the committed zone file does not read: {refused}") from None
+    names, contracts = committed["protected"], committed.get("contracts")
     settings_path = home / LOCAL_SETTINGS
     program = None
     if settings_path.is_file():
@@ -353,7 +377,7 @@ def _load_distributed(home: Path, policy_image: bytes, workspace: Optional[Path]
         project, index = Path(workspace), None
     else:
         raise ZoneError(f"the home names no project for its zones; run `prismpath agent zones set`")
-    doc = zone_document(names, project, index, policy_image, program=program)
+    doc = zone_document(names, project, index, policy_image, program=program, contracts=contracts)
     if workspace is not None and os.path.realpath(workspace) != doc["project"]:
         raise ZoneError("the zone file is for another project")
     return doc
@@ -471,6 +495,15 @@ def status(home: Path, policy_image: bytes, workspace: Path, env: Optional[Mappi
            "checked": {"program": point.doc.get("program"), "index": str(point.index), "confined": point._confined()}}
     if point.why:
         out.update(point="unknown", detail=point.why)
+    elif point.contract:
+        # each statement of the signed contract as it stands now: one that held when the owner signed it and is broken
+        # or unbound now means the coverage it gave is lost until the code or the contract changes
+        import time
+        try:
+            states = point.statement_states(point._facts(), time.monotonic(), 60.0)
+        except Exception:   # noqa: BLE001 - an index that cannot be read says nothing
+            states = None
+        out["contracts"] = states if states is not None else "unknown: Context Cloud's check could not be had"
     return out
 
 # The old private names stay importable. Patching one of them does not reach this module's own readers.
