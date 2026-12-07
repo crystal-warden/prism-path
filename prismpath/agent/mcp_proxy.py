@@ -124,7 +124,7 @@ class Governor:
         try:
             from prismpath.agent import commands
             from prismpath.agent import dist_kind as agent_home
-            self.config = classifier.Config.for_workspace(workspace)
+            self.config = classifier.Config.for_workspace(workspace, home=home)
             self.policy, store = commands.load_checked(home)
             if agent_home.is_distributed(home):
                 self.follow = commands.Committed(home)        # every call follows the committed release
@@ -195,7 +195,7 @@ class Governor:
             from prismpath.agent import zones as zone_module
             # the zone point the hook reads, with the manifest's protected names and Context Cloud requirements
             point = zone_module.information_point(self.home, self.policy.image, self.workspace)
-            config = classifier.Config.for_workspace(self.workspace, zones=point)
+            config = classifier.Config.for_workspace(self.workspace, zones=point, home=self.home)
             call = mcp_map.classifier_call(params, self.server_cwd)
             reading = classifier.classify(call, config)
             disagreements = classifier.clean_engine_disagreements(

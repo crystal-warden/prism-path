@@ -213,9 +213,11 @@ def test_the_controller_saves_with_one_file_sync_and_one_directory_sync(tmp_path
 def test_a_whole_life_of_a_pep_syncs_as_it_always_did(tmp_path, syncs):
     """Provisioning and two commits on a host PEP, every write of the PEP counted together (documents, blobs,
     the trust store, the audit log, the host's own files)."""
-    counts, point = _measure(syncs, lambda: _dist.HostPep(tmp_path))
     # SI2, SI4: provisioning writes the witness in two copies, twice, and the first commit marks the stream in it
-    assert counts == (16, 14), "provisioning"
+    assert _measure(syncs, lambda: _dist.HostPep(tmp_path / "bare", bounds=False))[0] == (16, 14), "provisioning"
+    # IS3: the ceiling a PEP needs before any release, brought with the anchor, adds the writes of its apply
+    counts, point = _measure(syncs, lambda: _dist.HostPep(tmp_path / "bounded"))
+    assert counts == (45, 39), "provisioning with the ceiling"
     assert _measure(syncs, lambda: point.commit(_dist.image(5), seq=1))[0] == (28, 23), "first commit"
     assert _measure(syncs, lambda: point.commit(_dist.image(7), seq=2))[0] == (23, 19), "second commit"
 

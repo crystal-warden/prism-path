@@ -77,6 +77,28 @@ def config_dir(env: Optional[Mapping[str, str]] = None, platform: Optional[str] 
     return base.joinpath(*AGENT_DIR)
 
 
+def _same_or_under(child: str, parent: str) -> bool:
+    return child == parent or child.startswith(parent.rstrip("/") + "/")
+
+
+def home_workspace_problem(home: Path, workspace: Path) -> Optional[str]:
+    """Why `home` and `workspace` overlap, naming both paths, or None when they are separate. Checks both the
+    resolved (real) paths and the normalized paths so a symlink cannot hide an overlap."""
+    real_home, real_ws = os.path.realpath(home), os.path.realpath(workspace)
+    norm_home = os.path.normpath(os.path.abspath(str(home)))
+    norm_ws = os.path.normpath(os.path.abspath(str(workspace)))
+    if real_home == real_ws or norm_home == norm_ws:
+        return (f"the PrismPath home {real_home} and the workspace {real_ws} are the same directory; "
+                f"keep the PrismPath home outside the workspace")
+    if _same_or_under(real_home, real_ws) or _same_or_under(norm_home, norm_ws):
+        return (f"the PrismPath home {real_home} is inside the workspace {real_ws}; "
+                f"keep the PrismPath home outside the workspace")
+    if _same_or_under(real_ws, real_home) or _same_or_under(norm_ws, norm_home):
+        return (f"the workspace {real_ws} is inside the PrismPath home {real_home}; "
+                f"keep the PrismPath home outside the workspace")
+    return None
+
+
 
 def sha256_hex(data: bytes) -> str:
     import hashlib

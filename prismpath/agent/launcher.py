@@ -51,6 +51,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 from prismpath.agent import classifier, commands, controls as controls_module, decider as decider_module, egress, egress_policy, hook_client, local_route, sandbox_exec, sandbox_hook
 from prismpath.agent.profile import Profile, ProfileError, compile_profile
+from prismpath.onion.bwrap import empty_env
 
 STAGE_BASE = "/var/tmp"
 HOME_IN = "/home/agent"
@@ -200,12 +201,16 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
     local_model, decider, allowed_hosts = egress_settings.local_model, egress_settings.decider, egress_settings.allowed_hosts
     resolver, connect = egress_settings.resolver, egress_settings.connect
     max_processes, extra_ro, env = confinement.max_processes, confinement.extra_ro, confinement.env
-    require_linux_tools()
     if not command:
         raise LaunchError("no program given: prismpath agent run -- PROGRAM [ARGS]")
     root = Path(os.path.realpath(workspace))
     if not root.is_dir():
         raise LaunchError(f"the workspace {workspace} is not a directory, so nothing was run")
+    home_dir = Path(home) if home else commands.config_dir()
+    overlap = commands.home_workspace_problem(home_dir, root)
+    if overlap:             # refused before the tools are looked for, so an unsafe layout is refused on any host
+        raise LaunchError(f"{overlap}, so nothing was run")
+    require_linux_tools()
     model_target = None
     if local_model:
         try:
@@ -220,7 +225,6 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
     gate = None
     follow = None
     zone_paths: Tuple[str, ...] = ()
-    home_dir = Path(home) if home else commands.config_dir()
     if decider is None:
         profile, policy, store = _policy_profile(home_dir, max_processes)
         session = session or f"egress-{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}"
@@ -233,6 +237,8 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
         zone_paths = tuple(getattr(zone_module.information_point(home_dir, policy.image, root), "control_paths", ()))
     else:
         profile = Profile(net="proxy_model", max_processes=max_processes)
+    if profile.host_write:
+        raise LaunchError("the agent sandbox never binds the host filesystem read write, so nothing was run")
     real = resolve_program(command[0])
     inside, program_binds = pin_program(real, profile.ro_mounts)
     settings = commands.merged_settings({}, hook if hook is not None else client_hook_command())
@@ -279,7 +285,7 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
         read_fd, write_fd = os.pipe()
         argv = [argv[0], "--info-fd", str(write_fd), *argv[1:]]
         try:
-            proc = subprocess.Popen(argv, pass_fds=(write_fd,), start_new_session=True)
+            proc = subprocess.Popen(argv, pass_fds=(write_fd,), start_new_session=True, env=empty_env())
         except OSError as exc:
             raise LaunchError(f"{sandbox_exec.BWRAP} could not be started: {exc}") from exc
         finally:

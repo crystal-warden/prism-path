@@ -39,7 +39,7 @@ fn controller_id(store: &TrustStore) -> Option<Hex64> {
 
 #[test]
 fn the_trust_store_writes_its_key_sequence_only_once_it_holds_a_controller_key() {
-    let bare = Point::new("store_bare");
+    let bare = Point::first_form("store_bare", &["A"]);
     let text = String::from_utf8(bare.pep.trust().to_bytes().unwrap()).unwrap();
     assert!(!text.contains("key_seq"), "a store that never held a controller key keeps its bytes");
     let held = Point::controlled("store_held", "C", 0, true);
@@ -82,7 +82,7 @@ fn case_257_a_pep_takes_no_epoch_from_anything_but_a_good_statement() {
     }
     assert!(point.pep.drain().is_empty());
     assert_eq!(point.epoch(), 0);
-    let mut bare = Point::new("257_bare"); // a /1 anchor names no controller key
+    let mut bare = Point::first_form("257_bare", &["A"]); // a /1 anchor names no controller key
     bare.pep.drain();
     assert!(!bare.take(&good));
     assert!(bare.pep.drain().is_empty());
@@ -300,13 +300,13 @@ fn case_278_a_clockless_pep_takes_time_once_a_start() {
 /// key sequence is not taken.
 #[test]
 fn case_279_a_store_gains_a_controller_key_and_keeps_its_bound() {
-    let mut bare = Point::new("279_bare");
+    let mut bare = Point::first_form("279_bare", &["A"]);
     assert!(bare.pep.trust().controller().is_none());
     assert_eq!(bare.rekey("C", 1, "A").event, "trust-applied");
     assert!(bare.take(&signed_by("C", Said { key_seq: 1, epoch: 3, ..Said::default() })));
     assert_eq!(bare.pep.epoch(), 3);
     let eight = ["A", "B", "D", "E", "F", "G", "H", "J"];
-    let mut full = Point::with("279_full", test_key("I"), &eight, REFUSE).unwrap();
+    let mut full = Point::first_form("279_full", &eight);
     assert_eq!(full.pep.trust().keys.len(), 8);
     assert_eq!(full.rekey("C", 1, "A").cause.as_deref(), Some("dist:too-large"));
     let mut held = Point::controlled("279_held", "C", 0, true);

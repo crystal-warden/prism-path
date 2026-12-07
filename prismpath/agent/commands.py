@@ -41,7 +41,8 @@ from prismpath.onion import home as onion_home
 # The home, its keys and its attestation live in the onion (prismpath/onion/home.py), which the gateway reads too.
 # The names stay here for every caller that reads them from the agent's commands.
 from prismpath.onion.home import (AGENT_DIR, ATTESTATION_FILE, KEY_ROLES, LOCAL_KINDS, POLICY_CASE,  # noqa: F401
-                                  POLICY_FILE, RUNS_DIR, AgentError, Committed, config_dir, load_distributed)
+                                  POLICY_FILE, RUNS_DIR, AgentError, Committed, config_dir, home_workspace_problem,
+                                  load_distributed)
 
 HOOK_ERROR = "agent:hook-error"
 SANDBOX_ERROR = "agent:sandbox-unavailable"
@@ -193,18 +194,23 @@ def _write_hook_entries(project, yes: bool, as_json: bool, confirm, out):
 
 
 def follow(project: Path, stream: str, anchor: Optional[Path], fingerprint: Optional[str], yes: bool,
-           as_json: bool, confirm=None, out=None) -> int:
+           as_json: bool, confirm=None, out=None, install=()) -> int:
     """Make the user config directory a home that follows `stream` (spec-policy-distribution.md, P2): the instance
-    key and no authority key, the trust anchor received and its fingerprint shown, then, run again with the
-    fingerprint the owner gave out of band, the anchor confirmed and the hook entries written. Its policy is the
+    key and no authority key, the trust anchor received with the install sets in the directories `install` and its
+    fingerprint shown, then, run again with the fingerprint the owner gave out of band, the anchor confirmed and the
+    hook entries written, with a warning while the home holds no ceiling and action floor (IS3). Its policy is the
     release the PEP commits, read on every load (`load_distributed`)."""
     import time as _time
     from prismpath.agent.dist_kind import AgentHomeAdapter
+    from prismpath.distribution.cli import check_install_part, install_statements, warn_bounds
     from prismpath.distribution.pep import Pep, PepRefused
     from prismpath.distribution.trust import read_anchor
     from prismpath.ledgers import root_statement
     out = out or sys.stdout
     home = config_dir()
+    overlap = home_workspace_problem(home, Path(project))
+    if overlap:
+        raise AgentError(f"{overlap}; nothing was changed")
     _make_dir(home)
     if any(path.exists() for path in key_paths(home, "authority")):
         raise AgentError(f"{home} holds an authority key; a home that follows a stream holds none, so move it aside")
@@ -218,14 +224,21 @@ def follow(project: Path, stream: str, anchor: Optional[Path], fingerprint: Opti
             raw = Path(anchor).read_bytes()
             if read_anchor(raw).stream != stream:
                 raise AgentError(f"the anchor is for the stream {read_anchor(raw).stream}, not {stream}")
-            report = {"config_dir": str(home), "stream": stream, "fingerprint": pep.provision(raw),
+            check_install_part(raw, pep)
+            report = {"config_dir": str(home), "stream": stream,
+                      "fingerprint": pep.provision(raw, install_statements(install)),
                       "next": "compare it with the owner's, then run again with --confirm FINGERPRINT"}
         else:
+            if install:
+                raise AgentError("`--install` goes with `--anchor`, before the fingerprint is confirmed")
             pep.confirm(fingerprint)
+            missing = warn_bounds(pep)
             path, settings_state, _diff = _write_hook_entries(project, yes, as_json, confirm, out)
             report = {"config_dir": str(home), "stream": pep.stream, "state": pep.state(),
                       "settings": {"path": str(path), "state": settings_state}}
-    except PepRefused as exc:
+            if missing is not None:
+                report["bounds"] = missing
+    except (PepRefused, OSError, ValueError) as exc:
         raise AgentError(str(exc)) from None
     print(json.dumps(report, indent=2) if as_json else "\n".join(f"{key}: {value}" for key, value in report.items()),
           file=out)
@@ -412,6 +425,9 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
     is made before anything in the home is written, so a refused `init` changes nothing."""
     out = out or sys.stdout
     home = config_dir()
+    overlap = home_workspace_problem(home, Path(project))
+    if overlap:
+        raise AgentError(f"{overlap}; nothing was changed")
     from prismpath.agent import manifest_home
     from prismpath.agent.policy import DEFAULT_STARTER, STARTERS, Policy, older_starter_of, starter_of, starter_path
     accepted_list = list(accept_loosening or ())
@@ -737,7 +753,7 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
             policy_image = None
     point = zone_module.information_point(Path(home), policy_image, Path(workspace), env) if policy_image is not None \
         else zone_module.unusable("no release or fallback policy decides, so no zone can be read")
-    config = classifier.Config.for_workspace(str(workspace), zones=point)
+    config = classifier.Config.for_workspace(str(workspace), zones=point, home=home)
     if hook_input is not None:
         hc = claude_code.hook_call(hook_input, env)
         claude_code.bind_edits(point, hook_input, hc)
@@ -762,6 +778,13 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
         decision = Decision("escalate", answered["cause"], code,
                             {"verdict": "refuse", "cause": answered["cause"], "code": code})
     return decision, raw, answered
+
+
+def _home_control_paths(home: Path, workspace: str) -> Tuple[str, ...]:
+    """The PrismPath home as a sandbox control path when it sits inside `workspace`, else empty."""
+    from prismpath.agent import controls as controls_module
+    home_control = str(home).rstrip("/") + "/"
+    return (home_control,) if controls_module.extra_path(home_control, Path(workspace))[0] is not None else ()
 
 
 def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
@@ -796,7 +819,8 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
         # floor run's image would not decide it so, so it is not a line of that run
         updated = sandbox_hook.sandbox_input(data, hc.workspace, profile, backend=nested.backend if nested else "bwrap",
                                              python=nested.python if nested else None,
-                                             runner=nested.runner if nested else None) if profile is not None else None
+                                             runner=nested.runner if nested else None,
+                                             control_paths=_home_control_paths(home, hc.workspace)) if profile is not None else None
         return claude_code.fill_receipt(claude_code.hook_answer(decision, updated),
                                         f"floor receipt {answered['receipt_sha256']}")
     from prismpath.agent import run as run_module
@@ -820,7 +844,8 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
         updated = sandbox_hook.sandbox_input(data, hc.workspace, profile, observe=observe,
                                              python=nested.python if nested else None,
                                              runner=nested.runner if nested else None,
-                                             backend=nested.backend if nested else "bwrap")
+                                             backend=nested.backend if nested else "bwrap",
+                                             control_paths=_home_control_paths(home, hc.workspace))
         answer = claude_code.hook_answer(decision, updated)
     return claude_code.fill_receipt(answer, receipt_id(run.session, index))
 
@@ -906,7 +931,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             def point_for(ws):
                 points.append(zone_module.information_point(home, policy.image, Path(ws), env))
                 return points[-1]
-            result = claude_code.evaluate(data, env, policy, point_for, session=state)
+            result = claude_code.evaluate(data, env, policy, point_for, session=state, home=home)
             profile = None
             has_command = isinstance(data.get("tool_input"), dict) and isinstance(data["tool_input"].get("command"), str)
             if (result.decision.kind == "allow" or (result.decision.kind == "escalate" and has_command)) \
@@ -944,10 +969,11 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                 observe["run_dir"] = str(run.dir)
             else:
                 observe["socket"] = nested.socket
+            extra_controls = (tuple(getattr(points[-1], "control_paths", ())) if points else ()) + _home_control_paths(home, result.workspace)
             updated = sandbox_hook.sandbox_input(data, result.workspace, profile, observe=observe,
                                                  python=nested.python if nested else None, runner=nested.runner if nested else None,
                                                  backend=nested.backend if nested else "bwrap",
-                                                 control_paths=tuple(getattr(points[-1], "control_paths", ())) if points else ())
+                                                 control_paths=extra_controls)
             answer = claude_code.hook_answer(result.decision, updated)
         answer = claude_code.fill_receipt(answer, receipt_id(session, index))
         return answer
@@ -1099,6 +1125,10 @@ def run(program: List[str], workspace: Optional[str] = None, credential: Optiona
     from prismpath.agent import launcher
     if program[:1] == ["--"]:
         program = program[1:]
+    ws = workspace or os.getcwd()
+    overlap = home_workspace_problem(config_dir(), Path(ws))
+    if overlap:
+        raise AgentError(f"{overlap}; nothing was run")
     # the decider decides every tool call with the recorded keys and policy; without them it would refuse each call
     # with cause 126, so say what is missing now and run nothing
     from prismpath.agent.policy import classifier_mismatch
@@ -1139,7 +1169,7 @@ def run(program: List[str], workspace: Optional[str] = None, credential: Optiona
         print(f"note: this run is not covered by the signed policy, since {', '.join(flags)} "
               f"{'is' if len(flags) == 1 else 'are'} not part of it; every receipt of the run is marked with "
               f"{'it' if len(flags) == 1 else 'them'}", file=sys.stderr)
-    return launcher.launch(program, workspace or os.getcwd(), credential=credential, egress_log=egress_log,
+    return launcher.launch(program, ws, credential=credential, egress_log=egress_log,
                            egress_settings=launcher.EgressSettings(**egress_kwargs),
                            confinement=launcher.Confinement(**confinement_kwargs), uncovered=flags)
 

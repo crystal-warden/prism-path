@@ -13,7 +13,7 @@ spelling of its refusals (`Core.Refusal.code`, `Core.Refusal.cause`) is proved t
 namespace Core
 
 /-- `registry_sha256()` of the Python registry when this file was generated. -/
-def causeRegistrySha256 : String := "8137137fbb97707b40ec4a2f73aac9f868244fa0c216772986c6e225690d534f"
+def causeRegistrySha256 : String := "83e395c0b62d13c1039f9cb3db0d0a9cf4e8cd0311171965c47f6677ff3d72a6"
 
 /-- Every registered (code, canonical name), in registry order. -/
 def causeRegistry : List (Nat × String) := [
@@ -152,7 +152,8 @@ def causeRegistry : List (Nat × String) := [
   (167, "dist:floor-broad"),
   (168, "dist:answer-unbound"),
   (169, "dist:reconciling"),
-  (170, "dist:save-failed")
+  (170, "dist:save-failed"),
+  (173, "dist:bounds-missing")
 ]
 
 end Core

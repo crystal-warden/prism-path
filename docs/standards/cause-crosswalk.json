@@ -3622,6 +3622,27 @@
     "ids": [],
     "none": "An internal resident-state or enforcement-point lifecycle transition recorded for visibility and fail-closed handling, not an enforcement of an SP 800-53 control."
    }
+  },
+  "173": {
+   "name": "dist:bounds-missing",
+   "class": "state",
+   "kind": "internal",
+   "owasp_asi": {
+    "ids": [],
+    "none": "An enforcement point that refuses a release, or a fallback policy while it holds no ceiling, because it does not yet hold the installed bounds it needs, so nothing can be checked as inside them. It records a fail closed configuration condition, not a weakness or an attack."
+   },
+   "mitre_atlas": {
+    "ids": [],
+    "none": "An enforcement point that refuses a release, or a fallback policy while it holds no ceiling, because it does not yet hold the installed bounds it needs, so nothing can be checked as inside them. It records a fail closed configuration condition, not a weakness or an attack."
+   },
+   "cwe": {
+    "ids": [],
+    "none": "An enforcement point that refuses a release, or a fallback policy while it holds no ceiling, because it does not yet hold the installed bounds it needs, so nothing can be checked as inside them. It records a fail closed configuration condition, not a weakness or an attack."
+   },
+   "nist_800_53_r5": {
+    "ids": [],
+    "none": "A fail closed configuration state of an enforcement point that holds no installed bounds yet. It enforces no SP 800-53 control itself. The ceiling it waits for is mapped under dist:above-ceiling (CM-5, AC-6)."
+   }
   }
  }
 }

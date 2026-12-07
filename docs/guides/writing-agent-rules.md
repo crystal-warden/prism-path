@@ -163,7 +163,7 @@ on the policy it began with, so start a new Claude Code session after you switch
 
 To hand the same policy to several machines, seal it into a policy stream instead
 ([policy-distribution.md](policy-distribution.md)) and have each one follow the stream with
-`prismpath agent init --follow`.
+`prismpath agent init --follow`, given its ceiling and action floor with `--install`.
 
 ## The classifier
 
@@ -194,7 +194,7 @@ last column says where it is set.
 | `tool` | category | `list_dir`, `read_file`, `write_file`, `delete_path`, `run_command`, `git`, `connect`, `unknown` | the tool the call uses |
 | `path_scope` | category | `none`, `workspace`, `outside`, `unknown` | the worst path the call names, which is none, inside the workspace, outside it, or not read |
 | `path_in_toolchain` | bool | true or false | a named path resolves into a toolchain directory (/usr, /opt, /etc and the language toolchains under the home directory) |
-| `path_control` | bool | true or false | a named path is one of the agent's own controls (.claude/, .mcp.json, .git/config, .git/hooks/, CLAUDE.md, CLAUDE.local.md, AGENTS.md, the program its hook runs, or a directory that holds one) |
+| `path_control` | bool | true or false | a named path is one of the agent's own controls (.claude/, .mcp.json, .git as a file, .gitmodules, git control paths under .git/, .git/worktrees/*/ and .git/modules/*/ such as config, config.worktree, commondir, gitdir, hooks/, info/, branches/, remotes/, objects/info/alternates, objects/info/http-alternates, refs/replace/ and shallow, CLAUDE.md, CLAUDE.local.md, AGENTS.md, the program its hook runs, or a directory that holds one) |
 | `path_glob` | bool | true or false | a named path is a pattern (* ? [ ] { }), not one exact path |
 | `path_traversal` | bool | true or false | a named path has a .. component |
 | `path_symlink` | bool | true or false | a named path passes through, or ends at, a symbolic link |

@@ -15,7 +15,7 @@ what it covers is the gateway's to read after the verdict.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, FrozenSet, Mapping, Optional
 
 from prismpath import canon
@@ -382,6 +382,8 @@ def _verify_install(envelope, entries, message: bytes, body: bytes, trust: Trust
             if first is not None and (first.meta.get("rate"), first.meta.get("answer_rate")) != (
                     envelope.meta.get("rate"), envelope.meta.get("answer_rate")):
                 return Verdict("dist:incomplete", envelope)
+            if first is not None and kinds.pair_of(artifact, first.meta) != kinds.pair_of(artifact, envelope.meta):
+                return Verdict("dist:incomplete", envelope)                     # IS16: one pair a set
             if named in staged.statements and staged.statements[named][0] != envelope_id:
                 return Verdict("dist:incomplete", envelope)
     # V11: the check of the artifact `as` names, then the ceiling
@@ -399,12 +401,15 @@ def _verify_install(envelope, entries, message: bytes, body: bytes, trust: Trust
             cause = refused.cause
     else:
         cause = None
+        # IS16: the floor of a bound pair is held to the pair's ceiling at the apply, not to the held one
+        paired = artifact == install.FLOOR and kinds.pair_of(artifact, envelope.meta) is not None
+        checked = replace(pep, install=replace(view, ceiling=None)) if paired else pep
         if artifact == install.FLOOR and named == "egress.hosts":
             cause = _floor_statement(pep.kind, named, body, envelope.meta, view.layout)       # AF9: a wildcard is broad
-        cause = cause or target.check_for(named)(envelope, body, pep)
+        cause = cause or target.check_for(named)(envelope, body, checked)
         if cause is None and artifact == install.FLOOR:
             cause = _floor_statement(pep.kind, named, body, envelope.meta, view.layout)       # AF8, AF9, AF10, OP4
-        if cause is None and artifact != install.CEILING and not install.inside(
+        if cause is None and artifact != install.CEILING and not paired and not install.inside(
                 pep.kind, view.ceiling, {named: body}, whole=False):
             cause = install.ABOVE_CEILING                                       # CL3
     if cause is not None:

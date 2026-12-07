@@ -110,7 +110,7 @@ def test_a_restart_keeps_a_release_under_a_retired_key_and_lapses_one_under_a_re
 def test_case_131_the_trust_store_is_bounded(tmp_path):
     """case_131: K5. A rotation that would make a ninth key is dist:too-large. Seventeen keys retired one after
     another forget the first, and a pack signed by it then reads as signed by an unknown key."""
-    point = _dist.HostPep(tmp_path / "nine")
+    point = _dist.HostPep(tmp_path / "nine", bounds=False)      # a /1 anchor, whose store holds no controller key
     for index in range(1, 8):
         assert _read(point, point.rotate(index, add=f"K{index}", signers=("A", f"K{index}"))).event == "trust-applied"
     assert len(point.pep.trust.keys) == 8

@@ -299,14 +299,39 @@ def test_case_014_a_tampered_envelope_byte_is_sig_invalid_before_the_scanner_s_a
 # ------------------------------------------------------------------ the machine, step for step against pep.py
 
 def _min_steps(binary, script: list) -> list:
-    return _harness(binary, full._c_lines(script, hold=False))
+    """`script` on the profile, provisioned from its one authority key: it has no section 21 (B12)."""
+    return _harness(binary, full._c_lines(script, hold=False, bounds=False))
+
+
+def _unentried(line: str) -> list:
+    """Each state record of a `records` line, its signature checked under the instance key, as its counter and the
+    bytes before its entries with no entry named and the counter zeroed (H3, H10), or the line itself when it is not
+    one."""
+    if not line.startswith("records"):
+        return [line]
+    out = []
+    for item in line.split()[1:]:
+        raw = bytes.fromhex(item)
+        state_record.read(raw, _dist.instance_key().public_raw)
+        out.append((int.from_bytes(raw[24:32], "little"), raw[:24] + bytes(8) + raw[32:146] + bytes(2)))
+    return out
 
 
 def _same(binary, tmp_path, script, *, statements=True) -> list:
-    """`script` on the Python machine and on the profile, which must sign the same records byte for byte."""
+    """`script` on the Python machine and on the profile, which must sign the same records byte for byte but for the
+    install entry and the counter. The profile has no section 21 (B12), so its records carry no install entry, while
+    the Python machine holds the bounds a release needs (IS3), carries one and counts the records its provisioning
+    made of them. Each record is held to the other without the entry, its signature checked apart, and the counters
+    of the two stand a fixed distance apart."""
     script, quiet = full._with_statements(script) if statements else (script, set())
     python = full._python_steps(script, hold=False, tmp_path=tmp_path)
-    assert _min_steps(binary, script) == python
+    profile = [_unentried(line) for line in _min_steps(binary, script)]
+    reference = [_unentried(line) for line in python]
+    strip = lambda lines: [[one[1] if isinstance(one, tuple) else one for one in line] for line in lines]  # noqa: E731
+    assert strip(profile) == strip(reference)
+    distance = {theirs[0] - ours[0] for mine, other in zip(profile, reference) for ours, theirs in zip(mine, other)
+                if isinstance(ours, tuple)}
+    assert len(distance) <= 1, distance
     return [line for index, line in enumerate(python) if index not in quiet]
 
 

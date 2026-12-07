@@ -53,7 +53,7 @@ _DRY_RUN = (
     "from pathlib import Path\n"
     "from prismpath.agent import claude_code, commands\n"
     "policy, _ = commands.load_checked(Path(sys.argv[1]))\n"
-    "result = claude_code.evaluate(json.loads(sys.stdin.read()), None, policy)\n"
+    "result = claude_code.evaluate(json.loads(sys.stdin.read()), None, policy, home=Path(sys.argv[1]))\n"
     "print(result.answer['hookSpecificOutput']['permissionDecision'])\n")
 
 
@@ -76,14 +76,23 @@ def _mode(path: Path) -> int:
     return path.stat().st_mode & 0o777
 
 
-def _check_permissions(home: Path) -> List[Dict[str, Any]]:
+def _check_permissions(home: Path, project: Optional[Path] = None) -> List[Dict[str, Any]]:
+    overlap = commands.home_workspace_problem(home, project) if project is not None else None
+    overlap_fix = ("move the PrismPath home outside the workspace (set HOME or XDG_CONFIG_HOME outside it) "
+                   "and run `prismpath agent init`")
     if not home.is_dir():
+        if overlap:
+            return [_check("config-dir", "fail", overlap, overlap_fix)]
         return [_check("config-dir", "fail", f"{home} does not exist", "prismpath agent init")]
     if os.name == "nt":                                                         # pragma: no cover
+        if overlap:
+            return [_check("config-dir", "fail", overlap, overlap_fix)]
         return [_check("config-dir", "ok", f"{home} exists (file modes do not apply on Windows)")]
     rows = []
     mode = _mode(home)
-    if mode & 0o077:
+    if overlap:
+        rows.append(_check("config-dir", "fail", overlap, overlap_fix, mode=f"{mode:04o}"))
+    elif mode & 0o077:
         rows.append(_check("config-dir", "fail", f"{home} is mode {mode:04o}, readable or writable by others",
                            f"chmod 700 {_q(home)}", mode=f"{mode:04o}"))
     else:
@@ -345,7 +354,7 @@ def _control_rows(home: Path) -> List[Dict[str, Any]]:
 def diagnose(project: Path, budget_ms: float = BUDGET_MS, now: Optional[float] = None) -> Dict[str, Any]:
     home = commands.config_dir()
     project = Path(project)
-    checks = _check_permissions(home)
+    checks = _check_permissions(home, project)
     if home.is_dir():
         checks += [_check_key_pair(home, role) for role in KEY_ROLES] + [_check_policy(home)] + _control_rows(home)
     state = commands.confinement_state()

@@ -5,3 +5,5 @@ sdkconfig.*
 !sdkconfig.defaults
 authority_ed25519.key
 controller_ed25519.key
+install1_ed25519.key
+install2_ed25519.key
