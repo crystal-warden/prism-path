@@ -42,7 +42,8 @@ from prismpath.onion import home as onion_home
 # The names stay here for every caller that reads them from the agent's commands.
 from prismpath.onion.home import (AGENT_DIR, ATTESTATION_FILE, KEY_ROLES, LOCAL_KINDS, POLICY_CASE,  # noqa: F401
                                   POLICY_FILE, RUNS_DIR, AgentError, Committed, config_dir, home_workspace_problem,
-                                  load_distributed)
+                                  hook_code_locations, hook_code_paths, hook_code_workspace_problem, load_distributed,
+                                  workspace_overlap_problem)
 
 HOOK_ERROR = "agent:hook-error"
 SANDBOX_ERROR = "agent:sandbox-unavailable"
@@ -780,11 +781,29 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
     return decision, raw, answered
 
 
-def _home_control_paths(home: Path, workspace: str) -> Tuple[str, ...]:
-    """The PrismPath home as a sandbox control path when it sits inside `workspace`, else empty."""
+def _runtime_control_paths(home: Path, workspace: str) -> Tuple[str, ...]:
+    """The PrismPath home and any hook code path sitting inside `workspace`, as sandbox control paths."""
     from prismpath.agent import controls as controls_module
+    ws = Path(workspace)
+    out: List[str] = []
     home_control = str(home).rstrip("/") + "/"
-    return (home_control,) if controls_module.extra_path(home_control, Path(workspace))[0] is not None else ()
+    if controls_module.extra_path(home_control, ws)[0] is not None:
+        out.append(home_control)
+    covered_dirs: List[str] = []
+    for raw in hook_code_paths():
+        if not os.path.lexists(raw):
+            continue
+        is_dir = os.path.isdir(raw) and not os.path.islink(raw)
+        entry = raw.rstrip("/") + "/" if is_dir else raw
+        if controls_module.extra_path(entry, ws)[0] is None:
+            continue
+        if any(raw.startswith(d) for d in covered_dirs):
+            continue
+        if entry not in out:
+            out.append(entry)
+            if is_dir:
+                covered_dirs.append(entry)
+    return tuple(out)
 
 
 def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
@@ -820,7 +839,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
         updated = sandbox_hook.sandbox_input(data, hc.workspace, profile, backend=nested.backend if nested else "bwrap",
                                              python=nested.python if nested else None,
                                              runner=nested.runner if nested else None,
-                                             control_paths=_home_control_paths(home, hc.workspace)) if profile is not None else None
+                                             control_paths=_runtime_control_paths(home, hc.workspace)) if profile is not None else None
         return claude_code.fill_receipt(claude_code.hook_answer(decision, updated),
                                         f"floor receipt {answered['receipt_sha256']}")
     from prismpath.agent import run as run_module
@@ -845,7 +864,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
                                              python=nested.python if nested else None,
                                              runner=nested.runner if nested else None,
                                              backend=nested.backend if nested else "bwrap",
-                                             control_paths=_home_control_paths(home, hc.workspace))
+                                             control_paths=_runtime_control_paths(home, hc.workspace))
         answer = claude_code.hook_answer(decision, updated)
     return claude_code.fill_receipt(answer, receipt_id(run.session, index))
 
@@ -969,7 +988,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                 observe["run_dir"] = str(run.dir)
             else:
                 observe["socket"] = nested.socket
-            extra_controls = (tuple(getattr(points[-1], "control_paths", ())) if points else ()) + _home_control_paths(home, result.workspace)
+            extra_controls = (tuple(getattr(points[-1], "control_paths", ())) if points else ()) + _runtime_control_paths(home, result.workspace)
             updated = sandbox_hook.sandbox_input(data, result.workspace, profile, observe=observe,
                                                  python=nested.python if nested else None, runner=nested.runner if nested else None,
                                                  backend=nested.backend if nested else "bwrap",
