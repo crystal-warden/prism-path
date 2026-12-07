@@ -584,17 +584,21 @@ def zone_unknown(point: Any, reading: Mapping[str, Any]) -> Tuple[Dict[str, Any]
 
 
 def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: Optional[Policy] = None,
-             zones: Any = None, session: Optional[Mapping[str, str]] = None) -> HookResult:
+             zones: Any = None, session: Optional[Mapping[str, str]] = None,
+             home: Optional[Any] = None) -> HookResult:
     """Classify one hook input, decide it under `policy` (agent_default when None) and write the hook answer.
     `zones` is the zone information point (prismpath/agent/zones.py), or a function of the workspace that gives it;
     None declares no zone, so nothing is protected. `session` is the session's state (`session_state.read`), which a
     policy that defines the session fields reads as part of the reading; a policy that does not define them never sees
-    it, and one that does and is given none reads the most restrictive state."""
+    it, and one that does and is given none reads the most restrictive state. `home` is the PrismPath home directory
+    (defaults to `config_dir(env)`), whose paths are always control paths and never inside the workspace."""
+    from prismpath.onion import home as onion_home
     policy = policy or load_default_policy()
     hc = hook_call(hook_input, env)
     point = zones(hc.workspace) if callable(zones) else zones
-    config = classifier.Config.for_workspace(hc.workspace) if point is None \
-        else classifier.Config.for_workspace(hc.workspace, zones=point)
+    home_dir = Path(home) if home is not None else onion_home.config_dir(env)
+    config = classifier.Config.for_workspace(hc.workspace, home=home_dir) if point is None \
+        else classifier.Config.for_workspace(hc.workspace, zones=point, home=home_dir)
     bind_edits(point, hook_input, hc)
     try:
         reading = hook_reading(hook_input, hc, config)

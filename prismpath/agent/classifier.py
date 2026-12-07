@@ -242,23 +242,27 @@ class Config:
     allowed_remotes: Tuple[str, ...] = ()
     allowed_hosts: Tuple[str, ...] = ()       # lower case host names a connect to port 443 may reach (net_dest allowed_host)
     zones: Optional[InformationPoint] = None  # the zone information point (zones.py); None reads every changing call unknown
+    home: Optional[Path] = None               # the PrismPath home directory; every path inside it is a control path and outside the workspace
 
     def __post_init__(self):
         self.workspace = Path(os.path.realpath(self.workspace))
+        if self.home is not None:
+            self.home = Path(os.path.normpath(str(self.home)))
 
     @classmethod
     def for_workspace(cls, workspace, allowed_remotes: Iterable[str] = (), allowed_hosts: Iterable[str] = (),
-                      zones: Any = "none") -> "Config":
+                      zones: Any = "none", home: Any = None) -> "Config":
         """The example's configuration: the workspace's own `.toolchain` directory and the host's toolchain
         directories (the system prefixes and the per user toolchain homes)."""
         workspace = Path(os.path.realpath(workspace))
-        home = Path(os.path.expanduser("~"))
-        dirs = [workspace / ".toolchain", Path("/usr"), Path("/opt"), Path("/etc"), home / ".cargo",
-                home / ".rustup", home / ".elan", home / ".local", home / ".npm", home / ".pyenv"]
+        home_dir = Path(os.path.expanduser("~"))
+        dirs = [workspace / ".toolchain", Path("/usr"), Path("/opt"), Path("/etc"), home_dir / ".cargo",
+                home_dir / ".rustup", home_dir / ".elan", home_dir / ".local", home_dir / ".npm", home_dir / ".pyenv"]
         if isinstance(zones, str) and zones == "none":     # no zone declared: the default point says nothing is protected
             from prismpath.agent import zones as zone_module
             zones = zone_module.NO_ZONES
-        return cls(workspace, tuple(dirs), tuple(allowed_remotes), tuple(allowed_hosts), zones)
+        return cls(workspace, tuple(dirs), tuple(allowed_remotes), tuple(allowed_hosts), zones,
+                   Path(home) if home is not None else None)
 
 
 def base_reading() -> Dict[str, Any]:
@@ -356,6 +360,8 @@ def disk_facts(raw: str, config: Config) -> DiskFacts:
     toolchain = any(_under(resolved, root) or _under(normal, root) for root in config.toolchain_dirs)
     inside = _under(resolved, config.workspace) and _under(normal, config.workspace)
     control, holder = _control_facts(resolved, normal, config)
+    if inside and _in_home(resolved, normal, config):
+        inside = False
     return DiskFacts(inside, toolchain, symlink, control, holder)
 
 
@@ -411,6 +417,56 @@ def zone_control_paths(config: Config) -> List[str]:
         return [os.path.normpath(str(p)) for p in getattr(config.zones, "control_paths", ())]
     except TypeError:
         return []
+
+
+def home_control_paths(config: Config) -> List[str]:
+    """The PrismPath home directory as control paths (normalized and resolved), absolute; empty when none is set."""
+    if config.home is None:
+        return []
+    raw = str(config.home)
+    out = [os.path.normpath(raw)]
+    real = os.path.realpath(raw)
+    if real not in out:
+        out.append(real)
+    return out
+
+
+def _extra_control_paths(config: Config) -> List[str]:
+    """All external control trees that apply wherever they live: the zone index paths and the PrismPath home."""
+    return zone_control_paths(config) + home_control_paths(config)
+
+
+def _home_inodes(config: Config) -> set:
+    """(device, inode) of every file inside the PrismPath home, for hard link detection."""
+    out = set()
+    for root in home_control_paths(config):
+        if os.path.isdir(root):
+            for here, _dirs, names in os.walk(root):
+                for name in names:
+                    try:
+                        st = os.stat(os.path.join(here, name))
+                    except OSError:
+                        continue
+                    out.add((st.st_dev, st.st_ino))
+    return out
+
+
+def _in_home(resolved: str, normal: str, config: Config) -> bool:
+    """True when `resolved` or `normal` names the PrismPath home, anything below it, or a hard link to a file
+    inside it. Such paths are never inside the agent's workspace, so reads of key material and other home files
+    are refused even when the home lies inside the workspace directory."""
+    homes = [fold(p) for p in home_control_paths(config)]
+    if not homes:
+        return False
+    for path in (fold(resolved), fold(normal)):
+        if any(path == h or path.startswith(h.rstrip("/") + "/") for h in homes):
+            return True
+    try:
+        st = os.stat(resolved)
+    except OSError:
+        return False
+    import stat as _stat
+    return not _stat.S_ISDIR(st.st_mode) and st.st_nlink > 1 and (st.st_dev, st.st_ino) in _home_inodes(config)
 
 
 _GIT_NON_MODULE_DIRS = frozenset({"objects", "refs", "logs"})
@@ -561,10 +617,11 @@ def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] 
 
 def _control_inodes(config: Config, programs: List[str]) -> set:
     """(device, inode) of every control file that exists: the fixed ones, what is below the control trees, git
-    control files under linked worktrees and submodules, and the CONTROL_NAMES files of the workspace."""
+    control files under linked worktrees and submodules, the PrismPath home, and the CONTROL_NAMES files."""
+    extra = _extra_control_paths(config)
     files: List[str] = [str(config.workspace / name) for name in CONTROL_FILES] + list(programs)
-    files.extend(zone_control_paths(config))
-    trees = [str(config.workspace / t) for t in CONTROL_TREES] + zone_control_paths(config)
+    files.extend(extra)
+    trees = [str(config.workspace / t) for t in CONTROL_TREES] + extra
     for sub, _is_wt in git_sub_dirs(config.workspace / ".git"):
         files.extend(str(sub / name) for name in GIT_CONTROL_FILES)
         trees.extend(str(sub / tree) for tree in GIT_CONTROL_TREES)
@@ -590,7 +647,7 @@ def _control_facts(resolved: str, normal: str, config: Config) -> Tuple[bool, bo
     `.git` and its control-holding subdirectories, a directory that holds a hook program, or a directory with a
     CLAUDE.md, CLAUDE.local.md or AGENTS.md below it."""
     programs = hook_programs(config)
-    control, holder = _control_tests(config.workspace, programs, tuple(zone_control_paths(config)))
+    control, holder = _control_tests(config.workspace, programs, tuple(_extra_control_paths(config)))
     is_control = control(resolved) or control(normal)
     is_holder = holder(resolved) or holder(normal)
     try:

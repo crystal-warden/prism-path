@@ -268,7 +268,7 @@ def _discover_gitdir(gitdir: Path, found: Found, is_worktree: bool = False) -> N
                     _discover_gitdir(sub, found, is_worktree=False)
 
 
-def _extra_path(named: str, workspace: Path):
+def extra_path(named: str, workspace: Path):
     """(the path, its parent) of an extra control path when it names something directly or deeper below the workspace,
     else (None, None): one outside is left to the sandbox's own read only view. A directory is named with a trailing
     slash."""
@@ -313,7 +313,7 @@ def discover(workspace: Path, extra: Sequence[str] = ()) -> Found:
     elif ".gitmodules" in existing:
         bind(workspace / existing[".gitmodules"])
     for named in extra:
-        path, parent = _extra_path(named, workspace)
+        path, parent = extra_path(named, workspace)
         if path is None:
             continue
         if not os.path.lexists(path):       # a missing one is made empty to be bound, as a missing `.claude/` is
