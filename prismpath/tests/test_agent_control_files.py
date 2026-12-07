@@ -113,7 +113,9 @@ def test_the_program_an_installed_hook_runs_is_a_control_file(name, ws):
         {"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": hook}]}]}}))
     assert _decide(name, ws, "Write", {"file_path": str(venv / "python"), "content": "x"})[:2] == ("refuse", CAUSE)
     assert _decide(name, ws, "Bash", {"command": "rm .venv/bin/python"})[:2] == ("refuse", CAUSE)
-    assert _decide(name, ws, "Write", {"file_path": str(ws / ".venv" / "bin" / "other"), "content": "x"})[1] != CAUSE
+    # `.venv/` is a dependency tree so a direct Write into it is refused, while a shell command on a sibling is not
+    assert _decide(name, ws, "Write", {"file_path": str(ws / ".venv" / "bin" / "other"), "content": "x"})[:2] == ("refuse", CAUSE)
+    assert _decide(name, ws, "Bash", {"command": "rm .venv/bin/other"})[1] != CAUSE
 
 
 @pytest.mark.parametrize("name", sorted(STARTERS))

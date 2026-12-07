@@ -580,12 +580,25 @@ sandbox profile can be built. The control files are `.claude/`, `.mcp.json`, `CL
 `AGENTS.md` at any depth, the installed hook program, the directories and interpreter file the hook's own code loads
 from (the `prismpath` package directory it imports from, `sys.prefix`, every site-packages directory of the interpreter
 running the hook, and the interpreter file, wherever they live), the zone index paths, every path inside the PrismPath
-home the hook runs from (wherever that home lies), and the git control paths that change
+home the hook runs from (wherever that home lies), the git control paths that change
 which repository, common directory, configuration, object store, hooks, remotes or ancestry git uses (`.git` as a
 file, `.gitmodules`, and `config`, `config.worktree`, `commondir`, `gitdir`, `hooks/`, `info/`, `branches/`,
 `remotes/`, `objects/info/alternates`, `objects/info/http-alternates`, `refs/replace/` and `shallow` under `.git/`,
-`.git/worktrees/*/` and `.git/modules/*/`), while ordinary git data (`objects/`, `refs/`, `index`, `HEAD`, `logs/`)
-stays writable. Every path inside the PrismPath home (including `authority.key`, `instance.key` and any private key
+`.git/worktrees/*/` and `.git/modules/*/`), and workspace tool configuration files at any depth that make local tools
+run a program or change where they fetch code from (`.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.pnpmfile.cjs`,
+`.cargo/config`, `.cargo/config.toml`, `.vscode/settings.json`, `.vscode/tasks.json`, `.vscode/launch.json`,
+`.vscode/extensions.json`, `.envrc`, `.pre-commit-config.yaml`, `pip.conf`, `pip.ini`, `.pypirc`, `pyvenv.cfg`,
+`.idea/workspace.xml`, `uv.toml`, `rust-toolchain`, `rust-toolchain.toml`, `.gdbinit`, `.gdbearlyinit`, `.vimrc`,
+`.exrc`, `.gvimrc`, `sitecustomize.py` and `usercustomize.py`), while ordinary git data (`objects/`, `refs/`, `index`,
+`HEAD`, `logs/`) and project source and build files (`Makefile`, `package.json`, `pyproject.toml`, `setup.py`) stay
+ordinary writable workspace files. The per call sandbox holds the tool configuration files that already exist read
+only alongside the other control files, and creates no placeholder for one that does not exist, since dozens of
+empty files in the owner's tree would change what the owner's tools do. So a shell command the hook allowed can
+create a new tool configuration file inside the sandbox, which is a stated limit. Dependency trees under the workspace (`node_modules/`, `.venv/`, `venv/`, `site-packages/` and
+`target/`) are control files for a direct Write or Edit of a file inside them so an agent cannot hand edit an
+installed package or a script in `node_modules/.bin`, while a shell command such as a package manager installing into
+them through the per call sandbox stays allowed; this limit means the hook stops direct file edits inside dependency
+trees rather than package manager writes from a shell command. Every path inside the PrismPath home (including `authority.key`, `instance.key` and any private key
 file the home holds, and hard links to them) is also treated as outside the workspace, so reads of key material and
 writes into the home are refused even if the home lies inside the workspace. The PrismPath home and the hook's own
 code must stay outside the workspace: `prismpath agent init` refuses to create a home or install a hook pointing at

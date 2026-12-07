@@ -5,11 +5,15 @@
 A control path is a file or directory whose content the agent harness reads as instructions or hooks, or that holds a
 fact the policy relies on: the zone index (`.contextcloud/` by default, named by the signed zone file, zones.py), which
 `discover` takes as `extra` and the hook reads off the zone information point's `control_paths`. The fixed ones are `.claude/`, `.mcp.json`, every CLAUDE.md, CLAUDE.local.md and AGENTS.md, `.git` when it is a file
-(a gitdir pointer), `.gitmodules`, and the git control files and trees under `.git/`, `.git/worktrees/*/` and
+(a gitdir pointer), `.gitmodules`, the git control files and trees under `.git/`, `.git/worktrees/*/` and
 `.git/modules/*/` (`config`, `config.worktree`, `commondir`, `gitdir`, `objects/info/alternates`,
-`objects/info/http-alternates`, `shallow`, `hooks/`, `info/`, `branches/`, `remotes/`, `refs/replace/`; the
-classifier's `CONTROL_NAMES`, `GIT_CONTROL_FILES`, `GIT_CONTROL_TREES` and walkers decide which names count, so this
-list cannot drift from the hook's own rule). The
+`objects/info/http-alternates`, `shallow`, `hooks/`, `info/`, `branches/`, `remotes/`, `refs/replace/`), and workspace
+tool configuration files (`.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.pnpmfile.cjs`, `.cargo/config`, `.cargo/config.toml`,
+`.vscode/{settings,tasks,launch,extensions}.json`, `.envrc`, `.pre-commit-config.yaml`, `pip.conf`, `pip.ini`,
+`.pypirc`, `pyvenv.cfg`, `.idea/workspace.xml`, `uv.toml`, `rust-toolchain`, `rust-toolchain.toml`, `.gdbinit`,
+`.gdbearlyinit`, `.vimrc`, `.exrc`, `.gvimrc`, `sitecustomize.py`, `usercustomize.py`; the classifier's
+`CONTROL_NAMES`, `GIT_CONTROL_FILES`, `GIT_CONTROL_TREES`, `TOOL_CONTROL_NAMES`, `TOOL_CONTROL_FILES` and walkers
+decide which names count, so this list cannot drift from the hook's own rule). The
 launcher binds them read only over the writable workspace for the whole run (launcher.prepare_controls), and the per
 call sandbox does so for each call, with bubblewrap by a bind mount and with Landlock by leaving them out of the write
 rules (landlock.py, `workspace_rules`), because a Landlock rule can only add access to a tree, never take it away.
@@ -107,10 +111,15 @@ def _private(directory: Path) -> bool:
 
 
 def _sweepable(workspace: Path, extra: Sequence[str] = ()) -> set:
-    """The only paths a sweep may remove: the control paths `discover` can create at this workspace's root and in its
-    `.git` (never `.git` itself), whatever a marker says."""
+    """The only paths a sweep may remove: the control paths `discover` can create at this workspace's root, in its
+    tool config directories, in existing `.venv`/`venv`, and in its `.git` (never `.git` itself), whatever a marker
+    says."""
     root = Path(os.path.realpath(workspace))
     names = [root / n for n in (".claude", ".mcp.json", ".gitmodules") + ROOT_CONTROL_NAMES]
+    tool_files = [root / n for n in classifier.TOOL_CONTROL_NAMES if n not in classifier.TOOL_PLACEHOLDER_SKIP]
+    tool_dirs = [root / d for d in classifier.TOOL_CONTROL_DIRS]
+    tool_sub_files = [root / f for f in classifier.TOOL_CONTROL_FILES]
+    venv_files = [root / v / n for v in (".venv", "venv") for n in ("pip.conf", "pip.ini")]
     named = [Path(os.path.realpath(Path(e.rstrip("/")).parent)) / Path(e.rstrip("/")).name for e in extra]
     git_paths: List[Path] = []
     git_root = root / ".git"
@@ -119,7 +128,7 @@ def _sweepable(workspace: Path, extra: Sequence[str] = ()) -> set:
         git_paths.extend(gitdir / name for name in classifier.GIT_CONTROL_FILES)
         git_paths.extend(gitdir / tree for tree in classifier.GIT_CONTROL_TREES)
         git_paths.extend(gitdir / anc for anc in classifier.GIT_CONTROL_ANCESTORS)
-    return set(names + named + git_paths)
+    return set(names + tool_files + tool_dirs + tool_sub_files + venv_files + named + git_paths)
 
 
 def _in(path: Path, allowed: set) -> bool:
@@ -280,6 +289,66 @@ def extra_path(named: str, workspace: Path):
     return path, parent
 
 
+def _discover_tool_configs(workspace: Path, existing: Dict[str, str], found: Found) -> None:
+    """Collect the tool configuration files that already exist at the root, inside tool config directories and inside
+    an existing `.venv` or `venv`, so bwrap holds them read only. It creates no placeholder for a missing one: dozens of
+    empty files in the owner's tree on every call would themselves change what the owner's tools do, and a placeholder
+    at the root would not stop one being created deeper. The hook refuses a Write or Edit of one at any depth; a shell
+    command that creates a new one inside the sandbox is a stated limit (SPEC.md)."""
+    def bind(path: Path) -> None:
+        if not path.is_symlink():
+            found.binds.append(str(path))
+
+    for name in classifier.TOOL_CONTROL_NAMES:
+        folded = classifier.fold(name)
+        if folded in existing:
+            bind(workspace / existing[folded])
+
+    tool_files_by_dir: Dict[str, List[str]] = {}
+    for entry in classifier.TOOL_CONTROL_FILES:
+        parent_name, child_name = entry.split("/", 1)
+        tool_files_by_dir.setdefault(parent_name, []).append(child_name)
+
+    for dir_name, children in tool_files_by_dir.items():
+        folded_dir = classifier.fold(dir_name)
+        if folded_dir not in existing:
+            continue
+        parent_path = workspace / existing[folded_dir]
+        if parent_path.is_symlink() or not parent_path.is_dir():
+            continue
+        if dir_name == ".cargo" or on_read_only_mount(str(parent_path)):
+            # Holding `.cargo/` itself read only protects existing `config.toml` without creating an empty
+            # `.cargo/config` that Cargo would load instead of `config.toml`, and a directory already on a
+            # read only mount (such as an empty directory bound by the outer launcher) needs no child placeholders.
+            bind(parent_path)
+            continue
+        try:
+            sub_existing = {classifier.fold(n): n for n in os.listdir(parent_path)}
+        except OSError:
+            continue
+        for child in children:
+            folded_child = classifier.fold(child)
+            if folded_child in sub_existing:
+                bind(parent_path / sub_existing[folded_child])
+
+    for venv_name in (".venv", "venv"):
+        actual_venv = existing.get(venv_name)
+        if not actual_venv:
+            continue
+        venv_path = workspace / actual_venv
+        if venv_path.is_symlink() or not venv_path.is_dir():
+            continue
+        try:
+            venv_entries = {classifier.fold(n): n for n in os.listdir(venv_path)}
+        except OSError:
+            continue
+        if "pyvenv.cfg" in venv_entries:
+            bind(venv_path / venv_entries["pyvenv.cfg"])
+        for pip_cfg in ("pip.conf", "pip.ini"):
+            if pip_cfg in venv_entries:
+                bind(venv_path / venv_entries[pip_cfg])
+
+
 def discover(workspace: Path, extra: Sequence[str] = ()) -> Found:
     """Look at `workspace` and list its control paths, creating nothing. `extra` are further control paths the owner's
     signed files name (the directory of the zone index, zones.py `control_paths`): each one that exists below the
@@ -298,6 +367,7 @@ def discover(workspace: Path, extra: Sequence[str] = ()) -> Found:
             (found.create_dirs if name == ".claude" else found.create_files).append(path)
             existing[classifier.fold(name)] = name
         bind(workspace / existing[classifier.fold(name)])
+    _discover_tool_configs(workspace, existing, found)
     git_name = existing.get(".git")
     git = (workspace / git_name) if git_name else (workspace / ".git")
     if git_name and not git.is_symlink() and (git.is_dir() or git.is_file()):
@@ -321,9 +391,10 @@ def discover(workspace: Path, extra: Sequence[str] = ()) -> Found:
                 continue
             (found.create_dirs if named.endswith("/") else found.create_files).append(path)
         bind(path)
+    bound_dirs = set(found.binds)
     for hit in classifier.walk_names(str(workspace)):
         path = Path(hit)
-        if path.parent != workspace:        # the root ones are bound above
+        if path.parent != workspace and str(path.parent) not in bound_dirs:
             bind(path)
     found.binds = list(dict.fromkeys(found.binds))
     return found
