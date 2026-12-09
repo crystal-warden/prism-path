@@ -146,11 +146,13 @@ def test_default_tests_path():
 
 
 def test_pytest_collection_does_not_clash_on_flow_test_alias(tmp_path):
+    # The collection setting that keeps the two flow_test modules apart lives in pyproject.toml, which an installed
+    # wheel does not carry, so this test means something only in a repo checkout.
     import os
     import subprocess
     import sys
-    from pathlib import Path
-    root = Path(__file__).resolve().parents[2]
+    from prismpath.tests._repo import repo_file
+    root = repo_file("pyproject.toml").parent
     home = tmp_path / "home"
     home.mkdir()
     env = {**os.environ, "HOME": str(home)}
