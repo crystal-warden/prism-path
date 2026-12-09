@@ -54,8 +54,9 @@ def expected(r: Dict[str, Any]) -> Tuple[str, Optional[str]]:
     # a file change that would break a contract statement the owner signed waits for the owner, with its own cause
     if r.get("zone_contract", "none") == "breaks" and r["tool"] in WRITES:
         return "escalate", "agent:zone-contract-asked"
-    # a file change that reaches one of the owner's zones, or whose reach is not known, waits for the owner
-    if r.get("zone_reach", "none") in ("protected", "unknown") and r["tool"] in WRITES:
+    # a file change or a local git write that reaches one of the owner's zones, or whose reach is not known,
+    # waits for the owner
+    if r.get("zone_reach", "none") in ("protected", "unknown") and (r["tool"] in WRITES or r["git_op"] == "local_write"):
         return "escalate", "agent:zone-asked"
     # and so does one whose effect on a held contract statement cannot be read
     if r.get("zone_contract", "none") == "unknown" and r["tool"] in WRITES:
