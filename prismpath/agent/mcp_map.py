@@ -28,13 +28,22 @@ Two families of MCP tools are read, and nothing else:
 
 Where a filesystem tool shares a classifier tool's name (`read_file`, `write_file`), the classifier's schema
 is what decides: the filesystem server's `read_file` with `head` or `tail` does not read and is `unknown`.
+
+Other requests the proxy decides (`request_call`). `resources/read`, `resources/subscribe` and
+`resources/unsubscribe` of a `file:` URI with no host (or `localhost`), no query and no fragment read the path it
+names, percent decoded, as `read_file`. Any other URI, and `prompts/get`, `completion/complete` and
+`sampling/createMessage`, whose effect is the server's own, are the `unknown` call.
 """
 from __future__ import annotations
 
 import os
 from typing import Any, Dict, Mapping, Optional, Tuple
 
+from urllib.parse import unquote, urlsplit
+
 from . import classifier
+
+RESOURCE_METHODS = ("resources/read", "resources/subscribe", "resources/unsubscribe")
 
 # filesystem tool name -> (classifier tool, required keys, optional keys)
 _FS: Dict[str, Tuple[str, Tuple[str, ...], Tuple[str, ...]]] = {
@@ -110,3 +119,33 @@ def _call(params: Any, server_cwd: str) -> Dict[str, Any]:
     if tool == "write_file":
         return {"tool": "write_file", "args": {"path": path, "content": ""}}
     return {"tool": tool, "args": {"path": path}}
+
+
+def resource_path(uri: Any) -> Optional[str]:
+    """The host path a `file:` resource URI names, spelled for the classifier, or None for any other URI."""
+    if not isinstance(uri, str) or not uri:
+        return None
+    parts = urlsplit(uri)
+    if parts.scheme.lower() != "file" or parts.netloc not in ("", "localhost") or parts.query or parts.fragment:
+        return None
+    if "?" in uri or "#" in uri:
+        return None
+    path = unquote(parts.path, errors="strict")
+    if not path.startswith("/"):
+        return None
+    return _spell(path)
+
+
+def request_call(method: Any, params: Any, server_cwd: str) -> Dict[str, Any]:
+    """The classifier call of one client request the proxy decides. A `tools/call` is read by `classifier_call`, a
+    resource request of a `file:` URI is a `read_file` of its path, and anything else is `unknown`. Never raises."""
+    try:
+        if method == "tools/call":
+            return classifier_call(params, server_cwd)
+        if method in RESOURCE_METHODS and isinstance(params, Mapping) and classifier.scalar(params):
+            path = resource_path(params.get("uri"))
+            if path is not None:
+                return {"tool": "read_file", "args": {"path": path}}
+        return _unknown()
+    except Exception:   # noqa: BLE001 - a mapping failure must fail to unknown, never to a guess
+        return _unknown()

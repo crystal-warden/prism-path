@@ -177,4 +177,4 @@ Tools from MCP servers reach the hook as `unknown` and ask, since PrismPath does
 python -m prismpath.agent.mcp_proxy -- <your MCP server command and arguments>
 ```
 
-It decides each `tools/call` the same way and writes the same receipts. A refusal or an escalation comes back to the agent as a tool error, since MCP has no way for a proxy to ask you.
+It decides each `tools/call` the same way and writes the same receipts. A `resources/read` or `resources/subscribe` of a `file:` URI is decided as a read of that path, and `prompts/get`, `completion/complete`, `sampling/createMessage` and any other resource URI as an unknown call, each with a receipt. The handshake, `ping`, the list methods and the notifications the protocol needs pass with no decision. Any other method is refused. A refusal or an escalation comes back to the agent as a tool error, since MCP has no way for a proxy to ask you, or as a JSON-RPC error for a request that is not a tool call. If the policy does not load, only the handshake passes.
