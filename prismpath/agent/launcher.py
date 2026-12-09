@@ -279,6 +279,7 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
                                            proxy_socket=str(staged.socket), env=environment)
         if hook is None:    # the keys, the policy and the runs stay here; the sandbox only gets the socket
             nested = probe_nested(outer, root)
+            warm_bash_profiles(home_dir)
             hook_decider = decider_module.Decider(staged.decider_socket, env={**os.environ, "CLAUDE_PROJECT_DIR": str(root)},
                                                   nested=nested, uncovered=tuple(uncovered)).start()
             binds.append((str(staged.decider_socket), DECIDER_SOCKET_IN))
@@ -342,6 +343,24 @@ def probe_nested(outer: Callable, workspace: Path) -> sandbox_hook.Nested:
             reason = " ".join(str(exc).split())[-200:]
         reasons.append(f"{backend}: {reason}")
     return sandbox_hook.Nested(HOOK_PYTHON, RUNNER_IN, DECIDER_SOCKET_IN, False, "; ".join(reasons)[-300:])
+
+
+def warm_bash_profiles(home: Path) -> None:
+    """Compile and cache the bash profile of the recorded policy, and of the action floor a home that follows a stream
+    holds, before the agent starts. The decider otherwise compiles it at the first allowed shell call, inside the time
+    the hook client waits for an answer (`hook_client.TIMEOUT_S`), and on a busy host the compile took longer, so that
+    call was denied with cause 126. The cache is the one the decider reads (`sandbox_hook.profile_for`), bound to the
+    image's digest and the compiler version. Whatever fails here changes nothing, since the decider then compiles the
+    profile itself and refuses as it did before."""
+    try:
+        policy, _store = commands.load_checked(home)
+        from prismpath.agent import dist_kind as agent_home
+        images = [policy.image, agent_home.floor_image(home)]
+        for image in images:
+            if image is not None:
+                sandbox_hook.profile_for(home, image)
+    except Exception:  # noqa: BLE001 - the decider compiles it again at the call and refuses there
+        pass
 
 
 def _policy_profile(home: Path, max_processes: int):
