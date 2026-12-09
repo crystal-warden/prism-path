@@ -961,6 +961,7 @@ prismpath/tests/test_guard_ledger.py
 prismpath/tests/test_guard_semantic.py
 prismpath/tests/test_hermes_swarm.py
 prismpath/tests/test_host_trace_corpus.py
+prismpath/tests/test_hotswap_audit_reasons.py
 prismpath/tests/test_import_layers.py
 prismpath/tests/test_information_facts.py
 prismpath/tests/test_information_port.py

@@ -86,7 +86,7 @@ def active_report(state_dir: str, label: str, last: int = 50) -> dict:
               "pending": os.path.exists(os.path.join(state_dir, "pending_swap")),
               "history": [], "log": {"present": False, "events": 0, "verifies": None, "root": None}}
     if not os.path.isdir(state_dir):
-        report["reason"] = "state:missing"
+        report["reason"] = "state-dir:missing"
         return report
 
     record_path = os.path.join(state_dir, "active_policy.json")
@@ -114,9 +114,9 @@ def active_report(state_dir: str, label: str, last: int = 50) -> dict:
                     digest = canon.sha256_hex(image_file.read())
                 report["image_ok"] = digest == record.get("sha256")
                 if not report["image_ok"]:
-                    report["reason"] = "image:digest-mismatch"
+                    report["reason"] = "image-file:digest-mismatch"
             except OSError:
-                report["image_ok"], report["reason"] = False, "image:unreadable"
+                report["image_ok"], report["reason"] = False, "image-file:unreadable"
     elif record is not None:
         report["reason"] = "record:not-an-object"
 
