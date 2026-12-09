@@ -37,6 +37,9 @@ def register(subparsers) -> None:
     ledger_parser.add_argument('--statements', default=None, metavar='PATH',
                                help='anchor: the hashes of the signed root statements in this file (or the ones '
                                     'beside this audit log), so the timestamp covers the signatures')
+    ledger_parser.add_argument('--cosignatures', default=None, metavar='PATH',
+                               help='anchor or rfc3161: the statement hashes an outside witness cosigned, read from '
+                                    'this witness file, so the witnessed root gets a clock no party controls')
     ledger_parser.add_argument('--log', default=None, metavar='PATH',
                                help='anchor: timestamp this audit log (the hash of its latest root statement when it '
                                     'has any, else its Merkle root; the output says which). verify: check the log '
@@ -131,6 +134,22 @@ def _statement_hashes(path: str) -> list:
     return [root_statement.statement_hash(statement) for statement in statements if statement]
 
 
+def _cosigned_hashes(path: str) -> list:
+    """The statement hash of every well formed cosignature in a witness file, once each, in file order. Only the hash
+    a cosignature names is anchored: a timestamp on it shows the witnessed root existed by then, whatever the
+    witness's own clock says."""
+    from prismpath.ledgers import witness
+    require_file(path)
+    cosignatures, _findings = witness.read(path)
+    out = []
+    for cosignature in cosignatures:
+        if witness.cosignature_problem(cosignature) is None and cosignature["statement_sha256"] not in out:
+            out.append(cosignature["statement_sha256"])
+    if not out:
+        raise CliError(f"no cosignature in {path} reads and verifies, so there is nothing witnessed to anchor", code=1)
+    return out
+
+
 def _anchor_log(args) -> int:
     """`ledger anchor --log`: stamp the latest signed root statement's hash (the Merkle root when the log
     has no statements), say which, and keep a record beside the proof for `ledger verify --log`."""
@@ -215,6 +234,21 @@ def ledger_cmd(args):
         require_program('git', 'install git from https://git-scm.com', 'anchor --repo')
     if action == 'rfc3161':
         require_program('openssl', "install OpenSSL with your system's package manager", action)
+    if args.cosignatures and action not in ('anchor', 'rfc3161'):
+        raise CliError("--cosignatures goes with anchor or rfc3161")
+    if args.cosignatures and (args.repo or args.statements or args.log or args.root):
+        raise CliError("--cosignatures anchors a witness file by itself: drop --repo, --statements, --log and --root")
+    if action == 'rfc3161' and args.cosignatures:
+        hashes = _cosigned_hashes(args.cosignatures)
+        root, rootfile = ots.write_root(hashes, args.out or '.', args.label)
+        res = airgap.rfc3161_query(rootfile)
+        print(_json.dumps({**res, "root": root, "rootfile": rootfile, "leaf_count": len(hashes)}, indent=1))
+        return 0 if res.get('ok') else 1
+    if action == 'anchor' and args.cosignatures:
+        hashes = _cosigned_hashes(args.cosignatures)
+        res = ots.anchor(hashes, args.out or '.', args.label)
+        print(_json.dumps(res, indent=1))
+        return 0 if res.get('stamped') else 1
     if action == 'anchor' and args.log:
         return _anchor_log(args)
     if action == 'verify' and args.log:

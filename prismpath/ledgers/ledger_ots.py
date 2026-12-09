@@ -122,15 +122,24 @@ def from_ledger(ledger_repo, ref="refs/prismpath/runs"):
     return out
 
 
-def anchor(hashes, out_dir, label):
-    """Build Merkle root over `hashes`, write root file + manifest, and OTS-stamp the root."""
+def write_root(hashes, out_dir, label):
+    """Build the Merkle root over `hashes` and write the root file and the manifest of every leaf's path, which
+    `verify_unit` reads. Returns (root, root file). Nothing is stamped: `anchor` stamps with OpenTimestamps, and
+    `ledger_airgap.rfc3161_query` makes an RFC 3161 request over the same root file."""
     os.makedirs(out_dir, exist_ok=True)
     root, paths = merkle_root_and_paths(hashes)
     rootfile = os.path.join(out_dir, f"root_{label}.txt")
-    open(rootfile, "w").write(root + "\n")
+    with open(rootfile, "w", encoding="utf-8") as handle:
+        handle.write(root + "\n")
     manifest = canon.tagged(dict(label=label, merkle=MERKLE_SCHEME, root=root, leaf_count=len(hashes),
                                  leaves={hash_hex: paths[index] for index, hash_hex in enumerate(hashes)}))
     canon.atomic_write_bytes(os.path.join(out_dir, f"manifest_{label}.json"), canon.canon2_bytes(manifest) + b"\n")
+    return root, rootfile
+
+
+def anchor(hashes, out_dir, label):
+    """Build Merkle root over `hashes`, write root file + manifest, and OTS-stamp the root."""
+    root, rootfile = write_root(hashes, out_dir, label)
     ots_run = subprocess.run(["ots", "stamp", rootfile], capture_output=True, text=True, env=_OTSENV)
     return dict(
         root=root,
