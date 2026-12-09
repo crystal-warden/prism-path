@@ -134,7 +134,7 @@ def init(home: Path, policy: Optional[str], out=None) -> int:
     checked = onion_home.policy_of("gateway", image)
     if not reading.fields_ok(checked.fields):
         raise onion_home.AgentError(f"{path} defines the fields {checked.fields}, not the gateway reading's "
-                                  f"{sorted(reading.FIELDS)}, with or without {reading.WORKLOAD}")
+                                  f"{sorted(reading.FIELDS)}, with or without {' and '.join(reading.OPTIONAL)}")
     onion_home.make_dir(home)
     keys = {role: onion_home.ensure_key(home, role) for role in onion_home.KEY_ROLES}
     for name, data in ((onion_home.POLICY_FILE, image), (onion_home.ATTESTATION_FILE,
