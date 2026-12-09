@@ -24,13 +24,23 @@ from prismpath.information.protectedfacts import ProtectedFacts
 INFORMATION_POINTS: Mapping[str, Any] = {cls.name: cls for cls in (ParseFacts, ProjectTests, ProtectedFacts, ContextCloudZones)}
 
 
+# How an evidence field reads when a reading lacks it: the agent kind's reading domain gives it the restrictive value
+# (`prismpath.agent.profile.agent_domain`, its `defaults`), so absence never reads better than an answer would.
+ABSENT_RESTRICTIVE = "read as its restrictive value"
+
+
 class EvidenceField(NamedTuple):
+    """One evidence field, declared once by the information point that produces it: its kind and values, its
+    restrictive value, what it means, how a reading that lacks it reads and the classifier version it entered at."""
     name: str
-    information_point: str
+    information_point: str          # the producer
     kind: str                       # "bool", "int" or "category"
     values: Tuple[Any, ...]
     restrictive: Any
     no_evidence: Tuple[Any, ...] = ()    # values that say the information point gave no evidence (`not_run`), never better than restrictive
+    meaning: str = ""
+    absence: str = ABSENT_RESTRICTIVE
+    entered: int = 0                # the classifier version the field entered the reading at
 
 
 def _kind(values: Tuple[Any, ...]) -> str:
@@ -55,7 +65,8 @@ def evidence_fields() -> Dict[str, EvidenceField]:
             if field in own:
                 continue
             found[field] = EvidenceField(field, information_point_name, _kind(tuple(values)), tuple(values), cls.restrictive[field],
-                                         tuple(getattr(cls, "no_evidence", {}).get(field, ())))
+                                         tuple(getattr(cls, "no_evidence", {}).get(field, ())),
+                                         cls.meanings[field], ABSENT_RESTRICTIVE, cls.entered[field])
     return found
 
 

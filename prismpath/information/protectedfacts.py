@@ -165,6 +165,11 @@ class ProtectedFacts:
     name = NAME
     fields = {"touches_protected": (False, True), "adds_protected_reference": (False, True)}
     restrictive = {"touches_protected": True, "adds_protected_reference": True}
+    # what each field means and the classifier version it entered the reading at (prismpath.information.catalog)
+    meanings = {"touches_protected": "a changed line of the edit lies inside a protected function, in the old file or the new",
+                "adds_protected_reference": "the edit adds a reference that resolves to a protected function, or to one on a "
+                                            "call path with the protected set in either direction"}
+    entered = {"touches_protected": 3, "adds_protected_reference": 3}
     control_paths: Tuple[str, ...] = ()
 
     def __init__(self, protected: Iterable[str], module_of: Optional[Callable[[str], Optional[str]]] = None,

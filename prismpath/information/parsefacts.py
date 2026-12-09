@@ -408,6 +408,12 @@ class ParseFacts:
     name = NAME
     fields = {"edit_kind": EDIT_KINDS, "behaviour_preserving": (False, True)}
     restrictive = {"edit_kind": "code", "behaviour_preserving": False}
+    # what each field means and the classifier version it entered the reading at, for the one declaration of each
+    # field (prismpath.information.catalog.EvidenceField), which the generated tables in SPEC.md and the Dictionary read
+    meanings = {"edit_kind": "what an edit to a Python file is, a comment, a docstring, an annotation or code, read from the file's "
+                             "text before and after it",
+                "behaviour_preserving": "the edit changes no behaviour of the file it edits, decided from the file's text alone"}
+    entered = {"edit_kind": 3, "behaviour_preserving": 3}
     control_paths: Tuple[str, ...] = ()
 
     def facts(self, change: Change, budget_s: float) -> Evidence:

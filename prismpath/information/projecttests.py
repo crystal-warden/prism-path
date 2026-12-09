@@ -602,6 +602,10 @@ class ProjectTests:
     fields = {"tests_pass": TESTS_PASS}
     restrictive = {"tests_pass": "false"}
     no_evidence = {"tests_pass": ("not_run",)}
+    # what the field means and the classifier version it entered the reading at (prismpath.information.catalog)
+    meanings = {"tests_pass": "whether the project's own test command passes on a scratch copy of the project with the edit "
+                              "applied, or not_run when the information point was not asked to run it"}
+    entered = {"tests_pass": 3}
     control_paths: Tuple[str, ...] = ()
 
     def __init__(self, project_root: Path, config: Optional[TestConfig],
