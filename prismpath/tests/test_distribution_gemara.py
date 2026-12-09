@@ -1388,6 +1388,18 @@ def test_an_unverified_run_produces_no_audit_log(tmp_path: Path, capsys: pytest.
     people = _audit_people(tmp_path)
     with pytest.raises(gemara.UnverifiedEvidenceError, match="no AuditLog"):
         gemara.export_run(run_dir, unverified=True, people_path=people)
+    # nor from records that were exported unverified, even when the exporter is handed them directly
+    _target, records = gemara.load_run_records(run_dir, unverified=True)
+    unverified_bundle = gemara.export_records(records, target_id="probe")
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="no AuditLog"):
+        gemara.export_audit(run_dir, records, unverified_bundle, {"root_statement": "signed", "witness": "unwitnessed"},
+                            gemara.read_people(people))
+    # or from verified records whose run says its root statement was not checked under a pinned key
+    _target, verified = gemara.load_run_records(run_dir, keys=_keys_of(tmp_path, "probe"))
+    verified_bundle = gemara.export_records(verified, target_id="probe")
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="no AuditLog"):
+        gemara.export_audit(run_dir, verified, verified_bundle, {"root_statement": "signed-unpinned"},
+                            gemara.read_people(people))
     manifest = people.with_name("m1.policy.md")
     parser = cli.build_parser()
     base = ["dist", "export", "--format", "gemara", "--run", str(run_dir), "--manifest", str(manifest)]
