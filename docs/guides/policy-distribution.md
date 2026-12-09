@@ -395,6 +395,56 @@ The Policy has limits of its own. A floor receipt and an operator answer cite th
 set and not a release, so no Policy is emitted for it and those methods resolve to no Policy document. No control
 catalog or guidance catalog exists, so the Policy imports none and names no risks and no retention.
 
+#### The AuditLog of a verified run
+
+`--kind audit` emits one Gemara AuditLog for the run named with `--run`, and `all` emits it beside the logs.
+
+```bash
+prismpath dist export --format gemara --run runs/session1 --keys ~/.config/prismpath --manifest agent-default.policy.md --out gemara/
+prismpath dist export --format gemara --run runs/session1 --keys ~/.config/prismpath --manifest agent-default.policy.md --kind audit
+```
+
+An AuditLog is made only from a run that verified under the reader's pinned keys. With `--unverified` there is none:
+`--kind audit` exits 1 and says so, and `all` writes the logs and says the AuditLog was skipped. `--manifest` names the
+people file only, `<name>.people.json` beside the manifest, which is the file the Policy reads. It is not checked as a
+release here, so `--pub` is not needed, and the run's own policy image is the criterion. The owner's defaults are these.
+
+- The author, the owner and the stakeholders come from the people file. The person who runs the export is the party
+  the file assigns a role with the id `auditor`, and the file must declare that role and assign it, or the AuditLog is
+  skipped and the message names what is missing. The owner's RACI makes `auditor` the responsible role and takes the
+  accountable, consulted and informed roles from the file's `contacts`. PrismPath is never named as an auditor, author
+  or party. A file that makes it one is refused. When the people file is absent the AuditLog is skipped with the same
+  plain message the Policy gives.
+- The criterion is the signed policy image, by the mapping reference id the Policy uses (`prismpath-policy-` and the
+  first 16 hex digits of the image hash). The reference has a url only if the Policy has one, and the Policy has none,
+  so the AuditLog has none either, and a reader finds the image by its hash.
+- One result is made for each rule that decided in the run (`rule:N`, or the kernel refusal or target a decision
+  could not be put to a rule under). A rule whose calls were all refused or held is a Strength, because the rule held.
+  A rule that decided any allowed or tolerated call, which includes an escalation that ran after an approval inferred
+  from its outcome line, is an Observation. A rule with any call that was not settled, such as an escalation with no
+  recorded outcome, is a Finding, and a Finding outranks an Observation. Allowed calls are Observations by the
+  exporter's own reading, since the owner's defaults name only the other three. No result is a Gap.
+- Each result cites four things, each as evidence by the digest of the whole file and its size. It cites the
+  EvaluationLog and the EnforcementLog with the entry id of the rule, which selects the control or the actions of that
+  rule, and it cites the run's `receipts.jsonl` and `receipts.roots.jsonl`. The log digests are over the bytes
+  the export writes for each log (indented JSON, sorted keys, a closing newline), so an AuditLog cites the files `--out`
+  writes in the same command and no other copy. When a floor log is exported in the same command, the logs hold its
+  actions too, and the digests cover them.
+- Retention is not stated. No Policy carries a retention obligation yet, so no evidence item names one, and the summary
+  says so.
+- The summary states what the record cannot show. A run is witnessed when the reader pins a witness key as
+  `witness.pub` beside the other keys and a cosignature in `receipts.roots.witness.jsonl` covers the run's root
+  statement. Then the summary says a cut after the witness saw the root would show. A cosignature the run does not hold
+  makes the run fail to verify. Otherwise the summary says a cut together with its seal files is not detectable from
+  this record. In both cases the record holds only what reached a receipt, and the witness is a library no command
+  runs yet, so a run is witnessed only when the owner arranged it.
+
+The AuditLog's date and every evidence time are the run's seal time, since a receipt carries no clock of its own, and
+the author is whoever the owner wrote. It does not say the audit was independent, because the schema has no field for
+independence. The CI Gemara job runs `cue vet -c -d '#AuditLog'` on an AuditLog emitted from a test run and a test
+people file, beside the Policy check, and the local test does the same when `GEMARA_CUE` and `GEMARA_SCHEMAS` are set.
+The people file still needs the same members as for a Policy, and an `auditor` role besides.
+
 Every document states `gemara-version` 1.1.0, the specification version the pinned Gemara schema commit's own examples
 declare. The repository's VERSION file is its build version and not that. A test reads the examples of the pinned
 schemas and fails when they declare another version, so the two cannot drift apart unseen.
