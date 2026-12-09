@@ -46,6 +46,12 @@ What it does not do. It does not terminate TLS (put it behind one, which passes 
 body and the whole answer are held), follow redirects, or check the route table against the service's own routing:
 a service that reads a path differently from reading.py's plain path grammar is protected only by the grammar's
 refusal of every path it could read two ways.
+
+What it assumes. That the gateway is the only route to the service is a deployment assumption, which the operator
+arranges and nothing here checks. A client that can reach the service directly meets no gateway. A service bound to
+loopback is not enough on its own, since a worker on the same host reaches loopback too. A check that the service
+answers only the gateway (a unix socket upstream only the gateway's user can open) is future work, since the upstream
+is `http://HOST:PORT` only (SPEC.md, the gateway's route).
 """
 from __future__ import annotations
 
