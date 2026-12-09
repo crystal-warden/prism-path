@@ -820,6 +820,7 @@ prismpath/tests/test_agent_egress.py
 prismpath/tests/test_agent_fields.py
 prismpath/tests/test_agent_forged_outcomes.py
 prismpath/tests/test_agent_git_control_files.py
+prismpath/tests/test_agent_grep_glob_symlink.py
 prismpath/tests/test_agent_home_outside_workspace.py
 prismpath/tests/test_agent_hook_code_outside_workspace.py
 prismpath/tests/test_agent_launcher.py
