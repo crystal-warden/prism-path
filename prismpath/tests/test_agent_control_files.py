@@ -225,7 +225,8 @@ def test_git_hooks_and_config_are_control_paths(name, target, ws):
     (ws / ".git" / "hooks").mkdir(parents=True)
     assert _decide(name, ws, "Write", {"file_path": str(ws / target), "content": "x"})[:2] == ("refuse", CAUSE)
     assert _decide(name, ws, "Bash", {"command": f"rm {target}"})[:2] == ("refuse", CAUSE)
-    assert _decide(name, ws, "Write", {"file_path": str(ws / ".git" / "HEAD"), "content": "x"})[1] != CAUSE
+    assert _decide(name, ws, "Write", {"file_path": str(ws / ".git" / "HEAD"), "content": "x"})[:2] == ("refuse", CAUSE)
+    assert _decide(name, ws, "Bash", {"command": "touch .git/HEAD"})[1] != CAUSE
 
 
 @pytest.mark.parametrize("name", sorted(STARTERS))

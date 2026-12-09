@@ -22,6 +22,10 @@ A release whose policy reads `workload` carries `identity.bundle` and `identity.
 carries neither (ID3). The adapter holds that at commit, with every trust domain the map names held by the bundle,
 and refuses anything else with `dist:incomplete`, since the envelopes of the release then disagree.
 
+A release whose policy reads `agent` carries `identity.enrollment` and `identity.binding`, and one whose policy does
+not carries neither (section 13.3). The adapter holds that at commit, with every agent the binding names enrolled and
+every route class it names one of the release's route table, and refuses anything else with `dist:incomplete`.
+
 A gateway that runs long follows the committed state through `Following`: at every decision it takes the committed
 policy, the committed route table and a grant verifier over the PEP's trust store, loaded again only when a file of
 the store changed or the release's earliest expiry came. So a revocation, an expiry or a new route table reaches it
@@ -52,7 +56,8 @@ class GatewayHomeAdapter(Adapter):
         policy reads `workload`, and the map names no trust domain the bundle does not hold."""
         if artifact != "policy.core":
             return None
-        return identity_refusal(body, {name: pair[1] for name, pair in staged.items()})
+        bodies = {name: pair[1] for name, pair in staged.items()}
+        return identity_refusal(body, bodies) or agent_refusal(body, bodies)
 
     def readings(self) -> list:
         """The readings the gateway decided since the last call, oldest first, taken off the spool (H5)."""
@@ -87,6 +92,32 @@ def identity_refusal(policy_body: bytes, bodies: Mapping[str, bytes]) -> Optiona
     return None
 
 
+def agent_refusal(policy_body: bytes, bodies: Mapping[str, bytes]) -> Optional[str]:
+    """Section 13.3: None when the agent artifacts of `bodies` agree with the policy, else `dist:incomplete`. Both
+    are there exactly when the policy reads `agent`, every agent the binding names is enrolled, and every route class
+    it names is one the release's route table gives. The bodies themselves were read by their own checks (V11)."""
+    from prismpath.gateway import agents
+    try:
+        reads = agents.FIELD in onion_home.policy_of("gateway", bytes(policy_body)).fields
+    except (ValueError, onion_home.AgentError):
+        return None                                    # the policy's own check refuses it
+    held = [name in bodies for name in ("identity.enrollment", "identity.binding")]
+    if held != [reads, reads]:
+        return "dist:incomplete"
+    if reads:
+        try:
+            enrollment = read_agent_enrollment(bodies["identity.enrollment"])
+            binding = read_agent_binding(bodies["identity.binding"])
+            routes = read_routes(bodies["gateway.routes"]) if "gateway.routes" in bodies else None
+        except Refused as refused:
+            return refused.cause
+        if not set(binding.agents) <= enrollment.names():
+            return "dist:incomplete"
+        if routes is None or not binding.routes() <= {name for _base, _prefix, name in routes.entries}:
+            return "dist:incomplete"
+    return None
+
+
 def stream_of(home) -> str:
     """The stream the home's PEP follows, as its confirmed anchor names it."""
     from prismpath.distribution.trust import read_anchor
@@ -102,6 +133,7 @@ class State:
     grants: Any
     bodies: Dict[str, bytes]
     identity: Any = None
+    agents: Any = None
 
 
 def state_of(home, policy, bodies: Dict[str, bytes], setting=None) -> State:
@@ -122,7 +154,8 @@ def state_of(home, policy, bodies: Dict[str, bytes], setting=None) -> State:
         raise onion_home.AgentError(f"the home's anchor cannot be read ({error})") from None
     verifier = grants.Verifier(None, onion_home.sha256_hex(policy.image), trust=trust, stream=stream,
                                clock=lambda: onion_home.clock())
-    return State(policy, routes, verifier, dict(bodies), workload_reader(policy, bodies, setting))
+    return State(policy, routes, verifier, dict(bodies), workload_reader(policy, bodies, setting),
+                 agent_reader(policy, bodies))
 
 
 def workload_reader(policy, bodies: Mapping[str, bytes], setting):
@@ -142,6 +175,24 @@ def workload_reader(policy, bodies: Mapping[str, bytes], setting):
                                              clock=lambda: onion_home.clock())
     except identity.IdentityError as error:
         raise onion_home.AgentError(f"the committed identity artifacts do not read ({error})") from None
+
+
+def agent_reader(policy, bodies: Mapping[str, bytes]):
+    """The `agents.Agents` a policy that reads `agent` is decided with, over the committed enrollment and binding,
+    or None for one that does not. AgentError when it cannot be built, so no request is decided and no secret is
+    attached (section 13.3)."""
+    from prismpath.gateway import agents
+    if agents.FIELD not in policy.fields:
+        return None
+    if agent_refusal(policy.image, bodies) is not None:
+        raise onion_home.AgentError("the committed release's identity.enrollment and identity.binding do not agree "
+                                  "with its policy, which reads agent")
+    try:
+        enrollment = read_agent_enrollment(bodies["identity.enrollment"])
+        binding = read_agent_binding(bodies["identity.binding"])
+        return agents.Agents.from_docs(enrollment, binding, clock=lambda: onion_home.clock())
+    except (Refused, agents.AgentError) as error:
+        raise onion_home.AgentError(f"the committed agent artifacts do not read ({error})") from None
 
 
 class Following:
@@ -204,6 +255,63 @@ def read_identity_map(body: bytes) -> tuple:
         raise Refused(BAD_FORMAT, f"identity.map is not an identity map ({error})") from None
 
 
+def read_agent_enrollment(body: bytes):
+    """`identity.enrollment` (section 13.3): a canon/2 object with `agents`, `encoding`, `format`
+    `prismpath.dist-agent-enrollment/1` and `revoked`, read by `agents.enrollment_doc`. `Refused` with
+    `dist:bad-format` otherwise."""
+    from prismpath.gateway import agents
+    doc = kinds.load_canonical(body, "identity.enrollment")
+    try:
+        return agents.enrollment_doc(doc)
+    except agents.AgentError as error:
+        raise Refused(BAD_FORMAT, f"identity.enrollment is not an agent enrollment ({error})") from None
+
+
+def read_agent_binding(body: bytes):
+    """`identity.binding` (section 13.3): a canon/2 object with `agents`, `encoding`, `format`
+    `prismpath.dist-agent-binding/1`, `roles` and `secrets`, read by `agents.binding_doc`. `Refused` with
+    `dist:bad-format` otherwise."""
+    from prismpath.gateway import agents
+    doc = kinds.load_canonical(body, "identity.binding")
+    try:
+        return agents.binding_doc(doc)
+    except agents.AgentError as error:
+        raise Refused(BAD_FORMAT, f"identity.binding is not an agent binding ({error})") from None
+
+
+def compare_enrollments(active: bytes, staged: bytes) -> str:
+    """W1 for `identity.enrollment`: not larger when every staged key is an active one for the same agent with an
+    `expires` no later, and every key the active one revokes the staged one revokes too. A key added, given to
+    another agent, lasting longer or no longer revoked is larger, since a request would read an agent it did not."""
+    try:
+        old, new = read_agent_enrollment(active), read_agent_enrollment(staged)
+    except Refused:
+        return CANNOT_DECIDE
+    held = old.by_key()
+    for key, entry in new.by_key().items():
+        before = held.get(key)
+        if before is None or before.name != entry.name or entry.expires > before.expires:
+            return LARGER
+    return NOT_LARGER if old.revoked <= new.revoked else LARGER
+
+
+def compare_bindings(active: bytes, staged: bytes) -> str:
+    """W1 for `identity.binding`: not larger when every agent holds only roles it held, every role binds only
+    (route class, secret) pairs it bound, and every secret kept goes in the header it went in. Anything else gives
+    some request a secret it was not given."""
+    try:
+        old, new = read_agent_binding(active), read_agent_binding(staged)
+    except Refused:
+        return CANNOT_DECIDE
+    if any(not set(roles) <= set(old.agents.get(agent, ())) for agent, roles in new.agents.items()):
+        return LARGER
+    if any(not set(pairs) <= set(old.roles_of.get(role, ())) for role, pairs in new.roles_of.items()):
+        return LARGER
+    if any(old.secrets.get(name) != header for name, header in new.secrets.items()):
+        return LARGER
+    return NOT_LARGER
+
+
 def compare_routes(active: bytes, staged: bytes) -> str:
     """W1 for `gateway.routes`: any change is larger, because a path that loses its route reads as another class."""
     return NOT_LARGER if bytes(active) == bytes(staged) else LARGER
@@ -261,7 +369,8 @@ def check_policy_core(envelope, body: bytes, pep) -> Optional[str]:
 
 
 ROW = kinds.Target(needs=frozenset({"policy.core", "gateway.routes"}), decides=True,
-                   when_declared=frozenset({"identity.bundle", "identity.map"}),
+                   when_declared=frozenset({"identity.bundle", "identity.map", "identity.enrollment",
+                                            "identity.binding"}),
                    checks={"policy.core": check_policy_core})
 
 
@@ -282,9 +391,10 @@ def reading_domain():
 
 def categories() -> frozenset:
     """CL4: the category fields of the domain a gateway PEP is built with, the fields its reading gives, with the
-    `workload` it gives when it reads the identity kinds (ID6), so a ceiling can state it."""
+    `workload` and the `agent` it gives when it reads the identity kinds (ID6, section 13.3), so a ceiling can state
+    them."""
     from prismpath.gateway import reading
-    return frozenset(reading.WORKLOAD_FIELDS)
+    return frozenset(reading.ALL_FIELDS)
 
 
 def compile_checks(image: bytes, values, points=()) -> list:
@@ -323,14 +433,19 @@ def derive(release) -> Dict[str, bytes]:
     if refusal is not None:
         raise Refused(refusal, "the identity files are named exactly when the policy reads workload, and the map names "
                                "only trust domains the bundle holds (ID3)")
+    if agent_refusal(bodies["policy.core"], bodies) is not None:
+        raise Refused("dist:incomplete", "a policy that reads agent is released with its identity.enrollment and "
+                                         "identity.binding, which a manifest does not name (section 13.3)")
     return bodies
 
 
 KIND = TargetKind(name="gateway", row=ROW,
                   readers={"gateway.routes": read_routes, "identity.bundle": read_identity_bundle,
-                           "identity.map": read_identity_map},
+                           "identity.map": read_identity_map, "identity.enrollment": read_agent_enrollment,
+                           "identity.binding": read_agent_binding},
                   comparators={"gateway.routes": compare_routes, "identity.bundle": compare_bundles,
-                               "identity.map": compare_maps},
+                               "identity.map": compare_maps, "identity.enrollment": compare_enrollments,
+                               "identity.binding": compare_bindings},
                   domain=reading_domain, domain_document=domain_document, categories=categories,
                   compile_checks=compile_checks,
                   derive=derive, manifest_inputs=MANIFEST_INPUTS)
