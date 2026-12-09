@@ -28,7 +28,9 @@ A call the classifier cannot read is refused before anything else is looked at.
 -> refuse agent:unclassifiable: when tool == "unknown" or command_class == "unknown" or git_op == "unknown" or path_scope == "unknown"
 
 Calls that are never allowed, whatever else holds.
-The agent's own controls (its settings, hook scripts and MCP configuration) are never changed by the agent. These refusals
+The policy refuses any call the classifier reads as changing the agent's own controls (its settings, hook
+scripts and MCP configuration). Under `prismpath agent run` the sandbox holds that line. Under the hook alone it
+relies on Claude Code obeying the deny. These refusals
 are observations a later policy proposal may read; they never change the policy on their own.
 -> refuse agent:kill-by-pattern: when kill_by_pattern
 -> refuse agent:network: when command_class == "network" or git_op == "network"
