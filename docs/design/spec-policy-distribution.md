@@ -3240,7 +3240,9 @@ file. So a write that does not take leaves a record the witness names, and a sta
 became. The second witness write that does not take leaves `prior` named until the next write. A start that takes the
 record the witness names as `record` while `prior` is named writes every copy that differs with that record and
 then the witness with `prior` empty, so a later loss of the first copy never brings back the record a write
-replaced. The first copy is the commit point of a write. A write names as `prior` the record a start takes from the
+replaced. The first copy is the commit point of a write. From it on the PEP holds the new record in memory, as SF2
+says, so a second copy that does not take fails the call and leaves the PEP as the next start finds it, a
+provisioning whose key set shares no key included. A write names as `prior` the record a start takes from the
 store, never one the witness names that no copy holds, so a write cut before its first copy, tried again, never leaves
 a witness that names no copy.
 
@@ -3278,8 +3280,10 @@ leaves `no-policy`, never `active` with the runtime withdrawn.
 **SI8.** The owed event in Python and Rust. The apply of an install set writes its owed event into the witness with
 the record (SI4). The event is made at the end of the apply, and the witness is then written with it cleared. A
 witness whose `owed` names a kind while its `record` is the record held makes that event at the next start, or at the
-resend of a statement of that kind, before anything else. A provisioning whose record drops the set drops the owed
-event. So no set is in force without its event in any of the three, which is what SF4 gives the C core.
+resend of a statement of that kind, before anything else. A write of the record carries the events owed for the
+record the PEP holds, never those of a witness that names a record a write that failed left behind, so a set whose
+apply did not take owes no event at the resend of the set held before it. A provisioning whose record drops the set
+drops the owed event. So no set is in force without its event in any of the three, which is what SF4 gives the C core.
 
 **SI9.** A record whose counter write does not take is not sent (H3). In Python and Rust the call fails as SF2 says.
 The C core makes no record of that call and keeps the counter it raised in memory, so a record it sends later never

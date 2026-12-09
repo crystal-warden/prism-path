@@ -3349,8 +3349,14 @@ impl<A: Adapter> Pep<A> {
                 let ceiling_lost = self.installed.ceiling_lost && still_lost;
                 let held_ceiling = record.held(SetKind::Ceiling).is_some() || still_lost;
                 self.installed.clear_staged_only()?; // P4, IS4: no statement staged before is read beside the new record
-                self.installed.save_provisioned(record)?;
-                self.installed.ceiling_lost = ceiling_lost; // only once the record is written
+                let before = self.installed.record.clone();
+                let saved = self.installed.save_provisioned(record.clone());
+                if saved.is_ok() || (before.as_ref() != Some(&record) && self.installed.record.as_ref() == Some(&record)) {
+                    // only once the record is written, a failed second copy included, since a start reads the first
+                    // (SF2, SI4) and finds the ceiling as the new record leaves it
+                    self.installed.ceiling_lost = ceiling_lost;
+                }
+                saved?;
                 // IS10: no provisioning clears the mark, one whose key set shares no key included
                 self.installed.mark(false, false, held_ceiling.then_some(true))?;
             }
