@@ -138,3 +138,66 @@ def test_gateway_verify_reports_a_run_it_sealed_as_sealed_now(tmp_path, monkeypa
     text = io.StringIO()
     assert gateway_cli.verify(home, False, out=text) == 0
     assert "SEALED NOW" not in text.getvalue()
+
+
+# ------------------------------------------------------------------------------ marks under the signed root
+def test_the_journal_hash_is_one_member_of_run_json(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    run = _run(home / "runs")
+    manifest = run.seal(home)
+    assert manifest["journal_sha256"] == core_evidence.sha256_hex((run.dir / "journal.jsonl").read_bytes())
+    assert set(manifest) == {"format", "decider", "cases", "receipts", "excluded", "cases_sha256", "images_sha256",
+                             "authority_key_id", "instance_key_id", "journal_sha256"}
+
+
+def test_stripping_a_mark_kept_beside_a_receipt_fails_verify(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    run = _run(home / "runs", receipts=1, extras=[Extras(uncovered=("--allow-host",))])
+    run.seal(home)
+    assert run.verify(home)["bound"]["uncovered"] == ["--allow-host"]
+    jl = run.dir / "journal.jsonl"
+    entry = canon2.loads(_lines(jl)[0])
+    del entry["uncovered"]
+    jl.write_bytes(canon2.dumps(entry) + b"\n")
+    (run.dir / "journal.prefix").unlink(missing_ok=True)
+    assert Run(run.dir, "s1").summary()["seal"] == "sealed"        # the receipts are untouched, as the review showed
+    with pytest.raises(RunCorrupt, match="journal"):
+        Run(run.dir, "s1").verify(home)
+
+
+def test_a_run_sealed_before_the_journal_was_bound_verifies_and_says_its_marks_are_not_covered(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    run = _run(home / "runs")
+    run.seal(home)
+    manifest = canon2.loads((run.dir / "run.json").read_bytes().rstrip(b"\n"))
+    del manifest["journal_sha256"]
+    manifest_bytes = canon2.dumps(manifest)
+    (run.dir / "run.json").write_bytes(manifest_bytes + b"\n")
+    instance = root_statement.InstanceKey.load(str(home / "instance.key"))
+    leaves = [core_evidence.sha256_hex(line) for line in _lines(run.dir / "receipts.jsonl")]
+    statement = core_evidence.make_root_statement(instance, root_statement.merkle_root(leaves), len(leaves),
+                                                  manifest_bytes)
+    (run.dir / "receipts.roots.jsonl").write_bytes(canon2.dumps(statement) + b"\n")
+    result = Run(run.dir, "s1").verify(home)
+    assert result["root_statement"] == "signed" and result["marks"] == "not covered"
+    code, report = _verify_out(home)
+    assert code == 0 and report["runs"][0]["marks"] == "not covered"
+    text = io.StringIO()
+    commands.verify(False, out=text)
+    assert "marks kept beside the receipts are not covered" in text.getvalue()
+
+
+def test_a_sealed_run_says_its_marks_are_covered(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    run = _run(home / "runs")
+    run.seal(home)
+    assert run.verify(home)["marks"] == "covered"
+
+
+def test_an_append_after_the_seal_binds_the_longer_journal_at_the_next_seal(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    run = _run(home / "runs")
+    run.seal(home)
+    _append(run, "later.txt")
+    result = run.verify(home)
+    assert result["receipts"] == 3 and result["marks"] == "covered" and result["sealed_now"] == "behind"

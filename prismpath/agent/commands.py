@@ -1061,7 +1061,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],
                            root_statement=result["root_statement"], observations=result.get("observations", 0),
                            outcomes=result.get("outcomes", 0), bound=result.get("bound", {}),
-                           sealed_now=result["sealed_now"],
+                           marks=result["marks"], sealed_now=result["sealed_now"],
                            refused=not checks, verified=checks and result["sealed_now"] is None)
         except (RunError, Exception) as exc:  # noqa: BLE001 - one bad run does not stop the others
             row.update(verified=False, refused=True, error=home_detail(exc))
@@ -1102,11 +1102,13 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                       + (f"; {row['outcomes']} outcome entries chained and bound to their receipts (outside the signed root, none of them a decision)"
                          if row.get("outcomes") else "")
                       + (f"; allowed host list sha256 {', '.join(row['bound']['hosts_sha256'])} (kept on the journal lines, "
-                         f"outside the signed root)"
+                         f"{marks_text(row)})"
                          if row.get("bound", {}).get("hosts_sha256") else "")
                       + (f"; receipts decided in a run the signed policy did not cover, started with "
-                         f"{' and '.join(row['bound']['uncovered'])} (kept on the journal lines, outside the signed root)"
-                         if row.get("bound", {}).get("uncovered") else ""), file=out)
+                         f"{' and '.join(row['bound']['uncovered'])} (kept on the journal lines, {marks_text(row)})"
+                         if row.get("bound", {}).get("uncovered") else "")
+                      + ("; the marks kept beside the receipts are not covered by the signed root (sealed before the "
+                         "journal was bound)" if row.get("marks") == "not covered" else ""), file=out)
         demo = report.get("tamper_demo")
         if demo is not None:
             if demo.get("refused") is True:
@@ -1115,6 +1117,12 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
             else:
                 print(f"tamper demo: {demo.get('reason')}", file=out)
     return code
+
+
+def marks_text(row: Dict[str, Any]) -> str:
+    """Where the marks kept beside a receipt stand against the signed root, for a verify line."""
+    return ("under the signed root through the journal hash" if row.get("marks") == "covered"
+            else "outside the signed root")
 
 
 def _tamper_demo(home: Path, verified_rows) -> Dict[str, Any]:

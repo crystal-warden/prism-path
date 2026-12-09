@@ -11,8 +11,10 @@ a run directory, one per session id under a root the caller names (`RunStore`). 
     carry extras beside them: `sandbox` (the profile hash and backend of an allowed shell call), `tool_use_id` (the
     id Claude Code gave the call), `grant` (the grant a gateway request presented), `routes_sha256` (the digest of
     the gateway's route table) and `hosts_sha256` (the digest of the egress proxy's allowed host list). The journal check binds the
-    extras to their line (`Extras.valid` and the line's own canon/2 bytes), and the sealed root does not: it covers
-    only the receipts, so an extra is evidence of the journal and not of the signed root;
+    extras to their line (`Extras.valid` and the line's own canon/2 bytes). The sealed root covers only the receipts,
+    and the manifest `run.json`, which the root statement binds by hash, names the journal's own hash
+    (`journal_sha256`), so a seal puts every extra under the signature and a journal that was changed after it fails
+    verify. A run sealed before that member existed has no such binding and says so;
   * `lock`: the lock file every operation takes exclusively (`fcntl.flock`);
   * `journal.prefix`: the validated-prefix record that keeps an append's cost independent of the run's length;
   * after a seal, the files `core_evidence.verify` reads, in the layout of `prismpath.ledgers.evidence`:
@@ -97,6 +99,7 @@ PREFIX = "journal.prefix"
 IMAGE = "image.bin"
 OBSERVATIONS = "observations.jsonl"
 OUTCOMES = "outcomes.jsonl"
+JOURNAL_MEMBER = "journal_sha256"      # the one member `run.json` gains at the seal: the journal's hash
 OUTCOME_FORMAT = "prismpath.outcome/1"
 MAX_UNBOUND_OUTCOMES = 256
 MAX_TOOL_NAME = 128
@@ -1009,6 +1012,11 @@ class Run:
         with _locked(self.dir / LOCK):
             return not self._sealed_matches(self._entries())
 
+    def _journal_sha256(self) -> str:
+        """The hash of the journal as the seal sees it, the extras beside each receipt included. Call with the lock held
+        and after `_entries`, which has cut a torn tail."""
+        return core_evidence.sha256_hex((self.dir / JOURNAL).read_bytes())
+
     def _receipt_bytes(self, entries) -> bytes:
         return b"".join(canon2.dumps(e["receipt"]) + b"\n" for e in entries)
 
@@ -1050,7 +1058,8 @@ class Run:
             manifest = {"format": core_evidence.RUN_FORMAT, "decider": decider, "cases": 1, "receipts": len(leaves),
                         "excluded": [], "cases_sha256": core_evidence.sha256_hex(out["cases.jsonl"]),
                         "images_sha256": core_evidence.sha256_hex(out["images.jsonl"]),
-                        "authority_key_id": authority_id, "instance_key_id": instance.key_id}
+                        "authority_key_id": authority_id, "instance_key_id": instance.key_id,
+                        JOURNAL_MEMBER: self._journal_sha256()}
             manifest_bytes = canon2.dumps(manifest)
             out["run.json"] = manifest_bytes + b"\n"
             out["receipts.jsonl"] = receipts
@@ -1092,7 +1101,8 @@ class Run:
         manifest = {"format": core_evidence.RUN_FORMAT, "decider": decider, "cases": 1, "receipts": len(leaves),
                     "excluded": [], "cases_sha256": core_evidence.sha256_hex(out["cases.jsonl"]),
                     "images_sha256": core_evidence.sha256_hex(out["images.jsonl"]),
-                    "authority_key_id": core_evidence.sha256_hex(anchor), "instance_key_id": instance.key_id}
+                    "authority_key_id": core_evidence.sha256_hex(anchor), "instance_key_id": instance.key_id,
+                    JOURNAL_MEMBER: self._journal_sha256()}
         manifest_bytes = canon2.dumps(manifest)
         out["run.json"] = manifest_bytes + b"\n"
         out["receipts.jsonl"] = receipts
@@ -1126,7 +1136,23 @@ class Run:
         result["outcomes"] = self.verify_outcomes()               # the same for the outcomes file
         result["bound"] = self.bound_digests()                    # the route table and host list digests, kept on the journal
         result["sealed_now"] = sealed_now                         # None, or the state this call found and signed over
+        result["marks"] = self._check_journal_bound()             # "covered" or "not covered"; RunCorrupt on a changed journal
         return result
+
+    def _check_journal_bound(self) -> str:
+        """Whether the marks kept beside the receipts are under the signed root. A manifest that names the journal's
+        hash (`journal_sha256`) binds every extra on every journal line, so a journal that is not those bytes is
+        refused. A manifest sealed before the member existed binds nothing of the journal, and the result says so."""
+        with _locked(self.dir / LOCK):
+            self._entries()                  # a torn tail is cut first, as it was before the seal
+            manifest = canon2.loads((self.dir / "run.json").read_bytes().rstrip(b"\n"))
+            if JOURNAL_MEMBER not in manifest:
+                return "not covered"
+            path = self.dir / JOURNAL
+            if core_evidence.sha256_hex(path.read_bytes() if path.exists() else b"") != manifest[JOURNAL_MEMBER]:
+                raise RunCorrupt(f"session {self.session}: the journal is not the one the seal covered, so a mark kept "
+                                 f"beside a receipt was changed, or receipts came after the seal")
+            return "covered"
 
 
 def _sealed_floor(home: Path, image: bytes):
