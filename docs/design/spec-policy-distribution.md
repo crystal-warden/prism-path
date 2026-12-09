@@ -373,7 +373,7 @@ committed at that `seq`. The floor is durable before the release is active (C4).
 the floor, which implies the committed release id. It changes nothing and the PEP reports its state. Any other envelope at the floor is
 `dist:seq-replay`.
 
-**Q4.** Nothing lowers a floor. A `trust.revocation` may raise one (R4).
+**Q4.** Nothing a controller, a relay or an envelope sends lowers a floor. Only a provisioning the operator confirms starts it again from its starting value (P3). A `trust.revocation` may raise one (R4).
 
 **Q5.** A PEP whose floor cannot be read is locked. It admits no release, decides nothing beyond what
 section 21 installs (AF1, FB1) and reports
@@ -3216,8 +3216,8 @@ core keeps the same members in its anchor part, which is on both media already. 
 | `owed` | the install kinds whose event is owed, each with `install-applied` or `install-widened` (SI8) |
 | `sig` | an Ed25519 signature by the instance key over the DSSE encoding (S1) of the document without `sig`, with the payload type `application/vnd.prismpath.dist-witness` |
 
-Nothing lowers a floor, a provisioning neither. A floor is the B-0026 sequence floor. It is kept outside the
-install record, so the clear of IS9 and a lost record never reach it, and it has no exception. A rollback to an older
+Nothing a controller, a relay or an envelope sends lowers a floor. Only a provisioning the operator confirms starts it again from its starting value (P3). A floor is the B-0026 sequence floor. It is kept outside the
+install record, so the clear of IS9 and a lost record never reach it. A rollback to an older
 set is a new statement at a higher `seq`.
 
 **SI3.** A start. A copy of the witness counts when it reads, names this PEP's instance key and its signature

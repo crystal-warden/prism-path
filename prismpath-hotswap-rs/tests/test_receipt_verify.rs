@@ -83,7 +83,7 @@ fn run_case(case: &Value) -> Result<(), String> {
                 &keys(case, "pubs"),
                 &strings(case, "revoked"),
                 floor.as_ref(),
-            );
+            )?;
             compare(verdict.to_json())
         }
         "floor" => {
