@@ -12,6 +12,8 @@ readings use (canon2 bytes, `Policy.reading_bytes`).
     grant          none | valid | invalid | expired
     workload       none | invalid | other | a class the owner's identity map names, read only under a policy that
                    has the field (identity.py, spec-policy-distribution.md section 13.1)
+    agent          none | invalid | the name of an enrolled agent whose key signed the request, read only under a
+                   policy that has the field (agents.py, spec-policy-distribution.md section 13.3)
 
 Nothing else about the sender is read. The reading is what the request says it wants of the resource, so two clients
 that send the same request get the same reading and the same decision. A policy that reads `workload` adds one
@@ -56,18 +58,23 @@ GRANT_STATES = ("none", "valid", "invalid", "expired")
 FIELDS = ("http_reading_version", "method_class", "path_class", "body_class", "content_class", "query", "grant")
 WORKLOAD = "workload"
 WORKLOAD_FIELDS = FIELDS + (WORKLOAD,)               # the fields of a policy that reads the workload (ID6)
+AGENT = "agent"
+OPTIONAL = (WORKLOAD, AGENT)                         # the fields a policy may add to the seven
+ALL_FIELDS = FIELDS + OPTIONAL
 
 
 def fields_ok(fields) -> bool:
-    """Whether a policy with these fields decides the gateway's reading: the seven, or the seven and `workload`."""
-    return sorted(fields) in (sorted(FIELDS), sorted(WORKLOAD_FIELDS))
+    """Whether a policy with these fields decides the gateway's reading: the seven, with or without `workload` and
+    with or without `agent`."""
+    return set(FIELDS) <= set(fields) <= set(ALL_FIELDS) and len(set(fields)) == len(list(fields))
 
 
 def unreadable(fields=FIELDS) -> Dict[str, object]:
     """The reading of a request that cannot be read, for a policy with these fields."""
     out = dict(UNREADABLE)
-    if WORKLOAD in fields:
-        out[WORKLOAD] = "invalid"
+    for name in OPTIONAL:
+        if name in fields:
+            out[name] = "invalid"
     return out
 
 _TOKEN = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,16}$")
@@ -217,9 +224,10 @@ def read_request(method: Optional[str], target: Optional[str], headers: Mapping[
 
 def read(method: Optional[str], target: Optional[str], headers: Mapping[str, Sequence[str]],
          routes: Routes, body_length: Optional[int], grants=None,
-         workload: Optional[str] = None) -> Tuple[Dict[str, object], Optional[Dict[str, str]]]:
+         workload: Optional[str] = None, agent: Optional[str] = None) -> Tuple[Dict[str, object], Optional[Dict[str, str]]]:
     """(reading, grant record) of a request; the record is what the receipt's journal line keeps of the grant.
-    `workload`, when given, is the request's workload class (identity.Identity.read) and becomes the field."""
+    `workload`, when given, is the request's workload class (identity.Identity.read) and becomes the field, and so
+    is `agent`, the request's agent (agents.Agents.read)."""
     path, query = split_target(target)
     methods = method_class(method)
     paths = "unknown" if path is None else routes.classify(path)
@@ -234,4 +242,6 @@ def read(method: Optional[str], target: Optional[str], headers: Mapping[str, Seq
                               "grant": grant}
     if workload is not None:
         out[WORKLOAD] = workload
+    if agent is not None:
+        out[AGENT] = agent
     return out, record
