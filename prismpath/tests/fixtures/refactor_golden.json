@@ -31,7 +31,7 @@
   "gateway/outcomes": "92b7005bd4218c82e3e900decc88f0270686bcc78d3e94d676bffdcd424a17da",
   "hook/decisions": "3ec65164b5252e9561e90cb49a14b2f5d1d4587f4f5a81e28c0a85a40263c59a",
   "hook/journal": "02ce49621b47c045f02752fb94cc8cc203c0964974aaa78b73a1211ecb78bb26",
-  "mcp/journal": "63748f69d4a15a1ed20142606b3627c76f78454bdf67f1fe879d3777e1ffc65d",
+  "mcp/journal": "ff64c33967d84acaa86308885cf1ecb1a5e6ee41ba24c8f81f008c5dbeeb5774",
   "mcp/outcomes": "b5fe8a256fb7cdf4f6320269b683d1ead075a311bda486e30746d51ef7696462",
   "seal/authority.pub": "3f8a3240a8d046fc2a9f46a6b2f4652cfa5dac02670b9cbc9a28ed44c4fbe07d",
   "seal/cases.jsonl": "488dc44cc4c4e2d431f3f74b57b25ee36e898c22ab1236f1b7beca3c8e7380ce",

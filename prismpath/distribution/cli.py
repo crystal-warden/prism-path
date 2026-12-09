@@ -1311,6 +1311,15 @@ def export_cmd(args) -> int:
     return emit(named, skipped)
 
 
+# ------------------------------------------------------------------ a host PEP
+
+# CL4: the one `pep` subcommand that is the PEP starting. `poll` runs the enforcement point, which decides and takes
+# statements, so its start forgets the sets of a record of another domain and finishes a write a cut ended. `status`
+# reads, and `provision` and `rollback` are an operator's one action on the state, so none of them forgets a set, and a
+# wrong `--kind` or `--qualification` given to them costs nothing once it is put right.
+STARTS = ("poll",)
+
+
 def _host_pep(args, state: Optional[str] = None):
     """The PEP over `state` (by default `--state`), opened as a start only for a subcommand in STARTS. Only
     `provision` keeps the `--qualification` it is given; another subcommand reads it without writing it."""
