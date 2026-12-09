@@ -167,6 +167,8 @@ jobs:
         run: python tools/arith_lint.py --strict
       - name: Architecture guard (core purity, declared paths, deprecated identifiers, vocabulary drift)
         run: python tools/arch_guard.py
+      - name: Size ratchet (no module over 1000 lines or function over 120 lines grows, none new crosses)
+        run: python tools/size_ratchet.py
 
   # The package as a user receives it: the wheel and the sdist are built, each installed into a clean
   # environment away from the checkout, and the supported workflows run from there. A repository test
