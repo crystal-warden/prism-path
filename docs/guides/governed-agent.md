@@ -159,6 +159,39 @@ The hazards are refused by all four. They are a path outside the project, a `..`
 
 If a call you expected to be governed is not, or a hook feels slow, run `prismpath agent doctor --project .`. It checks the key files, the recorded policy, the hook entries and the interpreter they name, a timed dry run of the hook, your runs and free disk space. Each check says ok, warn or fail with one line and the command that fixes it, and the doctor changes nothing itself. The `policy-control` check warns when the recorded policy would let the agent change its own control files, as described under `status`; in `--json` its row carries `refuses_control_changes`.
 
+## Run a witness on a second machine
+
+Your instance key signs every seal, so whoever holds it can cut a receipt out of a run and seal the run again, and the shorter run still verifies. A witness makes that visible. It is a second party with its own key, on a machine the key holder does not control. It keeps the last root it cosigned for each run and cosigns a new root only when the run grew from that one, which a consistency proof shows.
+
+On the second machine, copy your `instance.pub` over and make a witness home.
+
+```
+prismpath witness init --home ~/witness --signer instance.pub
+prismpath witness serve --home ~/witness --listen 0.0.0.0:8740
+```
+
+`init` makes the witness its own Ed25519 key, readable only by its owner, and prints its key id. It refuses your instance key and your authority key, and it refuses to make its home in your configuration directory. `serve` writes the last root it cosigned to `state.json` before it answers, so a witness that restarts never forgets a run and never cosigns a cut of one. Copy `~/witness/witness.pub` back to your own machine, put it beside your instance key, and name the witness.
+
+```
+cp witness.pub ~/.config/prismpath/agent/witness.pub
+echo http://second-machine:8740 > ~/.config/prismpath/agent/witness.url
+```
+
+From then on every seal sends the run's new root and the consistency proof from the last root the witness cosigned for that run, and writes the cosignature to `receipts.roots.witness.jsonl` in the run. A session that goes on after its end is sealed again over more receipts, and the witness cosigns the longer run too, so `verify` still says witness witnessed. A witness that cannot be reached, or that refuses, never stops the agent or the seal. The seal waits for it at most three seconds, the run is sealed anyway, and `verify` says witness unwitnessed with the cause, which the run also keeps in `witness.attempt.json`.
+
+A witness with no network works from files. The run keeps the request it could not send in `witness.request.json`. Carry that file to the witness, run `prismpath witness cosign --home ~/witness witness.request.json --out cosignature.jsonl`, carry the line it writes back and append it to `receipts.roots.witness.jsonl` in the run.
+
+What a witness proves. Once it has cosigned a root of a run, a cut or a rewrite of that run after that point reads witness invalid and `verify` refuses it, even when the run was sealed again with your instance key. The witness's own `state.json` still holds the last root it cosigned for every run.
+
+What it does not prove. A decision left out before the first seal the witness saw leaves nothing to compare, so no witness can show it. A witness that colludes with the key holder can cosign anything. Deleting the cosignature file makes a run read unwitnessed rather than invalid, so treat unwitnessed on a run you expected to be witnessed as a warning and ask the witness for its state.
+
+The time in a cosignature is the witness's own clock, a claim like the time in your seal. To give a witnessed root a clock no party controls, anchor the statement hashes the witness cosigned with OpenTimestamps, or make an RFC 3161 request for a timestamp authority you trust.
+
+```
+prismpath ledger anchor --cosignatures RUN/receipts.roots.witness.jsonl --out proofs
+prismpath ledger rfc3161 --cosignatures RUN/receipts.roots.witness.jsonl --out proofs
+```
+
 ## What this does and does not protect you from
 
 The hook decides. On Linux an allowed Bash call is rewritten to run inside a sandbox built from the same policy, so the programs it starts can reach the workspace and the system files they need and nothing else. Claude Code's own Read, Write and Edit tools, and every call on macOS and Windows, run outside any PrismPath sandbox and have the access Claude Code has. A question you approve in Claude Code's prompt runs inside the same sandbox, and the prompt shows the rewritten command. The sandbox is built from what the policy allows, so an approved call that needs more, a push for example, fails inside it.

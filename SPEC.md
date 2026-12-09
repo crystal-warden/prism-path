@@ -492,6 +492,26 @@ count, with no heap and no recursion. The streaming forms are `root_statement.Me
 every leaf, the root over every prefix in `prismpath/portable/conformance/merkle_stream.json`, which the
 Python batch tree wrote.
 
+**Outside witness.** A witness is a party with its own Ed25519 key, never an instance or authority key, that
+cosigns a root statement (`prismpath-root-witness/1`, one canon/2 line per cosignature in
+`<statements>.witness.jsonl` beside the statements file). It keeps the last root it cosigned per signer key, log and,
+for a governed run, run name, and writes it to its state before it answers. It cosigns a new root only when the new
+one has no fewer leaves than that root and an RFC 6962 consistency proof shows the old tree is a prefix of the new
+one. The same number of leaves under another root or another statement is a fork and is refused. A governed run has
+one `prismpath.core-run-root/2` statement that each seal replaces, so its cosignature carries the member `run`, the
+run's directory name, which the signature covers and which a reader holds equal to the run it reads. A reader that
+pins the witness key counts a cosignature of the run's statement as witnessed, and a cosignature of an earlier root
+as consistent only when that root is the Merkle root of the first that many receipts of the run. Any other, and any
+cosignature naming another run, is a finding, and a finding is `invalid`. With no counted cosignature of the
+current statement the run is `unwitnessed`. Over HTTP a witness answers `POST /witness/v1/cosign` with a JSON request
+`{"format": "prismpath-witness-request/1", "statement", "proof", "run"}` and a JSON answer
+`{"format": "prismpath-witness-answer/1"}` holding `cosignature`, or `refused` and `cause`. A seal that cannot get a
+cosignature is still a seal, and the run is reported unwitnessed with the cause. A witness shows a cut or a fork made
+after it saw a root. It does not show a decision left out before the first root it saw, or anything a witness that
+colludes with the key holder signs. A cosignature's `time_us` is the witness's own claim until the statement hash it
+names is anchored (`prismpath ledger anchor --cosignatures`, or an RFC 3161 request with `prismpath ledger rfc3161
+--cosignatures`).
+
 A float is refused in content an implementation hashes but did not write (a connector's data, a decision
 outcome, a composer item, a proof, an operator's control data): the caller supplies an integer of a stated
 unit or a decimal string, and the implementation writes no spelling of a float of its own. JSON that is not
