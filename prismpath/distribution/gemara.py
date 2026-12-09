@@ -135,6 +135,9 @@ class DecisionRecord:
     # check included the authority's signature over the policy image the receipt names
     verified: bool = False
     image_attested: bool = False
+    # how many questions a zone point put to Context Cloud for the call, as the journal line records it; None when
+    # no point that counts its questions was asked
+    zone_questions: Optional[int] = None
 
 
 def _prismpath_version() -> Optional[str]:
@@ -625,6 +628,8 @@ def _normalize_core_receipt(
         timestamp_source=timestamp_source,
         verified=verified,
         image_attested=image_attested,
+        zone_questions=(ex["zone_questions"] if isinstance(ex.get("zone_questions"), int)
+                        and not isinstance(ex.get("zone_questions"), bool) else None),
     )
 
 
@@ -670,9 +675,8 @@ def _normalize_dist_receipt(
     if isinstance(receipt.get("host"), str) and "host" not in rec_reading:
         rec_reading["host"] = receipt["host"]
     zone_val = receipt.get("zone") if isinstance(receipt.get("zone"), str) else None
-    if zone_val and "zone_reach" not in rec_reading:
-        rec_reading["zone_reach"] = "protected"
-        rec_reading["zone_name"] = zone_val
+    if zone_val:
+        rec_reading["zone_name"] = zone_val       # the zone the floor rule named; the receipt carries no zone_reach
 
     return DecisionRecord(
         index=index,
@@ -1101,25 +1105,43 @@ class _PointAssessment:
     payload: Dict[str, Any]
 
 
+#: the reading of a call that changes files, as the agent's classifier asks its zone point about one
+#: (prismpath/agent/classifier.py `zone_reach`); a test holds the two to the same answer
+FILE_CHANGING_TOOLS = ("write_file", "delete_path")
+
+
+def changes_files(reading: Mapping[str, Any]) -> bool:
+    """Whether a reading is of a call that changes files: a write or a delete, or a mutating shell command."""
+    tool = reading.get("tool")
+    return tool in FILE_CHANGING_TOOLS or (tool == "run_command" and reading.get("command_class") == "mutating")
+
+
 def _extract_point_assessments(rec: DecisionRecord) -> List[_PointAssessment]:
     """Build one assessment per zone or information point signal carried in `rec`."""
     out: List[_PointAssessment] = []
     reading = rec.reading
 
-    # 1. Context Cloud / zone reach
+    # 1. The zone reading, for a call that changes files or a floor receipt that names a zone
     zone_fields = {k: reading[k] for k in CONTEXTCLOUD_FIELDS if k in reading}
-    if "zone_name" in reading:
-        zone_fields["zone_name"] = reading["zone_name"]
-    if rec.zone is not None and "zone_name" not in zone_fields:
+    if rec.zone is not None:
         zone_fields["zone_name"] = rec.zone
-    if zone_fields or rec.engine_disagreements:
+    if rec.zone is not None or rec.engine_disagreements or (zone_fields and changes_files(reading)):
         reach = zone_fields.get("zone_reach")
         certainty = zone_fields.get("cc_certainty")
         disagreement_count = zone_fields.get("cc_engine_disagreement")
+        # Context Cloud was asked when the line counts its questions, or the reading carries one of its answers
+        asked = rec.zone_questions is not None or certainty in ("certain", "likely")
         has_disagreement = bool(rec.engine_disagreements) or (
             isinstance(disagreement_count, int) and not isinstance(disagreement_count, bool)
             and disagreement_count > 0 and reach != "none"
         )
+        steps = []
+        if reach is not None:
+            steps.append("prismpath.agent.classifier:zone_reach")
+        if rec.zone is not None:
+            steps.append("prismpath.distribution.floor:ask")
+        if asked:
+            steps.append("prismpath.information.contextcloud:zone_reach")
         if reach == "unknown" or certainty == "unknown":
             res = "Unknown"
             msg = (
@@ -1127,28 +1149,35 @@ def _extract_point_assessments(rec: DecisionRecord) -> List[_PointAssessment]:
                 + (f", cc_certainty={certainty!r}" if certainty is not None else "")
                 + "; reach into protected zones could not be determined."
             )
-        elif reach == "protected" or rec.zone is not None or has_disagreement:
+        elif reach == "protected" or has_disagreement:
             res = "Needs Review"
             parts = [f"zone_reach={reach!r}"]
-            if "zone_name" in zone_fields:
-                parts.append(f"zone_name={zone_fields['zone_name']!r}")
             if certainty is not None:
                 parts.append(f"cc_certainty={certainty!r}")
             if rec.engine_disagreements:
                 parts.append(f"engine_disagreements={len(rec.engine_disagreements)}")
             msg = "Zone information point flagged protected reach or engine disagreement (" + ", ".join(parts) + ")."
-        elif reach == "none":
+        elif rec.zone is not None:
+            res = "Needs Review"
+            msg = (f"The action floor rule named the protected zone {rec.zone!r}; the receipt carries no zone_reach "
+                   "of its own.")
+        elif reach == "none" and rec.zone_questions is not None:
             res = "Passed"
-            msg = "Zone information point reported zone_reach='none' (no protected zone reached)."
+            msg = (f"The zone point asked Context Cloud {rec.zone_questions} question(s) and reported "
+                   "zone_reach='none' (no protected zone reached).")
+        elif reach == "none":
+            res = "Not Applicable"
+            msg = ("No zone was declared, or no zone point that records its questions was asked, so zone_reach='none' "
+                   "says only that nothing is protected; no zone was evaluated.")
         else:
             res = "Unknown"
             msg = f"Zone information point reported unrecognized zone_reach={reach!r}."
-
-        steps = ["prismpath.information.contextcloud:zone_reach"]
-        if any(k in zone_fields for k in ("cc_certainty", "cc_engine_agreement", "cc_engine_disagreement")):
-            steps.append("prismpath.information.contextcloud:facts")
+        if not steps:
+            steps.append("prismpath.agent.classifier:zone_reach")
         confidence = _CC_CERTAINTY_TO_CONFIDENCE.get(certainty) if isinstance(certainty, str) else None
         payload: Dict[str, Any] = dict(zone_fields)
+        if rec.zone_questions is not None:
+            payload["zone_questions"] = rec.zone_questions
         if rec.engine_disagreements:
             payload["engine_disagreements"] = [dict(d) for d in rec.engine_disagreements]
         out.append(_PointAssessment(
@@ -1493,11 +1522,11 @@ def _choose_disposition(
         )
 
     if rec.decision_kind == "allow":
-        if all(r == "Passed" for r in all_results):
+        if all(r in ("Passed", "Not Applicable") for r in all_results):
             return "Clear", [], "Policy allowed the call and every cited assessment passed."
         non_passed = [
             f"policy={policy_result}" if policy_result != "Passed" else None,
-            *[f"{p.entry_id}={p.result}" for p in point_assessments if p.result != "Passed"],
+            *[f"{p.entry_id}={p.result}" for p in point_assessments if p.result not in ("Passed", "Not Applicable")],
         ]
         non_passed_str = ", ".join(x for x in non_passed if x)
         if any(r in ("Unknown", "Not Run") for r in all_results):

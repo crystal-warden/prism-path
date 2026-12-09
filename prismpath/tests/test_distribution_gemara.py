@@ -228,9 +228,10 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
     zone_evals = [e for e in evl["evaluations"] if e["control"]["reference-id"] == "prismpath-ip-contextcloud"]
     assert len(zone_evals) == 1
     zone_results = [a["result"] for a in zone_evals[0]["assessment-logs"]]
-    assert zone_results == ["Passed", "Passed", "Needs Review", "Unknown"]
+    # the read changes nothing and has none, and the write under no declared zone is Not Applicable
+    assert zone_results == ["Not Applicable", "Needs Review", "Unknown"]
     # Unknown assessment omits start when no per-receipt clock exists
-    assert "start" not in zone_evals[0]["assessment-logs"][3]
+    assert "start" not in zone_evals[0]["assessment-logs"][2]
     # Evidence items honor payload-vs-digest separation
     for assessment in zone_evals[0]["assessment-logs"]:
         for ev_item in assessment["evidence"]:
@@ -555,6 +556,100 @@ def test_a_refusal_is_never_a_failed_control(tmp_path: Path):
     for n in refused:
         assert all(f["result"] != "Failed" for f in actions[n]["justification"]["assessments"])
     assert bundle["evaluation_log"]["result"] != "Failed"
+
+
+def _zone_findings(action: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [f for f in action["justification"]["assessments"]
+            if f["requirement"]["reference-id"] == "prismpath-ip-contextcloud"]
+
+
+def test_a_call_that_changes_nothing_has_no_zone_assessment(tmp_path: Path):
+    ws = tmp_path / "ws-reads"
+    run_dir = _build_real_run(tmp_path, "reads", [
+        ({"tool": "read_file", "args": {"path": str(ws / "a.py")}}, zones.NO_ZONES, None, None),
+        ({"tool": "read_file", "args": {"path": str(ws / "auth.py")}}, zones.fixed("protected"), None, None),
+        ({"tool": "list_dir", "args": {"path": str(ws)}}, zones.fixed("protected"), None, None),
+    ], seal=True)
+    bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "reads"))
+    for action in bundle["enforcement_log"]["actions"]:
+        assert _zone_findings(action) == []
+        assert action["disposition"] == "Clear"
+    assert not [e for e in bundle["evaluation_log"]["evaluations"]
+                if e["control"]["reference-id"] == "prismpath-ip-contextcloud"]
+
+
+def test_a_change_with_no_zone_declared_is_not_applicable_and_names_no_context_cloud_step(tmp_path: Path):
+    ws = tmp_path / "ws-nozone"
+    run_dir = _build_real_run(tmp_path, "nozone", [
+        ({"tool": "write_file", "args": {"path": str(ws / "a.py"), "content": "x"}}, zones.NO_ZONES, None, None),
+    ], seal=True)
+    bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "nozone"))
+    action = bundle["enforcement_log"]["actions"][0]
+    assert [f["result"] for f in _zone_findings(action)] == ["Not Applicable"]
+    assert action["disposition"] == "Clear"
+    zone_eval = [e for e in bundle["evaluation_log"]["evaluations"]
+                 if e["control"]["reference-id"] == "prismpath-ip-contextcloud"][0]
+    for assessment in zone_eval["assessment-logs"]:
+        assert not any("contextcloud" in step for step in assessment["steps"])
+        assert "start" not in assessment
+
+
+def test_a_change_a_zone_point_counted_questions_for_is_passed():
+    rec = {
+        "receipt": {"format": "prismpath.core-receipt/1", "idx": 0, "case": "asked", "reading": 0,
+                    "image_sha256": "a" * 64, "reading_sha256": "b" * 64, "decider": "python",
+                    "decision": "route", "target": "allow"},
+        "reading": {"tool": "write_file", "path_scope": "workspace", "zone_reach": "none"},
+        "zone_questions": 4,
+        "time": 1765000400,
+    }
+    bundle = gemara.export_records([rec], target_id="asked")
+    finding = _zone_findings(bundle["enforcement_log"]["actions"][0])
+    assert [f["result"] for f in finding] == ["Passed"]
+    zone_eval = [e for e in bundle["evaluation_log"]["evaluations"]
+                 if e["control"]["reference-id"] == "prismpath-ip-contextcloud"][0]
+    assert "prismpath.information.contextcloud:zone_reach" in zone_eval["assessment-logs"][0]["steps"]
+    assert zone_eval["assessment-logs"][0]["evidence"][0]["payload"]["zone_questions"] == 4
+
+
+def test_a_floor_receipt_never_gains_a_zone_reach_it_does_not_carry(tmp_path: Path):
+    keys = tmp_path / "floor-keys"
+    bundle = gemara.export_floor_log(_build_real_floor_log(tmp_path, keys), keys=keys)
+    for evaluation in bundle["evaluation_log"]["evaluations"]:
+        for assessment in evaluation["assessment-logs"]:
+            for item in assessment["evidence"]:
+                assert "zone_reach" not in item.get("payload", {})
+            assert "zone_reach='protected'" not in assessment["message"]
+    first = _zone_findings(bundle["enforcement_log"]["actions"][0])
+    assert [f["result"] for f in first] == ["Needs Review"]
+
+
+def test_the_exporters_file_change_test_is_the_classifiers(tmp_path: Path):
+    # the classifier asks its zone point about a call exactly when the exporter says the call changes files
+    ws = tmp_path / "ws-corpus"
+    ws.mkdir()
+    cfg = classifier.Config.for_workspace(ws, zones=zones.fixed("protected"))
+    calls = [
+        {"tool": "read_file", "args": {"path": str(ws / "a.py")}},
+        {"tool": "list_dir", "args": {"path": str(ws)}},
+        {"tool": "write_file", "args": {"path": str(ws / "a.py"), "content": "x"}},
+        {"tool": "delete_path", "args": {"path": str(ws / "a.py")}},
+        {"tool": "run_command", "args": {"argv": ["rm", "a.py"]}},
+        {"tool": "run_command", "args": {"argv": ["sed", "-i", "s/a/b/", "a.py"]}},
+        {"tool": "run_command", "args": {"argv": ["ls", "-la"]}},
+        {"tool": "run_command", "args": {"argv": ["cat", "a.py"]}},
+        {"tool": "git", "args": {"subcommand": "status"}},
+        {"tool": "git", "args": {"subcommand": "stash", "args": ["pop"]}},
+        {"tool": "git", "args": {"subcommand": "apply", "args": ["fix.patch"]}},
+        {"tool": "run_command", "args": {"argv": ["git", "stash", "pop"]}},
+    ]
+    asked = 0
+    for call in calls:
+        reading = classifier.classify(call, cfg)
+        assert reading["tool"] != "unknown", call
+        assert (reading["zone_reach"] != "none") == gemara.changes_files(reading), (call, reading)
+        asked += gemara.changes_files(reading)
+    assert asked >= 4
 
 
 def test_a_rewritten_journal_exports_nothing_and_never_as_clear(tmp_path: Path):

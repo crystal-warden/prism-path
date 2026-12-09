@@ -304,6 +304,15 @@ No NIST control appears in either log. How a cause relates to NIST SP 800-53 is 
 with the crosswalk's note of what each cause does not satisfy. Every pointer from an EnforcementLog action into the
 EvaluationLog names an assessment the EvaluationLog holds, and a test holds that.
 
+The zone assessment says only what a zone point said. A call that changes no file, such as a read or a listing, has
+no zone assessment, since the zone point is asked only about writes, deletes and mutating shell commands. A change
+made when no zone was declared reads `zone_reach` `none` without any zone point having looked, so its assessment is
+Not Applicable and names no Context Cloud step. Not Applicable does not keep an allowed call from Clear. A `none` is
+Passed only when the journal line records how many questions the zone point put to Context Cloud. A floor receipt
+names the zone its rule matched and carries no `zone_reach`, so the export carries the zone's name and never adds a
+`zone_reach` value. The limit the zone point has stays in the export too. A local git command that rewrites files,
+such as `git stash pop`, is not a call the zone point is asked about, so it has no zone assessment.
+
 An `Enforced` action on a receipt of the agent's hook means the hook answered deny and Claude Code is trusted to obey
 that answer. No test runs Claude Code to show that a denied call never ran, which is a stated limit. Under
 `prismpath agent run` the sandbox also holds what it confines. A recorded Claude Code run that shows a denied call
