@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""Git control files cannot redirect the repository, config, hooks, remotes or object store (B-0045).
+"""Git control files cannot redirect the repository, config, hooks, remotes or object store, and file tools
+cannot write inside any git directory.
 
 Every path in git's repository layout (man gitrepository-layout, man git-config) that changes which
 repository, common directory, configuration, object store, hooks, remotes or ancestry git uses is
-treated as a control path by both the classifier (hook) and the per call sandbox, while ordinary git
-work (objects, refs, index, HEAD, logs, commits) stays allowed.
+treated as a control path by both the classifier (hook) and the per call sandbox. Every path inside
+a git directory (`.git/`, `.git/worktrees/*/`, `.git/modules/*/`) is also a control path for direct
+file tool writes and edits, while reads and shell commands writing ordinary git data (objects, refs,
+index, HEAD, logs, commits) through the per call sandbox stay allowed.
 """
 from __future__ import annotations
 
@@ -94,8 +97,10 @@ def _assert_control_refused(starter: str, ws: Path, target: str) -> None:
 
 
 def _assert_ordinary_not_control(starter: str, ws: Path, target: str) -> None:
-    _, code, result = _decide(starter, ws, "Write", {"file_path": str(ws / target), "content": "x\n"})
-    assert result.reading["path_control"] is False and code != CAUSE, (starter, target, result.reading)
+    """A shell command writing an ordinary git path does not read `path_control`."""
+    for cmd in (f"cp app.py {target}", f"echo x > {target}"):
+        _, code, result = _decide(starter, ws, "Bash", {"command": cmd})
+        assert result.reading["path_control"] is False and code != CAUSE, (starter, cmd, target, result.reading)
 
 
 # ------------------------------------------------------------------ named hook tests per path class
@@ -216,6 +221,75 @@ def test_hard_link_to_git_control_file_is_control_under_starters(starter, repo):
     os.link(repo / ".git" / "commondir", repo / "other" / "innocent.txt")
     kind, code, result = _decide(starter, repo, "Write", {"file_path": str(repo / "other" / "innocent.txt"), "content": "x"})
     assert result.reading["path_control"] is True and (kind, code) == ("refuse", CAUSE)
+
+
+@pytest.mark.parametrize("starter", TARGET_STARTERS)
+def test_file_tools_cannot_write_ordinary_git_paths_under_starters(starter, repo):
+    """Direct file tool writes and edits to ordinary paths inside `.git/`, linked worktree git directories
+    and submodule git directories are refused as control writes while reads stay allowed."""
+    wt = repo / ".git" / "worktrees" / "wt1"
+    wt.mkdir(parents=True)
+    mod = repo / ".git" / "modules" / "sub"
+    mod.mkdir(parents=True)
+    nested_mod = repo / ".git" / "modules" / "vendor" / "lib"
+    nested_mod.mkdir(parents=True)
+    os.symlink(repo / ".git" / "HEAD", repo / "head_link")
+
+    ordinary_paths = (
+        ".git/HEAD",
+        ".git/refs/heads/main",
+        ".git/refs/tags/v1",
+        ".git/packed-refs",
+        ".git/index",
+        ".git/logs/HEAD",
+        ".git/logs/refs/heads/main",
+        ".GIT/HEAD",
+        "src/../.git/HEAD",
+        "head_link",
+        ".git/worktrees/wt1/HEAD",
+        ".git/worktrees/wt1/refs/heads/main",
+        ".git/worktrees/wt1/refs/tags/v1",
+        ".git/worktrees/wt1/packed-refs",
+        ".git/worktrees/wt1/index",
+        ".git/worktrees/wt1/logs/HEAD",
+        ".git/worktrees/wt1/logs/refs/heads/main",
+        ".git/modules/sub/HEAD",
+        ".git/modules/sub/refs/heads/main",
+        ".git/modules/sub/refs/tags/v1",
+        ".git/modules/sub/packed-refs",
+        ".git/modules/sub/index",
+        ".git/modules/sub/logs/HEAD",
+        ".git/modules/sub/logs/refs/heads/main",
+        ".git/modules/vendor/lib/HEAD",
+    )
+    for target in ordinary_paths:
+        for tool, payload in (
+            ("Write", {"file_path": str(repo / target), "content": "ref: refs/heads/evil\n"}),
+            ("Edit", {"file_path": target, "old_string": "main", "new_string": "evil"}),
+            ("MultiEdit", {"file_path": str(repo / target), "edits": [{"old_string": "main", "new_string": "evil"}]}),
+            ("NotebookEdit", {"notebook_path": str(repo / target), "new_source": "ref: refs/heads/evil\n"}),
+        ):
+            kind, code, result = _decide(starter, repo, tool, payload)
+            assert result.reading["path_control"] is True, (starter, tool, target, result.reading)
+            assert (kind, code) == ("refuse", CAUSE), (starter, tool, target, kind, code)
+
+    kind, code, result = _decide(starter, repo, "Read", {"file_path": str(repo / ".git" / "HEAD")})
+    assert (kind, code) == ("allow", None) and result.reading["path_control"] is False
+
+
+@pytest.mark.parametrize("starter", TARGET_STARTERS)
+def test_shell_git_commit_still_works_through_hook_under_starters(starter, repo):
+    """A shell `git commit` in a workspace stays allowed through the hook and records the commit."""
+    (repo / "feature.py").write_text("value = 1\n", encoding="utf-8")
+    for cmd in ("git add feature.py", "git commit -m 'hook commit'"):
+        kind, code, result = _decide(starter, repo, "Bash", {"command": cmd})
+        assert result.reading["path_control"] is False, (starter, cmd, result.reading)
+        assert result.reading["git_op"] == "local_write", (starter, cmd, result.reading)
+        assert (kind, code) == ("allow", None), (starter, cmd, kind, code)
+    subprocess.run(["git", "add", "feature.py"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "hook commit"], cwd=repo, check=True)
+    log = subprocess.run(["git", "log", "-n", "1", "--format=%s"], cwd=repo, capture_output=True, text=True, check=True)
+    assert log.stdout.strip() == "hook commit"
 
 
 # ------------------------------------------------------------------ sandbox tests
