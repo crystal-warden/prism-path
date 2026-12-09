@@ -209,7 +209,7 @@ def _mentions(when, name: str) -> bool:
 
 def name_problem(when, domain: ReadingDomain) -> bool:
     """AF1 (spec-policy-distribution.md, 21.2): a rule tests the domain's name field other than for equality with one
-    name the point can read, as a conjunct of the whole rule. Such a rule is `policy:out-of-domain`."""
+    name the information point can read, as a conjunct of the whole rule. Such a rule is `policy:out-of-domain`."""
     field_name = domain.name_field
     if field_name is None:
         return False

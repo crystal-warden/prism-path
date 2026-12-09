@@ -22,7 +22,7 @@ Read only contract. Every file read by this module is opened in read only mode.
 It never acquires a write lock, never seals or truncates a journal, never writes
 a prefix shortcut, and never modifies a run directory or floor log.
 
-What `Enforced` means. A receipt records the point's answer, not its effect. On a receipt of the agent's hook,
+What `Enforced` means. A receipt records the information point's answer, not its effect. On a receipt of the agent's hook,
 `Enforced` means the hook answered deny and Claude Code is trusted to obey it, a stated limit no test closes;
 under `prismpath agent run` the sandbox also holds what it confines (SPEC.md, what a hook receipt shows).
 
@@ -928,9 +928,9 @@ def record_from_dict(
 # ------------------------------------------------------------------ information point assessments
 
 @dataclass(frozen=True)
-class _PointAssessment:
-    point_id: str
-    point_title: str
+class _InformationPointAssessment:
+    information_point_id: str
+    information_point_title: str
     entry_id: str
     requirement_id: str
     description: str
@@ -941,9 +941,9 @@ class _PointAssessment:
     payload: Dict[str, Any]
 
 
-def _extract_point_assessments(rec: DecisionRecord) -> List[_PointAssessment]:
+def _extract_information_point_assessments(rec: DecisionRecord) -> List[_InformationPointAssessment]:
     """Build one assessment per zone or information point signal carried in `rec`."""
-    out: List[_PointAssessment] = []
+    out: List[_InformationPointAssessment] = []
     reading = rec.reading
 
     # 1. Context Cloud / zone reach
@@ -991,9 +991,9 @@ def _extract_point_assessments(rec: DecisionRecord) -> List[_PointAssessment]:
         payload: Dict[str, Any] = dict(zone_fields)
         if rec.engine_disagreements:
             payload["engine_disagreements"] = [dict(d) for d in rec.engine_disagreements]
-        out.append(_PointAssessment(
-            point_id="prismpath-ip-contextcloud",
-            point_title="PrismPath Context Cloud Zone Information Point",
+        out.append(_InformationPointAssessment(
+            information_point_id="prismpath-ip-contextcloud",
+            information_point_title="PrismPath Context Cloud Zone Information Point",
             entry_id="zone-reach",
             requirement_id=f"receipt-{rec.index}:zone-reach",
             description="Evaluate whether the proposed change reaches code in the owner's protected zones.",
@@ -1016,9 +1016,9 @@ def _extract_point_assessments(rec: DecisionRecord) -> List[_PointAssessment]:
         else:
             res = "Unknown"
             msg = f"ProtectedFacts returned non-boolean value ({pf_fields})."
-        out.append(_PointAssessment(
-            point_id="prismpath-ip-protectedfacts",
-            point_title="PrismPath ProtectedFacts Information Point",
+        out.append(_InformationPointAssessment(
+            information_point_id="prismpath-ip-protectedfacts",
+            information_point_title="PrismPath ProtectedFacts Information Point",
             entry_id="protected-facts",
             requirement_id=f"receipt-{rec.index}:protected-facts",
             description="Evaluate whether the edit touches or adds references to protected symbols.",
@@ -1049,9 +1049,9 @@ def _extract_point_assessments(rec: DecisionRecord) -> List[_PointAssessment]:
         else:
             res = "Unknown"
             msg = f"ParseFacts returned unrecognized fields ({parse_fields})."
-        out.append(_PointAssessment(
-            point_id="prismpath-ip-parsefacts",
-            point_title="PrismPath ParseFacts Information Point",
+        out.append(_InformationPointAssessment(
+            information_point_id="prismpath-ip-parsefacts",
+            information_point_title="PrismPath ParseFacts Information Point",
             entry_id="parse-facts",
             requirement_id=f"receipt-{rec.index}:parse-facts",
             description="Classify the syntactic edit kind and whether it is behaviour preserving.",
@@ -1074,9 +1074,9 @@ def _extract_point_assessments(rec: DecisionRecord) -> List[_PointAssessment]:
             res, msg = "Not Run", "ProjectTests reported tests_pass='not_run'."
         else:
             res, msg = "Unknown", f"ProjectTests reported unrecognized tests_pass={tp!r}."
-        out.append(_PointAssessment(
-            point_id="prismpath-ip-projecttests",
-            point_title="PrismPath ProjectTests Information Point",
+        out.append(_InformationPointAssessment(
+            information_point_id="prismpath-ip-projecttests",
+            information_point_title="PrismPath ProjectTests Information Point",
             entry_id="project-tests",
             requirement_id=f"receipt-{rec.index}:project-tests",
             description="Report whether the project's test suite passed on the proposed change.",
@@ -1256,10 +1256,10 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
 def _choose_disposition(
     rec: DecisionRecord,
     policy_result: str,
-    point_assessments: Sequence[_PointAssessment],
+    information_point_assessments: Sequence[_InformationPointAssessment],
 ) -> Tuple[str, List[Dict[str, Any]], str]:
     """Choose the honest Gemara `#Disposition`, any `#ArtifactMapping` exceptions, and rationale."""
-    all_results = [policy_result] + [p.result for p in point_assessments]
+    all_results = [policy_result] + [p.result for p in information_point_assessments]
     exceptions: List[Dict[str, Any]] = []
 
     if rec.basis == "operator":
@@ -1332,7 +1332,7 @@ def _choose_disposition(
             return "Clear", [], "Policy allowed the call and every cited assessment passed."
         non_passed = [
             f"policy={policy_result}" if policy_result != "Passed" else None,
-            *[f"{p.entry_id}={p.result}" for p in point_assessments if p.result != "Passed"],
+            *[f"{p.entry_id}={p.result}" for p in information_point_assessments if p.result != "Passed"],
         ]
         non_passed_str = ", ".join(x for x in non_passed if x)
         if any(r in ("Unknown", "Not Run") for r in all_results):
@@ -1509,7 +1509,7 @@ def export_records(
         else:
             base_broker = None
 
-        point_assessments = _extract_point_assessments(rec)
+        information_point_assessments = _extract_information_point_assessments(rec)
         policy_result, policy_message = _policy_assessment_result(rec)
 
         # Look up NIST SP 800-53 controls for this receipt's cause code.
@@ -1616,20 +1616,20 @@ def export_records(
             })
 
         # Add every zone or information point reading assessment for this receipt.
-        for pt in point_assessments:
+        for pt in information_point_assessments:
             ip_ref = {
-                "id": pt.point_id,
-                "title": pt.point_title,
+                "id": pt.information_point_id,
+                "title": pt.information_point_title,
                 "version": rec.receipt_format,
             }
-            eval_refs[pt.point_id] = ip_ref
-            enf_refs[pt.point_id] = ip_ref
+            eval_refs[pt.information_point_id] = ip_ref
+            enf_refs[pt.information_point_id] = ip_ref
 
             pt_ev = _register_evidence({
                 "id": f"ev-{pt.entry_id}-{rec.index}",
                 "type": f"prismpath.information.{pt.entry_id}",
                 "collected-at": action_start,
-                "description": f"{pt.point_title} reading carried in receipt {rec.index}",
+                "description": f"{pt.information_point_title} reading carried in receipt {rec.index}",
                 "payload": dict(pt.payload),
                 "source": {
                     "reference-id": source_ref_id,
@@ -1639,7 +1639,7 @@ def export_records(
             })
             pt_assess: Dict[str, Any] = {
                 "requirement": {
-                    "reference-id": pt.point_id,
+                    "reference-id": pt.information_point_id,
                     "entry-id": pt.requirement_id,
                 },
                 "plan": dict(plan_ref),
@@ -1655,11 +1655,11 @@ def export_records(
             if pt.result not in ("Not Run", "Unknown", "Not Applicable") or rec.timestamp_source in ("receipt.time", "receipt.time_us"):
                 pt_assess["start"] = action_start
 
-            _add_assessment(pt.point_id, pt.entry_id, pt.point_title, None, pt_assess)
+            _add_assessment(pt.information_point_id, pt.entry_id, pt.information_point_title, None, pt_assess)
             action_findings.append({
                 "result": pt.result,
                 "requirement": {
-                    "reference-id": pt.point_id,
+                    "reference-id": pt.information_point_id,
                     "entry-id": pt.requirement_id,
                 },
                 "plan": dict(plan_ref),
@@ -1669,7 +1669,7 @@ def export_records(
                 },
             })
 
-        disposition, exceptions, disp_note = _choose_disposition(rec, policy_result, point_assessments)
+        disposition, exceptions, disp_note = _choose_disposition(rec, policy_result, information_point_assessments)
         for exc in exceptions:
             ref_id = exc["reference-id"]
             if ref_id not in enf_refs:

@@ -128,12 +128,12 @@ def gw(tmp_path, monkeypatch):
     """A gateway PEP that committed the agent policy with the enrollment and the binding at seq 1, and holds the
     secret store."""
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
-    point = GatewayHome(tmp_path / "gateway", bound_ceiling=CEILING)
-    records = release(point, AGENT_POLICY, 1, EXTRA)
+    enforcement_point = GatewayHome(tmp_path / "gateway", bound_ceiling=CEILING)
+    records = release(enforcement_point, AGENT_POLICY, 1, EXTRA)
     assert records[-1].event == "committed", records
-    os.chmod(point.state_dir, 0o700)                  # a gateway home is the gateway user's alone, as `make_dir` makes it
-    secret_store.write(point.state_dir, SECRETS)
-    return point
+    os.chmod(enforcement_point.state_dir, 0o700)                  # a gateway home is the gateway user's alone, as `make_dir` makes it
+    secret_store.write(enforcement_point.state_dir, SECRETS)
+    return enforcement_point
 
 
 @pytest.fixture

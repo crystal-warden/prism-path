@@ -5,7 +5,7 @@ the model. Two reading fields, both supplied by the `parse` information point (`
 
   edit_kind             `comment` (the two parses are identical), `docstring` (identical once docstrings are dropped),
                         `annotation` (identical once annotations are dropped too), or `code`. Restrictive value `code`.
-                        The point reads `docstring` or `annotation` only when `behaviour_preserving` is also true for the
+                        The information point reads `docstring` or `annotation` only when `behaviour_preserving` is also true for the
                         edit (an annotation is evaluated, a docstring may be read), else `code`. Both facts read `code`
                         and false when any version has a coding line for an encoding but utf-8, or a byte order mark: Python honours a coding line when it imports the file
                         from bytes and a parse of the text does not, so `# coding: utf-7` hides code in a "comment".
@@ -399,7 +399,7 @@ def behaviour_preserving(old: str, new: str) -> Tuple[bool, str]:
     return False, "the syntax trees differ"
 
 
-# ------------------------------------------------------------------------------------------------ the point
+# ------------------------------------------------------------------------------------------------ the information point
 class ParseFacts:
     """The `parse` information point: `edit_kind` and `behaviour_preserving` of the change's edit. It reads no index
     and runs nothing. A change with no edit (one that could not be applied to the file), a file that is not Python,
@@ -431,7 +431,7 @@ class ParseFacts:
                 return self._none("the reading took longer than its budget")
             return Evidence({"edit_kind": kind, "behaviour_preserving": value}, frozenset(),
                             "" if value or why == "the syntax trees differ" else why, {"behaviour": why})
-        except Exception as exc:   # noqa: BLE001 - a point that fails says nothing, which is its restrictive value
+        except Exception as exc:   # noqa: BLE001 - an information point that fails says nothing, which is its restrictive value
             return self._none(f"the point failed ({type(exc).__name__})")
 
     def _none(self, why: str) -> Evidence:

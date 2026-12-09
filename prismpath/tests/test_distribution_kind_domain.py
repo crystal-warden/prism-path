@@ -35,16 +35,16 @@ HOSTS = canon.canon2_bytes(["api.example.com"])
 POLICY = Path(__file__).resolve().parents[1] / "agent" / "policy"
 
 
-def _read(point, signed):
-    return state_record.read(signed, point.key.public_raw)
+def _read(enforcement_point, signed):
+    return state_record.read(signed, enforcement_point.key.public_raw)
 
 
-def _quiet_floor(point, policy: bytes, seq: int = 1) -> list:
+def _quiet_floor(enforcement_point, policy: bytes, seq: int = 1) -> list:
     """IS3: the state records of an action floor over the fields of `policy` that allows nothing and no host, so it
     sits inside any ceiling over those fields and answers no request, sent to an `agent` point that names its own
     install keys before its first release."""
     bodies = {"policy.core": _dist.core_over(_dist.fields_of(policy)), "egress.hosts": canon.canon2_bytes([])}
-    return point.send(point.install_set(install.FLOOR, bodies, seq, widens=True))
+    return enforcement_point.send(enforcement_point.install_set(install.FLOOR, bodies, seq, widens=True))
 
 
 @pytest.fixture(autouse=True)
@@ -57,21 +57,21 @@ def _home(tmp_path, monkeypatch):
 
 # ------------------------------------------------------------------ case 322: P4, CL4, IS10 at every start
 
-def _reopen(point, domain=None) -> Pep:
-    """The point's PEP started again, built with the domain document `domain` when given (the adapter's own)."""
-    adapter = point.adapter()
+def _reopen(enforcement_point, domain=None) -> Pep:
+    """The enforcement point's PEP started again, built with the domain document `domain` when given (the adapter's own)."""
+    adapter = enforcement_point.adapter()
     if domain is not None:
         adapter.domain = domain
-    return Pep(str(point.state_dir), adapter, point.key, point.clock, has_clock=point.has_clock)
+    return Pep(str(enforcement_point.state_dir), adapter, enforcement_point.key, enforcement_point.clock, has_clock=enforcement_point.has_clock)
 
 
-def _drained(point, pep):
-    return [(one.event, one.cause) for one in (_read(point, data) for data in pep.drain())]
+def _drained(enforcement_point, pep):
+    return [(one.event, one.cause) for one in (_read(enforcement_point, data) for data in pep.drain())]
 
 
-def _entries(point, pep):
+def _entries(enforcement_point, pep):
     """(event, cause, install entry) of every record the PEP has made since the last drain."""
-    return [(one.event, one.cause, one.install) for one in (_read(point, data) for data in pep.drain())]
+    return [(one.event, one.cause, one.install) for one in (_read(enforcement_point, data) for data in pep.drain())]
 
 
 @pytest.mark.parametrize("make", [_dist.HostPep, _dist.MeshPep], ids=["host", "mesh"])
@@ -87,69 +87,69 @@ def test_case_322_a_pep_built_with_another_domain_holds_no_install_record_of_the
     and comes back only at a new `seq`, and one at 2 is applied. Built with the old domain once more they lose that
     record the same way."""
     from dataclasses import replace
-    point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2, install_seq=2)
-    fallback = {point.artifact: image(9)}
+    enforcement_point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2, install_seq=2)
+    fallback = {enforcement_point.artifact: image(9)}
     listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6), image(9)])}
-    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"   # IS3
-    assert point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1].event == "install-widened"
-    point.commit(image(5))
-    assert point.pep.active is not None
-    point.pep.installed.save(replace(point.pep.installed.record, answers=2, overrides=1))
-    again = _reopen(point)
-    assert all(event != "refused" for event, _cause, _entry in _entries(point, again))
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, listed, 1))[-1].event == "install-applied"   # IS3
+    assert enforcement_point.send(enforcement_point.install_set(FALLBACK, fallback, 1, widens=True))[-1].event == "install-widened"
+    enforcement_point.commit(image(5))
+    assert enforcement_point.pep.active is not None
+    enforcement_point.pep.installed.save(replace(enforcement_point.pep.installed.record, answers=2, overrides=1))
+    again = _reopen(enforcement_point)
+    assert all(event != "refused" for event, _cause, _entry in _entries(enforcement_point, again))
     assert again.installed.held(FALLBACK) is not None and not again.installed.record_lost
     other = b"another domain this PEP is built with"
-    point.pep = _reopen(point, other)
-    event, cause, entry = _entries(point, point.pep)[-1]
+    enforcement_point.pep = _reopen(enforcement_point, other)
+    event, cause, entry = _entries(enforcement_point, enforcement_point.pep)[-1]
     assert (event, cause) == ("refused", "dist:install-lost")
     assert (entry.install_id, entry.trust_seq, entry.answers, entry.overrides) == (bytes(16), 0, 2, 1)
-    installed = point.pep.installed
+    installed = enforcement_point.pep.installed
     assert installed.record_lost and installed.fallback is None and installed.held(FALLBACK) is None
     assert (installed.record.trust_seq, installed.record.seqs[FALLBACK]) == (2, 1)       # kept for IS6
-    assert point.pep.decide(lambda: "release")["basis"] == "release"
-    assert _read(point, point.stage(image(6), 2)).cause == "dist:install-lost"
+    assert enforcement_point.pep.decide(lambda: "release")["basis"] == "release"
+    assert _read(enforcement_point, enforcement_point.stage(image(6), 2)).cause == "dist:install-lost"
     with pytest.raises(PepRefused, match="trust-replay"):
-        point.pep.confirm(point.pep.provision(point.anchor(domain=H(other), seq=1)))
+        enforcement_point.pep.confirm(enforcement_point.pep.provision(enforcement_point.anchor(domain=H(other), seq=1)))
     with pytest.raises(PepRefused, match="another domain"):                  # an anchor with no install part
-        point.pep.confirm(point.pep.provision(point.anchor(keys=[])))
-    assert point.pep.installed.record_lost and point.pep.installed.record.domain != H(other)
-    record = _read(point, point.pep.confirm(point.pep.provision(point.anchor(domain=H(other)))))
+        enforcement_point.pep.confirm(enforcement_point.pep.provision(enforcement_point.anchor(keys=[])))
+    assert enforcement_point.pep.installed.record_lost and enforcement_point.pep.installed.record.domain != H(other)
+    record = _read(enforcement_point, enforcement_point.pep.confirm(enforcement_point.pep.provision(enforcement_point.anchor(domain=H(other)))))
     assert (record.install.answers, record.install.overrides) == (2, 1)
-    assert point.pep.installed.record.domain == H(other) and not point.pep.installed.record_lost
-    assert point.pep.installed.ceiling_lost                          # IS10: the ceiling it held comes back at a new seq
-    assert point.send(point.install_set(CEILING, listed, 2, widens=True))[-1].event == "install-widened"
-    assert point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1].cause == "dist:seq-replay"
-    assert point.pep.installed.fallback is None                      # IS6: a dropped set comes back at a new seq only
-    assert point.send(point.install_set(FALLBACK, fallback, 2, widens=True))[-1].event == "install-widened"
-    point.pep = _reopen(point, other)
-    assert all(event != "refused" for event, _cause, _entry in _entries(point, point.pep))
-    assert point.pep.installed.held(FALLBACK) is not None
-    point.pep = _reopen(point)
-    assert _entries(point, point.pep)[-1][:2] == ("refused", "dist:install-lost")
-    assert point.pep.installed.fallback is None
+    assert enforcement_point.pep.installed.record.domain == H(other) and not enforcement_point.pep.installed.record_lost
+    assert enforcement_point.pep.installed.ceiling_lost                          # IS10: the ceiling it held comes back at a new seq
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, listed, 2, widens=True))[-1].event == "install-widened"
+    assert enforcement_point.send(enforcement_point.install_set(FALLBACK, fallback, 1, widens=True))[-1].cause == "dist:seq-replay"
+    assert enforcement_point.pep.installed.fallback is None                      # IS6: a dropped set comes back at a new seq only
+    assert enforcement_point.send(enforcement_point.install_set(FALLBACK, fallback, 2, widens=True))[-1].event == "install-widened"
+    enforcement_point.pep = _reopen(enforcement_point, other)
+    assert all(event != "refused" for event, _cause, _entry in _entries(enforcement_point, enforcement_point.pep))
+    assert enforcement_point.pep.installed.held(FALLBACK) is not None
+    enforcement_point.pep = _reopen(enforcement_point)
+    assert _entries(enforcement_point, enforcement_point.pep)[-1][:2] == ("refused", "dist:install-lost")
+    assert enforcement_point.pep.installed.fallback is None
 
 
 def test_case_322_a_reader_of_an_agent_home_holds_the_record_to_the_domain_too(tmp_path, monkeypatch):
     """case_322: P4, CL4, the reader's half. A reader of an `agent` PEP's committed state in another process hands out
     the fallback policy while the record's domain is the one the agent kind is built with, and none once the kind is
     built with another category, as the PEP's own start then loses the record. The PEP holds a ceiling first."""
-    point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
+    enforcement_point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
     core = policy_source.read_image_bytes((POLICY / "agent_rules.core.json").read_bytes())
     ceiling = _dist.agent_bounds(_dist.fields_of(core))[0]
-    assert point.send(point.install_set(CEILING, ceiling, 1))[-1].event == "install-applied"
-    pairs = point.install_set(FALLBACK, {"policy.core": core, "egress.hosts": HOSTS}, 1, widens=True)
-    assert point.send(pairs)[-1].event == "install-widened"
-    assert read_committed_release(str(point.state_dir), "agent", NOW).basis == "fallback"
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, ceiling, 1))[-1].event == "install-applied"
+    pairs = enforcement_point.install_set(FALLBACK, {"policy.core": core, "egress.hosts": HOSTS}, 1, widens=True)
+    assert enforcement_point.send(pairs)[-1].event == "install-widened"
+    assert read_committed_release(str(enforcement_point.state_dir), "agent", NOW).basis == "fallback"
     monkeypatch.setitem(profile.KNOWN_CATEGORIES, "colour", ("red", "unknown"))
     with pytest.raises(Refused):
-        read_committed_release(str(point.state_dir), "agent", NOW)
-    assert ("refused", "dist:install-lost") in _drained(point, _reopen(point))
+        read_committed_release(str(enforcement_point.state_dir), "agent", NOW)
+    assert ("refused", "dist:install-lost") in _drained(enforcement_point, _reopen(enforcement_point))
 
 
 # ------------------------------------------------------------------ case 323: V11 in the kind's own domain
 
 CC_IMAGE = policy_source.compile_full(migration.CC_RULES).image
-OUTSIDE_POINT = policy_source.compile_full(migration.variant(
+OUTSIDE_INFORMATION_POINT_DOMAIN = policy_source.compile_full(migration.variant(
     "field.cc_certainty: category none|likely|certain|unknown|maybe\nfield.cc_engine_agreement: int min=0 max=63\n",
     'cc_certainty == "maybe"')).image
 
@@ -172,14 +172,14 @@ def _gateway_with(field: str, rule: str) -> bytes:
 
 def test_case_323_an_agent_pep_checks_a_policy_in_the_domain_its_kind_builds(tmp_path):
     """case_323: 9.4, V11, the agent half. An `agent` PEP is sent a `policy.core` that declares the Context Cloud
-    fields and reads `cc_certainty` at a value the point gives, and one that reads a value the point never gives.
-    The first is staged, since its kind builds the policy with the point its fields name, and the second is
+    fields and reads `cc_certainty` at a value the information point gives, and one that reads a value the information point never gives.
+    The first is staged, since its kind builds the policy with the information point its fields name, and the second is
     `policy:out-of-domain`. Both read the same under the classifier's domain alone, which knows no `cc_certainty`."""
-    point = _dist.AgentPep(tmp_path / "agent", bound_fields=_dist.fields_of(CC_IMAGE))
-    assert _read(point, point.stage(CC_IMAGE, 1)).event == "staged"
-    assert _read(point, point.stage(OUTSIDE_POINT, 2)).cause == "policy:out-of-domain"
+    enforcement_point = _dist.AgentPep(tmp_path / "agent", bound_fields=_dist.fields_of(CC_IMAGE))
+    assert _read(enforcement_point, enforcement_point.stage(CC_IMAGE, 1)).event == "staged"
+    assert _read(enforcement_point, enforcement_point.stage(OUTSIDE_INFORMATION_POINT_DOMAIN, 2)).cause == "policy:out-of-domain"
     from prismpath.kernel.decision import Policy
-    for body in (CC_IMAGE, OUTSIDE_POINT):
+    for body in (CC_IMAGE, OUTSIDE_INFORMATION_POINT_DOMAIN):
         Policy(body, profile.AGENT_DOMAIN)               # today's check of every kind, which let both through
 
 
@@ -190,14 +190,14 @@ def test_case_323_a_gateway_pep_checks_a_policy_in_the_classes_its_reading_gives
     since a gateway decides no request under a policy of other fields (`reading.fields_ok`)."""
     from prismpath.agent import dist_kind as agent_home
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
-    point = GatewayHome(tmp_path / "gateway")
-    assert point.release(DEMO, 1)[-1].event == "committed"
+    enforcement_point = GatewayHome(tmp_path / "gateway")
+    assert enforcement_point.release(DEMO, 1)[-1].event == "committed"
     outside = [_gateway_outside(), _gateway_with("tool", '-> allow: when tool == "teleport"'),
                _gateway_with("zone_name", '-> allow: when zone_name != "x"')]
     for seq, body in enumerate(outside, 2):
-        sent = point.release(body, seq)
+        sent = enforcement_point.release(body, seq)
         assert "policy:out-of-domain" in [one.cause for one in sent], seq
-        assert point.pep.active.seq == 1 and (point.pep.staged is None or "policy.core" not in point.pep.staged.held)
+        assert enforcement_point.pep.active.seq == 1 and (enforcement_point.pep.staged is None or "policy.core" not in enforcement_point.pep.staged.held)
 
 
 # ------------------------------------------------------------------ case 324: CL4 at the sealing tool and the controller
@@ -247,8 +247,8 @@ def test_case_324_the_sealing_tool_holds_a_policy_to_the_grammar_of_the_held_cei
     category an `agent` PEP is not built with, and a fallback policy under the held ceiling that adds a field. Each
     outside the grammar is `policy:out-of-domain` with nothing written, and the others are sealed."""
     from prismpath import cli
-    point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
-    ceiling = _write_set(tmp_path / "ceiling", point.install_set(CEILING, {"policy.core": INSIDE, "egress.hosts": HOSTS}))
+    enforcement_point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
+    ceiling = _write_set(tmp_path / "ceiling", enforcement_point.install_set(CEILING, {"policy.core": INSIDE, "egress.hosts": HOSTS}))
     signers = [GEN.test_key("A")]
     with pytest.raises(Refused) as refused:
         sealing.seal_release("policy.core", ADDED, stream=STREAM, seq=1, targets=["agent"], signers=signers,
@@ -285,23 +285,23 @@ def test_case_324_the_controller_holds_a_policy_to_the_grammar_of_the_ceiling_it
     first is `policy:out-of-domain` with nothing stored, and the second is stored. A controller with no ceiling
     stores the first."""
     clock = _dist.Clock()
-    point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2, clock=clock)
+    enforcement_point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2, clock=clock)
     controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=clock)
-    controller.add_anchor(point.anchor())
-    controller.enroll(point.key.public_raw, "agent", STREAM, "fleet", install_envelopes=point.handed(controller))
-    ceiling = point.install_set(CEILING, {"policy.core": INSIDE, "egress.hosts": HOSTS})
+    controller.add_anchor(enforcement_point.anchor())
+    controller.enroll(enforcement_point.key.public_raw, "agent", STREAM, "fleet", install_envelopes=enforcement_point.handed(controller))
+    ceiling = enforcement_point.install_set(CEILING, {"policy.core": INSIDE, "egress.hosts": HOSTS})
     for sealed, body in ceiling:
         controller.put(sealed, body)
     assert controller.offered_set(STREAM, CEILING) is not None
     before = set(controller.stored)
     with pytest.raises(Refused) as refused:
-        controller.put(point.seal(ADDED, 1, widens=True), ADDED)
+        controller.put(enforcement_point.seal(ADDED, 1, widens=True), ADDED)
     assert refused.value.cause == "policy:out-of-domain" and set(controller.stored) == before
-    stored = controller.put(point.seal(INSIDE, 1, widens=True), INSIDE)
+    stored = controller.put(enforcement_point.seal(INSIDE, 1, widens=True), INSIDE)
     assert stored.envelope_id in controller.stored
     bare = Controller(str(tmp_path / "bare"), _dist.instance_key("C"), clock=clock)
-    bare.add_anchor(point.anchor())
-    assert bare.put(point.seal(ADDED, 1, widens=True), ADDED).envelope_id in bare.stored
+    bare.add_anchor(enforcement_point.anchor())
+    assert bare.put(enforcement_point.seal(ADDED, 1, widens=True), ADDED).envelope_id in bare.stored
 
 
 # ------------------------------------------------------------------ case 325: category evidence, sealed and followed
@@ -313,7 +313,7 @@ def test_case_325_a_release_with_category_evidence_fields_is_sealed_for_and_foll
     states those fields applies it and stages the release under it."""
     keys = policy_pack.keygen(str(tmp_path / "keys"))
     owner = keys.get("private", keys.get("priv")), keys.get("public", keys.get("pub"))
-    path = migration.write_manifest(tmp_path / "src", rules=migration.CC_RULES, sign_with=owner, points="contextcloud")
+    path = migration.write_manifest(tmp_path / "src", rules=migration.CC_RULES, sign_with=owner, information_points="contextcloud")
     done = manifest_cli.examine(str(path), [owner[1]])
     assert done.findings == [] and done.release is not None, done.findings
     sealed = sealing.seal_manifest(done.release, migration.SIGNERS)
@@ -333,11 +333,11 @@ def test_case_325_a_release_with_category_evidence_fields_is_sealed_for_and_foll
     policy, _store = commands.load_checked(home.state_dir)
     assert policy.image == bodies["policy.core"].body and "cc_certainty" in policy.domain.categories
     # under a ceiling that states the Context Cloud fields
-    point = _dist.AgentPep(tmp_path / "capped", install_keys=KEYS, install_threshold=2)
-    assert point.send(point.install_set(CEILING, {"policy.core": CC_IMAGE, "egress.hosts": HOSTS}))[-1].event \
+    enforcement_point = _dist.AgentPep(tmp_path / "capped", install_keys=KEYS, install_threshold=2)
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, {"policy.core": CC_IMAGE, "egress.hosts": HOSTS}))[-1].event \
         == "install-applied"
-    assert _quiet_floor(point, CC_IMAGE)[-1].event == "install-widened"
-    assert _read(point, point.stage(CC_IMAGE, 1)).event == "staged"
+    assert _quiet_floor(enforcement_point, CC_IMAGE)[-1].event == "install-widened"
+    assert _read(enforcement_point, enforcement_point.stage(CC_IMAGE, 1)).event == "staged"
     capped = _dist.AgentPep(tmp_path / "unstated", install_keys=KEYS, install_threshold=2)
     plain = policy_source.compile_full(migration.DEFAULT_RULES).image
     assert capped.send(capped.install_set(CEILING, {"policy.core": plain, "egress.hosts": HOSTS}))[-1].event \
@@ -362,15 +362,15 @@ def test_case_322_the_agent_hook_and_proxies_ask_no_floor_of_another_domain(tmp_
     monkeypatch.setattr(commands.sys, "platform", "linux")
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
     home_dir = commands.config_dir()
-    point = HomePep(home_dir, install_keys=KEYS, install_threshold=2)
+    enforcement_point = HomePep(home_dir, install_keys=KEYS, install_threshold=2)
     release = _with_rules(NO_READS, {"target": "refuse_104", "when": ["cmp", "tool", "==", ["str", "list_dir"]]})
-    assert _ceiling(point)[-1].event == "install-applied"            # IS3: both bounds before the release
+    assert _ceiling(enforcement_point)[-1].event == "install-applied"            # IS3: both bounds before the release
     floor = _floor_core('-> allow: when tool == "read_file" and path_scope == "workspace"',
                         '-> allow: when tool == "read_file" and path_scope == "outside"')
     hosts = canon.canon2_bytes(["floor.example.com"])
-    assert point.send(point.install_set(install.FLOOR, {"policy.core": floor, "egress.hosts": hosts}, 1,
+    assert enforcement_point.send(enforcement_point.install_set(install.FLOOR, {"policy.core": floor, "egress.hosts": hosts}, 1,
                                         widens=True))[-1].event == "install-widened"
-    assert point.release(release, 1)[-1].event == "committed"
+    assert enforcement_point.release(release, 1)[-1].event == "committed"
     project = tmp_path / "project"
     project.mkdir()
     (project / "a.txt").write_text("x\n")
@@ -388,7 +388,7 @@ def test_case_322_the_agent_hook_and_proxies_ask_no_floor_of_another_domain(tmp_
     assert agent_home.ask_floor(home_dir, {"reading": reading}) is not None
     written = receipts.read_bytes().count(b"\n")
     monkeypatch.setitem(profile.KNOWN_CATEGORIES, "colour", ("red", "unknown"))
-    assert ("refused", "dist:install-lost") in _drained(point, _reopen(point))
+    assert ("refused", "dist:install-lost") in _drained(enforcement_point, _reopen(enforcement_point))
     request["session_id"] = "s2"
     assert commands.hook(json.dumps(request).encode(), environ)["hookSpecificOutput"]["permissionDecision"] != "allow"
     assert agent_home.floor_image(home_dir) is None and agent_home.floor_hosts(home_dir) == ()
@@ -401,14 +401,14 @@ def test_case_322_an_xdp_edge_loads_no_floor_of_another_domain(tmp_path):
     for another layout, so another domain, its start reports `dist:install-lost` and the edge's floor reader finds no
     floor to load."""
     from prismpath.tests.test_distribution_xdp import FLOOR_CORE, FLOOR_DESTS, INSTALL, EdgePep, _set, ceiling
-    point = EdgePep(tmp_path / "edge", **INSTALL)
-    assert point.send(ceiling(point))[-1].event == "install-applied"          # IS3: a floor alone loads nothing
-    assert point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS))[-1].event == "install-widened"
-    assert point.adapter()._floor() is not None
-    other = point.adapter()
+    enforcement_point = EdgePep(tmp_path / "edge", **INSTALL)
+    assert enforcement_point.send(ceiling(enforcement_point))[-1].event == "install-applied"          # IS3: a floor alone loads nothing
+    assert enforcement_point.send(_set(enforcement_point, "install.floor", FLOOR_CORE, FLOOR_DESTS))[-1].event == "install-widened"
+    assert enforcement_point.adapter()._floor() is not None
+    other = enforcement_point.adapter()
     other.domain = b"an edge built for another layout"
     assert other._floor() is None
-    assert ("refused", "dist:install-lost") in _drained(point, _reopen(point, other.domain))
+    assert ("refused", "dist:install-lost") in _drained(enforcement_point, _reopen(enforcement_point, other.domain))
 
 
 EVIDENCE = {**STATED, "cc_certainty": "category none|likely|certain|unknown", "cc_engine_agreement": "int min=0 max=63"}
@@ -418,7 +418,7 @@ EV_TIGHTER = _core_of(EVIDENCE, LIST, WRITE + ' and cc_certainty == "none" and z
 EV_LOOSER = _core_of(EVIDENCE, LIST, WRITE + ' and cc_certainty in ["none", "likely", "certain"]')
 
 
-def test_case_325_releases_that_read_evidence_fields_are_compared_in_the_points_domain(tmp_path):
+def test_case_325_releases_that_read_evidence_fields_are_compared_in_the_information_points_domain(tmp_path):
     """case_325: 9.4, W1, CL1, CL4. The comparator walks two images that read `cc_certainty` in the domain of the
     Context Cloud point: one that allows a write only where `zone_reach` is also `none` is not larger, and one that
     allows it at `likely` too is larger. Under a ceiling that states the evidence fields, the tighter release is staged
@@ -427,12 +427,12 @@ def test_case_325_releases_that_read_evidence_fields_are_compared_in_the_points_
     from prismpath.distribution import widening
     assert widening.compare_policies(EV, EV_TIGHTER) == widening.NOT_LARGER
     assert widening.compare_policies(EV, EV_LOOSER) == widening.LARGER
-    point = _dist.AgentPep(tmp_path / "capped", install_keys=KEYS, install_threshold=2)
-    assert point.send(point.install_set(CEILING, {"policy.core": EV, "egress.hosts": HOSTS}))[-1].event \
+    enforcement_point = _dist.AgentPep(tmp_path / "capped", install_keys=KEYS, install_threshold=2)
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, {"policy.core": EV, "egress.hosts": HOSTS}))[-1].event \
         == "install-applied"
-    assert _quiet_floor(point, EV)[-1].event == "install-widened"
-    assert _read(point, point.stage(EV_TIGHTER, 1)).event == "staged"
-    assert _read(point, point.stage(EV_LOOSER, 2)).cause == "dist:above-ceiling"
+    assert _quiet_floor(enforcement_point, EV)[-1].event == "install-widened"
+    assert _read(enforcement_point, enforcement_point.stage(EV_TIGHTER, 1)).event == "staged"
+    assert _read(enforcement_point, enforcement_point.stage(EV_LOOSER, 2)).cause == "dist:above-ceiling"
     free = _dist.AgentPep(tmp_path / "free", bound_fields=_dist.fields_of(EV))
     assert _read(free, free.commit(EV, 1)).event == "committed"
     assert _read(free, free.stage(EV_TIGHTER, 2, widens=False)).event == "staged"
@@ -449,8 +449,8 @@ def test_case_324_a_release_sealed_from_a_manifest_is_held_to_the_ceiling_at_the
     from prismpath import cli
     keys = policy_pack.keygen(str(tmp_path / "keys"))
     owner = keys.get("private", keys.get("priv")), keys.get("public", keys.get("pub"))
-    point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
-    ceiling = _write_set(tmp_path / "ceiling", point.install_set(CEILING, {"policy.core": CC_IMAGE,
+    enforcement_point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
+    ceiling = _write_set(tmp_path / "ceiling", enforcement_point.install_set(CEILING, {"policy.core": CC_IMAGE,
                                                                              "egress.hosts": HOSTS}))
     signer = _keys(tmp_path)["A"]
     cc = migration.CC_FIELDS
@@ -458,8 +458,8 @@ def test_case_324_a_release_sealed_from_a_manifest_is_held_to_the_ceiling_at_the
              "added": (migration.variant(cc + "field.touches_protected: bool\n", 'cc_certainty == "none"'),
                        "cc_graph | contextcloud"),
              "looser": (migration.variant(cc, 'cc_certainty in ["none", "likely", "certain"]'), "contextcloud")}
-    for seq, (name, (text, points)) in enumerate(rules.items(), 1):
-        path = migration.write_manifest(tmp_path / name, rules=text, seq=seq, sign_with=owner, points=points,
+    for seq, (name, (text, information_points)) in enumerate(rules.items(), 1):
+        path = migration.write_manifest(tmp_path / name, rules=text, seq=seq, sign_with=owner, information_points=information_points,
                                         side={"egress_hosts": HOSTS})
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
@@ -485,22 +485,22 @@ def test_case_322_a_ceiling_is_lost_across_a_domain_change_and_comes_back_only_a
     which a release inside it stages and a start reports nothing refused. A ceiling is never withdrawn (IS6), so a
     PEP sent the empty set of its ceiling before the change refuses it with `dist:bad-format`, still holds the
     ceiling and loses it in the change as the first did."""
-    point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
+    enforcement_point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
     listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6)])}
-    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
-    point.commit(image(5))
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    enforcement_point.commit(image(5))
     other = b"another domain this PEP is built with"
-    point.pep = _reopen(point, other)
-    assert point.pep.installed.ceiling_lost and _read(point, point.stage(image(6), 2)).cause == "dist:install-lost"
-    point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
-    assert _read(point, point.stage(image(6), 2)).cause == "dist:install-lost"
+    enforcement_point.pep = _reopen(enforcement_point, other)
+    assert enforcement_point.pep.installed.ceiling_lost and _read(enforcement_point, enforcement_point.stage(image(6), 2)).cause == "dist:install-lost"
+    enforcement_point.pep.confirm(enforcement_point.pep.provision(enforcement_point.anchor(domain=H(other))))
+    assert _read(enforcement_point, enforcement_point.stage(image(6), 2)).cause == "dist:install-lost"
     policy = H(install.ceiling_body([image(5), image(6)]))
-    assert point.send(point.install_set(CEILING, listed, 2, widens=False, replaces=policy))[-1].cause \
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, listed, 2, widens=False, replaces=policy))[-1].cause \
         == "dist:widening-unsigned"
-    assert point.send(point.install_set(CEILING, listed, 2, widens=True))[-1].event == "install-widened"
-    assert _read(point, point.stage(image(6), 2)).event == "staged"
-    point.pep = _reopen(point, other)
-    assert all(event != "refused" for event, _cause, _entry in _entries(point, point.pep))
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, listed, 2, widens=True))[-1].event == "install-widened"
+    assert _read(enforcement_point, enforcement_point.stage(image(6), 2)).event == "staged"
+    enforcement_point.pep = _reopen(enforcement_point, other)
+    assert all(event != "refused" for event, _cause, _entry in _entries(enforcement_point, enforcement_point.pep))
     emptied = make(tmp_path / "emptied", install_keys=KEYS, install_threshold=2)
     assert emptied.send(emptied.install_set(CEILING, listed, 1))[-1].event == "install-applied"
     held = emptied.pep.installed.held(CEILING).policy_sha256
@@ -522,31 +522,31 @@ def test_case_322_a_lost_ceiling_stays_lost_through_every_later_domain_change(tm
     and a release of a third is `dist:above-ceiling`. Through two domain changes, each provisioned and restarted, and
     through one domain change after the ceiling's blobs were lost, the ceiling stays lost and that release is
     `dist:install-lost` every time, until a ceiling at a new `seq` arrives, under which it is `dist:above-ceiling`."""
-    point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
+    enforcement_point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
     listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6)])}
-    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
-    assert _read(point, point.stage(image(8), 1)).cause == "dist:above-ceiling"
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    assert _read(enforcement_point, enforcement_point.stage(image(8), 1)).cause == "dist:above-ceiling"
     changes = 2
     if how == "blobs_lost_then_domain_change":
         import shutil
         for name in ("install", "install-copy"):
-            shutil.rmtree(point.state_dir / "dist" / name / "blobs", ignore_errors=True)
-        point.pep = _reopen(point)
-        assert point.pep.installed.ceiling_lost
+            shutil.rmtree(enforcement_point.state_dir / "dist" / name / "blobs", ignore_errors=True)
+        enforcement_point.pep = _reopen(enforcement_point)
+        assert enforcement_point.pep.installed.ceiling_lost
         changes = 1
     for n in range(1, changes + 1):
         other = f"another domain, number {n}".encode()
-        point.pep = _reopen(point, other)
-        assert point.pep.installed.ceiling_lost
-        assert _read(point, point.stage(image(8), 1)).cause == "dist:install-lost"
-        point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
-        assert point.pep.installed.ceiling_lost
-        assert _read(point, point.stage(image(8), 1)).cause == "dist:install-lost"
-        point.pep = _reopen(point, other)
-        assert point.pep.installed.ceiling_lost
-        assert _read(point, point.stage(image(8), 1)).cause == "dist:install-lost"
-    assert point.send(point.install_set(CEILING, listed, 2, widens=True))[-1].event == "install-widened"
-    assert _read(point, point.stage(image(8), 1)).cause == "dist:above-ceiling"
+        enforcement_point.pep = _reopen(enforcement_point, other)
+        assert enforcement_point.pep.installed.ceiling_lost
+        assert _read(enforcement_point, enforcement_point.stage(image(8), 1)).cause == "dist:install-lost"
+        enforcement_point.pep.confirm(enforcement_point.pep.provision(enforcement_point.anchor(domain=H(other))))
+        assert enforcement_point.pep.installed.ceiling_lost
+        assert _read(enforcement_point, enforcement_point.stage(image(8), 1)).cause == "dist:install-lost"
+        enforcement_point.pep = _reopen(enforcement_point, other)
+        assert enforcement_point.pep.installed.ceiling_lost
+        assert _read(enforcement_point, enforcement_point.stage(image(8), 1)).cause == "dist:install-lost"
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, listed, 2, widens=True))[-1].event == "install-widened"
+    assert _read(enforcement_point, enforcement_point.stage(image(8), 1)).cause == "dist:above-ceiling"
 
 
 @pytest.mark.parametrize("cut", ["crash_before_the_record", "crash_after_the_record", "unwritable"])
@@ -558,17 +558,17 @@ def test_case_322_a_provisioning_cut_after_a_domain_change_never_brings_an_old_s
     the old domain is held, staged or decides. The PEP holds the ceiling first, and the staged statement is a
     renewal of it at the next `seq`."""
     import os
-    point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
-    assert point.send(point.install_set(CEILING, {"policy.core": INSIDE, "egress.hosts": HOSTS}, 1))[-1].event \
+    enforcement_point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, {"policy.core": INSIDE, "egress.hosts": HOSTS}, 1))[-1].event \
         == "install-applied"
-    assert point.send(point.install_set(FALLBACK, {"policy.core": INSIDE, "egress.hosts": HOSTS}, 1,
+    assert enforcement_point.send(enforcement_point.install_set(FALLBACK, {"policy.core": INSIDE, "egress.hosts": HOSTS}, 1,
                                         widens=True))[-1].event == "install-widened"
-    first = point.install_set(CEILING, {"policy.core": INSIDE, "egress.hosts": HOSTS}, 2, widens=False,
+    first = enforcement_point.install_set(CEILING, {"policy.core": INSIDE, "egress.hosts": HOSTS}, 2, widens=False,
                               replaces=H(INSIDE))[0]
-    assert point.send([first])[-1].event == "staged" and point.pep.installed.staged
+    assert enforcement_point.send([first])[-1].event == "staged" and enforcement_point.pep.installed.staged
     other = b"another domain this PEP is built with"
-    point.pep = _reopen(point, other)
-    blobs = [point.state_dir / "dist" / "install" / "blobs", point.state_dir / "dist" / "install-copy" / "blobs"]
+    enforcement_point.pep = _reopen(enforcement_point, other)
+    blobs = [enforcement_point.state_dir / "dist" / "install" / "blobs", enforcement_point.state_dir / "dist" / "install-copy" / "blobs"]
     if cut.startswith("crash"):
         def crash(self, *args, **kwargs):
             raise RuntimeError("the power is lost here")
@@ -576,19 +576,19 @@ def test_case_322_a_provisioning_cut_after_a_domain_change_never_brings_an_old_s
         with monkeypatch.context() as patched:
             patched.setattr(install.Installed, "save" if cut == "crash_before_the_record" else "keep", crash)
             with pytest.raises(RuntimeError):
-                point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
+                enforcement_point.pep.confirm(enforcement_point.pep.provision(enforcement_point.anchor(domain=H(other))))
     else:
         for one in blobs:
             if one.is_dir():
                 os.chmod(one, 0o500)
         try:
-            point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
+            enforcement_point.pep.confirm(enforcement_point.pep.provision(enforcement_point.anchor(domain=H(other))))
         finally:
             for one in blobs:
                 if one.is_dir():
                     os.chmod(one, 0o700)
-    again = _reopen(point, other)
-    events = _drained(point, again)
+    again = _reopen(enforcement_point, other)
+    events = _drained(enforcement_point, again)
     assert again.installed.fallback is None and again.installed.held(FALLBACK) is None
     assert again.installed.staged == {}
     assert not again.fallback_decides() and ("fallback", "dist:fallback") not in events
@@ -602,8 +602,8 @@ def test_case_324_a_manifest_release_is_held_whole_to_the_ceiling_it_is_sealed_u
     owner = keys.get("private", keys.get("priv")), keys.get("public", keys.get("pub"))
     plain = policy_source.compile_full(migration.DEFAULT_RULES).image
     zones = migration.zone_body("billing")
-    point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
-    ceiling = _write_set(tmp_path / "ceiling", point.install_set(
+    enforcement_point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
+    ceiling = _write_set(tmp_path / "ceiling", enforcement_point.install_set(
         CEILING, {"policy.core": plain, "egress.hosts": HOSTS, "agent.zones": zones}))
     bare = manifest_cli.examine(str(migration.write_manifest(tmp_path / "bare", sign_with=owner,
                                                              side={"egress_hosts": HOSTS})), [owner[1]])
@@ -624,22 +624,22 @@ def test_case_322_a_cut_before_the_new_record_leaves_the_old_build_the_record_it
     fallback policy, restarts built with another domain, which forgets both sets on disk, and its provisioning is cut
     before the new record is written. The old build then starts and reads the record that start wrote: it reads, holds
     neither set and keeps the ceiling lost, and the start reports it with `dist:install-lost`."""
-    point = _dist.HostPep(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
+    enforcement_point = _dist.HostPep(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
     listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(9)])}
-    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
-    assert point.send(point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True))[-1].event \
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    assert enforcement_point.send(enforcement_point.install_set(FALLBACK, {enforcement_point.artifact: image(9)}, 1, widens=True))[-1].event \
         == "install-widened"
     other = b"another domain this PEP is built with"
-    point.pep = _reopen(point, other)
+    enforcement_point.pep = _reopen(enforcement_point, other)
 
     def crash(self, *args, **kwargs):
         raise RuntimeError("the power is lost before the new record is written")
     with monkeypatch.context() as patched:
         patched.setattr(install.Installed, "save", crash)
         with pytest.raises(RuntimeError):
-            point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
-    old = _reopen(point)
-    assert ("refused", "dist:install-lost") in _drained(point, old)
+            enforcement_point.pep.confirm(enforcement_point.pep.provision(enforcement_point.anchor(domain=H(other))))
+    old = _reopen(enforcement_point)
+    assert ("refused", "dist:install-lost") in _drained(enforcement_point, old)
     assert old.installed.held(CEILING) is None and old.installed.held(FALLBACK) is None
     assert not old.installed.record_lost and old.installed.ceiling_lost
 
@@ -653,31 +653,31 @@ def test_case_353_a_start_back_in_the_records_domain_reads_no_dropped_set(tmp_pa
     keeps it lost through a further start. The sequences stay, so the old ceiling at its `seq` is `dist:seq-replay`,
     the old fallback policy and a release outside the ceiling are `dist:install-lost` while it is lost, and a ceiling
     at a new `seq` comes back as a widening, after which the old fallback policy is `dist:seq-replay`."""
-    point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
-    fallback = {point.artifact: image(9)}
+    enforcement_point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
+    fallback = {enforcement_point.artifact: image(9)}
     listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6), image(9)])}
-    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
-    assert point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1].event == "install-widened"
-    point.commit(image(5))
-    floors = dict(point.pep.installed.witness.floors)
-    point.pep = _reopen(point, b"another domain this PEP is built with")
-    assert ("refused", "dist:install-lost") in _drained(point, point.pep)
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    assert enforcement_point.send(enforcement_point.install_set(FALLBACK, fallback, 1, widens=True))[-1].event == "install-widened"
+    enforcement_point.commit(image(5))
+    floors = dict(enforcement_point.pep.installed.witness.floors)
+    enforcement_point.pep = _reopen(enforcement_point, b"another domain this PEP is built with")
+    assert ("refused", "dist:install-lost") in _drained(enforcement_point, enforcement_point.pep)
     for _start in range(2):
-        point.pep = _reopen(point)
-        reported = [(one.event, one.cause, one.install.subject) for one in (_read(point, data)
-                                                                            for data in point.pep.drain())]
+        enforcement_point.pep = _reopen(enforcement_point)
+        reported = [(one.event, one.cause, one.install.subject) for one in (_read(enforcement_point, data)
+                                                                            for data in enforcement_point.pep.drain())]
         assert ("refused", "dist:install-lost", CEILING) in reported
-        installed = point.pep.installed
+        installed = enforcement_point.pep.installed
         assert not installed.record_lost and installed.ceiling_lost
         assert installed.held(CEILING) is None and installed.held(FALLBACK) is None
         assert (installed.record.seqs[CEILING], installed.record.seqs[FALLBACK]) == (1, 1)
         assert dict(installed.witness.floors) == floors
-        assert point.pep.decide(lambda: "release")["basis"] == "release"
-    assert point.send(point.install_set(CEILING, listed, 1))[-1].cause == "dist:seq-replay"
-    assert point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1].cause == "dist:install-lost"
-    assert _read(point, point.stage(image(7), 2)).cause == "dist:install-lost"
-    assert point.send(point.install_set(CEILING, listed, 2, widens=True))[-1].event == "install-widened"
-    assert point.send(point.install_set(FALLBACK, fallback, 1, widens=True))[-1].cause == "dist:seq-replay"
+        assert enforcement_point.pep.decide(lambda: "release")["basis"] == "release"
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, listed, 1))[-1].cause == "dist:seq-replay"
+    assert enforcement_point.send(enforcement_point.install_set(FALLBACK, fallback, 1, widens=True))[-1].cause == "dist:install-lost"
+    assert _read(enforcement_point, enforcement_point.stage(image(7), 2)).cause == "dist:install-lost"
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, listed, 2, widens=True))[-1].event == "install-widened"
+    assert enforcement_point.send(enforcement_point.install_set(FALLBACK, fallback, 1, widens=True))[-1].cause == "dist:seq-replay"
 
 
 def _state_bytes(root) -> dict:
@@ -703,13 +703,13 @@ def test_case_353_pep_status_with_the_wrong_kind_or_qualification_leaves_the_sta
     from prismpath import cli
     from prismpath.distribution import cli as dist_cli
     assert dist_cli.STARTS == ("poll",)
-    point = _dist.HostPep(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
+    enforcement_point = _dist.HostPep(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
     listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6), image(9)])}
-    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
-    assert point.send(point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True))[-1].event \
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    assert enforcement_point.send(enforcement_point.install_set(FALLBACK, {enforcement_point.artifact: image(9)}, 1, widens=True))[-1].event \
         == "install-widened"
-    point.commit(image(5))
-    state = str(point.state_dir)
+    enforcement_point.commit(image(5))
+    state = str(enforcement_point.state_dir)
     key = tmp_path / "instance.pem"
     key.write_bytes(GEN.test_key("I").private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
     key.chmod(0o600)
@@ -730,8 +730,8 @@ def test_case_353_pep_status_with_the_wrong_kind_or_qualification_leaves_the_sta
         assert _state_bytes(state) == before, extra
     assert code == 0 and json.loads(printed.out)["install"]["record_lost"]
     run("rollback", "--qualification", str(wrong))
-    pep = _reopen(point)
-    assert all(event != "refused" for event, _cause in _drained(point, pep))
+    pep = _reopen(enforcement_point)
+    assert all(event != "refused" for event, _cause in _drained(enforcement_point, pep))
     assert pep.installed.held(CEILING) is not None and pep.installed.held(FALLBACK) is not None
     assert not pep.installed.ceiling_lost and not pep.installed.record_lost
 
@@ -743,18 +743,18 @@ def test_case_353_a_start_in_another_domain_that_is_refused_forgets_nothing(tmp_
     the install record is opened. The start built with the PEP's own domain then holds both sets with nothing lost.
     A `host` PEP has no HOLD setting and is refused before it reads anything, which holds the same."""
     from prismpath.distribution.pep import HOLD
-    point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
+    enforcement_point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2)
     listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(6), image(9)])}
-    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
-    assert point.send(point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True))[-1].event \
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    assert enforcement_point.send(enforcement_point.install_set(FALLBACK, {enforcement_point.artifact: image(9)}, 1, widens=True))[-1].event \
         == "install-widened"
-    adapter = point.adapter()
+    adapter = enforcement_point.adapter()
     adapter.domain = b"another domain this PEP is built with"
-    before = _state_bytes(point.state_dir / "dist" / "install")
+    before = _state_bytes(enforcement_point.state_dir / "dist" / "install")
     with pytest.raises(PepRefused):
-        Pep(str(point.state_dir), adapter, point.key, point.clock, has_clock=point.has_clock, expiry_response=HOLD)
-    assert _state_bytes(point.state_dir / "dist" / "install") == before
-    pep = _reopen(point)
+        Pep(str(enforcement_point.state_dir), adapter, enforcement_point.key, enforcement_point.clock, has_clock=enforcement_point.has_clock, expiry_response=HOLD)
+    assert _state_bytes(enforcement_point.state_dir / "dist" / "install") == before
+    pep = _reopen(enforcement_point)
     assert pep.installed.held(CEILING) is not None and pep.installed.held(FALLBACK) is not None
     assert not pep.installed.ceiling_lost
 
@@ -765,7 +765,7 @@ def test_case_322_a_ceiling_mark_that_failed_to_write_is_written_again(tmp_path,
     marks.json fails once, and the apply raises. The ceiling sent again is applied, and the mark is on disk. Built with
     another domain and provisioned, the PEP keeps the ceiling lost, and a release outside it is `dist:install-lost`."""
     import os
-    point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2, install_seq=2)
+    enforcement_point = make(tmp_path / "pep", install_keys=KEYS, install_threshold=2, install_seq=2)
     listed = {kinds.POLICY_LIST: install.ceiling_body([image(5), image(7)])}
     real = os.replace
     failed = []
@@ -778,38 +778,38 @@ def test_case_322_a_ceiling_mark_that_failed_to_write_is_written_again(tmp_path,
     with monkeypatch.context() as patched:
         patched.setattr(os, "replace", once)
         with pytest.raises(OSError):
-            point.send(point.install_set(CEILING, listed, 1))
+            enforcement_point.send(enforcement_point.install_set(CEILING, listed, 1))
     assert failed
-    assert point.send(point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
-    assert install.read_marks(point.pep.installed.dist)[0]["ceiling"]
-    assert _read(point, point.stage(image(6), 1)).cause == "dist:above-ceiling"
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, listed, 1))[-1].event == "install-applied"
+    assert install.read_marks(enforcement_point.pep.installed.dist)[0]["ceiling"]
+    assert _read(enforcement_point, enforcement_point.stage(image(6), 1)).cause == "dist:above-ceiling"
     other = b"another domain"
-    point.pep = _reopen(point, other)
-    point.pep.confirm(point.pep.provision(point.anchor(domain=H(other))))
-    assert point.pep.installed.ceiling_lost
-    assert _read(point, point.stage(image(6), 1)).cause == "dist:install-lost"
-    point.pep = _reopen(point, other)
-    assert point.pep.installed.ceiling_lost
+    enforcement_point.pep = _reopen(enforcement_point, other)
+    enforcement_point.pep.confirm(enforcement_point.pep.provision(enforcement_point.anchor(domain=H(other))))
+    assert enforcement_point.pep.installed.ceiling_lost
+    assert _read(enforcement_point, enforcement_point.stage(image(6), 1)).cause == "dist:install-lost"
+    enforcement_point.pep = _reopen(enforcement_point, other)
+    assert enforcement_point.pep.installed.ceiling_lost
 
 
 def test_case_322_a_domain_change_holds_every_old_domain_set_as_lost_together(tmp_path):
     """case_322: a single PEP holding a ceiling, a fallback policy and an action floor loses every old domain set
     together after a domain change, reporting `dist:install-lost`."""
     from prismpath.tests.test_distribution_agent_home import _floor_core
-    point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
+    enforcement_point = _dist.AgentPep(tmp_path / "agent", install_keys=KEYS, install_threshold=2)
     policy_body = _floor_core('-> allow: when tool == "read_file" and path_scope == "workspace"')
-    assert point.send(point.install_set(CEILING, {"policy.core": policy_body, "egress.hosts": HOSTS}, 1))[-1].event \
+    assert enforcement_point.send(enforcement_point.install_set(CEILING, {"policy.core": policy_body, "egress.hosts": HOSTS}, 1))[-1].event \
         == "install-applied"
-    assert point.send(point.install_set(FALLBACK, {"policy.core": policy_body, "egress.hosts": HOSTS}, 1,
+    assert enforcement_point.send(enforcement_point.install_set(FALLBACK, {"policy.core": policy_body, "egress.hosts": HOSTS}, 1,
                                         widens=True))[-1].event == "install-widened"
-    assert point.send(point.install_set(install.FLOOR, {"policy.core": policy_body, "egress.hosts": HOSTS}, 1,
+    assert enforcement_point.send(enforcement_point.install_set(install.FLOOR, {"policy.core": policy_body, "egress.hosts": HOSTS}, 1,
                                         widens=True))[-1].event == "install-widened"
-    assert all(point.pep.installed.held(kind) is not None for kind in (CEILING, FALLBACK, install.FLOOR))
+    assert all(enforcement_point.pep.installed.held(kind) is not None for kind in (CEILING, FALLBACK, install.FLOOR))
     other = b"another domain after holding all three sets"
-    point.pep = _reopen(point, other)
-    assert ("refused", "dist:install-lost") in _drained(point, point.pep)
-    installed = point.pep.installed
+    enforcement_point.pep = _reopen(enforcement_point, other)
+    assert ("refused", "dist:install-lost") in _drained(enforcement_point, enforcement_point.pep)
+    installed = enforcement_point.pep.installed
     assert installed.record_lost and installed.ceiling_lost
     assert all(installed.held(kind) is None for kind in (CEILING, FALLBACK, install.FLOOR))
-    assert installed.fallback is None and not point.pep.fallback_decides()
-    assert _read(point, point.stage(policy_body, 1)).cause == "dist:install-lost"
+    assert installed.fallback is None and not enforcement_point.pep.fallback_decides()
+    assert _read(enforcement_point, enforcement_point.stage(policy_body, 1)).cause == "dist:install-lost"

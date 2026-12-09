@@ -60,8 +60,8 @@ def _build_real_run(
     pol = agent_policy.Policy(image)
     runs_root = tmp_path / "runs"
     run = Run.open(runs_root, session, image)
-    for call, zone_point, tool_use_id, hook_event in calls:
-        cfg = classifier.Config.for_workspace(workspace, zones=zone_point)
+    for call, zone_information_point, tool_use_id, hook_event in calls:
+        cfg = classifier.Config.for_workspace(workspace, zones=zone_information_point)
         reading = classifier.classify(call, cfg)
         raw_reading = pol.reading_bytes(reading)
         decision = pol.decide(raw_reading)

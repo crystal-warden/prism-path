@@ -57,8 +57,8 @@ def _dests(**allowed_host) -> bytes:
                                                                    for name, addresses in allowed_host.items()}}).canonical()
 
 
-def _read(point, signed):
-    return state_record.read(signed, point.key.public_raw)
+def _read(enforcement_point, signed):
+    return state_record.read(signed, enforcement_point.key.public_raw)
 
 
 class Loader:
@@ -90,7 +90,7 @@ class Loader:
 
 
 @dataclass
-class EdgePep(_dist.Point):
+class EdgePep(_dist.EnforcementPoint):
     """An xdp PEP over `EdgeAdapter` on `lo` for the governed sources `sources`, with an injected loader. A release
     is its `policy.core`, its `net.dests` and its `net.edge`."""
     kind: str = "xdp"
@@ -157,12 +157,12 @@ def _decide(evaluator, table: bytes, frames, names=nf.NODE_NAMES) -> list:
     return nf.decide_frames(evaluator, table, names, frames)
 
 
-def _loaded(point, body=None, dests: bytes = DESTS) -> bytes:
-    """The table a point holding its bounds loads for the release of `body` and `dests`, or for none: the release's
+def _loaded(enforcement_point, body=None, dests: bytes = DESTS) -> bytes:
+    """The table an enforcement point holding its bounds loads for the release of `body` and `dests`, or for none: the release's
     edge compiled again with the bound floor's addresses first (AF1)."""
-    floor = net_dist.floor_addresses({"policy.core": BOUND_FLOOR, "net.dests": BOUND_FLOOR_DESTS}, point.sources)
+    floor = net_dist.floor_addresses({"policy.core": BOUND_FLOOR, "net.dests": BOUND_FLOOR_DESTS}, enforcement_point.sources)
     bodies = None if body is None else {"policy.core": body, "net.dests": dests}
-    return net_dist.edge_table(bodies, floor, point.sources)
+    return net_dist.edge_table(bodies, floor, enforcement_point.sources)
 
 
 # ------------------------------------------------------------------ the xdp row and its edge table (V11, C2)
@@ -289,17 +289,17 @@ def test_a_loader_that_fails_leaves_the_commit_to_be_finished_at_the_next_start(
     """C4 and C6: the floor and the active record are written before the loader runs, so a loader that refuses the
     table leaves the PEP reconciling (9.5), not raised out of the commit, and the next start with a working loader
     finishes it and loads the table."""
-    point = EdgePep(tmp_path / "edge")
-    point.loader.rc = 2
-    before = len(point.loader.calls)                         # the start's own closed table, loaded with no policy
-    point.release(DEFAULT, 1)
-    assert point.loader.floors[before] == 1                  # the floor was on disk when the commit's load ran
-    assert point.pep.state() == "reconciling"
-    point.loader = Loader()
-    point.pep = point.open()
-    assert point.pep.state() == "active" and point.pep.active.seq == 1
-    assert _loaded(point, DEFAULT) in point.loader.tables
-    assert not (point.state_dir / "dist" / "pending.json").exists()
+    enforcement_point = EdgePep(tmp_path / "edge")
+    enforcement_point.loader.rc = 2
+    before = len(enforcement_point.loader.calls)                         # the start's own closed table, loaded with no policy
+    enforcement_point.release(DEFAULT, 1)
+    assert enforcement_point.loader.floors[before] == 1                  # the floor was on disk when the commit's load ran
+    assert enforcement_point.pep.state() == "reconciling"
+    enforcement_point.loader = Loader()
+    enforcement_point.pep = enforcement_point.open()
+    assert enforcement_point.pep.state() == "active" and enforcement_point.pep.active.seq == 1
+    assert _loaded(enforcement_point, DEFAULT) in enforcement_point.loader.tables
+    assert not (enforcement_point.state_dir / "dist" / "pending.json").exists()
 
 
 # ------------------------------------------------------------------ the writers (L1)
@@ -427,8 +427,8 @@ def test_one_release_changes_the_egress_proxy_and_the_xdp_table_and_both_report_
         assert status == 403 and b"policy-changed" in body
         assert _connect_status(proxy("run-2"), "docs.example.com:443")[0] == 200
         assert _decide(evaluator, xdp.loader.tables[-1], frames, nf.FLOOR_NODE_NAMES) == ["allow", "allow"]
-        for point in (home, xdp):
-            assert _read(point, point.pep.record("beat")).active_policy == state_record.prefix(H(ALLOW_HOSTS))
+        for enforcement_point in (home, xdp):
+            assert _read(enforcement_point, enforcement_point.pep.record("beat")).active_policy == state_record.prefix(H(ALLOW_HOSTS))
     finally:
         for started in proxies:
             started.close()
@@ -457,13 +457,13 @@ FLOOR_DESTS = nf.Destinations.from_object({"format": nf.DEST_FORMAT, "model_api"
                                                             "b.floor.example.com": [FLOOR_B]}}).canonical()
 
 
-def _set(point, install_kind: str, core: bytes, dests: bytes, seq: int = 1, *, edge=None, meta=None, **args):
+def _set(enforcement_point, install_kind: str, core: bytes, dests: bytes, seq: int = 1, *, edge=None, meta=None, **args):
     """The (sealed, body) pairs of an xdp install set: a `policy.core`, a `net.dests` and the `net.edge` they compile
     to, with the flow and names hashes its `meta` signs, unless `edge` and `meta` say otherwise (IS3)."""
-    compiled = net_dist.compiled_edge(core, dests, getattr(point, "sources", GOVERNED))
+    compiled = net_dist.compiled_edge(core, dests, getattr(enforcement_point, "sources", GOVERNED))
     bodies = {"policy.core": core, "net.dests": dests, "net.edge": compiled.ppt if edge is None else edge}
     args.setdefault("widens", True)
-    return point.install_set(install_kind, bodies, seq, metas={"net.edge": meta or net_dist.edge_meta(compiled, "edge-env")},
+    return enforcement_point.install_set(install_kind, bodies, seq, metas={"net.edge": meta or net_dist.edge_meta(compiled, "edge-env")},
                              **args)
 
 
@@ -478,14 +478,14 @@ BOUND_DESTS = nf.Destinations.from_object({
                      "docs.example.org": [OTHER_DOCS], "shared.example.com": [SHARED]}}).canonical()
 
 
-def ceiling(point, seq: int = 1, **args) -> list:
-    """The (sealed, body) pairs of the ceiling BOUND_DESTS gives, for a point that names its own install keys."""
+def ceiling(enforcement_point, seq: int = 1, **args) -> list:
+    """The (sealed, body) pairs of the ceiling BOUND_DESTS gives, for an enforcement point that names its own install keys."""
     args.setdefault("widens", False)
-    return _set(point, "install.ceiling", BOUND_CEILING, BOUND_DESTS, seq, **args)
+    return _set(enforcement_point, "install.ceiling", BOUND_CEILING, BOUND_DESTS, seq, **args)
 
 
-def _floored(evaluator, point, frames) -> list:
-    return nf.decide_frames(evaluator, point.loader.kernel, nf.FLOOR_NODE_NAMES, frames)
+def _floored(evaluator, enforcement_point, frames) -> list:
+    return nf.decide_frames(evaluator, enforcement_point.loader.kernel, nf.FLOOR_NODE_NAMES, frames)
 
 
 def test_case_187_an_xdp_floor_passes_its_own_addresses_and_leaves_a_third_to_the_release(tmp_path, evaluator):
@@ -496,17 +496,17 @@ def test_case_187_an_xdp_floor_passes_its_own_addresses_and_leaves_a_third_to_th
     it is the release's. A floor that tests no destination class, or whose table holds a ninth entry, is
     `dist:floor-broad`."""
     from prismpath.distribution import floor as floors
-    point = EdgePep(tmp_path / "edge", **INSTALL)
-    assert point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS))[-1].event == "install-widened"
-    assert point.send(ceiling(point))[-1].event == "install-applied"
+    enforcement_point = EdgePep(tmp_path / "edge", **INSTALL)
+    assert enforcement_point.send(_set(enforcement_point, "install.floor", FLOOR_CORE, FLOOR_DESTS))[-1].event == "install-widened"
+    assert enforcement_point.send(ceiling(enforcement_point))[-1].event == "install-applied"
     frames = [_syn(GOVERNED[0], FLOOR_A), _syn(GOVERNED[0], DOCS), _syn(GOVERNED[0], MODEL),
               _syn(GOVERNED[0], FLOOR_B, 80), _syn("192.168.4.21", DOCS)]
-    assert point.pep.active is None and point.loader.calls[-1] == ["netupdate", "lo"]
-    assert _floored(evaluator, point, frames) == ["floor", "drop", "drop", "drop", "pass"]
-    assert point.release(DEFAULT, 1)[-1].event == "committed"
-    assert _floored(evaluator, point, frames) == ["floor", "drop", "allow", "drop", "pass"]
-    assert _floored(evaluator, point, [_syn(GOVERNED[0], FLOOR_B)]) == ["floor"]
-    assert net_dist.edge_table(point.pep.active.bodies, None, GOVERNED) == point.pep.active.bodies["net.edge"]
+    assert enforcement_point.pep.active is None and enforcement_point.loader.calls[-1] == ["netupdate", "lo"]
+    assert _floored(evaluator, enforcement_point, frames) == ["floor", "drop", "drop", "drop", "pass"]
+    assert enforcement_point.release(DEFAULT, 1)[-1].event == "committed"
+    assert _floored(evaluator, enforcement_point, frames) == ["floor", "drop", "allow", "drop", "pass"]
+    assert _floored(evaluator, enforcement_point, [_syn(GOVERNED[0], FLOOR_B)]) == ["floor"]
+    assert net_dist.edge_table(enforcement_point.pep.active.bodies, None, GOVERNED) == enforcement_point.pep.active.bodies["net.edge"]
     broad = _floor_core('-> allow: when tool == "connect"')
     nine = nf.Destinations.from_object({"format": nf.DEST_FORMAT, "model_api": {}, "allowed_host": {
         f"h{index}.floor.example.com": [f"10.0.1.{index}"] for index in range(9)}}).canonical()
@@ -514,24 +514,24 @@ def test_case_187_an_xdp_floor_passes_its_own_addresses_and_leaves_a_third_to_th
     assert floors.narrow("xdp", "net.dests", nine, {}, None) == floors.BROAD
     assert floors.narrow("xdp", "policy.core", FLOOR_CORE, {}, None) is None
     with pytest.raises(kinds.Refused, match="not narrow"):
-        _set(point, "install.floor", FLOOR_CORE, nine, 2)
+        _set(enforcement_point, "install.floor", FLOOR_CORE, nine, 2)
 
 
 def test_case_346_an_xdp_floor_with_no_ceiling_passes_nothing_until_the_ceiling_is_applied(tmp_path, evaluator):
     """case_352: IS3, AF1, the `xdp` half. An edge sent an action floor and no ceiling loads no `floor` node, so a
     packet to the floor's address is dropped as any other. Applying the first ceiling is the runtime step that loads
     the floor, and the same packet then passes by it."""
-    point = EdgePep(tmp_path / "edge", **INSTALL)
-    assert point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS))[-1].event == "install-widened"
-    assert point.pep.bounds_missing() == "dist:bounds-missing"
-    assert point.pep.adapter._floor() is None
+    enforcement_point = EdgePep(tmp_path / "edge", **INSTALL)
+    assert enforcement_point.send(_set(enforcement_point, "install.floor", FLOOR_CORE, FLOOR_DESTS))[-1].event == "install-widened"
+    assert enforcement_point.pep.bounds_missing() == "dist:bounds-missing"
+    assert enforcement_point.pep.adapter._floor() is None
     frames = [_syn(GOVERNED[0], FLOOR_A), _syn(GOVERNED[0], DOCS)]
-    assert point.loader.kernel is not None
-    assert nf.decide_frames(evaluator, point.loader.kernel, nf.NODE_NAMES, frames) == ["drop", "drop"]
-    loads = len(point.loader.calls)
-    assert point.send(ceiling(point))[-1].event == "install-applied"
-    assert len(point.loader.calls) > loads and point.loader.calls[-1][0] in ("netattach", "netupdate")
-    assert _floored(evaluator, point, frames) == ["floor", "drop"]
+    assert enforcement_point.loader.kernel is not None
+    assert nf.decide_frames(evaluator, enforcement_point.loader.kernel, nf.NODE_NAMES, frames) == ["drop", "drop"]
+    loads = len(enforcement_point.loader.calls)
+    assert enforcement_point.send(ceiling(enforcement_point))[-1].event == "install-applied"
+    assert len(enforcement_point.loader.calls) > loads and enforcement_point.loader.calls[-1][0] in ("netattach", "netupdate")
+    assert _floored(evaluator, enforcement_point, frames) == ["floor", "drop"]
 
 
 def test_case_193_an_xdp_floor_pass_is_counted_as_a_floor_answer_with_no_would(tmp_path, evaluator):
@@ -540,32 +540,32 @@ def test_case_193_an_xdp_floor_pass_is_counted_as_a_floor_answer_with_no_would(t
     receipt, so the PEP records no `would`: the `floor` node's count in the kernel's histogram becomes the floor
     answers of the next state record and the override count stays at zero. A load zeroes the histogram, and what it
     held before is still counted."""
-    point = EdgePep(tmp_path / "edge", **INSTALL)
-    point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS) + ceiling(point))
-    point.release(DEFAULT, 1)
-    assert _floored(evaluator, point, [_syn(GOVERNED[0], FLOOR_A)] * 2) == ["floor", "floor"]
-    point.loader.floor_count = 2                              # the kernel counted the two passes
-    record = _read(point, point.pep.record("beat"))
+    enforcement_point = EdgePep(tmp_path / "edge", **INSTALL)
+    enforcement_point.send(_set(enforcement_point, "install.floor", FLOOR_CORE, FLOOR_DESTS) + ceiling(enforcement_point))
+    enforcement_point.release(DEFAULT, 1)
+    assert _floored(evaluator, enforcement_point, [_syn(GOVERNED[0], FLOOR_A)] * 2) == ["floor", "floor"]
+    enforcement_point.loader.floor_count = 2                              # the kernel counted the two passes
+    record = _read(enforcement_point, enforcement_point.pep.record("beat"))
     assert (record.install.answers, record.install.overrides) == (2, 0)
-    assert _read(point, point.pep.record("beat")).install.answers == 2       # counted once
-    point.loader.floor_count = 3
-    assert point.release(ALLOW_HOSTS, 2)[-1].event == "committed"        # the load zeroes the histogram
-    assert point.loader.floor_count == 0
-    record = _read(point, point.pep.record("beat"))
+    assert _read(enforcement_point, enforcement_point.pep.record("beat")).install.answers == 2       # counted once
+    enforcement_point.loader.floor_count = 3
+    assert enforcement_point.release(ALLOW_HOSTS, 2)[-1].event == "committed"        # the load zeroes the histogram
+    assert enforcement_point.loader.floor_count == 0
+    record = _read(enforcement_point, enforcement_point.pep.record("beat"))
     assert (record.install.answers, record.install.overrides) == (3, 0)
-    assert not list((point.state_dir / "dist").rglob("*receipt*"))
-    assert point.pep.installed.record.overrides == 0
+    assert not list((enforcement_point.state_dir / "dist").rglob("*receipt*"))
+    assert enforcement_point.pep.installed.record.overrides == 0
 
 
 def test_case_194_an_xdp_pep_refuses_a_floor_with_a_rate(tmp_path):
     """case_194: AF8, the `xdp` part (the `mesh` part is in test_distribution_floor.py and the `cfs` part in
     test_cfs_dist.py). The program has no durable write on the packet path and records no `would`, so an xdp floor
     takes no `rate`, and one sent with a rate is `dist:bad-format` and loads nothing."""
-    point = EdgePep(tmp_path / "edge", **INSTALL)
-    loads = len(point.loader.calls)
-    sent = point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS, rate={"allows": 3, "window": 60}))
-    assert sent[0].cause == "dist:bad-format" and point.pep.floor_set() is None
-    assert len(point.loader.calls) == loads
+    enforcement_point = EdgePep(tmp_path / "edge", **INSTALL)
+    loads = len(enforcement_point.loader.calls)
+    sent = enforcement_point.send(_set(enforcement_point, "install.floor", FLOOR_CORE, FLOOR_DESTS, rate={"allows": 3, "window": 60}))
+    assert sent[0].cause == "dist:bad-format" and enforcement_point.pep.floor_set() is None
+    assert len(enforcement_point.loader.calls) == loads
 
 
 def test_case_223_an_xdp_floor_whose_net_edge_lacks_names_sha256_is_bad_format(tmp_path):
@@ -573,14 +573,14 @@ def test_case_223_an_xdp_floor_whose_net_edge_lacks_names_sha256_is_bad_format(t
     and test_distribution_c.py). An xdp floor's `net.edge` statement signs the `meta` section 3 gives the artifact, so
     one without `names_sha256` is `dist:bad-format`, and the same set with it is applied."""
     from prismpath.tests.test_distribution_install_controller import _resealed
-    point = EdgePep(tmp_path / "edge", **INSTALL)
-    pairs = _set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS)
+    enforcement_point = EdgePep(tmp_path / "edge", **INSTALL)
+    pairs = _set(enforcement_point, "install.floor", FLOOR_CORE, FLOOR_DESTS)
     unnamed = [(_resealed(sealed, lambda meta: {key: value for key, value in meta.items() if key != "names_sha256"})
                 if meta_as(sealed) == "net.edge" else sealed, body) for sealed, body in pairs]
-    sent = point.send(unnamed)
+    sent = enforcement_point.send(unnamed)
     assert [record.cause for record in sent if record.event == "refused"] == ["dist:bad-format"]
-    assert point.pep.floor_set() is None
-    assert "install-widened" in [record.event for record in point.send(pairs)] and point.pep.floor_set() is not None
+    assert enforcement_point.pep.floor_set() is None
+    assert "install-widened" in [record.event for record in enforcement_point.send(pairs)] and enforcement_point.pep.floor_set() is not None
 
 
 def meta_as(sealed: bytes) -> str:
@@ -592,9 +592,9 @@ def test_case_225_an_xdp_pep_refuses_an_operator_answer(tmp_path):
     """case_225: V5, OP1, the `xdp` third (the `host`, `mesh` and `cfs` parts are in test_cfs_dist.py and
     test_distribution_c_cfs.py). The xdp kind has no escalation, so a well signed `operator.answer` on its stream,
     with an install threshold of 2 and an operator key, is `dist:target-mismatch`."""
-    point = EdgePep(tmp_path / "edge", operators=["O1"], **INSTALL)
-    point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS))
-    record = _read(point, point.pep.stage(*_dist.answer(point, "ab" * 32)))
+    enforcement_point = EdgePep(tmp_path / "edge", operators=["O1"], **INSTALL)
+    enforcement_point.send(_set(enforcement_point, "install.floor", FLOOR_CORE, FLOOR_DESTS))
+    record = _read(enforcement_point, enforcement_point.pep.stage(*_dist.answer(enforcement_point, "ab" * 32)))
     assert (record.event, record.cause) == ("refused", "dist:target-mismatch")
 
 
@@ -608,18 +608,18 @@ def test_case_273_an_xdp_swap_that_fails_withdraws_to_the_floor_and_the_fallback
     newer = _dests(docs_example_org=[OTHER_DOCS])
     frames = [_syn(GOVERNED[0], FLOOR_A), _syn(GOVERNED[0], DOCS), _syn(GOVERNED[0], MODEL),
               _syn(GOVERNED[0], OTHER_DOCS)]
-    point = EdgePep(tmp_path / "first", **INSTALL)
-    point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS) + ceiling(point))
-    point.release(DEFAULT, 1)
-    assert point.send(_set(point, "install.fallback", ALLOW_HOSTS, DESTS))[-1].event == "install-widened"
-    point.loader.fail_next = 1
-    record = point.release(ALLOW_HOSTS, 2, dests=newer)[-1]
-    assert (record.event, point.pep.state(), point.pep.reconciling["withdrawn"]) == ("reconciling", "reconciling", True)
+    enforcement_point = EdgePep(tmp_path / "first", **INSTALL)
+    enforcement_point.send(_set(enforcement_point, "install.floor", FLOOR_CORE, FLOOR_DESTS) + ceiling(enforcement_point))
+    enforcement_point.release(DEFAULT, 1)
+    assert enforcement_point.send(_set(enforcement_point, "install.fallback", ALLOW_HOSTS, DESTS))[-1].event == "install-widened"
+    enforcement_point.loader.fail_next = 1
+    record = enforcement_point.release(ALLOW_HOSTS, 2, dests=newer)[-1]
+    assert (record.event, enforcement_point.pep.state(), enforcement_point.pep.reconciling["withdrawn"]) == ("reconciling", "reconciling", True)
     assert record.fallback and record.reconciling.running_seq == 0
-    fallback = point.pep.installed.fallback.bodies
-    assert point.loader.kernel == net_dist.edge_table(fallback, net_dist.floor_addresses(
-        point.pep.floor_set().bodies, GOVERNED), GOVERNED)
-    assert _floored(evaluator, point, frames) == ["floor", "allow", "allow", "drop"]
+    fallback = enforcement_point.pep.installed.fallback.bodies
+    assert enforcement_point.loader.kernel == net_dist.edge_table(fallback, net_dist.floor_addresses(
+        enforcement_point.pep.floor_set().bodies, GOVERNED), GOVERNED)
+    assert _floored(evaluator, enforcement_point, frames) == ["floor", "allow", "allow", "drop"]
 
     stuck = EdgePep(tmp_path / "second", controller="C", **INSTALL)
     controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=stuck.clock)
@@ -651,46 +651,46 @@ def test_case_272_an_xdp_floor_whose_load_and_withdrawal_fail_is_named_by_the_fl
     withdrawal works and the load of the release still fails: the entry names the new floor and no running release.
     When the load works the PEP is active again and sends the `install-applied` record it owed."""
     from prismpath.distribution.controller import Controller
-    point = EdgePep(tmp_path / "edge", controller="C", **INSTALL)
-    controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=point.clock)
-    controller.add_anchor(point.anchor())
-    pep_id = controller.enroll(point.key.public_raw, "xdp", STREAM, "fleet")
-    point.send(_set(point, "install.floor", FLOOR_CORE, FLOOR_DESTS) + ceiling(point))
-    point.release(DEFAULT, 1)
-    before, kernel = point.pep.floor_set().set_id, point.loader.kernel
+    enforcement_point = EdgePep(tmp_path / "edge", controller="C", **INSTALL)
+    controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=enforcement_point.clock)
+    controller.add_anchor(enforcement_point.anchor())
+    pep_id = controller.enroll(enforcement_point.key.public_raw, "xdp", STREAM, "fleet")
+    enforcement_point.send(_set(enforcement_point, "install.floor", FLOOR_CORE, FLOOR_DESTS) + ceiling(enforcement_point))
+    enforcement_point.release(DEFAULT, 1)
+    before, kernel = enforcement_point.pep.floor_set().set_id, enforcement_point.loader.kernel
     narrower = nf.Destinations.from_object({"format": nf.DEST_FORMAT, "model_api": {},
                                             "allowed_host": {"a.floor.example.com": [FLOOR_A]}}).canonical()
-    point.loader.rc = 2
-    record = point.send(_set(point, "install.floor", FLOOR_CORE, narrower, 2, widens=False))[-1]
-    after = point.pep.floor_set().set_id
-    assert (record.event, point.pep.reconciling["withdrawn"], after != before) == ("reconciling", False, True)
-    assert point.loader.kernel == kernel
-    point.pep.tick()
-    point.pep.take_statement(controller.statement(STREAM))
-    point.pep.record("beat")
-    entries = [one.reconciling for one in (_read(point, signed) for signed in point.pep.outbox)
+    enforcement_point.loader.rc = 2
+    record = enforcement_point.send(_set(enforcement_point, "install.floor", FLOOR_CORE, narrower, 2, widens=False))[-1]
+    after = enforcement_point.pep.floor_set().set_id
+    assert (record.event, enforcement_point.pep.reconciling["withdrawn"], after != before) == ("reconciling", False, True)
+    assert enforcement_point.loader.kernel == kernel
+    enforcement_point.pep.tick()
+    enforcement_point.pep.take_statement(controller.statement(STREAM))
+    enforcement_point.pep.record("beat")
+    entries = [one.reconciling for one in (_read(enforcement_point, signed) for signed in enforcement_point.pep.outbox)
                if one.state == "reconciling"]
     assert len(entries) >= 2
     assert all((entry.floor, entry.running_policy, entry.running_seq)
                == (bytes.fromhex(before)[:16], state_record.prefix(H(DEFAULT)), 1) for entry in entries)
-    for signed in point.pep.drain():
+    for signed in enforcement_point.pep.drain():
         controller.receive(signed)
     assert "dist:reconciling" in controller.members[pep_id].findings
-    point.loader.rc = 0
-    activate = point.pep.adapter.activate
+    enforcement_point.loader.rc = 0
+    activate = enforcement_point.pep.adapter.activate
 
     def refuses(release):
         raise net_dist.LoaderFailed("the kernel refused")
-    monkeypatch.setattr(point.pep.adapter, "activate", refuses)
-    assert point.pep.tick() is None and point.pep.reconciling["withdrawn"]
-    entry = _read(point, point.pep.record("beat")).reconciling
+    monkeypatch.setattr(enforcement_point.pep.adapter, "activate", refuses)
+    assert enforcement_point.pep.tick() is None and enforcement_point.pep.reconciling["withdrawn"]
+    entry = _read(enforcement_point, enforcement_point.pep.record("beat")).reconciling
     assert (entry.floor, entry.running_policy, entry.running_seq) == (bytes.fromhex(after)[:16], b"\x00" * 16, 0)
-    assert point.loader.kernel == net_dist.edge_table(None, net_dist.floor_addresses(point.pep.floor_set().bodies,
+    assert enforcement_point.loader.kernel == net_dist.edge_table(None, net_dist.floor_addresses(enforcement_point.pep.floor_set().bodies,
                                                                                      GOVERNED), GOVERNED)
-    monkeypatch.setattr(point.pep.adapter, "activate", activate)
-    point.pep.tick()
-    assert point.pep.state() == "active"
-    assert [one.event for one in (_read(point, signed) for signed in point.pep.drain())][-1] == "install-applied"
+    monkeypatch.setattr(enforcement_point.pep.adapter, "activate", activate)
+    enforcement_point.pep.tick()
+    assert enforcement_point.pep.state() == "active"
+    assert [one.event for one in (_read(enforcement_point, signed) for signed in enforcement_point.pep.drain())][-1] == "install-applied"
 
 
 def test_case_164_each_kind_takes_its_three_sets_in_its_own_form(tmp_path, monkeypatch):
@@ -702,7 +702,7 @@ def test_case_164_each_kind_takes_its_three_sets_in_its_own_form(tmp_path, monke
     holds an `agent.zones`, an `xdp` PEP a floor whose `net.edge` is not compiled from its `policy.core` and
     `net.dests`, and a `gateway` PEP two statements at one `seq` with different release ids: `dist:bad-format`,
     `dist:derived-mismatch` and `dist:incomplete`, each with the held set unchanged."""
-    from integrations.cfs.tests.test_cfs_dist import ALLOW_3, _body, _cfs_floor, _floor_point
+    from integrations.cfs.tests.test_cfs_dist import ALLOW_3, _body, _cfs_floor, _floor_enforcement_point
     from prismpath.distribution import install
     from prismpath.agent import dist_kind as agent_home
     from prismpath.gateway import reading as rd
@@ -712,20 +712,20 @@ def test_case_164_each_kind_takes_its_three_sets_in_its_own_form(tmp_path, monke
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: _dist.NOW)
     FLOOR, FALLBACK, CEILING = "install.floor", "install.fallback", "install.ceiling"
 
-    def events(point, pairs):
-        return [record.event if record.event != "refused" else record.cause for record in point.send(pairs)]
+    def events(enforcement_point, pairs):
+        return [record.event if record.event != "refused" else record.cause for record in enforcement_point.send(pairs)]
 
-    def listed(point, seq, *tables):
-        return point.install_set(CEILING, {kinds.POLICY_LIST: install.ceiling_body(tables)}, seq)
+    def listed(enforcement_point, seq, *tables):
+        return enforcement_point.install_set(CEILING, {kinds.POLICY_LIST: install.ceiling_body(tables)}, seq)
 
     applied = {}
     for name in ("host", "mesh"):                                    # a table, and a policy list as the ceiling
-        point = tf._table_point(tf.HostFloor if name == "host" else tf.MeshFloor, tmp_path, name)
+        enforcement_point = tf._table_enforcement_point(tf.HostFloor if name == "host" else tf.MeshFloor, tmp_path, name)
         fallback = _dist.image(9)
-        applied[name] = (events(point, listed(point, 1, tf.GOOD_TABLE, fallback))[-1],
-                         events(point, tf._table_floor(point))[-1],
-                         events(point, point.install_set(FALLBACK, {"policy.ppt": fallback}, 1, widens=True))[-1])
-    app = _floor_point(tmp_path)
+        applied[name] = (events(enforcement_point, listed(enforcement_point, 1, tf.GOOD_TABLE, fallback))[-1],
+                         events(enforcement_point, tf._table_floor(enforcement_point))[-1],
+                         events(enforcement_point, enforcement_point.install_set(FALLBACK, {"policy.ppt": fallback}, 1, widens=True))[-1])
+    app = _floor_enforcement_point(tmp_path)
     applied["cfs"] = (events(app, listed(app, 1, ALLOW_3, _body(2)))[-1],
                       events(app, _cfs_floor(app, ALLOW_3))[-1],
                       events(app, app.install_set(FALLBACK, {"cfs.table": _body(2)}, 1, widens=True))[-1])

@@ -70,13 +70,13 @@ class Fleet:
         self.clock = _dist.Clock()
         self.dir = tmp_path / "controller"
         self.controller = Controller(str(self.dir), _dist.instance_key("C"), clock=self.clock)
-        self.points = {name: _dist.HostPep(tmp_path / name, clock=self.clock, key=_dist.instance_key(name))
+        self.enforcement_points = {name: _dist.HostPep(tmp_path / name, clock=self.clock, key=_dist.instance_key(name))
                        for name in names}
-        self.first = next(iter(self.points.values()))
+        self.first = next(iter(self.enforcement_points.values()))
         self.controller.add_anchor(self.first.anchor(), dict(GEN.QUALIFICATION))
-        self.ids = {name: self.controller.enroll(point.key.public_raw, "host", STREAM, "fleet", rule,
-                                                install_envelopes=point.handed(self.controller))
-                    for name, point in self.points.items()}
+        self.ids = {name: self.controller.enroll(enforcement_point.key.public_raw, "host", STREAM, "fleet", rule,
+                                                install_envelopes=enforcement_point.handed(self.controller))
+                    for name, enforcement_point in self.enforcement_points.items()}
         self.controller.save()
 
     def put(self, body, seq, *, widen=None, replaces=None, **args):
@@ -97,8 +97,8 @@ class Fleet:
             return controller.offer(group, STREAM, seq)
 
     def clients(self, base, **bases):
-        return {name: PullClient(point.pep, HttpTransport(bases.get(name, base)))
-                for name, point in self.points.items()}
+        return {name: PullClient(enforcement_point.pep, HttpTransport(bases.get(name, base)))
+                for name, enforcement_point in self.enforcement_points.items()}
 
 
 def test_case_032_a_host_pep_stages_and_commits_with_the_controller_never_opening_a_connection(tmp_path, monkeypatch):
@@ -118,7 +118,7 @@ def test_case_032_a_host_pep_stages_and_commits_with_the_controller_never_openin
         client = fleet.clients(base)["p1"]
         for _ in range(2):
             client.poll()
-    assert fleet.points["p1"].pep.active.seq == 1
+    assert fleet.enforcement_points["p1"].pep.active.seq == 1
     assert opened and set(opened) == {threading.current_thread().name}
 
 
@@ -130,14 +130,14 @@ def test_case_033_a_blob_that_is_not_its_name_and_a_sealed_envelope_of_another_i
     fleet.offer(1)
     for name, change in (("body", lambda name, data: data[:-1] + bytes([data[-1] ^ 1]) if name == H(OLD) else data),
                          ("sealed", lambda name, data: other if name == release_id else data)):
-        point = _dist.HostPep(tmp_path / f"q_{name}", clock=fleet.clock, key=_dist.instance_key("p1"))
+        enforcement_point = _dist.HostPep(tmp_path / f"q_{name}", clock=fleet.clock, key=_dist.instance_key("p1"))
         fleet.offer(1)                                  # the refusal before ended the last rollout
         between = Between(fleet.controller, blob=change)
         with listening(between) as (base, _server):
-            PullClient(point.pep, HttpTransport(base)).poll()
-        refused = [event["data"]["cause"] for event in point.pep.audit.events if event["action"] == "refused"]
-        assert refused == ["dist:body-mismatch"] and "policy.ppt" not in point.pep.staged.held
-        assert point.pep.active is None
+            PullClient(enforcement_point.pep, HttpTransport(base)).poll()
+        refused = [event["data"]["cause"] for event in enforcement_point.pep.audit.events if event["action"] == "refused"]
+        assert refused == ["dist:body-mismatch"] and "policy.ppt" not in enforcement_point.pep.staged.held
+        assert enforcement_point.pep.active is None
 
 
 def test_case_034_an_offer_for_an_envelope_the_controller_does_not_hold_is_a_failed_fetch(tmp_path):
@@ -146,7 +146,7 @@ def test_case_034_an_offer_for_an_envelope_the_controller_does_not_hold_is_a_fai
     missing = {"envelope_id": "ab" * 32, "stream": STREAM, "seq": 9, "artifact": "policy.ppt",
                "sealed_size": 400, "body_size": 40}
     between = Between(fleet.controller, answer=lambda answer: {**answer, "offers": [missing]})
-    pep = fleet.points["p1"].pep
+    pep = fleet.enforcement_points["p1"].pep
     before, logged = (pep.state(), pep.floor, pep.staged, pep.trust), len(pep.audit.events)
     with listening(between) as (base, _server):
         client = fleet.clients(base)["p1"]
@@ -162,8 +162,8 @@ def test_case_030_a_forged_commit_and_a_forged_abort_run_only_what_the_authority
     refused, so nothing unsigned ever runs."""
     fleet = Fleet(tmp_path, names=("p1",))
     fleet.put(OLD, 1)
-    pep = fleet.points["p1"].pep
-    fleet.points["p1"].stage(OLD)
+    pep = fleet.enforcement_points["p1"].pep
+    fleet.enforcement_points["p1"].stage(OLD)
     forged = Between(fleet.controller, answer=lambda answer: {
         "epoch": answer["epoch"], "offers": [], "abort": [],
         "commit": [{"stream": STREAM, "seq": 1, "policy": H(OLD), "delay": 0}]})
@@ -205,7 +205,7 @@ def test_case_080_a_renewal_with_the_same_bodies_commits_with_no_body_fetched(tm
         fleet.offer(2)
         for _ in range(2):
             client.poll()
-    pep = fleet.points["p1"].pep
+    pep = fleet.enforcement_points["p1"].pep
     assert pep.active.seq == 2 and pep.active.envelopes["policy.ppt"].expires == _dist.EXPIRES + 86400
     assert H(OLD) not in between.asked and len(between.asked) == 1                # the sealed envelope alone
 
@@ -221,7 +221,7 @@ def test_case_120_the_pull_client_never_reads_more_than_it_was_promised(tmp_path
     statement_id, info = next((one, info) for one, info in fleet.controller.stored.items()
                               if info["artifact"] == "trust.widening")
     statement = [statement_id, info["body_sha256"]]
-    pep = fleet.points["p1"].pep
+    pep = fleet.enforcement_points["p1"].pep
 
     def run(**change):
         fleet.offer(1)
@@ -267,7 +267,7 @@ def test_the_offers_answer_carries_an_etag_and_answers_304_or_waits_while_nothin
         waited = []
         thread = threading.Thread(target=lambda: waited.append(transport.offers(pep_id, wait=10)))
         thread.start()
-        client = PullClient(fleet.points["p1"].pep, HttpTransport(base))
+        client = PullClient(fleet.enforcement_points["p1"].pep, HttpTransport(base))
         import time
         time.sleep(0.5)                                 # the long poll is waiting by now
         with fleet.controller.locked() as controller:   # a state record that changes nothing in the answer
@@ -286,7 +286,7 @@ def test_case_095_three_host_peps_over_http_one_commits_one_refuses_a_downgrade_
     fleet = Fleet(tmp_path)
     controller = fleet.controller
     with controller.locked():
-        controller.enroll(fleet.points["p2"].key.public_raw, "host", STREAM, "canary", "each")
+        controller.enroll(fleet.enforcement_points["p2"].key.public_raw, "host", STREAM, "canary", "each")
     fleet.put(NEWER, 3)
     fleet.offer(3, group="canary")
 
@@ -300,9 +300,9 @@ def test_case_095_three_host_peps_over_http_one_commits_one_refuses_a_downgrade_
         clients = fleet.clients(base, p3=middle)
         for _ in range(2):
             clients["p2"].poll()
-        assert fleet.points["p2"].pep.active.seq == 3
+        assert fleet.enforcement_points["p2"].pep.active.seq == 3
         with controller.locked():
-            controller.enroll(fleet.points["p2"].key.public_raw, "host", STREAM, "fleet", "each")
+            controller.enroll(fleet.enforcement_points["p2"].key.public_raw, "host", STREAM, "fleet", "each")
         fleet.put(NEW, 2, widen=True, replaces="")      # a first install for p1 and p3
         fleet.offer(2)
         for _ in range(3):
@@ -313,15 +313,15 @@ def test_case_095_three_host_peps_over_http_one_commits_one_refuses_a_downgrade_
         assert rollout.state == "committed"
         assert rollout.members == {fleet.ids["p1"]: "committed", fleet.ids["p2"]: "refused",
                                    fleet.ids["p3"]: "refused"}
-        findings = {name: dict(view.members[fleet.ids[name]].findings) for name in fleet.points}
+        findings = {name: dict(view.members[fleet.ids[name]].findings) for name in fleet.enforcement_points}
         logged = [(event["action"], event["data"].get("pep"), event["data"].get("finding"))
                   for event in view.audit.events]
-    assert fleet.points["p1"].pep.active.seq == 2
-    assert fleet.points["p2"].pep.active.seq == 3 and fleet.points["p3"].pep.active is None
+    assert fleet.enforcement_points["p1"].pep.active.seq == 2
+    assert fleet.enforcement_points["p2"].pep.active.seq == 3 and fleet.enforcement_points["p3"].pep.active is None
     assert set(findings["p1"]) == set() and set(findings["p2"]) == {"dist:seq-replay"}
     assert set(findings["p3"]) == {"sig:invalid"}
-    outcomes = {name: [(event["action"], event["data"].get("cause")) for event in point.pep.audit.events
-                       if event["action"] in ("committed", "refused")] for name, point in fleet.points.items()}
+    outcomes = {name: [(event["action"], event["data"].get("cause")) for event in enforcement_point.pep.audit.events
+                       if event["action"] in ("committed", "refused")] for name, enforcement_point in fleet.enforcement_points.items()}
     assert outcomes["p1"] == [("committed", None)]
     assert outcomes["p2"] == [("committed", None)] + [("refused", "dist:seq-replay")] * 2   # statement, release
     assert outcomes["p3"] == [("refused", "sig:invalid")] * 2
@@ -507,7 +507,7 @@ def test_the_pull_client_tries_again_only_what_time_or_the_trust_chain_may_chang
     envelope_id = env.envelope_id(env.unseal(sealed)[0])
     fleet.clock.now = _dist.NOW
     between = Between(fleet.controller)
-    pep = fleet.points["p1"].pep
+    pep = fleet.enforcement_points["p1"].pep
     with listening(between) as (base, _server):
         client = fleet.clients(base)["p1"]
         client.poll()

@@ -28,7 +28,7 @@ CONTROLLER = _dist.instance_key("C").public_raw
 
 
 def _public(fleet, name):
-    return fleet.points[name].key.public_raw
+    return fleet.enforcement_points[name].key.public_raw
 
 
 def _committed(tmp_path, names=("p1",)):

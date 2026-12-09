@@ -10,20 +10,20 @@ line is a pytest summary with 1 failed and at least one passed and none skipped 
 scratch directory agrees with both and names only the canary as failed, and the passing set equals the test ids
 collected on the unedited copy. `false` for every other end: an exit of 0 or any exit other than 1, a failing test
 besides the canary, a canary that did not fail, a vanished or skipped test, a failed baseline collection, a timeout, a
-command that cannot start, an edit that cannot be applied, a copy that cannot be made, a point with no command, a
-missing or disagreeing junit file, and any exception. `not_run` is not an error: it is what a point reads when it was
-not asked to spend the time, because the tests are the slow fact. The caller decides that by giving the point
-`should_run`, a function of the change, and a point with none runs nothing and reads `not_run`. No rule of the tracer's
+command that cannot start, an edit that cannot be applied, a copy that cannot be made, an information point with no command, a
+missing or disagreeing junit file, and any exception. `not_run` is not an error: it is what an information point reads when it was
+not asked to spend the time, because the tests are the slow fact. The caller decides that by giving the information point
+`should_run`, a function of the change, and an information point with none runs nothing and reads `not_run`. No rule of the tracer's
 delegate policy routed on `not_run`, and a policy that does should say what it means by it.
 
-The command runs the project's code with the edit in it, which is the agent's code. The point does not confine it. The
+The command runs the project's code with the edit in it, which is the agent's code. The information point does not confine it. The
 caller gives a `command` that does (a sandbox, a memory cap, a timeout), and there is no default command: the tracer's
 default was Context Cloud's own (`systemd-run`, `.venv`), and a default that runs agent written code unconfined is not
 one to ship. The command gets a minimal environment (PATH, HOME at the scratch, LANG, PYTHONPATH) unless `inherit_env`.
 
 `true` is NEVER enough alone. The run is judged by the code it runs, and the edit is part of that code: an edit can make
 the tests pass or never reach them. An edit to a test file or a test configuration is not run (it reads false). A policy
-that allows on `tests_pass` must also require what the facts of the other points say about the edit. A policy is held to
+that allows on `tests_pass` must also require what the facts of the other information points say about the edit. A policy is held to
 `not_run` allowing nothing `false` does not (prismpath/agent/target.py). This module imports no other prismpath package.
 """
 from __future__ import annotations
@@ -51,7 +51,7 @@ from prismpath.ports.information import Change, Evidence
 NAME = "tests"
 TESTS_PASS = ("true", "false", "not_run")
 SUMMARY_MAX = 300
-MAX_COPY_BYTES = 200_000_000     # a project larger than this is not copied; the point reads false
+MAX_COPY_BYTES = 200_000_000     # a project larger than this is not copied; the information point reads false
 MAX_COPY_FILES = 50_000
 MAX_JUNIT_BYTES = 50_000_000
 MAX_COLLECT_CACHE = 64
@@ -622,7 +622,7 @@ class ProjectTests:
             value = "true" if result.ok is True else "false"
             return Evidence({"tests_pass": value}, frozenset(), "" if value == "true" else result.summary,
                             {"summary": result.summary, "seconds": round(result.seconds, 1)})
-        except Exception as exc:   # noqa: BLE001 - a point that fails says nothing, which is its restrictive value
+        except Exception as exc:   # noqa: BLE001 - an information point that fails says nothing, which is its restrictive value
             return self._false(f"the point failed ({type(exc).__name__})")
 
     def _false(self, why: str) -> Evidence:

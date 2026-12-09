@@ -67,7 +67,7 @@ def test_a_category_list_that_is_not_the_readings_classes_is_named():
 
 
 def test_a_gateway_reads_no_information_point():
-    found = _found(HEAD + "-> allow: always\n", points=("tests",))
+    found = _found(HEAD + "-> allow: always\n", information_points=("tests",))
     assert found and "no information point" in found[0][1]
 
 

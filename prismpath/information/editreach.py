@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""What an edit changes and what it adds, read from its own text, for the Context Cloud point (contextcloud.py).
+"""What an edit changes and what it adds, read from its own text, for the Context Cloud information point (contextcloud.py).
 
 A change reaches a zone when it can alter what the zone's code does through calls (spec-policy-distribution.md, AF1).
-The point asks Context Cloud about names, and this module says which names and constructs an edit puts in question,
+The information point asks Context Cloud about names, and this module says which names and constructs an edit puts in question,
 from the file's text before and after the edit and nothing else.
 
 The reader is an allowlist. Every node of the code it reads, and every name there, must be of a kind `RULES` and
-`NAME_KINDS` below give a rule for, and each rule says what the point must ask before Context Cloud's general
+`NAME_KINDS` below give a rule for, and each rule says what the information point must ask before Context Cloud's general
 reading can answer `no`. That reading is evidence, and never allows an edit on its own (contextcloud.py). A node of any
-other kind is recorded in `unsupported` by its kind, and the point reads `unknown` (`unsupported_construct`). So a
+other kind is recorded in `unsupported` by its kind, and the information point reads `unknown` (`unsupported_construct`). So a
 construct nobody thought of, or one a later Python adds, fails closed. The test suite walks every node class of the
 `ast` module and checks each has a rule here or reads `unknown`.
 
@@ -33,7 +33,7 @@ else. So is a changed decorator, default or annotation of such a def, or base or
 import.
 
 An unchanged tree. When the old and the new text parse to the same tree, compared by `ast.dump` with line and column
-attributes left out, and both name the same source encoding, the edit reads nothing (`unchanged_tree`) and the point
+attributes left out, and both name the same source encoding, the edit reads nothing (`unchanged_tree`) and the information point
 asks Context Cloud no question. That is no allow. The answer is Context Cloud's general reading, which PrismPath keeps
 as evidence and never lets allow an edit (contextcloud.py, `general_none_not_trusted`): a program can read its own line
 numbers (a frame, a traceback, `co_firstlineno`) and its own text (`open(__file__)`, `inspect`, a parse with type
@@ -84,7 +84,7 @@ inside the function has no rule. Both read `unknown`.
   nested      A function or class nested in a function around it. Asked by its name.
   imported    A name bound once, by an import, in a function or at module level. Spelled in full as the import spells
               it, and asked by that name when the module it names binds it once, by a def or class, and nothing else
-              may rebind it (the point's `_not_single`). Otherwise it is a value, and a call of it a value call.
+              may rebind it (the information point's `_not_single`). Otherwise it is a value, and a call of it a value call.
   defined     A name bound once at module level by a def or class. Spelled in full and asked by that name, under the
               same check.
   module value  A name the module binds any other way (an assignment, two or more bindings, a binding under `if`,
@@ -146,7 +146,7 @@ comprehension in such a position). Outside code or a call through a value may ru
   unsupported   each node or name kind with no rule
   unchanged_tree  the two texts are the same tree, and nothing else is read
 
-Nothing here asks Context Cloud. A text that does not parse raises SyntaxError (the point reads `unknown`). This module
+Nothing here asks Context Cloud. A text that does not parse raises SyntaxError (the information point reads `unknown`). This module
 imports no other prismpath package.
 """
 from __future__ import annotations
@@ -173,7 +173,7 @@ BUILTIN_NAMES = frozenset(dir(builtins))
 # `yield from` calls `send`, `throw` and `close`, `print` calls `write` and `flush`, and a mapping pattern of `match`
 # calls `get`. Every method of these names is implicitly run, as every special method is (`IMPLICIT_RUN`).
 IMPLICIT_NAMES = ("keys", "items", "get", "mro", "send", "throw", "close", "write", "flush")
-# What a construct or a call may run without naming it, by kind, each with why. The point holds every function of these
+# What a construct or a call may run without naming it, by kind, each with why. The information point holds every function of these
 # kinds of the index as implicitly run (contextcloud.py `_implicit_set`), and a test runs each construct on recording
 # objects and checks every method it looks up is one of them.
 IMPLICIT_RUN = {
@@ -191,7 +191,7 @@ IMPLICIT_RUN = {
 BUILTIN_METHODS = frozenset(n for t in (str, bytes, bytearray, list, dict, set, frozenset, tuple, int, float, complex)
                             for n in dir(t))
 # Outside code known to run, of what it is handed, only implicitly run functions and the functions handed to it as
-# values (which the point reads as handed on). A builtin of PURE_BUILTINS, a method of a builtin type, or a function or
+# values (which the information point reads as handed on). A builtin of PURE_BUILTINS, a method of a builtin type, or a function or
 # class of a module of PURE_MODULES, each pure Python or C over values with no registry it looks a name up in. Any other
 # outside call, given an argument or not (a text may name code, as `timeit.timeit` and `pickle.loads` read it, and
 # `input` reads `sys.stdin`), may run anything.

@@ -63,7 +63,7 @@ class ContractError(ValueError):
 def normalize(contract: Any) -> Dict[str, Any]:
     """The contract as the zone document holds it, checked for shape only: `format` an int and `statements` a list of
     at most 64 objects, each with a `statement` name and JSON arguments, test_roots' `globs` a list of relative path
-    globs. A statement or format the point does not know is kept, and Context Cloud reads it `unchecked`."""
+    globs. A statement or format the information point does not know is kept, and Context Cloud reads it `unchecked`."""
     if not isinstance(contract, Mapping) or set(contract) != {"format", "statements"}:
         raise ContractError("a contract is an object with exactly `format` and `statements`")
     fmt, items = contract["format"], contract["statements"]

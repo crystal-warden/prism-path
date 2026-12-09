@@ -322,7 +322,7 @@ def _copy_manifest(source: Path, target_dir: Path) -> Path:
 def record_manifest(home: Path, source: Path, witness=None):
     """`agent init --policy NAME.policy.md`: copy the manifest and its files into a staging directory of the home, sign
     the copy with the home's authority key at `policy.seq`, and check it as `prismpath policy manifest check` checks it
-    (the agent target alone, the target's compile checks with the points it names among them). A seq below the one the
+    (the agent target alone, the target's compile checks with the information points it names among them). A seq below the one the
     home recorded for the stream is refused. Returns (image, terms, staging directory); the caller writes the image and
     the attestation naming the copy, then puts the copy in place (`manifest_home.install`). AgentError, with the
     staging directory removed and the home as it was, when anything does not hold."""
@@ -540,7 +540,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
         else:
             generation = witness.generation if witness is not None else 1
         # The image and an attestation that names the manifest (or none) are written first, then the copy is put in
-        # place, then a copy no longer named is removed: a crash at any point leaves an attestation and a manifest
+        # place, then a copy no longer named is removed: a crash at any information point leaves an attestation and a manifest
         # directory that disagree, which refuses every call (manifest_home.recorded), never other terms.
         if reset_floor:
             _reset_notice(home, floor_problem)
@@ -582,7 +582,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
               "policy": {"name": starter, "image": label, "sha256": sha256_hex(image),
                          "state": policy_state, "warnings": warnings,
                          **({"loosened": loosened} if loosened else {})},
-              **({"manifest": {"path": terms.path, "sha256": terms.manifest_sha256, "points": list(terms.points),
+              **({"manifest": {"path": terms.path, "sha256": terms.manifest_sha256, "points": list(terms.information_points),
                                "loosened": loosened}} if terms is not None else {}),
               "settings": {"path": str(path), "state": settings_state, "diff": diff, "command": hook_command()},
               "sandbox": {"problem": sandbox_problem}}
@@ -736,7 +736,7 @@ def floor_session_of(store, session: str, image: bytes) -> str:
 def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str, str]] = None,
                  policy_image: Optional[bytes] = None, hook_input: Any = None, session: Optional[str] = None):
     """AF1: the action floor's decision on one call in a home that follows a stream, asked before the release, or None
-    when the home holds no floor or the floor is silent. The call is read as the release reads it, with the zone point
+    when the home holds no floor or the floor is silent. The call is read as the release reads it, with the zone information point
     of the policy in force (`policy_image`, or none when no release or fallback decides, which reads `unknown`), and
     `zone_name` beside `zone_reach` (`classifier.zone_of`). `session`, the asking session, is named on the floor's
     receipt with the reading's tool. Returns (decision, reading bytes, the floor's answer)."""
@@ -752,17 +752,17 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
             policy_image = load_distributed(Path(home))[0].image
         except AgentError:
             policy_image = None
-    point = zone_module.information_point(Path(home), policy_image, Path(workspace), env) if policy_image is not None \
+    information_point = zone_module.information_point(Path(home), policy_image, Path(workspace), env) if policy_image is not None \
         else zone_module.unusable("no release or fallback policy decides, so no zone can be read")
-    config = classifier.Config.for_workspace(str(workspace), zones=point, home=home)
+    config = classifier.Config.for_workspace(str(workspace), zones=information_point, home=home)
     if hook_input is not None:
         hc = claude_code.hook_call(hook_input, env)
-        claude_code.bind_edits(point, hook_input, hc)
+        claude_code.bind_edits(information_point, hook_input, hc)
         try:
             call, reading = hc.call, claude_code.hook_reading(hook_input, hc, config)
             reach, name = classifier.zone_of(call, reading, config)
         finally:
-            claude_code.release_edits(point)
+            claude_code.release_edits(information_point)
     else:
         reading = classifier.classify(call, config)
         reach, name = classifier.zone_of(call, reading, config)
@@ -945,12 +945,12 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
         made: Dict[str, Any] = {}
 
         def propose(state) -> Proposal:
-            points = []
+            information_points = []
 
-            def point_for(ws):
-                points.append(zone_module.information_point(home, policy.image, Path(ws), env))
-                return points[-1]
-            result = claude_code.evaluate(data, env, policy, point_for, session=state, home=home)
+            def information_point_for(ws):
+                information_points.append(zone_module.information_point(home, policy.image, Path(ws), env))
+                return information_points[-1]
+            result = claude_code.evaluate(data, env, policy, information_point_for, session=state, home=home)
             profile = None
             has_command = isinstance(data.get("tool_input"), dict) and isinstance(data["tool_input"].get("command"), str)
             if (result.decision.kind == "allow" or (result.decision.kind == "escalate" and has_command)) \
@@ -960,7 +960,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                 from prismpath.agent import dist_kind as agent_home
                 profile = sandbox_hook.sandbox_profile_for_call(data, home, policy.image, nested,
                                                                 floor=agent_home.floor_image(home))
-            made.update(result=result, profile=profile, points=points)
+            made.update(result=result, profile=profile, information_points=information_points)
             return Proposal(policy.reading_bytes(result.reading), result.decision, run_module.Extras(
                 sandbox_profile=profile.hash() if profile is not None else None,
                 sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
@@ -975,7 +975,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             return deny_answer(home_detail(exc), SANDBOX_ERROR)
         if outcome.failure is not None:
             raise outcome.error if outcome.error is not None else AgentError(outcome.failure)
-        result, profile, points, index, run = made["result"], made["profile"], made["points"], outcome.receipt, governor.journal
+        result, profile, information_points, index, run = made["result"], made["profile"], made["information_points"], outcome.receipt, governor.journal
         answer = result.answer
         from prismpath.agent import dist_kind as agent_home
         agent_home.note(home, result.reading)           # the decision made, for a following home's heartbeat (H5)
@@ -988,7 +988,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                 observe["run_dir"] = str(run.dir)
             else:
                 observe["socket"] = nested.socket
-            extra_controls = (tuple(getattr(points[-1], "control_paths", ())) if points else ()) + _runtime_control_paths(home, result.workspace)
+            extra_controls = (tuple(getattr(information_points[-1], "control_paths", ())) if information_points else ()) + _runtime_control_paths(home, result.workspace)
             updated = sandbox_hook.sandbox_input(data, result.workspace, profile, observe=observe,
                                                  python=nested.python if nested else None, runner=nested.runner if nested else None,
                                                  backend=nested.backend if nested else "bwrap",
@@ -1124,7 +1124,7 @@ def _tamper_demo(home: Path, verified_rows) -> Dict[str, Any]:
         try:
             core_evidence.verify(copy, sample=None, pin_authority=home / "authority.pub",
                                  pin_instance=home / "instance.pub")
-        except Exception as exc:  # noqa: BLE001 - the refusal is the point of the demo
+        except Exception as exc:  # noqa: BLE001 - the refusal is the information point of the demo
             return {"session": row["session"], "file": "receipts.jsonl", "offset": offset, "refused": True,
                     "reason": home_detail(exc)}
         return {"session": row["session"], "file": "receipts.jsonl", "offset": offset, "refused": False,
@@ -1285,11 +1285,11 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
         elif action == "status":
             result = zones.status(home, image, project)
         else:
-            point = zones.information_point(home, image, project)
-            if not isinstance(point, zones.ContextCloudZones):
+            information_point = zones.information_point(home, image, project)
+            if not isinstance(information_point, zones.ContextCloudZones):
                 raise AgentError(f"there is nothing to warm: {zones.status(home, image, project)['detail']}")
             started = time.monotonic()
-            facts = point.warm()
+            facts = information_point.warm()
             result = {"files": len(facts), "seconds": round(time.monotonic() - started, 2),
                       "by_fact": {k: sum(1 for v in facts.values() if v == k) for k in zones.ANSWERS}}
     except zones.ZoneError as exc:

@@ -397,7 +397,7 @@ def read_zones(body: bytes) -> dict:
     sorted, without repeats, at most 10,000 names of 1 to 512 characters, none of them a path. Format
     `prismpath.dist-zones/2` also holds `contracts`, the contract the owner signs beside the names: an object with an
     integer `format` and `statements`, a list of 1 to 64 objects each with a `statement` name and its arguments,
-    which the zone point reads (prismpath/information/contracts.py). Format /1 is still read, with no contract.
+    which the zone information point reads (prismpath/information/contracts.py). Format /1 is still read, with no contract.
     `Refused` with `dist:bad-format` otherwise. Where the names are looked up is the home's own setting (section 3)."""
     doc = load_canonical(body, f"{ZONES_FORMAT} body")
     if isinstance(doc, dict) and doc.get("format") == ZONES_FORMAT_2:

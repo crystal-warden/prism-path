@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""Contract statements in the zone point (B-0042, build order step two, spec-policy-distribution.md AF1).
+"""Contract statements in the zone information point (B-0042, build order step two, spec-policy-distribution.md AF1).
 
-The zone document holds the owner's contract beside the protected names, signed with them. The point asks Context
+The zone document holds the owner's contract beside the protected names, signed with them. The information point asks Context
 Cloud which statements hold (`contextcloud contracts --json`), binds each to the digest of every indexed file on the
 disk on every call, and hands each question only the statements that hold, are bound and that the change does not
 break. A broken, unchecked or unbound statement is not used, so the question is exactly the one without it. An edit
-that would break a held statement reads `zone_contract` `breaks`, one the point cannot read for it `unknown`, and the
+that would break a held statement reads `zone_contract` `breaks`, one the information point cannot read for it `unknown`, and the
 journal line names every statement's state and use (`zone_contracts`). The stand in program answers as Context Cloud
 does, from a table the test writes."""
 import hashlib
@@ -129,15 +129,15 @@ class Project:
                                    program={"path": os.path.realpath(self.exe), "package": str(self.pkg)},
                                    contracts=self.contract)
 
-    def point(self):
+    def information_point(self):
         return zones.ContextCloudZones(self.doc(), self.home, str(self.exe), budget_s=5.0)
 
-    def read(self, point, rel, new):
-        point.bind_edits({rel: new})
+    def read(self, information_point, rel, new):
+        information_point.bind_edits({rel: new})
         try:
-            evidence = point.facts(_Change(rel, classifier.Config.for_workspace(self.project)), 5.0)
+            evidence = information_point.facts(_Change(rel, classifier.Config.for_workspace(self.project)), 5.0)
         finally:
-            point.release_edits()
+            information_point.release_edits()
         return evidence
 
 
@@ -151,8 +151,8 @@ def proj(tmp_path, home, image):  # noqa: F811 - the fixtures of test_zones
     return Project(tmp_path, home, image)
 
 
-def _log(point):
-    return {e["statement"]: e for e in point.contract_log}
+def _log(information_point):
+    return {e["statement"]: e for e in information_point.contract_log}
 
 
 # -- where the contract lives ------------------------------------------------------------------------------------------
@@ -195,14 +195,14 @@ def test_agent_zones_format_2_holds_a_contract_and_format_1_is_still_read():
 # -- the binding and the fallback --------------------------------------------------------------------------------------
 
 def test_a_held_and_bound_statement_is_handed_to_each_question_and_named_on_the_journal_line(proj):
-    point = proj.point()
-    evidence = proj.read(point, "pkg/app.py", "def run(t):\n    return t + 2\n")
+    information_point = proj.information_point()
+    evidence = proj.read(information_point, "pkg/app.py", "def run(t):\n    return t + 2\n")
     # Context Cloud's general `no` is evidence and does not allow an edit (the owner's decision of 2026-12-06)
     assert evidence.readings["zone_reach"] == "unknown" and evidence.readings["zone_contract"] == "none"
     assert evidence.stats.get("context_cloud_said") == "none"
     asked = [c for c in proj.calls() if c != "contracts"]
     assert asked and all(c.endswith("+no_rebinding,test_roots") for c in asked), asked
-    log = _log(point)
+    log = _log(information_point)
     assert log["test_roots"] == {"statement": "test_roots", "state": "holds", "used": True, "breaks": False,
                                  "what": None}
     assert log["no_rebinding"]["state"] == "holds" and log["no_rebinding"]["used"] is False
@@ -211,49 +211,49 @@ def test_a_held_and_bound_statement_is_handed_to_each_question_and_named_on_the_
 @pytest.mark.parametrize("state", ["broken", "unchecked"])
 def test_a_statement_that_does_not_hold_is_not_handed_and_the_question_is_the_one_without_it(proj, state):
     proj.say(states={"test_roots": [state, "why"], "no_rebinding": [state, "why"]})
-    point = proj.point()
-    proj.read(point, "pkg/app.py", "def run(t):\n    return t + 2\n")
+    information_point = proj.information_point()
+    proj.read(information_point, "pkg/app.py", "def run(t):\n    return t + 2\n")
     asked = [c for c in proj.calls() if c != "contracts"]
     assert asked and not any("+" in c for c in asked)           # exactly the command a zone file with no contract runs
-    assert {e["state"] for e in point.contract_log} == {state}
-    assert not any(e["used"] for e in point.contract_log)
+    assert {e["state"] for e in information_point.contract_log} == {state}
+    assert not any(e["used"] for e in information_point.contract_log)
 
 
 def test_a_held_statement_whose_binding_no_longer_matches_the_disk_is_unbound_and_not_used(proj):
     """The agnostic answer, the statement named unbound (spec case 366 is in test_distribution_zone_reach.py)."""
     (proj.project / "tests" / "test_app.py").write_text("def test_run():\n    assert 2\n")   # not indexed again
-    point = proj.point()
+    information_point = proj.information_point()
     proj.say(answers={"pkg.app.run+test_roots": "no", "pkg.app.run": "unknown"})
-    evidence = proj.read(point, "pkg/app.py", "def run(t):\n    return t + 2\n")
+    evidence = proj.read(information_point, "pkg/app.py", "def run(t):\n    return t + 2\n")
     assert evidence.readings["zone_reach"] == "unknown"
     assert not any("+" in c for c in proj.calls() if c != "contracts")
-    assert {e["state"] for e in point.contract_log} == {"unbound"}
+    assert {e["state"] for e in information_point.contract_log} == {"unbound"}
 
 
 def test_a_statement_context_cloud_does_not_know_reads_unchecked_and_is_not_used(proj, tmp_path):
     """The agnostic answer, `unchecked`."""
     proj.contract = {"format": 1, "statements": [{"statement": "zone_values", "classes": ["A"]}]}
     proj.say(states={})
-    point = proj.point()
-    proj.read(point, "pkg/app.py", "def run(t):\n    return t + 2\n")
+    information_point = proj.information_point()
+    proj.read(information_point, "pkg/app.py", "def run(t):\n    return t + 2\n")
     assert not any("+" in c for c in proj.calls() if c != "contracts")
-    assert point.contract_log == [{"statement": "zone_values", "state": "unchecked", "used": False, "breaks": False,
+    assert information_point.contract_log == [{"statement": "zone_values", "state": "unchecked", "used": False, "breaks": False,
                                    "what": "not a statement this Context Cloud knows"}]
 
 
 def test_a_binding_context_cloud_did_not_check_the_index_on_reads_unbound(proj):
     proj.say(binding="f" * 64)
-    point = proj.point()
-    proj.read(point, "pkg/app.py", "def run(t):\n    return t + 2\n")
-    assert {e["state"] for e in point.contract_log} == {"unbound"}
+    information_point = proj.information_point()
+    proj.read(information_point, "pkg/app.py", "def run(t):\n    return t + 2\n")
+    assert {e["state"] for e in information_point.contract_log} == {"unbound"}
 
 
 def test_a_contract_check_that_fails_reads_zone_contract_unknown_and_hands_nothing(proj):
     proj.table.write_text("not json")
-    point = proj.point()
-    evidence = proj.read(point, "pkg/app.py", "def run(t):\n    return t + 2\n")
+    information_point = proj.information_point()
+    evidence = proj.read(information_point, "pkg/app.py", "def run(t):\n    return t + 2\n")
     assert evidence.readings["zone_contract"] == "unknown"
-    assert {e["state"] for e in point.contract_log} == {"unknown"}
+    assert {e["state"] for e in information_point.contract_log} == {"unknown"}
 
 
 def test_no_statements_failure_makes_a_reading_none(proj):
@@ -264,9 +264,9 @@ def test_no_statements_failure_makes_a_reading_none(proj):
     for states in ({"test_roots": ["broken", "w"], "no_rebinding": ["broken", "w"]},
                    {"test_roots": ["unchecked", "r"], "no_rebinding": ["unchecked", "r"]}):
         proj.say(states=states, answers={"pkg.app.run+no_rebinding,test_roots": "no", "pkg.app.run": "unknown"})
-        with_contract = proj.read(proj.point(), "pkg/app.py", "def run(t):\n    return t + 2\n").readings
+        with_contract = proj.read(proj.information_point(), "pkg/app.py", "def run(t):\n    return t + 2\n").readings
         proj.contract = None
-        without = proj.read(proj.point(), "pkg/app.py", "def run(t):\n    return t + 2\n").readings
+        without = proj.read(proj.information_point(), "pkg/app.py", "def run(t):\n    return t + 2\n").readings
         proj.contract = CONTRACT
         assert with_contract["zone_reach"] == without["zone_reach"] == "unknown"
         assert {k: v for k, v in with_contract.items() if k != "zone_contract"} == \
@@ -278,21 +278,21 @@ def test_no_statements_failure_makes_a_reading_none(proj):
 def test_an_edit_to_a_test_file_under_a_held_test_roots_reads_unknown_since_the_test_roots_way_is_parked(proj):
     """No contract statement allows an edit (the owner's decision of 2026-12-06): the statement holds and the edit is
     confined to the roots, and the reading is the general one, which does not allow."""
-    point = proj.point()
-    evidence = proj.read(point, "tests/test_app.py", "def test_run():\n    assert 2\n")
+    information_point = proj.information_point()
+    evidence = proj.read(information_point, "tests/test_app.py", "def test_run():\n    assert 2\n")
     assert evidence.readings["zone_reach"] == "unknown" and evidence.readings["zone_contract"] == "none"
-    assert point._test_root_edit is True                          # confined to the held roots: evidence only
-    assert _log(point)["test_roots"]["state"] == "holds"
-    new_file = proj.read(point, "tests/test_new.py", "def test_x():\n    pass\n")
+    assert information_point._test_root_edit is True                          # confined to the held roots: evidence only
+    assert _log(information_point)["test_roots"]["state"] == "holds"
+    new_file = proj.read(information_point, "tests/test_new.py", "def test_x():\n    pass\n")
     assert new_file.readings["zone_reach"] == "unknown"
 
 
 def test_a_production_edit_adding_an_import_of_a_test_module_breaks_test_roots(proj):
     """`zone_contract` `breaks`, and the reach questions of that edit are asked without test_roots."""
-    point = proj.point()
-    evidence = proj.read(point, "pkg/app.py", "def run(t):\n    import tests.test_app\n    return t + 1\n")
+    information_point = proj.information_point()
+    evidence = proj.read(information_point, "pkg/app.py", "def run(t):\n    import tests.test_app\n    return t + 1\n")
     assert evidence.readings["zone_contract"] == "breaks"
-    log = _log(point)
+    log = _log(information_point)
     assert log["test_roots"]["breaks"] is True and log["test_roots"]["what"] == "imports tests.test_app"
     asked = [c for c in proj.calls() if c != "contracts"]
     assert asked and all(c.endswith("+no_rebinding") for c in asked), asked
@@ -316,33 +316,33 @@ def test_a_production_edit_adding_an_import_of_a_test_module_breaks_test_roots(p
     ("def run(t):\n    return globals()['x']\n", "no_rebinding", "reflection globals"),
 ])
 def test_an_edit_that_adds_a_witness_of_a_held_statement_breaks_it(proj, new, statement, what):
-    point = proj.point()
-    evidence = proj.read(point, "pkg/app.py", new)
+    information_point = proj.information_point()
+    evidence = proj.read(information_point, "pkg/app.py", new)
     assert evidence.readings["zone_contract"] == "breaks"
-    entry = _log(point)[statement]
-    assert entry["breaks"] is True and entry["what"] == what, point.contract_log
+    entry = _log(information_point)[statement]
+    assert entry["breaks"] is True and entry["what"] == what, information_point.contract_log
 
 
 def test_an_edit_that_keeps_every_statement_reads_zone_contract_none(proj):
-    point = proj.point()
-    evidence = proj.read(point, "pkg/app.py", "import math\n\n\ndef run(t):\n    'tests are in tests/'\n"
+    information_point = proj.information_point()
+    evidence = proj.read(information_point, "pkg/app.py", "import math\n\n\ndef run(t):\n    'tests are in tests/'\n"
                                              "    return t + math.floor(1.5)\n")
     assert evidence.readings["zone_contract"] == "none"
-    assert not any(e["breaks"] for e in point.contract_log)
+    assert not any(e["breaks"] for e in information_point.contract_log)
 
 
 @pytest.mark.parametrize("rel, new", [("pkg/app.py", None), ("pkg/app.py", "def run(:\n"), ("README.md", "x")])
-def test_an_edit_the_point_cannot_read_reads_zone_contract_unknown(proj, rel, new):
+def test_an_edit_the_information_point_cannot_read_reads_zone_contract_unknown(proj, rel, new):
     (proj.project / "README.md").write_text("old")
-    point = proj.point()
-    assert proj.read(point, rel, new).readings["zone_contract"] == "unknown"
+    information_point = proj.information_point()
+    assert proj.read(information_point, rel, new).readings["zone_contract"] == "unknown"
 
 
 def test_a_zone_file_with_no_contract_reads_zone_contract_none_and_hands_no_contract(proj):
     proj.contract = None
-    point = proj.point()
-    evidence = proj.read(point, "pkg/app.py", "import tests.test_app\n")
-    assert evidence.readings["zone_contract"] == "none" and point.contract_log == []
+    information_point = proj.information_point()
+    evidence = proj.read(information_point, "pkg/app.py", "import tests.test_app\n")
+    assert evidence.readings["zone_contract"] == "none" and information_point.contract_log == []
     assert "contracts" not in proj.calls() and not any("+" in c for c in proj.calls())
 
 
@@ -350,9 +350,9 @@ def test_a_protected_name_in_the_test_roots_keeps_test_roots_from_being_used(pro
     doc = zones.zone_document(["tests.test_app.test_run"], proj.project, proj.index, proj.image,
                               program={"path": os.path.realpath(proj.exe), "package": str(proj.pkg)},
                               contracts=CONTRACT)
-    point = zones.ContextCloudZones(doc, proj.home, str(proj.exe), budget_s=5.0)
-    proj.read(point, "pkg/app.py", "def run(t):\n    return t + 2\n")
-    assert _log(point)["test_roots"]["what"] == "a protected name is in the test roots"
+    information_point = zones.ContextCloudZones(doc, proj.home, str(proj.exe), budget_s=5.0)
+    proj.read(information_point, "pkg/app.py", "def run(t):\n    return t + 2\n")
+    assert _log(information_point)["test_roots"]["what"] == "a protected name is in the test roots"
     assert all("test_roots" not in c for c in proj.calls() if c != "contracts")
 
 
@@ -364,10 +364,10 @@ def _hook(proj, rel, new_string, old_string):
 
 
 def test_the_hook_reads_zone_contract_and_the_journal_line_names_each_statement(proj):
-    point = proj.point()
+    information_point = proj.information_point()
     policy = Policy(proj.image)
     result = claude_code.evaluate(_hook(proj, "pkg/app.py", "import tests.test_app\ndef run", "def run"),
-                                  {"CLAUDE_PROJECT_DIR": str(proj.project)}, policy, point)
+                                  {"CLAUDE_PROJECT_DIR": str(proj.project)}, policy, information_point)
     assert result.reading["zone_contract"] == "breaks"
     assert [e["statement"] for e in result.zone_contracts] == ["no_rebinding", "test_roots"]
     entry = {}
@@ -379,7 +379,7 @@ def test_the_hook_reads_zone_contract_and_the_journal_line_names_each_statement(
                                                            "breaks": False, "what": None}]})
 
 
-def test_the_classifier_reads_zone_contract_none_for_a_call_that_changes_no_file_or_has_no_point():
+def test_the_classifier_reads_zone_contract_none_for_a_call_that_changes_no_file_or_has_no_information_point():
     config = classifier.Config.for_workspace("/ws")
     reading = classifier.classify({"tool": "read_file", "args": {"path": "a.py"}}, config)
     assert reading["zone_contract"] == "none"
@@ -389,8 +389,8 @@ def test_the_classifier_reads_zone_contract_none_for_a_call_that_changes_no_file
 
 
 def test_zones_status_names_each_statements_state(proj):
-    point = proj.point()
-    states = point.statement_states(point._facts(), __import__("time").monotonic(), 5.0)
+    information_point = proj.information_point()
+    states = information_point.statement_states(information_point._facts(), __import__("time").monotonic(), 5.0)
     assert [(s["statement"], s["state"]) for s in states] == [("test_roots", "holds"), ("no_rebinding", "holds")]
 
 

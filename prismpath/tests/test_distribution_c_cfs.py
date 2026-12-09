@@ -220,45 +220,45 @@ def _bounded_app():
     return BoundedApp
 
 
-def point_provision_lines(point, now: int) -> list:
-    """The harness lines that provision a cfs node as the bounded modelled app `point` is provisioned: its domain, the
+def enforcement_point_provision_lines(enforcement_point, now: int) -> list:
+    """The harness lines that provision a cfs node as the bounded modelled app `enforcement_point` is provisioned: its domain, the
     keys of its anchor, the controller key held as the Python machine holds it, the install part with the anchor's
     fingerprint and the ceiling it brings (IS3)."""
     from prismpath.distribution import install
-    anchor, pairs, domain = point.anchor(), point.bound_sets(), install.domain_sha256(point.adapter())
+    anchor, pairs, domain = enforcement_point.anchor(), enforcement_point.bound_sets(), install.domain_sha256(enforcement_point.adapter())
     lines = [f"domain {domain}", "anchor_clear",
-             *(f"akey {_dist.key_id(name)} {_dist.public(name).hex()}" for name in point.authorities),
+             *(f"akey {_dist.key_id(name)} {_dist.public(name).hex()}" for name in enforcement_point.authorities),
              f"ckey {_dist.key_id('C')} {_dist.public('C').hex()}",
              *(f"ikey {_dist.public(name).hex()}" for name in _dist.BOUND_KEYS),
              f"install 1 0 {domain} {hashlib.sha256(anchor).hexdigest()}"]
-    return lines + [f"bring {sealed.hex()} {data.hex()}" for sealed, data in pairs] + [f"provision {point.stream} {now}"]
+    return lines + [f"bring {sealed.hex()} {data.hex()}" for sealed, data in pairs] + [f"provision {enforcement_point.stream} {now}"]
 
 
 def _provision_lines(stream: str, now: int) -> list:
     """`point_provision_lines` for `_bounded_app` on `stream`."""
     import tempfile
     with tempfile.TemporaryDirectory() as state_dir:
-        return point_provision_lines(_bounded_app()(Path(state_dir) / "app", stream=stream), now)
+        return enforcement_point_provision_lines(_bounded_app()(Path(state_dir) / "app", stream=stream), now)
 
 
 def _python(tmp_path, script, *, hold):
     """The Python machine on a modelled cFS app run through `script`, as base._python_steps runs a mesh node."""
     from prismpath.distribution.pep import PepRefused
-    out, point = [], None
+    out, enforcement_point = [], None
     for step in script:
         op, args = step[0], step[1:]
         if op == "provision":
-            point = _bounded_app()(tmp_path, clock=_dist.Clock(args[1]), expiry_response="hold" if hold else "refuse")
+            enforcement_point = _bounded_app()(tmp_path, clock=_dist.Clock(args[1]), expiry_response="hold" if hold else "refuse")
         elif op == "restart":
-            point.clock.now = args[0]
+            enforcement_point.clock.now = args[0]
             try:
-                point.pep = point.open(provision=False)
+                enforcement_point.pep = enforcement_point.open(provision=False)
             except PepRefused:
                 out.append("refused-start")
                 continue
         else:
-            point.clock.now = args[-1]
-            pep = point.pep
+            enforcement_point.clock.now = args[-1]
+            pep = enforcement_point.pep
             if op == "stage":
                 pep.stage(bytes.fromhex(args[0]), bytes.fromhex(args[1]))
             elif op == "commit":
@@ -273,7 +273,7 @@ def _python(tmp_path, script, *, hold):
                 except PepRefused:
                     out.append("none")
                     continue
-        out.append(" ".join(["records", *(record.hex() for record in point.pep.drain())]))
+        out.append(" ".join(["records", *(record.hex() for record in enforcement_point.pep.drain())]))
     return out
 
 
@@ -1248,33 +1248,33 @@ def _masked(item: str) -> str:
 def _python_app(tmp_path, script, *, hold):
     """The Python machine on a modelled cFS app, through the steps the app's harness runs, each step's records."""
     from prismpath.distribution.pep import PepRefused
-    out, point = [], None
+    out, enforcement_point = [], None
     for op, *args in script:
         if op == "start":
-            point = _bounded_floor_app()(tmp_path, clock=_dist.Clock(args[0]),
+            enforcement_point = _bounded_floor_app()(tmp_path, clock=_dist.Clock(args[0]),
                                          expiry_response="hold" if hold else "refuse")
         elif op == "reset":
-            point.clock.now = args[0]
+            enforcement_point.clock.now = args[0]
             try:
-                point.pep = point.open(provision=False)
+                enforcement_point.pep = enforcement_point.open(provision=False)
             except PepRefused:
                 out.append(None)
                 continue
         else:
-            point.clock.now = args[-1]
+            enforcement_point.clock.now = args[-1]
             if op == "stage":
                 for sealed, body_bytes in args[0]:
-                    point.pep.stage(sealed, body_bytes)
+                    enforcement_point.pep.stage(sealed, body_bytes)
             elif op == "commit":
-                point.pep.commit(S, args[0], args[1])
+                enforcement_point.pep.commit(S, args[0], args[1])
             elif op == "tick":
-                point.pep.tick()
+                enforcement_point.pep.tick()
             elif op == "rollback":
                 try:
-                    point.pep.rollback()
+                    enforcement_point.pep.rollback()
                 except PepRefused:
                     pass
-        out.append([record.hex() for record in point.pep.drain()])
+        out.append([record.hex() for record in enforcement_point.pep.drain()])
     return out
 
 

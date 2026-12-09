@@ -299,25 +299,25 @@ SIMPLE = {"safe.py": "def entry(t):\n    return t + 1\n", "shapes.py": "def loud
 
 def test_a_general_none_reads_unknown_and_keeps_what_context_cloud_said(world, default):
     _index(world, SIMPLE)
-    result, point = _edit(world, "shapes.py", "fee = 3", "fee = 300", default, ("safe.entry",))
+    result, information_point = _edit(world, "shapes.py", "fee = 3", "fee = 300", default, ("safe.entry",))
     assert result.reading["zone_reach"] == "unknown" and result.decision.kind != "allow"
     assert _reasons(result) == {"general_none_not_trusted"}
-    assert point.stats["context_cloud_said"] == "none"
-    assert point.stats["questions"] >= 1  # Context Cloud was asked, and its answer is kept as evidence
+    assert information_point.stats["context_cloud_said"] == "none"
+    assert information_point.stats["questions"] >= 1  # Context Cloud was asked, and its answer is kept as evidence
 
 
 def test_an_identical_source_reads_none_and_asks_nothing(world, default):
     """The first way: the edit leaves the decoded source the same text, so nothing a program can read differs."""
     _index(world, SIMPLE)
     path = world.project / "shapes.py"
-    result, point = _hook(world, "Write", {"file_path": str(path), "content": path.read_text()}, default,
+    result, information_point = _hook(world, "Write", {"file_path": str(path), "content": path.read_text()}, default,
                           ("safe.entry",))
     assert result.reading["zone_reach"] == "none" and result.decision.kind == "allow"
-    result, point = _edit(world, "shapes.py", "fee = 3", "fee = 3", default, ("safe.entry",))
+    result, information_point = _edit(world, "shapes.py", "fee = 3", "fee = 3", default, ("safe.entry",))
     assert result.reading["zone_reach"] == "unknown" and result.decision.kind != "allow"   # an edit that edits nothing
-    result, point = _hook(world, "Write", {"file_path": str(path), "content": path.read_text()}, default,
+    result, information_point = _hook(world, "Write", {"file_path": str(path), "content": path.read_text()}, default,
                           ("safe.entry",))
-    assert "context_cloud_said" not in point.stats and not point.stats.get("questions")
+    assert "context_cloud_said" not in information_point.stats and not information_point.stats.get("questions")
 
 
 @pytest.mark.parametrize("old,new", [("fee = 3", "fee = 3  # a note"), ("    return t + fee\n", "    return t + fee\n\n\n"),
@@ -326,7 +326,7 @@ def test_a_comment_blank_line_or_spacing_edit_is_not_identical_and_reads_unknown
     """Review of the unchanged program rule: a program can read its own line numbers and text, so a comment, a blank
     line or spacing is a difference. It goes to the general reading, which never allows."""
     _index(world, SIMPLE)
-    result, point = _edit(world, "shapes.py", old, new, default, ("safe.entry",))
+    result, information_point = _edit(world, "shapes.py", old, new, default, ("safe.entry",))
     assert result.reading["zone_reach"] == "unknown" and result.decision.kind != "allow"
     assert _reasons(result) == {"general_none_not_trusted"}
 
@@ -334,8 +334,8 @@ def test_a_comment_blank_line_or_spacing_edit_is_not_identical_and_reads_unknown
 def test_the_test_roots_hook_holds_nothing_until_the_contract_branch_fills_it(world, default):
     """The second way is a hook the contract profiles branch fills when it merges. Here no statement is held."""
     _index(world, SIMPLE)
-    result, point = _edit(world, "shapes.py", "fee = 3", "fee = 300", default, ("safe.entry",))
-    assert point._held_test_roots("shapes.py", None) is False
+    result, information_point = _edit(world, "shapes.py", "fee = 3", "fee = 300", default, ("safe.entry",))
+    assert information_point._held_test_roots("shapes.py", None) is False
 
 
 @pytest.mark.parametrize("old,new,why", [
