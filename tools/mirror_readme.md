@@ -20,7 +20,7 @@ claim below that rests on them links to the research revision this product adopt
 
 ## Prove what can happen. Enforce what may happen. Prove what happened.
 
-One Markdown file is the program: each `## heading` is a step, each `-> target: condition` an edge.
+One Markdown file is the program: each `## heading` is a step, each `-> node: condition` an edge that leads to a node.
 Deterministic edges decide first and free, in document order; an embedding router and a one shot model
 are reached only where meaning genuinely requires one, and low confidence abstains or escalates to a
 person instead of guessing. `validate` and `test` check the deterministic paths with no model; `verify`

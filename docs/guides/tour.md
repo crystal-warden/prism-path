@@ -122,7 +122,7 @@ embeddings) and exits non zero on any error:
 
 | check | severity | what it catches |
 |---|---|---|
-| undefined start / edge target | error | an edge points at a node that isn't defined |
+| undefined start / node an edge leads to | error | an edge points at a node that isn't defined |
 | unsafe / unparseable predicate | error | a `when` that isn't safe & well formed (see the sandbox) |
 | no reachable terminal | error | the flow can only ever end at `max_steps` |
 | unreachable node | warning | a node nothing routes to |

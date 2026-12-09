@@ -20,7 +20,7 @@ assessment).
 
 ## Entries
 
-114 entries, alphabetical, as in the research Dictionary. `Layer` is one of flow authoring,
+126 entries, alphabetical, as in the research Dictionary. `Layer` is one of flow authoring,
 kernel evaluation, wire and transport, evidence and receipts, control plane.
 
 **absent**: the value of a field that is missing from a reading or null in it, which the engine reads as one value. In a flow that defines its fields it is a value of its own, never zero, false or the empty string, allowed only where the field's definition allows it, tested only by `== None` or `!= None`, and carried by the codec in a cell of its own. Layer: kernel evaluation. Not to be confused with: abstain (a decision not to decide), park, a refused value.
@@ -95,11 +95,11 @@ kernel evaluation, wire and transport, evidence and receipts, control plane.
 
 **corpus**: the frozen set of vectors an implementation is judged by. Always qualified when more than one is in scope: the conformance corpus, the decisions corpus, the safety corpus, the comparison corpus, the pcap corpus. Layer: kernel evaluation. Not to be confused with: a single vector, a fixture table.
 
-**ctx**: the evaluation environment a predicate sees: the outcome's fields plus the engine owned counters `visits` and `error_count`. Layer: kernel evaluation. Not to be confused with: the register file (the substrate's materialization of the same thing), the reading (the wire's).
+**ctx**: the evaluation environment a predicate sees: the outcome's fields plus the engine owned counters `visits` and `error_count`. Layer: kernel evaluation. Not to be confused with: the register file (the substrate's materialization of the same thing), the reading (the map of fields a decision is made over, which the ctx of a route decision holds).
 
 **datagram**: the delivery unit of the transport a Facet stream is bound to, and the boundary at which a concentrated stream fails closed. Layer: wire and transport. Not to be confused with: codeword, record, reading. Also called (deprecated): packet, when the Facet sense is meant.
 
-**decision**: the act of determining where a run goes next and whether an action is permitted. The centre of this dictionary: every other term is defined by its position relative to one of these. The durable record of a decision is the receipt, not the decision itself, so the act and its record are two terms, never one. Layer: all. Not to be confused with: outcome (the worker's return, which is an *input* to a decision), receipt (the record of the decision, not the act itself), action (what a decision rules on). Also called (deprecated): verdict, in all its senses.
+**decision**: the act of ruling on what happens next, one word for two kinds. A **route decision** picks which edge a run takes next, inside the space the action decision allows. An **action decision** allows, refuses or escalates a proposed action under the signed policy, over a reading, with a cause when it does not allow. Always say which kind when it matters, and name the kind wherever both are in scope. The centre of this dictionary: every other term is defined by its position relative to one of these. The durable record of a decision is the receipt, not the decision itself, so the act and its record are two terms, never one. Layer: all. Not to be confused with: outcome (the worker's return, which is an *input* to a route decision), receipt (the record of the decision, not the act itself), action (what an action decision rules on), reading (what a decision is made over). Also called (deprecated): verdict, in all its senses.
 
 **deny**: the decision that an action is not authorized. A decision, not an absence of one. Layer: kernel evaluation. Not to be confused with: abstain (information absent), refusal with cause (nothing matched), park (holding on the fail safe).
 
@@ -109,15 +109,15 @@ kernel evaluation, wire and transport, evidence and receipts, control plane.
 
 **divergence**: a place where a Rust crate answers differently from the Python reference on purpose, recorded with its reason and the test that holds it in `DIVERGENCES.md`. Layer: control plane. Not to be confused with: drift, a difference nobody intended, which is a defect.
 
-**edge**: a line of the form `-> target: condition` inside a node, the authored transition. Document order is significant: the first true deterministic edge wins. Layer: flow authoring. Not to be confused with: a clock edge in RTL (`posedge`, `negedge`), an edge device, a graph edge in a rendering library.
+**edge**: a line of the form `-> <node>: condition` inside a node, the authored transition, which leads to the node it names. Document order is significant: the first true deterministic edge wins. Layer: flow authoring. Not to be confused with: a clock edge in RTL (`posedge`, `negedge`), an edge device, a graph edge in a rendering library.
 
-**engine**: the full run loop: parse, dispatch to a worker, route, count visits, suspend, checkpoint, receipt. The Python engine is the reference for the flow language. Layer: kernel evaluation. Not to be confused with: interpreter (a table image executor with no run loop), evaluator (one evaluate call), kernel (any conformant implementation of the language), core.
+**engine**: the full run loop: parse, dispatch to a worker, route, count visits, suspend, checkpoint, receipt. The Python engine is the reference for the flow language. Layer: kernel evaluation. Not to be confused with: interpreter (a table image executor with no run loop), evaluator (one evaluate call), flow interpreter (any conformant implementation of the language), kernel (the decision core), core.
 
 **envelope**: the declared bounds a signed artifact must fit inside, checked at admission and refused rather than clamped. Layer: control plane. Not to be confused with: the camera's capture envelope, the transport envelope the concentrator amortises, the pack (which the envelope constrains).
 
 **epoch**: a sealed window of the Facet stream whose Merkle root chains to the previous one, giving total ordering and tamper evidence across time. Layer: wire and transport. Not to be confused with: a boot nonce (`prismpath-hw/esp-vision-node/WIRE.md:9`), a swap generation counter (`prismpath-hw/mesh/main/ppt_mesh.c:189`), Unix epoch seconds. Those three should be named `boot_nonce`, `swap_generation` and `unix_time`.
 
-**escalate**: to hand a decision to something more expensive because confidence is insufficient: to a model from the embedding router, or to a person from either. Not a refusal. Layer: kernel evaluation. Not to be confused with: abstain (the act of declining, which escalation is one response to), the firmware's `escalates(node)` bitmask, which marks target nodes that trigger evidence capture and should be renamed `captures_evidence`.
+**escalate**: to hand a decision to something more expensive because confidence is insufficient: to a model from the embedding router, or to a person from either. Not a refusal. Layer: kernel evaluation. Not to be confused with: abstain (the act of declining, which escalation is one response to), the firmware's `escalates(node)` bitmask, which marks the nodes that trigger evidence capture and should be renamed `captures_evidence`.
 
 **evidence**: in this project's own operations, the committed artifact that backs a claim (hashes, stamps, reproduction scripts). In GRC, the material that supports a determination about a control. Always qualified. Layer: evidence and receipts, and GRC. Not to be confused with: the evidence ledger (a document), an `EVD1` record (a picture behind an escalating decision, which should be named `capture`), the payload in `pending` on a suspended run (which should be named `handoff`).
 
@@ -143,6 +143,8 @@ kernel evaluation, wire and transport, evidence and receipts, control plane.
 
 **flow manifest**: the signed metadata of an authored flow document, the sha256 of its text with line endings read as LF, its name, a monotonic version, its field dictionary when it defines one, the authority key's identity and the time, kept as `<flow>.manifest.json` with its signature in `<flow>.manifest.sig`. It is how the authority authorizes a flow that has no table image, and `run --require-authorization` refuses a flow without a valid one, with a registered cause. Layer: control plane. Not to be confused with: manifest, which is a pack's and covers a compiled image; a provenance manifest.
 
+**flow interpreter**: a conformant implementation of the flow language, judged by the frozen corpus. Four exist: Python, JavaScript, Rust, Go. Layer: kernel evaluation. Not to be confused with: kernel (the decision core every enforcement point runs), interpreter (a table image executor, which is always qualified as such where a flow interpreter is also in scope), engine (the Python run loop around the reference flow interpreter). Also called (deprecated): kernel, in this sense.
+
 **fragment**: see match action fragment for the language sense. As a wire term, a fragment is a piece of an oversized payload on the first hop, reassembled by the receiver. Layer: wire and transport. Not to be confused with: the match action fragment, sub frame (the same operation on the second hop). One of these two senses must go; see section 6.
 
 **gate**: a machine check that decides whether work may proceed, in CI or at admission. Layer: control plane. Not to be confused with: `gate_id`, which names a *governed decision point* in an attestation and should be renamed; the type gate; a logic gate; the `gate=` annotation argument.
@@ -167,7 +169,7 @@ kernel evaluation, wire and transport, evidence and receipts, control plane.
 
 **journal**: the durable form of the epoch store: every state change written to disk in a fixed order, replayed in a fixed order at every start, and every interruption reported by name rather than repaired silently. Layer: wire and transport. Not to be confused with: the evidence ledger, the audit log, the chain of roots the journal persists.
 
-**kernel**: a conformant implementation of the flow language, judged by the frozen corpus. Four exist: Python, JavaScript, Rust, Go. Layer: kernel evaluation. Not to be confused with: the Linux kernel (always spelled in full), the Lean proof kernel, the decision kernel's C interpreter.
+**kernel**: the decision core every enforcement point runs the same way: the cause registry, canon/2, the core decision of one reading under a signed `prismpath.core/1` image, and the policy manifest, which `prismpath/kernel/` holds and the Rust, Go, JavaScript, C, eBPF and Lean implementations are held to by the conformance corpora and the differential harnesses. Layer: kernel evaluation. Not to be confused with: flow interpreter (a conformant implementation of the flow language, which this word named until the owner's decision of 2026-12-09; the reference one still lives in the same package), the Linux kernel (always spelled in full), the Lean proof kernel, the decision kernel's C interpreter.
 
 **keyframe**: under the refresh profile, an ordinary Facet frame sent on a cadence so staleness is bounded; byte identical to any other frame. Layer: wire and transport. Not to be confused with: the vision bench's `KEY3` record, which carries a full JPEG and is the most expensive object on the link. One of these two must be renamed; see section 6.
 
@@ -175,7 +177,7 @@ kernel evaluation, wire and transport, evidence and receipts, control plane.
 
 **lockfile**: the committed embeddings and embedder identity for every semantic condition of a flow, making semantic routing reproducible bit for bit and promoting P2 to P1. Layer: flow authoring. Not to be confused with: a dependency lockfile, a mutex, a corpus freeze hash. Never called just "the lock".
 
-**lowering**: the parse time rewrite of every decimal literal compared with a fixed field into its canonical integer, exact, and refused when the literal is off the field's grid or outside its range. Every kernel lowers, or refuses a flow with a fixed field. Layer: flow authoring. Not to be confused with: compiling a flow to an image; desugaring a chained comparison.
+**lowering**: the parse time rewrite of every decimal literal compared with a fixed field into its canonical integer, exact, and refused when the literal is off the field's grid or outside its range. Every flow interpreter lowers, or refuses a flow with a fixed field. Layer: flow authoring. Not to be confused with: compiling a flow to an image; desugaring a chained comparison.
 
 **manifest**: the signed metadata of a pack: image hash, field dictionary, version, envelope identity, WCET bound, key identity. Layer: control plane. Not to be confused with: a flow manifest, which authorizes a flow document that has no image; a provenance manifest (evidence and receipts), a packaging manifest. All three are always qualified.
 
@@ -185,7 +187,7 @@ kernel evaluation, wire and transport, evidence and receipts, control plane.
 
 **Mission Control**: the one local console of PrismPath, a loopback server and page with three interfaces, one for each person it serves: authoring for the process owner, operating for the operator and auditing for the assessor. It runs in one of two postures, full, and read only, which mounts no route that changes anything and leaves the auditing interface complete. Every request carries the launch's session, and every action it takes is an event in its own audit log. Layer: control plane. Not to be confused with: the orchestration layer it can drive, the collector it reads a feed from.
 
-**node**: one step of a flow: a heading, its instruction, and its ordered edges. Layer: flow authoring. Not to be confused with: a hardware node (always "device" or "board"), a predicate AST node, a code node (which is a flow node with a code worker), a log host field.
+**node**: one step of a flow: a heading, its instruction, and its ordered edges. An edge leads to a node. Layer: flow authoring. Not to be confused with: a hardware node (always "device" or "board"), a predicate AST node, a code node (which is a flow node with a code worker), a log host field, target (the kind of enforcement point). Also called (deprecated): target, for the node an edge leads to. The flow grammar's edge line, the `.ppt` image layout and its walkthroughs, the eBPF and C structs, the conformance corpora and the receipt keys keep the word `target` for that node, because they are certified or compared byte for byte and do not move for a rename.
 
 **operator**: the person who runs a deployment day to day: monitors, swaps and attests policy, authors short lived changes, reads the trail. One of the four personas. Layer: control plane.
 
@@ -217,7 +219,7 @@ kernel evaluation, wire and transport, evidence and receipts, control plane.
 
 **quantizer**: the component that derives each field's cells from the policy text and maps a reading to its symbols. Layer: wire and transport. Not to be confused with: the codec, which turns symbols into codewords.
 
-**reading**: one measurement of the world as a map of field names to values; the unit Figueroa quantization consumes. Layer: wire and transport. Not to be confused with: record (the framed bytes that carry a reading), event, sample, frame.
+**reading**: the map of field names to values a decision is made over. It is produced either by a measurement of the world (a sensor, a packet, a telemetry stream) or by the classifier and the information points describing a proposed action. Each field has a domain, the values it may take, and a restrictive value, the one it reads when its producer cannot answer and the one that makes a rule that allows on it least likely to hold. A reading of the governed agent carries every field its policy defines; a reading on the wire is the unit Figueroa quantization consumes. Layer: kernel evaluation. Not to be confused with: record (the framed bytes that carry a reading on a link), event, sample, frame, side input (a file the policy is read with, not a field of a reading).
 
 **receipt**: the durable per decision record: what decided, what it decided, under which policy version, at what time, with the cause byte if it refused, parked or escalated. The artifact the whole dictionary is written to serve. Each receipt is a leaf of its audit log's Merkle tree, and a root statement signed with the deployment's instance key binds it to the deployment that wrote it; a receipt `run` writes names the flow's hash and the flow manifest in force, or says the flow ran unauthorized. Layer: evidence and receipts. Not to be confused with: audit event (an administrative action), row (an evidence ledger entry), record.
 
@@ -231,7 +233,7 @@ kernel evaluation, wire and transport, evidence and receipts, control plane.
 
 **root statement**: a deployment's signed statement of a log's Merkle root, giving the root, how many leaves it covers, the hash of the statement before it, the time, the instance key's identity and the policy in force, signed with the instance key and kept one per line beside the log (`run.audit.jsonl` beside `run.audit.roots.jsonl`). A receipt verifies offline through its inclusion path to the root a statement signed (alone, from a bundle the reader was handed, by `trail --verify-bundle`), and a chain of statements shows a shortened log, a rewritten receipt, a removed statement or a foreign key. It attests and does not timestamp; anchoring the statement's hash adds the time a third party saw it. Layer: evidence and receipts. Not to be confused with: seal, closing an epoch, which a journal with an instance key follows with a root statement; anchor; a checkpoint, the saved state of a resumable run; the bare Merkle root, which says nothing about who computed it.
 
-**route**: the outcome of routing, the one target node a decision picked for one reading. Layer: kernel evaluation. Not to be confused with: target (the destination an edge declares, which is the same node named as a part of the flow rather than as the result of deciding), band (the spiral range whose members all take one route), path (the sequence of routes a run walks). A struct field that stores an edge's declared destination is `target`; a value that holds what routing produced is `route`. Also called (deprecated): band verdict, next_node, verdict, chosen.
+**route**: the outcome of routing, the one node a route decision picked for one reading. Layer: kernel evaluation. Not to be confused with: the node an edge leads to (the same node named as a part of the flow rather than as the result of deciding), band (the spiral range whose members all take one route), path (the sequence of routes a run walks). A field that stores the node an edge leads to is named for the node; a value that holds what routing produced is `route`. Also called (deprecated): band verdict, next_node, verdict, chosen.
 
 **row**: one numbered claim in the evidence ledger, with its method, result, scope and provenance. Layer: evidence and receipts. Not to be confused with: a conformance case (a vector), a sensor line (a reading), a ledger entry, an atom.
 
@@ -251,7 +253,7 @@ kernel evaluation, wire and transport, evidence and receipts, control plane.
 
 **table image**: see image. Use the full phrase on first mention in any document; `image` thereafter.
 
-**target**: the destination node of an edge. Layer: flow authoring, and carried unchanged into kernel evaluation and substrate execution. Not to be confused with: a substrate, a build target, a risk target, the Rust build directory. Also called (deprecated): chosen, and `route` where the name holds an edge's declared destination rather than the outcome of a decision.
+**target**: the kind of enforcement point a policy is compiled for and a release is sealed to, one of `agent`, `gateway`, `host`, `xdp`, `mesh` and `cfs` as docs/design/spec-policy-distribution.md section 3 names them. Each kind registers itself as a `prismpath.ports.target.TargetKind`, `prismpath policy compile --target` runs that kind's own checks, and `policy.targets` of a policy manifest lists the kinds a release is sealed for. Always the kind, never one deployed enforcement point. Layer: governance. Not to be confused with: node (what an edge leads to, which this word named until the owner's decision of 2026-12-09), a substrate (the C target and the eBPF target in older documents are substrates), a build target, a risk target, the Rust build directory, the outcome of a rule, which a `prismpath.core/1` image keeps under the frozen key `target`.
 
 **terminal node**: a node with no edges. Reaching one ends the run cleanly, with no cause code. Layer: flow authoring.
 

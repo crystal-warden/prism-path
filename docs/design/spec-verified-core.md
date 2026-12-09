@@ -70,7 +70,7 @@ A policy image is a canon/2 document (section 3) that is an object with exactly 
 - `format` is the string `prismpath.core/1`.
 - `fields` is an object from field name to definition text (section 2.5).
 - `rules` is an array of objects with exactly the keys `target` and `when`. A target matches
-  `[A-Za-z0-9_-]+`, the target of the flow grammar's edge line (`prismpath/kernel/parser.py:32`).
+  `[A-Za-z0-9_-]+`, the node name of the flow grammar's edge line (`prismpath/kernel/parser.py:32`).
 
 ### 2.2 Conditions
 
