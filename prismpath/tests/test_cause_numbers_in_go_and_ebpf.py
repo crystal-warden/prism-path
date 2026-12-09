@@ -6,7 +6,11 @@ Both are read here straight from their source text, not through the generator, s
 left behind by a registry change fails this test whether or not the generator has run. The Go conformance test only
 checks that a cause is in the Go table, and the differential harness drops the code, so without this a wrong number in
 either place would ship unseen."""
+import importlib.util
 import re
+from pathlib import Path
+
+import pytest
 
 from prismpath.kernel import causes
 from prismpath.tests._repo import repo_file
@@ -50,3 +54,50 @@ def test_every_ebpf_cause_define_is_registered_with_the_number_the_header_gives_
     wrong = [(define, defines.get(define), causes.code(name)) for define, name in EBPF_CAUSE_NAMES.items()
              if defines.get(define) != causes.code(name)]
     assert wrong == [], f"eBPF header disagrees with the registry as (define, header code, registry code): {wrong}"
+
+
+# ---- the generator writes both places, so the numbers are never typed by hand
+GENERATOR_FILE = Path(__file__).resolve().parents[1] / "portable" / "gen_causes_rs.py"
+
+
+def _generator():
+    spec = importlib.util.spec_from_file_location("gen_causes_rs", GENERATOR_FILE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_go_and_ebpf_blocks_are_what_the_generator_writes_now():
+    generator = _generator()
+    go_text = GO_TABLE_FILE.read_text(encoding="utf-8")
+    ebpf_text = EBPF_HEADER_FILE.read_text(encoding="utf-8")
+    assert go_text == generator.splice_block(go_text, generator.GO_BEGIN, generator.GO_END, generator.build_go_block(), "Go")
+    assert ebpf_text == generator.splice_block(
+        ebpf_text, generator.EBPF_BEGIN, generator.EBPF_END, generator.build_ebpf_block(), "eBPF")
+
+
+def test_the_generated_go_table_holds_the_names_the_generator_lists_and_the_ebpf_defines_match_the_test():
+    generator = _generator()
+    assert [name for name, _code in go_causes()] == list(generator.GO_CORE_CAUSE_NAMES)
+    assert dict(generator.EBPF_CAUSE_DEFINES) == EBPF_CAUSE_NAMES
+
+
+def test_the_check_fails_when_a_number_in_either_file_is_edited_by_hand(tmp_path, monkeypatch):
+    generator = _generator()
+    go_copy = tmp_path / "field_definitions.go"
+    ebpf_copy = tmp_path / "ppt_common.h"
+    go_copy.write_text(GO_TABLE_FILE.read_text(encoding="utf-8").replace('"policy:shape": 90', '"policy:shape": 91'), encoding="utf-8")
+    ebpf_copy.write_text(EBPF_HEADER_FILE.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(generator, "GO_OUT", go_copy)
+    monkeypatch.setattr(generator, "EBPF_OUT", ebpf_copy)
+    assert generator.main(["--check"]) == 1
+
+
+def test_a_name_that_is_not_registered_cannot_be_written_and_a_missing_marker_is_refused():
+    generator = _generator()
+    original = generator.GO_CORE_CAUSE_NAMES
+    generator.GO_CORE_CAUSE_NAMES = original + ("policy:not-a-cause",)
+    with pytest.raises(AssertionError):
+        generator.build_go_block()
+    with pytest.raises(SystemExit):
+        generator.splice_block("no markers here", generator.GO_BEGIN, generator.GO_END, "x", "Go")
