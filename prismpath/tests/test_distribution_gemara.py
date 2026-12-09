@@ -209,7 +209,7 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
     assert approved_act["disposition"] == "Tolerated"
     assert approved_act["justification"]["exceptions"]
     exc = approved_act["justification"]["exceptions"][0]
-    assert exc["reference-id"] == "prismpath-owner-approval"
+    assert exc["reference-id"] == "prismpath-outcome-record"
     assert "toolu_01Approved" in exc["remarks"]
     assert "agent:zone-asked" in exc["remarks"]
 
@@ -705,6 +705,32 @@ def test_evidence_carries_the_receipt_inline_and_no_digest_it_cannot_back(tmp_pa
         item = receipt_items[f"ev-receipt-{n}"]
         assert canon2.dumps(item["payload"]) == line
         assert hashlib.sha256(line).hexdigest() in item["description"]
+
+
+def test_an_approval_is_worded_as_inferred_and_nothing_unchecked_says_signed(tmp_path: Path):
+    run_dir = _probe_run(tmp_path)
+    keys = _keys_of(tmp_path, "probe")
+    floor_log = _build_real_floor_log(tmp_path, keys)
+    for bundle, checked in ((gemara.export_run(run_dir, keys=keys, floor_log=floor_log), True),
+                            (gemara.export_run(run_dir, unverified=True, floor_log=floor_log), False)):
+        actions = bundle["enforcement_log"]["actions"]
+        ran = actions[2]
+        assert ran["disposition"] == "Tolerated"
+        text = ran["message"] + json.dumps(ran["justification"]["exceptions"])
+        assert "Owner approved" not in text
+        assert "approval inferred from the outcome event and not recorded" in text
+        assert ("the export checked the outcome line" in text) == checked
+        assert ("the export did not verify the outcome line" in text) == (not checked)
+        refs = {ref["id"]: ref for ref in bundle["enforcement_log"]["metadata"]["mapping-references"]}
+        assert "prismpath-owner-approval" not in refs
+        assert refs["prismpath-outcome-record"]["title"] == "PrismPath Outcome Record"
+        # the floor's own policy and the operator's answer are never checked for a signature, so neither says signed
+        assert "Signed" not in refs["prismpath-operator-answer"]["title"]
+        assert refs["prismpath-policy-" + "11" * 8]["title"] == "PrismPath Policy Image"
+        run_policy = [ref for rid, ref in refs.items() if rid.startswith("prismpath-policy-") and rid != "prismpath-policy-" + "11" * 8]
+        assert [ref["title"] for ref in run_policy] == (["PrismPath Signed Policy Image"] if checked else ["PrismPath Policy Image"])
+        for action in actions:
+            assert "Signed operator" not in action["message"]
 
 
 def test_a_rewritten_journal_exports_nothing_and_never_as_clear(tmp_path: Path):

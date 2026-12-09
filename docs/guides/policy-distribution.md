@@ -292,8 +292,8 @@ and not to the signed root, so a writer who strips one and leaves the receipt ch
 check. The outcomes file is chained and bound to the journal but is not under the signed root either, so a cut tail
 of it cannot be told from a file that never had more lines.
 
-Each decision receipt becomes an action in a Gemara EnforcementLog. Refusals map to Enforced, owner
-approvals and operator answers map to Tolerated with the exception named, undecidable or unanswered
+Each decision receipt becomes an action in a Gemara EnforcementLog. Refusals map to Enforced, calls that ran after
+an escalation and operator answers map to Tolerated with the exception named, undecidable or unanswered
 escalations map to Undetermined, and allows map to Clear only when every cited assessment passed. Zone and
 information point readings become assessments with evidence in a paired Gemara EvaluationLog, and cause
 codes map to NIST control identifiers from the cause crosswalk in a Gemara MappingDocument.
@@ -323,6 +323,14 @@ Every evidence item is carried inline. A receipt's evidence is the receipt itsel
 SHA-256 of the receipt's canonical bytes, which is the leaf the run's signed Merkle root covers. Gemara reads a
 digest as covering the whole file a source names, so the export writes no digest and makes no integrity claim the
 reader could not check against that file.
+
+No record of a person's answer to an escalation exists. What exists is an outcome line saying the call ran, which
+under the launcher is a claim of the agent's own process. So a call that ran after an escalation is exported as
+ran after an escalation, with the approval inferred from the outcome event and not recorded, and its exception
+names the PrismPath Outcome Record. The message says whether the export checked the outcome line against its receipt
+and the chain. A policy reference is titled signed only when the export checked the authority's signature over that
+image, which it does for a verified run. A floor log's seal covers its receipts and not the floor's policy, and the
+export does not check an operator answer's signature, so neither is called signed.
 
 An `Enforced` action on a receipt of the agent's hook means the hook answered deny and Claude Code is trusted to obey
 that answer. No test runs Claude Code to show that a denied call never ran, which is a stated limit. Under

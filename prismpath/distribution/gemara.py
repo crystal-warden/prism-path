@@ -1490,8 +1490,8 @@ def _choose_disposition(
     if rec.basis == "operator":
         if rec.decision_kind == "allow":
             remarks = (
-                f"Signed operator.answer envelope {rec.operator_answer_id or 'unnamed'} "
-                f"allowed escalated receipt {rec.answered_receipt_sha256 or 'unnamed'}"
+                f"operator.answer envelope {rec.operator_answer_id or 'unnamed'} "
+                f"allowed escalated receipt {rec.answered_receipt_sha256 or 'unnamed'}, as the floor receipt names it"
             )
             exceptions.append({"reference-id": "prismpath-operator-answer", "remarks": remarks})
             return "Tolerated", exceptions, remarks
@@ -1529,14 +1529,19 @@ def _choose_disposition(
     if rec.decision_kind == "escalate":
         outcome = rec.owner_outcome
         if outcome is not None and outcome.get("outcome") in ("ran", "failed"):
+            checked = (
+                "the export checked the outcome line against its receipt and the outcome chain"
+                if rec.verified else "the export did not verify the outcome line"
+            )
             remarks = (
-                f"Owner approved escalated call (receipt {rec.index}, cause={rec.cause}, "
-                f"outcome={outcome['outcome']}, source={outcome.get('source', 'unknown')}"
+                f"Ran after an escalation, approval inferred from the outcome event and not recorded (receipt "
+                f"{rec.index}, cause={rec.cause}, outcome={outcome['outcome']}, "
+                f"source={outcome.get('source', 'unknown')}"
                 + (f", tool_use_id={rec.tool_use_id}" if rec.tool_use_id else "")
                 + (f", outcome_sha256={outcome['sha256']}" if outcome.get("sha256") else "")
-                + ")"
+                + f"); {checked}, and no record of a person's answer exists"
             )
-            exceptions.append({"reference-id": "prismpath-owner-approval", "remarks": remarks})
+            exceptions.append({"reference-id": "prismpath-outcome-record", "remarks": remarks})
             return "Tolerated", exceptions, remarks
         if outcome is not None:
             return (
@@ -1941,13 +1946,15 @@ def export_records(
 
 def _exception_reference(ref_id: str) -> Dict[str, Any]:
     descriptions = {
-        "prismpath-owner-approval": (
-            "PrismPath Owner Approval Record",
-            "Bound tool execution outcome recorded in outcomes.jsonl after an escalated prompt",
+        "prismpath-outcome-record": (
+            "PrismPath Outcome Record",
+            "Outcome line in outcomes.jsonl bound to an escalated receipt. It records that the call ran or failed. "
+            "A person's approval is inferred from it and is not recorded anywhere",
         ),
         "prismpath-operator-answer": (
-            "PrismPath Signed Operator Answer",
-            "Ed25519 signed operator.answer envelope authorizing a single escalated request",
+            "PrismPath Operator Answer",
+            "operator.answer envelope named by a floor receipt, allowing a single escalated request. The export "
+            "reads the receipt that names it and does not check the envelope's signature",
         ),
         "prismpath-action-floor": (
             "PrismPath Installed Action Floor",
