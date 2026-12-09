@@ -153,8 +153,25 @@ fn a_flow_manifest_with_a_boolean_version_is_bad_format() {
     let manifest = json!({"format": FLOW_MANIFEST_FORMAT, "encoding": "canon/2", "flow": "t", "flow_sha256": sha256_hex(flow), "version": true,
                           "key_id": key_id_of(&authority.verifying_key().to_bytes()), "created": "2026-11-04T12:00:00+00:00"});
     let signature = authority.sign(&prismpath_rs::durable::signed_message(&manifest).unwrap()).to_bytes();
-    let verdict = verify_flow(flow, Some(&manifest.to_string()), Some(&signature), &[authority.verifying_key().to_bytes().to_vec()], &[], None);
+    let verdict = verify_flow(flow, Some(&manifest.to_string()), Some(&signature), &[authority.verifying_key().to_bytes().to_vec()], &[], None).unwrap();
     assert_eq!(verdict.causes, ["manifest:bad-format"]);
+}
+
+#[test]
+fn a_pinned_key_of_the_wrong_length_is_an_error_even_when_another_pin_verifies() {
+    let authority = key(9);
+    let flow = b"---\nname: t\n---\n";
+    let manifest = json!({"format": FLOW_MANIFEST_FORMAT, "encoding": "canon/2", "flow": "t", "flow_sha256": sha256_hex(flow), "version": 1,
+                          "key_id": key_id_of(&authority.verifying_key().to_bytes()), "created": "x"});
+    let signature = authority.sign(&prismpath_rs::durable::signed_message(&manifest).unwrap()).to_bytes();
+    let good = authority.verifying_key().to_bytes().to_vec();
+    let text = manifest.to_string();
+    // The good key alone authorizes the flow.
+    assert!(verify_flow(flow, Some(&text), Some(&signature), &[good.clone()], &[], None).unwrap().ok);
+    // A pinned key of 31 bytes, before or after the good one, is refused the way Python's ValueError refuses it.
+    for pins in [vec![vec![7u8; 31], good.clone()], vec![good.clone(), vec![7u8; 31]], vec![Vec::new(), good.clone()]] {
+        assert!(verify_flow(flow, Some(&text), Some(&signature), &pins, &[], None).is_err());
+    }
 }
 
 #[test]
@@ -164,7 +181,7 @@ fn a_flow_that_is_not_utf8_does_not_match_its_hash() {
     let manifest = json!({"format": FLOW_MANIFEST_FORMAT, "encoding": "canon/2", "flow": "t", "flow_sha256": sha256_hex(&flow), "version": 1,
                           "key_id": key_id_of(&authority.verifying_key().to_bytes()), "created": "x"});
     let signature = authority.sign(&prismpath_rs::durable::signed_message(&manifest).unwrap()).to_bytes();
-    let verdict = verify_flow(&flow, Some(&manifest.to_string()), Some(&signature), &[authority.verifying_key().to_bytes().to_vec()], &[], None);
+    let verdict = verify_flow(&flow, Some(&manifest.to_string()), Some(&signature), &[authority.verifying_key().to_bytes().to_vec()], &[], None).unwrap();
     assert_eq!(verdict.causes, ["flow:sha256-mismatch"]);
 }
 

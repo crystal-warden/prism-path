@@ -58,7 +58,7 @@ assert!(verdict.ok);
 // A flow, its manifest and signature beside it, the authority's public key, the revoked key ids
 // and the versions already accepted.
 let mut floor = VersionFloor::from_json_str(&floor_text)?;
-let verdict = verify_flow(&flow_bytes, Some(&manifest_text), Some(&signature), &[authority_pub.to_vec()], &revoked, Some(&floor));
+let verdict = verify_flow(&flow_bytes, Some(&manifest_text), Some(&signature), &[authority_pub.to_vec()], &revoked, Some(&floor))?;
 if verdict.ok { floor.accept(verdict.manifest.as_ref().unwrap())?; }   // then write floor.to_json_string() durably
 else { println!("{:?}", verdict.causes); }  // "sig:invalid", "flow:sha256-mismatch", "flow:version-replay", ...
 ```
@@ -78,16 +78,16 @@ refuses drift and replays it through Python, and `tests/test_receipt_verify.rs` 
 this crate and requires every verdict to match. `tests/test_receipt_edges.rs` pins the places this
 crate is stricter.
 
-**Where Rust is stricter than Python.** Each fails closed; none can make Rust accept what Python
-refuses.
+**Where Rust is stricter than Python.** Every difference listed here fails closed.
 
 - Signatures are checked with `verify_strict`, so a small order public key is refused. Python
   accepts a signature under one; only a statement carrying such a key in an unpinned check could
   tell the two apart, and a pinned key is never small order.
 - A JSON boolean is not an integer (`"seq": true` is `bad_format` here; Python's `isinstance(True,
   int)` lets it through).
-- A public key file of the wrong length is skipped in `verify_flow` (Python raises); a signature of the
-  wrong length is `sig:invalid` on both.
+- A pinned public key of the wrong length makes `verify_flow` return `Err`, as Python raises, even when
+  another pinned key verifies the flow (Python stops at the key that verifies, so a bad pin listed after
+  it is never read there); a signature of the wrong length is `sig:invalid` on both.
 - A flow that is not UTF-8 is `flow:sha256-mismatch` (Python raises when it reads it).
 
 A receipt bundle that is not shaped like one is no longer a difference: as 0.1.3's Python does, the
