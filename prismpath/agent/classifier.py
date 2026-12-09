@@ -132,7 +132,8 @@ CONTROL_ANCESTORS = (
     ".git",                         # holds repository config, hooks, commondir and other git control paths
     *(f".git/{name}" for name in GIT_CONTROL_ANCESTORS),
 )
-CONTROL_NAMES = ("claude.md", "claude.local.md", "agents.md")   # at any depth, compared folded
+CONTROL_NAMES = (".mcp.json", "claude.md", "claude.local.md", "agents.md")   # at any depth, compared folded
+CONTROL_DIR_NAMES = (".claude",)   # path component at any depth, compared folded
 # Tool configuration files read by the owner's local tools (package managers, editors, debuggers, shells and
 # runtimes) that make those tools run a program or change where they fetch code from. Matched at any depth in the
 # workspace, case-folded, like CONTROL_NAMES; project source and build files (Makefile, package.json,
@@ -176,6 +177,7 @@ TOOL_PLACEHOLDER_SKIP = frozenset({"rust-toolchain", "rust-toolchain.toml"})
 # cannot hand-edit an installed package or binary, while shell package-manager installs stay allowed.
 DEPENDENCY_TREES = ("node_modules", ".venv", "venv", "site-packages", "target")
 _ALL_CONTROL_NAMES = frozenset(CONTROL_NAMES) | frozenset(TOOL_CONTROL_NAMES)
+_CONTROL_DIR_NAMES = frozenset(CONTROL_DIR_NAMES)
 _TOOL_CONTROL_FILES_SET = frozenset(TOOL_CONTROL_FILES)
 _TOOL_CONTROL_FILE_PARTS = tuple(entry.split("/") for entry in TOOL_CONTROL_FILES)
 WALK_LIMIT = 20000                            # entries examined below a directory for a control file
@@ -448,9 +450,9 @@ def fold(path: str) -> str:
 
 
 def walk_names(top: str) -> List[str]:
-    """Every file or directory below `top` whose name is in CONTROL_NAMES or TOOL_CONTROL_NAMES, or whose
-    parent and name match TOOL_CONTROL_FILES, examining at most WALK_LIMIT entries and not entering WALK_SKIP
-    directories met on the way. Past the limit it stops."""
+    """Every file or directory below `top` whose name is in CONTROL_NAMES, CONTROL_DIR_NAMES or TOOL_CONTROL_NAMES,
+    or whose parent and name match TOOL_CONTROL_FILES, examining at most WALK_LIMIT entries and not entering WALK_SKIP
+    or CONTROL_DIR_NAMES directories met on the way. Past the limit it stops."""
     found: List[str] = []
     seen = 0
     try:
@@ -458,10 +460,23 @@ def walk_names(top: str) -> List[str]:
             dirs[:] = [d for d in dirs if d not in WALK_SKIP]
             parent_folded = fold(os.path.basename(here))
             check_pair = parent_folded in TOOL_CONTROL_DIRS
-            for name in dirs + files:
+            next_dirs: List[str] = []
+            for name in dirs:
                 seen += 1
                 name_folded = fold(name)
+                if name_folded in _CONTROL_DIR_NAMES:
+                    found.append(os.path.join(here, name))
+                    continue
                 if name_folded in _ALL_CONTROL_NAMES or (
+                    check_pair and f"{parent_folded}/{name_folded}" in _TOOL_CONTROL_FILES_SET
+                ):
+                    found.append(os.path.join(here, name))
+                next_dirs.append(name)
+            dirs[:] = next_dirs
+            for name in files:
+                seen += 1
+                name_folded = fold(name)
+                if name_folded in _ALL_CONTROL_NAMES or name_folded in _CONTROL_DIR_NAMES or (
                     check_pair and f"{parent_folded}/{name_folded}" in _TOOL_CONTROL_FILES_SET
                 ):
                     found.append(os.path.join(here, name))
@@ -692,7 +707,8 @@ def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] 
             return folded in hooks
         if not parts:
             return False
-        if parts[-1] in _ALL_CONTROL_NAMES or _matches_tool_control_file(parts):
+        if (parts[-1] in _ALL_CONTROL_NAMES or any(part in _CONTROL_DIR_NAMES for part in parts)
+                or _matches_tool_control_file(parts)):
             return True
         for tree in CONTROL_TREES:
             head = tree.split("/")
@@ -735,10 +751,14 @@ def _control_inodes(config: Config, programs: List[str]) -> set:
     for sub, _is_wt in git_sub_dirs(config.workspace / ".git"):
         files.extend(str(sub / name) for name in GIT_CONTROL_FILES)
         trees.extend(str(sub / tree) for tree in GIT_CONTROL_TREES)
+    for hit in walk_names(str(config.workspace)):
+        if os.path.isdir(hit):
+            trees.append(hit)
+        else:
+            files.append(hit)
     for tree in trees:
         for here, _dirs, names in os.walk(tree):
             files.extend(os.path.join(here, name) for name in names)
-    files.extend(walk_names(str(config.workspace)))
     for venv_dir in (".venv", "venv"):
         for name in ("pyvenv.cfg", "pip.conf", "pip.ini"):
             files.append(str(config.workspace / venv_dir / name))
@@ -754,11 +774,11 @@ def _control_inodes(config: Config, programs: List[str]) -> set:
 
 def _control_facts(resolved: str, normal: str, config: Config) -> Tuple[bool, bool]:
     """(control, holder) of a path, compared case insensitively, reading the disk at the moment of the call.
-    control: a control file or tree (`.claude/`, `.mcp.json`, `.git` as a file, `.gitmodules`, git control files and
-    trees under `.git/`, `.git/worktrees/*/` and `.git/modules/*/`), a CLAUDE.md, CLAUDE.local.md or AGENTS.md at any
-    depth, the program an installed PrismPath hook runs, or a hard link to a control file. holder: the workspace root,
-    `.git` and its control-holding subdirectories, a directory that holds a hook program, or a directory with a
-    CLAUDE.md, CLAUDE.local.md or AGENTS.md below it."""
+    control: a control file or tree (`.claude/` or `.mcp.json` at any depth, `.git` as a file, `.gitmodules`, git
+    control files and trees under `.git/`, `.git/worktrees/*/` and `.git/modules/*/`), a CLAUDE.md, CLAUDE.local.md
+    or AGENTS.md at any depth, the program an installed PrismPath hook runs, or a hard link to a control file. holder:
+    the workspace root, `.git` and its control-holding subdirectories, a directory that holds a hook program, or a
+    directory with a control file or `.claude/` directory below it."""
     programs = hook_programs(config)
     control, holder = _control_tests(config.workspace, programs, tuple(_extra_control_paths(config)))
     is_control = control(resolved) or control(normal)
