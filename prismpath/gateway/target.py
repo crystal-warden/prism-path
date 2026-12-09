@@ -7,7 +7,8 @@ fields are not the gateway reading's is refused when the home is made (`gateway 
 that names a value the reading never gives decides nothing. Each check here is the gateway's own (prismpath/gateway/
 reading.py), run on the image the compiler just made, so the author learns it with the line it is about.
 
-  fields          the seven fields of the reading, with `workload` when the policy reads it, and no other
+  fields          the seven fields of the reading, with `workload` and `agent` when the policy reads them, and no
+                  other
   kinds           each field is declared as the kind the reading gives it, and `http_reading_version` holds the
                   version the reading carries
   outside domain  every rule is asked `outside_domain` on its own, under the classes the reading gives, so each
@@ -15,7 +16,8 @@ reading.py), run on the image the compiler just made, so the author learns it wi
   listed values   a category whose `a|b|c` list is not the reading's classes
   loading         the image loads under the policy the gateway decides with (`onion.home.policy_of`)
 
-`path_class` and `workload` take the classes of the owner's route table and identity map, so no list is held for them.
+`path_class`, `workload` and `agent` take the classes of the owner's route table, identity map and agent enrollment,
+so no list is held for them.
 A finding is (field or rule index, message), and the compiler turns a field into its declaration line and a rule into
 its rule line. The gateway kind registers these checks with the kind registry (prismpath/gateway/dist_kind.py).
 """
@@ -29,13 +31,13 @@ Where = Union[None, str, int]       # a field name, a rule index, or the whole p
 
 CLASSES = {"method_class": reading.METHOD_CLASSES, "body_class": reading.BODY_CLASSES,
            "content_class": reading.CONTENT_CLASSES, "query": reading.QUERY_CLASSES, "grant": reading.GRANT_STATES}
-KINDS = {name: "category" for name in reading.WORKLOAD_FIELDS}
+KINDS = {name: "category" for name in reading.ALL_FIELDS}
 KINDS["http_reading_version"] = "int"
 
 
 def domain():
-    """The reading domain of a gateway: the classes of each category the reading gives, and none for `path_class` and
-    `workload`, whose classes are the owner's."""
+    """The reading domain of a gateway: the classes of each category the reading gives, and none for `path_class`,
+    `workload` and `agent`, whose classes are the owner's."""
     from prismpath.kernel.domain import ReadingDomain
     return ReadingDomain(name="gateway", categories=dict(CLASSES))
 
@@ -86,7 +88,7 @@ def check(image: bytes) -> List[Tuple[Where, str]]:
         return [(None, f"the gateway cannot load this policy ({error})")]
     if not reading.fields_ok(loaded.fields):
         return [(None, f"the policy's fields {loaded.fields} are not the gateway reading's {sorted(reading.FIELDS)}, "
-                       f"with or without {reading.WORKLOAD}")]
+                       f"with or without {' and '.join(reading.OPTIONAL)}")]
     return found
 
 
