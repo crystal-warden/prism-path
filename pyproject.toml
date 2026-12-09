@@ -50,7 +50,7 @@ comparisons = [               # Area-5 head-to-head harness (prismpath/compariso
 signing = [
     "cryptography",           # Ed25519 policy-pack signing (spec-secure-hotswap) — loud absence without it
 ]
-test = ["pytest"]
+test = ["pytest", "pytest-xdist"]
 
 [project.scripts]
 prismpath = "prismpath.cli:main"
