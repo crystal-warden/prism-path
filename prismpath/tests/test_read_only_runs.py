@@ -68,6 +68,9 @@ def _world(root: Path) -> Path:
     env = os.environ | {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "LC_ALL": "C",
                         "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_OPTIONAL_LOCKS": "0",
                         "GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat", "PAGER": "cat",
+                        # the setup commit would start git's detached auto maintenance, which races the snapshot
+                        "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false",
+                        "GIT_CONFIG_KEY_1": "gc.auto", "GIT_CONFIG_VALUE_1": "0",
                         "http_proxy": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9", "TZ": "UTC"}
     env.pop("GIT_DIR", None)
     log = root / "canary.log"

@@ -41,7 +41,7 @@ jobs:
       # cryptography exercises the signing tier (policy packs); its tests importorskip so a
       # bare numpy+pytest environment still passes.
       - name: Install
-        run: pip install numpy pytest cryptography
+        run: pip install numpy pytest pytest-xdist cryptography
       # The sandbox tests run commands under bubblewrap, and the proxied network states relay the proxy socket
       # with socat inside the sandbox; without these the tests skip, and the sandbox goes unchecked on x86_64.
       - name: Install the sandbox tools
@@ -52,7 +52,7 @@ jobs:
         if: ${{ env.WHOLE_SUITE == 'true' }}
         env:
           PRISMPATH_REQUIRE_LANDLOCK: "1"
-        run: python -m pytest prismpath/tests -q -rs -m "$PYTEST_MARKER" --junitxml=/tmp/unit.xml
+        run: python -m pytest prismpath/tests -q -rs -n auto --dist loadfile -m "$PYTEST_MARKER" --junitxml=/tmp/unit.xml
       - name: Every module compiles, and the kernel tests (3.11 between checkpoints)
         if: ${{ env.WHOLE_SUITE != 'true' }}
         run: |
@@ -204,7 +204,7 @@ jobs:
           $VENV_BIN/python -c 'import json; assert json.load(open("preflight.json"))["events"] == 2'
           $VENV_BIN/python -c 'from prismpath.mission_control import app; import importlib.resources as resources; assert (resources.files("prismpath.mission_control") / "static" / "index.html").is_file(); assert (resources.files("prismpath.mission_control") / "static" / "vendor" / "cytoscape.min.js").is_file()'
       - name: Shipped test suite against the installed package
-        run: cd /tmp && /tmp/wheel-venv/bin/python -m pytest --pyargs prismpath.tests prismpath.telemetry.tests -q -rs -p no:cacheprovider -m "not cross_language and ($PYTEST_MARKER)"
+        run: cd /tmp && /tmp/wheel-venv/bin/python -m pytest --pyargs prismpath.tests prismpath.telemetry.tests -q -rs -n auto --dist loadfile -p no:cacheprovider -m "not cross_language and ($PYTEST_MARKER)"
       - name: The sdist rebuilds and installs
         run: |
           rm -rf /tmp/sdist-work && mkdir /tmp/sdist-work && tar -xzf dist/*.tar.gz -C /tmp/sdist-work
