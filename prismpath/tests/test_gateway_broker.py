@@ -431,6 +431,11 @@ def test_the_release_carries_the_agent_kinds_exactly_when_its_policy_reads_agent
             (AGENT_POLICY, {"identity.enrollment": ENROLLMENT, "identity.binding": unrouted}),
             (demo, EXTRA)], start=2):
         assert release(gw, policy, seq, extra, froms=[])[-1].cause == "dist:incomplete", (seq, sorted(extra))
+    # the two bindings past the ceiling never stage, so the commit check is asked of them directly
+    whole = {"policy.core": AGENT_POLICY, "gateway.routes": ROUTES, **EXTRA}
+    assert dist_kind.agent_refusal(AGENT_POLICY, whole) is None
+    for binding in (stranger_binding, unrouted):
+        assert dist_kind.agent_refusal(AGENT_POLICY, {**whole, "identity.binding": binding}) == "dist:incomplete"
 
 
 def test_the_policy_rolled_back_to_an_older_binding_is_refused(gw, service):

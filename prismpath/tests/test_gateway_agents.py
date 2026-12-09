@@ -237,7 +237,9 @@ def test_a_changed_enrollment_or_binding_is_larger_unless_it_only_takes_away():
     assert cmp("identity.enrollment", ENROLLMENT, fewer) == NOT_LARGER
     assert cmp("identity.enrollment", ENROLLMENT, shorter) == NOT_LARGER
     assert cmp("identity.enrollment", ENROLLMENT, ENROLLMENT) == NOT_LARGER
-    assert cmp("identity.enrollment", fewer, ENROLLMENT) == LARGER                           # a revocation forgotten
+    assert cmp("identity.enrollment", fewer, ENROLLMENT) == LARGER                           # a key back
+    forgot = agents.enrollment_body(ENROLLED, [STRANGER.key_id])
+    assert cmp("identity.enrollment", forgot, ENROLLMENT) == LARGER                          # a revocation forgotten
     assert cmp("identity.enrollment", shorter, ENROLLMENT) == LARGER                         # lasts longer
     added = agents.enrollment_body(ENROLLED + [agents.enroll("stranger", STRANGER, NOW + 60)])
     assert cmp("identity.enrollment", ENROLLMENT, added) == LARGER
