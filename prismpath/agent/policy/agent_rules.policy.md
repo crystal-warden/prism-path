@@ -6,7 +6,7 @@ policy.stream: agent-rules
 policy.seq: 1
 policy.targets: agent
 policy.rules: agent_rules.rules.md
-policy.rules_sha256: da544765bc648eeaa079982308992447f42f842e703d7d304442232fd448c2f9
+policy.rules_sha256: d85efe4d1effffbf1f3b06eb3b7e7370ed52f6f64c6295e30db7c81cff4eeb70
 policy.image: agent_rules.core.json
 policy.image_sha256: 5a49f2b69979703d18ca310fb73bdc3f6d06743a4ca48818d3f43fe0167ca71a
 policy.widens: yes
