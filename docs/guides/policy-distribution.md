@@ -382,6 +382,10 @@ When the file is absent or lacks a member, `--kind policy` exits 1 and names the
 writes the logs and says the Policy was skipped and why. The people file is not signed. It says what the owner wrote
 and nothing checks it against the keys that sign the release.
 
+Neither log names an assessment plan. A Gemara assessment plan needs a layer 2 requirement, and PrismPath has no
+control catalog to take one from, so the rule that decided a call is cited once, as the action's enforcement method,
+which the Policy declares. The logs validate without the plan, which the schema makes optional.
+
 The Policy has limits of its own. A floor receipt and an operator answer cite the floor's policy, which is an install
 set and not a release, so no Policy is emitted for it and those methods resolve to no Policy document. No control
 catalog or guidance catalog exists, so the Policy imports none and names no risks and no retention.

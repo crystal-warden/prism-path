@@ -545,6 +545,14 @@ def test_every_cross_reference_between_the_exported_logs_resolves(tmp_path: Path
     assert bundle["mapping_document"]["target-reference"]["reference-id"] == "nist-800-53-r5"
 
 
+def test_no_log_names_an_assessment_plan_and_the_method_stays_on_the_action(tmp_path: Path):
+    bundle = _probe_bundle(tmp_path)
+    for doc in (bundle["enforcement_log"], bundle["evaluation_log"]):
+        assert _all_values(doc, "plan") == []
+    for action in bundle["enforcement_log"]["actions"]:
+        assert action["method"]["entry-id"]
+
+
 def test_a_refusal_is_never_a_failed_control(tmp_path: Path):
     bundle = _probe_bundle(tmp_path)
     actions = bundle["enforcement_log"]["actions"]

@@ -1743,9 +1743,8 @@ def export_records(
                 referenced_cause_codes.append(found_code)
 
         method = _method_for(rec, policy_ref_id)
-        plan_ref = {"reference-id": policy_ref_id, "entry-id": method["entry-id"]}
-        if "remarks" in method:
-            plan_ref["remarks"] = method["remarks"]
+        # No `plan` is written. A Gemara assessment plan needs a layer 2 requirement, which PrismPath has none of, so the
+        # rule that decided the call is cited once, as the action's enforcement method, and never as a plan.
 
         action_findings: List[Dict[str, Any]] = []
         base_evidence = [receipt_ev] + ([reading_ev] if reading_ev is not None else [])
@@ -1756,7 +1755,6 @@ def export_records(
                 "reference-id": policy_ref_id,
                 "entry-id": req_entry_id,
             },
-            "plan": dict(plan_ref),
             "description": f"PrismPath policy evaluation for receipt {rec.index}.",
             "result": policy_result,
             "message": policy_message,
@@ -1779,7 +1777,6 @@ def export_records(
                 "reference-id": policy_ref_id,
                 "entry-id": req_entry_id,
             },
-            "plan": dict(plan_ref),
             "log": {
                 "reference-id": eval_log_id,
                 "entry-id": req_entry_id,
@@ -1813,8 +1810,7 @@ def export_records(
                     "reference-id": pt.point_id,
                     "entry-id": pt.requirement_id,
                 },
-                "plan": dict(plan_ref),
-                "description": pt.description,
+                    "description": pt.description,
                 "result": pt.result,
                 "message": _marked(rec, pt.message),
                 "applicability": [rec.receipt_format],
@@ -1836,8 +1832,7 @@ def export_records(
                     "reference-id": pt.point_id,
                     "entry-id": pt.requirement_id,
                 },
-                "plan": dict(plan_ref),
-                "log": {
+                    "log": {
                     "reference-id": eval_log_id,
                     "entry-id": pt.requirement_id,
                 },
