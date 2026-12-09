@@ -94,7 +94,8 @@ GLOB_CHARS = set("*?[]{}")
 # (`destroy_paths`) is a control change, but writing into it is decided by the file written.
 # Every path inside a git repository directory ($GIT_DIR: `.git`, `.git/worktrees/<id>`, `.git/modules/<name>`)
 # that changes which repository, common directory, config, object store, remotes, hooks or ancestry git uses
-# (man gitrepository-layout, man git-config). Ordinary git work (objects, refs, index, HEAD, logs) stays outside.
+# (man gitrepository-layout, man git-config). Ordinary git work (objects, refs, index, HEAD, logs) stays outside
+# shell and sandbox controls; direct file tools cannot write any path inside a git directory.
 GIT_CONTROL_TREES = (
     "hooks",                        # hook scripts executed automatically by git commands
     "info",                         # repository behaviour files (attributes, exclude, grafts, sparse-checkout, refs)
@@ -382,6 +383,7 @@ class DiskFacts:
     control: bool = False      # resolves (or normalizes) onto one of the agent's control files
     holder: bool = False       # resolves (or normalizes) onto the workspace root or a directory that holds one
     dependency: bool = False   # resolves (or normalizes) onto a file inside a workspace dependency tree
+    git_dir: bool = False      # resolves (or normalizes) onto a path inside a git directory
 
 
 def path_facts(raw: Any, config: Config) -> PathFacts:
@@ -416,9 +418,10 @@ def disk_facts(raw: str, config: Config) -> DiskFacts:
     inside = _under(resolved, config.workspace) and _under(normal, config.workspace)
     control, holder = _control_facts(resolved, normal, config)
     dependency = _in_dependency_tree(resolved, normal, config)
+    git_dir = _in_git_dir(resolved, normal, config)
     if inside and _in_home(resolved, normal, config):
         inside = False
-    return DiskFacts(inside, toolchain, symlink, control, holder, dependency)
+    return DiskFacts(inside, toolchain, symlink, control, holder, dependency, git_dir)
 
 
 def hook_programs(config: Config) -> List[str]:
@@ -665,6 +668,20 @@ def _in_dependency_tree(resolved: str, normal: str, config: Config) -> bool:
             continue
         parts = path[len(ws):].split("/")
         if len(parts) >= 2 and any(part in DEPENDENCY_TREES for part in parts[:-1]):
+            return True
+    return False
+
+
+def _in_git_dir(resolved: str, normal: str, config: Config) -> bool:
+    """True when `resolved` or `normal` names a path inside a git directory (the repository's `.git/`,
+    including linked worktree and submodule git directories under `.git/worktrees/` and `.git/modules/`,
+    or any nested `.git/` directory under the workspace)."""
+    ws = fold(str(config.workspace)).rstrip("/") + "/"
+    for path in (fold(resolved), fold(normal)):
+        if not path.startswith(ws):
+            continue
+        parts = path[len(ws):].split("/")
+        if len(parts) >= 2 and any(part == ".git" for part in parts[:-1]):
             return True
     return False
 
@@ -1313,9 +1330,10 @@ def _classify(call: Any, config: Config) -> Dict[str, Any]:
                 reading["path_control"] = True
         if reading["tool"] == "write_file":
             raw = call.get("args", {}).get("path")
-            if isinstance(raw, str) and raw and "\x00" not in raw and len(raw) <= MAX_PATH \
-                    and disk_facts(raw, config).dependency:
-                reading["path_control"] = True
+            if isinstance(raw, str) and raw and "\x00" not in raw and len(raw) <= MAX_PATH:
+                facts = disk_facts(raw, config)
+                if facts.dependency or facts.git_dir:
+                    reading["path_control"] = True
     return reading
 
 
