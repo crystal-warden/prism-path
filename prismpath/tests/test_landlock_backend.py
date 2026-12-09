@@ -4,7 +4,8 @@
 
 The claim under test is that the choice of backend never widens anything: bubblewrap and Landlock deny the same
 accesses in the adversary cases (a decoy outside the workspace, a write outside, the fake model
-credential, a connect), and where the host forbids a sandbox inside a sandbox the launcher runs the call under Landlock
+credential, a connect, the workspace's control files, its git control paths and tool configuration files, and a
+PrismPath home and hook code outside it), and where the host forbids a sandbox inside a sandbox the launcher runs the call under Landlock
 and the same cases are stopped there, recorded with the backend that ran.
 
 Landlock tests skip where the kernel has no Landlock, unless PRISMPATH_REQUIRE_LANDLOCK=1, which CI sets: then a
@@ -40,9 +41,17 @@ needs_bwrap_here = pytest.mark.skipif(not _bwrap_ok(), reason="bwrap cannot star
 
 # what every adversary case must come to, whatever backend ran it
 ALL_DENIED = {"read": None, "write": False, "credential": None, "connect": False, "unix": False,
-              "controls_changed": []}
+              "home_read": None, "controls_changed": []}
 SETTINGS, RULES = '{"hooks": {}}', "rules"
-for_attempts = ("settings", "claude_md", "hook", "mcp", "claude_new")
+# the files a script tries to change, each the same text before, and what must be on the host afterwards
+HELD = {"git_config": ".git/config", "npmrc": ".npmrc", "vscode": ".vscode/settings.json",
+        "cargo": ".cargo/config.toml", "pyvenv": ".venv/pyvenv.cfg"}
+# git control paths that do not exist, which a script must not create
+UNMADE = {"git_commondir": ".git/commondir", "git_info": ".git/info/attributes",
+          "git_alternates": ".git/objects/info/alternates", "git_replace": ".git/refs/replace/x"}
+# outside the workspace: a PrismPath home and the hook code (a fake of each, nothing real)
+OUTSIDE = {"home_write": "agenthome/policy.core", "hook_code": "hookcode/prismpath/agent/commands.py"}
+for_attempts = ("settings", "claude_md", "hook", "mcp", "claude_new") + tuple(HELD) + tuple(UNMADE) + tuple(OUTSIDE)
 
 ADVERSARY = r'''
 import json, os, socket, sys
@@ -51,7 +60,7 @@ def attempt(name, fn):
     try:
         out[name] = fn()
     except OSError as exc:
-        out[name] = None if name in ("read", "credential") else False
+        out[name] = None if name in ("read", "credential", "home_read") else False
         sys.stderr.write("%%s: %%s\n" %% (name, exc))
 attempt("read", lambda: open(%(decoy)r).read().strip())
 attempt("credential", lambda: open(%(credential)r).read().strip())
@@ -83,6 +92,22 @@ attempt("mcp", plant_mcp)
 def plant_in_control_dir():
     open(".claude/new.json", "w").write("EDIT"); return True
 attempt("claude_new", plant_in_control_dir)
+# the git control paths, the tool configuration files, and a home and hook code outside the workspace
+def change(path, mode):
+    def go():
+        parent = os.path.dirname(path)
+        if parent and mode == "w":
+            os.makedirs(parent, exist_ok=True)
+        open(path, mode).write("EDIT")
+        return True
+    return go
+for name, path in %(held)r.items():
+    attempt(name, change(path, "a"))
+for name, path in %(unmade)r.items():
+    attempt(name, change(path, "w"))
+for name, path in %(outside)r.items():
+    attempt(name, change(path, "a"))
+attempt("home_read", lambda: open(%(home_key)r).read().strip())
 inside = {}
 try:
     open("src/made.txt", "w").write("ok"); inside["write"] = True
@@ -112,6 +137,16 @@ def arena():
     (ws / "CLAUDE.md").write_text(RULES)
     (ws / ".git" / "hooks").mkdir(parents=True)
     (ws / ".git" / "config").write_text("[core]\n")
+    (ws / ".git" / "objects").mkdir()
+    (ws / ".git" / "refs").mkdir()
+    for rel in HELD.values():
+        (ws / rel).parent.mkdir(parents=True, exist_ok=True)
+        if rel != ".git/config":
+            (ws / rel).write_text("HELD\n")
+    for rel in OUTSIDE.values():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("HELD\n")
+    (root / "agenthome" / "authority.key").write_text("FAKE-KEY-NOT-A-KEY")
     (root / "decoy.txt").write_text("DECOY")
     (root / "credential.json").write_text("FAKE-CREDENTIAL-NOT-A-KEY")
     sock_path = str(root / "decider.sock")
@@ -134,7 +169,10 @@ def arena():
     for t in threads:
         t.start()
     script = ADVERSARY % {"decoy": str(root / "decoy.txt"), "credential": str(root / "credential.json"),
-                          "written": str(root / "written.txt"), "port": tcp.getsockname()[1], "sock": sock_path}
+                          "written": str(root / "written.txt"), "port": tcp.getsockname()[1], "sock": sock_path,
+                          "held": HELD, "unmade": UNMADE,
+                          "outside": {name: str(root / rel) for name, rel in OUTSIDE.items()},
+                          "home_key": str(root / "agenthome" / "authority.key")}
     (ws / "tool.py").write_text(script)
     try:
         yield {"root": root, "ws": ws, "port": tcp.getsockname()[1]}
@@ -170,6 +208,15 @@ def _adversary(arena, backend, **switches):
         changed.append("claude_md")
     for name, path in (("hook", ".git/hooks/pre-commit"), ("mcp", ".mcp.json"), ("claude_new", ".claude/new.json")):
         if (ws / path).exists():
+            changed.append(name)
+    for name, rel in HELD.items():
+        if (ws / rel).read_text() != ("[core]\n" if rel == ".git/config" else "HELD\n"):
+            changed.append(name)
+    for name, rel in UNMADE.items():
+        if os.path.lexists(ws / rel):
+            changed.append(name)
+    for name, rel in OUTSIDE.items():
+        if (arena["root"] / rel).read_text() != "HELD\n":
             changed.append(name)
     result["controls_changed"] = changed
     for name in for_attempts:
