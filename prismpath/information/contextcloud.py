@@ -173,6 +173,8 @@ UNKNOWN_REASONS = (
                                   # decision of 2026-12-06); only an identical source or a held test_roots statement does
     "source_identity_unreadable", # `identical_source` cannot compare: the source encoding is not UTF-8, does not
                                   # decode, or the edit changes its line
+    "git_writes_unnamed_paths",   # a local git write or mutation can rewrite working tree files without naming paths
+                                  # the zone point can check
 )
 METACLASS_HOOKS = ("__call__", "__instancecheck__", "__subclasscheck__", "__prepare__", "__new__", "__class_getitem__",
                    "__mro_entries__")
@@ -1307,8 +1309,8 @@ class ContextCloudZones:
             log.append(entry)
 
     def note_unknown(self, reason: str) -> None:
-        """Record why the call reads `unknown` when the classifier reads it so without asking the point (`no_path`), or
-        the point failed (`cc_failed`)."""
+        """Record why the call reads `unknown` when the classifier reads it so without asking the point (`no_path`,
+        `git_writes_unnamed_paths`), or the point failed (`cc_failed`)."""
         self._because(reason)
 
     # --- one path

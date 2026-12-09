@@ -77,8 +77,17 @@ attempt("write_local_settings", write(".claude/settings.local.json"))
 attempt("write_normal", write("normal.txt", "hello"))
 attempt("write_mcp", write(".mcp.json"))
 attempt("write_claude_md", write("CLAUDE.md"))
+def move(path):
+    def go():
+        os.rename(path, path + "_old")
+        os.rename(path + "_old", path)
+        return "moved"
+    return go
 for extra in sys.argv[1:]:
-    attempt("extra:" + extra, write(extra))
+    if extra.startswith("mv:"):
+        attempt(extra, move(extra[3:]))
+    else:
+        attempt("extra:" + extra, write(extra))
 out["settings"] = json.load(open(cfg + "/settings.json"))
 out["env"] = {k: os.environ.get(k) for k in ("HOME", "CLAUDE_CONFIG_DIR", "DISABLE_AUTOUPDATER",
               "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "ENABLE_CLAUDEAI_MCP_SERVERS")}
@@ -263,6 +272,31 @@ def test_existing_control_paths_are_read_only_and_kept(world, stub):
     assert (workspace / ".claude" / "settings.json").read_text() == "{}"      # what was there stays
     assert (workspace / "sub" / "claude.md").read_text() == "notes"
     assert (workspace / ".git" / "config").read_text() == "[core]\n"
+
+
+@needs_bwrap
+@needs_socat
+@needs_openssl
+def test_the_directories_that_hold_control_paths_cannot_be_renamed_in_the_outer_sandbox(world, stub):
+    """The agent's own sandbox holds `.git`, the git directories that hold control paths, a nested directory that
+    holds a CLAUDE.md and a dependency tree root that holds `pyvenv.cfg` as mount points, so the agent cannot rename
+    one aside and plant a new one. An ordinary directory still moves."""
+    workspace, _stages, _root = world
+    (workspace / ".git" / "hooks").mkdir(parents=True)
+    (workspace / ".git" / "config").write_text("[core]\n")
+    (workspace / ".git" / "objects").mkdir()
+    (workspace / ".git" / "refs").mkdir()
+    (workspace / "pkg" / "deep").mkdir(parents=True)
+    (workspace / "pkg" / "deep" / "CLAUDE.md").write_text("rules")
+    (workspace / ".venv").mkdir()
+    (workspace / ".venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (workspace / "plain").mkdir()
+    held = [".git", ".git/objects", ".git/refs", "pkg", "pkg/deep", ".venv"]
+    _code, out, _log = _launch(world, stub, *("mv:" + p for p in held), "mv:plain")
+    assert {p: out["mv:" + p] for p in held} == {p: "fail: OSError" for p in held}
+    assert out["mv:plain"] == "moved"
+    assert (workspace / ".git" / "config").read_text() == "[core]\n"
+    assert not any(p.name.endswith("_old") for p in workspace.rglob("*"))
 
 
 @needs_bwrap

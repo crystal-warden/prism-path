@@ -1432,6 +1432,8 @@ def format_diffs(seed: Optional[int], label: str, diffs: Sequence[dict]) -> str:
 
 # ------------------------------------------------------------------ step 3: mid-sequence failed writes and power cuts
 
+NEVER_FIRES = 1 << 30                                    # a fault count past every event's file steps
+
 MID_WRITING_EVENTS: Tuple[str, ...] = (
     "startA", "startB",                                  # a start in another domain writes the forget (CL4)
     "prov_good", "prov_up", "prov_disjoint", "prov_bring_ceil",
@@ -1585,7 +1587,8 @@ def run_python_mid_cuts(
         n_steps = 0
         for idx, step in enumerate(steps):
             if idx == target:
-                out, n_steps = probe_ctx.step(step)
+                # a clean step counts no file step, so the event runs under a fault that never fires to count them
+                out, n_steps = probe_ctx.step(f"{step}!c{NEVER_FIRES}")
                 if out is None:
                     n_steps = 0
             else:

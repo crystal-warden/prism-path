@@ -120,6 +120,17 @@ OLDER_STARTERS = {
                                    "about a change that would break a contract statement the owner signed"),
     "0348bd85473386cc": ("session", "the agent_session from before the contract rule (cause 174), which does not ask "
                                     "about a change that would break a contract statement the owner signed"),
+    # The four recorded by `init` from the contract rule until the git local-write zone rule shipped. They read
+    # `zone_reach` and `zone_contract` for file tools and mutating commands, but do not ask when a local git write
+    # reads `zone_reach` protected or unknown.
+    "0c92bccd88e1f485": ("default", "the agent_default from before the local git write zone rule (cause 132), which "
+                                    "does not ask about a local git write when a zone is declared"),
+    "959787f641906c7a": ("review", "the agent_review from before the local git write zone rule (cause 132), which "
+                                   "does not ask about a local git write with the zone cause"),
+    "c8c6f4906b3b65f1": ("strict", "the agent_rules from before the local git write zone rule (cause 132), which "
+                                   "does not ask about a local git write when a zone is declared"),
+    "22f00d72c5a0d57a": ("session", "the agent_session from before the local git write zone rule (cause 132), which "
+                                    "does not ask about a local git write when a zone is declared"),
 }
 RULE_DATE = "2026-11-19"          # the day the control-file rule shipped: the first four older images are "from before" it
 NET_RULE_DATE = "2026-11-20"      # the day the connect rule and classifier version 2 shipped: the next three are "from before" it
@@ -130,6 +141,8 @@ ZONE_RULE_DATE = "2026-11-21"       # the day the zone rule shipped: the three a
 _ZONE_OLDER = ("ed284ba561434f93", "ec89bf03785d2aa1", "eab548b3984ab34d")
 CONTRACT_RULE_DATE = "2026-12-06"   # the day the contract rule shipped: the four after the zone rule are "from before" it
 _CONTRACT_OLDER = ("89bf2fa786fb0b80", "f9f2f086b2e7bbf3", "2c549ba28d366228", "0348bd85473386cc")
+GIT_ZONE_RULE_DATE = "2026-12-09"   # the day local git writes began asking the zone: the four after the contract rule are "from before" it
+_GIT_ZONE_OLDER = ("0c92bccd88e1f485", "959787f641906c7a", "c8c6f4906b3b65f1", "22f00d72c5a0d57a")
 
 
 def older_starter_of(image: bytes) -> Optional[Tuple[str, str]]:
@@ -138,11 +151,13 @@ def older_starter_of(image: bytes) -> Optional[Tuple[str, str]]:
 
 
 def older_date(image: bytes) -> Optional[str]:
-    """The day the shipped rule an older starter image lacks was added (`RULE_DATE`, `NET_RULE_DATE`, `ZONE_RULE_DATE` or
-    `CONTRACT_RULE_DATE`), or None."""
+    """The day the shipped rule an older starter image lacks was added (`RULE_DATE`, `NET_RULE_DATE`, `ZONE_RULE_DATE`,
+    `CONTRACT_RULE_DATE` or `GIT_ZONE_RULE_DATE`), or None."""
     key = hashlib.sha256(image).hexdigest()[:16]
     if key not in OLDER_STARTERS:
         return None
+    if key in _GIT_ZONE_OLDER:
+        return GIT_ZONE_RULE_DATE
     if key in _CONTRACT_OLDER:
         return CONTRACT_RULE_DATE
     if key in _ZONE_OLDER:

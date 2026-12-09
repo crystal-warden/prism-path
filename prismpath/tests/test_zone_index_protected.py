@@ -376,13 +376,16 @@ def test_2_a_deeper_index_directory_is_not_trusted_by_the_sandbox(project, monke
 
 
 @pytest.mark.skipif(not _bwrap_ok(), reason="bwrap cannot start here")
-def test_2_under_bwrap_a_nested_directory_can_be_swapped_which_is_why_it_is_not_trusted(project):
+def test_2_under_bwrap_a_nested_index_directory_is_held_so_it_cannot_be_swapped(project):
+    """The directories above a nested index are mount points in the sandbox (controls.pin_dirs), so the swap that once
+    made a nested index untrusted is refused. The trust rule in zones.py still reads a nested index as untrusted."""
     deep = project.root / "a" / "b" / ".cc"
     deep.mkdir(parents=True)
     (deep / "index.sqlite").write_text("real")
     sandbox_exec.run_backend("bwrap", "mv a/b a/b2; mkdir -p a/b/.cc; echo forged > a/b/.cc/index.sqlite; true", project.root,
                              Profile(timeout_s=60), stdin=b"", mount=str(project.root), control_paths=(str(deep) + "/",))
-    assert (project.root / "a" / "b" / ".cc" / "index.sqlite").read_text().strip() == "forged"
+    assert (project.root / "a" / "b" / ".cc" / "index.sqlite").read_text().strip() == "real"
+    assert not (project.root / "a" / "b2").exists()
 
 
 def test_3_an_index_with_another_hard_link_is_untrusted(project):

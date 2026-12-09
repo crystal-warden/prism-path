@@ -602,7 +602,17 @@ trees rather than package manager writes from a shell command. Every path inside
 linked worktree and submodule git directories under `.git/worktrees/*/` and `.git/modules/*/`) is a control path for
 direct file tool writes and edits, so file tools cannot write inside a git directory. A shell command the hook allowed
 can still write ordinary refs through git inside the per call sandbox, so the owner's next push carries what such a
-command committed, which is a stated limit. Every path inside the PrismPath home (including `authority.key`, `instance.key` and any private key
+command committed, which is a stated limit. A read only bind holds a file's content but not its name, so control directories are held as mount points, which
+cannot be renamed. Bubblewrap binds every directory between the workspace root and a control path, and every git
+directory, onto itself before the read only binds, in the per call sandbox and in the launcher's outer sandbox, so a
+command cannot rename, move or remove `.git`, `.claude`, a directory that holds a CLAUDE.md, the directory of hook code,
+the zone index or a dependency tree root that holds a control file and plant a new one in its place, while what is
+inside them stays as writable as before. Landlock refuses the same rename because a directory with a control path
+below it takes no new entries and loses none. A directory that does not exist yet is not held, and the sandbox never
+creates a missing `.git`, so in a workspace with no `.git` a command under bubblewrap can make one with its own
+configuration, which the owner's next git command there reads, and that is a stated limit (Landlock refuses it because
+the workspace root takes no new entries). A control directory reached through a link is not held either.
+Every path inside the PrismPath home (including `authority.key`, `instance.key` and any private key
 file the home holds, and hard links to them) is also treated as outside the workspace, so reads of key material and
 writes into the home are refused even if the home lies inside the workspace. The PrismPath home and the hook's own
 code must stay outside the workspace: `prismpath agent init` refuses to create a home or install a hook pointing at
@@ -761,7 +771,7 @@ Normatively, as follows.
     on when the protected reach calls through values, and a module or held value handed on. An import in a function
     of project code. A name of a project module the index does not hold. A text that spells a dotted name of the index.
     A `no` whose digest of every indexed file (`index_digest`) is not the index's own, or while any indexed file
-    changed on the disk, or beside a Python file of the project's packages the index does not hold. A write whose text the point is not handed, and a write that names no path.
+    changed on the disk, or beside a Python file of the project's packages the index does not hold. A write whose text the point is not handed, a write that names no path, and a local git write or mutation (`git_op` `local_write` or `mutating`) when a zone information point is set, which reads `zone_reach` `unknown` with reason `git_writes_unnamed_paths` without computing changed paths so the starters ask (leaving behaviour unchanged with no zone declared and for read-only git, `local_read`).
   - When every question those rules put is answered `no` while every file the answers rest on is the version the index
     holds, that is Context Cloud's general reading of `no`. Data flow, outside code that keeps a value and calls it
     later, outside code that imports project code on its own, a function held under a field named like a method of a

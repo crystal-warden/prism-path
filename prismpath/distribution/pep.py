@@ -2053,9 +2053,17 @@ class Pep:
         else:
             self.installed.mark(install=True)                        # IS9: before the first statement is applied
             self.installed.save_staged({}, keep=False)  # P4, IS4: no statement staged before is read beside the new record
-            self.installed.save(new_record)
             # IS10: a provisioning that keeps the install sequences keeps a lost ceiling lost (P4, IS6)
-            self.installed.ceiling_lost = self.installed.ceiling_lost and self.installed.named_lost(new_record)
+            ceiling_lost = self.installed.ceiling_lost and self.installed.named_lost(new_record)
+            before, saved = self.installed.record, False
+            try:
+                self.installed.save(new_record)
+                saved = True
+            finally:
+                if saved or (self.installed.record is new_record and new_record is not before):
+                    # once the record is written, a failed second copy included, since a start reads the first and
+                    # finds the ceiling as the new record leaves it (SF2, SI4)
+                    self.installed.ceiling_lost = ceiling_lost
         sent = len(self.outbox)
         for sealed, body in brought:
             self._stage(sealed, body, message=False)
