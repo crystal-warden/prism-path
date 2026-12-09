@@ -334,10 +334,9 @@ jobs:
           set -euo pipefail
           python - <<'PY'
           import json, pathlib, tempfile
-          from prismpath.distribution import gemara
-          from prismpath.tests.test_distribution_gemara import signed_release
+          from prismpath.tests.test_distribution_gemara import policy_of, signed_release
           manifest, pub = signed_release(pathlib.Path(tempfile.mkdtemp()))
-          pathlib.Path("/tmp/policy.json").write_text(json.dumps(gemara.export_policy(manifest, [pub]), indent=2))
+          pathlib.Path("/tmp/policy.json").write_text(json.dumps(policy_of(manifest, pub), indent=2))
           PY
           cd /tmp/gemara && /tmp/cue/cue vet -c -d '#Policy' . /tmp/policy.json
 

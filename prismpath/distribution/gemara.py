@@ -2192,31 +2192,24 @@ def _policy_methods(policy_doc: Mapping[str, Any]) -> List[Dict[str, Any]]:
 
 
 def export_policy(
+    release: Any,
     manifest_path: Union[str, Path],
-    pubs: Sequence[Union[str, Path]],
     *,
     people_path: Optional[Union[str, Path]] = None,
-    now: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """The Gemara `#Policy` of the signed release a manifest describes.
+    """The Gemara `#Policy` of a signed release.
 
-    The manifest is checked the way `dist seal --manifest` checks it (`manifest_cli.examine`: the signature under
-    `pubs`, the rules source compiling to the image byte for byte, every side file by its hash), and the Policy is
-    built only from what that check returns and the people file beside the manifest (`people_path_for`, or
-    `people_path`). The id is the policy reference id the logs cite, the version the image hash, the dates the
-    release's `not_before` and `expires`. A manifest that does not hold raises `GemaraExportError`, and a people file
-    that is absent or incomplete raises `PeopleFileError`."""
-    from prismpath.distribution import kinds, manifest_cli
+    `release` is the `policy_manifest.Release` the release check returned for the manifest at `manifest_path`
+    (`manifest_cli.examine`, as `dist seal --manifest` checks it: the signature, the rules source compiling to the
+    image byte for byte, every side file by its hash), and the Policy is built only from it and the people file beside
+    the manifest (`people_path_for`, or `people_path`). The id is the policy reference id the logs cite, the version
+    the image hash, the dates the release's `not_before` and `expires`. A people file that is absent or incomplete
+    raises `PeopleFileError`."""
+    from prismpath.distribution import kinds
     path = Path(manifest_path)
     people = read_people(people_path if people_path is not None else people_path_for(path))
-    try:
-        done = manifest_cli.examine(str(path), [str(pub) for pub in pubs], now=now)
-    except manifest_cli.Unreadable as error:
-        raise GemaraExportError(f"{path} does not read: {'; '.join(error.lines)}") from None
-    release = done.release
     if release is None:
-        found = "; ".join(finding.render(str(path)) for finding in done.findings)
-        raise GemaraExportError(f"{path} does not hold as a signed release, so no Policy is exported: {found}")
+        raise GemaraExportError(f"{path} does not hold as a signed release, so no Policy is exported")
     manifest = release.manifest
     image_sha = _sha256_hex(release.image)
     policy_doc = canon2.loads(release.image)

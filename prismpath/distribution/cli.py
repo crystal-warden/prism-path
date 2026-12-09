@@ -1214,8 +1214,19 @@ def export_cmd(args) -> int:
             return None, "no --manifest was named, so there is no signed release to describe"
         if not args.pub:
             return None, "--manifest needs --pub, the authority public key the manifest is checked against"
+        from prismpath.distribution import manifest_cli
         try:
-            return gemara.export_policy(args.manifest, args.pub), None
+            gemara.read_people(gemara.people_path_for(args.manifest))
+            done = manifest_cli.examine(args.manifest, args.pub)
+        except gemara.GemaraExportError as error:
+            return None, str(error)
+        except manifest_cli.Unreadable as error:
+            return None, f"{args.manifest} does not read: {'; '.join(error.lines)}"
+        if done.release is None:
+            found = "; ".join(finding.render(args.manifest) for finding in done.findings)
+            return None, f"{args.manifest} does not hold as a signed release, so no Policy is exported: {found}"
+        try:
+            return gemara.export_policy(done.release, args.manifest), None
         except gemara.GemaraExportError as error:
             return None, str(error)
 
