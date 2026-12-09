@@ -43,7 +43,8 @@ sandbox_hook.supported) and the recorded policy's profile does not write the hos
 `information_point`): Landlock cannot hold a control path read only under a `host_write` profile, and the hook's cache
 file, which the profile then lets the agent write, is neither read nor written. Where that holds, the index is trusted
 when it lies outside the project, or when its directory is a direct child of the project root (a deeper one could be
-renamed away and made again beside the bound directory). In every other case (no sandbox, `host_write`, an index
+renamed away and made again beside the bound directory, which bubblewrap now refuses by holding the directories above
+a control path as mount points, controls.pin_dirs, and the rule is kept as it was). In every other case (no sandbox, `host_write`, an index
 directly in the root or in a deeper directory) it is trusted by permissions only: the agent's user must neither own the
 index, its existing -wal and -shm, and the directory that holds them (an owner can change the mode back), nor have write
 access to them (`os.access`). So on a host where one user runs the agent and owns the files, those cases read
