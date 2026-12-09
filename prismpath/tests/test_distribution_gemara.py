@@ -232,16 +232,13 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
     assert zone_results == ["Not Applicable", "Needs Review", "Unknown"]
     # Unknown assessment omits start when no per-receipt clock exists
     assert "start" not in zone_evals[0]["assessment-logs"][2]
-    # Evidence items honor payload-vs-digest separation
+    # Evidence is inline and makes no digest claim
     for assessment in zone_evals[0]["assessment-logs"]:
         for ev_item in assessment["evidence"]:
-            if "payload" in ev_item:
-                assert "digest" not in ev_item.get("source", {})
-                assert "size" not in ev_item.get("source", {})
-                assert "download-url" not in ev_item.get("source", {})
-            else:
-                assert ev_item["source"]["digest"].startswith("sha256:")
-                assert len(ev_item["source"]["digest"]) == 7 + 64
+            assert "payload" in ev_item
+            assert "digest" not in ev_item.get("source", {})
+            assert "size" not in ev_item.get("source", {})
+            assert "download-url" not in ev_item.get("source", {})
 
     # MappingDocument carries cause 111 and 132 -> NIST SP 800-53 controls
     assert mapping is not None
@@ -689,6 +686,25 @@ def test_a_journal_line_names_only_a_point_that_holds_escalations():
     assert Extras.valid({**line, "point": "mcp-proxy"})
     for other in ("hook", "gateway", "", 1, None):
         assert not Extras.valid({**line, "point": other})
+
+
+def test_evidence_carries_the_receipt_inline_and_no_digest_it_cannot_back(tmp_path: Path):
+    import hashlib
+    bundle = _probe_bundle(tmp_path)
+    sealed = (tmp_path / "runs" / "probe" / "receipts.jsonl").read_bytes().split(b"\n")[:-1]
+    receipt_items = {}
+    for evaluation in bundle["evaluation_log"]["evaluations"]:
+        for assessment in evaluation["assessment-logs"]:
+            for item in assessment["evidence"]:
+                assert "payload" in item
+                assert not {"digest", "size", "download-url"} & set(item.get("source", {}))
+                if item["id"].startswith("ev-receipt-"):
+                    receipt_items[item["id"]] = item
+    assert len(receipt_items) == len(bundle["enforcement_log"]["actions"])
+    for n, line in enumerate(sealed):
+        item = receipt_items[f"ev-receipt-{n}"]
+        assert canon2.dumps(item["payload"]) == line
+        assert hashlib.sha256(line).hexdigest() in item["description"]
 
 
 def test_a_rewritten_journal_exports_nothing_and_never_as_clear(tmp_path: Path):

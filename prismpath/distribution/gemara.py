@@ -141,6 +141,8 @@ class DecisionRecord:
     # the enforcement point that held the request when the journal line names one that never forwards an escalation:
     # `gateway` (the line carries the gateway's route table digest) or `mcp-proxy` (the line names the proxy)
     held_at: Optional[str] = None
+    # the receipt itself, as it was read, which the EvaluationLog carries inline as evidence
+    receipt_doc: Optional[Dict[str, Any]] = None
 
 
 def _prismpath_version() -> Optional[str]:
@@ -634,6 +636,7 @@ def _normalize_core_receipt(
         zone_questions=(ex["zone_questions"] if isinstance(ex.get("zone_questions"), int)
                         and not isinstance(ex.get("zone_questions"), bool) else None),
         held_at=_holding_point(ex),
+        receipt_doc=dict(receipt),
     )
 
 
@@ -730,6 +733,7 @@ def _normalize_dist_receipt(
         timestamp=ts,
         timestamp_source=ts_src,
         verified=verified,
+        receipt_doc=dict(receipt),
     )
 
 
@@ -1682,19 +1686,21 @@ def export_records(
         timestamps_seen.append(action_start)
 
         # Build reusable receipt and reading evidence items for this receipt.
+        # The receipt is carried inline, which Gemara trusts as far as the log around it. A digest would have to cover
+        # the whole octet stream of a source file, so the receipt's own hash goes in the description instead.
         receipt_ev = _register_evidence({
             "id": f"ev-receipt-{rec.index}",
             "type": rec.receipt_format,
             "collected-at": action_start,
             "description": (
-                f"Canonical PrismPath receipt {rec.index} at {rec.source_coordinate}"
+                f"PrismPath receipt {rec.index}, read from {rec.source_coordinate}; the SHA-256 of its canonical "
+                f"canon/2 bytes is {rec.receipt_sha256}"
                 + (f" (timestamp from {rec.timestamp_source})" if rec.timestamp_source else "")
             ),
+            "payload": dict(rec.receipt_doc) if rec.receipt_doc is not None else {"sha256": rec.receipt_sha256},
             "source": {
                 "reference-id": source_ref_id,
                 "coordinate": rec.source_coordinate,
-                "digest": f"sha256:{rec.receipt_sha256}",
-                "size": rec.receipt_size,
                 "media-type": "application/json",
             },
         })

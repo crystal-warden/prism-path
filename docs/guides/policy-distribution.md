@@ -319,6 +319,11 @@ it, so an escalation decided there is exported as Enforced with a message that s
 knows the point from the journal line, where a gateway line carries the digest of its route table and an MCP proxy
 line names the proxy. Those marks sit beside the receipt and outside the signed root, like every other mark.
 
+Every evidence item is carried inline. A receipt's evidence is the receipt itself, and its description gives the
+SHA-256 of the receipt's canonical bytes, which is the leaf the run's signed Merkle root covers. Gemara reads a
+digest as covering the whole file a source names, so the export writes no digest and makes no integrity claim the
+reader could not check against that file.
+
 An `Enforced` action on a receipt of the agent's hook means the hook answered deny and Claude Code is trusted to obey
 that answer. No test runs Claude Code to show that a denied call never ran, which is a stated limit. Under
 `prismpath agent run` the sandbox also holds what it confines. A recorded Claude Code run that shows a denied call
