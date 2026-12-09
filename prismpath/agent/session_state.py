@@ -57,7 +57,8 @@ def band(shell_runs: int) -> str:
 
 
 def _is_change(reading: Mapping[str, Any]) -> bool:
-    return reading.get("tool") in CHANGING_TOOLS or reading.get("command_class") == "mutating"
+    return (reading.get("tool") in CHANGING_TOOLS or reading.get("command_class") == "mutating"
+            or reading.get("git_op") in ("local_write", "mutating"))
 
 
 #: the counts a session's state is a function of: `changes` is 1 once a protected change was not refused, `shell` the

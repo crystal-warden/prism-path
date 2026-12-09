@@ -47,7 +47,7 @@ Cloud found to hold) waits for the person with its own cause, whatever its reach
 
 A change to code the owner protects waits for the person, and so does one whose reach is not known (no zone information
 point answered, or the file is not one it can read). Only a change that reads `none` for every path it names goes on to the rules below.
--> escalate agent:zone-asked: when (tool in ["write_file", "delete_path"] or command_class == "mutating") and zone_reach in ["protected", "unknown"]
+-> escalate agent:zone-asked: when (tool in ["write_file", "delete_path"] or command_class == "mutating" or git_op == "local_write") and zone_reach in ["protected", "unknown"]
 
 A change whose effect on a held contract statement the zone information point cannot read waits for the person too.
 -> escalate agent:zone-contract-asked: when (tool in ["write_file", "delete_path"] or command_class == "mutating") and zone_contract == "unknown"
