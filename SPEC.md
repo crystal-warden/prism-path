@@ -811,6 +811,35 @@ Normatively, as follows.
     be had, else `none`, and `none` whenever the zone file holds no contract. The starters ask about `breaks` and
     `unknown` with cause 174 (`agent:zone-contract-asked`), and the journal line names each statement's state, use and
     witness (`zone_contracts`).
+  - The files that define protected code are held read only for every shell command the hook rewrites
+    (prismpath/agent/zone_hold.py). The point names them by the test `_file` makes before any lookup, a file whose
+    module or a function or method it defines is covered by a protected name (`protected_files`, read once per
+    version of the index and zone file), and the hook hands them to the per call runner (`--zone-hold`), which holds
+    each one as it holds a control path. Under bubblewrap the file is bound read only and every directory between the
+    workspace and it is bound onto itself, so a program started through the shell tool (a build script, a test
+    runner, git, sed, a package manager) cannot write, rename, remove or replace it, nor rename a directory above it
+    aside to put a new file in its place, whatever the command is and however the hook read it. A directory whose
+    every entry is a protected file is held as one directory. Under Landlock the file is left out of the write rules,
+    and the directory that holds it takes no new entries, so a build cannot write `__pycache__` or a new file beside
+    a protected module. A protected file that is a symbolic link, goes through a linked directory or has another hard
+    link cannot be held by its path, so a shell command run while one is there is asked with cause 175
+    (`agent:zone-link-asked`), naming the file, and runs with the other files held if the person approves. A command
+    that fails because a hold refused a write gets a line on standard error naming the held file, which the
+    observation bound to its receipt records (`zone-held`). The journal line records the hold (`zone_hold`): how many
+    files the zone protects, how many paths were held and which protected files are links, or that the set was not
+    known and why. When the point cannot name the set (a zone file that cannot be used, an index that cannot be
+    trusted or read) nothing new is held, `zone_reach` reads `unknown` as before and the journal line says why. A set
+    too large to name on the command line (64 KiB of paths) is refused with cause 129 and not run. Claude Code's Write
+    and Edit tools write from outside the per call sandbox, so an edit the person approves still lands. The hold
+    covers programs started through the shell tool and nothing else, and these stay open. A process started without a
+    tool call (an MCP server, a hook child, a language server, any child of a launched program that is not Claude
+    Code) writes the file freely. Files that reach protected code without defining it (a helper it calls, a
+    configuration it reads, a dependency) are not held. A new module or package directory that shadows a protected
+    module can be made beside it under bubblewrap. A file that comes to define a protected name after the index was
+    built is not held until the index is. A shell command the person approves that names a protected file now fails,
+    so such an edit goes through Write or Edit. A `git checkout`, `git stash pop` or `git rebase` that touches a
+    protected file stops partway and can leave the working tree mixed. The action floor's own answer for a home that
+    follows a stream does not hold the files yet.
 
   It reads `unknown` on every error, a missing or stale index, an untrusted program
   or index, a bad requirement, and when the answer is incomplete, as when a function timed out or errored and no function was
