@@ -1057,6 +1057,7 @@ prismpath/tests/test_trail.py
 prismpath/tests/test_wait_event.py
 prismpath/tests/test_run_record_sound.py
 prismpath/tests/test_witness.py
+prismpath/tests/test_witness_service.py
 prismpath/tests/test_workflows_parse.py
 prismpath/tests/test_zone_contracts.py
 prismpath/tests/test_zone_index_protected.py

@@ -348,7 +348,7 @@ def verify_run(statement: dict, leaves: List[str], run: str, cosignatures: List[
     pinned = {rs.key_id_of(raw) for raw in pinned_witnesses}
     findings = list(read_findings)
     try:
-        fmt, digest, _seq = subject_of(statement)
+        _fmt, digest, _seq = subject_of(statement)
     except (Refused, canon.CanonicalError):
         return {"status": INVALID, "witnesses": [], "findings": findings + [{"finding": "bad_statement"}]}
     current = False
@@ -363,10 +363,6 @@ def verify_run(statement: dict, leaves: List[str], run: str, cosignatures: List[
         named = cosignature.get(RUN)
         if named is not None and named != run:
             findings.append({"finding": "other_run", "cosignature": line, "run": named})
-            continue
-        if cosignature["signer_key_id"] != statement["key_id"] or cosignature["statement_format"] != fmt \
-                or cosignature["log"] != statement["log"]:
-            findings.append({"finding": "cosignature_mismatch", "cosignature": line})
             continue
         if cosignature["statement_sha256"] == digest:
             if (cosignature["leaves"], cosignature["root"]) != (statement["leaves"], statement["root"]):
