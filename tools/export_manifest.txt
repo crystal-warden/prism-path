@@ -373,6 +373,7 @@ prismpath/gallery/support_triage/support_triage.md
 prismpath/gallery/support_triage/support_triage.tests.md
 prismpath/gates.py
 prismpath/gateway/__init__.py
+prismpath/gateway/agents.py
 prismpath/gateway/cli.py
 prismpath/gateway/dist_kind.py
 prismpath/gateway/grants.py
@@ -382,6 +383,7 @@ prismpath/gateway/policy/demo.routes.json
 prismpath/gateway/policy/demo.rules.md
 prismpath/gateway/proxy.py
 prismpath/gateway/reading.py
+prismpath/gateway/secret_store.py
 prismpath/gateway/target.py
 prismpath/graph_export.py
 prismpath/guard.py
@@ -939,7 +941,9 @@ prismpath/tests/test_flow_test.py
 prismpath/tests/test_gates_behavioral_findings.py
 prismpath/tests/test_gates_infra_error.py
 prismpath/tests/test_gateway.py
+prismpath/tests/test_gateway_agents.py
 prismpath/tests/test_gateway_any_worker.py
+prismpath/tests/test_gateway_broker.py
 prismpath/tests/test_gateway_grants.py
 prismpath/tests/test_gateway_target.py
 prismpath/tests/test_gotchas_py_kernel.py

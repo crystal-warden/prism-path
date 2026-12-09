@@ -154,6 +154,55 @@ def _valid_engine_disagreements(items: Any) -> bool:
 ZONE_CONTRACT_STATES = ("holds", "broken", "unchecked", "unbound", "unknown")
 
 
+_BROKER_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_BROKER_HEADER = re.compile(r"[!#$%&'*+.^_`|~0-9a-z-]{1,64}")
+BROKER_CHECKS = ("ok", "none", "malformed", "unknown-key", "revoked", "expired", "stale", "bad-signature", "replay")
+BROKER_REFUSALS = ("policy", "not-bound", "store-unreadable", "secret-absent")
+
+
+def broker_record(agent: str, check: str, route_class: str, bound, attached: bool, refused: Optional[str],
+                  key: Optional[str] = None, attestation: Optional[str] = None) -> Dict[str, Any]:
+    """The `broker` extra of a gateway request under a policy that reads `agent`: the agent and why its signature
+    read so, the enrolled key's id and attestation, the route class, each (role, secret, header) the agent's roles
+    bind there, by name, whether the secrets were attached and, when the request went without them, why. Never a
+    secret's value."""
+    out: Dict[str, Any] = {"agent": agent, "attached": bool(attached), "bound": [dict(one) for one in bound],
+                           "check": check, "route_class": route_class}
+    if refused is not None:
+        out["refused"] = refused
+    if key is not None:
+        out["key"] = key
+    if attestation is not None:
+        out["attestation"] = attestation
+    return out
+
+
+def _valid_broker(item: Any) -> bool:
+    if not isinstance(item, dict) or not {"agent", "attached", "bound", "check", "route_class"} <= set(item) \
+            <= {"agent", "attached", "bound", "check", "route_class", "refused", "key", "attestation"}:
+        return False
+    if not isinstance(item["agent"], str) or not _BROKER_NAME.fullmatch(item["agent"]):
+        return False
+    if item["check"] not in BROKER_CHECKS or not isinstance(item["attached"], bool):
+        return False
+    if not isinstance(item["route_class"], str) or not _BROKER_NAME.fullmatch(item["route_class"]):
+        return False
+    bound = item["bound"]
+    if not isinstance(bound, list) or not all(
+            isinstance(one, dict) and set(one) == {"header", "role", "secret"}
+            and isinstance(one["role"], str) and _BROKER_NAME.fullmatch(one["role"])
+            and isinstance(one["secret"], str) and _BROKER_NAME.fullmatch(one["secret"])
+            and isinstance(one["header"], str) and _BROKER_HEADER.fullmatch(one["header"]) for one in bound):
+        return False
+    if "refused" in item and item["refused"] not in BROKER_REFUSALS:
+        return False
+    if item["attached"] and ("refused" in item or not bound):
+        return False
+    if "key" in item and not (isinstance(item["key"], str) and _HEX64.fullmatch(item["key"])):
+        return False
+    return "attestation" not in item or item["attestation"] == "none"
+
+
 def _valid_zone_contracts(items: Any) -> bool:
     """`zone_contracts`: a non empty list of `{"statement", "state", "used", "breaks", "what"}`, each statement a name,
     its state one of `ZONE_CONTRACT_STATES`, `used` and `breaks` booleans and `what` a text or null."""
@@ -211,7 +260,9 @@ class Extras:
     it put to Context Cloud, so an audit can tell a `none` that asked forty things from one that asked two.
     `zone_contracts` records, for a zone file that holds a contract, each statement's state on that call (`holds`,
     `broken`, `unchecked`, `unbound` or `unknown`), whether an answer used it, whether the change breaks it, and the
-    witness or reason (`what`)."""
+    witness or reason (`what`). `broker` records, for a gateway request under a policy that reads `agent`, the agent,
+    the route class and the secrets bound there by name, and whether they were attached (`broker_record`); a secret's
+    value is never on the line."""
     sandbox_profile: Optional[str] = None
     sandbox_backend: Optional[str] = None
     tool_use_id: Optional[str] = None
@@ -223,10 +274,11 @@ class Extras:
     zone_unknown: Optional[tuple] = None
     zone_questions: Optional[int] = None
     zone_contracts: Optional[tuple] = None
+    broker: Optional[Dict[str, Any]] = None
 
     #: the keys a journal line may hold beside `i`, `reading` and `receipt`
     KEYS = ("sandbox", "tool_use_id", "grant", *BOUND_DIGESTS, "uncovered", "engine_disagreements", "zone_unknown",
-            "zone_questions", "zone_contracts")
+            "zone_questions", "zone_contracts", "broker")
 
     def apply(self, entry: Dict[str, Any]) -> None:
         """Add the given extras to the journal line `entry`."""
@@ -256,6 +308,8 @@ class Extras:
         if self.zone_contracts:
             entry["zone_contracts"] = [{k: item[k] for k in ("statement", "state", "used", "breaks", "what")}
                                        for item in self.zone_contracts]
+        if self.broker is not None:
+            entry["broker"] = dict(self.broker)
 
     @staticmethod
     def valid(entry: Dict[str, Any]) -> bool:
@@ -289,6 +343,8 @@ class Extras:
         if "zone_questions" in entry and (isinstance(questions, bool) or not isinstance(questions, int) or questions < 0):
             return False
         if "zone_contracts" in entry and not _valid_zone_contracts(entry["zone_contracts"]):
+            return False
+        if "broker" in entry and not _valid_broker(entry["broker"]):
             return False
         return True
 
