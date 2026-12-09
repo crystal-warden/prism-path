@@ -1022,6 +1022,12 @@ replays inputs recorded from Claude Code and checks the hook's answer only. That
 agent run` the sandbox also holds, so what it confines stays confined whatever Claude Code does with the answer. A
 recorded Claude Code run whose transcript shows that a denied call never ran is future work.
 
+**Secrets inside the workspace.** A secret stored inside the workspace (such as a `.env` file or a token in a remote URL
+in `.git/config`) is readable by the hook's allowed read tools, the per call sandbox and the launched agent, and the
+launched agent can send what it reads to the allowed model host while the egress proxy and outer sandbox block unallowed
+hosts, which is a stated limit. Keep a secret out of the workspace by holding it in the gateway's secret broker
+(`prismpath/gateway`), which attaches it to allowed requests so the agent never sees its value.
+
 **The gateway's route.** The gateway decides every request that reaches it. That it is the only route to its service
 is a deployment assumption, which the operator arranges and nothing in PrismPath checks. A client that can reach the
 service directly meets no gateway. A service bound to loopback is not enough on its own, since a worker on the same
