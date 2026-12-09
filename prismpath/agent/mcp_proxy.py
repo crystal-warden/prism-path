@@ -1,20 +1,32 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""A stdio MCP proxy that decides every `tools/call` against the signed agent policy before the server sees it.
+"""A stdio MCP proxy that decides every client request against the signed agent policy before the server sees it.
 
     python -m prismpath.agent.mcp_proxy [--home DIR] [--policy P] [--runs DIR] [--session ID] [--keys DIR] -- SERVER ARGS...
 
 The proxy starts the downstream MCP server command as a child process and relays newline delimited JSON-RPC
 between its own standard streams (the client) and the child's. The child's standard error is the proxy's.
-Everything is relayed as the same bytes, in order, except a client `tools/call`:
+The server's messages are relayed as the same bytes, in order. Every client message is one of three kinds:
 
-  1. the call's `name` and `arguments` are read into the classifier's call shape (mcp_map.py; a tool it does
-     not know is `unknown`), classified against the workspace, and decided by the core against the policy;
+  * a method on `PASSED`, which has no effect on a resource (the handshake, `ping`, the list methods, the
+    notifications the protocol requires), each with its reason, relayed as the same bytes;
+  * a method on `DECIDED`, which reads or changes a resource or hands the server arguments (`tools/call`,
+    `resources/read`, `resources/subscribe`, `resources/unsubscribe`, `prompts/get`, `completion/complete`,
+    `sampling/createMessage`), decided as below;
+  * any other method, refused with a JSON-RPC error that names it and no receipt, and never forwarded.
+
+A client message with no `method` that answers a server request (`result` or `error`) is the client's own answer,
+relayed. A decided request:
+
+  1. is read into the classifier's call shape (mcp_map.py: a `tools/call` by its `name` and `arguments`, a
+     resource request of a `file:` URI as a read of its path, anything else and a tool it does not know as
+     `unknown`), classified against the workspace, and decided by the core against the policy;
   2. the decision is appended as a receipt to the proxy session's run (run.RunStore), durably, before
      anything else happens to the call;
   3. allow: the request's own bytes go to the child and the child's answer comes back as it is.
      refuse: the call is not forwarded; the client gets a result that is an MCP tool error (`isError: true`)
-     whose text names the registered cause and the receipt index.
+     whose text names the registered cause and the receipt index (a request other than `tools/call` gets a
+     JSON-RPC error with the same text).
      escalate: the call is not forwarded either; the client gets a tool error saying the call needs the
      person's approval, with the cause and the receipt.
 
@@ -29,23 +41,25 @@ person's `inputResponses` (multi round-trip requests). That needs the person's a
 of the retried call, which is not designed yet, so it is not done here.
 
 Fail closed. A policy that does not load, a run that cannot be opened, a mapping, classifier or decision
-failure, or a receipt that is not durably appended refuses the call; no call is forwarded whose receipt
+failure, or a receipt that is not durably appended refuses the call. While the policy does not load, only the
+handshake (`HANDSHAKE`) is relayed, and every other message is refused, the list methods included; no call is forwarded whose receipt
 `append` did not return. Such a refusal has no core decision, so it names what failed and says that no
 receipt was written. A client line that is not one well formed JSON-RPC message in UTF-8 (not JSON, a JSON
 object with a repeated key anywhere, a bare value) is never forwarded either and is answered with a JSON-RPC
 error with a null id: a repeated key is how a message could read as `tools/list` here and as `tools/call` to
-a server whose parser keeps the first of two keys. A `tools/call` notification (no `id`) is decided and
-receipted the same way and forwarded only when allowed; it gets no answer, since a notification has none.
+a server whose parser keeps the first of two keys. A decided notification (no `id`) is decided and receipted
+the same way and forwarded only when allowed, and a refused notification is dropped; it gets no answer, since a
+notification has none.
 
 Protocol. Written against the MCP specification revision 2026-07-28 (modelcontextprotocol.io, current on
 2026-11-16): stateless requests with `_meta`, `server/discover`, `resultType` on every result, stdio framing of
 one message per line with no embedded newline. The proxy keeps no protocol state, so the initialize era
 (2025-11-25 and earlier: `initialize`, server to client requests and the client's responses to them) passes
-through unchanged too. A proxy answer carries `resultType: "complete"` when the request names its protocol
+through too, by the same lists. A proxy answer carries `resultType: "complete"` when the request names its protocol
 version in `_meta` (the 2026-07-28 era) and leaves it out otherwise. JSON-RPC batches were allowed only by
-the 2025-03-26 revision: a batch without a `tools/call` request is relayed unchanged; one with tools calls has
-each call decided as above, the allowed part forwarded as one batch, and the withheld calls answered in a
-batch of their own.
+the 2025-03-26 revision: each message of a batch is taken as above, a batch whose every message goes on is
+relayed unchanged, otherwise the part that goes on is forwarded as one batch and the withheld requests are
+answered in a batch of their own.
 
 Workspace. Paths are classified against `--workspace` (default: the proxy's working directory), with the
 classifier's toolchain directories (classifier.Config.for_workspace); the child is started in the proxy's
@@ -81,6 +95,32 @@ from . import policy as policymod
 PROTOCOL_VERSION = "2026-07-28"
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
 PARSE_ERROR, INVALID_REQUEST = -32700, -32600
+REFUSED = -32001           # a server error code of JSON-RPC: PrismPath refused the request
+
+# The client methods with no effect on a resource, relayed with no decision, each with why. The list is closed: a
+# method that is neither here nor in DECIDED is refused.
+PASSED: Dict[str, str] = {
+    "initialize": "the handshake, names the protocol version and the capabilities of each side",
+    "notifications/initialized": "the handshake, says the client is ready",
+    "server/discover": "the handshake of the 2026-07-28 revision, asks what the server supports",
+    "ping": "asks whether the server is alive",
+    "tools/list": "lists tools by name and schema, and calling one is decided",
+    "resources/list": "lists resources by URI, and reading one is decided",
+    "resources/templates/list": "lists resource URI templates, and reading one is decided",
+    "prompts/list": "lists prompts by name, and getting one is decided",
+    "logging/setLevel": "sets how much the server logs to the client",
+    "notifications/cancelled": "asks the server to stop a request it was already let have",
+    "notifications/progress": "reports progress on a request the client answers",
+    "notifications/roots/list_changed": "says the client's roots changed, and the roots go only in the client's answer",
+}
+
+# The client methods that read or change a resource or hand the server arguments: each is read and decided as a
+# call, with a receipt, before the server sees it.
+DECIDED = frozenset({"tools/call", "resources/read", "resources/subscribe", "resources/unsubscribe", "prompts/get",
+                     "completion/complete", "sampling/createMessage"})
+
+# The methods relayed while the policy does not load. Everything else is refused then.
+HANDSHAKE = frozenset({"initialize", "notifications/initialized", "server/discover", "ping"})
 
 
 class Repeated(ValueError):
@@ -111,8 +151,8 @@ class FloorOutcome(Outcome):
 
 
 class Governor:
-    """The decision and the receipt of one `tools/call`, against one policy and one run. The decision and the receipt
-    are the onion's governor (prismpath/onion/governor.py); this reads the call and keeps what a call needs."""
+    """The decision and the receipt of one decided request, against one policy and one run. The decision and the
+    receipt are the onion's governor (prismpath/onion/governor.py); this reads the call and keeps what a call needs."""
 
     def __init__(self, home: Path, runs: Optional[Path], session: str, workspace: Path, server_cwd: str,
                  policy_path: Optional[Path] = None):
@@ -139,13 +179,13 @@ class Governor:
         except Exception as exc:   # noqa: BLE001
             self.failure = f"the run could not be opened ({type(exc).__name__}: {exc})"
 
-    def _floor(self, params: Any) -> Optional[Outcome]:
+    def _floor(self, params: Any, method: str) -> Optional[Outcome]:
         """AF1: the action floor of a home that follows a stream is asked first, in every state, also when no release
         loads. When it answers, nothing else decides and the decision is a receipt of the floor's own run, except an
         escalation past the floor's signed rate, whose one receipt is the floor's own (`FloorOutcome`)."""
         from prismpath.agent import commands
         try:
-            call = mcp_map.classifier_call(params, self.server_cwd)
+            call = mcp_map.request_call(method, params, self.server_cwd)
             floored = commands.floor_decide(self.home, call, self.workspace, session=self.session,
                                             policy_image=self.policy.image if self.policy is not None else None)
         except Exception as error:   # noqa: BLE001 - SI11: a floor that cannot be asked refuses the call, never silent
@@ -168,8 +208,8 @@ class Governor:
         return FloorOutcome(**{one.name: getattr(outcome, one.name) for one in fields(Outcome)},
                             run=opened[-1].session if opened else commands.floor_session(self.session))
 
-    def decide(self, params: Any) -> Outcome:
-        floored = self._floor(params)
+    def decide(self, params: Any, method: str = "tools/call") -> Outcome:
+        floored = self._floor(params, method)
         if floored is not None:
             return floored
         if self.failure:
@@ -196,7 +236,7 @@ class Governor:
             # the zone point the hook reads, with the manifest's protected names and Context Cloud requirements
             point = zone_module.information_point(self.home, self.policy.image, self.workspace)
             config = classifier.Config.for_workspace(self.workspace, zones=point, home=self.home)
-            call = mcp_map.classifier_call(params, self.server_cwd)
+            call = mcp_map.request_call(method, params, self.server_cwd)
             reading = classifier.classify(call, config)
             disagreements = classifier.clean_engine_disagreements(
                 point.stats.get("engine_disagreements") if isinstance(getattr(point, "stats", None), dict) else None)
@@ -240,16 +280,12 @@ def tool_error(request: Dict[str, Any], text: str) -> Dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request.get("id"), "result": result}
 
 
-def rpc_error(code: int, message: str) -> Dict[str, Any]:
-    return {"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}}
+def rpc_error(code: int, message: str, ident: Any = None) -> Dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": message}}
 
 
 def encode_message(message: Any) -> bytes:
     return json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
-
-
-def _is_call(message: Any) -> bool:
-    return isinstance(message, dict) and message.get("method") == "tools/call"
 
 
 class Proxy:
@@ -266,14 +302,36 @@ class Proxy:
         self.child_in.write(data)
         self.child_in.flush()
 
-    def _withheld(self, message: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """None when the call may be forwarded; else the answer to send (or {} for a notification)."""
-        outcome = self.governor.decide(message.get("params"))
-        if outcome.kind == "allow":
+    def _withheld(self, message: Any) -> Optional[Dict[str, Any]]:
+        """None when the message may be forwarded; else the answer to send (or {} for a notification)."""
+        if not isinstance(message, dict):
+            return rpc_error(INVALID_REQUEST, "the message is not a JSON-RPC object")
+        if "method" not in message:
+            if "id" in message and ("result" in message or "error" in message):
+                return None                  # the client's answer to a request of the server
+            return rpc_error(INVALID_REQUEST, "the message is neither a request nor an answer")
+        method, notification = message["method"], "id" not in message
+        if not isinstance(method, str):
+            return rpc_error(INVALID_REQUEST, "the method is not a string")
+        if method in DECIDED:
+            outcome = self.governor.decide(message.get("params"), method)
+            if outcome.kind == "allow":
+                return None
+            if notification:
+                return {}
+            text = self.governor.text(outcome)
+            return tool_error(message, text) if method == "tools/call" else rpc_error(REFUSED, text, message["id"])
+        if method in PASSED and (self.governor.failure is None or method in HANDSHAKE):
             return None
-        if "id" not in message:
+        if notification:
             return {}
-        return tool_error(message, self.governor.text(outcome))
+        if method in PASSED:
+            text = (f"PrismPath refused this request because {self.governor.failure}. Only the handshake is relayed "
+                    f"then. It was not sent to the server. No receipt was written.")
+        else:
+            text = (f"PrismPath refused this request: the method {method!r} is neither one the proxy decides nor one "
+                    f"it passes. It was not sent to the server. No receipt was written.")
+        return rpc_error(REFUSED, text, message["id"])
 
     def client_line(self, line: bytes) -> None:
         if not line.strip():
@@ -288,21 +346,17 @@ class Proxy:
             self.to_client(encode_message(rpc_error(PARSE_ERROR, "the line is not one JSON value in UTF-8")))
             return
         if isinstance(message, dict):
-            if _is_call(message):
-                answer = self._withheld(message)
-                if answer is not None:
-                    if answer:
-                        self.to_client(encode_message(answer))
-                    return
+            answer = self._withheld(message)
+            if answer is not None:
+                if answer:
+                    self.to_client(encode_message(answer))
+                return
             self.to_child(line if line.endswith(b"\n") else line + b"\n")
             return
         if isinstance(message, list) and message:
-            if not any(_is_call(element) for element in message):
-                self.to_child(line if line.endswith(b"\n") else line + b"\n")
-                return
             forward, answers = [], []
             for element in message:
-                answer = self._withheld(element) if _is_call(element) else None
+                answer = self._withheld(element)
                 if answer is None:
                     forward.append(element)
                 elif answer:
@@ -371,7 +425,7 @@ def serve(command: Sequence[str], governor: Governor, client_in: BinaryIO, clien
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m prismpath.agent.mcp_proxy",
-                                     description="Decide every MCP tools/call against the signed agent policy.")
+                                     description="Decide every MCP client request against the signed agent policy.")
     parser.add_argument("--policy", type=Path, default=None,
                         help="a prismpath.core/1 image, accepted only when it is the recorded, attested policy")
     parser.add_argument("--home", type=Path, default=None, help="the agent directory (default: the platform's)")
@@ -391,7 +445,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     governor = Governor(args.home or commands.config_dir(), args.runs, session, args.workspace or Path.cwd(),
                         os.getcwd(), args.policy)
     if governor.failure:
-        sys.stderr.write(f"prismpath mcp proxy: every tools/call will be refused: {governor.failure}\n")
+        sys.stderr.write(f"prismpath mcp proxy: everything but the handshake will be refused: {governor.failure}\n")
     return serve(command, governor, sys.stdin.buffer, sys.stdout.buffer, args.keys)
 
 

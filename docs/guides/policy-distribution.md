@@ -276,6 +276,11 @@ escalations map to Undetermined, and allows map to Clear only when every cited a
 information point readings become assessments with evidence in a paired Gemara EvaluationLog, and cause
 codes map to NIST control identifiers from the cause crosswalk in a Gemara MappingDocument.
 
+An `Enforced` action on a receipt of the agent's hook means the hook answered deny and Claude Code is trusted to obey
+that answer. No test runs Claude Code to show that a denied call never ran, which is a stated limit. Under
+`prismpath agent run` the sandbox also holds what it confines. A recorded Claude Code run that shows a denied call
+never ran is future work (SPEC.md, what a hook receipt shows).
+
 Gemara marks its EnforcementLog schema as experimental upstream, so its field layout may change in future
 Gemara releases. Because core decision receipts do not carry a per decision clock, the exporter uses the
 signed root statement timestamp on a sealed run or an explicit timestamp flag rather than inventing a time.

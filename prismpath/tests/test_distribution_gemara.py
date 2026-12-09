@@ -4,7 +4,8 @@
 
 Unit tests run in CI with no external `cue` binary. The schema validation test runs
 `cue vet -c` against the cloned Gemara schemas when both GEMARA_CUE and GEMARA_SCHEMAS
-are set in the environment, and skips with a reason otherwise.
+are set in the environment, and skips with a reason otherwise, unless PRISMPATH_REQUIRE_GEMARA
+is set, when a missing tool is a failure (the gemara job of the CI workflow sets it).
 """
 from __future__ import annotations
 
@@ -477,12 +478,17 @@ def _cue_vet(cue_bin: str, schemas_dir: str, definition: str, path: Path) -> sub
 def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
     cue_bin = os.environ.get("GEMARA_CUE")
     schemas_dir = os.environ.get("GEMARA_SCHEMAS")
+    missing = None
     if not cue_bin or not schemas_dir:
-        pytest.skip("GEMARA_CUE and GEMARA_SCHEMAS must both be set to validate against Gemara CUE schemas")
-    if not Path(cue_bin).is_file():
-        pytest.skip(f"GEMARA_CUE does not exist: {cue_bin}")
-    if not Path(schemas_dir).is_dir():
-        pytest.skip(f"GEMARA_SCHEMAS is not a directory: {schemas_dir}")
+        missing = "GEMARA_CUE and GEMARA_SCHEMAS must both be set to validate against Gemara CUE schemas"
+    elif not Path(cue_bin).is_file():
+        missing = f"GEMARA_CUE does not exist: {cue_bin}"
+    elif not Path(schemas_dir).is_dir():
+        missing = f"GEMARA_SCHEMAS is not a directory: {schemas_dir}"
+    if missing is not None:
+        if os.environ.get("PRISMPATH_REQUIRE_GEMARA"):
+            pytest.fail(f"PRISMPATH_REQUIRE_GEMARA is set and {missing}")
+        pytest.skip(missing)
 
     out_dir = tmp_path / "vet"
     out_dir.mkdir()
