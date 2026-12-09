@@ -35,8 +35,11 @@ declares:
 disk's and outside the proof. A call that changes files (the write and delete tools and a mutating command) asks the
 point about each path it names that the syntactic check passes (`zone_fact`), and reads `protected` when any answers
 protected, else `unknown` when any answers anything but none, else `none`. A changing call with no such path, or with no
-information point (`Config.zones` is None), reads `unknown`; a call that changes no file reads `none`. It is never
-`none` unless a point answered `none` for every path it was asked about.
+information point (`Config.zones` is None), reads `unknown`. A git call whose `git_op` is `local_write` or `mutating`
+can rewrite working tree files without naming paths the point can check, so whenever a zone point is set (or `Config.zones`
+is None) it reads `unknown` with reason `git_writes_unnamed_paths` without asking per path, and reads `none` when no zone
+is declared (`zones.NO_ZONES`). A call that changes no file (including read-only git, `local_read`) reads `none`. It is
+never `none` unless no zone is declared or a point answered `none` for every path it was asked about.
 
 `zone_contract` is read off the same point for the same paths (`zone_contract_fact`, the point's `contract_of`): `breaks`
 when the change would break a contract statement that holds (a statement the owner signed in the zone file beside the
@@ -1115,8 +1118,28 @@ def _note(point: Any, reason: str) -> None:
             pass
 
 
+def _git_changing(reading: Dict[str, Any]) -> bool:
+    """True when the reading is a git call (`tool` git or `run_command` with `command_class` git) whose `git_op` is
+    `local_write` or `mutating`, which can rewrite working tree files without naming paths the zone point can check."""
+    tool = reading.get("tool")
+    is_git = tool == "git" or (tool == "run_command" and reading.get("command_class") == "git")
+    return is_git and reading.get("git_op") in ("local_write", "mutating")
+
+
+def _no_zones(config: Config) -> bool:
+    """True when the workspace declared no zone (`zones.NO_ZONES`)."""
+    from prismpath.agent import zones as zone_module
+    return config.zones is zone_module.NO_ZONES
+
+
 def zone_reach(call: Any, reading: Dict[str, Any], config: Config) -> str:
     """`zone_reach` of a call that was read (see the module docstring)."""
+    if _git_changing(reading):
+        if _no_zones(config):
+            return "none"
+        if config.zones is not None:
+            _note(config.zones, "git_writes_unnamed_paths")
+        return "unknown"
     tool, args = reading["tool"], call.get("args", {})
     if tool in ("write_file", "delete_path"):
         raws = [args.get("path", ".")]
@@ -1240,6 +1263,13 @@ def zone_evidence_details(call: Any, reading: Dict[str, Any], config: Config) ->
     tool, args = reading["tool"], call.get("args", {}) if isinstance(call, dict) else {}
     unknown = {"zone_reach": "unknown", "zone_contract": "unknown", "cc_certainty": "unknown",
                "cc_engine_agreement": 0, "cc_engine_disagreement": _CC_MAX_ENGINES}
+    if _git_changing(reading):
+        if _no_zones(config):
+            return {"zone_reach": "none", "zone_contract": "none", "cc_certainty": "none", "cc_engine_agreement": 0,
+                    "cc_engine_disagreement": 0}, ()
+        if config.zones is not None:
+            _note(config.zones, "git_writes_unnamed_paths")
+        return unknown, ()
     args = args if isinstance(args, dict) else {}
     if tool in ("write_file", "delete_path"):
         raws = [args.get("path", ".")]
