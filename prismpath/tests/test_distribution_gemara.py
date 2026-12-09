@@ -733,6 +733,39 @@ def test_an_approval_is_worded_as_inferred_and_nothing_unchecked_says_signed(tmp
             assert "Signed operator" not in action["message"]
 
 
+def test_the_exporters_rule_index_is_the_first_rule_the_reference_kernel_matches():
+    # For each shipped starter, a seeded sample of the agent's reading domain (the value classes of every field the
+    # rules read, as the profile walks them, readings the classifier never gives included, since the kernel decides
+    # them all), each reading decided by the reference: the rule the exporter names is the edge
+    # `engine.first_deterministic` takes, in the order the kernel holds the rules.
+    import random
+    from prismpath.agent import profile
+    from prismpath.kernel import engine
+    rng = random.Random(20261209)
+    for name in agent_policy.STARTERS:
+        pol = agent_policy.Policy.load(agent_policy.starter_path(name))
+        edges = pol.graph.nodes[pol.graph.start].edges
+        assert [target for target, _cond in edges] == [rule["target"] for rule in pol.doc["rules"]]
+        names, constant, groups = profile.domain_classes([pol.doc])
+        routed, seen = 0, set()
+        for _ in range(1500):
+            combo = [rng.choice(group) for group in groups]
+            reading = dict(zip(names, (rng.choice(members) for members in combo)), **constant)
+            verdict = pol.decide(pol.reading_bytes(reading)).verdict
+            if verdict.get("verdict") != "route":
+                continue
+            target, condition = engine.first_deterministic(edges, reading)
+            assert target == verdict["target"]
+            kernel_index = edges.index((target, condition))
+            record = gemara.record_from_dict(
+                {"receipt": {"format": "prismpath.core-receipt/1", "decision": "route", "target": target},
+                 "reading": reading}, policy_doc=pol.doc)
+            assert record.policy_rule_index == kernel_index, (name, reading)
+            routed += 1
+            seen.add(kernel_index)
+        assert routed > 1000 and len(seen) > 5, (name, routed, seen)
+
+
 def test_a_rewritten_journal_exports_nothing_and_never_as_clear(tmp_path: Path):
     run_dir = _probe_run(tmp_path)
     keys = _keys_of(tmp_path, "probe")

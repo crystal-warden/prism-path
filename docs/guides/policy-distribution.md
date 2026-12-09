@@ -332,6 +332,11 @@ and the chain. A policy reference is titled signed only when the export checked 
 image, which it does for a verified run. A floor log's seal covers its receipts and not the floor's policy, and the
 export does not check an operator answer's signature, so neither is called signed.
 
+A core receipt records the target a decision took and not the rule that matched, so the export works out the rule
+again from the reading and the image. A test holds that to the reference kernel. For each shipped starter and a seeded
+sample of the agent's reading domain, the rule the export names is the first rule the kernel's own evaluator takes.
+A reading the export cannot attribute gets no rule index and is named by its target instead.
+
 An `Enforced` action on a receipt of the agent's hook means the hook answered deny and Claude Code is trusted to obey
 that answer. No test runs Claude Code to show that a denied call never ran, which is a stated limit. Under
 `prismpath agent run` the sandbox also holds what it confines. A recorded Claude Code run that shows a denied call
