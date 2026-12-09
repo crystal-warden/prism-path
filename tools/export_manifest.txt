@@ -1049,6 +1049,7 @@ prismpath/tests/test_sandbox.py
 prismpath/tests/test_sandbox_adversary.py
 prismpath/tests/test_sandbox_envleak.py
 prismpath/tests/test_sandbox_exec.py
+prismpath/tests/test_sandbox_fd_inheritance.py
 prismpath/tests/test_sandbox_hook.py
 prismpath/tests/test_sandbox_net.py
 prismpath/tests/test_sandbox_port.py
