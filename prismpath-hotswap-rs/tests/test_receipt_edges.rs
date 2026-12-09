@@ -167,7 +167,7 @@ fn a_pinned_key_of_the_wrong_length_is_an_error_even_when_another_pin_verifies()
     let good = authority.verifying_key().to_bytes().to_vec();
     let text = manifest.to_string();
     // The good key alone authorizes the flow.
-    assert!(verify_flow(flow, Some(&text), Some(&signature), &[good.clone()], &[], None).unwrap().ok);
+    assert!(verify_flow(flow, Some(&text), Some(&signature), std::slice::from_ref(&good), &[], None).unwrap().ok);
     // A pinned key of 31 bytes, before or after the good one, is refused the way Python's ValueError refuses it.
     for pins in [vec![vec![7u8; 31], good.clone()], vec![good.clone(), vec![7u8; 31]], vec![Vec::new(), good.clone()]] {
         assert!(verify_flow(flow, Some(&text), Some(&signature), &pins, &[], None).is_err());
