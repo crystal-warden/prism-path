@@ -719,6 +719,7 @@ prismpath/tests/_dist.py
 prismpath/tests/_explore.py
 prismpath/tests/_repo.py
 prismpath/tests/_sandbox_probes.py
+prismpath/tests/cause_literal_allow_list.txt
 prismpath/tests/distribution_open_cases.json
 prismpath/tests/fixtures/agent_old_starters/default-1b114af.core.json
 prismpath/tests/fixtures/agent_old_starters/default-2b73218.core.json
@@ -846,6 +847,7 @@ prismpath/tests/test_canon_nonfinite.py
 prismpath/tests/test_canonicalize.py
 prismpath/tests/test_capability_conformance.py
 prismpath/tests/test_cause_crosswalk.py
+prismpath/tests/test_cause_literals.py
 prismpath/tests/test_cause_receipts.py
 prismpath/tests/test_causes.py
 prismpath/tests/test_causes_rs.py
