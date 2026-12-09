@@ -582,10 +582,12 @@ def test_a_change_with_no_zone_declared_is_not_applicable_and_names_no_context_c
     ], seal=True)
     bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "nozone"))
     action = bundle["enforcement_log"]["actions"][0]
-    assert [f["result"] for f in _zone_findings(action)] == ["Not Applicable"]
+    # Gemara holds a Clear action to cite only Passed assessments, so the one that did not apply is not cited
+    assert _zone_findings(action) == []
     assert action["disposition"] == "Clear"
     zone_eval = [e for e in bundle["evaluation_log"]["evaluations"]
                  if e["control"]["reference-id"] == "prismpath-ip-contextcloud"][0]
+    assert [a["result"] for a in zone_eval["assessment-logs"]] == ["Not Applicable"]
     for assessment in zone_eval["assessment-logs"]:
         assert not any("contextcloud" in step for step in assessment["steps"])
         assert "start" not in assessment
@@ -1014,3 +1016,24 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
     _vet_doc("combined-mapping.json", "#MappingDocument", b_comb["mapping_document"])
 
     _vet_doc("full-crosswalk-mapping.json", "#MappingDocument", gemara.export_cause_mapping())
+
+    # 6. A change with no zone declared (Clear, with a Not Applicable zone assessment), an escalation held at the
+    # gateway and one held at the MCP proxy (Enforced), and an unverified export
+    nozone_run = _build_real_run(
+        tmp_path,
+        "vet-nozone",
+        [({"tool": "write_file", "args": {"path": str(tmp_path / "ws-vet-nozone" / "a.py"), "content": "x"}}, zones.NO_ZONES, None, None)],
+        seal=True,
+    )
+    b_nozone = gemara.export_run(nozone_run, keys=_keys_of(tmp_path, "vet-nozone"))
+    assert b_nozone["enforcement_log"]["disposition"] == "Clear"
+    _vet_doc("nozone-enforcement.json", "#EnforcementLog", b_nozone["enforcement_log"])
+    _vet_doc("nozone-evaluation.json", "#EvaluationLog", b_nozone["evaluation_log"])
+    for session, extras in (("vet-gw", Extras(routes_sha256="ab" * 32)), ("vet-mcp", Extras(point="mcp-proxy"))):
+        held = gemara.export_run(_escalation_run(tmp_path, session, extras), keys=_keys_of(tmp_path, session))
+        assert held["enforcement_log"]["disposition"] == "Enforced"
+        _vet_doc(f"{session}-enforcement.json", "#EnforcementLog", held["enforcement_log"])
+        _vet_doc(f"{session}-evaluation.json", "#EvaluationLog", held["evaluation_log"])
+    b_unverified = gemara.export_run(combined_run, unverified=True, floor_log=floor_path)
+    _vet_doc("unverified-enforcement.json", "#EnforcementLog", b_unverified["enforcement_log"])
+    _vet_doc("unverified-evaluation.json", "#EvaluationLog", b_unverified["evaluation_log"])

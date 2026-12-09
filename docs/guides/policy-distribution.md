@@ -307,7 +307,8 @@ EvaluationLog names an assessment the EvaluationLog holds, and a test holds that
 The zone assessment says only what a zone point said. A call that changes no file, such as a read or a listing, has
 no zone assessment, since the zone point is asked only about writes, deletes and mutating shell commands. A change
 made when no zone was declared reads `zone_reach` `none` without any zone point having looked, so its assessment is
-Not Applicable and names no Context Cloud step. Not Applicable does not keep an allowed call from Clear. A `none` is
+Not Applicable and names no Context Cloud step. It stays in the EvaluationLog and is not cited by the action, so it
+does not keep an allowed call from Clear, since Gemara holds a Clear action to cite only Passed assessments. A `none` is
 Passed only when the journal line records how many questions the zone point put to Context Cloud. A floor receipt
 names the zone its rule matched and carries no `zone_reach`, so the export carries the zone's name and never adds a
 `zone_reach` value. The limit the zone point has stays in the export too. A local git command that rewrites files,

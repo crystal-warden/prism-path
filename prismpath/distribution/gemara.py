@@ -1822,6 +1822,9 @@ def export_records(
                 pt_assess["start"] = action_start
 
             _add_assessment(pt.point_id, pt.entry_id, pt.point_title, None, pt_assess)
+            if pt.result == "Not Applicable":
+                # an assessment that did not apply is in the EvaluationLog and does not justify the action
+                continue
             action_findings.append({
                 "result": pt.result,
                 "requirement": {
