@@ -411,6 +411,111 @@ def _write_durable(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
+def journal_line(line: bytes, n: int, session: str, image_sha256: str) -> Dict[str, Any]:
+    """Journal line `n` parsed and checked, or RunCorrupt: its canonical canon/2 spelling, its index, a receipt of
+    `session` for its own reading under the image `image_sha256`, and well formed extras (`Extras.valid`). The one
+    check of a line that `Run` and a read only reader (the Gemara exporter) both apply."""
+    try:
+        entry = canon2.loads(line)
+        reading = bytes.fromhex(entry["reading"])
+        receipt = entry["receipt"]
+        ok = (canon2.dumps(entry) == line and entry["i"] == n and receipt["idx"] == n
+              and receipt["case"] == session and receipt["reading"] == n
+              and receipt["reading_sha256"] == core_evidence.sha256_hex(reading)
+              and receipt["image_sha256"] == image_sha256
+              and Extras.valid(entry))
+    except Exception:
+        ok = False
+    if not ok:
+        raise RunCorrupt(f"session {session}: journal line {n} is damaged")
+    return entry
+
+
+def read_journal(directory: Path, session: str) -> List[Dict[str, Any]]:
+    """Every line of the journal of the run in `directory`, each checked by `journal_line`, read only: no lock is
+    taken and nothing is written, so a line its writer never finished is RunCorrupt here rather than cut off. A run
+    with no journal has no lines."""
+    directory = Path(directory)
+    path = directory / JOURNAL
+    if not path.exists():
+        return []
+    image_sha = core_evidence.sha256_hex((directory / IMAGE).read_bytes())
+    data = path.read_bytes()
+    if data and not data.endswith(b"\n"):
+        raise RunCorrupt(f"session {session}: the journal ends in a line that was not finished")
+    return [journal_line(line, n, session, image_sha) for n, line in enumerate(data.split(b"\n")[:-1])]
+
+
+def journal_receipt_bytes(entries: List[Dict[str, Any]]) -> bytes:
+    """The bytes `receipts.jsonl` holds when it is sealed over exactly these journal lines."""
+    return b"".join(canon2.dumps(e["receipt"]) + b"\n" for e in entries)
+
+
+def outcome_lines(data: bytes, session: str) -> List[Dict[str, Any]]:
+    """The lines of an outcomes file's bytes, each checked for its own hash, its place in the chain, its format and
+    its shape, or RunCorrupt. (Whether each is bound to the journal is `check_outcomes`.)"""
+    if data and not data.endswith(b"\n"):
+        raise RunCorrupt(f"session {session}: the outcomes file ends in a line that was not finished")
+    out: List[Dict[str, Any]] = []
+    prev = ""
+    for n, line in enumerate(data.split(b"\n")[:-1]):
+        try:
+            entry = canon2.loads(line)
+            body = {k: v for k, v in entry.items() if k != "sha256"}
+            keys = set(entry)
+            bound = entry["outcome"] != "unbound"
+            required = _BOUND_KEYS if bound else _UNBOUND_KEYS
+            ok = (canon2.dumps(entry) == line and entry["format"] == OUTCOME_FORMAT and entry["i"] == n
+                  and entry["prev"] == prev and entry["sha256"] == core_evidence.sha256_hex(canon2.dumps(body))
+                  and required <= keys <= required | _OPTIONAL_OUTCOME_KEYS
+                  and entry["source"] in OUTCOME_SOURCES and entry["outcome"] in OUTCOME_CLASSES + ("unbound",)
+                  and isinstance(entry["tool"], str) and len(entry["tool"]) <= MAX_TOOL_NAME
+                  and ("tool_use_id" not in entry or valid_tool_use_id(entry["tool_use_id"]))
+                  and (bound or entry["reason"] in UNBOUND_REASONS))
+        except Exception:
+            ok = False
+        if not ok:
+            raise RunCorrupt(f"session {session}: outcome {n} is damaged")
+        prev = entry["sha256"]
+        out.append(entry)
+    return out
+
+
+def check_outcomes(lines: List[Dict[str, Any]], entries: List[Dict[str, Any]], session: str) -> int:
+    """Check outcome lines (`outcome_lines`) against the journal lines `entries` and return how many there are, or
+    RunCorrupt. What `Run.verify_outcomes` checks, as a function of the two files' contents."""
+    if not lines:
+        return 0
+    seen = set()
+    unbound = 0
+    for line in lines:
+        where = f"session {session}: outcome {line['i']}"
+        if line["outcome"] == "unbound":
+            unbound += 1
+            if unbound > MAX_UNBOUND_OUTCOMES:
+                raise RunCorrupt(f"{where} is past the cap on unbound events")
+            continue
+        n = line["receipt"]
+        if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n < len(entries):
+            raise RunCorrupt(f"{where} names receipt {n}, which does not exist")
+        journal, receipt = entries[n], entries[n]["receipt"]
+        if line["receipt_sha256"] != core_evidence.sha256_hex(canon2.dumps(receipt)):
+            raise RunCorrupt(f"{where} is not about the receipt it names")
+        kind = receipt_kind(receipt)
+        if kind == "refuse" or line["decision"] != kind:
+            raise RunCorrupt(f"{where} does not match the decision of the receipt it names")
+        if line.get("tool_use_id") != journal.get("tool_use_id"):
+            raise RunCorrupt(f"{where} carries a tool_use_id that is not the receipt's")
+        if (line["source"] == "session-end") != (line["outcome"] in NO_OUTCOME.values()):
+            raise RunCorrupt(f"{where} has an outcome that does not fit its source")
+        if line["source"] == "session-end" and line["outcome"] != NO_OUTCOME[kind]:
+            raise RunCorrupt(f"{where} has a no outcome line that does not fit the decision")
+        if (line["source"], n) in seen:
+            raise RunCorrupt(f"{where} is a second {line['source']} outcome for receipt {n}")
+        seen.add((line["source"], n))
+    return len(lines)
+
+
 class Run:
     """One session's run directory."""
 
@@ -525,19 +630,7 @@ class Run:
         lines = data.split(b"\n")[:-1]
         for k, line in enumerate(lines):
             n = count + k
-            try:
-                entry = canon2.loads(line)
-                reading = bytes.fromhex(entry["reading"])
-                receipt = entry["receipt"]
-                ok = (canon2.dumps(entry) == line and entry["i"] == n and receipt["idx"] == n
-                      and receipt["case"] == self.session and receipt["reading"] == n
-                      and receipt["reading_sha256"] == core_evidence.sha256_hex(reading)
-                      and receipt["image_sha256"] == image_sha
-                      and Extras.valid(entry))
-            except Exception:
-                ok = False
-            if not ok:
-                raise RunCorrupt(f"session {self.session}: journal line {n} is damaged")
+            entry = journal_line(line, n, self.session, image_sha)
             entries.append(entry)
             if state is not None:
                 try:
@@ -773,32 +866,7 @@ class Run:
         path = self.dir / OUTCOMES
         if not path.exists():
             return []
-        data = path.read_bytes()
-        if data and not data.endswith(b"\n"):
-            raise RunCorrupt(f"session {self.session}: the outcomes file ends in a line that was not finished")
-        out: List[Dict[str, Any]] = []
-        prev = ""
-        for n, line in enumerate(data.split(b"\n")[:-1]):
-            try:
-                entry = canon2.loads(line)
-                body = {k: v for k, v in entry.items() if k != "sha256"}
-                keys = set(entry)
-                bound = entry["outcome"] != "unbound"
-                required = _BOUND_KEYS if bound else _UNBOUND_KEYS
-                ok = (canon2.dumps(entry) == line and entry["format"] == OUTCOME_FORMAT and entry["i"] == n
-                      and entry["prev"] == prev and entry["sha256"] == core_evidence.sha256_hex(canon2.dumps(body))
-                      and required <= keys <= required | _OPTIONAL_OUTCOME_KEYS
-                      and entry["source"] in OUTCOME_SOURCES and entry["outcome"] in OUTCOME_CLASSES + ("unbound",)
-                      and isinstance(entry["tool"], str) and len(entry["tool"]) <= MAX_TOOL_NAME
-                      and ("tool_use_id" not in entry or valid_tool_use_id(entry["tool_use_id"]))
-                      and (bound or entry["reason"] in UNBOUND_REASONS))
-            except Exception:
-                ok = False
-            if not ok:
-                raise RunCorrupt(f"session {self.session}: outcome {n} is damaged")
-            prev = entry["sha256"]
-            out.append(entry)
-        return out
+        return outcome_lines(path.read_bytes(), self.session)
 
     def _add_outcome(self, lines: List[Dict[str, Any]], fields: Dict[str, Any]) -> Dict[str, Any]:
         """Append one outcome line after `lines` (the lines already there). Call with the lock held."""
@@ -942,35 +1010,7 @@ class Run:
             lines = self._outcome_lines()
             if not lines:
                 return 0
-            entries = self._entries()
-            seen = set()
-            unbound = 0
-            for line in lines:
-                where = f"session {self.session}: outcome {line['i']}"
-                if line["outcome"] == "unbound":
-                    unbound += 1
-                    if unbound > MAX_UNBOUND_OUTCOMES:
-                        raise RunCorrupt(f"{where} is past the cap on unbound events")
-                    continue
-                n = line["receipt"]
-                if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n < len(entries):
-                    raise RunCorrupt(f"{where} names receipt {n}, which does not exist")
-                journal, receipt = entries[n], entries[n]["receipt"]
-                if line["receipt_sha256"] != core_evidence.sha256_hex(canon2.dumps(receipt)):
-                    raise RunCorrupt(f"{where} is not about the receipt it names")
-                kind = receipt_kind(receipt)
-                if kind == "refuse" or line["decision"] != kind:
-                    raise RunCorrupt(f"{where} does not match the decision of the receipt it names")
-                if line.get("tool_use_id") != journal.get("tool_use_id"):
-                    raise RunCorrupt(f"{where} carries a tool_use_id that is not the receipt's")
-                if (line["source"] == "session-end") != (line["outcome"] in NO_OUTCOME.values()):
-                    raise RunCorrupt(f"{where} has an outcome that does not fit its source")
-                if line["source"] == "session-end" and line["outcome"] != NO_OUTCOME[kind]:
-                    raise RunCorrupt(f"{where} has a no outcome line that does not fit the decision")
-                if (line["source"], n) in seen:
-                    raise RunCorrupt(f"{where} is a second {line['source']} outcome for receipt {n}")
-                seen.add((line["source"], n))
-            return len(lines)
+            return check_outcomes(lines, self._entries(), self.session)
 
     # ------------------------------------------------------------------ seal
     def bound_digests(self) -> Dict[str, List[str]]:
@@ -1010,7 +1050,7 @@ class Run:
             return not self._sealed_matches(self._entries())
 
     def _receipt_bytes(self, entries) -> bytes:
-        return b"".join(canon2.dumps(e["receipt"]) + b"\n" for e in entries)
+        return journal_receipt_bytes(entries)
 
     def _sealed_matches(self, entries) -> bool:
         files = [self.dir / name for name in core_evidence.files_of(self.dir)]

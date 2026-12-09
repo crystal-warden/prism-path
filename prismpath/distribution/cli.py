@@ -268,6 +268,12 @@ def add_parser(subparsers) -> None:
                      help='which Gemara document to emit: all (default), enforcement, evaluation, or mapping')
     exp.add_argument('--timestamp', default=None, metavar='RFC3339',
                      help='fallback RFC 3339 UTC timestamp for an unsealed run that carries no clock')
+    exp.add_argument('--keys', default=None, metavar='DIR',
+                     help='the directory holding the pinned public keys the run and floor log are verified under '
+                          '(instance.pub, and authority.pub or dist/anchor.json), such as the home that made them')
+    exp.add_argument('--unverified', action='store_true',
+                     help='export evidence that does not verify or cannot be verified; every entry then says it was '
+                          'not verified and no policy reference says signed')
     exp.add_argument('--out', default=None, metavar='DIR',
                      help='write each Gemara JSON document to this directory instead of stdout')
     exp.set_defaults(func=export_cmd)
@@ -1196,12 +1202,18 @@ def export_cmd(args) -> int:
 
         records = []
         target_id = None
+        if args.receipts and not args.unverified:
+            raise gemara.UnverifiedEvidenceError(
+                f"{args.receipts} is a bare receipt file, which nothing can verify; nothing was exported. Export a "
+                "sealed run or a floor log instead, or ask for an unverified export with --unverified")
         if args.run:
-            target_id, run_records = gemara.load_run_records(args.run, fallback_timestamp=args.timestamp)
+            target_id, run_records = gemara.load_run_records(
+                args.run, keys=args.keys, unverified=args.unverified, fallback_timestamp=args.timestamp)
             records.extend(run_records)
         if args.floor_log:
-            floor_records = gemara.load_receipt_jsonl(
-                args.floor_log, fallback_timestamp=args.timestamp, start_index=len(records)
+            floor_records = gemara.load_floor_log(
+                args.floor_log, keys=args.keys, unverified=args.unverified, fallback_timestamp=args.timestamp,
+                start_index=len(records),
             )
             records.extend(floor_records)
             if target_id is None and floor_records:

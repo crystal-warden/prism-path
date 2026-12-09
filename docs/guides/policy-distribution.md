@@ -265,10 +265,32 @@ Decision receipts, zone readings, and cause mappings can also be exported as Ope
 The exporter is read only and never locks, seals, or modifies the run directory or floor log it reads.
 
 ```bash
-prismpath dist export --format gemara --run runs/session1 --out gemara/
-prismpath dist export --format gemara --floor-log floor-receipts.jsonl --kind enforcement
+prismpath dist export --format gemara --run runs/session1 --keys ~/.config/prismpath --out gemara/
+prismpath dist export --format gemara --floor-log floor-receipts.jsonl --keys ~/.config/prismpath --kind enforcement
 prismpath dist export --format gemara --kind mapping
 ```
+
+The exporter verifies what it exports before it writes anything. `--keys` names the directory that holds the
+reader's own copies of the public keys, `instance.pub` and `authority.pub`, or `instance.pub` and
+`dist/anchor.json` for a home that follows a stream. A run must be sealed, and its sealed files must pass the same
+check `prismpath agent verify` makes, with the root statement signed by the pinned instance key, the policy image
+signed by the pinned authority key, and every receipt replayed through the reference kernel. The journal's receipts
+must be the sealed receipts byte for byte, and every line of the outcomes file must hold its hash chain and fit the
+receipt it names. A floor log must hold its hash chain and carry a seal by the pinned instance key over every line.
+Evidence that fails any check exports nothing, and the command exits 1 and names the check. A rewritten journal is
+never exported as Clear, and a forged outcome line is never exported as an approval.
+
+`--unverified` exports evidence that does not verify or cannot be verified, such as an unsealed run or a bare file
+of receipts given with `--receipts`, which always needs it. Every action and assessment from such evidence then
+opens with the word Unverified, each log's description says how many receipts were not verified, and no policy
+reference says signed.
+
+The verification has limits. It covers what the run's signature covers. Receipts cut from a journal together with
+its seal files leave a run that reads as never sealed, which exports only as unverified. The marks a journal line
+carries beside its receipt, such as the uncovered flags, the grant and the route table digest, are bound to the line
+and not to the signed root, so a writer who strips one and leaves the receipt changes the export without failing a
+check. The outcomes file is chained and bound to the journal but is not under the signed root either, so a cut tail
+of it cannot be told from a file that never had more lines.
 
 Each decision receipt becomes an action in a Gemara EnforcementLog. Refusals map to Enforced, owner
 approvals and operator answers map to Tolerated with the exception named, undecidable or unanswered

@@ -21,6 +21,7 @@ import pytest
 from prismpath.agent import classifier, policy as agent_policy, zones
 from prismpath.distribution import floor, gemara
 from prismpath.kernel import canon2, causes
+from prismpath.ledgers import core_evidence, root_statement
 from prismpath.ledgers.floor_log import FloorLog
 from prismpath.ledgers.run_store import Extras, Run
 
@@ -78,8 +79,14 @@ def _build_real_run(
     return run.dir
 
 
-def _build_real_floor_log(tmp_path: Path) -> Path:
-    """Create a real FloorLog with a floor override, an escalation, and signed operator answers."""
+def _keys_of(tmp_path: Path, session: str) -> Path:
+    """The keys directory `_build_real_run` sealed the run of `session` with, which the export pins."""
+    return tmp_path / f"keys-{session}"
+
+
+def _build_real_floor_log(tmp_path: Path, keys: Optional[Path] = None) -> Path:
+    """Create a real FloorLog with a floor override, an escalation, and signed operator answers, sealed with the
+    instance key under `keys` (created when absent)."""
     path = tmp_path / "floor-receipts.jsonl"
     log = FloorLog(str(path))
     floor_policy = "11" * 32
@@ -144,6 +151,10 @@ def _build_real_floor_log(tmp_path: Path) -> Path:
         },
         floor.receipt,
     )
+    if keys is not None:
+        pytest.importorskip("cryptography")
+        core_evidence.ensure_keys(keys)
+        log.seal(root_statement.InstanceKey.load(str(keys / "instance.key")))
     return path
 
 
@@ -164,7 +175,7 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
         seal=True,
     )
 
-    bundle = gemara.export_run(run_dir)
+    bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "four"))
     enf = bundle["enforcement_log"]
     evl = bundle["evaluation_log"]
     mapping = bundle["mapping_document"]
@@ -348,8 +359,8 @@ def test_information_point_fields_map_to_evaluation_assessments():
 
 
 def test_floor_log_and_operator_answers_map_with_exceptions(tmp_path: Path):
-    floor_path = _build_real_floor_log(tmp_path)
-    bundle = gemara.export_floor_log(floor_path)
+    floor_path = _build_real_floor_log(tmp_path, tmp_path / "floor-keys")
+    bundle = gemara.export_floor_log(floor_path, keys=tmp_path / "floor-keys")
     actions = bundle["enforcement_log"]["actions"]
     assert [a["disposition"] for a in actions] == ["Tolerated", "Undetermined", "Tolerated", "Enforced"]
     assert actions[0]["justification"]["exceptions"][0]["reference-id"] == "prismpath-action-floor"
@@ -384,13 +395,18 @@ def test_unsealed_run_refuses_to_invent_timestamp_unless_explicitly_given(tmp_pa
         [({"tool": "read_file", "args": {"path": ws_file}}, zones.NO_ZONES, None, None)],
         seal=False,
     )
+    keys = tmp_path / "keys-unsealed"
+    core_evidence.ensure_keys(keys)
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="not sealed"):
+        gemara.export_run(run_dir, keys=keys)
     with pytest.raises(gemara.MissingTimestampError):
-        gemara.export_run(run_dir)
+        gemara.export_run(run_dir, unverified=True)
 
-    bundle = gemara.export_run(run_dir, fallback_timestamp="2026-12-06T12:00:00Z")
+    bundle = gemara.export_run(run_dir, unverified=True, fallback_timestamp="2026-12-06T12:00:00Z")
     act = bundle["enforcement_log"]["actions"][0]
     assert act["start"] == "2026-12-06T12:00:00Z"
     assert "caller-supplied" in act["message"]
+    assert act["message"].startswith("Unverified")
 
 
 def test_export_run_is_strictly_read_only(tmp_path: Path):
@@ -407,7 +423,7 @@ def test_export_run_is_strictly_read_only(tmp_path: Path):
         child.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
     run_dir.chmod(stat.S_IRUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP)
     try:
-        bundle = gemara.export_run(run_dir)
+        bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "readonly"))
         assert bundle["enforcement_log"]["disposition"] == "Clear"
     finally:
         run_dir.chmod(stat.S_IRWXU)
@@ -434,7 +450,8 @@ def test_dist_export_cli_emits_gemara_documents_read_only(tmp_path: Path, capsys
     parser = cli.build_parser()
 
     # 1. Single kind to stdout
-    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--kind", "enforcement"])
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--kind", "enforcement",
+                              "--keys", str(_keys_of(tmp_path, "cli"))])
     assert args.func(args) == 0
     enf = json.loads(capsys.readouterr().out)
     assert enf["metadata"]["type"] == "EnforcementLog"
@@ -442,7 +459,8 @@ def test_dist_export_cli_emits_gemara_documents_read_only(tmp_path: Path, capsys
 
     # 2. All kinds to --out directory
     out_dir = tmp_path / "gemara-out"
-    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--out", str(out_dir)])
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--out", str(out_dir),
+                              "--keys", str(_keys_of(tmp_path, "cli"))])
     assert args.func(args) == 0
     summary = json.loads(capsys.readouterr().out)
     assert len(summary["written"]) == 3
@@ -461,6 +479,159 @@ def test_dist_export_cli_emits_gemara_documents_read_only(tmp_path: Path, capsys
     args = parser.parse_args(["dist", "export", "--format", "gemara"])
     assert args.func(args) == 2
     assert "at least one source" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------ the export verifies before it exports
+
+def _probe_run(tmp_path: Path) -> Path:
+    """The run of the independent review's export probe: a refusal, an allowed read, a protected write that ran, an
+    unknown zone with no outcome at the session's end, and a protected write that was asked and has no outcome."""
+    ws = tmp_path / "ws-probe"
+    return _build_real_run(tmp_path, "probe", [
+        ({"tool": "write_file", "args": {"path": str(tmp_path / "outside.txt"), "content": "x"}}, zones.NO_ZONES, None, None),
+        ({"tool": "read_file", "args": {"path": str(ws / "ok.py")}}, zones.NO_ZONES, None, None),
+        ({"tool": "write_file", "args": {"path": str(ws / "pay.py"), "content": "x"}}, zones.fixed("protected"), "toolu_03Yes", "PostToolUse"),
+        ({"tool": "write_file", "args": {"path": str(ws / "unk.py"), "content": "x"}}, zones.UNKNOWN_ZONES, "toolu_04Unk", "session-end"),
+        ({"tool": "write_file", "args": {"path": str(ws / "ask.py"), "content": "x"}}, zones.fixed("protected"), "toolu_05Ask", None),
+    ], seal=True)
+
+
+def _copy_run(run_dir: Path, to: Path) -> Path:
+    import shutil
+    shutil.copytree(run_dir, to)
+    return to
+
+
+def test_a_rewritten_journal_exports_nothing_and_never_as_clear(tmp_path: Path):
+    run_dir = _probe_run(tmp_path)
+    keys = _keys_of(tmp_path, "probe")
+    assert gemara.export_run(run_dir, keys=keys)["enforcement_log"]["actions"][0]["disposition"] == "Enforced"
+    rewritten = _copy_run(run_dir, tmp_path / "rewritten-journal")
+    lines = (rewritten / "journal.jsonl").read_bytes().split(b"\n")
+    first, second = canon2.loads(lines[0]), canon2.loads(lines[1])
+    first["receipt"], first["reading"] = second["receipt"], second["reading"]
+    lines[0] = canon2.dumps(first)
+    (rewritten / "journal.jsonl").write_bytes(b"\n".join(lines))
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="does not verify.*nothing was exported"):
+        gemara.export_run(rewritten, keys=keys)
+    # asked for explicitly, the export says on every entry that it was not verified, and never calls the policy signed
+    bundle = gemara.export_run(rewritten, unverified=True)
+    for action in bundle["enforcement_log"]["actions"]:
+        assert action["message"].startswith("Unverified")
+    for evaluation in bundle["evaluation_log"]["evaluations"]:
+        for assessment in evaluation["assessment-logs"]:
+            assert assessment["message"].startswith("Unverified")
+    for doc in (bundle["enforcement_log"], bundle["evaluation_log"]):
+        assert "Not verified" in doc["metadata"]["description"]
+        assert not any("Signed" in ref["title"] for ref in doc["metadata"]["mapping-references"]
+                       if ref["id"].startswith("prismpath-policy-"))
+
+
+def test_a_forged_outcome_line_exports_nothing_and_never_as_an_owner_approval(tmp_path: Path):
+    run_dir = _probe_run(tmp_path)
+    keys = _keys_of(tmp_path, "probe")
+    assert gemara.export_run(run_dir, keys=keys)["enforcement_log"]["actions"][4]["disposition"] == "Undetermined"
+    forged = _copy_run(run_dir, tmp_path / "forged-outcome")
+    with open(forged / "outcomes.jsonl", "ab") as handle:
+        handle.write(canon2.dumps({"format": "prismpath.outcome/1", "outcome": "ran", "receipt": 4, "source": "hook",
+                                   "sha256": "00" * 32}) + b"\n")
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="outcome .* is damaged"):
+        gemara.export_run(forged, keys=keys)
+
+
+def test_a_journal_whose_receipts_are_not_the_sealed_ones_exports_nothing(tmp_path: Path):
+    # the refusal on line 0 is rewritten into an allow of the same reading, a line the journal's own check accepts
+    run_dir = _probe_run(tmp_path)
+    rewritten = _copy_run(run_dir, tmp_path / "rerouted")
+    lines = (rewritten / "journal.jsonl").read_bytes().split(b"\n")
+    first = canon2.loads(lines[0])
+    receipt = {k: v for k, v in first["receipt"].items() if k not in ("cause", "cause_code", "field", "reason")}
+    receipt.update(decision="route", target="allow")
+    first["receipt"] = receipt
+    lines[0] = canon2.dumps(first)
+    (rewritten / "journal.jsonl").write_bytes(b"\n".join(lines))
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="journal's receipts are not the sealed receipts"):
+        gemara.export_run(rewritten, keys=_keys_of(tmp_path, "probe"))
+
+
+def test_a_dropped_journal_line_exports_nothing(tmp_path: Path):
+    run_dir = _probe_run(tmp_path)
+    dropped = _copy_run(run_dir, tmp_path / "dropped-line")
+    lines = (dropped / "journal.jsonl").read_bytes().split(b"\n")
+    (dropped / "journal.jsonl").write_bytes(b"\n".join(lines[1:]))
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="does not verify"):
+        gemara.export_run(dropped, keys=_keys_of(tmp_path, "probe"))
+
+
+def test_a_run_whose_seal_files_were_deleted_exports_nothing(tmp_path: Path):
+    run_dir = _probe_run(tmp_path)
+    unsealed = _copy_run(run_dir, tmp_path / "unsealed-copy")
+    for name in core_evidence.FILES:
+        (unsealed / name).unlink()
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="not sealed"):
+        gemara.export_run(unsealed, keys=_keys_of(tmp_path, "probe"))
+
+
+def test_an_export_with_no_pinned_keys_exports_nothing(tmp_path: Path):
+    run_dir = _probe_run(tmp_path)
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="without pinned keys"):
+        gemara.export_run(run_dir)
+    other = tmp_path / "other-keys"
+    core_evidence.ensure_keys(other)
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="pinned"):
+        gemara.export_run(run_dir, keys=other)
+
+
+def test_a_verified_run_says_so_and_its_policy_reference_says_signed(tmp_path: Path):
+    run_dir = _probe_run(tmp_path)
+    bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "probe"))
+    for doc in (bundle["enforcement_log"], bundle["evaluation_log"]):
+        assert "Every receipt was verified before export" in doc["metadata"]["description"]
+        policy_refs = [ref for ref in doc["metadata"]["mapping-references"] if ref["id"].startswith("prismpath-policy-")]
+        assert policy_refs and all(ref["title"] == "PrismPath Signed Policy Image" for ref in policy_refs)
+    assert not any(a["message"].startswith("Unverified") for a in bundle["enforcement_log"]["actions"])
+
+
+def test_a_floor_log_that_does_not_verify_exports_nothing(tmp_path: Path):
+    keys = tmp_path / "floor-keys"
+    unsealed = _build_real_floor_log(tmp_path)
+    core_evidence.ensure_keys(keys)
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="no seal"):
+        gemara.export_floor_log(unsealed, keys=keys)
+    sealed = _build_real_floor_log(tmp_path / "second", keys)
+    assert gemara.export_floor_log(sealed, keys=keys)["enforcement_log"]["actions"]
+    # a line after the seal, a copy of the first, which also breaks the chain
+    first_line = sealed.read_bytes().split(b"\n")[0]
+    with open(sealed, "ab") as handle:
+        handle.write(first_line + b"\n")
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="does not verify"):
+        gemara.export_floor_log(sealed, keys=keys)
+    bundle = gemara.export_floor_log(sealed, unverified=True)
+    for action in bundle["enforcement_log"]["actions"]:
+        assert action["message"].startswith("Unverified")
+    assert not any("Signed" in ref["title"] for ref in bundle["enforcement_log"]["metadata"]["mapping-references"]
+                   if ref["id"].startswith("prismpath-policy-"))
+
+
+def test_the_export_cli_refuses_evidence_it_cannot_verify(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    from prismpath import cli
+
+    run_dir = _probe_run(tmp_path)
+    parser = cli.build_parser()
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--kind", "enforcement"])
+    assert args.func(args) == 1
+    assert "nothing was exported" in capsys.readouterr().err
+    receipts = tmp_path / "bare.jsonl"
+    receipts.write_bytes((run_dir / "receipts.jsonl").read_bytes())
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--receipts", str(receipts),
+                              "--timestamp", SEAL_TIME_RFC3339])
+    assert args.func(args) == 1
+    assert "bare receipt file" in capsys.readouterr().err
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--receipts", str(receipts),
+                              "--timestamp", SEAL_TIME_RFC3339, "--unverified", "--kind", "enforcement"])
+    assert args.func(args) == 0
+    enf = json.loads(capsys.readouterr().out)
+    assert all(a["message"].startswith("Unverified") for a in enf["actions"])
 
 
 # ------------------------------------------------------------------ cue vet validation test
@@ -506,7 +677,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         [({"tool": "write_file", "args": {"path": str(tmp_path / "escape.txt"), "content": "x"}}, zones.NO_ZONES, None, None)],
         seal=True,
     )
-    b_ref = gemara.export_run(refused_run)
+    b_ref = gemara.export_run(refused_run, keys=_keys_of(tmp_path, "vet-refused"))
     assert b_ref["enforcement_log"]["disposition"] == "Enforced"
     _vet_doc("refused-enforcement.json", "#EnforcementLog", b_ref["enforcement_log"])
     _vet_doc("refused-evaluation.json", "#EvaluationLog", b_ref["evaluation_log"])
@@ -519,7 +690,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         [({"tool": "read_file", "args": {"path": str(tmp_path / "ws-vet-allowed" / "readme.md")}}, zones.NO_ZONES, None, None)],
         seal=True,
     )
-    b_allow = gemara.export_run(allowed_run)
+    b_allow = gemara.export_run(allowed_run, keys=_keys_of(tmp_path, "vet-allowed"))
     assert b_allow["enforcement_log"]["disposition"] == "Clear"
     _vet_doc("allowed-enforcement.json", "#EnforcementLog", b_allow["enforcement_log"])
     _vet_doc("allowed-evaluation.json", "#EvaluationLog", b_allow["evaluation_log"])
@@ -536,7 +707,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         )],
         seal=True,
     )
-    b_app = gemara.export_run(approved_run)
+    b_app = gemara.export_run(approved_run, keys=_keys_of(tmp_path, "vet-approved"))
     assert b_app["enforcement_log"]["disposition"] == "Tolerated"
     _vet_doc("approved-enforcement.json", "#EnforcementLog", b_app["enforcement_log"])
     _vet_doc("approved-evaluation.json", "#EvaluationLog", b_app["evaluation_log"])
@@ -554,7 +725,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         )],
         seal=True,
     )
-    b_unk = gemara.export_run(unknown_run)
+    b_unk = gemara.export_run(unknown_run, keys=_keys_of(tmp_path, "vet-unknown"))
     assert b_unk["enforcement_log"]["disposition"] == "Undetermined"
     _vet_doc("unknown-enforcement.json", "#EnforcementLog", b_unk["enforcement_log"])
     _vet_doc("unknown-evaluation.json", "#EvaluationLog", b_unk["evaluation_log"])
@@ -572,8 +743,8 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         ],
         seal=True,
     )
-    floor_path = _build_real_floor_log(tmp_path)
-    b_comb = gemara.export_run(combined_run, floor_log=floor_path)
+    floor_path = _build_real_floor_log(tmp_path, _keys_of(tmp_path, "vet-combined"))
+    b_comb = gemara.export_run(combined_run, keys=_keys_of(tmp_path, "vet-combined"), floor_log=floor_path)
     _vet_doc("combined-enforcement.json", "#EnforcementLog", b_comb["enforcement_log"])
     _vet_doc("combined-evaluation.json", "#EvaluationLog", b_comb["evaluation_log"])
     _vet_doc("combined-mapping.json", "#MappingDocument", b_comb["mapping_document"])

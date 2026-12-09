@@ -22,6 +22,12 @@ Read only contract. Every file read by this module is opened in read only mode.
 It never acquires a write lock, never seals or truncates a journal, never writes
 a prefix shortcut, and never modifies a run directory or floor log.
 
+Verification contract. A run or a floor log is verified before anything is exported (`verify_run`,
+`verify_floor_log`): the sealed run under pinned keys with every receipt replayed, the journal's receipts equal to
+the sealed ones, the outcome chain bound to the journal, and a floor log's chain under a seal by the pinned
+instance key. Evidence that fails exports nothing. Only an explicit unverified export skips the checks, and then
+every entry opens with the word Unverified and no policy reference says signed.
+
 What `Enforced` means. A receipt records the point's answer, not its effect. On a receipt of the agent's hook,
 `Enforced` means the hook answered deny and Claude Code is trusted to obey it, a stated limit no test closes;
 under `prismpath agent run` the sandbox also holds what it confines (SPEC.md, what a hook receipt shows).
@@ -84,6 +90,10 @@ class MissingTimestampError(GemaraExportError):
     """Raised when a required Gemara datetime cannot be filled from PrismPath evidence."""
 
 
+class UnverifiedEvidenceError(GemaraExportError):
+    """Raised when the evidence to export does not verify, or cannot be verified, and no unverified export was asked."""
+
+
 @dataclass(frozen=True)
 class DecisionRecord:
     """Normalized read only view of one PrismPath decision receipt."""
@@ -121,6 +131,10 @@ class DecisionRecord:
     source_coordinate: str
     timestamp: Optional[str]
     timestamp_source: Optional[str]
+    # whether the export checked the receipt before exporting it (`verify_run`, `verify_floor_log`), and whether that
+    # check included the authority's signature over the policy image the receipt names
+    verified: bool = False
+    image_attested: bool = False
 
 
 def _prismpath_version() -> Optional[str]:
@@ -563,6 +577,8 @@ def _normalize_core_receipt(
     extras: Optional[Mapping[str, Any]] = None,
     timestamp: Optional[str] = None,
     timestamp_source: Optional[str] = None,
+    verified: bool = False,
+    image_attested: bool = False,
 ) -> DecisionRecord:
     canonical = canon2.dumps(dict(receipt))
     kind, target, cause_name, cause_code = _decision_from_core_receipt(receipt)
@@ -607,6 +623,8 @@ def _normalize_core_receipt(
         source_coordinate=source_coordinate,
         timestamp=timestamp,
         timestamp_source=timestamp_source,
+        verified=verified,
+        image_attested=image_attested,
     )
 
 
@@ -617,6 +635,7 @@ def _normalize_dist_receipt(
     source_coordinate: str,
     reading: Optional[Mapping[str, Any]] = None,
     fallback_timestamp: Optional[str] = None,
+    verified: bool = False,
 ) -> DecisionRecord:
     canonical = canon2.dumps(dict(receipt))
     basis = str(receipt.get("basis") or "none")
@@ -690,18 +709,127 @@ def _normalize_dist_receipt(
         source_coordinate=source_coordinate,
         timestamp=ts,
         timestamp_source=ts_src,
+        verified=verified,
     )
+
+
+# ------------------------------------------------------------------ verification before export
+
+def _pins(keys: Union[str, Path]) -> Dict[str, Path]:
+    """The reader's own copies of the public keys under `keys`: `instance.pub`, and `authority.pub` or, for a home
+    that follows a stream, `dist/anchor.json`."""
+    directory = Path(keys)
+    instance = directory / "instance.pub"
+    if not instance.is_file():
+        raise UnverifiedEvidenceError(f"no pinned instance key at {instance}")
+    authority = directory / "authority.pub"
+    if authority.is_file():
+        return {"pin_instance": instance, "pin_authority": authority}
+    anchor = directory / "dist" / "anchor.json"
+    if anchor.is_file():
+        return {"pin_instance": instance, "pin_anchor": anchor}
+    raise UnverifiedEvidenceError(f"no pinned authority key at {authority} and no trust anchor at {anchor}")
+
+
+def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, Any]:
+    """Check a run directory the way `prismpath agent verify` does, read only, and return what was checked.
+
+    The sealed files are checked by `core_evidence.verify` under the keys pinned in `keys`, with every receipt replayed
+    through the reference kernel. The journal, when the run has one, must check line by line and its receipts must be
+    the sealed receipts byte for byte. The outcomes file, when there is one, must hold its hash chain and each bound
+    line must name a journal receipt it fits (`run_store.check_outcomes`). Any failure raises
+    `UnverifiedEvidenceError` naming it. Nothing is locked, sealed or written."""
+    from prismpath.ledgers import core_evidence, run_store
+    directory = Path(run_dir)
+    if not directory.is_dir():
+        raise GemaraExportError(f"run directory does not exist: {directory}")
+    pins = _pins(keys)
+    missing = [name for name in core_evidence.files_of(directory) if not (directory / name).exists()]
+    if missing:
+        raise UnverifiedEvidenceError(f"the run is not sealed (it has no {', '.join(missing)})")
+    try:
+        summary = core_evidence.verify(directory, sample=None, **pins)
+        cases = core_evidence.read_cases(directory / "cases.jsonl")
+        sealed = (directory / "receipts.jsonl").read_bytes()
+        entries: List[Dict[str, Any]] = []
+        if (directory / run_store.JOURNAL).exists():
+            if len(cases) != 1:
+                raise UnverifiedEvidenceError("a run with a journal seals one case, and this one seals another count")
+            session = cases[0]["id"]
+            entries = run_store.read_journal(directory, session)
+            if run_store.journal_receipt_bytes(entries) != sealed:
+                raise UnverifiedEvidenceError("the journal's receipts are not the sealed receipts")
+            outcomes_path = directory / run_store.OUTCOMES
+            outcomes = 0
+            if outcomes_path.exists():
+                outcomes = run_store.check_outcomes(
+                    run_store.outcome_lines(outcomes_path.read_bytes(), session), entries, session)
+        elif (directory / run_store.OUTCOMES).exists():
+            raise UnverifiedEvidenceError("the run has outcome lines and no journal to bind them to")
+        else:
+            outcomes = 0
+    except UnverifiedEvidenceError as error:
+        raise UnverifiedEvidenceError(f"{directory} does not verify: {error}") from None
+    except core_evidence.Bad as error:
+        raise UnverifiedEvidenceError(f"{directory} does not verify: {error}") from None
+    except run_store.RunError as error:
+        raise UnverifiedEvidenceError(f"{directory} does not verify: {error}") from None
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise UnverifiedEvidenceError(f"{directory} does not verify: {type(error).__name__}: {error}") from None
+    return {"receipts": summary["receipts"], "replayed": summary.get("replayed"), "disagree": summary.get("disagree"),
+            "root_statement": summary["root_statement"], "journal": len(entries), "outcomes": outcomes}
+
+
+def verify_floor_log(path: Union[str, Path], keys: Union[str, Path]) -> Dict[str, Any]:
+    """Check a floor receipt log, read only: its hash chain, and a seal signed by the instance key pinned in `keys`
+    whose count is every line of the file. Raises `UnverifiedEvidenceError` naming the first problem."""
+    from prismpath.ledgers.floor_log import FloorLog
+    file_path = Path(path)
+    if not file_path.is_file():
+        raise GemaraExportError(f"receipt file does not exist: {file_path}")
+    instance = Path(keys) / "instance.pub"
+    if not instance.is_file():
+        raise UnverifiedEvidenceError(f"no pinned instance key at {instance}")
+    result = FloorLog(str(file_path)).verify(instance.read_bytes())
+    if result["problems"]:
+        raise UnverifiedEvidenceError(f"{file_path} does not verify: {'; '.join(result['problems'])}")
+    if result["sealed"] is None:
+        raise UnverifiedEvidenceError(f"{file_path} does not verify: it has no seal")
+    if result["sealed"] != result["receipts"]:
+        raise UnverifiedEvidenceError(
+            f"{file_path} does not verify: {result['receipts'] - result['sealed']} line(s) after the seal")
+    return result
+
+
+def _not_verified_hint(what: str) -> str:
+    return (f"{what}; nothing was exported. Name the pinned keys with --keys, or ask for an unverified export with "
+            "--unverified, where every entry says it was not verified")
 
 
 def load_run_records(
     run_dir: Union[str, Path],
     *,
+    keys: Optional[Union[str, Path]] = None,
+    unverified: bool = False,
     fallback_timestamp: Optional[str] = None,
 ) -> Tuple[str, List[DecisionRecord]]:
-    """Read every decision receipt from a PrismPath run directory without touching disk."""
+    """Read every decision receipt from a PrismPath run directory without touching disk.
+
+    The run is verified first (`verify_run`) under the keys pinned in `keys`, and a run that does not verify, or a
+    call that names no keys, raises `UnverifiedEvidenceError` and exports nothing. Only `unverified=True` skips the
+    check, and then every record is marked unverified."""
     directory = Path(run_dir)
     if not directory.is_dir():
         raise GemaraExportError(f"run directory does not exist: {directory}")
+    verified = False
+    if not unverified:
+        if keys is None:
+            raise UnverifiedEvidenceError(_not_verified_hint(f"{directory} cannot be verified without pinned keys"))
+        try:
+            verify_run(directory, keys)
+        except UnverifiedEvidenceError as error:
+            raise UnverifiedEvidenceError(_not_verified_hint(str(error))) from None
+        verified = True
 
     root_time_us = _read_root_time_us(directory)
     if root_time_us is not None:
@@ -748,6 +876,8 @@ def load_run_records(
                 extras=entry,
                 timestamp=run_ts,
                 timestamp_source=run_ts_src,
+                verified=verified,
+                image_attested=verified,
             ))
         target_id = records[0].case_id if records else directory.name
         return target_id, records
@@ -789,6 +919,8 @@ def load_run_records(
                 operator_answer_id=case_info.get("answer"),
                 timestamp=run_ts,
                 timestamp_source=run_ts_src,
+                verified=verified,
+                image_attested=verified,
             ))
         target_id = records[0].case_id if records else directory.name
         return target_id, records
@@ -804,8 +936,12 @@ def load_receipt_jsonl(
     policy_doc: Optional[Mapping[str, Any]] = None,
     fallback_timestamp: Optional[str] = None,
     start_index: int = 0,
+    verified: bool = False,
 ) -> List[DecisionRecord]:
-    """Read `prismpath.dist-receipt/1`, `prismpath.core-receipt/1`, or journal lines from JSONL."""
+    """Read `prismpath.dist-receipt/1`, `prismpath.core-receipt/1`, or journal lines from JSONL.
+
+    This reads and checks nothing beyond the shape, so its records are unverified unless the caller verified the file
+    and says so with `verified` (`load_floor_log` does)."""
     file_path = Path(path)
     if not file_path.is_file():
         raise GemaraExportError(f"receipt file does not exist: {file_path}")
@@ -838,6 +974,7 @@ def load_receipt_jsonl(
                 extras=doc,
                 timestamp=ts,
                 timestamp_source=ts_src,
+                verified=verified,
             ))
         elif doc.get("format") == CORE_RECEIPT_FORMAT:
             ts = _validate_rfc3339(fallback_timestamp) if fallback_timestamp else None
@@ -850,6 +987,7 @@ def load_receipt_jsonl(
                 source_coordinate=coord,
                 timestamp=ts,
                 timestamp_source=ts_src,
+                verified=verified,
             ))
         elif doc.get("format") == DIST_RECEIPT_FORMAT or "basis" in doc or "outcome" in doc:
             records.append(_normalize_dist_receipt(
@@ -857,10 +995,34 @@ def load_receipt_jsonl(
                 doc,
                 source_coordinate=coord,
                 fallback_timestamp=fallback_timestamp,
+                verified=verified,
             ))
         else:
             raise GemaraExportError(f"{file_path} line {idx} is not a recognized PrismPath receipt")
     return records
+
+
+def load_floor_log(
+    path: Union[str, Path],
+    *,
+    keys: Optional[Union[str, Path]] = None,
+    unverified: bool = False,
+    fallback_timestamp: Optional[str] = None,
+    start_index: int = 0,
+) -> List[DecisionRecord]:
+    """Read a floor receipt log after verifying it (`verify_floor_log`) under the instance key pinned in `keys`. A log
+    that does not verify, or a call with no keys, raises `UnverifiedEvidenceError` unless `unverified=True`, which
+    marks every record unverified."""
+    verified = False
+    if not unverified:
+        if keys is None:
+            raise UnverifiedEvidenceError(_not_verified_hint(f"{path} cannot be verified without pinned keys"))
+        try:
+            verify_floor_log(path, keys)
+        except UnverifiedEvidenceError as error:
+            raise UnverifiedEvidenceError(_not_verified_hint(str(error))) from None
+        verified = True
+    return load_receipt_jsonl(path, fallback_timestamp=fallback_timestamp, start_index=start_index, verified=verified)
 
 
 def record_from_dict(
@@ -1100,14 +1262,26 @@ def _require_timestamp(rec: DecisionRecord, *, what: str) -> str:
     )
 
 
-def _policy_ref_for(rec: DecisionRecord) -> Tuple[str, Dict[str, Any]]:
+def _policy_ref_for(rec: DecisionRecord, attested: Iterable[str] = ()) -> Tuple[str, Dict[str, Any]]:
+    """The mapping reference of the policy image a receipt names. It says signed only when the export checked the
+    authority's signature over that image (`attested`, the image hashes of verified runs); a floor log's seal and
+    an unverified export check no image signature."""
     if rec.image_sha256:
         ref_id = f"prismpath-policy-{rec.image_sha256[:16]}"
+        if rec.image_sha256 in set(attested):
+            return ref_id, {
+                "id": ref_id,
+                "title": "PrismPath Signed Policy Image",
+                "version": rec.image_sha256,
+                "description": (f"Policy image SHA-256 {rec.image_sha256}, whose authority signature the export "
+                                "checked under the pinned key"),
+            }
         return ref_id, {
             "id": ref_id,
-            "title": "PrismPath Signed Policy Image",
+            "title": "PrismPath Policy Image",
             "version": rec.image_sha256,
-            "description": f"Signed policy image SHA-256 {rec.image_sha256}",
+            "description": (f"Policy image SHA-256 {rec.image_sha256}, as the receipt names it; the export did not "
+                            "check a signature over it"),
         }
     ref_id = "prismpath-policy-unidentified"
     return ref_id, {
@@ -1115,6 +1289,14 @@ def _policy_ref_for(rec: DecisionRecord) -> Tuple[str, Dict[str, Any]]:
         "title": "PrismPath Policy (no policy hash in receipt)",
         "version": "unknown",
     }
+
+
+UNVERIFIED_MARK = "Unverified: the export did not verify this receipt. "
+
+
+def _marked(rec: DecisionRecord, text: str) -> str:
+    """`text`, opened with the unverified mark when the export did not verify `rec`."""
+    return text if rec.verified else UNVERIFIED_MARK + text
 
 
 def _action_steps_for(rec: DecisionRecord) -> List[str]:
@@ -1428,8 +1610,18 @@ def export_records(
     referenced_cause_codes: List[int] = []
     timestamps_seen: List[str] = []
 
+    attested = {rec.image_sha256 for rec in normalized if rec.image_attested and rec.image_sha256}
+    unverified_count = sum(1 for rec in normalized if not rec.verified)
+    if unverified_count:
+        verification_note = (
+            f" Not verified: {unverified_count} of {len(normalized)} receipt(s) were exported without verification, "
+            "and every entry from them opens with the word Unverified."
+        )
+    else:
+        verification_note = " Every receipt was verified before export."
+
     for rec in normalized:
-        policy_ref_id, policy_ref = _policy_ref_for(rec)
+        policy_ref_id, policy_ref = _policy_ref_for(rec, attested)
         eval_refs[policy_ref_id] = policy_ref
         enf_refs[policy_ref_id] = policy_ref
 
@@ -1470,6 +1662,7 @@ def export_records(
 
         point_assessments = _extract_point_assessments(rec)
         policy_result, policy_message = _policy_assessment_result(rec)
+        policy_message = _marked(rec, policy_message)
 
         # Look up NIST SP 800-53 controls for this receipt's cause code.
         nist_block = nist_mappings_for(rec.cause_code, rec.cause, cw) if (rec.cause_code or rec.cause) else {}
@@ -1603,7 +1796,7 @@ def export_records(
                 "plan": dict(plan_ref),
                 "description": pt.description,
                 "result": pt.result,
-                "message": pt.message,
+                "message": _marked(rec, pt.message),
                 "applicability": [rec.receipt_format],
                 "steps": list(pt.steps),
                 "evidence": [pt_ev, receipt_ev],
@@ -1646,7 +1839,7 @@ def export_records(
         action_obj: Dict[str, Any] = {
             "disposition": disposition,
             "method": method,
-            "message": f"Receipt {rec.index}: {disp_note} ({_reading_summary(rec.reading)}){ts_note}",
+            "message": _marked(rec, f"Receipt {rec.index}: {disp_note} ({_reading_summary(rec.reading)}){ts_note}"),
             "start": action_start,
             "steps": _action_steps_for(rec),
             "justification": justification,
@@ -1681,7 +1874,7 @@ def export_records(
         "gemara-version": GEMARA_VERSION,
         "description": (
             f"Gemara EvaluationLog exported read only from PrismPath evidence for {target_id} "
-            f"({len(normalized)} receipt(s))."
+            f"({len(normalized)} receipt(s))." + verification_note
         ),
         "author": _author(),
         "mapping-references": [eval_refs[k] for k in sorted(eval_refs)],
@@ -1708,7 +1901,7 @@ def export_records(
         "gemara-version": GEMARA_VERSION,
         "description": (
             f"Gemara EnforcementLog (experimental upstream schema) exported read only from "
-            f"PrismPath evidence for {target_id} ({len(actions)} action(s))."
+            f"PrismPath evidence for {target_id} ({len(actions)} action(s))." + verification_note
         ),
         "author": _author(),
         "mapping-references": [enf_refs[k] for k in sorted(enf_refs)],
@@ -1766,15 +1959,23 @@ def _exception_reference(ref_id: str) -> Dict[str, Any]:
 def export_run(
     run_dir: Union[str, Path],
     *,
+    keys: Optional[Union[str, Path]] = None,
+    unverified: bool = False,
     floor_log: Optional[Union[str, Path]] = None,
     crosswalk_path: Optional[Union[str, Path]] = None,
     fallback_timestamp: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Read only export of a PrismPath run directory (and optional floor log) to Gemara JSON documents."""
-    target_id, records = load_run_records(run_dir, fallback_timestamp=fallback_timestamp)
+    """Read only export of a PrismPath run directory (and optional floor log) to Gemara JSON documents.
+
+    Both are verified first under the keys pinned in `keys`, and evidence that does not verify exports nothing
+    (`UnverifiedEvidenceError`). `unverified=True` skips the checks and marks every entry unverified."""
+    target_id, records = load_run_records(
+        run_dir, keys=keys, unverified=unverified, fallback_timestamp=fallback_timestamp)
     if floor_log is not None:
-        extra = load_receipt_jsonl(
+        extra = load_floor_log(
             floor_log,
+            keys=keys,
+            unverified=unverified,
             fallback_timestamp=fallback_timestamp,
             start_index=len(records),
         )
@@ -1790,13 +1991,16 @@ def export_run(
 def export_floor_log(
     floor_log: Union[str, Path],
     *,
+    keys: Optional[Union[str, Path]] = None,
+    unverified: bool = False,
     target_id: Optional[str] = None,
     crosswalk_path: Optional[Union[str, Path]] = None,
     fallback_timestamp: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Read only export of a `FloorLog` (`floor-receipts.jsonl`) to Gemara JSON documents."""
+    """Read only export of a `FloorLog` (`floor-receipts.jsonl`) to Gemara JSON documents, verified first like
+    `export_run`."""
     path = Path(floor_log)
-    records = load_receipt_jsonl(path, fallback_timestamp=fallback_timestamp)
+    records = load_floor_log(path, keys=keys, unverified=unverified, fallback_timestamp=fallback_timestamp)
     tid = target_id or (records[0].case_id if records else path.stem)
     return export_records(
         records,
