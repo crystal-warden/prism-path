@@ -343,6 +343,49 @@ that answer. No test runs Claude Code to show that a denied call never ran, whic
 `prismpath agent run` the sandbox also holds what it confines. A recorded Claude Code run that shows a denied call
 never ran is future work (SPEC.md, what a hook receipt shows).
 
+#### The Policy of a signed release
+
+`--kind policy` emits a Gemara Policy for the release a signed manifest describes, and `all` emits it beside the logs
+when `--manifest` is named.
+
+```bash
+prismpath dist export --format gemara --kind policy --manifest agent-default.policy.md --pub owner/authority.pub
+```
+
+The manifest is checked as `dist seal --manifest` checks it, with its signature under `--pub`, the rules source
+compiling to the image byte for byte and every side file by its hash. The Policy is built only from what that check
+returns. Its id is `prismpath-policy-` and the first 16 hex digits of the image hash, which is the id the logs already
+cite, and its version is the full image hash. Its date and both of its timelines are the release's `not_before` and
+`expires`, since PrismPath evaluates and enforces in one decision. Its title is the manifest's id, stream and sequence,
+and its description is the manifest's `description` line when there is one. Its scope names the targets, the egress
+hosts and the protected names of the zone file and of `policy.cc_protected`. It imports nothing. It declares one Gate
+method for each rule of the image (`rule:N`), for each refusal the kernel gives before any rule (`core-refusal:<cause>`),
+for each rule target (`target:<target>`, what the logs name when a decision cannot be put to a rule) and for
+`undetermined`, so every method a log of a run under that image names resolves to it.
+
+A Policy needs people, and PrismPath holds keys and not people. The owner writes them in a file beside the manifest
+named `<name>.people.json` for the manifest `<name>.policy.md`. It is JSON with these members, and every one is
+required except where it says optional.
+
+| Member | What it holds |
+|---|---|
+| `format` | `prismpath.gemara-people/1` |
+| `author` | The Actor the Policy names as its author, with `id`, `name` and `type`, the type one of `Human`, `Group`, `Software` or `Software Assisted`. `version`, `description`, `uri` and `contact` are optional |
+| `parties` | A list of Actors in the same shape. A `contact` holds a `name` and optionally `affiliation`, `email` and `social` |
+| `roles` | A list of roles, each an `id` and a `title`, with an optional `description` |
+| `assignments` | A list binding each role to parties, each a `role-id` and a list of `party-ids` |
+| `contacts` | The RACI, lists of role ids under `responsible` and `accountable`, and optionally `consulted` and `informed` |
+
+Every role a contact names must be declared, every accountable role must have an assignment, and every assignment
+must name declared roles and parties. The export copies the file as written and never guesses or fills in a person.
+When the file is absent or lacks a member, `--kind policy` exits 1 and names the file and what it needs, and `all`
+writes the logs and says the Policy was skipped and why. The people file is not signed. It says what the owner wrote
+and nothing checks it against the keys that sign the release.
+
+The Policy has limits of its own. A floor receipt and an operator answer cite the floor's policy, which is an install
+set and not a release, so no Policy is emitted for it and those methods resolve to no Policy document. No control
+catalog or guidance catalog exists, so the Policy imports none and names no risks and no retention.
+
 Gemara marks its EnforcementLog schema as experimental upstream, so its field layout may change in future
 Gemara releases. Because core decision receipts do not carry a per decision clock, the exporter uses the
 signed root statement timestamp on a sealed run or an explicit timestamp flag rather than inventing a time.

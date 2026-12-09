@@ -900,6 +900,142 @@ def test_the_export_cli_refuses_evidence_it_cannot_verify(tmp_path: Path, capsys
     assert all(a["message"].startswith("Unverified") for a in enf["actions"])
 
 
+# ------------------------------------------------------------------ the Policy of a signed release
+
+PEOPLE = {
+    "format": "prismpath.gemara-people/1",
+    "author": {"id": "owner", "name": "Example Owner", "type": "Human"},
+    "parties": [
+        {"id": "owner", "name": "Example Owner", "type": "Human",
+         "contact": {"name": "Example Owner", "email": "owner@example.com"}},
+        {"id": "on-call", "name": "Example on call rota", "type": "Group"},
+    ],
+    "roles": [
+        {"id": "authority", "title": "Release authority", "description": "Signs the policy manifest"},
+        {"id": "operator", "title": "Operator", "description": "Answers an escalation"},
+    ],
+    "assignments": [
+        {"role-id": "authority", "party-ids": ["owner"]},
+        {"role-id": "operator", "party-ids": ["owner", "on-call"]},
+    ],
+    "contacts": {"responsible": ["operator"], "accountable": ["authority"], "informed": ["operator"]},
+}
+
+
+def _signed_release(tmp_path: Path, people: Optional[Dict[str, Any]] = PEOPLE) -> Tuple[Path, str]:
+    """A signed manifest of the agent default starter with an egress host list and a zone file, the people file
+    beside it when `people` is given, and the authority public key it is checked against."""
+    from prismpath.tests.test_manifest_seal import HOSTS, Owner, zones as zone_file
+    owner = Owner(tmp_path / "owner")
+    manifest = owner.write(1, side={"egress_hosts": HOSTS, "zones": zone_file("billing.charge", "auth.check")},
+                           not_before="2026-12-01T00:00:00Z", valid_days=None, expires="2027-03-01T00:00:00Z")
+    if people is not None:
+        gemara.people_path_for(manifest).write_text(json.dumps(people), encoding="utf-8")
+    return manifest, owner.pub
+
+
+def test_a_policy_is_exported_from_a_signed_release_and_its_people_file(tmp_path: Path):
+    import hashlib
+    manifest, pub = _signed_release(tmp_path)
+    policy = gemara.export_policy(manifest, [pub])
+    image = _default_policy_image()
+    image_sha = hashlib.sha256(image).hexdigest()
+    meta = policy["metadata"]
+    assert meta["type"] == "Policy" and meta["gemara-version"] == gemara.GEMARA_VERSION
+    assert meta["id"] == f"prismpath-policy-{image_sha[:16]}" and meta["version"] == image_sha
+    assert meta["date"] == "2026-12-01T00:00:00Z"
+    assert policy["implementation-plan"]["enforcement-timeline"]["end"] == "2027-03-01T00:00:00Z"
+    assert policy["title"] == "demo-1 (agent/demo, sequence 1)"
+    # the people are the file's, copied and never defaulted
+    assert meta["author"] == PEOPLE["author"]
+    assert policy["contacts"] == PEOPLE["contacts"]
+    assert policy["stakeholders"] == {k: PEOPLE[k] for k in ("parties", "roles", "assignments")}
+    assert policy["scope"]["in"]["technologies"] == ["PrismPath agent enforcement point", "egress host api.example.com"]
+    assert policy["scope"]["in"]["sensitivity"] == ["protected code auth.check", "protected code billing.charge"]
+    rules = canon2.loads(image)["rules"]
+    methods = [m["id"] for m in policy["adherence"]["enforcement-methods"]]
+    assert methods[:len(rules)] == [f"rule:{n}" for n in range(len(rules))]
+    assert all(f"core-refusal:{cause}" in methods for cause in gemara.KERNEL_REFUSALS)
+    assert all(m["type"] == "Gate" and m["mode"] == "Automated" for m in policy["adherence"]["enforcement-methods"])
+    # the logs of a run under the same image cite the Policy by its own id
+    run_dir = _probe_run(tmp_path)
+    bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "probe"))
+    assert meta["id"] in {ref["id"] for ref in bundle["enforcement_log"]["metadata"]["mapping-references"]}
+
+
+def test_a_manifest_that_does_not_hold_exports_no_policy(tmp_path: Path):
+    manifest, pub = _signed_release(tmp_path)
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace("A release.", "A changed release."),
+                        encoding="utf-8")
+    with pytest.raises(gemara.GemaraExportError, match="does not hold as a signed release"):
+        gemara.export_policy(manifest, [pub])
+
+
+def test_a_policy_without_its_people_file_is_refused_and_all_skips_it(tmp_path: Path,
+                                                                       capsys: pytest.CaptureFixture[str]):
+    from prismpath import cli
+    manifest, pub = _signed_release(tmp_path, people=None)
+    people = gemara.people_path_for(manifest)
+    with pytest.raises(gemara.PeopleFileError) as raised:
+        gemara.export_policy(manifest, [pub])
+    assert str(people) in str(raised.value) and "author" in str(raised.value)
+    parser = cli.build_parser()
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--kind", "policy", "--manifest", str(manifest),
+                              "--pub", pub])
+    assert args.func(args) == 1
+    err = capsys.readouterr().err
+    assert f"no people file at {people}" in err and "accountable" in err
+    run_dir = _probe_run(tmp_path)
+    out_dir = tmp_path / "all-out"
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--keys",
+                              str(_keys_of(tmp_path, "probe")), "--manifest", str(manifest), "--pub", pub,
+                              "--out", str(out_dir)])
+    assert args.func(args) == 0
+    captured = capsys.readouterr()
+    summary = json.loads(captured.out)
+    assert sorted(Path(one).name for one in summary["written"]) == [
+        "cause-mapping.json", "enforcement-log.json", "evaluation-log.json"]
+    assert f"no people file at {people}" in summary["skipped"]["policy"]
+    assert "the Policy was skipped" in captured.err
+    # with the file, the same command writes the Policy too
+    people.write_text(json.dumps(PEOPLE), encoding="utf-8")
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--kind", "policy", "--manifest", str(manifest),
+                              "--pub", pub])
+    assert args.func(args) == 0
+    assert json.loads(capsys.readouterr().out)["metadata"]["type"] == "Policy"
+
+
+@pytest.mark.parametrize("change, said", [
+    (lambda d: d.pop("author"), "no author"),
+    (lambda d: d["contacts"].pop("accountable"), "no accountable role"),
+    (lambda d: d["contacts"].update(informed=["auditor"]), "role 'auditor', which no role declares"),
+    (lambda d: d["assignments"].pop(0), "the accountable role 'authority' has no assignment"),
+    (lambda d: d["parties"][1].update(type="Team"), "not one of Human, Group, Software, Software Assisted"),
+    (lambda d: d["assignments"][1]["party-ids"].append("nobody"), "party 'nobody', which no party declares"),
+    (lambda d: d.update(format="other"), "is not prismpath.gemara-people/1"),
+])
+def test_a_people_file_that_lacks_what_a_policy_needs_is_refused_by_name(tmp_path: Path, change, said):
+    doc = json.loads(json.dumps(PEOPLE))
+    change(doc)
+    manifest, pub = _signed_release(tmp_path, people=doc)
+    with pytest.raises(gemara.PeopleFileError, match="does not hold what a Policy needs") as raised:
+        gemara.export_policy(manifest, [pub])
+    assert said in str(raised.value)
+
+
+def test_the_kernel_refusals_the_policy_declares_are_the_kernels():
+    import ast
+    import inspect
+    from prismpath.kernel import core_reference
+    tree = ast.parse(inspect.getsource(core_reference))
+    given = {node.args[0].value for node in ast.walk(tree)
+             if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "refuse"
+             and node.args and isinstance(node.args[0], ast.Constant)}
+    given |= {core_reference.reading_cause("not-canonical"), core_reference.reading_cause("other")}
+    assert given == set(gemara.KERNEL_REFUSALS)
+    assert all(causes.code(cause) for cause in gemara.KERNEL_REFUSALS)
+
+
 # ------------------------------------------------------------------ cue vet validation test
 
 def _cue_vet(cue_bin: str, schemas_dir: str, definition: str, path: Path) -> subprocess.CompletedProcess:

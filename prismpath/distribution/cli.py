@@ -264,8 +264,13 @@ def add_parser(subparsers) -> None:
                      help='a JSONL file of decision receipts, read only')
     exp.add_argument('--crosswalk', default=None, metavar='FILE',
                      help='path to cause-crosswalk.json (default docs/standards/cause-crosswalk.json when present)')
-    exp.add_argument('--kind', choices=('all', 'enforcement', 'evaluation', 'mapping'), default='all',
-                     help='which Gemara document to emit: all (default), enforcement, evaluation, or mapping')
+    exp.add_argument('--kind', choices=('all', 'enforcement', 'evaluation', 'mapping', 'policy'), default='all',
+                     help='which Gemara document to emit: all (default), enforcement, evaluation, mapping, or policy')
+    exp.add_argument('--manifest', default=None, metavar='FILE',
+                     help='a signed policy manifest (<name>.policy.md), checked as `dist seal --manifest` checks it, '
+                          'whose release the Policy describes; its people are read from <name>.people.json beside it')
+    exp.add_argument('--pub', action='append', default=[], metavar='PUB',
+                     help='with --manifest, a trusted authority public key that may have signed it (repeatable)')
     exp.add_argument('--timestamp', default=None, metavar='RFC3339',
                      help='fallback RFC 3339 UTC timestamp for an unsealed run that carries no clock')
     exp.add_argument('--keys', default=None, metavar='DIR',
@@ -1180,58 +1185,90 @@ def fleet_cmd(args) -> int:
 
 
 def export_cmd(args) -> int:
-    """Read only export of PrismPath decision receipts and readings as OpenSSF Gemara JSON documents."""
+    """Read only export of PrismPath decision receipts and readings, and of a signed release's Policy, as OpenSSF Gemara
+    JSON documents."""
     from prismpath.distribution import gemara
     has_source = bool(args.run or args.floor_log or args.receipts)
+
+    def emit(named: list, skipped: dict) -> int:
+        if args.out:
+            os.makedirs(args.out, exist_ok=True)
+            written = []
+            for filename, doc in named:
+                target = os.path.join(args.out, filename)
+                _write(target, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+                written.append(target)
+            _print({"written": written, **({"skipped": skipped} if skipped else {})})
+        elif len(named) == 1 and args.kind != "all":
+            print(json.dumps(named[0][1], indent=2, sort_keys=True))
+        else:
+            keys = {"enforcement-log.json": "enforcement_log", "evaluation-log.json": "evaluation_log",
+                    "cause-mapping.json": "mapping_document", "policy.json": "policy"}
+            out = {keys[filename]: doc for filename, doc in named}
+            print(json.dumps({**out, **({"skipped": skipped} if skipped else {})}, indent=2, sort_keys=True))
+        return 0
+
+    def policy_or_reason():
+        """(the Policy, None), or (None, why it was not made)."""
+        if not args.manifest:
+            return None, "no --manifest was named, so there is no signed release to describe"
+        if not args.pub:
+            return None, "--manifest needs --pub, the authority public key the manifest is checked against"
+        try:
+            return gemara.export_policy(args.manifest, args.pub), None
+        except gemara.GemaraExportError as error:
+            return None, str(error)
+
+    if args.kind == "policy":
+        doc, why = policy_or_reason()
+        if doc is None:
+            print(f"prismpath dist export: {why}", file=sys.stderr)
+            return 1
+        return emit([("policy.json", doc)], {})
+
     try:
         if args.kind == "mapping" and not has_source:
-            doc = gemara.export_cause_mapping(crosswalk_path=args.crosswalk)
-            if args.out:
-                os.makedirs(args.out, exist_ok=True)
-                target = os.path.join(args.out, "cause-mapping.json")
-                _write(target, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8"))
-                _print({"written": [target]})
-            else:
-                print(json.dumps(doc, indent=2, sort_keys=True))
-            return 0
+            return emit([("cause-mapping.json", gemara.export_cause_mapping(crosswalk_path=args.crosswalk))], {})
 
-        if not has_source:
+        if not has_source and not (args.kind == "all" and args.manifest):
             print("prismpath dist export: name at least one source (--run, --floor-log, or --receipts), "
-                  "or use --kind mapping to export the cause crosswalk", file=sys.stderr)
+                  "or use --kind mapping to export the cause crosswalk, or --manifest for a release's Policy",
+                  file=sys.stderr)
             return 2
 
-        records = []
-        target_id = None
-        if args.receipts and not args.unverified:
-            raise gemara.UnverifiedEvidenceError(
-                f"{args.receipts} is a bare receipt file, which nothing can verify; nothing was exported. Export a "
-                "sealed run or a floor log instead, or ask for an unverified export with --unverified")
-        if args.run:
-            target_id, run_records = gemara.load_run_records(
-                args.run, keys=args.keys, unverified=args.unverified, fallback_timestamp=args.timestamp)
-            records.extend(run_records)
-        if args.floor_log:
-            floor_records = gemara.load_floor_log(
-                args.floor_log, keys=args.keys, unverified=args.unverified, fallback_timestamp=args.timestamp,
-                start_index=len(records),
+        bundle = None
+        if has_source:
+            records = []
+            target_id = None
+            if args.receipts and not args.unverified:
+                raise gemara.UnverifiedEvidenceError(
+                    f"{args.receipts} is a bare receipt file, which nothing can verify; nothing was exported. Export a "
+                    "sealed run or a floor log instead, or ask for an unverified export with --unverified")
+            if args.run:
+                target_id, run_records = gemara.load_run_records(
+                    args.run, keys=args.keys, unverified=args.unverified, fallback_timestamp=args.timestamp)
+                records.extend(run_records)
+            if args.floor_log:
+                floor_records = gemara.load_floor_log(
+                    args.floor_log, keys=args.keys, unverified=args.unverified, fallback_timestamp=args.timestamp,
+                    start_index=len(records),
+                )
+                records.extend(floor_records)
+                if target_id is None and floor_records:
+                    target_id = floor_records[0].case_id
+            if args.receipts:
+                raw_records = gemara.load_receipt_jsonl(
+                    args.receipts, fallback_timestamp=args.timestamp, start_index=len(records)
+                )
+                records.extend(raw_records)
+                if target_id is None and raw_records:
+                    target_id = raw_records[0].case_id
+            bundle = gemara.export_records(
+                records,
+                target_id=target_id or "prismpath",
+                crosswalk_path=args.crosswalk,
+                fallback_timestamp=args.timestamp,
             )
-            records.extend(floor_records)
-            if target_id is None and floor_records:
-                target_id = floor_records[0].case_id
-        if args.receipts:
-            raw_records = gemara.load_receipt_jsonl(
-                args.receipts, fallback_timestamp=args.timestamp, start_index=len(records)
-            )
-            records.extend(raw_records)
-            if target_id is None and raw_records:
-                target_id = raw_records[0].case_id
-
-        bundle = gemara.export_records(
-            records,
-            target_id=target_id or "prismpath",
-            crosswalk_path=args.crosswalk,
-            fallback_timestamp=args.timestamp,
-        )
     except gemara.GemaraExportError as error:
         print(f"prismpath dist export: {error}", file=sys.stderr)
         return 1
@@ -1249,38 +1286,18 @@ def export_cmd(args) -> int:
             print(f"prismpath dist export: no {args.kind} document could be produced for these receipts",
                   file=sys.stderr)
             return 1
-        if args.out:
-            os.makedirs(args.out, exist_ok=True)
-            target = os.path.join(args.out, filename)
-            _write(target, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8"))
-            _print({"written": [target]})
-        else:
-            print(json.dumps(doc, indent=2, sort_keys=True))
-        return 0
+        return emit([(filename, doc)], {})
 
-    if args.out:
-        os.makedirs(args.out, exist_ok=True)
-        written = []
-        for _kind_name, key, filename in named_files:
-            doc = bundle[key]
-            if doc is None:
-                continue
-            target = os.path.join(args.out, filename)
-            _write(target, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8"))
-            written.append(target)
-        _print({"written": written})
+    named = [(filename, bundle[key]) for _kind, key, filename in named_files
+             if bundle is not None and bundle[key] is not None]
+    policy, why = policy_or_reason()
+    skipped = {}
+    if policy is not None:
+        named.append(("policy.json", policy))
     else:
-        print(json.dumps(bundle, indent=2, sort_keys=True))
-    return 0
-
-
-# ------------------------------------------------------------------ a host PEP
-
-# CL4: the one `pep` subcommand that is the PEP starting. `poll` runs the enforcement point, which decides and takes
-# statements, so its start forgets the sets of a record of another domain and finishes a write a cut ended. `status`
-# reads, and `provision` and `rollback` are an operator's one action on the state, so none of them forgets a set, and a
-# wrong `--kind` or `--qualification` given to them costs nothing once it is put right.
-STARTS = ("poll",)
+        skipped["policy"] = why
+        print(f"prismpath dist export: the Policy was skipped: {why}", file=sys.stderr)
+    return emit(named, skipped)
 
 
 def _host_pep(args, state: Optional[str] = None):
