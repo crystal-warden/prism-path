@@ -138,6 +138,9 @@ class DecisionRecord:
     # how many questions a zone point put to Context Cloud for the call, as the journal line records it; None when
     # no point that counts its questions was asked
     zone_questions: Optional[int] = None
+    # the enforcement point that held the request when the journal line names one that never forwards an escalation:
+    # `gateway` (the line carries the gateway's route table digest) or `mcp-proxy` (the line names the proxy)
+    held_at: Optional[str] = None
 
 
 def _prismpath_version() -> Optional[str]:
@@ -630,7 +633,20 @@ def _normalize_core_receipt(
         image_attested=image_attested,
         zone_questions=(ex["zone_questions"] if isinstance(ex.get("zone_questions"), int)
                         and not isinstance(ex.get("zone_questions"), bool) else None),
+        held_at=_holding_point(ex),
     )
+
+
+HOLDING_POINT_NAMES = {"gateway": "the PrismPath gateway", "mcp-proxy": "the PrismPath MCP proxy"}
+
+
+def _holding_point(extras: Mapping[str, Any]) -> Optional[str]:
+    """The point that decided a journal line when it is one that holds an escalated request and never forwards it:
+    the gateway, whose lines carry its route table digest, or a point that names itself on the line."""
+    if isinstance(extras.get("routes_sha256"), str):
+        return "gateway"
+    point = extras.get("point")
+    return point if point in HOLDING_POINT_NAMES and point != "gateway" else None
 
 
 def _normalize_dist_receipt(
@@ -1329,13 +1345,15 @@ def _marked(rec: DecisionRecord, text: str) -> str:
 
 
 def _action_steps_for(rec: DecisionRecord) -> List[str]:
+    held = {"gateway": ["prismpath.gateway.proxy:Gateway.decide"],
+            "mcp-proxy": ["prismpath.agent.mcp_proxy:Governor.decide"]}.get(rec.held_at or "", [])
     if rec.basis == "operator":
         return ["prismpath.distribution.pep:_apply_answer"]
     if rec.basis == "floor":
         return ["prismpath.distribution.floor:ask"]
     if rec.decider == "python":
-        return ["prismpath.kernel.core_reference:python_reading"]
-    return [f"prismpath.decider:{rec.decider}"]
+        return held + ["prismpath.kernel.core_reference:python_reading"]
+    return held + [f"prismpath.decider:{rec.decider}"]
 
 
 def _method_for(rec: DecisionRecord, policy_ref_id: str) -> Dict[str, Any]:
@@ -1495,6 +1513,14 @@ def _choose_disposition(
             )
             exceptions.append({"reference-id": "prismpath-action-floor", "remarks": remarks})
             return "Tolerated", exceptions, remarks
+
+    if rec.decision_kind == "escalate" and rec.held_at is not None:
+        return (
+            "Enforced",
+            [],
+            f"Escalation ({rec.cause}) was held at {HOLDING_POINT_NAMES[rec.held_at]}, which asks no person and answers "
+            "an escalated request by refusing to forward it, so the request never reached the resource.",
+        )
 
     if rec.decision_kind == "escalate":
         outcome = rec.owner_outcome

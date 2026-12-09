@@ -652,6 +652,45 @@ def test_the_exporters_file_change_test_is_the_classifiers(tmp_path: Path):
     assert asked >= 4
 
 
+def _escalation_run(tmp_path: Path, session: str, extras: Extras) -> Path:
+    """A sealed run of one protected write the policy escalates, its journal line carrying `extras`."""
+    ws = tmp_path / f"ws-{session}"
+    ws.mkdir()
+    image = _default_policy_image()
+    pol = agent_policy.Policy(image)
+    run = Run.open(tmp_path / "runs", session, image)
+    cfg = classifier.Config.for_workspace(ws, zones=zones.fixed("protected"))
+    raw = pol.reading_bytes(classifier.classify({"tool": "write_file", "args": {"path": str(ws / "a.py"), "content": "x"}}, cfg))
+    decision = pol.decide(raw)
+    assert decision.verdict["target"].startswith("escalate_")
+    run.append(raw, decision.verdict, extras=extras)
+    run.seal(_keys_of(tmp_path, session), time_us=SEAL_TIME_US)
+    return run.dir
+
+
+def test_an_escalation_held_at_the_gateway_or_the_mcp_proxy_exports_as_enforced(tmp_path: Path):
+    gateway = _escalation_run(tmp_path, "gw", Extras(routes_sha256="ab" * 32))
+    action = gemara.export_run(gateway, keys=_keys_of(tmp_path, "gw"))["enforcement_log"]["actions"][0]
+    assert action["disposition"] == "Enforced"
+    assert "held at the PrismPath gateway" in action["message"]
+    assert action["steps"][0] == "prismpath.gateway.proxy:Gateway.decide"
+    proxy = _escalation_run(tmp_path, "mcp", Extras(point="mcp-proxy"))
+    action = gemara.export_run(proxy, keys=_keys_of(tmp_path, "mcp"))["enforcement_log"]["actions"][0]
+    assert action["disposition"] == "Enforced"
+    assert "held at the PrismPath MCP proxy" in action["message"]
+    # the hook's escalation, where a person may still answer, stays Undetermined with no outcome
+    hook = _escalation_run(tmp_path, "hook", Extras(tool_use_id="toolu_01Hook"))
+    action = gemara.export_run(hook, keys=_keys_of(tmp_path, "hook"))["enforcement_log"]["actions"][0]
+    assert action["disposition"] == "Undetermined"
+
+
+def test_a_journal_line_names_only_a_point_that_holds_escalations():
+    line = {"i": 0, "reading": "", "receipt": {}}
+    assert Extras.valid({**line, "point": "mcp-proxy"})
+    for other in ("hook", "gateway", "", 1, None):
+        assert not Extras.valid({**line, "point": other})
+
+
 def test_a_rewritten_journal_exports_nothing_and_never_as_clear(tmp_path: Path):
     run_dir = _probe_run(tmp_path)
     keys = _keys_of(tmp_path, "probe")

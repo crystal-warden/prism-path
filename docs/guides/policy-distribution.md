@@ -313,6 +313,12 @@ names the zone its rule matched and carries no `zone_reach`, so the export carri
 `zone_reach` value. The limit the zone point has stays in the export too. A local git command that rewrites files,
 such as `git stash pop`, is not a call the zone point is asked about, so it has no zone assessment.
 
+An escalation is Undetermined when a person may still answer it and no answer is recorded, which is the case at the
+agent's hook. The gateway and the MCP proxy ask no person. Each answers an escalated request by refusing to forward
+it, so an escalation decided there is exported as Enforced with a message that says where it was held. The export
+knows the point from the journal line, where a gateway line carries the digest of its route table and an MCP proxy
+line names the proxy. Those marks sit beside the receipt and outside the signed root, like every other mark.
+
 An `Enforced` action on a receipt of the agent's hook means the hook answered deny and Claude Code is trusted to obey
 that answer. No test runs Claude Code to show that a denied call never ran, which is a stated limit. Under
 `prismpath agent run` the sandbox also holds what it confines. A recorded Claude Code run that shows a denied call
