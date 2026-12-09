@@ -138,6 +138,11 @@ class _Fixed:
         """`reach` and the protected names the path reaches, none known for a fixed answer."""
         return self.answer, frozenset()
 
+    def protected_files(self) -> Tuple[Optional[frozenset], str]:
+        """No zone declared protects no file. Any other fixed answer cannot name the files it protects, so the set is
+        not known (None) and the reason is the point's own."""
+        return (frozenset(), "") if self.answer == "none" else (None, self.why)
+
     def contract_of(self, raw: str) -> str:
         """`zone_contract`: a fixed answer holds no contract statement (`none`), and a zone file that cannot be used
         cannot say which statements hold (`unknown`)."""

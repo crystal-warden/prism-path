@@ -62,13 +62,17 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from prismpath.information import contracts as contract_rules
 from prismpath.information import editreach
 from prismpath.ports.information import Change, Evidence
 
 CACHE_FILE = "zones-cache.json"
+# the protected file sets read so far, by index, zone document and index version (`protected_files`); a decider lives for
+# a whole run and builds a point per call, so the set is read once per version of the index and not once per call
+_PROTECTED_FILES: Dict[Tuple[str, str, str], FrozenSet[str]] = {}
+_PROTECTED_FILES_KEPT = 8
 _UNBOUND = object()              # no text was bound for the path
 DEFAULT_BUDGET_S = 0.1          # what one path may spend asking Context Cloud before it reads unknown
 WORKERS = min(16, os.cpu_count() or 4)     # lookups run side by side: each one is a process start
@@ -844,6 +848,58 @@ class ContextCloudZones:
             except OSError:
                 parts.append("-")
         return "|".join(parts)
+
+    def protected_files(self) -> Tuple[Optional[FrozenSet[str]], str]:
+        """(the project relative paths of the files that define protected code, why they are not known). A file is in
+        the set by the test `_file` makes before any lookup: its module, or a function or method the index says it
+        defines, is covered by a protected name. The set is read once per version of the index (`_index_signature`)
+        and of the zone document. It is (None, the reason) when the index or its program cannot be trusted (`why`) or
+        the index cannot be read, so a caller holds nothing it cannot ground. A path the index names outside the
+        project is left out, since nothing below the project can hold it."""
+        if self.why:
+            return None, self.why
+        signature = self._index_signature()
+        if signature.startswith("-"):
+            return None, f"no Context Cloud index at {self.index}"
+        key = (str(self.index), self.zones_sha, signature)
+        if key in _PROTECTED_FILES:
+            return _PROTECTED_FILES[key], ""
+        try:
+            files = self._read_protected_files()
+        except sqlite3.Error as exc:
+            return None, f"the index at {self.index} cannot be read ({type(exc).__name__})"
+        if len(_PROTECTED_FILES) >= _PROTECTED_FILES_KEPT:
+            _PROTECTED_FILES.clear()
+        _PROTECTED_FILES[key] = files
+        return files, ""
+
+    def _read_protected_files(self) -> FrozenSet[str]:
+        """The files `protected_files` names, read from the index. Raises sqlite3.Error when it cannot be read."""
+        last_error: Optional[Exception] = None
+        for immutable in (False, True):     # as `_index_rows`: a write protected index is read as immutable
+            try:
+                db = self._connect(immutable)
+                try:
+                    modules = list(db.execute("SELECT file, module FROM files WHERE tier = 'saved'"))
+                    defined = list(db.execute("SELECT file, symbol FROM symbols WHERE tier = 'saved' AND symbol_kind IN"
+                                              " ('function', 'method')"))
+                finally:
+                    db.close()
+                break
+            except sqlite3.Error as exc:
+                last_error = exc
+        else:
+            raise last_error if last_error else sqlite3.Error("the index cannot be read")
+        covered = {file for file, module in modules if isinstance(module, str) and _covered(module, self.protected)}
+        covered |= {file for file, name in defined if isinstance(name, str) and _covered(name, self.protected)}
+        inside = set()
+        for file in covered:
+            if not isinstance(file, str) or not file or os.path.isabs(file):
+                continue
+            normal = os.path.normpath(file)
+            if normal != ".." and not normal.startswith("../") and normal != ".":
+                inside.add(normal)
+        return frozenset(inside)
 
     # --- the cache (a fact per file version, index version and zone file)
     def _cache_path(self) -> Path:
