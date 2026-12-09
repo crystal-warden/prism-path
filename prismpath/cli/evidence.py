@@ -85,6 +85,31 @@ def register(subparsers) -> None:
     evidence_parser.add_argument('--json', action='store_true', help='machine readable output')
     evidence_parser.set_defaults(func=evidence_cmd)
 
+    witness_parser = subparsers.add_parser(
+        'witness', help='Run an outside witness on a second machine: its own key, and a cosignature of every root '
+                        'that extends the last one it cosigned, so a cut or fork after it saw a root is visible')
+    witness_commands = witness_parser.add_subparsers(dest='witness_action', metavar='<action>')
+    witness_commands.required = True
+    w_init = witness_commands.add_parser('init', help='make a witness home with its own Ed25519 key and print its key id')
+    w_init.add_argument('--home', required=True, help='the witness home to make (never a deployment home)')
+    w_init.add_argument('--signer', nargs='+', required=True, metavar='INSTANCE_PUB',
+                        help='the instance public key(s) whose roots it cosigns (raw 32 bytes, instance.pub)')
+    w_init.add_argument('--key', default=None, metavar='PEM',
+                        help='use this Ed25519 key instead of a new one; refused when it is an instance or authority key')
+    w_init.set_defaults(func=witness_cmd)
+    w_serve = witness_commands.add_parser('serve', help='answer POST /witness/v1/cosign with a cosignature or a refusal')
+    w_serve.add_argument('--home', required=True, help='the witness home')
+    w_serve.add_argument('--listen', default='127.0.0.1:8740', metavar='HOST:PORT',
+                         help='the address to listen on (default 127.0.0.1:8740; port 0 picks one)')
+    w_serve.set_defaults(func=witness_cmd)
+    w_cosign = witness_commands.add_parser('cosign', help='answer a request read from a file, for a witness with no '
+                                                          'network')
+    w_cosign.add_argument('--home', required=True, help='the witness home')
+    w_cosign.add_argument('request', help='the request file (a run writes witness.request.json when it is unwitnessed)')
+    w_cosign.add_argument('--out', required=True,
+                          help='where to write the cosignature line, to append to the run\'s witness file')
+    w_cosign.set_defaults(func=witness_cmd)
+
     facet_parser = subparsers.add_parser(
         'facet', help='Facet telemetry: decision-preserving quantization, wire encoding, and stream decoding')
     facet_parser.add_argument('action', choices=['quantize', 'encode', 'decode'],
@@ -252,6 +277,43 @@ def ledger_cmd(args):
         return 0
     print('unknown ledger action: ' + str(action))
     return 2
+
+
+def witness_cmd(args) -> int:
+    """`prismpath witness init|serve|cosign`: the witness as its own party (`ledgers.witness_service`)."""
+    from pathlib import Path
+    from prismpath.ledgers import witness_service as ws
+    try:
+        if args.witness_action == 'init':
+            signers = []
+            for path in args.signer:
+                require_file(path)
+                signers.append(Path(path).read_bytes())
+            if args.key:
+                require_file(args.key)
+            made = ws.init(Path(args.home), signers, Path(args.key) if args.key else None)
+            print(json.dumps(made, indent=1))
+            return 0
+        if args.witness_action == 'cosign':
+            require_file(args.request)
+            out = ws.cosign_file(Path(args.home), Path(args.request), Path(args.out))
+            print(json.dumps(out, indent=1, sort_keys=True))
+            return 0 if 'cosignature' in out else 1
+        host, _, port = args.listen.rpartition(':')
+        if not port.isdigit():
+            raise CliError(f"--listen {args.listen}: expected HOST:PORT")
+        server = ws.serve(Path(args.home), (host or '127.0.0.1', int(port)))
+    except ws.WitnessError as error:
+        raise CliError(str(error)) from error
+    print(f"witness {server.witness.key.key_id} serving on http://{host or '127.0.0.1'}:{server.server_address[1]}",
+          flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
 
 
 def _load_telemetry():

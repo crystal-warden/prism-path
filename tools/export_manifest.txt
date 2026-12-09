@@ -454,6 +454,7 @@ prismpath/ledgers/root_statement.py
 prismpath/ledgers/run_store.py
 prismpath/ledgers/signer_daemon.py
 prismpath/ledgers/witness.py
+prismpath/ledgers/witness_service.py
 prismpath/level_m.py
 prismpath/lint.py
 prismpath/llm_local.py

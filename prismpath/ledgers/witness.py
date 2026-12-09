@@ -38,6 +38,7 @@ a root, and no signature, anchor or witness can show what was never recorded.
 from __future__ import annotations
 
 import os
+import re
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from prismpath import canon
@@ -51,6 +52,8 @@ CORE_RUN_ROOT_FORMAT = "prismpath.core-run-root/2"       # core_evidence.ROOT_FO
 CORE_RUN_ROOT_DOMAIN = b"prismpath.core-run-root/2\x00"
 _BODY = ("format", "encoding", "statement_format", "statement_sha256", "log", "seq", "leaves", "root",
          "signer_key_id", "witness_key_id", "witness_public_key", "time_us")
+RUN = "run"                        # the one optional member: the governed run a core run root belongs to
+_RUN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 # Statuses a reader reports. A missing witness is never a failure unless the reader asks for one.
 WITNESSED = "witnessed"          # the last statement carries a cosignature under a pinned witness key
@@ -73,8 +76,14 @@ def witness_path_for(statements_path: str) -> str:
     return statements_path + ".witness.jsonl"
 
 
+def valid_run_name(name) -> bool:
+    """A run name a cosignature can carry: the run's directory name (`run_store.run_dir_name`)."""
+    return isinstance(name, str) and bool(_RUN_NAME.match(name)) and name not in (".", "..")
+
+
 def signed_bytes(cosignature: dict) -> bytes:
-    return SIGNING_DOMAIN + canon.canon2_bytes({key: cosignature[key] for key in _BODY})
+    body = _BODY + ((RUN,) if RUN in cosignature else ())
+    return SIGNING_DOMAIN + canon.canon2_bytes({key: cosignature[key] for key in body})
 
 
 def _hex(value, size: int) -> bool:
@@ -145,38 +154,52 @@ class Witness:
             raise ValueError(f"{self.state_path} is not a {STATE_FORMAT} file")
         return dict(doc["heads"])
 
-    def _save(self) -> None:
-        doc = {"format": STATE_FORMAT, canon.ENCODING_KEY: canon.CANON2, "heads": self.state}
+    def _save(self, state: Dict[str, dict]) -> None:
+        doc = {"format": STATE_FORMAT, canon.ENCODING_KEY: canon.CANON2, "heads": state}
         canon.atomic_write(self.state_path, canon.canon2_bytes(doc).decode("utf-8") + "\n")
 
     @staticmethod
-    def _head_key(statement: dict) -> str:
-        return f"{statement['key_id']}/{statement['format']}/{statement['log']}"
+    def _head_key(statement: dict, run: Optional[str] = None) -> str:
+        key = f"{statement['key_id']}/{statement['format']}/{statement['log']}"
+        return key if run is None else f"{key}/{run}"
 
-    def cosign(self, statement: dict, proof: Optional[List[str]] = None, time_us: Optional[int] = None) -> dict:
+    def cosign(self, statement: dict, proof: Optional[List[str]] = None, time_us: Optional[int] = None,
+               run: Optional[str] = None) -> dict:
         """Check `statement` and cosign it, or raise Refused. `proof` is the RFC 6962 consistency proof from the
         last root this witness cosigned for the same signer and log to the new one (`root_statement.consistency_proof`);
-        it is needed only when the log grew."""
+        it is needed only when the log grew.
+
+        `run` names a governed run whose core run root is replaced at each seal (`run_store.Run.seal`). A named run
+        is held to the same rule as a chain: the witness keeps its last root under the signer and the name, and
+        cosigns a new root only when it has no fewer leaves and a consistency proof shows the old tree is a prefix
+        of the new one. The name is in the cosignature, so a reader checks it names the run it reads. A core run
+        root with no name is cosigned once per hash, as before. The new head is written to the state file before
+        the cosignature is returned, so a witness that stops after answering never forgets what it answered."""
         fmt, digest, seq = subject_of(statement)
+        if run is not None and (fmt != CORE_RUN_ROOT_FORMAT or not valid_run_name(run)):
+            raise Refused("bad_run", "a run name is a safe file name and goes only with a core run root")
         if statement["key_id"] not in self.signers:
             raise Refused("unpinned_signer", "the statement is signed by a key this witness does not accept")
         if not _statement_signature_ok(statement):
             raise Refused("bad_signature", "the statement's signature does not verify under the key it names")
-        head_key = self._head_key(statement)
+        head_key = self._head_key(statement, run)
         head = self.state.get(head_key)
-        if fmt == CORE_RUN_ROOT_FORMAT:
-            # A core run has one root statement and no chain: cosigned once, and the same hash again is the same answer.
+        if fmt == CORE_RUN_ROOT_FORMAT and run is None:
+            # A core run with no name has one root statement and no chain: cosigned once, and the same hash again is
+            # the same answer.
             seen = (head or {}).get("seen", [])
-            if digest not in seen:
-                self.state[head_key] = {"seen": sorted(seen + [digest])}
+            new_head = {"seen": seen if digest in seen else sorted(seen + [digest])}
         else:
             if head is not None:
-                if seq == head["seq"] and digest != head["statement_sha256"]:
-                    raise Refused("fork", f"a second statement at seq {seq}: the log was forked")
-                if seq <= head["seq"] and digest != head["statement_sha256"]:
-                    raise Refused("stale", f"seq {seq} is not after seq {head['seq']}, the last cosigned")
-                if seq == head["seq"] + 1 and statement["prev"] != head["statement_sha256"]:
-                    raise Refused("chain_broken", "the statement does not name the last cosigned statement as prev")
+                if fmt == rs.STATEMENT_FORMAT:
+                    if seq == head["seq"] and digest != head["statement_sha256"]:
+                        raise Refused("fork", f"a second statement at seq {seq}: the log was forked")
+                    if seq <= head["seq"] and digest != head["statement_sha256"]:
+                        raise Refused("stale", f"seq {seq} is not after seq {head['seq']}, the last cosigned")
+                    if seq == head["seq"] + 1 and statement["prev"] != head["statement_sha256"]:
+                        raise Refused("chain_broken", "the statement does not name the last cosigned statement as prev")
+                elif statement["leaves"] == head["leaves"] and digest != head["statement_sha256"]:
+                    raise Refused("fork", f"a second root statement over the run's {head['leaves']} leaves")
                 if statement["leaves"] < head["leaves"]:
                     raise Refused("truncated", f"{statement['leaves']} leaves after {head['leaves']} were cosigned")
                 if statement["leaves"] == head["leaves"] and statement["root"] != head["root"]:
@@ -184,15 +207,20 @@ class Witness:
                 if statement["leaves"] > head["leaves"] and head["leaves"] > 0 and not rs.verify_consistency(
                         head["leaves"], statement["leaves"], head["root"], statement["root"], proof or []):
                     raise Refused("inconsistent", "the new root does not extend the last cosigned root")
-            self.state[head_key] = {"seq": seq, "leaves": statement["leaves"], "root": statement["root"],
-                                    "statement_sha256": digest}
+            new_head = {"seq": seq, "leaves": statement["leaves"], "root": statement["root"],
+                        "statement_sha256": digest}
         cosignature = {"format": FORMAT, canon.ENCODING_KEY: canon.CANON2, "statement_format": fmt,
                        "statement_sha256": digest, "log": statement["log"], "seq": seq,
                        "leaves": statement["leaves"], "root": statement["root"], "signer_key_id": statement["key_id"],
                        "witness_key_id": self.key.key_id, "witness_public_key": self.key.public_raw.hex(),
                        "time_us": int(time_us) if time_us is not None else rs.now_us()}
+        if run is not None:
+            cosignature[RUN] = run
         cosignature["sig"] = self.key.sign(signed_bytes(cosignature)).hex()
-        self._save()
+        state = dict(self.state)
+        state[head_key] = new_head
+        self._save(state)                  # durable before anyone sees the cosignature
+        self.state = state
         return cosignature
 
 
@@ -229,8 +257,11 @@ def read(path: str) -> Tuple[List[dict], List[dict]]:
 
 def cosignature_problem(cosignature: dict) -> Optional[str]:
     """Why a cosignature is not well formed or does not verify under the key it carries, or None."""
-    if not isinstance(cosignature, dict) or set(cosignature) != set(_BODY) | {"sig"} or cosignature["format"] != FORMAT \
-            or cosignature["encoding"] != canon.CANON2:
+    if not isinstance(cosignature, dict) or set(cosignature) - {RUN} != set(_BODY) | {"sig"} \
+            or cosignature["format"] != FORMAT or cosignature["encoding"] != canon.CANON2:
+        return "bad_cosignature"
+    if RUN in cosignature and (not valid_run_name(cosignature[RUN])
+                               or cosignature["statement_format"] != CORE_RUN_ROOT_FORMAT):
         return "bad_cosignature"
     if not _hex(cosignature["witness_public_key"], 32) or not _hex(cosignature["sig"], 64) \
             or not _hex(cosignature["statement_sha256"], 32):
@@ -299,3 +330,57 @@ def verify(statements: List[dict], cosignatures: List[dict], pinned_witnesses: I
     return {"status": status, "witnesses": witnesses, "witnessed_statements": witnessed_upto + 1,
             "statements": len(statements), "unwitnessed_tail": len(statements) - witnessed_upto - 1,
             "findings": findings}
+
+
+def verify_run(statement: dict, leaves: List[str], run: str, cosignatures: List[dict],
+               pinned_witnesses: Iterable[bytes], read_findings: Iterable[dict] = ()) -> dict:
+    """Check the cosignatures of a governed run, whose one root statement is replaced at each seal.
+
+    `statement` is the run's root statement as it stands, `leaves` the leaf hashes of every receipt it covers (which
+    the caller has already checked against the statement's root) and `run` the run's name. A cosignature under a
+    pinned witness key is read in one of three ways. One that names this statement says the witness saw the run as
+    it is. One that names an earlier root says the witness saw the run when it held fewer receipts; that is
+    consistent only when its root is the Merkle root of the first that many leaves here, and a finding otherwise
+    (the run was cut or rewritten after the witness saw it). One that names another run is a finding. The status is
+    `witnessed` when a cosignature naming this run's name covers this statement, `unwitnessed` when none does, and
+    `invalid` on any finding. A cosignature with no run name proves nothing about which run it was for, so it never
+    makes a run witnessed, but one that contradicts the receipts is still a finding."""
+    pinned = {rs.key_id_of(raw) for raw in pinned_witnesses}
+    findings = list(read_findings)
+    try:
+        fmt, digest, _seq = subject_of(statement)
+    except (Refused, canon.CanonicalError):
+        return {"status": INVALID, "witnesses": [], "findings": findings + [{"finding": "bad_statement"}]}
+    current = False
+    witnesses: List[str] = []
+    for line, cosignature in enumerate(cosignatures):
+        problem = cosignature_problem(cosignature)
+        if problem:
+            findings.append({"finding": problem, "cosignature": line})
+            continue
+        if cosignature["witness_key_id"] not in pinned:
+            continue                       # a witness the reader does not trust says nothing either way
+        named = cosignature.get(RUN)
+        if named is not None and named != run:
+            findings.append({"finding": "other_run", "cosignature": line, "run": named})
+            continue
+        if cosignature["signer_key_id"] != statement["key_id"] or cosignature["statement_format"] != fmt \
+                or cosignature["log"] != statement["log"]:
+            findings.append({"finding": "cosignature_mismatch", "cosignature": line})
+            continue
+        if cosignature["statement_sha256"] == digest:
+            if (cosignature["leaves"], cosignature["root"]) != (statement["leaves"], statement["root"]):
+                findings.append({"finding": "cosignature_mismatch", "cosignature": line})
+                continue
+            current = current or named is not None
+        elif not (cosignature["leaves"] < len(leaves) and rs.merkle_root(leaves[:cosignature["leaves"]])
+                  == cosignature["root"]):
+            # the witness saw a root this run's receipts do not begin with: a cut, or another story told after
+            findings.append({"finding": "statement_missing", "cosignature": line,
+                             "leaves": cosignature["leaves"], "run_leaves": len(leaves)})
+            continue
+        fp = rs.fingerprint(cosignature["witness_key_id"])
+        if fp not in witnesses:
+            witnesses.append(fp)
+    status = INVALID if findings else WITNESSED if current else UNWITNESSED
+    return {"status": status, "witnesses": witnesses, "findings": findings}
