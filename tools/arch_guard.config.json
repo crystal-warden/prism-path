@@ -301,6 +301,7 @@
       "agent/sandbox_hook.py",
       "agent/session_state.py",
       "agent/target.py",
+      "agent/zone_hold.py",
       "agent/zones.py",
       "calibrate.py",
       "centroid.py",

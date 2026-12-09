@@ -632,6 +632,24 @@ def deny_answer(detail: str, name: str = HOOK_ERROR) -> Dict[str, Any]:
                                     f"No receipt was written for it."}}
 
 
+def ask_for_linked(answer: Dict[str, Any], hold) -> Dict[str, Any]:
+    """The hook's answer turned into a question to the person when a protected file is a link a hold by path does
+    not cover (zone_hold.py), so such a shell command never runs silently. The cause names each such file and why,
+    and a question the policy already asked keeps its own reason after it. The receipt placeholder stays for
+    `fill_receipt`."""
+    from prismpath.agent import claude_code, zone_hold
+    output = dict(answer["hookSpecificOutput"])
+    code = _cause_code(zone_hold.LINK_CAUSE)
+    cause = f"{code} {zone_hold.LINK_CAUSE}" if code is not None else zone_hold.LINK_CAUSE
+    reason = (f"PrismPath asks you to decide this call: cause {cause} ({hold.link_detail()}). The sandbox cannot keep a "
+              f"shell command from changing these protected files. Receipt {claude_code.RECEIPT_PLACEHOLDER}. If you "
+              "approve it, it runs inside the PrismPath sandbox with the other protected files held.")
+    if output.get("permissionDecision") == "ask" and output.get("permissionDecisionReason"):
+        reason += " " + output["permissionDecisionReason"]
+    output.update(permissionDecision="ask", permissionDecisionReason=reason)
+    return {"hookSpecificOutput": output}
+
+
 def receipt_id(session: str, index: int) -> str:
     return f"{index} of session {session}"
 
@@ -935,7 +953,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
         if mismatch:
             raise AgentError(mismatch)          # a deny with the hook-error cause and the fix, not a bare cause 37
         from prismpath.agent import run as run_module, session_state, zones as zone_module
-        from prismpath.agent import sandbox_hook
+        from prismpath.agent import sandbox_hook, zone_hold
         from prismpath.onion.governor import Governor, Proposal
         # A policy that reads the session's history decides against the receipts the session holds when the decision
         # is made, and the append names that count: a receipt appended meanwhile (a parallel tool call) means the
@@ -960,13 +978,23 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                 from prismpath.agent import dist_kind as agent_home
                 profile = sandbox_hook.sandbox_profile_for_call(data, home, policy.image, nested,
                                                                 floor=agent_home.floor_image(home))
-            made.update(result=result, profile=profile, points=points)
+            hold = None
+            if profile is not None:
+                # the owner's protected files are held read only for the command, whatever it is (zone_hold.py)
+                hold = zone_hold.plan(points[-1] if points else None, result.workspace)
+                if zone_hold.held_text_size(hold.held) > zone_hold.MAX_HELD_TEXT:
+                    raise sandbox_hook.SandboxRefused(
+                        f"the owner's zone protects {len(hold.held)} files and directories, more than a shell command "
+                        "can name to the per call sandbox, so the command was not run; protect whole modules or "
+                        "packages so they are held as directories")
+            made.update(result=result, profile=profile, points=points, hold=hold)
             return Proposal(policy.reading_bytes(result.reading), result.decision, run_module.Extras(
                 sandbox_profile=profile.hash() if profile is not None else None,
                 sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
                 tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None,
                 engine_disagreements=result.engine_disagreements or None, zone_unknown=result.zone_unknown or None,
-                zone_questions=result.zone_questions, zone_contracts=result.zone_contracts or None))
+                zone_questions=result.zone_questions, zone_contracts=result.zone_contracts or None,
+                zone_hold=hold.record() if hold is not None else None))
         governor = Governor(policy, lambda: store.open(session, policy.image), attempts=STATE_ATTEMPTS)
         try:
             outcome = governor.govern(propose, state=(lambda: session_state.read(store, session, launch or ()))
@@ -976,6 +1004,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
         if outcome.failure is not None:
             raise outcome.error if outcome.error is not None else AgentError(outcome.failure)
         result, profile, points, index, run = made["result"], made["profile"], made["points"], outcome.receipt, governor.journal
+        hold = made["hold"]
         answer = result.answer
         from prismpath.agent import dist_kind as agent_home
         agent_home.note(home, result.reading)           # the decision made, for a following home's heartbeat (H5)
@@ -992,8 +1021,10 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             updated = sandbox_hook.sandbox_input(data, result.workspace, profile, observe=observe,
                                                  python=nested.python if nested else None, runner=nested.runner if nested else None,
                                                  backend=nested.backend if nested else "bwrap",
-                                                 control_paths=extra_controls)
+                                                 control_paths=extra_controls, held=hold.held)
             answer = claude_code.hook_answer(result.decision, updated)
+            if hold.linked:
+                answer = ask_for_linked(answer, hold)
         answer = claude_code.fill_receipt(answer, receipt_id(session, index))
         return answer
     except BaseException as exc:  # noqa: BLE001 - fail closed on everything, never allow

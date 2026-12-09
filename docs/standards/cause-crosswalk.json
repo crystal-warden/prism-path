@@ -3675,6 +3675,37 @@
     "rationale": "Withholds autonomous changes to files reaching a contract statement the owner signed about protected code (or whose effect on one is unknown) until a person reviews them, enforcing access control (AC-3), least privilege (AC-6) and change review gating (CM-3).",
     "does_not_satisfy": "Enforces the pause at the agent hook against the owner's signed zone contract only; approver authentication, formal change impact analysis and organizational change boards (CM-3) remain the deployer's."
    }
+  },
+  "175": {
+   "name": "agent:zone-link-asked",
+   "class": "routing",
+   "kind": "security-control",
+   "owasp_asi": {
+    "ids": [
+     "ASI02"
+    ],
+    "rationale": "A shell command the agent runs while a protected file is a link the sandbox cannot hold by its path waits for the person, so a tool call cannot rewrite protected code through another name without being seen."
+   },
+   "mitre_atlas": {
+    "ids": [
+     "AML.T0053"
+    ],
+    "rationale": "An agent tool call that could change the owner's protected code through a symbolic or hard link the per call sandbox does not hold."
+   },
+   "cwe": {
+    "ids": [
+     "CWE-59"
+    ],
+    "rationale": "The weakness this cause answers: a hold by path that a link would walk around, so the command is asked about instead of run with the link unheld."
+   },
+   "nist_800_53_r5": {
+    "ids": [
+     "ac-3",
+     "cm-5"
+    ],
+    "rationale": "Withholds a shell command that could change protected code through a link the sandbox cannot hold until a person reviews it, enforcing access control (AC-3) and access restrictions for change (CM-5).",
+    "does_not_satisfy": "Pauses only shell commands the hook rewrites; processes started without a tool call, approver authentication and the removal of the link remain the deployer's."
+   }
   }
  }
 }

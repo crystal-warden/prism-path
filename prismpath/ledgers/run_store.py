@@ -217,6 +217,24 @@ def _valid_zone_contracts(items: Any) -> bool:
     return True
 
 
+def _count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _valid_zone_hold(item: Any) -> bool:
+    """`zone_hold`: `{"state": "held", "protected", "held", "linked"}` with two counts and a sorted list of paths, or
+    `{"state": "unknown", "why"}` with a text."""
+    if not isinstance(item, dict):
+        return False
+    if item.get("state") == "unknown":
+        return set(item) == {"state", "why"} and isinstance(item["why"], str) and 0 < len(item["why"]) <= 300
+    if item.get("state") != "held" or set(item) != {"state", "protected", "held", "linked"}:
+        return False
+    linked = item["linked"]
+    return (_count(item["protected"]) and _count(item["held"]) and isinstance(linked, list) and len(linked) <= 16
+            and all(isinstance(path, str) and path for path in linked) and linked == sorted(linked))
+
+
 def _valid_zone_unknown(items: Any) -> bool:
     if not isinstance(items, list) or not items:
         return False
@@ -254,6 +272,9 @@ class Extras:
     point read `zone_reach` `unknown`: each reason from the point's closed list with the question (function name and
     direction) that caused it. `zone_questions` records, for a call the zone point read `none` for, how many questions
     it put to Context Cloud, so an audit can tell a `none` that asked forty things from one that asked two.
+    `zone_hold` records, for a shell command the hook rewrote while a zone is declared, what the per call sandbox
+    held of the owner's protected files (prismpath/agent/zone_hold.py): how many the zone protects, how many paths were
+    held and which protected files are links a hold by path does not cover, or that the set was not known and why.
     `zone_contracts` records, for a zone file that holds a contract, each statement's state on that call (`holds`,
     `broken`, `unchecked`, `unbound` or `unknown`), whether an answer used it, whether the change breaks it, and the
     witness or reason (`what`). `broker` records, for a gateway request under a policy that reads `agent`, the agent,
@@ -271,10 +292,11 @@ class Extras:
     zone_questions: Optional[int] = None
     zone_contracts: Optional[tuple] = None
     broker: Optional[Dict[str, Any]] = None
+    zone_hold: Optional[Dict[str, Any]] = None
 
     #: the keys a journal line may hold beside `i`, `reading` and `receipt`
     KEYS = ("sandbox", "tool_use_id", "grant", *BOUND_DIGESTS, "uncovered", "engine_disagreements", "zone_unknown",
-            "zone_questions", "zone_contracts", "broker")
+            "zone_questions", "zone_contracts", "broker", "zone_hold")
 
     def apply(self, entry: Dict[str, Any]) -> None:
         """Add the given extras to the journal line `entry`."""
@@ -306,6 +328,8 @@ class Extras:
                                        for item in self.zone_contracts]
         if self.broker is not None:
             entry["broker"] = dict(self.broker)
+        if self.zone_hold is not None:
+            entry["zone_hold"] = dict(self.zone_hold)
 
     @staticmethod
     def valid(entry: Dict[str, Any]) -> bool:
@@ -341,6 +365,8 @@ class Extras:
         if "zone_contracts" in entry and not _valid_zone_contracts(entry["zone_contracts"]):
             return False
         if "broker" in entry and not _valid_broker(entry["broker"]):
+            return False
+        if "zone_hold" in entry and not _valid_zone_hold(entry["zone_hold"]):
             return False
         return True
 

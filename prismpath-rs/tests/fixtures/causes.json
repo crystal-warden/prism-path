@@ -1,7 +1,7 @@
 {
  "version": 1,
  "comment": "FROZEN. The cause registry of prismpath.kernel.causes: every row, its hash, the engine stop mapping and the lookups a consumer must answer. prismpath-rs/src/causes.rs is generated from the same registry and prismpath-rs/tests/test_causes.rs replays this file. Appending a row regenerates it.",
- "registry_sha256": "f17b30d9f5b967884f2d84e33320188dbe45a960dd170bbf8d1e4aaf73ba9501",
+ "registry_sha256": "f268b547604f44ab051ce670c7c94353aadd886c6ac1adea81dbdc5f87716aba",
  "registry": [
   {
    "code": 1,
@@ -830,6 +830,12 @@
    "name": "agent:zone-contract-asked",
    "class": "routing",
    "description": "an agent call that would change a file and would break a contract statement the owner signed in the zone file beside the protected names and Context Cloud found to hold (zone_contract breaks), or whose effect on one the zone information point cannot read (zone_contract unknown), with none of the earlier refusals holding, under every starter policy; escalated and not run"
+  },
+  {
+   "code": 175,
+   "name": "agent:zone-link-asked",
+   "class": "routing",
+   "description": "an agent shell command run while a file the owner's zone protects is a symbolic link, goes through a linked directory or has another hard link, so the per call sandbox cannot hold it read only by its path; escalated and not run, and run with the other protected files held if the person approves"
   }
  ],
  "engine_stop_to_cause": {

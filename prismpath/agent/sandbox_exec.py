@@ -49,7 +49,7 @@ from typing import List, Optional, Sequence, Tuple
 if __name__ == "__main__":      # run by path under `python -I`, which puts nothing on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from prismpath.agent import controls, landlock                           # noqa: E402
+from prismpath.agent import controls, landlock, zone_hold                # noqa: E402
 from prismpath.agent.landlock import LandlockSandbox, landlock_refusal, run_landlock     # noqa: E402,F401 - the Landlock backend, named here as before
 from prismpath.agent.profile import Profile, ProfileError      # noqa: E402
 from prismpath.onion.bwrap import BwrapLine, empty_env          # noqa: E402
@@ -315,6 +315,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="bwrap, landlock, or auto (bubblewrap, then Landlock where bubblewrap cannot start)")
     parser.add_argument("--control-path", action="append", default=[],
                         help="a further path below the workspace held read only, as the hook names it (the zone index)")
+    parser.add_argument("--zone-hold", action="append", default=[],
+                        help="a workspace relative file (or directory, slash ended) the owner's zone protects, held read only")
     parser.add_argument("--observe-socket", default=None, help="the decider's unix socket, for a runner inside the agent sandbox")
     for flag in ("run", "session", "receipt", "image", "profile"):    # observe.py: bind what the command shows to its receipt
         parser.add_argument(f"--observe-{flag}", default=None)
@@ -330,15 +332,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         rel = os.path.relpath(os.path.realpath(os.path.join(workspace, args.cwd)), workspace)
         if rel == ".." or rel.startswith("../"):
             raise ValueError("the working directory is outside the workspace")
+        held = zone_hold.control_paths(workspace, args.zone_hold)
         done = run_backend(args.backend, args.command, Path(workspace), profile, stdin=b"", mount=workspace,
                            cwd="" if rel == "." else rel, proxy_socket=args.proxy_socket,
-                           control_paths=args.control_path)
+                           control_paths=[*args.control_path, *held])
     except (SandboxUnavailable, ValueError, KeyError, TypeError, ProfileError) as exc:
         sys.stderr.write(f"PrismPath did not run this command: the sandbox could not be set up ({exc})\n")
         return 126
     sys.stdout.buffer.write(done.stdout)
     sys.stdout.buffer.flush()
     sys.stderr.buffer.write(done.stderr)
+    note = zone_hold.failure_note(args.zone_hold, done.stderr, done.returncode)
+    if note:        # a hold refused the command, and the agent, the person and the observation are told which file
+        sys.stderr.buffer.write(note)
+        done = dataclasses.replace(done, stderr=done.stderr + note)
+    sys.stderr.flush()
     _observe(args, done)
     if done.timed_out:
         sys.stderr.write(f"PrismPath stopped this command after {profile.timeout_s} seconds\n")
