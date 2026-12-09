@@ -1306,7 +1306,8 @@ def _choose_disposition(
         outcome = rec.owner_outcome
         if outcome is not None and outcome.get("outcome") in ("ran", "failed"):
             remarks = (
-                f"Owner approved escalated call (receipt {rec.index}, cause={rec.cause}, "
+                f"Agent side reported outcome for escalated call, not verified as owner approval "
+                f"(receipt {rec.index}, cause={rec.cause}, "
                 f"outcome={outcome['outcome']}, source={outcome.get('source', 'unknown')}"
                 + (f", tool_use_id={rec.tool_use_id}" if rec.tool_use_id else "")
                 + (f", outcome_sha256={outcome['sha256']}" if outcome.get("sha256") else "")
@@ -1782,8 +1783,8 @@ def export_records(
 def _exception_reference(ref_id: str) -> Dict[str, Any]:
     descriptions = {
         "prismpath-owner-approval": (
-            "PrismPath Owner Approval Record",
-            "Bound tool execution outcome recorded in outcomes.jsonl after an escalated prompt",
+            "PrismPath Agent Side Outcome Report",
+            "Bound outcome reported by the agent side in outcomes.jsonl after an escalated prompt, outside the signed root and not verified as owner approval",
         ),
         "prismpath-operator-answer": (
             "PrismPath Signed Operator Answer",
