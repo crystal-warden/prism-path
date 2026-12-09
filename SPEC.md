@@ -598,7 +598,11 @@ create a new tool configuration file inside the sandbox, which is a stated limit
 `target/`) are control files for a direct Write or Edit of a file inside them so an agent cannot hand edit an
 installed package or a script in `node_modules/.bin`, while a shell command such as a package manager installing into
 them through the per call sandbox stays allowed; this limit means the hook stops direct file edits inside dependency
-trees rather than package manager writes from a shell command. Every path inside the PrismPath home (including `authority.key`, `instance.key` and any private key
+trees rather than package manager writes from a shell command. Every path inside a git directory (`.git/`, including
+linked worktree and submodule git directories under `.git/worktrees/*/` and `.git/modules/*/`) is a control path for
+direct file tool writes and edits, so file tools cannot write inside a git directory. A shell command the hook allowed
+can still write ordinary refs through git inside the per call sandbox, so the owner's next push carries what such a
+command committed, which is a stated limit. Every path inside the PrismPath home (including `authority.key`, `instance.key` and any private key
 file the home holds, and hard links to them) is also treated as outside the workspace, so reads of key material and
 writes into the home are refused even if the home lies inside the workspace. The PrismPath home and the hook's own
 code must stay outside the workspace: `prismpath agent init` refuses to create a home or install a hook pointing at
