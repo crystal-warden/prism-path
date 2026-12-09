@@ -390,6 +390,10 @@ The Policy has limits of its own. A floor receipt and an operator answer cite th
 set and not a release, so no Policy is emitted for it and those methods resolve to no Policy document. No control
 catalog or guidance catalog exists, so the Policy imports none and names no risks and no retention.
 
+Every document states `gemara-version` 1.1.0, the specification version the pinned Gemara schema commit's own examples
+declare. The repository's VERSION file is its build version and not that. A test reads the examples of the pinned
+schemas and fails when they declare another version, so the two cannot drift apart unseen.
+
 Gemara marks its EnforcementLog schema as experimental upstream, so its field layout may change in future
 Gemara releases. Because core decision receipts do not carry a per decision clock, the exporter uses the
 signed root statement timestamp on a sealed run or an explicit timestamp flag rather than inventing a time.

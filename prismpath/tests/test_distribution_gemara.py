@@ -1056,7 +1056,8 @@ def _cue_vet(cue_bin: str, schemas_dir: str, definition: str, path: Path) -> sub
     )
 
 
-def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
+def _gemara_tools() -> Tuple[str, str]:
+    """(the cue binary, the pinned Gemara schema checkout), or a skip, or a failure when PRISMPATH_REQUIRE_GEMARA is set."""
     cue_bin = os.environ.get("GEMARA_CUE")
     schemas_dir = os.environ.get("GEMARA_SCHEMAS")
     missing = None
@@ -1070,6 +1071,26 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         if os.environ.get("PRISMPATH_REQUIRE_GEMARA"):
             pytest.fail(f"PRISMPATH_REQUIRE_GEMARA is set and {missing}")
         pytest.skip(missing)
+    return str(cue_bin), str(schemas_dir)
+
+
+def test_the_stated_gemara_version_is_the_one_the_pinned_schemas_examples_declare():
+    # The schema repository's VERSION file is its build version. The specification version an artifact declares is
+    # what its own examples write, so the exporter's GEMARA_VERSION is held to those, and a pinned commit that moves
+    # them fails here rather than drifting silently.
+    import re as regex
+    _cue_bin, schemas_dir = _gemara_tools()
+    declared = {}
+    for path in sorted((Path(schemas_dir) / "examples").rglob("*")):
+        if path.suffix in (".yaml", ".yml", ".json"):
+            for found in regex.findall(r'"?gemara-version"?\s*:\s*"([^"]+)"', path.read_text(encoding="utf-8")):
+                declared.setdefault(found, []).append(path.name)
+    assert declared, "the pinned schemas hold no example that declares a gemara-version"
+    assert set(declared) == {gemara.GEMARA_VERSION}, declared
+
+
+def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
+    cue_bin, schemas_dir = _gemara_tools()
 
     out_dir = tmp_path / "vet"
     out_dir.mkdir()
