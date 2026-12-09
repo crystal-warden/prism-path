@@ -1598,6 +1598,7 @@ class Pep:
                 pass
         self.audit.append("distribution", "reconciling", {"error": str(error), "withdrawn": self.reconciling["withdrawn"],
                                                          "result": "reconciling"})
+        self._drain_adapter_unable()
         if floor_before is not None and not self.reconciling["withdrawn"]:
             held_floor = self.floor_set()
             meta = next(iter(held_floor.envelopes.values())).meta if held_floor and held_floor.envelopes else {}
@@ -1967,8 +1968,13 @@ class Pep:
             return
         if not hasattr(self.adapter, "floor_unable_events"):
             return
-        for rule, reason, purpose in self.adapter.floor_unable_events():
-            self._record_floor_unable(rule, reason, purpose)
+        for event in self.adapter.floor_unable_events():
+            if isinstance(event, dict):
+                self._record_floor_unable(str(event.get("rule") or "floor"), str(event.get("reason") or "save_failed"),
+                                          event.get("purpose"))
+            else:
+                rule, reason, purpose = event
+                self._record_floor_unable(rule, reason, purpose)
 
     def _floor_answer(self, held: "install.HeldSet", request: Dict[str, Any]) -> Optional[dict]:
         """Ask the action floor and return its decision when it answers, or None when silent or unable."""

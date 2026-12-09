@@ -16,11 +16,6 @@
   ],
   "decides_outside_onion": [],
   "decision_flow": [
-    "agent/dist_kind.py :: ask_floor :: appends a receipt #1",
-    "agent/dist_kind.py :: ask_floor :: appends a receipt #2",
-    "agent/dist_kind.py :: ask_floor :: decides #1",
-    "agent/dist_kind.py :: ask_floor :: decides #2",
-    "agent/dist_kind.py :: ask_floor :: writes a file #1",
     "agent/profile.py :: allow_set :: acts with no receipt #1",
     "agent/profile.py :: allow_set :: decides #1",
     "agent/profile.py :: needs_all :: acts with no receipt #1",

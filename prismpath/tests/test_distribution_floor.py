@@ -1385,6 +1385,7 @@ def test_case_345_the_sealing_tool_and_the_controller_hold_a_pair_s_floor_to_its
     from cryptography.hazmat.primitives import serialization as ser
     from prismpath import cli
     from prismpath.distribution.controller import Controller
+    from prismpath.kernel import canon2
     point = _bounded(MeshFloor, tmp_path, "pep", image(5))
     for name in KEYS[:2]:
         (tmp_path / f"{name}.pem").write_bytes(GEN.test_key(name).private_bytes(
@@ -1492,3 +1493,213 @@ def test_case_345_a_pair_whole_while_the_ceiling_is_lost_restores_it(make, signe
         assert ("refused", unsigned, CEILING) in made and ("refused", unsigned, FLOOR) in made, made
         assert point.pep.installed.ceiling_lost and point.pep.installed.staged == {}
         assert _bounds_held(point.pep) == (old[0], None)
+
+
+# ------------------------------------------------------------------ floor voice and ceiling ledger
+
+INDEP_TABLE = table("cmd == 3 and p >= 2 and p <= 5 and w == 1")
+
+
+@pytest.mark.parametrize("make", [HostFloor, MeshFloor], ids=["host", "mesh"])
+def test_floor_unable_stale_and_absent_independent_field(make, tmp_path):
+    """A matched action floor rule whose independent register is stale or absent leaves the release to decide,
+    records cause dist:floor-unable on the decision, increments the unable count, and emits event 15."""
+    point = _table_point(make, tmp_path, "pep")
+    point.send(_listed(point, 1, image(5), INDEP_TABLE))
+    point.send(_table_floor(point, INDEP_TABLE))
+    point.commit(image(5), 1)
+    point.pep.drain()
+    stale_request = {"regs": regs(3, 4, 1), "ages": {2: 31}}
+    stale_decision = point.pep.decide(lambda: "release", request=stale_request)
+    assert stale_decision["basis"] == "release"
+    assert stale_decision["floor_unable"]["cause"] == floor.UNABLE
+    assert stale_decision["floor_unable"]["code"] == 171
+    assert stale_decision["floor_unable"]["rule"] == "policy.ppt:0"
+    assert stale_decision["floor_unable"]["reason"] == floor.UNABLE_INDEPENDENT_STALE
+    assert stale_decision["floor_unable"]["purpose"] == "safe"
+    records = [_read(point, raw) for raw in point.pep.drain()]
+    assert any(record.event == "floor-unable" and record.cause == floor.UNABLE and record.install.unable == 1
+               for record in records)
+    point.clock.now += 60
+    absent_request = {"regs": regs(3, 4, 1), "ages": {}}
+    absent_decision = point.pep.decide(lambda: "release", request=absent_request)
+    assert absent_decision["basis"] == "release"
+    assert absent_decision["floor_unable"]["reason"] == floor.UNABLE_INDEPENDENT_STALE
+    assert point.pep.installed.record.unable == 2
+    records = [_read(point, raw) for raw in point.pep.drain()]
+    assert any(record.event == "floor-unable" and record.install.unable == 2 for record in records)
+
+
+def test_floor_unable_event_throttled_once_per_heartbeat_interval(tmp_path):
+    """Ten unable requests for one rule in one heartbeat interval emit one floor-unable event while counting all ten,
+    and the next interval emits a second event."""
+    point = _table_point(HostFloor, tmp_path, "pep")
+    point.send(_listed(point, 1, image(5), INDEP_TABLE))
+    point.send(_table_floor(point, INDEP_TABLE))
+    point.commit(image(5), 1)
+    point.pep.drain()
+    stale_request = {"regs": regs(3, 4, 1), "ages": {2: 31}}
+    for _ in range(10):
+        decision = point.pep.decide(lambda: "release", request=stale_request)
+        assert decision["floor_unable"]["cause"] == floor.UNABLE
+    records = [_read(point, raw) for raw in point.pep.drain()]
+    unable_events = [record for record in records if record.event == "floor-unable"]
+    assert len(unable_events) == 1
+    assert point.pep.installed.record.unable == 10
+    heartbeat = _read(point, point.pep.record("beat"))
+    assert heartbeat.install.unable == 10
+    point.clock.now += point.pep.heartbeat_interval
+    point.pep.decide(lambda: "release", request=stale_request)
+    next_events = [record for record in (_read(point, raw) for raw in point.pep.drain())
+                   if record.event == "floor-unable"]
+    assert len(next_events) == 1 and next_events[0].install.unable == 11
+
+
+def test_floor_unable_rate_spent_without_escalation(tmp_path):
+    """On a target without escalation, a matched floor rule whose override rate is spent records dist:floor-unable
+    with reason rate_spent, lets the release decide, and increments the unable count."""
+    point = _table_point(MeshFloor, tmp_path, "pep")
+    point.send(_listed(point, 1, image(5), GOOD_TABLE))
+    point.send(_table_floor(point, rate={"allows": 1, "window": 600}))
+    point.commit(image(5), 1)
+    point.pep.drain()
+    fresh_request = {"regs": regs(3, 4, 1), "ages": {2: 5}}
+    first = point.pep.decide(lambda: "release", request=fresh_request)
+    assert first["basis"] == "floor" and first["decision"] == "allow"
+    second = point.pep.decide(lambda: "release", request=fresh_request)
+    assert second["basis"] == "release"
+    assert second["floor_unable"]["cause"] == floor.UNABLE
+    assert second["floor_unable"]["reason"] == floor.UNABLE_RATE_SPENT
+    assert second["floor_unable"]["rule"] == "policy.ppt:0"
+    records = [_read(point, raw) for raw in point.pep.drain()]
+    assert any(record.event == "floor-unable" and record.install.unable == 1 for record in records)
+
+
+def test_floor_unable_save_failed_stays_fail_closed(tmp_path, monkeypatch):
+    """When saving the floor rate book fails, the floor does not fail open: without a release the call is refused,
+    with a release the release decides, and dist:floor-unable with reason save_failed is recorded."""
+    point = _table_point(HostFloor, tmp_path, "pep")
+    point.send(_listed(point, 1, image(5), GOOD_TABLE))
+    point.send(_table_floor(point, rate={"allows": 2, "window": 600}))
+    point.pep.drain()
+
+    def broken_save(self):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(floor.Book, "save", broken_save)
+    decision = point.pep.decide(lambda: "release", request={"regs": regs(3, 4, 1), "ages": {2: 5}})
+    assert decision["decision"] is None and decision["cause"] == "dist:policy-lapsed"
+    assert decision["floor_unable"]["cause"] == floor.UNABLE
+    assert decision["floor_unable"]["reason"] == floor.UNABLE_SAVE_FAILED
+    records = [_read(point, raw) for raw in point.pep.drain()]
+    assert any(record.event == "floor-unable" and record.install.unable == 1 for record in records)
+
+
+def test_floor_unable_zone_unknown_runtime_mismatch_and_escalation_timeout(tmp_path):
+    """Unknown zone_reach, a runtime holding a different floor while reconciling, and an escalation left unanswered
+    past 600 seconds each record dist:floor-unable and raise the unable count."""
+    point = _agent(tmp_path, "agent")
+    ceiling_policy = core(LIST, '-> allow: when tool == "read_file" and path_scope == "workspace"')
+    point.send(_set(point, CEILING, ceiling_policy))
+    point.send(_set(point, FLOOR, NARROW))
+    point.pep.drain()
+    unknown_zone_request = {"reading": {**ASK["reading"], "zone_reach": "unknown"}}
+    zone_decision = point.pep.decide(lambda: "release", request=unknown_zone_request)
+    assert zone_decision["decision"] is None and zone_decision["cause"] == "dist:policy-lapsed"
+    assert zone_decision["floor_unable"]["reason"] == floor.UNABLE_ZONE_UNKNOWN
+    assert point.pep.installed.record.unable == 1
+
+    # Simulate an unanswered escalation expiring after 600 seconds.
+    escalating = core('-> escalate agent:change-asked: when tool == "list_dir" and path_scope == "workspace"')
+    escalate_point = _agent(tmp_path, "escalate")
+    escalate_point.send(_set(escalate_point, CEILING, ceiling_policy))
+    escalate_point.send(_set(escalate_point, FLOOR, escalating, answer_rate={"allows": 2, "window": 600}))
+    escalate_point.pep.drain()
+    asked = escalate_point.pep.decide(lambda: "release", request=ASK)
+    assert asked["decision"] == "escalate"
+    escalate_point.clock.now += floor.ANSWER_LIFE + 1
+    escalate_point.pep.tick()
+    records = [_read(escalate_point, raw) for raw in escalate_point.pep.drain()]
+    assert any(record.event == "floor-unable" and record.install.unable == 1 for record in records)
+
+    # Simulate runtime floor mismatch while reconciling on a host PEP.
+    host = _bounded(HostFloor, tmp_path, "mismatch", image(5))
+    host.pep.reconciling = {"owed": "install-widened", "cause": None, "running": None, "running_fell": None,
+                            "withdrawn": False, "running_floor": "11" * 32}
+    host.pep.drain()
+    mismatch_decision = host.pep.decide(lambda: "release", request={"regs": regs(3, 4, 1), "ages": {2: 5}})
+    assert mismatch_decision["decision"] is None and mismatch_decision["cause"] == "dist:reconciling"
+    assert mismatch_decision["floor_unable"]["reason"] == floor.UNABLE_RUNTIME_MISMATCH
+    assert host.pep.installed.record.unable == 1
+
+
+def test_floor_rule_purpose_enforced_by_sealer_and_controller_and_carried_on_receipt(tmp_path):
+    """The sealing tool and controller refuse an action floor lacking a signed purpose for any rule with
+    dist:floor-broad, and floor receipts carry the matched rule purpose."""
+    from prismpath.distribution.controller import Controller
+    from prismpath.kernel import canon2
+    point = _bounded(HostFloor, tmp_path, "pep", image(5))
+    keys = [GEN.test_key(name) for name in KEYS[:2]]
+    with pytest.raises(Refused) as sealed_err:
+        install.seal_set(FLOOR, {"policy.ppt": GOOD_TABLE}, stream=STREAM, seq=2, target="host", signers=keys,
+                         widens=True, not_before=NOT_BEFORE, layout=LAYOUT,
+                         metas={"policy.ppt": {**GEN.image_meta(GOOD_TABLE), "command": 0}},
+                         purpose={})
+    assert sealed_err.value.cause == floor.BROAD
+
+    # Build a raw floor envelope without purpose in meta and confirm the controller refuses it.
+    unpurposed = point.install_set(FLOOR, {"policy.ppt": GOOD_TABLE}, 2, widens=True,
+                                   metas={"policy.ppt": {**GEN.image_meta(GOOD_TABLE), "command": 0}},
+                                   layout=LAYOUT, check=False, purpose=None)
+    controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=point.clock)
+    controller.add_anchor(point.anchor(), qualification=GEN.QUALIFICATION, layout=LAYOUT)
+    for sealed, body in _listed(point, 1, image(5), GOOD_TABLE):
+        controller.put(sealed, body)
+    with pytest.raises(Refused) as ctrl_err:
+        controller.put(*unpurposed[0])
+    assert ctrl_err.value.cause == floor.BROAD
+
+    # When a floor answers, its receipt carries the rule purpose.
+    point.commit(image(5), 1)
+    answered = point.pep.decide(lambda: "release", request={"regs": regs(3, 4, 1), "ages": {2: 5}})
+    assert answered["basis"] == "floor" and answered["purpose"] == "safe"
+    receipt_doc = canon2.loads(answered["receipt"])
+    assert receipt_doc["purpose"] == "safe"
+
+
+def test_ceiling_triggered_ledger_records_witness_without_state_record_leak(tmp_path):
+    """A ceiling refusal and a ceiling lapse each write a ceiling-triggered audit event with the stopped target,
+    ceiling set id, and witness, while state records report dist:above-ceiling with no witness."""
+    from prismpath.ledgers.audit_log import AuditLog
+    point = _agent(tmp_path, "agent")
+    ceiling_policy = core(LIST)
+    point.send(_set(point, CEILING, ceiling_policy))
+    point.send(_set(point, FLOOR, NARROW))
+    point.pep.drain()
+    wider_release = core(LIST, '-> allow: when tool == "read_file" and path_scope == "workspace"')
+    refused_raw = point.stage(wider_release, 1, widens=True)
+    refused_record = _read(point, refused_raw)
+    assert refused_record.event == "refused" and refused_record.cause == "dist:above-ceiling"
+    assert b"read_file" not in refused_raw
+    events = [event for event in AuditLog(str(point.state_dir / "dist" / "audit.log")).events
+              if event["action"] == "ceiling-triggered"]
+    assert len(events) == 1
+    trigger_data = events[0]["data"]
+    assert trigger_data["ceiling_set_id"] == point.pep.installed.ceiling.set_id
+    assert trigger_data["stopped"]["seq"] == 1
+    assert trigger_data["witness"]["reading"]["tool"] == "read_file"
+
+    # Now commit a release under the ceiling and tighten the ceiling so the active release lapses.
+    both_policy = core(LIST, '-> allow: when tool == "read_file" and path_scope == "workspace"')
+    assert point.send(_set(point, CEILING, both_policy, seq=2, widens=True,
+                           replaces=point.pep.installed.ceiling.policy_sha256))[-1].event == "install-widened"
+    assert _read(point, point.commit(both_policy, 2)).event == "committed"
+    assert point.pep.active is not None
+    point.pep.drain()
+    point.send(_set(point, CEILING, ceiling_policy, seq=3, widens=False,
+                    replaces=point.pep.installed.ceiling.policy_sha256))
+    lapsed = [_read(point, raw) for raw in point.pep.drain()]
+    assert any(record.event == "lapsed" and record.cause == "dist:above-ceiling" for record in lapsed)
+    events = [event for event in AuditLog(str(point.state_dir / "dist" / "audit.log")).events
+              if event["action"] == "ceiling-triggered"]
+    assert len(events) >= 2 and events[-1]["data"]["trigger"] == "lapse" and events[-1]["data"]["witness"] is not None

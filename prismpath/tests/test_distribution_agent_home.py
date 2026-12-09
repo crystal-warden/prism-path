@@ -922,3 +922,22 @@ def test_the_classifier_names_the_one_zone_a_change_reaches(tmp_path):
     assert of("b.py") == ("protected", ("unknown", ""))
     assert of("c.py") == ("protected", ("protected", ""))
     assert of("d.py") == ("none", ("none", ""))
+
+
+def test_agent_hook_reports_unable_floor_purpose_and_reason_only(tmp_path, monkeypatch):
+    """When an agent floor rule matches a call whose zone_reach is unknown, the hook refusal text names only the
+    rule purpose and reason, never the floor rule, and spools the unable event to the PEP."""
+    from prismpath.agent import classifier
+    home_dir, _floor, project = _floor_home(tmp_path, monkeypatch)
+    monkeypatch.setattr(classifier, "zone_of", lambda call, reading, config: ("unknown", ""))
+    data = {"session_id": "unable-session", "hook_event_name": "PreToolUse", "tool_name": "Read",
+            "tool_input": {"file_path": str(project / "a.txt")}, "cwd": str(project)}
+    answer = commands.hook(json.dumps(data).encode(), {"HOME": str(tmp_path), "CLAUDE_PROJECT_DIR": str(project)})
+    output = answer["hookSpecificOutput"]
+    assert output["permissionDecision"] == "deny"
+    reason_text = output["permissionDecisionReason"]
+    assert "purpose: safe" in reason_text
+    assert "zone_reach_unknown" in reason_text
+    assert "policy.core:0" not in reason_text
+    spooled = agent_home.take_floor_unable(home_dir)
+    assert len(spooled) == 1 and spooled[0]["reason"] == "zone_reach_unknown" and spooled[0]["purpose"] == "safe"

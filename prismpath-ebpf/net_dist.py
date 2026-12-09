@@ -272,6 +272,28 @@ class EdgeAdapter(Adapter):
                 return int(parts[1])
         return 0                                       # netstats prints only the nodes that counted
 
+    def floor_unable_events(self) -> list:
+        """Unable floor events recorded when the edge loader could not install the held floor."""
+        pending = list(getattr(self, "_unable_events", []))
+        self._unable_events = []
+        return pending
+
+    def _note_floor_load_unable(self) -> None:
+        """Log to journald and queue an unable floor count when the edge loader refuses a table carrying a floor."""
+        from prismpath.distribution import floor as floors, install
+        held = held_floor(self.home, self.install_copy, domain=install.domain_sha256(self))
+        meta = next(iter(held.envelopes.values())).meta if held is not None and held.envelopes else {}
+        rule_keys = (floors.floor_rules("xdp", "policy.core", held.bodies["policy.core"])
+                     if held is not None and "policy.core" in held.bodies else ())
+        first_rule = rule_keys[0] if rule_keys else "floor"
+        purpose = floors.rule_purpose(meta, first_rule)
+        floors.log_unable_warning("xdp", floors.UNABLE_RUNTIME_MISMATCH, purpose)
+        pending = getattr(self, "_unable_events", None)
+        if pending is None:
+            pending = []
+            self._unable_events = pending
+        pending.append((first_rule, floors.UNABLE_RUNTIME_MISMATCH, purpose))
+
     def loaded(self) -> Optional[dict]:
         """What the kernel holds by this edge's last load: {iface, sha256}, or None before the first."""
         try:
@@ -300,6 +322,8 @@ class EdgeAdapter(Adapter):
                 names.write_text(before)               # the names of the table the kernel kept, for netstats
             if seen is not None:                       # the kernel kept its table and its histogram
                 self._save_counts({"floor": counts["floor"], "seen": seen, "owed": owed})
+            if floor:
+                self._note_floor_load_unable()
             raise LoaderFailed(f"the loader refused the {action} table: {result.get('loader_output', '')}")
         self._save_counts({"floor": floor, "seen": 0, "owed": owed})     # the load zeroed the histogram
         canon.atomic_write_bytes(str(self.dir / "loaded.json"),
