@@ -156,11 +156,11 @@ def test_each_kind_is_checked_against_its_own_domain_and_the_rest_against_the_ag
     assert dict(gateway.categories) == {"method_class": reading.METHOD_CLASSES, "body_class": reading.BODY_CLASSES,
                                         "content_class": reading.CONTENT_CLASSES, "query": reading.QUERY_CLASSES,
                                         "grant": reading.GRANT_STATES}
-    assert not {"path_class", reading.WORKLOAD} & set(gateway.categories)      # the owner's classes, listed nowhere
+    assert not {"path_class", reading.WORKLOAD, reading.AGENT} & set(gateway.categories)   # the owner's, listed nowhere
     assert install.built_categories("xdp") == frozenset(profile.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
     assert install.built_categories("agent") == frozenset(profile.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
     from prismpath.gateway import reading
-    assert install.built_categories("gateway") == frozenset(reading.WORKLOAD_FIELDS)   # CL4: a ceiling may state `workload`
+    assert install.built_categories("gateway") == frozenset(reading.ALL_FIELDS)   # CL4: a ceiling may state `workload`, `agent`
 
 
 def test_the_registered_readers_and_comparators_are_the_kinds_own():

@@ -148,6 +148,8 @@ class DecisionRecord:
     held_at: Optional[str] = None
     # the receipt itself, as it was read, which the EvaluationLog carries inline as evidence
     receipt_doc: Optional[Dict[str, Any]] = None
+    # the journal line's `broker` extra: the agent, route class and secrets by name, never a secret's value
+    broker: Optional[Dict[str, Any]] = None
 
 
 def _prismpath_version() -> Optional[str]:
@@ -642,6 +644,7 @@ def _normalize_core_receipt(
                         and not isinstance(ex.get("zone_questions"), bool) else None),
         held_at=_holding_point(ex),
         receipt_doc=dict(receipt),
+        broker=dict(ex["broker"]) if isinstance(ex.get("broker"), Mapping) else None,
     )
 
 
@@ -1399,6 +1402,17 @@ def _method_for(rec: DecisionRecord, policy_ref_id: str) -> Dict[str, Any]:
     return method
 
 
+def _broker_summary(broker: Mapping[str, Any]) -> str:
+    """One line of a broker record: the agent, its attestation, the route class, each secret by name with its role,
+    and whether it was attached or why not. Never a value, which the record does not hold."""
+    bound = broker.get("bound") if isinstance(broker.get("bound"), list) else []
+    secrets = ", ".join(f"{one.get('secret')} for role {one.get('role')}" for one in bound if isinstance(one, Mapping))
+    outcome = "attached" if broker.get("attached") else f"not attached ({broker.get('refused') or 'none bound'})"
+    return (f"agent={broker.get('agent')} (check {broker.get('check')}, attestation "
+            f"{broker.get('attestation', 'none')}), route_class={broker.get('route_class')}, "
+            f"secrets=[{secrets}], {outcome}")
+
+
 def _reading_summary(reading: Mapping[str, Any]) -> str:
     if not reading:
         return "no decoded reading fields"
@@ -1510,6 +1524,15 @@ def _choose_disposition(
             [],
             f"Refused by policy ({rec.cause or 'uncoded refusal'})"
             + (f", cause code {rec.cause_code}" if rec.cause_code is not None else ""),
+        )
+
+    withheld = rec.broker.get("refused") if isinstance(rec.broker, Mapping) else None
+    if rec.decision_kind == "allow" and withheld is not None:
+        return (
+            "Enforced",
+            [],
+            f"Allowed by policy and refused at the gateway ({withheld}): the request needed a secret it was not "
+            f"given, so it was not sent to the service",
         )
 
     if rec.basis == "floor" and rec.decision_kind == "allow":
@@ -1729,6 +1752,25 @@ def export_records(
                 },
             })
 
+        if rec.broker is not None:
+            base_broker = _register_evidence({
+                "id": f"ev-broker-{rec.index}",
+                "type": "prismpath.broker",
+                "collected-at": action_start,
+                "description": (
+                    f"The agent, route class and secrets by name for receipt {rec.index}: "
+                    + _broker_summary(rec.broker)
+                ),
+                "payload": dict(rec.broker),
+                "source": {
+                    "reference-id": source_ref_id,
+                    "coordinate": rec.source_coordinate,
+                    "media-type": "application/json",
+                },
+            })
+        else:
+            base_broker = None
+
         point_assessments = _extract_point_assessments(rec)
         policy_result, policy_message = _policy_assessment_result(rec)
         policy_message = _marked(rec, policy_message)
@@ -1747,7 +1789,8 @@ def export_records(
         # rule that decided the call is cited once, as the action's enforcement method, and never as a plan.
 
         action_findings: List[Dict[str, Any]] = []
-        base_evidence = [receipt_ev] + ([reading_ev] if reading_ev is not None else [])
+        base_evidence = [receipt_ev] + ([reading_ev] if reading_ev is not None else []) \
+            + ([base_broker] if base_broker is not None else [])
 
         req_entry_id = f"receipt-{rec.index}:{method['entry-id']}"
         assess_log = {
@@ -1857,7 +1900,9 @@ def export_records(
         action_obj: Dict[str, Any] = {
             "disposition": disposition,
             "method": method,
-            "message": _marked(rec, f"Receipt {rec.index}: {disp_note} ({_reading_summary(rec.reading)}){ts_note}"),
+            "message": _marked(rec, f"Receipt {rec.index}: {disp_note} ({_reading_summary(rec.reading)})"
+                               + (f" [broker: {_broker_summary(rec.broker)}]" if rec.broker is not None else "")
+                               + ts_note),
             "start": action_start,
             "steps": _action_steps_for(rec),
             "justification": justification,

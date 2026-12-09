@@ -696,6 +696,13 @@ def test_a_journal_line_names_only_a_point_that_holds_escalations():
     assert Extras.valid({**line, "point": "mcp-proxy"})
     for other in ("hook", "gateway", "", 1, None):
         assert not Extras.valid({**line, "point": other})
+    # the gateway's broker record and the proxy's point mark are both extras a line may carry
+    broker = {"agent": "deployer", "attached": True, "bound": [{"header": "authorization", "role": "deploy",
+                                                                "secret": "admin_token"}],
+              "check": "ok", "route_class": "admin", "key": "0" * 64, "attestation": "none"}
+    assert Extras.valid({**line, "point": "mcp-proxy", "broker": broker})
+    assert not Extras.valid({**line, "point": "hook", "broker": broker})
+    assert not Extras.valid({**line, "point": "mcp-proxy", "broker": {**broker, "value": "x"}})
 
 
 def test_evidence_carries_the_receipt_inline_and_no_digest_it_cannot_back(tmp_path: Path):
