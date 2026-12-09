@@ -64,6 +64,7 @@
 #define PP_CAUSE_FLOOR_BROAD 167          /* dist:floor-broad */
 #define PP_CAUSE_ANSWER_UNBOUND 168       /* dist:answer-unbound */
 #define PP_CAUSE_SAVE_FAILED 170          /* dist:save-failed */
+#define PP_CAUSE_FLOOR_UNABLE 171         /* dist:floor-unable */
 #define PP_CAUSE_BOUNDS_MISSING 173       /* dist:bounds-missing */
 
 /* ------------------------------------------------------------------ bounds */
@@ -178,6 +179,7 @@ typedef struct {
     uint8_t envelope_id[32];        /* E3, the SHA-256 of the envelope bytes */
     /* IS1: the members of an install kind's `meta` every reader reads, the E9 scanner too. The rest it skips. */
     uint8_t as;                     /* PP_AS_* */
+    uint16_t rule_purpose;          /* two bits per floor rule: 0 none, 1 safe, 2 recover */
     int has_layout, has_command, has_rate, has_answer_rate;
     uint8_t layout[32];             /* AF10: the hash of the layout document of a table floor */
     int command;                    /* AF9: the register of the command field */
@@ -453,13 +455,21 @@ int pp_assembler_receive(pp_assembler *a, const uint8_t *frame, size_t len, uint
 #define PP_WIDENING_MAX (sizeof("{\"encoding\":\"canon/2\",\"format\":\"prismpath.dist-widening/1\",\"from\":[]}") - 1 + \
                          PP_WIDENING_HASHES * 67 - 1)
 #define PP_RECORD_PLAIN (148 + 64)            /* a state record with no Facet body and no extension (H1, H5) */
-#define PP_INSTALL_ENTRY 27                   /* H10: the type 3 entry of a PEP that holds an install record */
-#define PP_RECORD_MAX (PP_RECORD_PLAIN + 3 + PP_INSTALL_ENTRY) /* 242 bytes, a frame of 246 (B10) */
+#define PP_INSTALL_ENTRY 31                   /* install extension entry including the four byte unable count */
+#define PP_RECORD_MAX (PP_RECORD_PLAIN + 3 + PP_INSTALL_ENTRY) /* 246 bytes, a frame of 250 */
 
-/* H1 event and state codes, in the order of state_record.EVENTS and STATES. */
+/* Event and state codes in the order of state_record.EVENTS and STATES. */
 enum { PP_EV_BEAT, PP_EV_STAGED, PP_EV_REFUSED, PP_EV_COMMITTED, PP_EV_ABORTED, PP_EV_TRUST_APPLIED, PP_EV_LAPSED,
        PP_EV_ROLLED_BACK, PP_EV_PROVISIONED, PP_EV_HELD, PP_EV_FALLBACK, PP_EV_INSTALL_APPLIED,
-       PP_EV_INSTALL_WIDENED, PP_EV_ANSWERED };
+       PP_EV_INSTALL_WIDENED, PP_EV_ANSWERED, PP_EV_RECONCILING, PP_EV_FLOOR_UNABLE };
+/* Heartbeat interval in seconds for throttling floor unable state records per rule. */
+#define PP_HEARTBEAT_INTERVAL 30
+enum { PP_PURPOSE_NONE = 0, PP_PURPOSE_SAFE = 1, PP_PURPOSE_RECOVER = 2 };
+enum { PP_FLOOR_UNABLE_NONE = 0, PP_FLOOR_UNABLE_INDEPENDENT_STALE = 1, PP_FLOOR_UNABLE_RATE_SPENT = 2,
+       PP_FLOOR_UNABLE_SAVE_FAILED = 3, PP_FLOOR_UNABLE_ZONE_UNKNOWN = 4, PP_FLOOR_UNABLE_RUNTIME_MISMATCH = 5,
+       PP_FLOOR_UNABLE_ESCALATION_UNANSWERED = 6 };
+const char *pp_floor_unable_name(uint8_t reason);
+const char *pp_floor_purpose_name(uint8_t purpose);
 /* H10: what an event of staged, refused, answered, install-applied or install-widened is about. */
 enum { PP_SUBJECT_NONE, PP_SUBJECT_FLOOR, PP_SUBJECT_FALLBACK, PP_SUBJECT_CEILING, PP_SUBJECT_TRUST,
        PP_SUBJECT_ANSWER };
@@ -579,6 +589,8 @@ typedef struct {
     uint8_t cause;
     uint8_t command_len; /* the first member after the older layout's, so that layout is a prefix of this one */
     uint8_t command[PP_COMMAND_MAX];
+    uint8_t rule;             /* floor rule index that opened this escalation */
+    uint8_t expired_reported; /* nonzero once an unanswered expiry has been recorded as floor unable */
 } pp_escalation;
 
 /* OP2, OP3: an answer the last call applied: `allow` or not, the answer's envelope id, the receipt hash it answered,
@@ -632,7 +644,7 @@ typedef struct {
     size_t n_legacy;
     uint8_t legacy[PP_LEGACY_STREAMS][16]; /* L2: the stream prefixes a release was committed on */
     pp_witness witness;         /* SI2: in the anchor part, which no provisioning clears */
-    uint32_t floor_answers, floor_overrides; /* H10: saved with the counter, so no count goes down */
+    uint32_t floor_answers, floor_overrides, floor_unable; /* cumulative floor counts saved with the counter */
     int install_reads;          /* the install record part read */
     int has_install;            /* the PEP holds an install record */
     pp_install install;
@@ -662,6 +674,17 @@ typedef int (*pp_persist_fn)(void *context, const pp_durable *durable, int parts
  * decides (FB1), or nothing (NULL), when the runtime refuses (X3). */
 typedef void (*pp_runtime_fn)(void *context, const pp_release *active, const pp_statement *fallback);
 
+/* Ceiling trigger evidence delivered locally to the caller ledger, never placed in a state record. */
+enum { PP_CEILING_TRIGGER_STAGE = 1, PP_CEILING_TRIGGER_APPLY = 2, PP_CEILING_TRIGGER_COMMIT = 3,
+       PP_CEILING_TRIGGER_ROLLBACK = 4, PP_CEILING_TRIGGER_LAPSE = 5 };
+typedef struct {
+    uint8_t trigger;
+    uint8_t subject;
+    long long seq;
+    uint8_t ceiling_set_id[32];
+    uint8_t witness_body_sha256[32];
+} pp_ceiling_event;
+
 /* The PEP's configuration, fixed for its life (X10). */
 typedef struct {
     pp_target kind;
@@ -678,6 +701,8 @@ typedef struct {
     /* RC4: an install statement the PEP applied, a set or an install.trust, once it is durable and before its event,
      * so a run can hold every statement it decided under in the order applied. NULL for none. */
     void (*applied)(void *context, const uint8_t *sealed, size_t sealed_len, const uint8_t *body, size_t body_len);
+    /* Local ledger callback invoked on every ceiling refusal or lapse with the stopped target and body hash witness. */
+    void (*ceiling_triggered)(void *context, const pp_ceiling_event *event);
 } pp_config;
 
 #define PP_OUTBOX 6
@@ -715,6 +740,12 @@ typedef struct {
     int escalating;           /* OP3: the last ask was a floor escalation, which pp_pep_escalated may open */
     uint8_t escalating_policy[32];
     uint8_t escalating_cause;
+    int escalating_rule;
+    int floor_unable_flag;    /* set whenever a matched action floor rule cannot answer, shown on mesh status line */
+    uint8_t floor_unable_seen[PP_FLOOR_RULES];
+    long long floor_unable_sent[PP_FLOOR_RULES];
+    int has_ceiling_event;
+    pp_ceiling_event last_ceiling_event;
     size_t n_out;
     size_t out_len[PP_OUTBOX];
     uint8_t out[PP_OUTBOX][PP_RECORD_MAX]; /* the records made by the last call, oldest first (H4) */
@@ -884,6 +915,9 @@ typedef struct {
     int rate_escalated;         /* AF8: escalated past the rate, with `rule`, `window` and `count` the spent window */
     int decided_rule;           /* the rule (edge) of the set that decided, -1 for none (a receipt's route target) */
     int would_rule;             /* AF7: the rule of the set `would` names, -1 for none */
+    uint8_t floor_unable;       /* PP_FLOOR_UNABLE_* when a matched floor rule could not answer */
+    uint8_t floor_unable_purpose; /* PP_PURPOSE_* of the unable floor rule */
+    int floor_unable_rule;      /* matched floor rule index when floor_unable is nonzero, else -1 */
 } pp_decision;
 
 /* The decision of one request on a `mesh` PEP: `regs` the register file the table reads (a 4 byte prefix, then 8

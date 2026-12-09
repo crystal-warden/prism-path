@@ -189,10 +189,10 @@ def read_state_record(raw: bytes, instance_pub: bytes) -> Dict:
            "trust_seq": int.from_bytes(raw[136:144], "little")}
     if extension:
         entry = raw[148:148 + extension]
-        if entry[0] != 3 or int.from_bytes(entry[1:3], "little") != 27:
-            raise Bad("a state record extension other than the install entry of H10")
+        if entry[0] != 3 or int.from_bytes(entry[1:3], "little") != 31:
+            raise Bad("a state record extension other than the install entry")
         out.update(install_id=entry[3:19].hex(), subject=entry[21], answers=int.from_bytes(entry[22:26], "little"),
-                   overrides=int.from_bytes(entry[26:30], "little"))
+                   overrides=int.from_bytes(entry[26:30], "little"), unable=int.from_bytes(entry[30:34], "little"))
     return out
 
 

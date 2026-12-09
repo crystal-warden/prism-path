@@ -1130,7 +1130,8 @@ def steps(out: list) -> list:
 
 
 def decisions(out: list) -> list:
-    keys = ("kind", "cause", "rule", "basis", "held", "receipted", "receipt", "not_enacted", "record_error", "escalated")
+    keys = ("kind", "cause", "rule", "basis", "held", "receipted", "receipt", "not_enacted", "record_error",
+            "escalated", "floor_unable", "floor_unable_purpose", "floor_unable_rule")
     return [dict(zip(keys, map(int, line.split()[1:]))) for line in out if line.startswith("decision")]
 
 
@@ -2032,3 +2033,28 @@ def test_a_cfs_app_whose_store_write_did_not_take_acts_on_no_override_and_no_ans
               if one["event"] in ("answered", "refused")]
     assert events == [("answered", None, 5)]           # SI9: the refusal's counter write did not take, so not sent
     assert len(_answered(out)) == 1
+
+
+def test_cfs_floor_unable_stale_monitor_and_unanswered_escalation_timeout(hc, app, tmp_path):
+    """On the cFS C core and app, a stale or absent monitor makes a matched floor rule unable with purpose and
+    reason preserved, and an escalation left unanswered past 600 seconds emits event 15 and increments unable."""
+    floor_meta = {"as": "cfs.table", "layout": _layout_hash(), "command": CMD, "purpose": {"cfs.table:0": "recover"}}
+    out = run(hc, [*node(), *base._anchor(bring=[install("install.ceiling", cwide())]), f"provision {S} {N}",
+                   _stage(install("install.floor", floors()["monitor"], seq=1, meta=floor_meta)),
+                   f"ask {N} {regs(3, monitor=1)} {ages(6)}", "outbox",
+                   f"ask {N + 30} {regs(3, monitor=1)} {ages('-')}", "outbox"])
+    stale_ask = ask(out[2])
+    assert stale_ask["floor_unable"] == 1 and stale_ask["floor_unable_purpose"] == 2 and stale_ask["floor_unable_rule"] == 0
+    stale_events = [rec for rec in _recs(out[3]) if rec["event"] == "floor-unable"]
+    assert len(stale_events) == 1 and stale_events[0]["cause"] == "dist:floor-unable" and stale_events[0]["unable"] == 1
+    absent_ask = ask(out[4])
+    assert absent_ask["floor_unable"] == 1 and absent_ask["floor_unable_rule"] == 0
+    absent_events = [rec for rec in _recs(out[5]) if rec["event"] == "floor-unable"]
+    assert len(absent_events) == 1 and absent_events[0]["unable"] == 2
+
+    # Leave an opened escalation unanswered past 600 seconds and beat on the cFS app.
+    expired_out = app_run(app, tmp_path / "timeout", [*_app_escalating(), f"beat {N + 700}"])
+    expired_records = [rec for records, _flags in steps(expired_out) for rec in records
+                       if rec["event"] == "floor-unable"]
+    assert len(expired_records) >= 1 and expired_records[-1]["cause"] == "dist:floor-unable"
+    assert expired_records[-1]["unable"] >= 1

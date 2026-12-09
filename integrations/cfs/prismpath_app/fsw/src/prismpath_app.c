@@ -315,7 +315,7 @@ static void PRISMPATH_APP_SendHk(void);
 
 static const char *const k_Events[] = {"beat", "staged", "refused", "committed", "aborted", "trust-applied", "lapsed",
                                        "rolled-back", "provisioned", "held", "fallback", "install-applied",
-                                       "install-widened", "answered"};
+                                       "install-widened", "answered", "reconciling", "floor-unable"};
 
 static void PRISMPATH_APP_SendRecord(const uint8 *Record, size_t Len)
 {
@@ -776,6 +776,14 @@ static void PRISMPATH_APP_Proposal(const CFE_SB_Buffer_t *SBBufPtr)
     PP_AppDist_Propose(DIST, &PP_Io, Payload, PayloadLen, &Command, PRISMPATH_APP_MonitorAge(), PP_Now(), &Decision);
     CFE_ES_PerfLogExit(PRISMPATH_APP_DECIDE_PERF_ID);
     PRISMPATH_APP_Report();
+
+    if (Decision.FloorUnable != PP_FLOOR_UNABLE_NONE)
+    {
+        CFE_EVS_SendEvent(PRISMPATH_APP_FLOOR_UNABLE_EID, CFE_EVS_EventType_ERROR,
+                          "PRISMPATH_APP FLOOR UNABLE seq=%u purpose=%s reason=%s", (unsigned int)Seq,
+                          pp_floor_purpose_name(Decision.FloorUnablePurpose),
+                          pp_floor_unable_name(Decision.FloorUnable));
+    }
 
     if (Decision.Escalated)
     {
