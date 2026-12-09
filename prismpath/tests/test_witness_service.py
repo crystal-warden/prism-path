@@ -605,3 +605,53 @@ def test_ledger_anchor_stamps_each_cosigned_statement_once(tmp_path, monkeypatch
     assert seen["hashes"] == [cosig["statement_sha256"]]
     assert cli.main(["ledger", "upgrade", "--cosignatures", str(path)]) == 2
     assert cli.main(["ledger", "anchor", "--cosignatures", str(path), "--statements", str(path)]) == 2
+
+
+def test_the_seal_proves_from_the_last_root_the_pinned_witness_cosigned_for_this_run(served, tmp_path):
+    home, whome, _serving = served
+    run = _run(home, receipts=2)
+    run.seal(home)
+    stranger = ws.init(tmp_path / "stranger", [(home / "instance.pub").read_bytes()])
+    foreign = ws.load(Path(stranger["home"])).cosign(_core_statement(home, _leaves(3)), run="s1")
+    witness.append(witness.witness_path_for(str(run.dir / "receipts.roots.jsonl")), foreign)   # another witness, 3 leaves
+    _append(run, "later.txt")
+    run.seal(home)
+    assert _attempt(run)["status"] == ws.COSIGNED
+    assert run.verify(home)["witness"]["status"] == witness.WITNESSED
+    other_run = ws.load(whome).cosign(_core_statement(home, _leaves(4)), run="another")
+    witness.append(witness.witness_path_for(str(run.dir / "receipts.roots.jsonl")), other_run)   # this witness, another run
+    _append(run, "again.txt")
+    run.seal(home)
+    assert _attempt(run)["status"] == ws.COSIGNED
+
+
+def test_verify_reads_the_cause_only_of_the_seal_of_this_statement(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    whome, _made = _witness_home(tmp_path, home)
+    pin = (whome / ws.PUB).read_bytes()
+    (home / ws.PIN).write_bytes(pin)
+    (home / ws.URL).write_text("http://127.0.0.1:1\n")
+    run = _run(home)
+    run.seal(home)                                  # unreachable: the attempt names this statement
+    (home / ws.PIN).unlink()
+    _append(run, "later.txt")
+    run.seal(home)                                  # nothing pinned: no attempt for the new statement
+    (home / ws.PIN).write_bytes(pin)
+    cause = run.verify(home)["witness"]["cause"]
+    assert "did not answer" not in cause and "no seal recorded why" in cause
+
+
+def test_ledger_anchor_leaves_out_a_cosignature_that_does_not_verify(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    whome, _made = _witness_home(tmp_path, home)
+    w = ws.load(whome)
+    good = w.cosign(_core_statement(home, _leaves(2)), run="r")
+    forged = {**w.cosign(_core_statement(home, _leaves(3)), run="q"), "leaves": 4}     # its signature no longer holds
+    path = tmp_path / "x.roots.witness.jsonl"
+    for cosig in (forged, good):
+        witness.append(str(path), cosig)
+    seen = {}
+    monkeypatch.setattr("shutil.which", lambda program: f"/usr/bin/{program}")
+    monkeypatch.setattr(ledger_ots, "anchor", lambda hashes, out, label: seen.update(hashes=hashes) or {"stamped": True})
+    assert cli.main(["ledger", "anchor", "--cosignatures", str(path), "--out", str(tmp_path / "p")]) == 0
+    assert seen["hashes"] == [good["statement_sha256"]]
