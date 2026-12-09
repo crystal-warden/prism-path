@@ -1351,7 +1351,10 @@ def _reading_summary(reading: Mapping[str, Any]) -> str:
 
 
 def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
-    """Return `(gemara_result, message)` for the policy decision itself."""
+    """Return `(gemara_result, message)` for the policy decision itself.
+
+    The assessment is of the call against the PrismPath policy rule that decided it, so a refusal is the rule
+    holding and is Passed. Failed is never written for a refusal: the session that asked was governed correctly."""
     rule_desc = (
         f"rule {rec.policy_rule_index} (when {_format_when(rec.policy_rule.get('when'))} -> {rec.target})"
         if rec.policy_rule_index is not None and rec.policy_rule is not None
@@ -1373,7 +1376,7 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
             )
         if rec.decision_kind == "refuse":
             return (
-                "Failed",
+                "Passed",
                 f"Operator answer {rec.operator_answer_id or 'unnamed'} refused escalated receipt "
                 f"{rec.answered_receipt_sha256 or 'unnamed'} ({reading_desc}).",
             )
@@ -1384,7 +1387,7 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
         if rec.decision_kind == "allow":
             if would_outcome is not None and would_outcome != "allow":
                 return (
-                    "Failed",
+                    "Needs Review",
                     f"Release policy would have answered {would_outcome!r}, overridden by action floor "
                     f"{rule_desc} ({cause_desc}; {reading_desc}).",
                 )
@@ -1392,7 +1395,8 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
         if rec.decision_kind == "escalate":
             return ("Needs Review", f"Action floor escalated via {rule_desc} ({cause_desc}; {reading_desc}).")
         if rec.decision_kind == "refuse":
-            return ("Failed", f"Action floor refused via {rule_desc} ({cause_desc}; {reading_desc}).")
+            return ("Passed", f"Action floor refused via {rule_desc} ({cause_desc}; {reading_desc}); the refusal is "
+                              "the rule holding.")
         return ("Unknown", f"Action floor outcome could not be determined ({reading_desc}).")
 
     if rec.decision_kind == "refuse":
@@ -1401,7 +1405,8 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
             extra += f", field={rec.field}"
         if rec.reason:
             extra += f", reason={rec.reason}"
-        return ("Failed", f"Policy refused via {rule_desc} with {cause_desc}{extra}; reading: {reading_desc}.")
+        return ("Passed", f"Policy refused via {rule_desc} with {cause_desc}{extra}; the refusal is the rule holding, "
+                          f"and the EnforcementLog records it as Enforced; reading: {reading_desc}.")
 
     if rec.decision_kind == "escalate":
         return ("Needs Review", f"Policy escalated via {rule_desc} with {cause_desc}; reading: {reading_desc}.")
@@ -1569,13 +1574,6 @@ def export_records(
     }
     eval_refs[source_ref_id] = source_ref
 
-    nist_ref = {
-        "id": "nist-800-53-r5",
-        "title": "NIST SP 800-53",
-        "version": _nist_version(cw),
-        "description": "NIST SP 800-53 Revision 5 security and privacy controls",
-    }
-
     # Group ControlEvaluations by (control_ref_id, control_entry_id) in deterministic order.
     control_groups: Dict[Tuple[str, str], Dict[str, Any]] = {}
     # Deduplicated evidence items by id so reuse across assessments is guaranteed identical.
@@ -1664,9 +1662,8 @@ def export_records(
         policy_result, policy_message = _policy_assessment_result(rec)
         policy_message = _marked(rec, policy_message)
 
-        # Look up NIST SP 800-53 controls for this receipt's cause code.
-        nist_block = nist_mappings_for(rec.cause_code, rec.cause, cw) if (rec.cause_code or rec.cause) else {}
-        nist_ids: List[str] = list(nist_block.get("ids") or [])
+        # The cause codes this log names, for the MappingDocument. The crosswalk to NIST SP 800-53 stays there and
+        # out of the logs: a call is evaluated against its PrismPath policy rule only.
         if rec.cause_code is not None:
             referenced_cause_codes.append(rec.cause_code)
         elif rec.cause is not None:
@@ -1682,89 +1679,41 @@ def export_records(
         action_findings: List[Dict[str, Any]] = []
         base_evidence = [receipt_ev] + ([reading_ev] if reading_ev is not None else [])
 
-        if nist_ids:
-            eval_refs["nist-800-53-r5"] = nist_ref
-            enf_refs["nist-800-53-r5"] = nist_ref
-            does_not = nist_block.get("does_not_satisfy") or ""
-            for control_id in nist_ids:
-                req_entry_id = f"{control_id}:{rec.cause or rec.decision_kind}:receipt-{rec.index}"
-                eval_entry_id = f"receipt-{rec.index}:policy:{control_id}"
-                assess_log: Dict[str, Any] = {
-                    "requirement": {
-                        "reference-id": "nist-800-53-r5",
-                        "entry-id": req_entry_id,
-                        "remarks": (
-                            f"Mapped from PrismPath cause {rec.cause} (code {rec.cause_code}); supports only."
-                            + (f" Does not satisfy: {does_not}" if does_not else "")
-                        ),
-                    },
-                    "plan": dict(plan_ref),
-                    "description": f"PrismPath policy evaluation mapped to NIST SP 800-53 control {control_id}.",
-                    "result": policy_result,
-                    "message": policy_message,
-                    "applicability": [rec.receipt_format],
-                    "steps": _action_steps_for(rec),
-                    "evidence": list(base_evidence),
-                }
-                if policy_result not in ("Not Run", "Unknown", "Not Applicable") or rec.timestamp_source in ("receipt.time", "receipt.time_us"):
-                    assess_log["start"] = action_start
-                _add_assessment(
-                    "nist-800-53-r5",
-                    control_id,
-                    f"NIST SP 800-53 {control_id}",
-                    f"Supports {control_id} via PrismPath cause {rec.cause}",
-                    assess_log,
-                )
-                action_findings.append({
-                    "result": policy_result,
-                    "requirement": {
-                        "reference-id": "nist-800-53-r5",
-                        "entry-id": control_id,
-                        "remarks": f"Cause {rec.cause} (code {rec.cause_code})",
-                    },
-                    "plan": dict(plan_ref),
-                    "log": {
-                        "reference-id": eval_log_id,
-                        "entry-id": eval_entry_id,
-                        "remarks": f"EvaluationLog control {control_id}, requirement {req_entry_id}",
-                    },
-                })
-        else:
-            req_entry_id = f"receipt-{rec.index}:{method['entry-id']}"
-            assess_log = {
-                "requirement": {
-                    "reference-id": policy_ref_id,
-                    "entry-id": req_entry_id,
-                },
-                "plan": dict(plan_ref),
-                "description": f"PrismPath policy evaluation for receipt {rec.index}.",
-                "result": policy_result,
-                "message": policy_message,
-                "applicability": [rec.receipt_format],
-                "steps": _action_steps_for(rec),
-                "evidence": list(base_evidence),
-            }
-            if policy_result not in ("Not Run", "Unknown", "Not Applicable") or rec.timestamp_source in ("receipt.time", "receipt.time_us"):
-                assess_log["start"] = action_start
-            _add_assessment(
-                policy_ref_id,
-                method["entry-id"],
-                f"PrismPath policy {method['entry-id']}",
-                None,
-                assess_log,
-            )
-            action_findings.append({
-                "result": policy_result,
-                "requirement": {
-                    "reference-id": policy_ref_id,
-                    "entry-id": req_entry_id,
-                },
-                "plan": dict(plan_ref),
-                "log": {
-                    "reference-id": eval_log_id,
-                    "entry-id": req_entry_id,
-                },
-            })
+        req_entry_id = f"receipt-{rec.index}:{method['entry-id']}"
+        assess_log = {
+            "requirement": {
+                "reference-id": policy_ref_id,
+                "entry-id": req_entry_id,
+            },
+            "plan": dict(plan_ref),
+            "description": f"PrismPath policy evaluation for receipt {rec.index}.",
+            "result": policy_result,
+            "message": policy_message,
+            "applicability": [rec.receipt_format],
+            "steps": _action_steps_for(rec),
+            "evidence": list(base_evidence),
+        }
+        if policy_result not in ("Not Run", "Unknown", "Not Applicable") or rec.timestamp_source in ("receipt.time", "receipt.time_us"):
+            assess_log["start"] = action_start
+        _add_assessment(
+            policy_ref_id,
+            method["entry-id"],
+            f"PrismPath policy {method['entry-id']}",
+            None,
+            assess_log,
+        )
+        action_findings.append({
+            "result": policy_result,
+            "requirement": {
+                "reference-id": policy_ref_id,
+                "entry-id": req_entry_id,
+            },
+            "plan": dict(plan_ref),
+            "log": {
+                "reference-id": eval_log_id,
+                "entry-id": req_entry_id,
+            },
+        })
 
         # Add every zone or information point reading assessment for this receipt.
         for pt in point_assessments:

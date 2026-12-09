@@ -298,6 +298,12 @@ escalations map to Undetermined, and allows map to Clear only when every cited a
 information point readings become assessments with evidence in a paired Gemara EvaluationLog, and cause
 codes map to NIST control identifiers from the cause crosswalk in a Gemara MappingDocument.
 
+The EvaluationLog evaluates each call against the PrismPath policy rule that decided it and nothing else. Its
+requirement is that rule of the policy image, and a refusal is the rule holding, so it is Passed and never Failed.
+No NIST control appears in either log. How a cause relates to NIST SP 800-53 is stated once, in the MappingDocument,
+with the crosswalk's note of what each cause does not satisfy. Every pointer from an EnforcementLog action into the
+EvaluationLog names an assessment the EvaluationLog holds, and a test holds that.
+
 An `Enforced` action on a receipt of the agent's hook means the hook answered deny and Claude Code is trusted to obey
 that answer. No test runs Claude Code to show that a denied call never ran, which is a stated limit. Under
 `prismpath agent run` the sandbox also holds what it confines. A recorded Claude Code run that shows a denied call

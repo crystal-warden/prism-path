@@ -193,13 +193,12 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
     assert "agent:outside-workspace" in refused_act["method"]["remarks"]
     assert refused_act["start"] == SEAL_TIME_RFC3339
     assert "end" not in refused_act
-    ref_reqs = {f["requirement"]["entry-id"] for f in refused_act["justification"]["assessments"]}
-    assert {"ac-3", "ac-6"} <= ref_reqs
-    assert all(
-        f["result"] == "Failed"
-        for f in refused_act["justification"]["assessments"]
-        if f["requirement"]["reference-id"] == "nist-800-53-r5"
-    )
+    # evaluated against its policy rule only: no NIST entry, and the refusal is the rule holding, never Failed
+    ref_findings = refused_act["justification"]["assessments"]
+    assert all(f["requirement"]["reference-id"] != "nist-800-53-r5" for f in ref_findings)
+    policy_finding = [f for f in ref_findings if f["requirement"]["reference-id"].startswith("prismpath-policy-")]
+    assert [f["requirement"]["entry-id"] for f in policy_finding] == [f"receipt-0:{refused_act['method']['entry-id']}"]
+    assert policy_finding[0]["result"] == "Passed"
 
     # 2. Allowed call with passed assessments -> Clear
     assert allowed_act["disposition"] == "Clear"
@@ -225,7 +224,7 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
 
     # EvaluationLog carries zone assessments with inline reading and referenced receipt evidence
     assert evl["metadata"]["type"] == "EvaluationLog"
-    assert evl["result"] == "Failed"
+    assert evl["result"] != "Failed"
     zone_evals = [e for e in evl["evaluations"] if e["control"]["reference-id"] == "prismpath-ip-contextcloud"]
     assert len(zone_evals) == 1
     zone_results = [a["result"] for a in zone_evals[0]["assessment-logs"]]
@@ -500,6 +499,62 @@ def _copy_run(run_dir: Path, to: Path) -> Path:
     import shutil
     shutil.copytree(run_dir, to)
     return to
+
+
+def _all_values(doc: Any, key: str) -> List[Any]:
+    """Every value of `key` anywhere in a JSON document."""
+    found: List[Any] = []
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            if k == key:
+                found.append(v)
+            found.extend(_all_values(v, key))
+    elif isinstance(doc, list):
+        for item in doc:
+            found.extend(_all_values(item, key))
+    return found
+
+
+def _probe_bundle(tmp_path: Path) -> Dict[str, Any]:
+    """The review's export probe: its five calls and a sealed floor log with two operator answers, verified."""
+    run_dir = _probe_run(tmp_path)
+    keys = _keys_of(tmp_path, "probe")
+    return gemara.export_run(run_dir, keys=keys, floor_log=_build_real_floor_log(tmp_path, keys))
+
+
+def test_every_cross_reference_between_the_exported_logs_resolves(tmp_path: Path):
+    bundle = _probe_bundle(tmp_path)
+    enf, evl = bundle["enforcement_log"], bundle["evaluation_log"]
+    for doc in (enf, evl):
+        refs = {ref["id"] for ref in doc["metadata"]["mapping-references"]}
+        for ref_id in _all_values(doc, "reference-id"):
+            assert ref_id in refs, f"{doc['metadata']['type']} names {ref_id}, which it does not declare"
+    eval_entries = {
+        (evaluation["control"]["reference-id"], assessment["requirement"]["reference-id"],
+         assessment["requirement"]["entry-id"])
+        for evaluation in evl["evaluations"] for assessment in evaluation["assessment-logs"]
+    }
+    requirement_ids = {entry for _c, _r, entry in eval_entries}
+    for action in enf["actions"]:
+        for finding in action["justification"]["assessments"]:
+            log = finding["log"]
+            assert log["reference-id"] == evl["metadata"]["id"]
+            assert log["entry-id"] in requirement_ids, f"{log['entry-id']} names no assessment of the EvaluationLog"
+            assert finding["requirement"]["entry-id"] == log["entry-id"]
+    # no invented NIST entry and no NIST reference in either log; the crosswalk stays in the MappingDocument
+    for doc in (enf, evl):
+        assert "nist-800-53-r5" not in json.dumps(doc)
+    assert bundle["mapping_document"]["target-reference"]["reference-id"] == "nist-800-53-r5"
+
+
+def test_a_refusal_is_never_a_failed_control(tmp_path: Path):
+    bundle = _probe_bundle(tmp_path)
+    actions = bundle["enforcement_log"]["actions"]
+    refused = [n for n, a in enumerate(actions) if a["disposition"] == "Enforced"]
+    assert refused
+    for n in refused:
+        assert all(f["result"] != "Failed" for f in actions[n]["justification"]["assessments"])
+    assert bundle["evaluation_log"]["result"] != "Failed"
 
 
 def test_a_rewritten_journal_exports_nothing_and_never_as_clear(tmp_path: Path):
