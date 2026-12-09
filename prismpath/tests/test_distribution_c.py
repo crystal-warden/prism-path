@@ -4167,3 +4167,99 @@ def test_c_floor_unable_stale_absent_rate_spent_throttle_and_ceiling_event(host_
     assert H[1] not in refused_line
     ce_parts = out[beat_idx + 7].split()
     assert ce_parts[0] == "ceiling_event" and ce_parts[1] == "1" and ce_parts[5] != "0" * 64 and ce_parts[6] == H[1]
+
+
+FLOOR_VOICE = [entry for entry in CORPUS.get("floor_voice", []) if "C" in entry["runs_on"]]
+
+
+def test_every_floor_voice_case_of_the_corpus_replays_on_the_c_core(host_check):
+    """Every mesh floor voice and ceiling trigger case in distribution.json replays on the C core with identical
+    decisions, unable counts, event 15 counts, and ceiling trigger witnesses."""
+    assert {entry["case"] for entry in FLOOR_VOICE} == {313, 315}
+    reasons = {0: None, 1: "independent_field_stale", 2: "rate_spent", 3: "save_failed",
+               4: "zone_reach_unknown", 5: "runtime_floor_mismatch", 6: "escalation_unanswered"}
+    purposes = {0: None, 1: "safe", 2: "recover"}
+    for entry in FLOOR_VOICE:
+        assert entry["kind"] == "mesh"
+        layout_doc = json.loads(bytes.fromhex(entry["layout"]).decode("utf-8"))
+        anchor_doc = json.loads(bytes.fromhex(entry["anchor"]).decode("utf-8"))
+        role_map = {"command": COMMAND, "parameter": PARAMETER, "independent": INDEPENDENT, "proposer": PROPOSER}
+        seed_hex = hashlib.sha256(b"prismpath.dist test key I").hexdigest()
+        script = [
+            f"machine 0 1 {seed_hex}",
+            f"domain {anchor_doc['install']['domain']}",
+            f"layout {canon.sha256_hex(bytes.fromhex(entry['layout']))}",
+        ]
+        for field in layout_doc["fields"]:
+            script.append(f"field {field['register']} {role_map[field['role']]} {field['min']} {field['max']} {field['stale']}")
+        script.extend(["anchor_clear", f"anchor_doc {entry['anchor']}", f"provision {S} {entry['now']}"])
+        step_tags = []
+        current_time = entry["now"]
+        for step in entry["steps"]:
+            current_time = step.get("at", current_time)
+            op = step["op"]
+            if op == "stage":
+                script.append(f"stage {step['sealed']} {step['body']} {current_time}")
+                step_tags.append("records")
+            elif op == "commit":
+                script.append(f"commit {S} {step['seq']} {step['policy_sha256']} 0 0 {current_time}")
+                step_tags.append("records")
+            elif op == "ask":
+                ages_list = [str(step["ages"][str(idx)]) if str(idx) in step["ages"] else "-" for idx in range(4)]
+                script.append(f"ask {current_time} {step['regs']} {','.join(ages_list)}")
+                script.append("outbox")
+                step_tags.extend(["ask", "records"])
+        script.extend([f"record 0 {current_time}", "ceiling_event"])
+        out = _run21(host_check, script)
+        # Skip anchor_doc status line and provision records line.
+        idx = 2
+        last_basis = None
+        last_unable_cause = None
+        last_unable_reason = None
+        last_unable_purpose = None
+        unable_events = 0
+        lapse_event = None
+        lapse_cause = None
+        all_raw_lines = []
+        pub = _dist.GEN.public_raw(_dist.GEN.test_key("I"))
+        for tag in step_tags:
+            line = out[idx]
+            idx += 1
+            if tag == "ask":
+                parsed_ask = _ask(line)
+                last_basis = parsed_ask["basis"]
+                if parsed_ask["floor_unable"]:
+                    last_unable_cause = "dist:floor-unable"
+                    last_unable_reason = reasons[parsed_ask["floor_unable"]]
+                    last_unable_purpose = purposes[parsed_ask["floor_unable_purpose"]]
+                else:
+                    last_unable_cause = last_unable_reason = last_unable_purpose = None
+            else:
+                all_raw_lines.append(line)
+                for item in line.split()[1:]:
+                    rec = state_record.read(bytes.fromhex(item), pub)
+                    if rec.event == "floor-unable":
+                        unable_events += 1
+                    if rec.event == "lapsed":
+                        lapse_event = rec.event
+                        lapse_cause = rec.cause
+        beat_rec = state_record.read(bytes.fromhex(out[idx].split()[-1]), pub)
+        unable_count = beat_rec.install.unable if beat_rec.install is not None else 0
+        ce_parts = out[idx + 1].split()
+        ceiling_triggered = ce_parts[1] == "1"
+        witness_hash = ce_parts[6] if ceiling_triggered else None
+        witness_in_state = bool(witness_hash and any(witness_hash in raw for raw in all_raw_lines))
+        got = {
+            "last_basis": last_basis,
+            "floor_unable_cause": last_unable_cause,
+            "floor_unable_reason": last_unable_reason,
+            "floor_unable_purpose": last_unable_purpose,
+            "unable_events": unable_events,
+            "unable_count": unable_count,
+            "lapse_event": lapse_event,
+            "lapse_cause": lapse_cause,
+            "ceiling_triggered": ceiling_triggered,
+            "witness_body_sha256": witness_hash,
+            "witness_in_state_record": witness_in_state,
+        }
+        assert got == entry["expect"], entry["name"]

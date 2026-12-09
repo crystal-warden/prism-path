@@ -586,3 +586,142 @@ fn every_widening_case_on_host_decides_as_python_did() {
         assert_eq!(decide_widening(entry), entry["expect"], "{}", entry["name"]);
     }
 }
+
+fn floor_voice_cases() -> &'static [Value] {
+    corpus()["floor_voice"].as_array().expect("the corpus has floor_voice")
+}
+
+fn replay_floor_voice_entry(entry: &Value) -> Value {
+    use prismpath_hotswap_rs::dist::floor::Request;
+    use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
+    use prismpath_hotswap_rs::dist::state_record;
+    use prismpath_hotswap_rs::host::PolicyHost;
+    use std::cell::Cell;
+    use std::collections::BTreeMap;
+    use std::rc::Rc;
+
+    let name = entry["name"].as_str().unwrap();
+    let dir = std::env::temp_dir().join(format!("pp-fv-corpus-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let qualification = json!({
+        "caps": {"max_atoms": 2048, "max_edges": 1024, "max_nodes": 512, "max_prog_words": 4096, "max_stack": 64, "max_steps": 64},
+        "envelope_id": "dist-demo",
+        "fields": {"x": "int"}
+    });
+    let layout = hex::decode(entry["layout"].as_str().unwrap()).unwrap();
+    let anchor = hex::decode(entry["anchor"].as_str().unwrap()).unwrap();
+    let instance_key = test_key("I");
+    let instance_pub = instance_key.verifying_key().to_bytes();
+    let now = Rc::new(Cell::new(entry["now"].as_i64().unwrap()));
+    let clock_now = Rc::clone(&now);
+    let host = PolicyHost::new(dir.to_str().unwrap(), Vec::new(), qualification, Vec::new()).unwrap();
+    let adapter = HostAdapter::with_layout(host, layout);
+    let mut pep = Pep::new(dir.to_str().unwrap(), adapter, instance_key, Box::new(move || clock_now.get()), REFUSE, true).unwrap();
+    let fingerprint = pep.provision(&anchor).unwrap();
+    pep.confirm(&fingerprint).unwrap();
+    pep.drain();
+
+    let mut last_basis: Option<&'static str> = None;
+    let mut last_unable_cause: Option<&'static str> = None;
+    let mut last_unable_reason: Option<&'static str> = None;
+    let mut last_unable_purpose: Option<String> = None;
+    let mut unable_events = 0u64;
+    let mut lapse_event: Option<&'static str> = None;
+    let mut lapse_cause: Option<String> = None;
+    let mut all_raw_records: Vec<Vec<u8>> = Vec::new();
+
+    for step in entry["steps"].as_array().unwrap() {
+        if let Some(at) = step["at"].as_i64() {
+            now.set(at);
+        }
+        match step["op"].as_str().unwrap() {
+            "stage" => {
+                let sealed = hex::decode(step["sealed"].as_str().unwrap()).unwrap();
+                let body = hex::decode(step["body"].as_str().unwrap()).unwrap();
+                let _ = pep.stage(&sealed, &body).unwrap();
+            }
+            "commit" => {
+                let seq = step["seq"].as_i64().unwrap();
+                let policy = Hex64::try_from(step["policy_sha256"].as_str().unwrap()).unwrap();
+                let _ = pep.commit("host/demo", seq, &policy, 0).unwrap();
+            }
+            "ask" => {
+                let regs = hex::decode(step["regs"].as_str().unwrap()).unwrap();
+                let mut ages = BTreeMap::new();
+                for (reg, age) in step["ages"].as_object().unwrap() {
+                    ages.insert(reg.parse::<usize>().unwrap(), age.as_i64().unwrap());
+                }
+                let decision = pep.decide_request(Some(&Request { regs, ages }), || "release").unwrap();
+                last_basis = decision.basis;
+                if let Some(unable) = decision.floor_unable {
+                    last_unable_cause = Some(unable.cause);
+                    last_unable_reason = Some(unable.reason);
+                    last_unable_purpose = unable.purpose;
+                } else {
+                    last_unable_cause = None;
+                    last_unable_reason = None;
+                    last_unable_purpose = None;
+                }
+            }
+            "beat" => {
+                let _ = pep.record("beat", None).unwrap();
+            }
+            other => panic!("unexpected floor_voice op {other}"),
+        }
+        for raw_rec in pep.drain() {
+            let parsed = state_record::read(&raw_rec, &instance_pub).unwrap();
+            if parsed.event == "floor-unable" {
+                unable_events += 1;
+            }
+            if parsed.event == "lapsed" {
+                lapse_event = Some(parsed.event);
+                lapse_cause = parsed.cause.clone();
+            }
+            all_raw_records.push(raw_rec);
+        }
+    }
+
+    let beat_raw = pep.record("beat", None).unwrap();
+    let beat = state_record::read(&beat_raw, &instance_pub).unwrap();
+    let unable_count = state_record::install_entry(&beat).unwrap().map_or(0, |entry| entry.unable);
+
+    let audit_text = std::fs::read_to_string(dir.join("dist/audit.log")).unwrap_or_default();
+    let triggers: Vec<Value> = audit_text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|event| event["action"] == "ceiling-triggered")
+        .collect();
+    let witness_hash = triggers
+        .last()
+        .and_then(|event| event["data"]["witness"]["body_sha256"].as_str())
+        .map(str::to_string);
+    let witness_in_state_record = witness_hash.as_ref().is_some_and(|hash| {
+        all_raw_records.iter().any(|raw| raw.windows(hash.len()).any(|slice| slice == hash.as_bytes()))
+    });
+
+    let _ = std::fs::remove_dir_all(&dir);
+    json!({
+        "last_basis": last_basis,
+        "floor_unable_cause": last_unable_cause,
+        "floor_unable_reason": last_unable_reason,
+        "floor_unable_purpose": last_unable_purpose,
+        "unable_events": unable_events,
+        "unable_count": unable_count,
+        "lapse_event": lapse_event,
+        "lapse_cause": lapse_cause,
+        "ceiling_triggered": !triggers.is_empty(),
+        "witness_body_sha256": witness_hash,
+        "witness_in_state_record": witness_in_state_record,
+    })
+}
+
+#[test]
+fn every_floor_voice_case_on_host_replays_as_python_recorded() {
+    let host_cases: Vec<_> = floor_voice_cases().iter().filter(|entry| runs_on(entry, "R")).collect();
+    assert!(!host_cases.is_empty());
+    for entry in host_cases {
+        assert_eq!(entry["kind"], "host");
+        assert_eq!(replay_floor_voice_entry(entry), entry["expect"], "{}", entry["name"]);
+    }
+}
