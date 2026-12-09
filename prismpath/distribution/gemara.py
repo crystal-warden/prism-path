@@ -22,6 +22,10 @@ Read only contract. Every file read by this module is opened in read only mode.
 It never acquires a write lock, never seals or truncates a journal, never writes
 a prefix shortcut, and never modifies a run directory or floor log.
 
+What `Enforced` means. A receipt records the point's answer, not its effect. On a receipt of the agent's hook,
+`Enforced` means the hook answered deny and Claude Code is trusted to obey it, a stated limit no test closes;
+under `prismpath agent run` the sandbox also holds what it confines (SPEC.md, what a hook receipt shows).
+
 Honesty contract. Values that PrismPath does not record (per decision end times,
 deployment environment, owner contact, mapping strength scores, applicability
 maturity levels, or unrecorded wall clocks on unsealed runs) are omitted when

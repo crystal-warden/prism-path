@@ -1011,6 +1011,13 @@ and marks every receipt the run's hook writes (`uncovered`, the sorted flags, be
 and outside the sealed root). `agent verify` and `agent status` report the marked receipts of each run. A line without
 the mark is byte for byte what it was before the mark existed.
 
+**What a hook receipt shows.** A hook receipt records the hook's answer, not its effect. A refusal the hook writes,
+exported as a Gemara `Enforced` action (`prismpath/distribution/gemara.py`), means the hook answered deny and Claude
+Code is trusted to obey that answer. No test runs Claude Code to show that a denied call never ran. The live test
+replays inputs recorded from Claude Code and checks the hook's answer only. That is a stated limit. Under `prismpath
+agent run` the sandbox also holds, so what it confines stays confined whatever Claude Code does with the answer. A
+recorded Claude Code run whose transcript shows that a denied call never ran is future work.
+
 ---
 
 *This spec follows the reference implementation in this repository. Where prose and vectors
