@@ -76,7 +76,7 @@ use super::{
     load, ActiveFormat, ArtifactKind, PendingInstallFormat, Canon2Tag, CounterFormat, FloorFormat, FreshFormat, Hex64, MaybeHex64, Meta, PendingFormat,
     Refused, SettingFormat, SortedSet, StagedFormat, Stream, Target, TargetKind, AUTHORITY, BAD_FORMAT, EXPIRED, FLOOR_LOST, HELD,
     INCOMPLETE, MAX_SEQ, NOT_STAGED, NOT_YET_VALID, POLICY_LAPSED, REVOKED, SEQ_REPLAY, SIDECAR_MISMATCH,
-    SIDECAR_MISSING, UNKNOWN_KEY, WIDENING_UNSIGNED, RECONCILING, ABOVE_CEILING, FALLBACK, FLOOR_ALLOWED, INSTALL_LOST, BOUNDS_MISSING,
+    SIDECAR_MISSING, UNKNOWN_KEY, WIDENING_UNSIGNED, RECONCILING, ABOVE_CEILING, FALLBACK, FLOOR_ALLOWED, FLOOR_UNABLE, INSTALL_LOST, BOUNDS_MISSING,
     INSTALL_WIDENED, TRUST_REPLAY,
 };
 use crate::host::{abspath, atomic_write_private_bytes, fsync_dir, make_private_dirs, AuditLog, Fields, HostError, PolicyHost};
@@ -716,6 +716,17 @@ pub struct Decision<T> {
     pub basis: Option<&'static str>,
     pub policy_sha256: Option<Hex64>,
     pub floor: Option<FloorAnswer>,
+    pub floor_unable: Option<FloorUnable>,
+}
+
+/// Summary of an unable action floor rule that matched the request but could not answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FloorUnable {
+    pub cause: &'static str,
+    pub code: u8,
+    pub rule: String,
+    pub reason: &'static str,
+    pub purpose: Option<String>,
 }
 
 /// AF1, AF7, AF8, RC3: what the action floor answered: always an allow on `host` (AF2), with `dist:floor-allowed`,
@@ -725,6 +736,7 @@ pub struct Decision<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FloorAnswer {
     pub rule: String,
+    pub purpose: Option<String>,
     pub would: Option<(&'static str, Option<&'static str>, Hex64)>,
     pub overrides: bool,
     pub counted: Option<(i64, i64)>,
@@ -794,6 +806,10 @@ pub struct Pep<A: Adapter> {
     kept: Option<Kept>,
     /// H16: a PEP with no clock has taken its one raise of the time floor of this start.
     time_taken: bool,
+    /// Heartbeat interval in seconds used to throttle unable action floor state records per rule.
+    heartbeat_interval: i64,
+    /// Last timestamp when an unable action floor state record was emitted for each rule.
+    floor_unable_sent: BTreeMap<String, i64>,
 }
 
 /// The record a transition owes once its runtime step works (C9, H14). `Installed` is a fallback policy applied
@@ -927,6 +943,8 @@ impl<A: Adapter> Pep<A> {
             fresh: 0,
             kept: None,
             time_taken: false,
+            heartbeat_interval: 30,
+            floor_unable_sent: BTreeMap::new(),
         };
         pep.load()?;
         pep.check_setting()?;
@@ -1550,6 +1568,7 @@ impl<A: Adapter> Pep<A> {
             subject: about.unwrap_or("none"),
             answers: kept.map_or(0, |record| record.answers),
             overrides: kept.map_or(0, |record| record.overrides),
+            unable: kept.map_or(0, |record| record.unable),
         })
     }
 
@@ -1774,6 +1793,14 @@ impl<A: Adapter> Pep<A> {
         }
         let envelope_id = id_of(&verdict);
         if let Some(cause) = &verdict.cause {
+            if cause == ABOVE_CEILING {
+                let stopped = verdict.envelope.as_ref().map_or_else(
+                    || json!({"artifact": subject, "body_sha256": Hex64::of(body).as_str()}),
+                    |env| json!({"artifact": env.artifact.name(), "seq": env.seq, "policy_sha256": env.policy_sha256.as_str(), "release": env.release.as_str()}),
+                );
+                let body_hash = Hex64::of(body);
+                self.audit_ceiling_triggered("stage", stopped, Some(&body_hash))?;
+            }
             return self.refuse_about(cause, subject, vec![("envelope_id", envelope_id)]);
         }
         if verdict.unchanged {
@@ -2014,6 +2041,11 @@ impl<A: Adapter> Pep<A> {
         let seq = staged.seq();
         let (cause, stands_out) = self.set_refusal(&staged, &record, self.installed.ceiling_lost);
         if let Some(cause) = cause {
+            if cause == ABOVE_CEILING {
+                let body_hash = staged.bodies.get(&AsName::Artifact(ArtifactKind::PolicyPpt)).map(|bytes| Hex64::of(bytes));
+                let stopped = json!({"kind": kind.name(), "seq": seq, "policy_sha256": staged.policy_sha256().as_str(), "set_id": staged.set_id().as_str()});
+                self.audit_ceiling_triggered("apply_set", stopped, body_hash.as_ref())?;
+            }
             return self.refuse_set(kind, &cause, seq);
         }
         let empty = staged.is_empty_set();
@@ -2099,6 +2131,11 @@ impl<A: Adapter> Pep<A> {
             (cause, floor_out) = self.set_refusal(&floor, &under, false);
         }
         if let Some(cause) = cause {
+            if cause == ABOVE_CEILING {
+                let body_hash = floor.bodies.get(&AsName::Artifact(ArtifactKind::PolicyPpt)).map(|bytes| Hex64::of(bytes));
+                let stopped = json!({"kind": "pair", "ceiling_seq": ceiling.seq(), "floor_seq": floor.seq(), "floor_policy_sha256": floor.policy_sha256().as_str()});
+                self.audit_ceiling_triggered("apply_pair", stopped, body_hash.as_ref())?;
+            }
             self.installed.drop_staged_pair()?;
             let mut made = Vec::new();
             for one in [&ceiling, &floor] {
@@ -2389,6 +2426,9 @@ impl<A: Adapter> Pep<A> {
         }
         let mut cause = self.still_valid(&staged, true); // C3
         if cause.is_none() && !self.inside_ceiling(&staged) {
+            let body_hash = staged.bodies.get(&ArtifactKind::PolicyPpt).map(|bytes| Hex64::of(bytes));
+            let stopped = json!({"kind": "release", "seq": staged.seq, "policy_sha256": staged.policy_sha256.as_str(), "release": staged.release.as_str()});
+            self.audit_ceiling_triggered("commit", stopped, body_hash.as_ref())?;
             cause = Some(ABOVE_CEILING.to_string()); // CL2: the ceiling may have changed since staging
         }
         if let Some(cause) = cause {
@@ -2646,6 +2686,11 @@ impl<A: Adapter> Pep<A> {
         self.write_intent("lapse", None, Some(cause), running, state.withdrawn)?;
         self.fault(PepStep::Evidence)?;
         self.audit_lapse(Some(fell.seq), cause, never_ran)?;
+        if cause == ABOVE_CEILING {
+            let body_hash = fell.bodies.get(&ArtifactKind::PolicyPpt).map(|bytes| Hex64::of(bytes));
+            let stopped = json!({"kind": "release", "seq": fell.seq, "policy_sha256": fell.policy_sha256.as_str(), "release": fell.release.as_str()});
+            self.audit_ceiling_triggered("lapse", stopped, body_hash.as_ref())?;
+        }
         self.fault(PepStep::ActiveRecord)?;
         self.write_active(None, self.previous.as_ref())?;
         self.active = None;
@@ -2826,6 +2871,13 @@ impl<A: Adapter> Pep<A> {
         self.write_intent("lapse", None, Some(cause), running.as_ref(), false)?;
         self.fault(PepStep::Evidence)?;
         self.audit_lapse(seq, cause, false)?;
+        if cause == ABOVE_CEILING {
+            if let Some(active) = running.as_ref() {
+                let body_hash = active.bodies.get(&ArtifactKind::PolicyPpt).map(|bytes| Hex64::of(bytes));
+                let stopped = json!({"kind": "release", "seq": active.seq, "policy_sha256": active.policy_sha256.as_str(), "release": active.release.as_str()});
+                self.audit_ceiling_triggered("lapse", stopped, body_hash.as_ref())?;
+            }
+        }
         self.fault(PepStep::ActiveRecord)?;
         self.write_active(None, self.previous.as_ref())?;
         self.active = None;
@@ -2848,15 +2900,87 @@ impl<A: Adapter> Pep<A> {
         self.decide_request(None, under_release)
     }
 
+    /// Set the heartbeat interval in seconds used to throttle unable action floor state records per rule.
+    pub fn set_heartbeat_interval(&mut self, seconds: i64) {
+        if seconds > 0 {
+            self.heartbeat_interval = seconds;
+        }
+    }
+
+    /// Record a ceiling refusal or lapse in the local audit log with the stopped target, ceiling set id, and witness.
+    fn audit_ceiling_triggered(&mut self, trigger: &str, stopped: Value, body_sha256: Option<&Hex64>) -> Result<(), PepError> {
+        let ceiling_set_id = self.installed.held(SetKind::Ceiling).map(|set| set.set_id().as_str().to_string());
+        let witness = body_sha256.map(|hash| {
+            json!({
+                "artifact": ArtifactKind::PolicyPpt.name(),
+                "body_sha256": hash.as_str(),
+                "reason": "unlisted_body",
+            })
+        });
+        self.audit.append(
+            "distribution",
+            "ceiling-triggered",
+            vec![
+                ("trigger", json!(trigger)),
+                ("stopped", stopped),
+                ("ceiling_set_id", json!(ceiling_set_id)),
+                ("witness", json!(witness)),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Record a matched action floor rule that could not answer, increment the durable unable count, log a journald
+    /// warning naming only purpose and reason, and emit event 15 at most once per heartbeat interval per rule.
+    fn record_floor_unable(&mut self, rule: &str, reason: &'static str, purpose: Option<&str>) -> FloorUnable {
+        if let Some(record) = self.installed.record.clone() {
+            let next = Record { unable: record.unable.saturating_add(1), ..record };
+            let _ = self.installed.save(next);
+        }
+        let purpose_text = purpose.unwrap_or("unspecified");
+        eprintln!("<4>prismpath action floor unable kind=host purpose={purpose_text} reason={reason}");
+        let code = prismpath_rs::causes::code(FLOOR_UNABLE).unwrap_or(171);
+        let _ = self.audit.append(
+            "distribution",
+            "floor_unable",
+            vec![
+                ("cause", json!(FLOOR_UNABLE)),
+                ("code", json!(code)),
+                ("rule", json!(rule)),
+                ("reason", json!(reason)),
+                ("purpose", json!(purpose)),
+            ],
+        );
+        let now = self.time();
+        let should_emit = self
+            .floor_unable_sent
+            .get(rule)
+            .is_none_or(|last| now - *last >= self.heartbeat_interval);
+        if should_emit {
+            self.floor_unable_sent.insert(rule.to_string(), now);
+            let _ = self.make_record("floor-unable", Some(FLOOR_UNABLE));
+        }
+        FloorUnable {
+            cause: FLOOR_UNABLE,
+            code,
+            rule: rule.to_string(),
+            reason,
+            purpose: purpose.map(str::to_string),
+        }
+    }
+
     /// AF1: a PEP that holds an action floor asks it first on `request`, the register file of the request and the
     /// age of each independent register's value, in every state. When the floor allows, nothing else decides, and
-    /// `under_release` is not called. Otherwise the decision is made exactly as with no floor (AF2).
+    /// `under_release` is not called. Otherwise the decision is made as with no floor, carrying `floor_unable` if a
+    /// matched action floor rule could not answer.
     pub fn decide_request<T>(&mut self, request: Option<&Request>, under_release: impl FnOnce() -> T) -> Result<Decision<T>, PepError> {
         self.check_active()?;
         let receipts = self.installed.record.is_some() || self.installed.record_lost;
         let floor = self.installed.held(SetKind::Floor).filter(|_| self.ceiling_bound()).cloned(); // IS3: none alone
+        let mut floor_unable = None;
         if let (Some(request), Some(floor)) = (request, floor) {
-            if let Some(answer) = self.floor_answer(&floor, request)? {
+            let (answered, unable) = self.floor_answer(&floor, request)?;
+            if let Some(answer) = answered {
                 return Ok(Decision {
                     decision: None,
                     cause: Some(FLOOR_ALLOWED), // RC3
@@ -2864,26 +2988,37 @@ impl<A: Adapter> Pep<A> {
                     basis: Some("floor"),
                     policy_sha256: Some(floor.policy_sha256().clone()),
                     floor: Some(answer),
+                    floor_unable: None,
                 });
             }
+            floor_unable = unable;
         }
-        let decided = |decision, basis: Option<&'static str>, policy: Option<Hex64>, mark| Decision {
+        let decided = |decision, basis: Option<&'static str>, policy: Option<Hex64>, mark, unable| Decision {
             decision,
             cause: None,
             mark,
             basis,
             policy_sha256: policy,
             floor: None,
+            floor_unable: unable,
         };
         Ok(match self.refusal() {
             Some(_) if self.fallback_decides() => {
                 let policy = self.installed.held(SetKind::Fallback).map(|set| set.policy_sha256().clone());
-                decided(Some(under_release()), Some("fallback"), policy, None)
+                decided(Some(under_release()), Some("fallback"), policy, None, floor_unable)
             }
-            Some(cause) => Decision { decision: None, cause: Some(cause), mark: None, basis: None, policy_sha256: None, floor: None },
+            Some(cause) => Decision {
+                decision: None,
+                cause: Some(cause),
+                mark: None,
+                basis: None,
+                policy_sha256: None,
+                floor: None,
+                floor_unable,
+            },
             None => {
                 let policy = self.active.as_ref().map(|active| active.policy_sha256.clone()).filter(|_| receipts);
-                decided(Some(under_release()), receipts.then_some("release"), policy, self.receipt_mark())
+                decided(Some(under_release()), receipts.then_some("release"), policy, self.receipt_mark(), floor_unable)
             }
         })
     }
@@ -2903,26 +3038,38 @@ impl<A: Adapter> Pep<A> {
         None
     }
 
-    /// AF1, AF2, AF7, AF8: the action floor's answer, None when it is silent. A table floor only allows (AF2). The
-    /// release or the fallback policy is asked too and its answer is `would`. An override, a floor allow whose
-    /// `would` is not an allow, of a rule past the signed `rate` leaves the floor silent, since a `host` floor may
-    /// only allow, and the release decides. The count of a counted override, and the counts of floor answers and
-    /// overrides of the state record (H10), are durable before the PEP acts.
-    fn floor_answer(&mut self, floor: &InstallSet, request: &Request) -> Result<Option<FloorAnswer>, PepError> {
-        let Some(table) = floor.bodies.get(&AsName::Artifact(ArtifactKind::PolicyPpt)) else { return Ok(None) };
+    /// Ask the action floor and return (answered, unable). When a matched rule cannot answer because an independent
+    /// register is absent or stale, the override rate is spent, or the durable save fails, record the unable event
+    /// and return (None, Some(unable)) so the release or fallback still decides without failing open.
+    fn floor_answer(&mut self, floor: &InstallSet, request: &Request) -> Result<(Option<FloorAnswer>, Option<FloorUnable>), PepError> {
+        let Some(table) = floor.bodies.get(&AsName::Artifact(ArtifactKind::PolicyPpt)) else { return Ok((None, None)) };
         let answer = floors::ask(table, request, true, self.adapter.floor_layout().as_deref());
+        if let Some(reason) = answer.unable_reason {
+            let rule = answer.rule.unwrap_or_else(|| "floor".to_string());
+            let purpose = floor.purpose(&rule).map(str::to_string);
+            let unable = self.record_floor_unable(&rule, reason, purpose.as_deref());
+            return Ok((None, Some(unable)));
+        }
         if !answer.allows() {
-            return Ok(None); // AF2: silent
+            return Ok((None, None));
         }
         let rule = answer.rule.clone().unwrap_or_default();
+        let purpose = floor.purpose(&rule).map(str::to_string);
         let would = self.would(request);
         let overrides = !would.as_ref().is_some_and(|(answer, _)| answer.allows());
         let mut counted = None;
         if let (true, Some(rate)) = (overrides, floor.rate()) {
             let mut book = floors::Book::load(self.installed.paths("rates.json"));
-            counted = book.spend(&rule, rate, self.time())?;
-            if counted.is_none() {
-                return Ok(None); // AF8: past the rate the release decides
+            match book.spend(&rule, rate, self.time()) {
+                Ok(Some(spent)) => counted = Some(spent),
+                Ok(None) => {
+                    let unable = self.record_floor_unable(&rule, floors::UNABLE_RATE_SPENT, purpose.as_deref());
+                    return Ok((None, Some(unable)));
+                }
+                Err(_) => {
+                    let unable = self.record_floor_unable(&rule, floors::UNABLE_SAVE_FAILED, purpose.as_deref());
+                    return Ok((None, Some(unable)));
+                }
             }
         }
         if let Some(record) = self.installed.record.clone() {
@@ -2931,10 +3078,13 @@ impl<A: Adapter> Pep<A> {
                 overrides: record.overrides.saturating_add(u32::from(overrides)),
                 ..record
             };
-            self.installed.save(next)?;
+            if self.installed.save(next).is_err() {
+                let unable = self.record_floor_unable(&rule, floors::UNABLE_SAVE_FAILED, purpose.as_deref());
+                return Ok((None, Some(unable)));
+            }
         }
         let would = would.and_then(|(answer, policy)| answer.outcome.map(|outcome| (outcome, answer.cause, policy)));
-        Ok(Some(FloorAnswer { rule, would, overrides, counted }))
+        Ok((Some(FloorAnswer { rule, purpose, would, overrides, counted }), None))
     }
 
     // ------------------------------------------------------------------ RB1, RB2, X9: rollback
@@ -2967,6 +3117,9 @@ impl<A: Adapter> Pep<A> {
             cause = Some(SEQ_REPLAY.to_string()); // R4: below a floor a revocation raised
         }
         if cause.is_none() && !self.inside_ceiling(&kept) {
+            let body_hash = kept.bodies.get(&ArtifactKind::PolicyPpt).map(|bytes| Hex64::of(bytes));
+            let stopped = json!({"kind": "release", "seq": kept.seq, "policy_sha256": kept.policy_sha256.as_str(), "release": kept.release.as_str()});
+            self.audit_ceiling_triggered("rollback", stopped, body_hash.as_ref())?;
             // CL2: the kept release is dropped, once written
             self.write_active(self.active.as_ref(), None)?;
             self.previous = None;
@@ -3133,7 +3286,13 @@ impl<A: Adapter> Pep<A> {
         }
         let excess = retired.len().saturating_sub(install::MAX_RETIRED);
         retired.drain(..excess);
-        let counts = |record: Record| Record { retired: retired.clone(), answers: held.answers, overrides: held.overrides, ..record };
+        let counts = |record: Record| Record {
+            retired: retired.clone(),
+            answers: held.answers,
+            overrides: held.overrides,
+            unable: held.unable,
+            ..record
+        };
         if part.keys.keys().any(|kid| held.keys.contains_key(kid)) {
             return Ok(Some(counts(Record { seqs: held.seqs, sets: held.sets.clone(), applied: held.applied.clone(), ..part })));
         }
