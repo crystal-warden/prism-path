@@ -1222,9 +1222,17 @@ class Installed:
             owing = {kind: event for kind, event in owing.items() if sets[kind] is not None}
         self.write_witness(record=digest, prior=old if old != digest else "", owed=owing,
                            seqs={**{kind: record.seqs[kind] for kind in SET_KINDS}, TRUST: record.trust_seq})
-        for path in self._paths():
-            _write(path, data)
-            self.on_disk = digest                            # a start takes this copy first from now on
+        try:
+            for path in self._paths():
+                _write(path, data)
+                self.on_disk = digest                        # a start takes this copy first from now on
+        except BaseException:
+            if self.on_disk == digest:
+                # SF2, SI4: the first copy is the commit point, so memory holds the record a start finds, and the
+                # second copy that did not take is the error, which a start finishes (`settle_copies`)
+                self.record, self.record_lost = record, False
+                self.owed = dict(owing)
+            raise
         self.record, self.record_lost = record, False
         self.owed = dict(owing)
         try:

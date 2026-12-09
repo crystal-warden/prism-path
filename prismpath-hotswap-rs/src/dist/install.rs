@@ -1994,10 +1994,19 @@ impl Installed {
             owed: Some(owing.clone()),
             ..WitnessPatch::default()
         })?;
+        let mut took = Ok(());
         for path in self.record_paths() {
-            write(&path, &raw)?;
+            took = write(&path, &raw);
+            if took.is_err() {
+                break;
+            }
             self.on_disk = Some(Some(digest.clone())); // a start takes this copy first from now on
         }
+        if took.is_err() && self.on_disk != Some(Some(digest.clone())) {
+            return took; // SF2: no copy took, so memory stays as it was
+        }
+        // SF2, SI4: the first copy is the commit point, so from it on memory holds the record a start finds, and a
+        // second copy that did not take is the error, which a start finishes (`settle_copies`)
         if named[SetKind::Ceiling.index()].is_none() {
             self.lost_ceiling = None;
         }
@@ -2005,6 +2014,7 @@ impl Installed {
         self.record = Some(record);
         self.record_lost = false;
         self.owed = owing;
+        took?;
         // SI4: clear prior; a failure leaves the prior record named until the next write
         let _ = self.write_witness(WitnessPatch { prior: Some(None), ..WitnessPatch::default() });
         self.keep();

@@ -3126,7 +3126,9 @@ file. So a write that does not take leaves a record the witness names, and a sta
 became. The second witness write that does not take leaves `prior` named until the next write. A start that takes the
 record the witness names as `record` while `prior` is named writes every copy that differs with that record and
 then the witness with `prior` empty, so a later loss of the first copy never brings back the record a write
-replaced. The first copy is the commit point of a write. A write names as `prior` the record a start takes from the
+replaced. The first copy is the commit point of a write. From it on the PEP holds the new record in memory, as SF2
+says, so a second copy that does not take fails the call and leaves the PEP as the next start finds it, a
+provisioning whose key set shares no key included. A write names as `prior` the record a start takes from the
 store, never one the witness names that no copy holds, so a write cut before its first copy, tried again, never leaves
 a witness that names no copy.
 

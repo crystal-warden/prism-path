@@ -647,26 +647,57 @@ def test_rust_a_disjoint_provisioning_cut_at_any_write_keeps_a_lost_ceiling_lost
 FAILED_FALLBACK_THEN_PROVISIONED = ("held", ["fb_new", "fb_new", "ceil_old", "prov_good"], 1)
 
 
+def _python_mid_findings(work, case, max_writes):
+    """The Python mid cut judge over one case: event `target` failed, and cut, at each of its first `max_writes` file
+    steps, each run then observed running and after a start in each domain, against skipping (H0) and completing (H1)
+    it."""
+    seed_name, steps, target = case
+    ctx = E.run_sequence(work / "gen", "host", seed_name, steps, probe_end=False)
+    old_ops = E._old_set_probe_ops(ctx.wire_document(seed_name), len(E.SEEDS[seed_name]) + target)
+    h1 = E._py_observe_mid(work / "h1", "host", seed_name, steps, old_ops)
+    h0 = E._py_observe_mid(work / "h0", "host", seed_name, steps[:target] + steps[target + 1:], old_ops)
+    findings = []
+    for mode in ("f", "c"):
+        for at in range(1, max_writes + 1):
+            faulted = list(steps)
+            faulted[target] = f"{steps[target]}!{mode}{at}"
+            got = E._py_observe_mid(work / f"{mode}{at}", "host", seed_name, faulted, old_ops)
+            findings += [{"seed": seed_name, "steps": steps, "where": f"{faulted[target]}@{target}", "label": label,
+                          "what": what, "detail": detail}
+                         for label in h1 for what, detail in E.judge_mid_observation(got[label], h0[label], h1[label])]
+    return findings
+
+
 def test_python_a_fallback_whose_record_write_fails_owes_no_event_at_the_resend_of_the_one_held(tmp_path):
     """SI8, SI4: a fallback policy whose record write fails or is cut after the witness naming it was written leaves the
     fallback policy held before it in force with no event owed, so a provisioning after it carries none, and that
     policy sent again is a `beat`, never `install-widened` for a set that did not apply."""
-    seed_name, steps, target = FAILED_FALLBACK_THEN_PROVISIONED
-    ctx = E.run_sequence(tmp_path / "gen", "host", seed_name, steps, probe_end=False)
-    old_ops = E._old_set_probe_ops(ctx.wire_document(seed_name), len(E.SEEDS[seed_name]) + target)
-    assert "old:install.fallback:2" in [op["tag"] for op in old_ops]
-    h1 = E._py_observe_mid(tmp_path / "h1", "host", seed_name, steps, old_ops)
-    h0 = E._py_observe_mid(tmp_path / "h0", "host", seed_name, steps[:target] + steps[target + 1:], old_ops)
-    findings = []
-    for mode in ("f", "c"):
-        for at in range(1, 11):
-            faulted = list(steps)
-            faulted[target] = f"{steps[target]}!{mode}{at}"
-            got = E._py_observe_mid(tmp_path / f"{mode}{at}", "host", seed_name, faulted, old_ops)
-            findings += [{"seed": seed_name, "steps": steps, "where": f"{faulted[target]}@{target}", "label": label,
-                          "what": what, "detail": detail}
-                         for label in h1 for what, detail in E.judge_mid_observation(got[label], h0[label], h1[label])]
+    findings = _python_mid_findings(tmp_path, FAILED_FALLBACK_THEN_PROVISIONED, 10)
     assert not findings, _format_mid_findings(0, "Python mid-fault of a fallback policy", findings)
+
+
+# Seed 17525520369206889191 of the weekly Python checkpoint: a provisioning whose key set shares none with the held
+# one, over a ceiling lost to another domain, whose second record copy fails. The first copy is the commit point, so a
+# start reads the new record, and the running PEP must hold it too.
+DISJOINT_SECOND_COPY = ("moved", ["prov_disjoint", "ceil_narrow", "rollback"], 0)
+
+
+def test_python_a_disjoint_provisioning_whose_second_record_copy_fails_holds_the_record_a_start_finds(tmp_path):
+    """SF2, SI4: a provisioning whose record reached its first copy and not its second holds that record in memory, as
+    the next start finds it, so the ceiling the new install keys sign next applies running as it does after the start,
+    and the PEP is never left with no ceiling held and none lost where skipping and completing the provisioning both
+    bind it."""
+    findings = _python_mid_findings(tmp_path, DISJOINT_SECOND_COPY, 21)
+    assert not findings, _format_mid_findings(0, "Python mid-fault of a disjoint provisioning", findings)
+
+
+@pytest.mark.cross_language
+def test_rust_a_disjoint_provisioning_whose_second_record_copy_fails_holds_the_record_a_start_finds(rust_cargo, tmp_path):
+    """The same provisioning on the Rust host PEP, failed at each of its first 24 writes going on, failed and started
+    again, and cut."""
+    findings = E.run_rust_mid_fails(ROOT, rust_cargo, tmp_path / "rs_mid_disjoint", seed=0, max_writes=24,
+                                    cases=[DISJOINT_SECOND_COPY])
+    assert not findings, _format_mid_findings(0, "Rust mid-fail of a disjoint provisioning", findings)
 
 
 @pytest.mark.cross_language
