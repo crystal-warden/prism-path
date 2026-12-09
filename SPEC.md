@@ -771,7 +771,7 @@ Normatively, as follows.
     on when the protected reach calls through values, and a module or held value handed on. An import in a function
     of project code. A name of a project module the index does not hold. A text that spells a dotted name of the index.
     A `no` whose digest of every indexed file (`index_digest`) is not the index's own, or while any indexed file
-    changed on the disk, or beside a Python file of the project's packages the index does not hold. A write whose text the point is not handed, and a write that names no path.
+    changed on the disk, or beside a Python file of the project's packages the index does not hold. A write whose text the point is not handed, a write that names no path, and a local git write or mutation (`git_op` `local_write` or `mutating`) when a zone information point is set, which reads `zone_reach` `unknown` with reason `git_writes_unnamed_paths` without computing changed paths so the starters ask (leaving behaviour unchanged with no zone declared and for read-only git, `local_read`).
   - When every question those rules put is answered `no` while every file the answers rest on is the version the index
     holds, that is Context Cloud's general reading of `no`. Data flow, outside code that keeps a value and calls it
     later, outside code that imports project code on its own, a function held under a field named like a method of a

@@ -221,6 +221,28 @@ def test_a_rewritten_call_runs_nested_and_the_inner_layer_stops_and_records_what
 @needs_bwrap
 @needs_socat
 @needs_per_call_backend
+def test_the_bash_profile_is_compiled_before_the_agent_starts_so_no_call_waits_on_it(arena, monkeypatch):
+    """The first allowed shell call reads the profile the launcher cached and compiles nothing in the decider. Compiled
+    there, on a host under load, it took longer than the hook client waits (`hook_client.TIMEOUT_S`, 30 s), and the call
+    was denied with cause 126 (`the decider did not answer`)."""
+    import threading
+    from prismpath.agent import profile as profile_module
+    compiled_in = []
+    original = profile_module.compile_profile
+
+    def counted(*args, **kwargs):
+        compiled_in.append(threading.current_thread() is threading.main_thread())
+        return original(*args, **kwargs)
+    monkeypatch.setattr(profile_module, "compile_profile", counted)
+    sess = "nest0"
+    steps = _launch(arena, [{"name": "ls", "input": _bash(arena, "ls src", sess)}], arena["credential"])
+    assert _answer(steps[0])["permissionDecision"] == "allow"
+    assert compiled_in and all(compiled_in), compiled_in       # compiled once, by the launcher, and never in the decider
+
+
+@needs_bwrap
+@needs_socat
+@needs_per_call_backend
 def test_the_rewrite_cannot_be_walked_around_a_forged_observation_is_refused_and_a_clean_call_records_none(arena):
     sess = "nest2"
     steps = _launch(arena, [{"name": "ls", "input": _bash(arena, "ls src", sess)}], arena["credential"])
