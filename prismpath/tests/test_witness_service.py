@@ -270,8 +270,9 @@ def test_an_unreachable_witness_leaves_the_run_sealed_and_unwitnessed_with_a_cau
     result = run.verify(home)
     assert result["root_statement"] == "signed" and result["witness"]["status"] == witness.UNWITNESSED
     assert "did not answer" in result["witness"]["cause"]
+    assert result["witness"]["ok"] is False          # a pinned witness that never cosigned is a refusal, with the cause
     code, report = _verify_out(home)
-    assert code == 0 and "did not answer" in report["runs"][0]["witness"]["cause"]
+    assert code == 1 and report["verified"] is False and "did not answer" in report["runs"][0]["witness"]["cause"]
     out = io.StringIO()
     commands.verify(False, out=out)
     assert "witness unwitnessed (the witness at http://127.0.0.1:1 did not answer" in out.getvalue()
@@ -300,7 +301,7 @@ def test_with_no_witness_pinned_the_seal_asks_nobody(tmp_path, monkeypatch):
     home = _home(tmp_path, monkeypatch)
     run = _run(home)
     run.seal(home)
-    assert not (run.dir / ws.ATTEMPT).exists() and run.verify(home)["witness"] == {"status": "not pinned"}
+    assert not (run.dir / ws.ATTEMPT).exists() and run.verify(home)["witness"] == {"status": "not pinned", "ok": True}
 
 
 # ------------------------------------------------------------------------------ the witness's own key
@@ -638,7 +639,7 @@ def test_verify_reads_the_cause_only_of_the_seal_of_this_statement(tmp_path, mon
     run.seal(home)                                  # nothing pinned: no attempt for the new statement
     (home / ws.PIN).write_bytes(pin)
     cause = run.verify(home)["witness"]["cause"]
-    assert "did not answer" not in cause and "no seal recorded why" in cause
+    assert "did not answer" not in cause and "no cosigned roots file" in cause
 
 
 def test_ledger_anchor_leaves_out_a_cosignature_that_does_not_verify(tmp_path, monkeypatch):
@@ -655,3 +656,209 @@ def test_ledger_anchor_leaves_out_a_cosignature_that_does_not_verify(tmp_path, m
     monkeypatch.setattr(ledger_ots, "anchor", lambda hashes, out, label: seen.update(hashes=hashes) or {"stamped": True})
     assert cli.main(["ledger", "anchor", "--cosignatures", str(path), "--out", str(tmp_path / "p")]) == 0
     assert seen["hashes"] == [good["statement_sha256"]]
+
+
+# ------------------------------------------------------------------------------ a pinned witness is required
+def test_a_pinned_witness_with_the_witness_file_deleted_fails_verify_with_a_plain_cause(served):
+    home, _whome, _serving = served
+    run = _run(home)
+    run.seal(home)
+    Path(witness.witness_path_for(str(run.dir / "receipts.roots.jsonl"))).unlink()
+    report = run.verify(home)["witness"]
+    assert report["ok"] is False and "no cosigned roots file" in report["cause"]
+    code, out = _verify_out(home)
+    assert code == 1 and out["verified"] is False and out["runs"][0]["refused"] is True
+
+
+def test_a_pinned_witness_with_no_cosignature_of_the_root_fails_verify(served):
+    home, _whome, _serving = served
+    run = _run(home)
+    run.seal(home)
+    (home / ws.URL).write_text("http://127.0.0.1:1\n")
+    _append(run, "later.txt")
+    run.seal(home)                                  # the file holds only the earlier root's cosignature
+    report = run.verify(home)["witness"]
+    assert report["status"] == witness.UNWITNESSED and report["ok"] is False and "did not answer" in report["cause"]
+    assert _verify_out(home)[0] == 1
+
+
+def test_a_reader_pin_given_to_verify_requires_a_cosignature(tmp_path, monkeypatch, capsys):
+    home = _home(tmp_path, monkeypatch)
+    whome, _made = _witness_home(tmp_path, home)
+    run = _run(home)
+    run.seal(home)                                  # the home pins no witness: nothing asked, nothing kept
+    assert run.verify(home)["witness"]["ok"] is True
+    assert run.verify(home, witness_pin=(whome / ws.PUB).read_bytes())["witness"]["ok"] is False
+    code = cli.main(["agent", "verify", "--json", "--witness-pub", str(whome / ws.PUB)])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 1 and "no cosigned roots file" in out["runs"][0]["witness"]["cause"]
+
+
+def test_a_named_witness_with_no_pinned_key_fails_verify(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    (home / ws.URL).write_text("http://127.0.0.1:1\n")
+    run = _run(home)
+    run.seal(home)
+    report = run.verify(home)["witness"]
+    assert report["ok"] is False and "no witness key is pinned" in report["cause"]
+
+
+# ------------------------------------------------------------------------------ asking the witness
+def test_ask_witness_agrees_with_a_run_that_extends_what_it_cosigned(served):
+    home, _whome, serving = served
+    run = _run(home)
+    run.seal(home)
+    (home / ws.URL).write_text("http://127.0.0.1:1\n")
+    _append(run, "later.txt")
+    run.seal(home)                                  # the witness holds 2 receipts, the record 3
+    asked = run.verify(home, ask_witness=serving.url)["witness"]["asked"]
+    assert asked["agrees"] is True and asked["cause"] is None
+
+
+def test_ask_witness_names_a_cut_a_rewrite_and_a_run_it_never_saw(served, tmp_path):
+    home, whome, serving = served
+    run = _run(home, receipts=3)
+    run.seal(home)
+    cut = _cut_last_receipt(run)
+    cut.seal(home)
+    Path(witness.witness_path_for(str(cut.dir / "receipts.roots.jsonl"))).unlink()
+    report = cut.verify(home, ask_witness=serving.url)["witness"]
+    assert report["ok"] is False and "receipts were cut" in report["cause"] and "over 3 receipts" in report["cause"]
+    _append(cut, "x.txt", tool="bash")
+    cut.seal(home)                                  # three again, the third another story
+    report = cut.verify(home, ask_witness=serving.url)["witness"]
+    assert report["ok"] is False and "rewritten" in report["cause"]
+    (home / ws.URL).unlink()
+    (home / ws.PIN).unlink()
+    unseen = _run(home, session="unseen")
+    unseen.seal(home)
+    report = unseen.verify(home, witness_pin=(whome / ws.PUB).read_bytes(), ask_witness=serving.url)["witness"]
+    assert report["ok"] is False and "never saw the run" in report["cause"]
+    report = unseen.verify(home, witness_pin=(whome / ws.PUB).read_bytes(), ask_witness="http://127.0.0.1:1")["witness"]
+    assert report["ok"] is False and "got no answer" in report["cause"]
+
+
+def test_the_head_a_witness_answers_is_checked_under_the_pinned_key(served, tmp_path):
+    home, _whome, _serving = served
+    run = _run(home)
+    run.seal(home)
+    statement = canon2.loads((run.dir / "receipts.roots.jsonl").read_bytes().rstrip(b"\n"))
+    leaves = [core_evidence.sha256_hex(line) for line in (run.dir / "receipts.jsonl").read_bytes().split(b"\n")[:-1]]
+    held = _witness_lines(run)[0]
+    pin = (home / ws.PIN).read_bytes()
+    assert witness.check_against_head(held, statement, leaves, "s1", pin) is None
+    stranger = ws.init(tmp_path / "stranger", [(home / "instance.pub").read_bytes()])
+    assert "does not verify under the pinned" in witness.check_against_head(
+        held, statement, leaves, "s1", Path(stranger["public"]).read_bytes())
+    assert "another run" in witness.check_against_head(held, statement, leaves, "other", pin)
+    resealed = _core_statement(home, leaves, time_us=7)
+    assert "sealed again" in witness.check_against_head(held, resealed, leaves, "s1", pin)
+
+
+def test_the_head_endpoint_answers_the_last_cosignature_or_null(served):
+    import http.client
+    home, _whome, serving = served
+    run = _run(home)
+    run.seal(home)
+    statement = canon2.loads((run.dir / "receipts.roots.jsonl").read_bytes().rstrip(b"\n"))
+    held = ws.ask_head(serving.url, statement["key_id"], statement["format"], statement["log"], "s1")
+    assert held == _witness_lines(run)[-1]
+    assert ws.ask_head(serving.url, statement["key_id"], statement["format"], statement["log"], "nobody") is None
+    port = serving.server.server_address[1]
+    for path in (ws.HEAD_PATH, ws.HEAD_PATH + "?signer=a&format=b&log=c&extra=1"):
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        connection.request("GET", path)
+        response = connection.getresponse()
+        response.read()
+        connection.close()
+        assert response.status == 400, path
+
+
+# ------------------------------------------------------------------------------ the attack, end to end
+def test_a_cut_with_the_seal_and_witness_files_deleted_and_resealed_fails_verify_and_ask_witness_names_it(
+        tmp_path, monkeypatch, capsys):
+    home = _home(tmp_path, monkeypatch)
+    whome = tmp_path / "witness-home"
+    env = {**os.environ, "HOME": str(tmp_path / "witness-user"), "PYTHONPATH": str(REPO)}
+    subprocess.run([sys.executable, "-m", "prismpath", "witness", "init", "--home", str(whome),
+                    "--signer", str(home / "instance.pub")], capture_output=True, text=True, env=env, check=True)
+    process = subprocess.Popen([sys.executable, "-m", "prismpath", "witness", "serve", "--home", str(whome),
+                                "--listen", "127.0.0.1:0"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               text=True, env=env)
+    try:
+        url = process.stdout.readline().split(" serving on ")[1].strip()
+        (home / ws.PIN).write_bytes((whome / ws.PUB).read_bytes())
+        (home / ws.URL).write_text(url + "\n")
+        run = _run(home, receipts=2)
+        run.seal(home)                              # the first seal, cosigned over 2 receipts
+        _append(run, "later.txt", tool="bash")
+        run.seal(home)                              # the second, cosigned over 3
+        assert [c["leaves"] for c in _witness_lines(run)] == [2, 3]
+        # the writer with the instance key: cut the last receipt, delete every file that remembers it, seal again
+        run = _cut_last_receipt(run)
+        for name in ("receipts.roots.witness.jsonl", ws.ATTEMPT, ws.REQUEST):
+            (run.dir / name).unlink(missing_ok=True)
+        run.seal(home)
+        for name in ("receipts.roots.witness.jsonl", ws.ATTEMPT, ws.REQUEST):
+            (run.dir / name).unlink(missing_ok=True)
+        result = run.verify(home)
+        assert result["receipts"] == 2 and result["root_statement"] == "signed"    # the signature alone still holds
+        capsys.readouterr()
+        code = cli.main(["agent", "verify", "--json"])
+        report = json.loads(capsys.readouterr().out)
+        assert code == 1 and report["verified"] is False
+        assert "no cosigned roots file" in report["runs"][0]["witness"]["cause"]
+        code = cli.main(["agent", "verify", "--json", "--ask-witness", url])
+        report = json.loads(capsys.readouterr().out)
+        cause = report["runs"][0]["witness"]["cause"]
+        assert code == 1 and "over 3 receipts" in cause and "holds 2" in cause and "receipts were cut" in cause
+        code = cli.main(["agent", "verify", "--ask-witness", url])
+        assert code == 1 and "receipts were cut after the witness saw them" in capsys.readouterr().out
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+        process.stdout.close()
+        process.stderr.close()
+
+
+def test_gateway_verify_refuses_a_pinned_witness_with_no_cosignature_and_asks_the_witness(served):
+    from prismpath.gateway import cli as gateway_cli
+    home, whome, serving = served
+    run = _run(home, receipts=3)
+    run.seal(home)
+    run = _cut_last_receipt(run)
+    run.seal(home)
+    for name in ("receipts.roots.witness.jsonl", ws.ATTEMPT, ws.REQUEST):
+        (run.dir / name).unlink(missing_ok=True)
+    out = io.StringIO()
+    assert gateway_cli.verify(home, True, out=out) == 1
+    assert "no cosigned roots file" in json.loads(out.getvalue())["runs"][0]["witness"]["cause"]
+    text = io.StringIO()
+    assert gateway_cli.verify(home, False, out=text, witness_pub=str(whome / ws.PUB), ask_witness=serving.url) == 1
+    assert "receipts were cut after the witness saw them" in text.getvalue()
+
+
+def test_ask_head_refuses_an_answer_that_is_not_a_head(tmp_path):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class NotAWitness(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            return
+
+        def do_GET(self):
+            data = json.dumps({"format": "something-else", "cosignature": None}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), NotAWitness)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(ws.Unreachable, match="not a head"):
+            ws.ask_head(f"http://127.0.0.1:{server.server_address[1]}", "a", "b", "c", "r")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()

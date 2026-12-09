@@ -23,7 +23,8 @@ witness cosigned for this signer, log and run to this one, and `run` (only with 
 The answer is `{"format": "prismpath-witness-answer/1", "cosignature": {...}}`, or
 `{"format": "prismpath-witness-answer/1", "refused": "<reason>", "cause": "<words>"}`.
 
-Over HTTP the witness answers one path, `POST /witness/v1/cosign`: 200 with a cosignature, 409 with a refusal, 400 for
+Over HTTP the witness answers `GET /witness/v1/head?signer=&format=&log=&run=` with the last cosignature it gave for
+that head, or null, which `verify --ask-witness` checks against the record, and `POST /witness/v1/cosign`: 200 with a cosignature, 409 with a refusal, 400 for
 a request that does not read, 413 for one over `MAX_REQUEST` bytes. It opens no connection itself. It writes its new
 head to `state.json` before it answers, so a restart never forgets a root it cosigned and never cosigns a fork of
 it. Requests are answered one at a time.
@@ -32,7 +33,8 @@ The deployment's side. A home that pins a witness (`witness.pub`, the raw public
 one line, `http://host:port`) asks it at every seal of a run (`ask_at_seal`). The cosignature it gets back is checked
 under the pinned key and appended to the witness file beside the run's root statement. A witness that cannot be
 reached, refuses, or answers with something that does not verify never stops the seal or the agent: the run is
-sealed, and `witness.attempt.json` in the run says it is unwitnessed and why, with the request that was sent in
+sealed, and `witness.attempt.json` in the run says it is unwitnessed and why (verify, with the witness pinned,
+refuses such a run and prints the cause), with the request that was sent in
 `witness.request.json`, so an operator can carry it to a witness with no network (`prismpath witness cosign`) and
 append the cosignature it writes to the witness file.
 
@@ -65,6 +67,8 @@ REQUEST_FORMAT = "prismpath-witness-request/1"
 ANSWER_FORMAT = "prismpath-witness-answer/1"
 ATTEMPT_FORMAT = "prismpath-witness-attempt/1"
 PATH = "/witness/v1/cosign"
+HEAD_PATH = "/witness/v1/head"
+HEAD_FORMAT = "prismpath-witness-head/1"
 MAX_REQUEST = 256 * 1024             # a statement and a proof of at most 64 hashes fit many times over
 MAX_ANSWER = 64 * 1024
 TIMEOUT = 3.0                        # how long a seal waits for the witness before it seals unwitnessed
@@ -229,7 +233,17 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def do_GET(self) -> None:
-        self._send(404)
+        """`GET /witness/v1/head?signer=&format=&log=&run=`: the last cosignature for that head, or null. The answer is
+        the witness's own signed cosignature, so a reader checks it under the pinned key and needs nothing else."""
+        parts = urllib.parse.urlsplit(self.path)
+        if parts.path != HEAD_PATH:
+            return self._send(404)
+        query = {name: values[0] for name, values in urllib.parse.parse_qs(parts.query).items()}
+        if not {"signer", "format", "log"} <= set(query) or set(query) - {"signer", "format", "log", "run"}:
+            return self._send(400, {"format": HEAD_FORMAT, "refused": "bad_request", "cause": "signer, format and log"})
+        with self.server.lock:
+            cosignature = self.server.witness.head(query["signer"], query["format"], query["log"], query.get("run"))
+        return self._send(200, {"format": HEAD_FORMAT, "cosignature": cosignature})
 
     def do_POST(self) -> None:
         if urllib.parse.urlsplit(self.path).path != PATH:
@@ -279,6 +293,32 @@ def ask(url: str, doc: Dict[str, Any], timeout: float = TIMEOUT) -> Dict[str, An
     if not isinstance(out, dict) or out.get("format") != ANSWER_FORMAT:
         raise Unreachable(f"the witness answered {response.status} with something that is not an answer")
     return out
+
+
+def ask_head(url: str, signer_key_id: str, fmt: str, log: str, run: Optional[str],
+             timeout: float = TIMEOUT) -> Optional[Dict[str, Any]]:
+    """The last cosignature the witness at `url` gave for this signer, format, log and run, or None when it gave
+    none. Raises Unreachable when it does not answer. The caller checks the cosignature under its pinned key."""
+    parts = urllib.parse.urlsplit(url.strip())
+    if parts.scheme != "http" or not parts.hostname:
+        raise Unreachable(f"{url!r} is not an http://host:port address")
+    query = {"signer": signer_key_id, "format": fmt, "log": log, **({"run": run} if run is not None else {})}
+    connection = http.client.HTTPConnection(parts.hostname, parts.port or 80, timeout=timeout)
+    try:
+        connection.request("GET", HEAD_PATH + "?" + urllib.parse.urlencode(query))
+        response = connection.getresponse()
+        length = response.getheader("Content-Length")
+        if response.status != 200 or length is None or not length.isdigit() or int(length) > MAX_ANSWER:
+            raise Unreachable(f"the witness at {url.strip()} answered {response.status} to the head request")
+        out = json.loads(response.read(int(length)).decode("utf-8"))
+    except (OSError, http.client.HTTPException, UnicodeDecodeError, ValueError) as error:
+        raise Unreachable(f"the witness at {url.strip()} did not answer: {error}") from None
+    finally:
+        connection.close()
+    if not isinstance(out, dict) or out.get("format") != HEAD_FORMAT or "cosignature" not in out \
+            or not (out["cosignature"] is None or isinstance(out["cosignature"], dict)):
+        raise Unreachable(f"the witness at {url.strip()} answered something that is not a head")
+    return out["cosignature"]
 
 
 def _pinned(home: Path) -> Optional[bytes]:

@@ -220,7 +220,7 @@ def test_with_no_witness_pinned_the_result_says_so(tmp_path, monkeypatch):
     home = _home(tmp_path, monkeypatch)
     run = _run(home / "runs")
     run.seal(home)
-    assert run.verify(home)["witness"] == {"status": "not pinned"}
+    assert run.verify(home)["witness"] == {"status": "not pinned", "ok": True}
 
 
 def test_a_pinned_witness_with_no_cosignature_reads_unwitnessed(tmp_path, monkeypatch):
@@ -229,7 +229,8 @@ def test_a_pinned_witness_with_no_cosignature_reads_unwitnessed(tmp_path, monkey
     (home / "witness.pub").write_bytes(wpub)
     run = _run(home / "runs")
     run.seal(home)
-    assert run.verify(home)["witness"]["status"] == "unwitnessed"
+    report = run.verify(home)["witness"]
+    assert report["status"] == "unwitnessed" and report["ok"] is False     # pinned, so not a quiet pass
 
 
 def test_a_cosigned_run_reads_witnessed(tmp_path, monkeypatch):
@@ -271,4 +272,5 @@ def test_a_cut_resealed_with_no_cosignature_to_contradict_it_reads_unwitnessed(t
     _cut_last_receipt(run)
     run = Run(run.dir, "s1")
     run.seal(home)
-    assert run.verify(home)["witness"]["status"] == "unwitnessed"
+    report = run.verify(home)["witness"]
+    assert report["status"] == "unwitnessed" and report["ok"] is False     # pinned, so not a quiet pass

@@ -1027,7 +1027,10 @@ def _run_dir(session: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------ verify, status
-def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
+def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Optional[str] = None,
+           ask_witness: Optional[str] = None) -> int:
+    """Seal and verify every run. `witness_pub` pins the reader's own copy of the witness key; `ask_witness` asks that
+    witness for the last root it cosigned for each run and refuses a record shorter than it or not extending it."""
     from prismpath.agent import session_state
     from prismpath.agent.run import RunError
     out = out or sys.stdout
@@ -1039,6 +1042,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                 raise AgentError(f"no instance key at {path}; run `prismpath agent init --follow`")
     else:
         require_keys(home)
+    pin = _witness_pin(witness_pub)
     store = session_state.store(home / RUNS_DIR)
     results: List[Dict[str, Any]] = []
     for run in store.runs():
@@ -1054,9 +1058,9 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                 # over, so a changed seal file is refused rather than repaired
                 if summary["seal"] == "diverged":
                     row["was"] = "sealed over other receipts than the journal's"
-                result = run.verify(home, seal=summary["seal"] != "diverged")
+                result = run.verify(home, seal=summary["seal"] != "diverged", witness_pin=pin, ask_witness=ask_witness)
                 checks = (result["disagree"] == 0 and result["root_statement"] == "signed"
-                          and result["witness"]["status"] != "invalid")
+                          and result["witness"]["ok"])
                 # a run this call had to seal is signed over what the journal holds now: a record cut before that
                 # shows nothing, so it is reported as sealed now and never counted as verified
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],
@@ -1125,6 +1129,16 @@ def marks_text(row: Dict[str, Any]) -> str:
     """Where the marks kept beside a receipt stand against the signed root, for a verify line."""
     return ("under the signed root through the journal hash" if row.get("marks") == "covered"
             else "outside the signed root")
+
+
+def _witness_pin(path: Optional[str]) -> Optional[bytes]:
+    """The reader's own copy of the witness key, raw 32 bytes, or None when none was given."""
+    if path is None:
+        return None
+    raw = Path(path).read_bytes()
+    if len(raw) != 32:
+        raise AgentError(f"{path} is not a raw 32 byte witness public key (the witness home's witness.pub)")
+    return raw
 
 
 def witness_text(report: Optional[Dict[str, Any]]) -> str:

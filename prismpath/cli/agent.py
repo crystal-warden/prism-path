@@ -53,6 +53,12 @@ def register(subparsers) -> None:
     agent_verify.add_argument('--tamper-demo', dest='tamper_demo', action='store_true',
                               help='also copy a run to a temporary directory, flip one byte, show the verify '
                                    'refuse it, and delete the copy')
+    agent_verify.add_argument('--witness-pub', dest='witness_pub', default=None, metavar='PUB',
+                              help='pin your own copy of the outside witness key (raw 32 bytes); with a pinned '
+                                   'witness a run with no cosignature of its root is refused')
+    agent_verify.add_argument('--ask-witness', dest='ask_witness', default=None, metavar='URL',
+                              help='ask the witness at http://host:port for the last root it cosigned for each run, '
+                                   'and refuse a run shorter than it or not extending it')
     agent_status = agent_sub.add_parser(
         'status', help='the keys and their ids, the policy hash, the project\'s hook entries and every run with '
                        'its receipt count, open or sealed')
@@ -138,7 +144,8 @@ def agent_cmd(args) -> int:
             return commands.init(project, args.yes, args.json, policy=args.policy, reset_floor=args.reset_floor,
                                  accept_loosening=args.accept_loosening)
         if args.agent_action == 'verify':
-            return commands.verify(args.json, args.tamper_demo)
+            return commands.verify(args.json, args.tamper_demo, witness_pub=args.witness_pub,
+                                   ask_witness=args.ask_witness)
         if args.agent_action == 'rules':
             from prismpath.agent import rules as agent_rules_report
             try:

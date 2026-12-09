@@ -81,6 +81,12 @@ def valid_run_name(name) -> bool:
     return isinstance(name, str) and bool(_RUN_NAME.match(name)) and name not in (".", "..")
 
 
+def head_key(signer_key_id: str, fmt: str, log: str, run: Optional[str] = None) -> str:
+    """The key of a witness's head in its state: signer, format, log and, for a governed run, the run's name."""
+    key = f"{signer_key_id}/{fmt}/{log}"
+    return key if run is None else f"{key}/{run}"
+
+
 def signed_bytes(cosignature: dict) -> bytes:
     body = _BODY + ((RUN,) if RUN in cosignature else ())
     return SIGNING_DOMAIN + canon.canon2_bytes({key: cosignature[key] for key in body})
@@ -160,8 +166,13 @@ class Witness:
 
     @staticmethod
     def _head_key(statement: dict, run: Optional[str] = None) -> str:
-        key = f"{statement['key_id']}/{statement['format']}/{statement['log']}"
-        return key if run is None else f"{key}/{run}"
+        return head_key(statement["key_id"], statement["format"], statement["log"], run)
+
+    def head(self, signer_key_id: str, fmt: str, log: str, run: Optional[str] = None) -> Optional[dict]:
+        """The last cosignature this witness gave for a signer, format, log and run, or None when it gave none (or
+        cosigned it before heads kept their cosignature)."""
+        entry = self.state.get(head_key(signer_key_id, fmt, log, run))
+        return entry.get("cosignature") if isinstance(entry, dict) else None
 
     def cosign(self, statement: dict, proof: Optional[List[str]] = None, time_us: Optional[int] = None,
                run: Optional[str] = None) -> dict:
@@ -217,6 +228,8 @@ class Witness:
         if run is not None:
             cosignature[RUN] = run
         cosignature["sig"] = self.key.sign(signed_bytes(cosignature)).hex()
+        if "seen" not in new_head:
+            new_head["cosignature"] = cosignature           # what `head` answers a reader who asks
         state = dict(self.state)
         state[head_key] = new_head
         self._save(state)                  # durable before anyone sees the cosignature
@@ -380,3 +393,27 @@ def verify_run(statement: dict, leaves: List[str], run: str, cosignatures: List[
             witnesses.append(fp)
     status = INVALID if findings else WITNESSED if current else UNWITNESSED
     return {"status": status, "witnesses": witnesses, "findings": findings}
+
+
+def check_against_head(cosignature: Optional[dict], statement: dict, leaves: List[str], run: str,
+                       pinned_witness: bytes) -> Optional[str]:
+    """Why a run's record is not the run the witness last cosigned, or None when the record holds that root and
+    extends it. `cosignature` is what the witness answered for this run's signer, log and name (None when it holds
+    none); `statement` and `leaves` are the run's root statement and receipt leaves as they stand."""
+    if cosignature is None:
+        return "the witness holds no root of this run, so it never saw the run and cannot vouch for it"
+    problem = cosignature_problem(cosignature)
+    if problem or cosignature["witness_key_id"] != rs.key_id_of(pinned_witness):
+        return f"the witness's answer does not verify under the pinned witness key ({problem or 'another key'})"
+    if cosignature.get(RUN) != run or cosignature["signer_key_id"] != statement.get("key_id"):
+        return "the witness answered for another run or another signer"
+    held = cosignature["leaves"]
+    if held > len(leaves):
+        return (f"the witness cosigned a root over {held} receipts of this run and the record holds {len(leaves)}, so "
+                f"receipts were cut after the witness saw them")
+    if rs.merkle_root(leaves[:held]) != cosignature["root"]:
+        return (f"the record's first {held} receipts are not the {held} the witness cosigned, so the run was rewritten "
+                f"after the witness saw it")
+    if held == len(leaves) and cosignature["statement_sha256"] != subject_of(statement)[1]:
+        return "the record holds another root statement over the receipts the witness cosigned, so it was sealed again"
+    return None
