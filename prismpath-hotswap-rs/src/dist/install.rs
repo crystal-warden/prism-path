@@ -1940,9 +1940,11 @@ impl Installed {
     }
 
     /// SI4, SI8: write the witness (record=new digest, prior=old digest, floors raised, owed merged), then both copies
-    /// of the record, then the witness again with prior empty (ignoring a failure of that last write).
+    /// of the record, then the witness again with prior empty (ignoring a failure of that last write). The events
+    /// carried are those owed for the record held (`owed`), never those of a witness that names a record a failed write
+    /// left behind, so a set whose apply did not take is never reported at the resend of the set held before it.
     pub fn save_owed(&mut self, record: Record, owed: Option<(SetKind, &'static str)>) -> Result<(), HostError> {
-        let mut owing = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
+        let mut owing = self.owed.clone();
         if let Some((kind, event)) = owed {
             owing.insert(kind, event);
         }
@@ -1951,14 +1953,14 @@ impl Installed {
 
     /// IS16: `save_owed` for a bound pair, one write of the record naming both owed events.
     pub fn save_owed_pair(&mut self, record: Record, owed: [(SetKind, &'static str); 2]) -> Result<(), HostError> {
-        let mut owing = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
+        let mut owing = self.owed.clone();
         owing.extend(owed);
         self.save_with(record, owing)
     }
 
     /// SI4, SI8: save a provisioned record, dropping any owed event whose set was dropped by the provisioning.
     pub fn save_provisioned(&mut self, record: Record) -> Result<(), HostError> {
-        let mut owing = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
+        let mut owing = self.owed.clone();
         owing.retain(|kind, _| record.applied(*kind).is_some());
         self.save_with(record, owing)
     }
@@ -1992,10 +1994,19 @@ impl Installed {
             owed: Some(owing.clone()),
             ..WitnessPatch::default()
         })?;
+        let mut took = Ok(());
         for path in self.record_paths() {
-            write(&path, &raw)?;
+            took = write(&path, &raw);
+            if took.is_err() {
+                break;
+            }
             self.on_disk = Some(Some(digest.clone())); // a start takes this copy first from now on
         }
+        if took.is_err() && self.on_disk != Some(Some(digest.clone())) {
+            return took; // SF2: no copy took, so memory stays as it was
+        }
+        // SF2, SI4: the first copy is the commit point, so from it on memory holds the record a start finds, and a
+        // second copy that did not take is the error, which a start finishes (`settle_copies`)
         if named[SetKind::Ceiling.index()].is_none() {
             self.lost_ceiling = None;
         }
@@ -2003,6 +2014,7 @@ impl Installed {
         self.record = Some(record);
         self.record_lost = false;
         self.owed = owing;
+        took?;
         // SI4: clear prior; a failure leaves the prior record named until the next write
         let _ = self.write_witness(WitnessPatch { prior: Some(None), ..WitnessPatch::default() });
         self.keep();
