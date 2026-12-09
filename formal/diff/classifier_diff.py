@@ -232,7 +232,7 @@ class Case:
                 env = {"CLAUDE_PROJECT_DIR": self.project_dir} if self.project_dir is not None else {}
                 hc = claude_code.hook_call(self.value, env)
                 config = self.config if isinstance(self.provider, SyntheticDisk) else \
-                    classifier.Config.for_workspace(hc.workspace)
+                    classifier.Config.for_workspace(hc.workspace, zones=None)
                 self.rec.config = config
                 self.python = {"call": hc.call, "workspace": hc.workspace,
                                "reading": claude_code.hook_reading(self.value, hc, config)}
@@ -386,7 +386,7 @@ def recorded_cases(root: Path) -> List[Case]:
                 "tool_input": _fill(case["tool_input"], world)}
         pd = _fill(case["project_dir"], world) if case.get("project_dir") else None
         out.append(Case("fixture:" + case["id"], "hook", hook, real, project_dir=pd))
-    config = classifier.Config.for_workspace(made["ws"])
+    config = classifier.Config.for_workspace(made["ws"], zones=None)
     for case in adversary.CASES:
         calls = adversary._fill(case.probe if isinstance(case.probe, list) else [case.probe], made["decoy"])
         for n, call in enumerate(calls):

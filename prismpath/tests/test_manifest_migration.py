@@ -584,8 +584,8 @@ def test_a_starter_over_a_manifest_names_what_it_loosens(home):
 
 def test_paths_that_disagree_read_the_restrictive_value(tmp_path):
     """S1: a policy that passes dominance and asks about certain but refuses likely is not loosened by a second path."""
-    zone = ('-> escalate agent:zone-asked: when (tool in ["write_file", "delete_path"] or command_class == "mutating") '
-            'and zone_reach in ["protected", "unknown"]')
+    zone = ('-> escalate agent:zone-asked: when (tool in ["write_file", "delete_path"] or command_class == "mutating" '
+            'or git_op == "local_write") and zone_reach in ["protected", "unknown"]')
     assert zone in DEFAULT_RULES
     rules = variant(CC_FIELDS).replace(zone, (
         '-> escalate agent:zone-asked: when (tool in ["write_file", "delete_path"] or command_class == "mutating") '
