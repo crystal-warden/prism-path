@@ -284,6 +284,49 @@ jobs:
           python -m pytest -q -rs prismpath/tests/test_mission_control_page_verify.py prismpath/tests/test_mission_control_feed_browser.py prismpath/tests/test_gates_behavioral_findings.py prismpath/tests/test_gates_infra_error.py | tee /tmp/browser-tests.txt
           ! grep -q "SKIPPED" /tmp/browser-tests.txt
 
+  # The Gemara exporter's documents are checked against the upstream Gemara CUE schemas with `cue vet`. Both tools are
+  # fetched here, each pinned by version and hash: the cue release asset by its SHA-256 (the one GitHub publishes for
+  # it), and the schemas by their commit and the SHA-256 of their CUE files. PRISMPATH_REQUIRE_GEMARA turns a missing
+  # tool into a failure, and a skip is as red as a failure too.
+  gemara:
+    runs-on: ubuntu-latest
+    env:
+      CUE_VERSION: v0.18.0
+      CUE_SHA256: 6f763cc20c42174344fbead70737714d63a50c3fa7ec71179e67974c4f9c5f81   # cue_v0.18.0_linux_amd64.tar.gz
+      GEMARA_COMMIT: 69e5ebc0c51fa7cb82f3aa8f8963aa54dc8b6919                        # schemas v0.17.0-dev, 2026-12-04
+      GEMARA_CUE_SHA256: a78955c23a32cc244e2a6f72063241c47563bf58c4897dad246ea4787cdf15ec  # cue.mod/module.cue, then *.cue in C order
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install numpy pytest cryptography
+      - name: Fetch cue and the Gemara schemas, each pinned by version and hash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          curl -sSfL -o /tmp/cue.tar.gz "https://github.com/cue-lang/cue/releases/download/${CUE_VERSION}/cue_${CUE_VERSION}_linux_amd64.tar.gz"
+          echo "${CUE_SHA256}  /tmp/cue.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/cue && tar xzf /tmp/cue.tar.gz -C /tmp/cue cue
+          /tmp/cue/cue version | head -n 1 | grep -qx "cue version ${CUE_VERSION}"
+          git init -q /tmp/gemara
+          git -C /tmp/gemara fetch -q --depth 1 https://github.com/ossf/gemara.git "${GEMARA_COMMIT}"
+          git -C /tmp/gemara checkout -q FETCH_HEAD
+          test "$(git -C /tmp/gemara rev-parse HEAD)" = "${GEMARA_COMMIT}"
+          test "$(cd /tmp/gemara && ls *.cue | sort | xargs cat cue.mod/module.cue | sha256sum | cut -d' ' -f1)" = "${GEMARA_CUE_SHA256}"
+      - name: The exported Gemara documents validate against the schemas, and the validation may not be skipped
+        env:
+          GEMARA_CUE: /tmp/cue/cue
+          GEMARA_SCHEMAS: /tmp/gemara
+          PRISMPATH_REQUIRE_GEMARA: "1"
+        run: |
+          set -o pipefail
+          python -m pytest -q -rs prismpath/tests/test_distribution_gemara.py | tee /tmp/gemara-tests.txt
+          ! grep -q "SKIPPED" /tmp/gemara-tests.txt
+
   # The bounded adapters (adapters/*) are additive and arch-guard-isolated, each shipping its own test
   # suite. They are ordinary packages under the repository root now, imported by package path, so the
   # sys.path rooting this comment used to describe is gone. Each adapter still runs as its own pytest

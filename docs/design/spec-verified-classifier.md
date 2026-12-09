@@ -36,8 +36,11 @@ classifier that reads the disk, and `claude_code._inside`, `_same_dir` and `_exi
 mapping. The model takes their answers as inputs: what is proved is proved for every value they can take.
 
 Between classification and execution the workspace can change. That race, a symbolic link made after the
-reading, and every other disk fact are bounded by the sandbox (`integrations/governed_harness/sandbox.py`), not
-by anything proved here.
+reading, and every other disk fact are bounded by the sandbox only where a sandbox holds the call: an allowed Bash
+call, which the hook runs in the per call sandbox on Linux (`integrations/governed_harness/sandbox.py`), and every
+call of an agent launched by `prismpath agent run`, which runs whole inside it. Claude Code's own file tools (Read,
+Write, Edit) under the hook alone act in Claude Code's process with its rights, so for them the race is not
+bounded, a stated limit. Nothing proved here bounds it.
 
 ## 3. The model (formal/Classifier/)
 
@@ -418,7 +421,9 @@ The formal workflow builds and runs both, and `tools/reproduce.sh` has the step 
 
 - **The disk facts.** Whether a path is inside the workspace, in a toolchain, or through a link; whether `cwd`
   is the workspace; whether a word names a file. These are observations made when the call is classified, and
-  the workspace can change before it runs. The sandbox bounds that, nothing here does.
+  the workspace can change before it runs. The sandbox bounds that for a Bash call and for every call of an agent
+  launched by `prismpath agent run`. For Claude Code's own file tools under the hook alone nothing bounds it, a
+  stated limit, and nothing here does.
 - **The shell's semantics.** The grammar of section 4 is chosen so that bash and the reading agree on it, but no
   model of bash is proved against bash. In particular a glob expands on the disk, so an argument like `*` can
   become an option word when a file of that name exists (`find *` with a file named `-delete`): the reading

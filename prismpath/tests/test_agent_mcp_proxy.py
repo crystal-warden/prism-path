@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""The stdio MCP proxy: every tools/call decided and receipted before the server sees it, everything else
-relayed as the same bytes. Driven over pipes against a fake server that records what reaches it."""
+"""The stdio MCP proxy: every client request that reaches a resource decided and receipted before the server sees
+it, the methods with no resource effect relayed as the same bytes, and any other method refused. Driven over pipes against a fake server that records what reaches it."""
 import io
 import json
 import os
@@ -176,7 +176,7 @@ def _refused_everything(c):
     assert c.calls() == []
 
 
-def test_no_recorded_policy_refuses_every_call_and_relays_the_rest(tmp_path):
+def test_no_recorded_policy_refuses_every_call(tmp_path):
     _refused_everything(Client(tmp_path, home=tmp_path / "empty"))
 
 
@@ -186,6 +186,101 @@ def test_a_policy_that_does_not_verify_refuses_every_call(tmp_path):
     image = (home / commands.POLICY_FILE).read_bytes()
     (home / commands.POLICY_FILE).write_bytes(image + b" ")     # no longer the attested bytes
     _refused_everything(Client(tmp_path, home=home))
+
+
+def test_a_resource_read_and_a_prompt_get_never_reach_the_server_when_the_policy_does_not_load(tmp_path):
+    c = Client(tmp_path, home=tmp_path / "empty")
+    try:
+        c.send({"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": "file:///etc/hostname"}})
+        read = c.recv()
+        c.send({"jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": {"name": "x"}})
+        prompt = c.recv()
+        called = c.call(2, "read_file", {"path": "/etc/hostname"})
+    finally:
+        c.close()
+    assert read["id"] == 1 and "the policy could not be loaded" in read["error"]["message"]
+    assert prompt["id"] == 3 and "the policy could not be loaded" in prompt["error"]["message"]
+    assert called["result"]["isError"] is True
+    assert not (c.log / "received.bin").exists()
+
+
+def test_a_policy_that_does_not_load_refuses_everything_but_the_handshake(tmp_path):
+    c = Client(tmp_path, home=tmp_path / "empty")
+    try:
+        c.send_bytes(INIT)
+        assert c.recv()["id"] == 0
+        c.send_bytes(NOTE)
+        c.send({"jsonrpc": "2.0", "id": "p", "method": "ping"})
+        assert c.recv()["id"] == "p"
+        c.send_bytes(DISCOVER)
+        assert c.recv()["id"] == 9
+        for ident, method in enumerate(("tools/list", "resources/list", "prompts/list", "logging/setLevel"), 20):
+            c.send({"jsonrpc": "2.0", "id": ident, "method": method, "params": {}})
+            answer = c.recv()
+            assert answer["id"] == ident and answer["error"]["code"] == mcp_proxy.REFUSED
+            assert "the policy could not be loaded" in answer["error"]["message"]
+    finally:
+        c.close()
+    ping = b'{"jsonrpc": "2.0", "id": "p", "method": "ping"}\n'
+    assert (c.log / "received.bin").read_bytes() == INIT + NOTE + ping + DISCOVER
+
+
+def test_a_resource_read_is_decided_like_a_read_and_receipted(client):
+    inside = client.workspace / "notes.txt"
+    client.send({"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": "file:///etc/hostname"}})
+    refused = client.recv()
+    client.send({"jsonrpc": "2.0", "id": 2, "method": "resources/read", "params": {"uri": inside.as_uri()}})
+    allowed = client.recv()
+    client.send({"jsonrpc": "2.0", "id": 3, "method": "resources/subscribe",
+                 "params": {"uri": "file://localhost/etc/%70asswd"}})
+    subscribed = client.recv()
+    client.send({"jsonrpc": "2.0", "id": 4, "method": "resources/read", "params": {"uri": "https://example.com/a"}})
+    other = client.recv()
+    client.send({"jsonrpc": "2.0", "id": 5, "method": "prompts/get", "params": {"name": "x", "arguments": {}}})
+    prompt = client.recv()
+    client.close()
+    assert refused["error"]["code"] == mcp_proxy.REFUSED
+    assert "agent:outside-workspace (111)" in refused["error"]["message"] and "Receipt 0 of run s1" in refused["error"]["message"]
+    assert "error" in allowed and allowed["error"]["code"] == -32601      # reached the fake server, which has no resources
+    assert "agent:outside-workspace (111)" in subscribed["error"]["message"]
+    assert "agent:unclassifiable (104)" in other["error"]["message"]
+    assert "agent:unclassifiable (104)" in prompt["error"]["message"] and "Receipt 4 of run s1" in prompt["error"]["message"]
+    reached = [json.loads(line) for line in (client.log / "received.bin").read_bytes().splitlines()]
+    assert [m["id"] for m in reached] == [2]
+    assert client.run().snapshot()[0] == 5
+
+
+def test_a_method_on_neither_list_is_refused_and_never_forwarded(client):
+    client.send({"jsonrpc": "2.0", "id": 1, "method": "files/delete", "params": {"path": "/etc/passwd"}})
+    answer = client.recv()
+    client.send({"jsonrpc": "2.0", "method": "notifications/anything", "params": {}})
+    client.send([{"jsonrpc": "2.0", "id": 2, "method": "nope"}, {"jsonrpc": "2.0", "id": 3, "method": "ping"}])
+    batch = [client.recv(), client.recv()]
+    client.close()
+    assert answer["id"] == 1 and answer["error"]["code"] == mcp_proxy.REFUSED and "'files/delete'" in answer["error"]["message"]
+    refused = next(b for b in batch if b[0]["id"] == 2)
+    assert refused[0]["error"]["code"] == mcp_proxy.REFUSED
+    reached = [json.loads(line) for line in (client.log / "received.bin").read_bytes().splitlines()]
+    assert reached == [[{"jsonrpc": "2.0", "id": 3, "method": "ping"}]]
+
+
+def test_the_client_answer_to_a_server_request_is_relayed(client):
+    answer = b'{"jsonrpc":"2.0","id":"srv-1","result":{"roots":[]}}\n'
+    client.send_bytes(answer)
+    client.send_bytes(LIST)
+    assert "list-1" in {client.recv()["id"], client.recv()["id"]}     # the fake server answers every id it reads
+    client.close()
+    assert (client.log / "received.bin").read_bytes() == answer + LIST
+
+
+def test_the_lists_are_closed_disjoint_and_each_pass_has_one_line_of_reason():
+    assert set(mcp_proxy.PASSED).isdisjoint(mcp_proxy.DECIDED)
+    assert mcp_proxy.HANDSHAKE <= set(mcp_proxy.PASSED)
+    for method, reason in mcp_proxy.PASSED.items():
+        assert isinstance(reason, str) and reason and "\n" not in reason, method
+    for method in ("resources/read", "resources/subscribe", "prompts/get", "completion/complete",
+                   "sampling/createMessage", "tools/call"):
+        assert method in mcp_proxy.DECIDED
 
 
 def test_an_explicit_policy_that_is_not_the_recorded_one_is_refused(tmp_path):
