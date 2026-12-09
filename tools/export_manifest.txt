@@ -1107,3 +1107,4 @@ tools/tests/test_fixture_sync.py
 tools/tests/test_provenance.py
 tools/tests/test_release_eligibility.py
 tools/tree.py
+prismpath/tests/test_test_shards.py
