@@ -1131,7 +1131,8 @@ def witness_text(report: Optional[Dict[str, Any]]) -> str:
     """`; witness <status>` for a verify line when the home pins a witness key, else nothing."""
     if not report or report.get("status") == "not pinned":
         return ""
-    return f"; witness {report['status']}" + (f" ({len(report['findings'])} findings)" if report.get("findings") else "")
+    return (f"; witness {report['status']}" + (f" ({len(report['findings'])} findings)" if report.get("findings") else "")
+            + (f" ({report['cause']})" if report.get("cause") else ""))
 
 
 def _tamper_demo(home: Path, verified_rows) -> Dict[str, Any]:

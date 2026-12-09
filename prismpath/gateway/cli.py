@@ -247,6 +247,7 @@ def verify(home: Path, as_json: bool, out=None) -> int:
                       + (f"; SEALED NOW, not verified: the run was {r['sealed_now']} and this command signed the "
                          f"journal as it stands, so a receipt cut before now cannot show" if r.get("sealed_now") else "")
                       + (f"; witness {r['witness']['status']}" if r["witness"]["status"] != "not pinned" else "")
+                      + (f" ({r['witness']['cause']})" if r["witness"].get("cause") else "")
                       + f"; route table sha256 {', '.join(r['routes_sha256']) or 'not recorded'} (kept on the journal "
                       f"lines, " + ("under the signed root through the journal hash" if r["marks"] == "covered"
                                     else "outside the signed root, the run was sealed before the journal was bound")

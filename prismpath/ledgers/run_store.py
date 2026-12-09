@@ -1074,6 +1074,7 @@ class Run:
                     _write_durable(self.dir / name, out[name])
             _write_durable(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
             _fsync_dir(self.dir)
+            self._ask_witness(Path(keys), statement, leaves)
             return manifest
 
     def _seal_stream(self, home: Path, entries, image: bytes, time_us, decider: str) -> Dict[str, Any]:
@@ -1117,7 +1118,14 @@ class Run:
                 _write_durable(self.dir / name, out[name])
         _write_durable(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
         _fsync_dir(self.dir)
+        self._ask_witness(home, statement, leaves)
         return manifest
+
+    def _ask_witness(self, home: Path, statement: Dict[str, Any], leaves: List[str]) -> None:
+        """After the root statement is durable: ask the witness the home names to cosign it (`witness_service`). The
+        run is sealed whatever the witness does; an unwitnessed seal keeps its cause in `witness.attempt.json`."""
+        from prismpath.ledgers import witness_service
+        witness_service.ask_at_seal(self.dir, home, statement, leaves, run_dir_name(self.session))
 
     def verify(self, keys: Path, oracle=None, replay=None, seal: bool = True) -> Dict[str, Any]:
         """Seal if the run is open or stale (recovery), then verify it with `core_evidence.verify`: every
@@ -1157,10 +1165,11 @@ class Run:
             return "covered"
 
     def _witness_report(self, keys: Path) -> Dict[str, Any]:
-        """The outside witness's standing for this run's root statement, `witness.verify` read over the cosigned roots
-        file beside the roots when the home pins a witness key (`witness.pub`, the raw public key). No key pinned says
-        so, and nothing is read."""
-        from prismpath.ledgers import witness
+        """The outside witness's standing for this run, `witness.verify_run` read over the cosigned roots file beside
+        the roots when the home pins a witness key (`witness.pub`, the raw public key). A cosignature of an earlier
+        root of this run counts as consistent only when that root is the Merkle root of the first that many receipts
+        here. An unwitnessed run carries the cause its last seal wrote. No key pinned says so, and nothing is read."""
+        from prismpath.ledgers import witness, witness_service
         pin = keys / WITNESS_PIN
         if not pin.is_file():
             return {"status": "not pinned"}
@@ -1168,9 +1177,14 @@ class Run:
         if len(public) != 32:
             return {"status": witness.INVALID, "findings": [{"finding": "witness_key_not_32_bytes"}]}
         roots = self.dir / "receipts.roots.jsonl"
-        statements = [canon2.loads(line) for line in roots.read_bytes().split(b"\n") if line]
+        statement = canon2.loads(roots.read_bytes().rstrip(b"\n"))
+        leaves = [core_evidence.sha256_hex(line) for line in (self.dir / "receipts.jsonl").read_bytes().split(b"\n")[:-1]]
         cosignatures, findings = witness.read(witness.witness_path_for(str(roots)))
-        return witness.verify(statements, cosignatures, [public], findings)
+        report = witness.verify_run(statement, leaves, run_dir_name(self.session), cosignatures, [public], findings)
+        if report["status"] == witness.UNWITNESSED:
+            attempt = witness_service.read_attempt(self.dir, witness.subject_of(statement)[1])
+            report["cause"] = (attempt or {}).get("cause") or "no cosignature of this root, and no seal recorded why"
+        return report
 
 
 def _sealed_floor(home: Path, image: bytes):

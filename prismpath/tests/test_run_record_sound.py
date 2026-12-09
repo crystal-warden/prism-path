@@ -213,7 +213,7 @@ def _cosign(run, wkey, wpub, tmp_path, name="w"):
     signers = [(run.dir / "instance.pub").read_bytes()]
     w = witness.Witness(wkey, signers, str(tmp_path / f"{name}.state"))
     statement = canon2.loads(_lines(run.dir / "receipts.roots.jsonl")[0])
-    witness.append(witness.witness_path_for(str(run.dir / "receipts.roots.jsonl")), w.cosign(statement))
+    witness.append(witness.witness_path_for(str(run.dir / "receipts.roots.jsonl")), w.cosign(statement, run=run.dir.name))
 
 
 def test_with_no_witness_pinned_the_result_says_so(tmp_path, monkeypatch):
