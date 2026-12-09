@@ -907,6 +907,8 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
     run passes, and every receipt written is marked with them (`Extras.uncovered`). A receipt with none is unmarked, and
     its journal line is byte for byte what it was before the mark existed."""
     event = None
+    # Set before the try, so an input that fails to parse still reaches the fail closed answer below.
+    floor_unable_notice: Optional[Dict[str, Any]] = None
     try:
         data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
@@ -916,7 +918,6 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
         if not isinstance(session, str) or not session:
             raise AgentError("the hook input names no session_id")
         home = config_dir(env)
-        floor_unable_notice: Optional[Dict[str, Any]] = None
         if event == "PreToolUse":
             from prismpath.agent import dist_kind as agent_home
             if agent_home.floor_image(home) is not None:
