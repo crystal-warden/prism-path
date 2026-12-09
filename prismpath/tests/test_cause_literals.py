@@ -123,9 +123,14 @@ def _lines_this_tree_can_check(entries):
     return {entry[:3] for entry in entries if (REPO / entry[0]).exists()}
 
 
+def stale_lines(entries, found):
+    """The allow list keys with no literal behind them."""
+    return sorted(_lines_this_tree_can_check(entries) - found)
+
+
 def test_no_allow_list_line_outlives_its_literal():
     entries, _problems = read_allow_list()
-    stale = sorted(_lines_this_tree_can_check(entries) - found_literals())
+    stale = stale_lines(entries, found_literals())
     assert stale == [], f"these allow list lines no longer match a literal, so delete them: {stale}"
 
 
@@ -135,6 +140,12 @@ def test_the_scan_finds_a_cause_shaped_name_and_a_nonzero_code_and_skips_test_fi
         (KIND_CODE, "87"), (KIND_NAME, "image:digest-mismatch"), (KIND_NAME, "route:stuck")]
     assert _is_test_code("prismpath/tests/test_x.py") and _is_test_code("prismpath-rs/tests/fixtures/x.rs")
     assert not _is_test_code("prismpath/agent/commands.py")
+
+
+def test_a_line_with_no_literal_behind_it_is_stale():
+    entries = [("prismpath/canon.py", KIND_NAME, "dist:gone", "a reason")]
+    assert stale_lines(entries, set()) == [("prismpath/canon.py", KIND_NAME, "dist:gone")]
+    assert stale_lines(entries, {("prismpath/canon.py", KIND_NAME, "dist:gone")}) == []
 
 
 def test_the_scan_reads_the_files_it_means_to():

@@ -41,8 +41,28 @@ def test_the_go_table_is_not_empty_and_has_no_name_twice():
     assert len(names) >= 19 and len(names) == len(set(names))
 
 
+def go_disagreements(pairs):
+    """(name, go code, registry code) for each Go pair the registry does not hold with that number."""
+    return [(name, code, causes.code(name)) for name, code in pairs if causes.code(name) != code]
+
+
+def ebpf_disagreements(defines):
+    """(define, header code, registry code) for each eBPF define whose number is not its registered cause's number."""
+    return [(define, defines.get(define), causes.code(name)) for define, name in EBPF_CAUSE_NAMES.items()
+            if defines.get(define) != causes.code(name)]
+
+
+def test_a_wrong_or_unregistered_go_or_ebpf_cause_is_reported():
+    assert go_disagreements([("policy:shape", 90), ("policy:none", 97)]) == []
+    assert go_disagreements([("policy:shape", 91), ("policy:made-up", 5)]) == [
+        ("policy:shape", 91, 90), ("policy:made-up", 5, None)]
+    assert ebpf_disagreements({"PPT_CAUSE_MIGRATION_RESET": 66}) == []
+    assert ebpf_disagreements({"PPT_CAUSE_MIGRATION_RESET": 67}) == [("PPT_CAUSE_MIGRATION_RESET", 67, 66)]
+    assert ebpf_disagreements({}) == [("PPT_CAUSE_MIGRATION_RESET", None, 66)]
+
+
 def test_every_go_cause_is_registered_with_the_number_the_go_table_gives_it():
-    wrong = [(name, code, causes.code(name)) for name, code in go_causes() if causes.code(name) != code]
+    wrong = go_disagreements(go_causes())
     assert wrong == [], f"Go table disagrees with the registry as (name, go code, registry code): {wrong}"
 
 
@@ -51,8 +71,7 @@ def test_every_ebpf_cause_define_is_registered_with_the_number_the_header_gives_
     assert defines["PPT_CAUSE_NONE"] == causes.CAUSE_NONE
     unnamed = sorted(set(defines) - set(EBPF_CAUSE_NAMES) - {"PPT_CAUSE_NONE"})
     assert unnamed == [], f"name the registered cause of each new eBPF define in EBPF_CAUSE_NAMES: {unnamed}"
-    wrong = [(define, defines.get(define), causes.code(name)) for define, name in EBPF_CAUSE_NAMES.items()
-             if defines.get(define) != causes.code(name)]
+    wrong = ebpf_disagreements(defines)
     assert wrong == [], f"eBPF header disagrees with the registry as (define, header code, registry code): {wrong}"
 
 
