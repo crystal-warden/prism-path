@@ -1022,6 +1022,12 @@ replays inputs recorded from Claude Code and checks the hook's answer only. That
 agent run` the sandbox also holds, so what it confines stays confined whatever Claude Code does with the answer. A
 recorded Claude Code run whose transcript shows that a denied call never ran is future work.
 
+**The hook's time bound.** Under `prismpath agent run` the hook client times out after 30 seconds and denies the call,
+whereas a direct hook entry writes no `timeout` field and has no outer timer beyond the zone point's 0.1 second per
+path budget, so Claude Code applies its own default command hook timeout of 600 seconds. In installed Claude Code
+2.1.326 a command hook that exceeds its timeout is cancelled without blocking the tool call unless the hook entry sets
+`onFailure` to `"block"`, so a hook that times out is not a decision and writes no receipt.
+
 **The gateway's route.** The gateway decides every request that reaches it. That it is the only route to its service
 is a deployment assumption, which the operator arranges and nothing in PrismPath checks. A client that can reach the
 service directly meets no gateway. A service bound to loopback is not enough on its own, since a worker on the same
