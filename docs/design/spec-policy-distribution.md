@@ -104,7 +104,7 @@ version. An implementation holds them in one table so that a new kind is one row
 |---|---|---|---|
 | `host` | The software tier of `prismpath/hotswap/policy_host.py` | `policy.ppt`, and `policy.spiral` when the `policy.ppt` envelope's `meta` has `packing` | No |
 | `agent` | One agent home. The hook, the decider, the sandbox profile, the egress proxy and the MCP proxy all read it (`prismpath/agent/commands.py`, `load_checked`) | `policy.core`, `egress.hosts`, and `agent.zones` when the owner declares zones | Yes |
-| `gateway` | One gateway home (`prismpath/gateway/proxy.py`) | `policy.core`, `gateway.routes`, and `identity.bundle` and `identity.map` when the policy reads `workload` (ID3) | Yes for the policy. A changed route table is always a widening, and the identity kinds compare by ID7 |
+| `gateway` | One gateway home (`prismpath/gateway/proxy.py`) | `policy.core`, `gateway.routes`, `identity.bundle` and `identity.map` when the policy reads `workload` (ID3), and `identity.enrollment` and `identity.binding` when it reads `agent` (section 13.3) | Yes for the policy. A changed route table is always a widening, the workload kinds compare by ID7 and the agent kinds by section 13.3 |
 | `xdp` | The host preloader in front of the XDP loader (`prismpath-ebpf/net_swap.py`) | `policy.core`, `net.dests`, `net.edge` | Yes |
 | `mesh` | One ESP32 node (`prismpath-hw/mesh/main/ppt_mesh.c`) | `policy.ppt` | No |
 | `cfs` | The cFS app (`integrations/cfs/prismpath_app`) | `cfs.table` | No |
@@ -123,6 +123,8 @@ home holds one release, so they cannot hold different versions of one policy.
 | `gateway.routes` | A route table document in canon/2 bytes | when present `manifest_sha256` and `rules_sha256` (E11) | `Routes.from_doc` accepts it |
 | `identity.bundle` | A trust bundle, each trust domain's X.509 CA certificates (section 13.1) | when present `manifest_sha256` and `rules_sha256` (E11) | ID1 |
 | `identity.map` | An identity map, SPIFFE ID patterns to classes (section 13.1) | when present `manifest_sha256` and `rules_sha256` (E11) | ID2 |
+| `identity.enrollment` | An agent enrollment, agents' public keys and the revoked key ids (section 13.3) | none | Section 13.3, the enrollment |
+| `identity.binding` | An agent binding, agents to roles and roles to secrets per route class (section 13.3) | none | Section 13.3, the binding |
 | `net.dests` | A `prismpath.net_dests/1` destination table in canonical form | none | The table is one the edge can use |
 | `net.edge` | The edge `.ppt` image | `flow_sha256`, `names_sha256`, `qualification` | The table recompiled from the staged `policy.core` and `net.dests` is byte for byte the body |
 | `cfs.table` | The `PP_PolicyTable_t` bytes before `ImageSig` | none | The kernel check, and the SHA-256 of the core image inside the table is `policy_sha256` |
@@ -624,7 +626,8 @@ order is refuse, then escalate, then allow, and a release is larger when any rea
 domain moves up that order, or when the two policies do not have the same fields. For `egress.hosts` and
 for the address set of `net.dests`, larger means not a subset. For `gateway.routes` any change is larger,
 because a path that loses its route reads as another class. For `identity.bundle` and `identity.map` a
-change that only removes entries is not larger, and any other change is (ID7). For `agent.zones`, larger means a protected
+change that only removes entries is not larger, and any other change is (ID7). For `identity.enrollment` and
+`identity.binding` a change that only takes keys, roles or secrets away or revokes more is not larger (section 13.3). For `agent.zones`, larger means a protected
 name is gone, and a release that drops the artifact drops every name. A `policy.ppt` image has no order.
 The table format gives its nodes no meaning (the substrate does), so nothing in the image says which
 outcome is the more permissive one, and any change of the image is larger. That is the rule a PEP holds a
@@ -1247,6 +1250,117 @@ another policy, a revoked grant, a grant not yet in force, an expired one and on
 request never read `valid`. The policy in those theorems is any function from a reading to a verdict, so
 they hold for the core's evaluator. `prismpath/tests/test_grant_narrowing.py` checks that the shipped
 gateway policy is grant monotone over every reading it can be given.
+
+### 13.3 Agent identity and attached secrets
+
+A gateway may read one more thing about the sender of a request, the agent whose own key signed it, and may attach a
+secret the owner binds to that agent's roles, so the agent uses the secret without ever holding it. This is the first
+step of the owner's design for hardware bound secrets. The key is a software key for now, and the design keeps room
+for a key held in the Secure Enclave and an attestation of it.
+
+**The key.** An agent's key is ECDSA P-256 with SHA-256, the curve the Secure Enclave of Apple silicon signs with. It
+is one interface (`prismpath/gateway/agents.py`, `AgentKey`) that signs, gives its 65 byte uncompressed public point
+and has a slot for an attestation. The only implementation is a software key in a PEM file of mode 0600. Its
+attestation slot is empty, it is never read as hardware held, and its enrollment says `attestation` `none`. An
+enrollment that claims any other attestation is `dist:bad-format`, since no attestation is checked yet. A key's id
+is the SHA-256 hex of its point.
+
+**The enrollment.** `identity.enrollment` is an artifact kind whose body is a canon/2 object with `agents`,
+`encoding`, `format` `prismpath.dist-agent-enrollment/1` and `revoked`.
+
+```json
+{"agents":[{"attestation":"none","expires":1767225600,"key":"BH4...","name":"deployer"}],"encoding":"canon/2","format":"prismpath.dist-agent-enrollment/1","revoked":[]}
+```
+
+Each entry enrolls one key, the canonical standard base64 of a point on P-256, for the agent `name`, until the unix
+time `expires`. A name is lower case letters, digits and `_`, starts with a letter, and is not `none`, `invalid`,
+`other` or `unknown`. An agent may have more than one key. The entries are sorted by name and then key, at most
+1,000, and no key is listed twice. `revoked` is the sorted ids of the keys the owner revoked, at most 10,000, and no
+enrolled key is among them. Anything else is `dist:bad-format`.
+
+**The binding.** `identity.binding` is an artifact kind whose body is a canon/2 object with `agents`, `encoding`,
+`format` `prismpath.dist-agent-binding/1`, `roles` and `secrets`.
+
+```json
+{"agents":{"deployer":["deploy"]},"encoding":"canon/2","format":"prismpath.dist-agent-binding/1","roles":{"deploy":[{"route":"admin","secret":"admin_token"}]},"secrets":{"admin_token":"authorization"}}
+```
+
+`agents` gives each agent name its sorted roles, `roles` gives each role the sorted (route class, secret) rows it
+binds, and `secrets` gives each secret name the lower case header it is attached in. A route class is one of the
+route table's, never `other` or `unknown`. A header is never one the gateway reads or passes on for another purpose,
+nor any `x-prismpath-` header. No agent is given two secrets in one header on one route class. Anything else is
+`dist:bad-format`. Roles come from this signed binding alone. The gateway asks for an agent's roles through one
+interface (`RoleSource`), so an outside identity provider could be a second source later. None is built.
+
+**The release.** A `gateway` release carries `identity.enrollment` and `identity.binding` when its policy has the
+field `agent`, and carries neither when it does not. Every agent the binding names is enrolled and every route class
+it names is one the release's route table gives. A release that breaks this is `dist:incomplete` at commit (C2), as
+ID3 holds the workload kinds. A gateway's policy has the seven fields of the HTTP reading, with or without
+`workload`, and with or without `agent`. Only a home that follows a stream decides a policy that reads `agent`,
+since the enrollment and the binding are the owner's signed artifacts. A home that holds its own policy refuses it.
+
+**The widening rule.** A changed `identity.enrollment` is larger unless every key it enrolls is one the active
+enrollment enrolls for the same agent with an `expires` no later, and every key the active one revokes it revokes too.
+A changed `identity.binding` is larger unless every agent holds only roles it held, every role binds only rows it
+bound, and every secret it keeps goes in the header it went in. So a release that revokes a key or takes a role away
+commits without a widening statement, and one that enrolls a revoked key again, adds a key or gives a secret where
+none was given needs one (W3). The sequence floor refuses an older release's envelopes sent again, so the binding is
+never rolled back to an older one except by the owner's signed release.
+
+**The request signature.** The agent signs each request it sends through the gateway. The header
+`X-PrismPath-Agent-Signature` holds one value, modelled on HTTP message signatures (RFC 9421) and kept narrow.
+
+```
+keyid="<64 hex>";created=<unix seconds>;nonce="<16 to 64 of A-Z a-z 0-9 _ ->";alg="ecdsa-p256-sha256";sig=:<base64 of r||s>:
+```
+
+The signature is over the signature base of RFC 9421 section 2.5 with the components `@method`, `@request-target`
+and `content-digest`, the last the SHA-256 of the body the gateway holds (RFC 9530), and the parameters in the order
+above. It is the 64 byte r||s form of RFC 9421 section 3.3.4. There is no bearer token. The gateway never passes the
+header to the service.
+
+**The agent field.** The reading has the field `agent` when the policy has it. It is `none` when the request has no
+signature header. It is `invalid` when the header is sent more than once or does not read, the key is not enrolled,
+is revoked or is past its `expires`, `created` is more than 30 seconds from the gateway's clock or before the gateway
+started, the signature does not verify, or the gateway already took the key's nonce inside the window. It is the
+agent's name otherwise. The gateway remembers each nonce it takes until its signature's window is over, across
+releases, and holds at most 65,536 at once. Past that a signature reads `invalid`. A signature made before the gateway
+started reads `invalid`, since a nonce from before then may have been taken by the gateway that ran before it. A
+request the gateway cannot read at all reads `invalid` here too.
+
+**The store.** The secrets are in the gateway's own home, `secrets.json`, a regular file that is not a link, owned
+by the user the gateway runs as, of mode 0600 or narrower, in a home only that user can write. Its body is
+`{"format": "prismpath.gateway-secrets/1", "secrets": {NAME: VALUE}}`, each value one printable ASCII header value.
+The gateway reads it when it starts and again on SIGHUP, never per request. A store that does not read holds
+nothing.
+
+**Attaching.** When the policy allows a request, the gateway takes the secrets the agent's roles bind on the request's
+route class. When the binding gives some role a secret on that route class and the agent's roles give it none, or the
+store cannot be read or does not hold the secret, the gateway refuses the request after its receipt, with cause 131,
+and sends nothing to the service. Otherwise it attaches each secret in its header. Before anything is forwarded it
+drops the client's copy of every header the binding names, whether the request was allowed or refused and whether or
+not `--forward-header` names it. A request the policy refuses never reads the store. An answer that carries an
+attached secret back is not passed to the client, which gets a 502, so the agent never holds the secret.
+
+**Receipts.** Every receipt of a policy that reads `agent` keeps a broker record on its journal line beside the
+reading, outside the sealed root as `grant` is. It names the agent, why its signature read so, the key's id and
+attestation when the key is enrolled, the route class, each role, secret name and header bound there, whether the
+secrets were attached, and when they were not on an allowed request, why (`not-bound`, `store-unreadable`,
+`secret-absent`). A refused request says `policy`. The record never holds a secret's value. The Gemara export carries
+each record as evidence and in the enforcement log's message, and an allowed request the gateway refused for its
+secret is `Enforced`.
+
+**Fail closed.** An enrollment or a binding that does not read means the release does not commit, and one that
+stops reading on disk means the gateway decides nothing (131, no receipt). A store that does not read means no secret
+is attached and every request on a route class that needs one is refused.
+
+**Limits.** A software key is not hardware held. Anything that reads the agent's key file can sign as the agent until
+the key is revoked, and hardware identity is the next step. A secret attached at the gateway protects only the
+services reached through the gateway. That the gateway is the only route to its service is a deployment assumption
+the operator arranges (SPEC.md, the gateway's route). A service that answers the secret in some form the gateway does
+not recognize, encoded or split, hands it to the client. Sealed delivery, a secret encrypted to an agent that must
+hold it, is not built. The two kinds are on the closed list of E8 in the Python implementation only, so the Rust and C
+PEPs refuse their envelopes with `dist:bad-format`.
 
 ## 14. First key provisioning
 

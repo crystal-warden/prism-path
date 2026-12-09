@@ -11,14 +11,15 @@ registers its own with `register` when its module is imported (`prismpath.ports.
 with the cFS app, from `integrations/cfs/dist_kind.py`. A surface imports the built in kinds once
 (`prismpath.kinds_builtin`). Nothing here guesses a row: a PEP of a kind that never registered cannot be built or
 described to the verifier ("no enforcement point of kind"). An artifact whose reader lives with its kind
-(`egress.hosts`, `gateway.routes`, `identity.bundle`, `identity.map`, and `net.dests`, which the XDP edge's own
-reader in `prismpath-ebpf/net_dist.py` reads) is read through `read`, which refuses it with `dist:bad-format` while
-no reader is registered. Each artifact's own check (V11) is
+(`egress.hosts`, `gateway.routes`, `identity.bundle`, `identity.map`, `identity.enrollment`, `identity.binding`, and
+`net.dests`, which the XDP edge's own reader in `prismpath-ebpf/net_dist.py` reads) is read through `read`, which
+refuses it with `dist:bad-format` while no reader is registered. Each artifact's own check (V11) is
 `check(envelope, body, pep)`, which answers None or the cause. A target row may hold its own check of an
 artifact in `checks`, as a mesh node reads a `policy.ppt` with its own table parser and ignores `meta`.
 
 A `gateway` release carries `identity.bundle` and `identity.map` when its policy reads `workload` and only then
-(ID3), which the gateway adapter holds at commit.
+(ID3), and `identity.enrollment` and `identity.binding` when its policy reads `agent` and only then (section 13.3),
+which the gateway adapter holds at commit.
 
 A target row also says which trust kinds its machine applies (`applies`). V5 refuses any other trust kind
 with `dist:target-mismatch`, so a statement is never verified and then left unapplied.
@@ -502,6 +503,8 @@ ARTIFACTS: Dict[str, Artifact] = {
     "gateway.routes": Artifact(meta_optional=SIDE_SEALED_META, check=_reads(_registered("gateway.routes"))),
     "identity.bundle": Artifact(meta_optional=SIDE_SEALED_META, check=_reads(_registered("identity.bundle"))),
     "identity.map": Artifact(meta_optional=SIDE_SEALED_META, check=_reads(_registered("identity.map"))),
+    "identity.enrollment": Artifact(check=_reads(_registered("identity.enrollment"))),
+    "identity.binding": Artifact(check=_reads(_registered("identity.binding"))),
     "net.dests": Artifact(check=_reads(_registered("net.dests"))),
     "net.edge": Artifact(frozenset({"flow_sha256", "names_sha256", "qualification"}), check=check_net_edge),
     "cfs.table": Artifact(),
