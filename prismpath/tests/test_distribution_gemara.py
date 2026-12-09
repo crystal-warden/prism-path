@@ -740,7 +740,7 @@ def test_an_approval_is_worded_as_inferred_and_nothing_unchecked_says_signed(tmp
         assert ("the export did not verify the outcome line" in text) == (not checked)
         refs = {ref["id"]: ref for ref in bundle["enforcement_log"]["metadata"]["mapping-references"]}
         assert "prismpath-owner-approval" not in refs
-        assert refs["prismpath-outcome-record"]["title"] == "PrismPath Outcome Record"
+        assert refs["prismpath-outcome-record"]["title"] == "PrismPath Agent Side Outcome Record"
         # the floor's own policy and the operator's answer are never checked for a signature, so neither says signed
         assert "Signed" not in refs["prismpath-operator-answer"]["title"]
         assert refs["prismpath-policy-" + "11" * 8]["title"] == "PrismPath Policy Image"

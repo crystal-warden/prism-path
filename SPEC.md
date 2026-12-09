@@ -1019,7 +1019,11 @@ the mark is byte for byte what it was before the mark existed.
 exported as a Gemara `Enforced` action (`prismpath/distribution/gemara.py`), means the hook answered deny and Claude
 Code is trusted to obey that answer. No test runs Claude Code to show that a denied call never ran. The live test
 replays inputs recorded from Claude Code and checks the hook's answer only. That is a stated limit. Under `prismpath
-agent run` the sandbox also holds, so what it confines stays confined whatever Claude Code does with the answer. A
+agent run` the sandbox also holds, so what it confines stays confined whatever Claude Code does with the answer. For
+`Grep` and `Glob` calls whose named path lies inside the workspace, the hook allows the call without walking descendant
+directories for symbolic links, so in hook only mode a search can follow a symlink pointing outside the workspace if
+Claude Code's search tool follows symlinks, which is a stated limit (under `prismpath agent run`, host paths outside the
+workspace are not mounted in the sandbox). A
 recorded Claude Code run whose transcript shows that a denied call never ran is future work.
 
 **The gateway's route.** The gateway decides every request that reaches it. That it is the only route to its service

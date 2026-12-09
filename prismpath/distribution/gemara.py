@@ -1139,9 +1139,14 @@ FILE_CHANGING_TOOLS = ("write_file", "delete_path")
 
 
 def changes_files(reading: Mapping[str, Any]) -> bool:
-    """Whether a reading is of a call that changes files: a write or a delete, or a mutating shell command."""
+    """Whether a reading is of a call that changes files: a write or a delete, a mutating shell command, or a git call
+    that writes the working tree. The authority is the classifier (`_git_changing` and the zone question it asks), and
+    `test_the_exporters_file_change_test_is_the_classifiers` holds this copy to it."""
     tool = reading.get("tool")
-    return tool in FILE_CHANGING_TOOLS or (tool == "run_command" and reading.get("command_class") == "mutating")
+    if tool in FILE_CHANGING_TOOLS or (tool == "run_command" and reading.get("command_class") == "mutating"):
+        return True
+    is_git = tool == "git" or (tool == "run_command" and reading.get("command_class") == "git")
+    return is_git and reading.get("git_op") in ("local_write", "mutating")
 
 
 def _extract_point_assessments(rec: DecisionRecord) -> List[_PointAssessment]:
@@ -1562,7 +1567,8 @@ def _choose_disposition(
                 if rec.verified else "the export did not verify the outcome line"
             )
             remarks = (
-                f"Ran after an escalation, approval inferred from the outcome event and not recorded (receipt "
+                f"Ran after an escalation, outcome reported by the agent side and not verified as owner approval, "
+                f"approval inferred from the outcome event and not recorded (receipt "
                 f"{rec.index}, cause={rec.cause}, outcome={outcome['outcome']}, "
                 f"source={outcome.get('source', 'unknown')}"
                 + (f", tool_use_id={rec.tool_use_id}" if rec.tool_use_id else "")
@@ -1995,9 +2001,10 @@ def export_records(
 def _exception_reference(ref_id: str) -> Dict[str, Any]:
     descriptions = {
         "prismpath-outcome-record": (
-            "PrismPath Outcome Record",
-            "Outcome line in outcomes.jsonl bound to an escalated receipt. It records that the call ran or failed. "
-            "A person's approval is inferred from it and is not recorded anywhere",
+            "PrismPath Agent Side Outcome Record",
+            "Outcome line in outcomes.jsonl bound to an escalated receipt, reported by the agent side outside the "
+            "signed root. It records that the call ran or failed. It is not verified as owner approval, and a "
+            "person's approval is inferred from it and is not recorded anywhere",
         ),
         "prismpath-operator-answer": (
             "PrismPath Operator Answer",
