@@ -1111,7 +1111,10 @@ class Run:
     def verify(self, keys: Path, oracle=None, replay=None, seal: bool = True) -> Dict[str, Any]:
         """Seal if the run is open or stale (recovery), then verify it with `core_evidence.verify`: every
         receipt replayed, both keys pinned. With `seal=False` the run is verified as it stands."""
+        sealed_now = None
         if seal:
+            state = self.summary()["seal"]
+            sealed_now = state if state != "sealed" else None     # what it was before this call signed the journal
             self.seal(keys)
         stream = (Path(keys) / "dist" / "anchor.json").is_file() and not (Path(keys) / "authority.pub").exists()
         with _locked(self.dir / LOCK):
@@ -1121,7 +1124,8 @@ class Run:
                    else {"pin_authority": Path(keys) / "authority.pub"}))
         result["observations"] = self.verify_observations()      # raises RunCorrupt on a damaged or unbound one
         result["outcomes"] = self.verify_outcomes()               # the same for the outcomes file
-        result["bound"] = self.bound_digests()                    # the route table and host list digests, outside the root
+        result["bound"] = self.bound_digests()                    # the route table and host list digests, kept on the journal
+        result["sealed_now"] = sealed_now                         # None, or the state this call found and signed over
         return result
 
 

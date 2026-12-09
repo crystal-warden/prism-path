@@ -270,6 +270,7 @@ def test_an_open_run_older_than_a_day_warns_and_a_fresh_one_does_not(setup):
 
 def test_a_sealed_run_verifies_and_a_tampered_one_fails(setup):
     run = _make_run(setup)
+    assert _cli(setup["home"], "agent", "verify").returncode in (0, 2)     # 2 when this verify sealed the run now
     assert _cli(setup["home"], "agent", "verify").returncode == 0
     assert _by(_report(setup))["runs"]["status"] == "ok"
     target = run / "receipts.jsonl"

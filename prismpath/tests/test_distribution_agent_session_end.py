@@ -170,6 +170,7 @@ def test_agent_verify_and_agent_init_write_no_key_into_a_joined_home(joined):
     `prismpath gateway init` does."""
     home, env_vars = joined["home"], joined["env"]
     _hook(_read_call(joined), env_vars)
+    assert _cli("agent", "verify", "--json", env_vars=env_vars).returncode == 2     # the run was open: sealed now
     verified = _cli("agent", "verify", "--json", env_vars=env_vars)
     assert verified.returncode == 0, verified.stdout
     init = _cli("agent", "init", "--project", str(joined["project"]), "--yes", "--json", env_vars=env_vars)

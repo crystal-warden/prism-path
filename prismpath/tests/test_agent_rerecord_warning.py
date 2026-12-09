@@ -251,6 +251,7 @@ def test_re_recording_keeps_the_old_runs_verifying_and_the_open_session_on_its_o
     # run behind and both go on under the current starter
     assert call("open")["hookSpecificOutput"]["permissionDecision"] == "allow"
     assert call("fresh")["hookSpecificOutput"]["permissionDecision"] == "allow"
+    _cli(setup["home"], "agent", "verify", "--json")           # seals the open runs now
     verified = _cli(setup["home"], "agent", "verify", "--json")
     rows = {r["session"]: r for r in json.loads(verified.stdout)["runs"]} if verified.stdout.strip().startswith(b"{") else {}
     assert verified.returncode == 0, (verified.stdout, verified.stderr)

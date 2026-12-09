@@ -1055,23 +1055,32 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                 if summary["seal"] == "diverged":
                     row["was"] = "sealed over other receipts than the journal's"
                 result = run.verify(home, seal=summary["seal"] != "diverged")
+                checks = (result["disagree"] == 0 and result["root_statement"] == "signed")
+                # a run this call had to seal is signed over what the journal holds now: a record cut before that
+                # shows nothing, so it is reported as sealed now and never counted as verified
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],
                            root_statement=result["root_statement"], observations=result.get("observations", 0),
                            outcomes=result.get("outcomes", 0), bound=result.get("bound", {}),
-                           verified=result["disagree"] == 0 and result["root_statement"] == "signed")
+                           sealed_now=result["sealed_now"],
+                           refused=not checks, verified=checks and result["sealed_now"] is None)
         except (RunError, Exception) as exc:  # noqa: BLE001 - one bad run does not stop the others
-            row.update(verified=False, error=home_detail(exc))
+            row.update(verified=False, refused=True, error=home_detail(exc))
         results.append(row)
+    refused = any(r.get("refused") for r in results)
+    sealed_now = [r["session"] for r in results if r.get("sealed_now")]
     report: Dict[str, Any] = {"config_dir": str(home), "runs": results,
-                              "verified": all(r["verified"] is not False for r in results)}
+                              "verified": all(r["verified"] is not False for r in results),
+                              "sealed_now": sealed_now}
     if stream:          # SI11: the floor's own receipts, chained and sealed by the instance key
         from prismpath.agent import dist_kind as agent_home
         floor = agent_home.floor_receipts(home).verify((home / "instance.pub").read_bytes())
         report["floor_receipts"] = floor
         report["verified"] = report["verified"] and not floor["problems"]
+        refused = refused or bool(floor["problems"])
     if tamper_demo:
         report["tamper_demo"] = _tamper_demo(home, [r for r in results if r["verified"] and r.get("receipts")])
-    ok = report["verified"] and (not tamper_demo or report["tamper_demo"].get("refused") is True)
+    tamper_failed = tamper_demo and report["tamper_demo"].get("refused") is not True
+    code = 1 if refused or tamper_failed else 2 if sealed_now else 0     # 2: nothing refused, but a run was sealed now
     if as_json:
         print(json.dumps(report, indent=2), file=out)
     else:
@@ -1085,12 +1094,15 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
             else:
                 print(f"{row['session']}: {row['receipts']} receipts, {row['replayed']} replayed through the reference "
                       f"kernel, {row['disagree']} disagree, root statement {row['root_statement']} "
-                      f"(was {row['was']}){'' if row['verified'] else ' REFUSED'}"
+                      f"(was {row['was']}){' REFUSED' if row['refused'] else ''}"
+                      + (f"; SEALED NOW, not verified: the run was {row['sealed_now']} and this command signed the "
+                         f"journal as it stands, so a receipt cut before now cannot show" if row.get("sealed_now") else "")
                       + (f"; {row['observations']} sandbox observations bound to their receipts, none of them a decision"
                          if row.get("observations") else "")
                       + (f"; {row['outcomes']} outcome entries chained and bound to their receipts (outside the signed root, none of them a decision)"
                          if row.get("outcomes") else "")
-                      + (f"; allowed host list sha256 {', '.join(row['bound']['hosts_sha256'])} (kept on the journal lines, outside the signed root)"
+                      + (f"; allowed host list sha256 {', '.join(row['bound']['hosts_sha256'])} (kept on the journal lines, "
+                         f"outside the signed root)"
                          if row.get("bound", {}).get("hosts_sha256") else "")
                       + (f"; receipts decided in a run the signed policy did not cover, started with "
                          f"{' and '.join(row['bound']['uncovered'])} (kept on the journal lines, outside the signed root)"
@@ -1102,7 +1114,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                       f"flipped is refused: {demo['reason']}. The copy was deleted.", file=out)
             else:
                 print(f"tamper demo: {demo.get('reason')}", file=out)
-    return 0 if ok else 1
+    return code
 
 
 def _tamper_demo(home: Path, verified_rows) -> Dict[str, Any]:

@@ -89,6 +89,7 @@ def _journal(home, session):
 
 
 def _verify(home):
+    _cli(home, "agent", "verify", "--json")        # a run verify seals itself exits 2, so seal it before the check
     done = _cli(home, "agent", "verify", "--json")
     return done.returncode, json.loads(done.stdout)
 
@@ -355,6 +356,7 @@ def test_verify_detects_a_swapped_tool_use_id_a_wrong_decision_and_a_second_outc
 
 def test_verify_says_how_many_outcome_entries_it_checked(project):
     home, path = _two_outcomes(project)
+    _cli(home, "agent", "verify")                 # seals the open run now
     done = _cli(home, "agent", "verify")
     assert done.returncode == 0 and "2 outcome entries chained and bound to their receipts" in done.stdout.decode()
 

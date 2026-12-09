@@ -131,6 +131,7 @@ def test_the_receipt_line_carries_the_profile_hash_and_the_run_still_verifies(wo
     image = (_agent_dir(home) / "policy.core.json").read_bytes()
     assert lines[0]["sandbox"] == {"profile_sha256": profile_module.compile_profile(image).hash(), "backend": "bwrap"}
     assert "sandbox" not in lines[1]                        # the refused call has no profile
+    assert _cli(home, "agent", "verify").returncode == 2        # the run was open: verify sealed it now
     done = _cli(home, "agent", "verify")
     assert done.returncode == 0, done.stdout + done.stderr
 
