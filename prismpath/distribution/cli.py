@@ -264,11 +264,14 @@ def add_parser(subparsers) -> None:
                      help='a JSONL file of decision receipts, read only')
     exp.add_argument('--crosswalk', default=None, metavar='FILE',
                      help='path to cause-crosswalk.json (default docs/standards/cause-crosswalk.json when present)')
-    exp.add_argument('--kind', choices=('all', 'enforcement', 'evaluation', 'mapping', 'policy'), default='all',
-                     help='which Gemara document to emit: all (default), enforcement, evaluation, mapping, or policy')
+    exp.add_argument('--kind', choices=('all', 'enforcement', 'evaluation', 'mapping', 'policy', 'audit'), default='all',
+                     help='which Gemara document to emit: all (default), enforcement, evaluation, mapping, policy, or '
+                          'audit (one AuditLog of a run that verified, with the people read from the file beside '
+                          '--manifest)')
     exp.add_argument('--manifest', default=None, metavar='FILE',
                      help='a signed policy manifest (<name>.policy.md), checked as `dist seal --manifest` checks it, '
-                          'whose release the Policy describes; its people are read from <name>.people.json beside it')
+                          'whose release the Policy describes; its people, and the AuditLog\'s, are read from '
+                          '<name>.people.json beside it')
     exp.add_argument('--pub', action='append', default=[], metavar='PUB',
                      help='with --manifest, a trusted authority public key that may have signed it (repeatable)')
     exp.add_argument('--timestamp', default=None, metavar='RFC3339',
@@ -1196,14 +1199,14 @@ def export_cmd(args) -> int:
             written = []
             for filename, doc in named:
                 target = os.path.join(args.out, filename)
-                _write(target, (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+                _write(target, gemara.document_bytes(doc))
                 written.append(target)
             _print({"written": written, **({"skipped": skipped} if skipped else {})})
         elif len(named) == 1 and args.kind != "all":
             print(json.dumps(named[0][1], indent=2, sort_keys=True))
         else:
             keys = {"enforcement-log.json": "enforcement_log", "evaluation-log.json": "evaluation_log",
-                    "cause-mapping.json": "mapping_document", "policy.json": "policy"}
+                    "cause-mapping.json": "mapping_document", "policy.json": "policy", "audit-log.json": "audit_log"}
             out = {keys[filename]: doc for filename, doc in named}
             print(json.dumps({**out, **({"skipped": skipped} if skipped else {})}, indent=2, sort_keys=True))
         return 0
@@ -1230,6 +1233,20 @@ def export_cmd(args) -> int:
         except gemara.GemaraExportError as error:
             return None, str(error)
 
+    def audit_or_reason(run_records, bundle, report):
+        """(the AuditLog, None), or (None, why it was not made)."""
+        if args.unverified:
+            return None, gemara.NO_UNVERIFIED_AUDIT
+        if not args.run:
+            return None, "an AuditLog is of one run, and no --run was named"
+        if not args.manifest:
+            return None, "no --manifest was named, so there is no people file to read"
+        try:
+            people = gemara.read_people(gemara.people_path_for(args.manifest))
+            return gemara.export_audit(args.run, run_records, bundle, report, people), None
+        except gemara.GemaraExportError as error:
+            return None, str(error)
+
     if args.kind == "policy":
         doc, why = policy_or_reason()
         if doc is None:
@@ -1248,6 +1265,8 @@ def export_cmd(args) -> int:
             return 2
 
         bundle = None
+        run_records: list = []
+        report: dict = {}
         if has_source:
             records = []
             target_id = None
@@ -1257,7 +1276,8 @@ def export_cmd(args) -> int:
                     "sealed run or a floor log instead, or ask for an unverified export with --unverified")
             if args.run:
                 target_id, run_records = gemara.load_run_records(
-                    args.run, keys=args.keys, unverified=args.unverified, fallback_timestamp=args.timestamp)
+                    args.run, keys=args.keys, unverified=args.unverified, fallback_timestamp=args.timestamp,
+                    report=report)
                 records.extend(run_records)
             if args.floor_log:
                 floor_records = gemara.load_floor_log(
@@ -1284,6 +1304,13 @@ def export_cmd(args) -> int:
         print(f"prismpath dist export: {error}", file=sys.stderr)
         return 1
 
+    if args.kind == "audit":
+        doc, why = audit_or_reason(run_records, bundle, report) if bundle is not None else (None, "no run")
+        if doc is None:
+            print(f"prismpath dist export: {why}", file=sys.stderr)
+            return 1
+        return emit([("audit-log.json", doc)], {})
+
     named_files = (
         ("enforcement", "enforcement_log", "enforcement-log.json"),
         ("evaluation", "evaluation_log", "evaluation-log.json"),
@@ -1308,6 +1335,13 @@ def export_cmd(args) -> int:
     else:
         skipped["policy"] = why
         print(f"prismpath dist export: the Policy was skipped: {why}", file=sys.stderr)
+    if bundle is not None and args.run:
+        audit, why = audit_or_reason(run_records, bundle, report)
+        if audit is not None:
+            named.append(("audit-log.json", audit))
+        else:
+            skipped["audit"] = why
+            print(f"prismpath dist export: the AuditLog was skipped: {why}", file=sys.stderr)
     return emit(named, skipped)
 
 

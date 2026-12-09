@@ -1246,3 +1246,272 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
     # 7. The Policy of a signed release with a test people file
     manifest, pub = signed_release(tmp_path / "vet-policy")
     _vet_doc("release-policy.json", "#Policy", policy_of(manifest, pub))
+
+
+# ------------------------------------------------------------------ the AuditLog of a verified run
+
+AUDIT_PEOPLE = {
+    **PEOPLE,
+    "parties": PEOPLE["parties"] + [{"id": "reviewer", "name": "Example Reviewer", "type": "Human"}],
+    "roles": PEOPLE["roles"] + [{"id": "auditor", "title": "Auditor", "description": "Runs the export"}],
+    "assignments": PEOPLE["assignments"] + [{"role-id": "auditor", "party-ids": ["reviewer"]}],
+}
+
+
+def _audit_people(tmp_path: Path, people: Optional[Dict[str, Any]] = AUDIT_PEOPLE) -> Path:
+    """The people file of an audit, written beside a signed manifest the way the Policy's is."""
+    release = tmp_path / "audit-release"
+    if release.exists():
+        return release / "owner" / "m1.people.json"
+    manifest, _pub = signed_release(release, people=people)
+    return gemara.people_path_for(manifest)
+
+
+def _audit_bundle(tmp_path: Path) -> Tuple[Dict[str, Any], Path]:
+    """The review's probe run exported with its AuditLog: (the bundle, the run directory)."""
+    run_dir = _probe_run(tmp_path)
+    bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "probe"), people_path=_audit_people(tmp_path))
+    return bundle, run_dir
+
+
+def audit_log_bytes(work: Path) -> bytes:
+    """The AuditLog of the probe run under `work`, as the export writes it, for the CI job to `cue vet`."""
+    (work / "home").mkdir(exist_ok=True)
+    run_dir = _probe_run(work)
+    bundle = gemara.export_run(run_dir, keys=_keys_of(work, "probe"), people_path=_audit_people(work))
+    return gemara.document_bytes(bundle["audit_log"])
+
+
+def _witness_the_run(tmp_path: Path, run_dir: Path) -> None:
+    """A witness cosigns the root statement of the probe run, and the reader pins the witness key beside the others."""
+    from prismpath.ledgers import root_statement as rs, witness
+    info = rs.keygen(str(tmp_path / "witness-keys"), "witness")
+    roots = run_dir / "receipts.roots.jsonl"
+    statement = canon2.loads(roots.read_bytes().rstrip(b"\n").split(b"\n")[-1])
+    cosigner = witness.Witness(rs.InstanceKey.load(info["private"]), [(run_dir / "instance.pub").read_bytes()],
+                               str(tmp_path / "witness.state"))
+    witness.append(witness.witness_path_for(str(roots)), cosigner.cosign(statement, time_us=SEAL_TIME_US))
+    (_keys_of(tmp_path, "probe") / "witness.pub").write_bytes(Path(info["public"]).read_bytes())
+
+
+def test_an_audit_log_from_a_verified_probe_run_validates_with_cue_vet(tmp_path: Path):
+    cue_bin, schemas_dir = _gemara_tools()
+    bundle, _run = _audit_bundle(tmp_path)
+    target = tmp_path / "audit-log.json"
+    target.write_bytes(gemara.document_bytes(bundle["audit_log"]))
+    proc = _cue_vet(cue_bin, schemas_dir, "#AuditLog", target)
+    assert proc.returncode == 0, f"cue vet -d #AuditLog failed:\n{proc.stderr}\n{proc.stdout}"
+    assert bundle["audit_log"]["metadata"]["type"] == "AuditLog"
+
+
+def test_every_result_of_an_audit_log_resolves_to_a_declared_criterion(tmp_path: Path):
+    bundle, _run = _audit_bundle(tmp_path)
+    audit = bundle["audit_log"]
+    declared = {ref["id"] for ref in audit["metadata"]["mapping-references"]}
+    criteria = [one["reference-id"] for one in audit["criteria"]]
+    assert criteria and set(criteria) <= declared
+    # the criterion is the signed policy image, by the id the Policy of its release carries, with no url
+    manifest, pub = signed_release(tmp_path)
+    policy = policy_of(manifest, pub)
+    assert criteria == [policy["metadata"]["id"]]
+    image_ref = next(ref for ref in audit["metadata"]["mapping-references"] if ref["id"] == criteria[0])
+    assert image_ref["title"] == "PrismPath Signed Policy Image" and "url" not in image_ref
+    methods = {m["id"] for m in policy["adherence"]["enforcement-methods"]}
+    assert audit["results"]
+    for result in audit["results"]:
+        reference = result["criteria-reference"]
+        assert reference["reference-id"] in criteria
+        assert reference["entries"] and all(entry["reference-id"] in methods for entry in reference["entries"])
+    ids = [result["id"] for result in audit["results"]]
+    assert len(ids) == len(set(ids))
+
+
+def test_every_entry_an_audit_log_cites_resolves_to_an_entry_in_the_logs(tmp_path: Path):
+    import hashlib
+    bundle, run_dir = _audit_bundle(tmp_path)
+    audit, evaluation, enforcement = bundle["audit_log"], bundle["evaluation_log"], bundle["enforcement_log"]
+    controls = {(one["control"]["reference-id"], one["control"]["entry-id"]) for one in evaluation["evaluations"]}
+    methods = {(one["method"]["reference-id"], one["method"]["entry-id"]) for one in enforcement["actions"]}
+    declared = {ref["id"] for ref in audit["metadata"]["mapping-references"]}
+    whole = {
+        "EvaluationLog": gemara.document_bytes(evaluation),
+        "EnforcementLog": gemara.document_bytes(enforcement),
+        "prismpath.core-receipt/1": (run_dir / "receipts.jsonl").read_bytes(),
+        "prismpath.core-run-root/2": (run_dir / "receipts.roots.jsonl").read_bytes(),
+    }
+    cited = {"EvaluationLog": 0, "EnforcementLog": 0}
+    for result in audit["results"]:
+        policy_id = result["criteria-reference"]["reference-id"]
+        kinds = {item["type"] for item in result["evidence"]}
+        assert kinds == set(whole), kinds
+        for item in result["evidence"]:
+            source = item["source"]
+            assert source["reference-id"] in declared
+            assert source["digest"] == "sha256:" + hashlib.sha256(whole[item["type"]]).hexdigest()
+            assert source["size"] == len(whole[item["type"]])
+            if item["type"] == "EvaluationLog":
+                assert source["reference-id"] == evaluation["metadata"]["id"]
+                assert (policy_id, source["entry-id"]) in controls
+            elif item["type"] == "EnforcementLog":
+                assert source["reference-id"] == enforcement["metadata"]["id"]
+                assert (policy_id, source["entry-id"]) in methods
+            else:
+                assert "entry-id" not in source
+            cited[item["type"]] = cited.get(item["type"], 0) + 1
+        assert {e["reference-id"] for e in result["criteria-reference"]["entries"]} == {
+            item["source"]["entry-id"] for item in result["evidence"] if item["type"] == "EvaluationLog"}
+    assert cited["EvaluationLog"] == cited["EnforcementLog"] == len(audit["results"])
+
+
+def test_results_are_typed_by_what_happened_to_each_call(tmp_path: Path):
+    bundle, _run = _audit_bundle(tmp_path)
+    actions = bundle["enforcement_log"]["actions"]
+    assert [a["disposition"] for a in actions] == ["Enforced", "Clear", "Tolerated", "Undetermined", "Undetermined"]
+    by_entry: Dict[str, List[str]] = {}
+    for action in actions:
+        by_entry.setdefault(action["method"]["entry-id"], []).append(action["disposition"])
+    expected = {}
+    for entry, dispositions in by_entry.items():
+        expected[entry] = ("Finding" if "Undetermined" in dispositions
+                           else "Observation" if set(dispositions) & {"Clear", "Tolerated"} else "Strength")
+    seen = {result["criteria-reference"]["entries"][0]["reference-id"]: result["type"]
+            for result in bundle["audit_log"]["results"]}
+    assert seen == expected
+    assert set(seen.values()) == {"Strength", "Observation", "Finding"}
+    refusal = next(r for r in bundle["audit_log"]["results"] if r["type"] == "Strength")
+    assert "refused" in refusal["description"] and "receipt 0" in refusal["description"]
+
+
+def test_an_unverified_run_produces_no_audit_log(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    from prismpath import cli
+    run_dir = _probe_run(tmp_path)
+    people = _audit_people(tmp_path)
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="no AuditLog"):
+        gemara.export_run(run_dir, unverified=True, people_path=people)
+    manifest = people.with_name("m1.policy.md")
+    parser = cli.build_parser()
+    base = ["dist", "export", "--format", "gemara", "--run", str(run_dir), "--manifest", str(manifest)]
+    args = parser.parse_args(base + ["--kind", "audit", "--unverified"])
+    assert args.func(args) == 1
+    assert "no AuditLog is made from evidence that was not verified" in capsys.readouterr().err
+    out = tmp_path / "unverified-out"
+    args = parser.parse_args(base + ["--unverified", "--out", str(out)])
+    assert args.func(args) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert "audit" in summary["skipped"] and "not verified" in summary["skipped"]["audit"]
+    assert not (out / "audit-log.json").exists()
+    # a verified export with no keys exports nothing at all, so there is no AuditLog either
+    args = parser.parse_args(base + ["--kind", "audit"])
+    assert args.func(args) == 1
+    assert "nothing was exported" in capsys.readouterr().err
+
+
+def test_an_absent_people_file_skips_the_audit_log_with_the_policy_message(tmp_path: Path,
+                                                                           capsys: pytest.CaptureFixture[str]):
+    from prismpath import cli
+    run_dir = _probe_run(tmp_path)
+    keys = str(_keys_of(tmp_path, "probe"))
+    manifest, pub = signed_release(tmp_path / "bare", people=None)
+    people = gemara.people_path_for(manifest)
+    with pytest.raises(gemara.PeopleFileError) as raised:
+        gemara.export_run(run_dir, keys=keys, people_path=people)
+    assert f"no people file at {people}" in str(raised.value)
+    parser = cli.build_parser()
+    out = tmp_path / "bare-out"
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--keys", keys,
+                              "--manifest", str(manifest), "--pub", pub, "--out", str(out)])
+    assert args.func(args) == 0
+    captured = capsys.readouterr()
+    summary = json.loads(captured.out)
+    assert summary["skipped"]["audit"] == summary["skipped"]["policy"]
+    assert f"no people file at {people}" in summary["skipped"]["audit"]
+    assert "the AuditLog was skipped" in captured.err
+    assert not (out / "audit-log.json").exists() and (out / "enforcement-log.json").exists()
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--keys", keys,
+                              "--manifest", str(manifest), "--kind", "audit"])
+    assert args.func(args) == 1
+    assert f"no people file at {people}" in capsys.readouterr().err
+    # a people file with no auditor role is refused by name as well
+    no_auditor = _audit_people(tmp_path / "other", people=PEOPLE)
+    with pytest.raises(gemara.PeopleFileError, match="auditor"):
+        gemara.export_run(run_dir, keys=keys, people_path=no_auditor)
+
+
+def test_the_author_and_raci_are_the_people_files_and_prismpath_is_never_the_auditor(tmp_path: Path):
+    bundle, _run = _audit_bundle(tmp_path)
+    audit = bundle["audit_log"]
+    assert audit["metadata"]["author"] == AUDIT_PEOPLE["author"]
+    assert audit["metadata"]["author"]["id"] != gemara.AUTHOR_ID
+    assert audit["stakeholders"] == {k: AUDIT_PEOPLE[k] for k in ("parties", "roles", "assignments")}
+    assert audit["owner"] == {"responsible": ["auditor"], "accountable": ["authority"], "informed": ["operator"]}
+    assigned = [a for a in audit["stakeholders"]["assignments"] if a["role-id"] == "auditor"]
+    assert assigned == [{"role-id": "auditor", "party-ids": ["reviewer"]}]
+    assert gemara.AUTHOR_ID not in {party["id"] for party in audit["stakeholders"]["parties"]}
+    # a file that makes PrismPath its own auditor is refused
+    itself = json.loads(json.dumps(AUDIT_PEOPLE))
+    itself["parties"].append({"id": gemara.AUTHOR_ID, "name": gemara.AUTHOR_NAME, "type": "Software"})
+    itself["assignments"][-1]["party-ids"] = [gemara.AUTHOR_ID]
+    (tmp_path / "again").mkdir()
+    run_dir = _probe_run(tmp_path / "again")
+    with pytest.raises(gemara.PeopleFileError, match="never its own auditor"):
+        gemara.export_run(run_dir, keys=_keys_of(tmp_path / "again", "probe"),
+                          people_path=_audit_people(tmp_path / "again", people=itself))
+
+
+def test_the_summary_says_retention_is_not_stated_and_what_verified(tmp_path: Path):
+    bundle, _run = _audit_bundle(tmp_path)
+    summary = bundle["audit_log"]["summary"]
+    assert "Retention is not stated" in summary and "no Policy carries a retention obligation" in summary
+    assert "verified under the pinned keys" in summary and "5 receipt(s)" in summary
+    assert not any("retention" in item for result in bundle["audit_log"]["results"] for item in result["evidence"])
+
+
+def test_the_completeness_sentence_follows_the_witness_status(tmp_path: Path):
+    cut = "a cut together with its seal files is not detectable from this record"
+    seen = "a cut after the witness saw the root would show"
+    plain, run_dir = _audit_bundle(tmp_path)
+    assert cut in plain["audit_log"]["summary"] and seen not in plain["audit_log"]["summary"]
+    assert gemara.verify_run(run_dir, _keys_of(tmp_path, "probe"))["witness"] == "unwitnessed"
+    _witness_the_run(tmp_path, run_dir)
+    assert gemara.verify_run(run_dir, _keys_of(tmp_path, "probe"))["witness"] == "witnessed"
+    witnessed = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "probe"), people_path=_audit_people(tmp_path))
+    assert seen in witnessed["audit_log"]["summary"] and cut not in witnessed["audit_log"]["summary"]
+    # a cosignature the run's own statements do not hold means the run does not verify, and nothing is exported
+    witness_file = run_dir / "receipts.roots.witness.jsonl"
+    lines = witness_file.read_bytes().rstrip(b"\n").split(b"\n")
+    doc = canon2.loads(lines[0])
+    doc["statement_sha256"] = "ab" * 32
+    witness_file.write_bytes(canon2.dumps(doc) + b"\n")
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="witness"):
+        gemara.export_run(run_dir, keys=_keys_of(tmp_path, "probe"), people_path=_audit_people(tmp_path))
+
+
+def test_the_export_command_writes_an_audit_log_that_cites_the_files_it_writes(tmp_path: Path,
+                                                                                capsys: pytest.CaptureFixture[str]):
+    import hashlib
+    from prismpath import cli
+    run_dir = _probe_run(tmp_path)
+    manifest, pub = signed_release(tmp_path / "cmd", people=AUDIT_PEOPLE)
+    out = tmp_path / "cmd-out"
+    args = cli.build_parser().parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--keys",
+                                          str(_keys_of(tmp_path, "probe")), "--manifest", str(manifest), "--pub", pub,
+                                          "--out", str(out)])
+    assert args.func(args) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert sorted(Path(one).name for one in summary["written"]) == [
+        "audit-log.json", "cause-mapping.json", "enforcement-log.json", "evaluation-log.json", "policy.json"]
+    audit = json.loads((out / "audit-log.json").read_text(encoding="utf-8"))
+    digests = {"EvaluationLog": (out / "evaluation-log.json").read_bytes(),
+               "EnforcementLog": (out / "enforcement-log.json").read_bytes()}
+    for result in audit["results"]:
+        for item in result["evidence"]:
+            if item["type"] in digests:
+                assert item["source"]["digest"] == "sha256:" + hashlib.sha256(digests[item["type"]]).hexdigest()
+    policy = json.loads((out / "policy.json").read_text(encoding="utf-8"))
+    assert audit["criteria"][0]["reference-id"] == policy["metadata"]["id"]
+    # the one document alone, to stdout
+    args = cli.build_parser().parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--keys",
+                                          str(_keys_of(tmp_path, "probe")), "--manifest", str(manifest),
+                                          "--kind", "audit"])
+    assert args.func(args) == 0
+    assert json.loads(capsys.readouterr().out) == audit

@@ -2,7 +2,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Read only exporter from PrismPath evidence to OpenSSF Gemara documents.
 
-Maps PrismPath decision receipts and zone or information point readings onto three
+Maps PrismPath decision receipts and zone or information point readings onto
 OpenSSF Gemara artifact types (schema version 1.1.0):
 
   * `#EnforcementLog` (marked experimental upstream in Gemara): one action per
@@ -18,6 +18,11 @@ OpenSSF Gemara artifact types (schema version 1.1.0):
     side files, with the people read from an owner written file beside the manifest. Its id is the policy
     reference id the logs cite, and it declares one enforcement method for every method id a log of a receipt
     decided under that image can name.
+  * `#AuditLog` (experimental upstream): one per run that verified, never from an unverified export. The criterion is
+    the signed policy image, one result is made for each rule that decided, and each cites the two logs' entries and
+    the run's receipts and root statement by the digest of the whole file. Its people are the people file's, with the
+    party who runs the export in the `auditor` role, and it states that retention is not stated and what the record
+    cannot show about completeness.
   * `#MappingDocument` (experimental upstream): cause code to NIST SP 800-53 Rev 5
     control mappings from `docs/standards/cause-crosswalk.json`, preserving
     `supports` versus `no-match` and the crosswalk's `does_not_satisfy` remarks.
@@ -61,6 +66,7 @@ POLICY_TYPE = "Policy"
 ENFORCEMENT_LOG_TYPE = "EnforcementLog"
 EVALUATION_LOG_TYPE = "EvaluationLog"
 MAPPING_DOCUMENT_TYPE = "MappingDocument"
+AUDIT_LOG_TYPE = "AuditLog"
 
 AUTHOR_ID = "prismpath"
 AUTHOR_NAME = "PrismPath"
@@ -760,13 +766,35 @@ def _pins(keys: Union[str, Path]) -> Dict[str, Path]:
     raise UnverifiedEvidenceError(f"no pinned authority key at {authority} and no trust anchor at {anchor}")
 
 
+WITNESS_PIN = "witness.pub"
+
+
+def _witness_status(directory: Path, keys: Union[str, Path]) -> str:
+    """`witnessed` when the reader pinned a witness key (`witness.pub` beside the other pinned keys) and a cosignature
+    under it covers the last root statement of the run, and `unwitnessed` otherwise. A cosignature that is malformed,
+    does not verify or names a statement the run does not hold means the run does not verify."""
+    from prismpath.ledgers import witness
+    pin = Path(keys) / WITNESS_PIN
+    if not pin.is_file():
+        return witness.UNWITNESSED
+    roots = directory / "receipts.roots.jsonl"
+    statements = [canon2.loads(line) for line in _read_lines_ro(roots)]
+    cosignatures, findings = witness.read(witness.witness_path_for(str(roots)))
+    report = witness.verify(statements, cosignatures, [pin.read_bytes()], findings)
+    if report["status"] == witness.INVALID:
+        raise UnverifiedEvidenceError(
+            "the witness's cosignatures do not hold: " + "; ".join(str(f.get("finding")) for f in report["findings"]))
+    return report["status"]
+
+
 def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, Any]:
     """Check a run directory the way `prismpath agent verify` does, read only, and return what was checked.
 
     The sealed files are checked by `core_evidence.verify` under the keys pinned in `keys`, with every receipt replayed
     through the reference kernel. The journal, when the run has one, must check line by line and its receipts must be
     the sealed receipts byte for byte. The outcomes file, when there is one, must hold its hash chain and each bound
-    line must name a journal receipt it fits (`run_store.check_outcomes`). Any failure raises
+    line must name a journal receipt it fits (`run_store.check_outcomes`). The result says whether the run's root
+    statement is `witnessed` under a witness key the reader pinned (`witness.pub`) or `unwitnessed`. Any failure raises
     `UnverifiedEvidenceError` naming it. Nothing is locked, sealed or written."""
     from prismpath.ledgers import core_evidence, run_store
     directory = Path(run_dir)
@@ -778,6 +806,7 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
         raise UnverifiedEvidenceError(f"the run is not sealed (it has no {', '.join(missing)})")
     try:
         summary = core_evidence.verify(directory, sample=None, **pins)
+        witness_status = _witness_status(directory, keys)
         cases = core_evidence.read_cases(directory / "cases.jsonl")
         sealed = (directory / "receipts.jsonl").read_bytes()
         entries: List[Dict[str, Any]] = []
@@ -806,7 +835,8 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise UnverifiedEvidenceError(f"{directory} does not verify: {type(error).__name__}: {error}") from None
     return {"receipts": summary["receipts"], "replayed": summary.get("replayed"), "disagree": summary.get("disagree"),
-            "root_statement": summary["root_statement"], "journal": len(entries), "outcomes": outcomes}
+            "root_statement": summary["root_statement"], "journal": len(entries), "outcomes": outcomes,
+            "witness": witness_status}
 
 
 def verify_floor_log(path: Union[str, Path], keys: Union[str, Path]) -> Dict[str, Any]:
@@ -841,12 +871,13 @@ def load_run_records(
     keys: Optional[Union[str, Path]] = None,
     unverified: bool = False,
     fallback_timestamp: Optional[str] = None,
+    report: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, List[DecisionRecord]]:
     """Read every decision receipt from a PrismPath run directory without touching disk.
 
     The run is verified first (`verify_run`) under the keys pinned in `keys`, and a run that does not verify, or a
     call that names no keys, raises `UnverifiedEvidenceError` and exports nothing. Only `unverified=True` skips the
-    check, and then every record is marked unverified."""
+    check, and then every record is marked unverified. `report`, when given, is filled with what the check returned."""
     directory = Path(run_dir)
     if not directory.is_dir():
         raise GemaraExportError(f"run directory does not exist: {directory}")
@@ -855,9 +886,11 @@ def load_run_records(
         if keys is None:
             raise UnverifiedEvidenceError(_not_verified_hint(f"{directory} cannot be verified without pinned keys"))
         try:
-            verify_run(directory, keys)
+            checked = verify_run(directory, keys)
         except UnverifiedEvidenceError as error:
             raise UnverifiedEvidenceError(_not_verified_hint(str(error))) from None
+        if report is not None:
+            report.update(checked)
         verified = True
 
     root_time_us = _read_root_time_us(directory)
@@ -1984,13 +2017,20 @@ def export_run(
     floor_log: Optional[Union[str, Path]] = None,
     crosswalk_path: Optional[Union[str, Path]] = None,
     fallback_timestamp: Optional[str] = None,
+    people_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """Read only export of a PrismPath run directory (and optional floor log) to Gemara JSON documents.
 
     Both are verified first under the keys pinned in `keys`, and evidence that does not verify exports nothing
-    (`UnverifiedEvidenceError`). `unverified=True` skips the checks and marks every entry unverified."""
+    (`UnverifiedEvidenceError`). `unverified=True` skips the checks and marks every entry unverified. With
+    `people_path`, the people file of the release, the bundle also holds the run's `audit_log` (`export_audit`),
+    which an unverified export never has."""
+    if people_path is not None and unverified:
+        raise UnverifiedEvidenceError(NO_UNVERIFIED_AUDIT)
+    report: Dict[str, Any] = {}
     target_id, records = load_run_records(
-        run_dir, keys=keys, unverified=unverified, fallback_timestamp=fallback_timestamp)
+        run_dir, keys=keys, unverified=unverified, fallback_timestamp=fallback_timestamp, report=report)
+    run_records = list(records)
     if floor_log is not None:
         extra = load_floor_log(
             floor_log,
@@ -2000,12 +2040,15 @@ def export_run(
             start_index=len(records),
         )
         records.extend(extra)
-    return export_records(
+    bundle = export_records(
         records,
         target_id=target_id,
         crosswalk_path=crosswalk_path,
         fallback_timestamp=fallback_timestamp,
     )
+    if people_path is not None:
+        bundle["audit_log"] = export_audit(run_dir, run_records, bundle, report, read_people(people_path))
+    return bundle
 
 
 def export_floor_log(
@@ -2271,4 +2314,213 @@ def export_policy(
             "enforcement-timeline": {"start": not_before, "end": expires, "notes": window_notes},
         },
         "adherence": {"enforcement-methods": _policy_methods(policy_doc)},
+    }
+
+
+# ------------------------------------------------------------------ AuditLog, one per verified run
+
+NO_UNVERIFIED_AUDIT = ("no AuditLog is made from evidence that was not verified; name the pinned keys with --keys and "
+                       "leave out --unverified")
+AUDITOR_ROLE = "auditor"
+_DISPOSITION_PHRASES = {
+    "Enforced": "refused or held, so the rule held",
+    "Clear": "allowed, with every cited assessment passed",
+    "Tolerated": "tolerated, which the EnforcementLog explains for each action, such as an escalation that ran with "
+                 "an approval inferred from its outcome line",
+    "Undetermined": "not settled, such as an escalation with no recorded outcome",
+}
+COMPLETENESS_WITNESSED = (
+    "The record holds only what reached a receipt. A witness the reader pinned cosigned this run's root statement, so "
+    "a cut after the witness saw the root would show.")
+COMPLETENESS_UNWITNESSED = (
+    "The record holds only what reached a receipt. No witness the reader pinned cosigned this run's root statement, "
+    "so a cut together with its seal files is not detectable from this record.")
+RETENTION_NOT_STATED = ("Retention is not stated, because no Policy carries a retention obligation yet, so no "
+                        "evidence item names one.")
+
+
+def document_bytes(doc: Mapping[str, Any]) -> bytes:
+    """The bytes the export writes for one Gemara document: indented JSON with sorted keys and a closing newline. An
+    AuditLog cites a log by the digest of these bytes."""
+    return (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+def _audit_people(people: Mapping[str, Any]) -> Dict[str, Any]:
+    """The owner and stakeholders of an AuditLog from the people file: the party who runs the export is the one the
+    file assigns the `auditor` role, and the RACI is the file's own."""
+    assigned = [item for item in people["assignments"] if item["role-id"] == AUDITOR_ROLE]
+    if not assigned:
+        raise PeopleFileError(
+            f"the people file names no {AUDITOR_ROLE!r} role assigned to a party; an AuditLog names who audited, which "
+            f"PrismPath does not know, so the owner declares a role with id {AUDITOR_ROLE} and assigns it to the "
+            "person who runs the export")
+    auditors = {party for item in assigned for party in item["party-ids"]}
+    if AUTHOR_ID in auditors or people["author"]["id"] == AUTHOR_ID:
+        raise PeopleFileError(f"PrismPath is never its own auditor: the author and the {AUDITOR_ROLE} named in the "
+                              "people file are people the owner names, not PrismPath")
+    contacts = people["contacts"]
+    owner: Dict[str, Any] = {"responsible": [AUDITOR_ROLE], "accountable": list(contacts["accountable"])}
+    for key in ("consulted", "informed"):
+        if key in contacts:
+            owner[key] = list(contacts[key])
+    return {"owner": owner, "stakeholders": {"parties": people["parties"], "roles": people["roles"],
+                                             "assignments": people["assignments"]}}
+
+
+def _audit_summary(records: Sequence[DecisionRecord], groups: Mapping[str, List[int]], dispositions: Sequence[str],
+                   image_sha: str, checked: Mapping[str, Any]) -> str:
+    counts = {name: sum(1 for one in dispositions if one == name) for name in _DISPOSITION_PHRASES}
+    witnessed = checked.get("witness") == "witnessed"
+    return (
+        f"{len(records)} call(s) were decided under the signed policy image {image_sha} and recorded as receipts. The "
+        f"run verified under the pinned keys: its root statement is signed, and {checked.get('replayed')} receipt(s) "
+        f"were decided again through the reference kernel with {checked.get('disagree')} differing. {len(groups)} "
+        f"rule(s) decided: {counts['Enforced']} call(s) were refused or held, {counts['Clear']} were allowed, "
+        f"{counts['Tolerated']} were tolerated and {counts['Undetermined']} were not settled. A refusal is a "
+        "Strength, a tolerated call or an allowed one is an Observation, and a call with no recorded outcome is a "
+        "Finding. " + RETENTION_NOT_STATED + " "
+        + (COMPLETENESS_WITNESSED if witnessed else COMPLETENESS_UNWITNESSED)
+    )
+
+
+def export_audit(
+    run_dir: Union[str, Path],
+    records: Sequence[DecisionRecord],
+    bundle: Mapping[str, Any],
+    checked: Mapping[str, Any],
+    people: Mapping[str, Any],
+) -> Dict[str, Any]:
+    """The Gemara `#AuditLog` of one run that verified.
+
+    `records` are the run's own records (`load_run_records`), each verified; `bundle` is the export of those records
+    (`export_records`, with a floor log's records after them when the export holds them); `checked` is what the
+    verification returned (`verify_run`, through `load_run_records(report=...)`); `people` is the checked people file
+    (`read_people`). A record that was not verified, or a run whose root statement is not signed, raises
+    `UnverifiedEvidenceError` and nothing is made.
+
+    The criterion is the signed policy image, by the reference id the Policy uses and with no url. One result is made
+    for each rule that decided in the run, typed by its calls' dispositions (a refusal is a Strength, an allowed or
+    tolerated call an Observation, a call not settled a Finding), and it cites the two logs' entries for the rule and
+    the run's receipts and root statement, each by the digest of the whole file."""
+    directory = Path(run_dir)
+    if not records or not all(rec.verified and rec.image_attested for rec in records) \
+            or checked.get("root_statement") != "signed":
+        raise UnverifiedEvidenceError(NO_UNVERIFIED_AUDIT)
+    parties = _audit_people(people)
+    evaluation, enforcement = bundle["evaluation_log"], bundle["enforcement_log"]
+    actions = enforcement["actions"][:len(records)]
+    images = {rec.image_sha256 for rec in records}
+    if len(images) != 1 or None in images:
+        raise GemaraExportError("a run is decided under one policy image, and this one names " +
+                                (f"{len(images)}" if None not in images else "none"))
+    image_sha = next(iter(images))
+    policy_ref_id, policy_ref = _policy_ref_for(records[0], {image_sha})
+    target = dict(evaluation["target"])
+    when = records[0].timestamp
+    if when is None:
+        raise MissingTimestampError("a verified run is sealed, and this one carries no seal time")
+
+    groups: Dict[str, List[int]] = {}
+    for index, action in enumerate(actions):
+        groups.setdefault(action["method"]["entry-id"], []).append(index)
+    dispositions = [action["disposition"] for action in actions]
+
+    files = {}
+    for key, name in (("receipts", "receipts.jsonl"), ("roots", "receipts.roots.jsonl")):
+        raw = (directory / name).read_bytes()
+        files[key] = (name, "sha256:" + _sha256_hex(raw), len(raw))
+    logs = {}
+    for key, doc in (("evaluation", evaluation), ("enforcement", enforcement)):
+        raw = document_bytes(doc)
+        logs[key] = ("sha256:" + _sha256_hex(raw), len(raw))
+    safe = _safe_id(target["id"])
+    receipts_ref_id, roots_ref_id = f"prismpath-run-receipts-{safe}", f"prismpath-run-root-{safe}"
+    references = {
+        policy_ref_id: policy_ref,
+        evaluation["metadata"]["id"]: {
+            "id": evaluation["metadata"]["id"], "title": f"PrismPath Gemara EvaluationLog ({target['id']})",
+            "version": evaluation["metadata"].get("date", GEMARA_VERSION)},
+        enforcement["metadata"]["id"]: {
+            "id": enforcement["metadata"]["id"], "title": f"PrismPath Gemara EnforcementLog ({target['id']})",
+            "version": enforcement["metadata"].get("date", GEMARA_VERSION)},
+        receipts_ref_id: {
+            "id": receipts_ref_id, "title": f"PrismPath sealed receipts ({target['id']})", "version": CORE_RECEIPT_FORMAT,
+            "description": "The run's receipts.jsonl, as the verified run holds it"},
+        roots_ref_id: {
+            "id": roots_ref_id, "title": f"PrismPath signed root statement ({target['id']})", "version": ROOT_FORMAT,
+            "description": "The run's receipts.roots.jsonl, the root statement the instance key signed"},
+    }
+
+    def item(ident: str, kind: str, ref_id: str, description: str, coordinate: str, digest: str, size: int,
+             entry: Optional[str] = None) -> Dict[str, Any]:
+        source: Dict[str, Any] = {"reference-id": ref_id, "coordinate": coordinate, "digest": digest, "size": size,
+                                  "media-type": "application/json" if coordinate.endswith(".json")
+                                  else "application/x-ndjson"}
+        if entry is not None:
+            source["entry-id"] = entry
+        return {"id": ident, "type": kind, "collected-at": when, "description": description, "source": source}
+
+    results: List[Dict[str, Any]] = []
+    for entry, indexes in groups.items():
+        kinds_here = [dispositions[i] for i in indexes]
+        result_type = ("Finding" if "Undetermined" in kinds_here
+                       else "Observation" if set(kinds_here) & {"Clear", "Tolerated"} else "Strength")
+        said = []
+        for name in _DISPOSITION_PHRASES:
+            here = [i for i in indexes if dispositions[i] == name]
+            if here:
+                said.append(f"receipt {', '.join(str(i) for i in here)}: {_DISPOSITION_PHRASES[name]}")
+        count = len(indexes)
+        slug = _safe_id(entry)
+        results.append({
+            "id": f"result-{slug}",
+            "title": f"{entry} decided {count} call(s)",
+            "type": result_type,
+            "description": f"{entry} of the signed policy image decided {count} call(s) in this run. " + "; ".join(said)
+                           + ".",
+            "criteria-reference": {
+                "reference-id": policy_ref_id,
+                "entries": [{"reference-id": entry, "remarks": f"Method {entry} of the signed policy image"}],
+            },
+            "evidence": [
+                item(f"ev-evaluation-log-{slug}", EVALUATION_LOG_TYPE, evaluation["metadata"]["id"],
+                     f"The whole EvaluationLog; entry {entry} selects the control {entry} and its assessments",
+                     "evaluation-log.json", *logs["evaluation"], entry=entry),
+                item(f"ev-enforcement-log-{slug}", ENFORCEMENT_LOG_TYPE, enforcement["metadata"]["id"],
+                     f"The whole EnforcementLog; entry {entry} selects the actions whose method is {entry}",
+                     "enforcement-log.json", *logs["enforcement"], entry=entry),
+                item("ev-receipts", CORE_RECEIPT_FORMAT, receipts_ref_id,
+                     "The whole receipts.jsonl of the verified run, one receipt per line", files["receipts"][0],
+                     *files["receipts"][1:]),
+                item("ev-root-statement", ROOT_FORMAT, roots_ref_id,
+                     "The whole receipts.roots.jsonl, the signed root statement over the receipts' Merkle tree",
+                     files["roots"][0], *files["roots"][1:]),
+            ],
+        })
+
+    witnessed = checked.get("witness") == "witnessed"
+    metadata: Dict[str, Any] = {
+        "id": f"prismpath-audit-{safe}",
+        "type": AUDIT_LOG_TYPE,
+        "gemara-version": GEMARA_VERSION,
+        "date": when,
+        "description": (
+            f"Gemara AuditLog of the verified PrismPath run {target['id']} ({len(records)} receipt(s)), derived read "
+            "only from the run and the logs exported from it. The author, owner and stakeholders are the people file's. "
+            "The date is the run's seal time. "
+            + ("A witness the reader pinned cosigned the run's root statement." if witnessed
+               else "No witness the reader pinned cosigned the run's root statement.")),
+        "author": dict(people["author"]),
+        "mapping-references": [references[k] for k in sorted(references)],
+    }
+    return {
+        "metadata": metadata,
+        "target": target,
+        "owner": parties["owner"],
+        "stakeholders": parties["stakeholders"],
+        "summary": _audit_summary(records, groups, dispositions, image_sha, checked),
+        "criteria": [{"reference-id": policy_ref_id,
+                      "remarks": f"The signed policy image {image_sha}, whose authority signature the export checked "
+                                 "under the pinned key"}],
+        "results": results,
     }
