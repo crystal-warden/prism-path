@@ -163,6 +163,8 @@ If a call you expected to be governed is not, or a hook feels slow, run `prismpa
 
 The hook decides. On Linux an allowed Bash call is rewritten to run inside a sandbox built from the same policy, so the programs it starts can reach the workspace and the system files they need and nothing else. Claude Code's own Read, Write and Edit tools, and every call on macOS and Windows, run outside any PrismPath sandbox and have the access Claude Code has. A question you approve in Claude Code's prompt runs inside the same sandbox, and the prompt shows the rewritten command. The sandbox is built from what the policy allows, so an approved call that needs more, a push for example, fails inside it.
 
+Inside the sandbox the agent's control files are read only, and the directories that hold them (`.git`, `.claude`, a folder with a CLAUDE.md, a `.venv` with its `pyvenv.cfg`) are held as mount points so they cannot be renamed. A command cannot move `.git` aside and make a new one with its own configuration. Commits, checkouts and other ordinary git work still run. One limit remains. In a project with no `.git` at all, a command under bubblewrap can create one, and your next git command in that folder reads its configuration.
+
 Nothing PrismPath refuses runs. Every decision, allow, refuse or ask, has a receipt you can verify later.
 
 The classifier that reads a call into a class (a read, a write, a command, an unknown) is trusted code. It is tested hard and it reads conservatively, so what it cannot read in full is `unknown` and asks. It is not proven, and a gap in it is a gap in the decision. The decision itself, from the classified call to the answer, is the verified core.

@@ -192,12 +192,14 @@ def test_the_outer_agent_sandbox_line(tmp_path, monkeypatch):
     def mounts(ws):
         return sandbox_exec.Mounts(extra_ro_binds=[("/srv/a", "/run/a"), ("/srv/b", "/run/b")], mount=str(ws),
                                    control_binds=[str(ws / ".claude"), str(ws / "missing"), "/elsewhere/x"],
-                                   extra_args=["--bind", "/srv/home", "/home/agent", "--setenv", "HOME", "/home/agent"])
+                                   extra_args=["--bind", "/srv/home", "/home/agent", "--setenv", "HOME", "/home/agent"],
+                                   control_dirs=[str(ws / "sub"), str(ws / "missing"), str(ws), "/elsewhere"])
     assert _direct(tmp_path, monkeypatch, profile, mounts, env=[("PP_A", "1"), ("PP_B", "two words")]) == [
         *_HEAD, *_PROC, "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc", *_LINKS, *_LIB64, *_FS,
         "--bind", "<WS>", "<WS>", "--bind", "<SOCK>", "/tmp/.pp-egress.sock", *_PROXY_ENV,
         "--setenv", "PP_A", "1", "--setenv", "PP_B", "two words",
         "--bind", "/srv/home", "/home/agent", "--setenv", "HOME", "/home/agent",
+        "--bind", "<WS>/sub", "<WS>/sub",
         "--ro-bind", "<WS>/.claude", "<WS>/.claude",
         "--ro-bind", "/srv/a", "/run/a", "--ro-bind", "/srv/b", "/run/b",
         "--chdir", "<WS>", "/usr/bin/true", "x"]
