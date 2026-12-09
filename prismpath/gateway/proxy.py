@@ -42,6 +42,18 @@ The header is read only from a peer address `--front-proxy` lists, and never pas
 follows a stream takes the bundle and the map from its committed release, and another home from `--identity-bundle`
 and `--identity-map`. Without them, or without the header and the front proxy, every request is refused (131).
 
+A policy that reads `agent` (spec-policy-distribution.md, section 13.3) is decided with the name of the enrolled
+agent whose key signed the request in `X-PrismPath-Agent-Signature` (agents.py), in a home that follows a stream,
+whose release carries the owner signed `identity.enrollment` and `identity.binding`. When the policy allows a request
+whose route class the binding gives the agent's roles a secret on, the gateway attaches that secret from its own store
+(`<home>/secrets.json`, mode 0600, secret_store.py) in the header the binding names, after dropping any copy of every
+such header the client sent, allowed or not. An allowed request on a route class that needs a secret the agent is not
+given, or that the store cannot give, is refused after its receipt with cause 131, and a refused request never reads
+the store. An answer that carries an attached secret back is not passed to the client (502). Each receipt keeps a
+broker record of the agent, the route class and each secret by name, never its value. A software key is not hardware
+held, a secret attached here protects only the services reached through this gateway, and sealed delivery to the
+agent is not built.
+
 What it does not do. It does not terminate TLS (put it behind one, which passes the client certificate as above), pass websockets or streaming bodies (the whole
 body and the whole answer are held), follow redirects, or check the route table against the service's own routing:
 a service that reads a path differently from reading.py's plain path grammar is protected only by the grammar's
@@ -101,11 +113,15 @@ class Gateway:
         self.timeout, self.deadline, self.upstream_timeout = timeout, deadline, upstream_timeout
         self.max_response, self.max_connections = max_response, max_connections
         self.lock = threading.Lock()
-        self.policy = self.run = self.grants = self.follow = self.identity = None
+        self.policy = self.run = self.grants = self.follow = self.identity = self.agents = None
+        self.nonces = self.secrets = None
         self.failure: Optional[str] = None
         distributed = onion_home.is_distributed(self.home)
         if identity_setting is not None and identity_setting.header in self.forward_headers:
             raise ValueError(f"the client certificate header {identity_setting.header} is read here and never passed on")
+        from . import agents
+        if agents.HEADER.lower() in self.forward_headers:
+            raise ValueError(f"the agent signature header {agents.HEADER} is read here and never passed on")
         if distributed and identity_bodies is not None:
             raise ValueError("this gateway home follows a stream, so its identity bundle and map are the committed "
                              "identity.bundle and identity.map and none is given here")
@@ -122,7 +138,8 @@ class Gateway:
                 self.follow = Following(self.home, identity_setting)
                 state = self.follow.current()
                 policy, store = state.policy, RunStore(self.home / onion_home.RUNS_DIR)
-                self.routes, self.grants, self.identity = state.routes, state.grants, state.identity
+                self.routes, self.grants, self.identity, self.agents = state.routes, state.grants, state.identity, \
+                    state.agents
             else:
                 from prismpath.distribution import legacy
                 from prismpath.ledgers.root_statement import InstanceKey
@@ -133,47 +150,74 @@ class Gateway:
                                               legacy_log=self.home / legacy.AUDIT_FILE,
                                               instance_key=InstanceKey.load(str(onion_home.key_paths(self.home, "instance")[0])))
                 self.identity = _local_identity(policy, identity_setting, identity_bodies)
+                if agents.FIELD in policy.fields:
+                    raise onion_home.AgentError("the policy reads agent, whose enrollment and binding are owner signed "
+                                              "artifacts, so it is decided only in a home that follows a stream")
             if not rd.fields_ok(policy.fields):
                 raise onion_home.AgentError(f"the recorded policy's fields {policy.fields} are not the gateway reading's "
-                                          f"{sorted(rd.FIELDS)}, with or without {rd.WORKLOAD}")
+                                          f"{sorted(rd.FIELDS)}, with or without {' and '.join(rd.OPTIONAL)}")
+            if agents.FIELD in policy.fields:
+                from .secret_store import SecretStore
+                self.nonces = agents.Nonces(lambda: onion_home.clock())
+                self.secrets = SecretStore(self.home)
             self.policy = policy
             self.run = store.open(self.session, policy.image)
         except Exception as exc:   # noqa: BLE001 - nothing can be decided, so everything is refused
             self.failure = f"the policy could not be loaded or the run opened ({type(exc).__name__}: {exc})"
 
     # ------------------------------------------------------------------ decide
-    def current(self) -> Tuple[Optional[str], Optional[rd.Routes], Any, Any]:
-        """(failure, routes, grant verifier, workload reader) the next request is read and decided under; the reader
-        is None under a policy that does not read `workload`. A home that follows a stream reads its committed
-        release again here, so the answer follows a commit, a revocation or an expiry."""
+    def current(self) -> Tuple[Optional[str], Optional[rd.Routes], Any, Any, Any]:
+        """(failure, routes, grant verifier, workload reader, agent reader) the next request is read and decided
+        under; a reader is None under a policy that does not read its field. A home that follows a stream reads its
+        committed release again here, so the answer follows a commit, a revocation or an expiry."""
         if self.failure:
-            return self.failure, None, None, None
+            return self.failure, None, None, None, None
         if self.follow is None:
-            return None, self.routes, self.grants, self.identity
+            return None, self.routes, self.grants, self.identity, self.agents
         try:
             state = self.follow.current()
         except onion_home.AgentError as exc:
-            return f"the home's release no longer decides ({exc})", None, None, None
+            return f"the home's release no longer decides ({exc})", None, None, None, None
         if state.policy.image != self.policy.image:
             return ("the home committed another policy since this run began, and one run is decided by one policy",
-                    None, None, None)
-        return None, state.routes, state.grants, state.identity
+                    None, None, None, None)
+        return None, state.routes, state.grants, state.identity, state.agents
 
     def decide(self, reading: Dict[str, Any], grant: Optional[Dict[str, str]] = None,
-               routes: Optional[rd.Routes] = None) -> Outcome:
-        """The decision and receipt of `reading`, read under `routes` (by default the routes `current` answers)."""
+               routes: Optional[rd.Routes] = None, broker=None) -> Outcome:
+        """The decision and receipt of `reading`, read under `routes` (by default the routes `current` answers).
+        `broker`, under a policy that reads `agent`, is a function of the decision that gives the receipt's broker
+        record (`Broker.record`); without it the record says the request's agent and that nothing was attached."""
         if self.failure:
             return Outcome("refuse", failure=self.failure)
         if routes is None:
-            failure, routes, _grants, _identity = self.current()
+            failure, routes, _grants, _identity, _agents = self.current()
             if failure:
                 return Outcome("refuse", failure=failure)
         if self.follow is not None:
             onion_home.note(self.home, reading)                  # for the PEP's heartbeat (H5)
+        if broker is None and rd.AGENT in reading:
+            broker = Broker(None, None, str(reading.get("path_class")), (), False).record
+
+        def extras(decision):
+            return Extras(grant=grant, routes_sha256=routes.digest(),
+                          broker=broker(decision) if broker is not None else None)
         # the governor decides and writes the receipt with the lock held; a request whose receipt is not durable is
         # refused and never forwarded (prismpath/onion/governor.py)
-        return Governor(self.policy, self.run, lock=self.lock).decide(
-            reading, extras=lambda _decision: Extras(grant=grant, routes_sha256=routes.digest()), subject="request")
+        return Governor(self.policy, self.run, lock=self.lock).decide(reading, extras=extras, subject="request")
+
+    def broker(self, agents_reader, check, route_class: str) -> "Broker":
+        """What this gateway attaches to a request of `check` on `route_class` if the policy allows it."""
+        if agents_reader is None:
+            return Broker(None, check, route_class, (), False)
+        roles = agents_reader.roles.roles(check.agent) if check is not None and check.why == "ok" else frozenset()
+        binding = agents_reader.binding
+        return Broker(self.secrets, check, route_class, binding.plan(roles, route_class), binding.needs(route_class),
+                      binding.headers())
+
+    def reload_secrets(self) -> Optional[str]:
+        """Read the secret store again (SIGHUP). None when it read, else why not."""
+        return self.secrets.load() if self.secrets is not None else None
 
     def refusal(self, outcome: Outcome) -> Tuple[int, Dict[str, Any]]:
         from prismpath.kernel import causes
@@ -190,9 +234,17 @@ class Gateway:
                                 "PrismPath refused this request. It was not sent to the service.")}
 
     # ----------------------------------------------------------------- forward
-    def forward(self, method: str, target: str, headers: Dict[str, List[str]], body: bytes, receipt: int):
-        """(status, reason, headers, body) of the upstream's answer. Raises on any failure or an answer too large."""
-        out = {name: headers[name][0] for name in self.forward_headers if len(headers.get(name, ())) == 1}
+    def forward(self, method: str, target: str, headers: Dict[str, List[str]], body: bytes, receipt: int,
+                attach: Optional[Dict[str, str]] = None, strip: Sequence[str] = ()):
+        """(status, reason, headers, body) of the upstream's answer. Raises on any failure or an answer too large.
+        Every header named in `strip` (the binding's secret headers) is dropped from what the client sent, and then
+        `attach` adds each secret in its header. An answer that carries an attached secret back is refused, so the
+        client never holds one."""
+        attach = attach or {}
+        dropped = {name.lower() for name in strip} | {name.lower() for name in attach}
+        out = {name: headers[name][0] for name in self.forward_headers
+               if len(headers.get(name, ())) == 1 and name not in dropped}
+        out.update(attach)
         out["Host"] = f"{self.host}:{self.port}"
         out["Content-Length"] = str(len(body))
         out["Connection"] = "close"
@@ -208,6 +260,10 @@ class Gateway:
             kept = [(k, v) for k, v in resp.getheaders() if k.lower() in FORWARDED_RESPONSE_HEADERS]
             if method == "HEAD" and resp.getheader("Content-Length") is not None:
                 kept.append(("Content-Length", resp.getheader("Content-Length")))
+            for value in attach.values():
+                secret = value.encode("ascii")
+                if secret in data or any(secret in str(v).encode("latin-1", "replace") for _k, v in kept):
+                    raise ValueError("the service answered with a secret the gateway attached")
             return resp.status, resp.reason, kept, data
         finally:
             conn.close()
@@ -218,6 +274,47 @@ class Gateway:
                 self.run.seal(self.home)
             except Exception:   # noqa: BLE001 - the receipts are durable; verify seals them later
                 pass
+
+
+_WITHHELD = {"not-bound": "its route class needs a secret and the agent's roles bind none there",
+             "store-unreadable": "its route class needs a secret and the gateway's secret store cannot be read",
+             "secret-absent": "its route class needs a secret the gateway's secret store does not hold"}
+
+
+class Broker:
+    """The secrets one request is given if the policy allows it (spec-policy-distribution.md, section 13.3). `record`
+    is the receipt's broker record of a decision, and it reads the store only when the decision is allow, so a
+    refused request never touches it. `values` holds what an allowed request attaches, header to secret."""
+
+    def __init__(self, store, check, route_class: str, bound, needs: bool, headers=()):
+        self.store, self.check, self.route_class = store, check, route_class
+        self.bound, self.needs, self.headers = tuple(bound), needs, frozenset(headers)
+        self.values: Dict[str, str] = {}
+        self.refused: Optional[str] = None
+
+    def _attach(self) -> Optional[str]:
+        if self.needs and not self.bound:
+            return "not-bound"
+        if not self.bound:
+            return None
+        if self.store is None or self.store.failure is not None:
+            return "store-unreadable"
+        try:
+            self.values = {one.header: self.store.value(one.secret) for one in self.bound}
+        except KeyError:
+            self.values = {}
+            return "secret-absent"
+        return None
+
+    def record(self, decision) -> Dict[str, Any]:
+        from prismpath.ledgers.run_store import broker_record
+        self.values, self.refused = {}, "policy"
+        if getattr(decision, "kind", None) == "allow":
+            self.refused = self._attach()
+        check = self.check
+        agent, why = (check.agent, check.why) if check is not None else ("invalid", "malformed")
+        return broker_record(agent, why, self.route_class, [one.row() for one in self.bound], bool(self.values),
+                             self.refused, getattr(check, "key", None), getattr(check, "attestation", None))
 
 
 def _local_identity(policy, setting, bodies: Optional[Tuple[bytes, bytes]]):
@@ -381,25 +478,41 @@ class _Handler(BaseHTTPRequestHandler):
                 held = None
             else:
                 body = taken
-        failure, routes, verifier, reader = gateway.current()
+        failure, routes, verifier, reader, agents_reader = gateway.current()
         if failure:
             status, doc = gateway.refusal(Outcome("refuse", failure=failure))
             self._json(status, doc, head)
             return
+        check = None
         try:
             workload = reader.read(headers, self.client_address[0]) if reader is not None else None
-            reading, grant = rd.read(self.command, self.path, headers, routes, held, verifier, workload)
+            if agents_reader is not None:
+                check = agents_reader.read(headers, self.command, self.path, body, gateway.nonces)
+            reading, grant = rd.read(self.command, self.path, headers, routes, held, verifier, workload,
+                                     check.agent if check is not None else None)
         except Exception:   # noqa: BLE001 - a request that cannot be read is unknown, never forwarded
-            reading, grant = rd.unreadable(gateway.policy.fields), None
-        outcome = gateway.decide(reading, grant, routes)
+            reading, grant, check = rd.unreadable(gateway.policy.fields), None, None
+        broker = gateway.broker(agents_reader, check, str(reading.get("path_class"))) \
+            if agents_reader is not None else None
+        outcome = gateway.decide(reading, grant, routes, broker.record if broker is not None else None)
         if outcome.kind == "allow" and (held is None or length is None or length > rd.MAX_BODY):
             outcome = Outcome("refuse", failure="its body could not be taken whole")     # belt and braces: the policy refused these
         if outcome.kind != "allow":
             status, doc = gateway.refusal(outcome)
             self._json(status, doc, head)
             return
+        if broker is not None and broker.refused is not None:
+            from prismpath.kernel import causes
+            self._json(403, {"refused": True, "decision": "allow", "cause": CAUSE_NAME, "code": causes.code(CAUSE_NAME),
+                             "receipt": outcome.receipt, "run": gateway.session,
+                             "detail": f"PrismPath's policy allowed this request (receipt {outcome.receipt}), but the "
+                                       f"gateway refused it because {_WITHHELD[broker.refused]}. It was not sent to "
+                                       f"the service."}, head)
+            return
         try:
-            status, reason, kept, data = gateway.forward(self.command, self.path, headers, body, outcome.receipt)
+            status, reason, kept, data = gateway.forward(
+                self.command, self.path, headers, body, outcome.receipt,
+                attach=broker.values if broker is not None else None, strip=broker.headers if broker is not None else ())
         except Exception as exc:   # noqa: BLE001
             self._json(502, {"refused": False, "decision": "allow", "cause": None, "code": None,
                              "receipt": outcome.receipt, "run": gateway.session,

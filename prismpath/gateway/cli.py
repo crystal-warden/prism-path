@@ -23,6 +23,10 @@ and no authority key, and takes no release until it holds a ceiling and an actio
 policy and route table are the release its PEP committed, so `serve` refuses `--routes`
 there, `init` refuses to record a policy in it, a grant for it is issued where the authority key is (`grant
 --stream`), and a grant is revoked through the signed revocation list (`prismpath dist revoke`), not `revoke`.
+
+Such a home alone decides a policy that reads `agent` (spec-policy-distribution.md, section 13.3): its release
+carries the owner signed `identity.enrollment` and `identity.binding`, and the secrets the binding names are in
+`<home>/secrets.json`, mode 0600, read at `serve` and again on SIGHUP.
 """
 from __future__ import annotations
 
@@ -191,6 +195,8 @@ def serve(args) -> int:
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
+    if hasattr(signal, "SIGHUP"):                  # read the secret store again (spec-policy-distribution.md, 13.3)
+        signal.signal(signal.SIGHUP, lambda *_: _reload(gateway))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     stop.wait()
@@ -198,6 +204,12 @@ def serve(args) -> int:
     server.server_close()
     gateway.seal()
     return 0
+
+
+def _reload(gateway) -> None:
+    failure = gateway.reload_secrets()
+    sys.stderr.write(f"prismpath gateway: {failure}\n" if failure else "prismpath gateway: the secret store was read\n")
+    sys.stderr.flush()
 
 
 def verify(home: Path, as_json: bool, out=None) -> int:
