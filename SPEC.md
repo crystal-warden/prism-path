@@ -607,7 +607,7 @@ hook code path lies inside the workspace or the workspace lies inside one of the
 and `prismpath agent doctor` reports an overlap as a failure naming both paths. docs/guides/writing-agent-rules.md lists
 the fields and their values.
 `--target gateway` runs the gateway's checks (`prismpath/gateway/target.py`): the declared fields are the seven fields
-of the HTTP reading, with `workload` when the policy reads it, each of the kind the reading gives it, every value a rule
+of the HTTP reading, with `workload` and `agent` when the policy reads them, each of the kind the reading gives it, every value a rule
 names is one of the reading's classes, and a category that lists values lists the reading's own. `--target cfs` runs the
 cFS app's checks (`integrations/cfs/target.py`): every declared field is a field of the app's reading layout with its
 kind and bounds, every layout field is declared, no rule acts as a route, and a table can be built within its bounds.
@@ -1023,6 +1023,22 @@ is a deployment assumption, which the operator arranges and nothing in PrismPath
 service directly meets no gateway. A service bound to loopback is not enough on its own, since a worker on the same
 host reaches loopback too. A check that the service answers only the gateway, for example a unix socket upstream that
 only the gateway's user can open, is future work, since the gateway takes an `http://HOST:PORT` upstream only.
+
+**The gateway's agent field and attached secrets.** A gateway policy may read `agent`, the name of the enrolled agent
+whose own ECDSA P-256 key signed the request in `X-PrismPath-Agent-Signature` over its method, target, body digest, a
+time and a nonce (spec-policy-distribution.md, section 13.3). It is `none` with no signature and `invalid` for a key
+that is not enrolled, revoked or expired, a time outside 30 seconds, a nonce seen inside that window, or a signature
+that does not verify. The owner signs the enrollment of agents' keys (`identity.enrollment`) and the binding of agents
+to roles and of roles to named secrets per route class (`identity.binding`). A release carries both exactly when its
+policy reads `agent`, and only a home that follows a stream decides such a policy. When the policy allows a request
+the binding gives the agent a secret for, the gateway attaches it from its own store (`secrets.json` in the gateway's
+home, mode 0600) in the header the binding names, after dropping any copy of that header the client sent, allowed or
+refused. A request on a route class that needs a secret the agent is not given or the store cannot give is refused
+after its receipt (131). Each receipt keeps a broker record of the agent, the role, the route class and the secret by
+name, never its value, and the Gemara export shows it. The stated limits are these. A software key is not hardware
+held, and a key held in the Secure Enclave with an attestation is the next step. A secret attached at the gateway
+protects only the services reached through the gateway, which rests on the deployment assumption of the gateway's
+route above. Sealed delivery of a secret to an agent that must hold it is not built.
 
 ---
 
