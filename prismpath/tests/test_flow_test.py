@@ -143,3 +143,21 @@ def test_emit_labels_writes_jsonl(tmp_path, monkeypatch):
 
 def test_default_tests_path():
     assert flow_test.default_tests_path("flows/bugfix.md") == "flows/bugfix.tests.md"
+
+
+def test_pytest_collection_does_not_clash_on_flow_test_alias(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {**os.environ, "HOME": str(home)}
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
+         "--ignore=prismpath/tests", "prismpath"],
+        cwd=root, env=env, capture_output=True, text=True,
+    )
+    assert done.returncode in (0, 5), done.stdout + done.stderr
+    assert "ERROR" not in done.stdout and "import file mismatch" not in done.stdout + done.stderr

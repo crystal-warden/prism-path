@@ -105,6 +105,9 @@ prismpath = ["flows/*.md",                    # example + reference flows
 "share/doc/prismpath/docs/standards" = ["docs/standards/*.json"]   # the cause crosswalk `dist export --format gemara` reads
 
 [tool.pytest.ini_options]
+# Only collect test_*.py so prismpath/flow_test.py and prismpath/kernel/flow_test.py (the CLI test runner module)
+# are not collected as test files.
+python_files = ["test_*.py"]
 # tests marked cross_language drive another toolchain (the Lean oracle, cargo) and are excluded from single
 # language legs, as in the product line
 markers = [
