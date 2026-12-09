@@ -333,7 +333,7 @@ class Pep:
     def __init__(self, state_dir: str, adapter, instance_key, clock: Callable[[], int], *,
                  expiry_response: str = REFUSE, has_clock: bool = True,
                  monotonic: Callable[[], float] = _time.monotonic, install_copy: Optional[str] = None,
-                 store: Optional[StateStore] = None, starts: bool = True):
+                 store: Optional[StateStore] = None, starts: bool = True, heartbeat_interval: int = 30):
         target = kinds.TARGETS.get(adapter.kind)
         if target is None:
             raise PepRefused(f"no enforcement point of kind {adapter.kind!r} is built")
@@ -368,6 +368,9 @@ class Pep:
         self.bad_readings = 0                                        # readings the Facet codec refused, not carried
         self.receipts = 0                                            # RC1: the receipts written since start
         self.operator_receipts: list = []                            # OP3: the receipts of the answers applied
+        self.heartbeat_interval = max(1, int(heartbeat_interval))
+        self.floor_unable_sent: Dict[str, int] = {}
+        self.floor_unable_flag = False
         self._load()
         self._check_setting()
         if self.exposed:                                             # SI6: locked, and the install record lost
@@ -740,7 +743,8 @@ class Pep:
                 subject=(subject if event in ("staged", "refused", "answered", "install-applied", "install-widened",
                                               "beat") else None) or "none",
                 answers=record.answers if record is not None else 0,
-                overrides=record.overrides if record is not None else 0).extension()
+                overrides=record.overrides if record is not None else 0,
+                unable=record.unable if record is not None else 0).extension()
         if record is not None and hasattr(self.adapter, "floor_counts"):
             answers, overrides = self.adapter.floor_counts()         # AF7: answered in another process of the home
             if answers:
@@ -753,7 +757,8 @@ class Pep:
             install_id=record.install_id() if record is not None else b"\x00" * 16,
             trust_seq=record.trust_seq if record is not None else 0, subject=about or "none",
             answers=record.answers if record is not None else 0,
-            overrides=record.overrides if record is not None else 0).extension()
+            overrides=record.overrides if record is not None else 0,
+            unable=record.unable if record is not None else 0).extension()
 
     def reconciling_entry(self) -> Optional[state_record.ReconcilingEntry]:
         """H14: the reconciling entry, or None outside the state. A locked PEP names `dist:floor-lost` and no
@@ -918,6 +923,15 @@ class Pep:
         if verdict.time_floor is not None and self.trust.readable and verdict.time_floor > self.trust.time_floor:
             self.trust = save_trust(self.store, replace(self.trust, time_floor=verdict.time_floor))      # V13, T1
         if not verdict.ok:
+            if verdict.cause == install.ABOVE_CEILING and envelope is not None:
+                artifact_key = envelope.meta.get("as", envelope.artifact) if installing else envelope.artifact
+                self._audit_ceiling_triggered(
+                    trigger="refusal",
+                    stopped={"artifact": envelope.artifact, "seq": envelope.seq, "release": envelope.release,
+                             "envelope_id": envelope_id, "policy_sha256": envelope.policy_sha256},
+                    ceiling=self.installed.ceiling,
+                    bodies={artifact_key: bytes(body)},
+                    whole=not installing or envelope.artifact != install.FLOOR)
             return self._refuse(verdict.cause, envelope_id=envelope_id, subject=subject)
         if verdict.unchanged:
             if installing and envelope.artifact in self.installed.owed:
@@ -1088,6 +1102,18 @@ class Pep:
         refuse = lambda cause: (self._drop_install_staged(kind), self._refuse(cause, subject=kind, seq=staged.seq))[1]  # noqa: E731
         cause, stands_out = self._set_refusal(staged, record, ceiling_lost=self.installed.ceiling_lost)
         if cause is not None:
+            if cause == install.ABOVE_CEILING:
+                ceiling_ref = staged.held() if kind == install.CEILING else self._held_in(record, install.CEILING)
+                bodies_checked = (
+                    {name: body for name, body in staged.bodies.items() if name != kinds.NONE}
+                    if kind != install.CEILING else self._above_new_ceiling_bodies(staged.held(), record))
+                self._audit_ceiling_triggered(
+                    trigger="refusal",
+                    stopped={"artifact": kind, "seq": staged.seq, "release": staged.release,
+                             "policy_sha256": staged.policy_sha256},
+                    ceiling=ceiling_ref,
+                    bodies=bodies_checked,
+                    whole=kind != install.FLOOR)
             return refuse(cause)
         bodies = {name: body for name, body in staged.bodies.items() if name != kinds.NONE}
         new = staged.held()
@@ -1145,6 +1171,14 @@ class Pep:
             under = replace(record, sets={**record.sets, install.CEILING: new_ceiling})
             cause, floor_out = self._set_refusal(floor, under, ceiling_lost=False)
         if cause is not None:
+            if cause == install.ABOVE_CEILING:
+                self._audit_ceiling_triggered(
+                    trigger="refusal",
+                    stopped={"artifact": install.FLOOR, "seq": floor.seq, "release": floor.release,
+                             "ceiling_seq": ceiling.seq, "ceiling_release": ceiling.release},
+                    ceiling=new_ceiling,
+                    bodies={name: body for name, body in floor.bodies.items() if name != kinds.NONE},
+                    whole=False)
             self._drop_install_staged(install.CEILING)
             self._drop_install_staged(install.FLOOR)
             for one in (ceiling, floor):
@@ -1434,6 +1468,12 @@ class Pep:
         cause = self._still_valid(staged, early=True)                 # C3
         if cause is None and not install.inside(self.adapter.kind, self.installed.ceiling, staged.bodies):
             cause = install.ABOVE_CEILING                             # CL2: the ceiling may have changed since staging
+            self._audit_ceiling_triggered(
+                trigger="refusal",
+                stopped={"release": staged.release, "seq": staged.seq, "policy_sha256": staged.policy_sha256},
+                ceiling=self.installed.ceiling,
+                bodies=staged.bodies,
+                whole=True)
         if cause is not None:
             self._drop_staged()
             return self._refuse(cause, seq=seq)
@@ -1558,6 +1598,15 @@ class Pep:
                 pass
         self.audit.append("distribution", "reconciling", {"error": str(error), "withdrawn": self.reconciling["withdrawn"],
                                                          "result": "reconciling"})
+        if floor_before is not None and not self.reconciling["withdrawn"]:
+            held_floor = self.floor_set()
+            meta = next(iter(held_floor.envelopes.values())).meta if held_floor and held_floor.envelopes else {}
+            rule_keys = (floors.floor_rules(self.adapter.kind, next(iter(held_floor.bodies)),
+                                            next(iter(held_floor.bodies.values())))
+                         if held_floor and held_floor.bodies else ())
+            first_rule = rule_keys[0] if rule_keys else "floor"
+            self._record_floor_unable(first_rule, floors.UNABLE_RUNTIME_MISMATCH,
+                                      floors.rule_purpose(meta, first_rule), emit_record=True)
         self._run_tests(never_ran=True)
         return self._record("reconciling")
 
@@ -1605,6 +1654,13 @@ class Pep:
         written again, the `lapsed` audit event, then an active record that names no release. The PEP owes `lapsed`
         with that cause and no longer the record of the commit or the rollback, and the floor stays (Q4)."""
         fell, state = self.active, self.reconciling
+        if cause == install.ABOVE_CEILING and fell is not None:
+            self._audit_ceiling_triggered(
+                trigger="lapse",
+                stopped={"release": fell.release, "seq": fell.seq, "policy_sha256": fell.policy_sha256},
+                ceiling=self.installed.ceiling,
+                bodies=fell.bodies,
+                whole=True)
         self._intent("lapse", None, cause, state["running"], state["withdrawn"])
         details = {"seq": fell.seq, "cause": cause, **({"ran": False} if never_ran else {}), "result": "lapsed"}
         self.audit.append("distribution", "lapsed", details)
@@ -1675,6 +1731,8 @@ class Pep:
         the two calls that try the runtime again (C9), and the one that tries again the failed runtime step of a
         renewal (C10)."""
         self._fall_due()
+        self._drain_adapter_unable()
+        self._expire_escalations()
         if self.reconciling is not None:
             return self._try()
         record = self._check_active()
@@ -1689,6 +1747,8 @@ class Pep:
 
     def _check_active(self) -> Optional[bytes]:
         self._fall_due()
+        self._drain_adapter_unable()
+        self._expire_escalations()
         return self._check_ground()
 
     def _check_ground(self) -> Optional[bytes]:
@@ -1727,6 +1787,13 @@ class Pep:
             switched = self._end_if_switched()
             return switched if switched is not None else self._record("beat")
         running = self.active
+        if cause == install.ABOVE_CEILING and running is not None:
+            self._audit_ceiling_triggered(
+                trigger="lapse",
+                stopped={"release": running.release, "seq": running.seq, "policy_sha256": running.policy_sha256},
+                ceiling=self.installed.ceiling,
+                bodies=running.bodies,
+                whole=True)
         self._intent("lapse", None, cause, running, False)
         self.audit.append("distribution", "lapsed", {"seq": running.seq if running else None, "cause": cause,
                                                      "result": "lapsed"})
@@ -1753,16 +1820,17 @@ class Pep:
         basis and the policy hash of the set that decided on every receipt (RC1), and `receipt` is its bytes."""
         self._check_active()
         held = self.floor_set()
+        unable: Optional[dict] = None
         if held is not None and request is not None and self._ceiling_bound():   # IS3: a floor alone allows nothing
-            answered = self._floor_answer(held, request)
+            answered, unable = self._ask_floor_with_voice(held, request)
             if answered is not None:
                 return answered
         cause = self.refusal()
         if cause is not None:
             if self.fallback_decides():                               # FB1: the runtime runs the fallback set
                 return self._receipted({"decision": under_release(), "cause": None, "mark": None, "basis": "fallback",
-                                        "policy_sha256": self.installed.fallback.policy_sha256}, request)
-            return self._receipted({"decision": None, "cause": cause, "mark": None}, request)
+                                        "policy_sha256": self.installed.fallback.policy_sha256}, request, unable=unable)
+            return self._receipted({"decision": None, "cause": cause, "mark": None}, request, unable=unable)
         decision = under_release()
         image = self.active.bodies.get("policy.core") if reading is not None else None
         if image is not None:
@@ -1770,24 +1838,29 @@ class Pep:
         out = {"decision": decision, "cause": None, "mark": self.receipt_mark()}
         if self.installed.record is not None or self.installed.record_lost:
             out.update(basis="release", policy_sha256=self.active.policy_sha256)
-        return self._receipted(out, request)
+        return self._receipted(out, request, unable=unable)
 
     def floor_set(self) -> Optional["install.HeldSet"]:
         """The action floor the PEP asks, None when it holds none or its install record is lost (IS10)."""
         return None if self.installed.record_lost else self.installed.held(install.FLOOR)
 
-    def _receipted(self, out: dict, request: Optional[Dict[str, Any]]) -> dict:
+    def _receipted(self, out: dict, request: Optional[Dict[str, Any]], *, unable: Optional[dict] = None) -> dict:
         """RC1: a PEP that holds an install record writes the receipt of every decision, with its basis, and a
         refusal made with no set carries no basis. The release's own outcome is named when the request reads."""
+        if unable is not None:
+            out = {**out, "floor_unable": unable}
         if self.installed.record is None and not self.installed.record_lost:
             return out
         outcome = None
         if request is not None and out.get("basis") in ("release", "fallback"):
             decided = self.active if out["basis"] == "release" else self.installed.fallback
             outcome = floors.ask(self.adapter.kind, decided.bodies, request).document(None)
-        data, digest = floors.receipt({"basis": out.get("basis"), "cause": out["cause"], "mark": out["mark"],
-                                       "decided": outcome, "policy_sha256": out.get("policy_sha256"),
-                                       **self._receipt_place(request)})
+        doc = {"basis": out.get("basis"), "cause": out["cause"], "mark": out["mark"],
+               "decided": outcome, "policy_sha256": out.get("policy_sha256"),
+               **self._receipt_place(request)}
+        if unable is not None:
+            doc["floor_unable"] = unable
+        data, digest = floors.receipt(doc)
         return {**out, "receipt": data, "receipt_sha256": digest}
 
     def _receipt_place(self, request: Optional[Dict[str, Any]]) -> dict:
@@ -1817,46 +1890,157 @@ class Pep:
             return ()
         return tuple(kinds.read_zones(ceiling.bodies["agent.zones"])["protected"])
 
+    def _above_new_ceiling_bodies(self, new_ceiling: "install.HeldSet", record: "install.Record") -> Mapping[str, bytes]:
+        """Return the held floor or fallback bodies that exceed a proposed narrower ceiling."""
+        for other in (install.FLOOR, install.FALLBACK):
+            held = self._held_in(record, other)
+            if held is not None and not held.empty and not install.inside(
+                    self.adapter.kind, new_ceiling, held.bodies, whole=other != install.FLOOR):
+                return held.bodies
+        return {}
+
+    def _audit_ceiling_triggered(self, *, trigger: str, stopped: dict, ceiling: Optional["install.HeldSet"],
+                                 bodies: Mapping[str, bytes], whole: bool = True) -> None:
+        """Write a ceiling trigger ledger entry carrying the stopped release or set, the ceiling set id, and its
+        witness. The witness stays in the ledger and is never placed in state records or user notices."""
+        witness = install.ceiling_witness(self.adapter.kind, ceiling, bodies, whole=whole)
+        if witness is None:
+            witness = {"reason": "above_ceiling"}
+        self.audit.append("distribution", "ceiling-triggered", {
+            "cause": install.ABOVE_CEILING,
+            "ceiling_set_id": ceiling.set_id if ceiling is not None else "",
+            "stopped": stopped,
+            "trigger": trigger,
+            "witness": witness,
+            "result": "ceiling-triggered",
+        })
+
+    def _record_floor_unable(self, rule: str, reason: str, purpose: Optional[str], *,
+                             emit_record: bool = True) -> dict:
+        """Count an unable action floor rule, write the local audit entry and warning, and send one floor-unable
+        state record per heartbeat interval per rule."""
+        from prismpath.kernel import causes as cause_registry
+        record = self.installed.record
+        if record is not None:
+            updated = replace(record, unable=min(record.unable + 1, 2 ** 32 - 1))
+            try:
+                self.installed.save(updated)
+            except OSError:
+                self.installed.record = updated
+        self.floor_unable_flag = True
+        detail: Dict[str, Any] = {
+            "cause": floors.UNABLE,
+            "code": cause_registry.code(floors.UNABLE),
+            "rule": rule,
+            "reason": reason,
+        }
+        if purpose in floors.PURPOSES:
+            detail["purpose"] = purpose
+        self.audit.append("distribution", "floor_unable", {**detail, "result": "floor-unable"})
+        floors.log_unable_warning(self.adapter.kind, reason, purpose)
+        if emit_record:
+            now = self.time()
+            last = self.floor_unable_sent.get(rule)
+            if last is None or now - last >= self.heartbeat_interval:
+                self.floor_unable_sent[rule] = now
+                self._record("floor-unable", floors.UNABLE)
+        return detail
+
+    def _expire_escalations(self) -> None:
+        """Close open floor escalations past the answer lifetime and report each as unable."""
+        if (self.installed.record is None or self.installed.record_lost
+                or self.adapter.kind not in floors.ESCALATING):
+            return
+        book = self.book()
+        expired = book.expire_unanswered(self.time())
+        if not expired:
+            return
+        held = self.floor_set()
+        meta = next(iter(held.envelopes.values())).meta if held and held.envelopes else {}
+        for entry in expired:
+            rule = entry.get("rule") or "floor"
+            self._record_floor_unable(rule, floors.UNABLE_ESCALATION_UNANSWERED, floors.rule_purpose(meta, rule))
+
+    def _drain_adapter_unable(self) -> None:
+        """Consume unable floor events spooled by another process of the home or by the edge loader."""
+        if self.installed.record is None or self.installed.record_lost:
+            return
+        if not hasattr(self.adapter, "floor_unable_events"):
+            return
+        for rule, reason, purpose in self.adapter.floor_unable_events():
+            self._record_floor_unable(rule, reason, purpose)
+
     def _floor_answer(self, held: "install.HeldSet", request: Dict[str, Any]) -> Optional[dict]:
-        """AF1, AF2, AF7, AF8: the action floor's answer, or None when it is silent. An allow is allowed with
-        `dist:floor-allowed` (RC3), an escalation is escalated with the floor's own cause and opens an escalation an
-        operator may answer (OP3). The release or the fallback policy is asked too and its answer is `would`. An
-        override, a floor answer whose `would` is not an allow, of a rule past the signed `rate` is escalated with
-        `dist:floor-rate`, or leaves the floor silent on a rule that may only allow. Its count is durable before the
-        PEP acts, and so are the counts of floor answers and overrides of the state record (H10)."""
+        """Ask the action floor and return its decision when it answers, or None when silent or unable."""
+        answered, _unable = self._ask_floor_with_voice(held, request)
+        return answered
+
+    def _ask_floor_with_voice(self, held: "install.HeldSet",
+                              request: Dict[str, Any]) -> Tuple[Optional[dict], Optional[dict]]:
+        """Ask the action floor and return (answered, unable). When a matched rule cannot answer because the runtime
+        does not hold the floor, an independent field is absent or stale, zone reach is unknown, the rate is spent
+        with no escalation, or the durable save failed, record the unable event and return (None, unable) so the
+        fallback or release still decides without failing open."""
         kind = self.adapter.kind
-        answer = floors.ask(kind, held.bodies, request, floor=True, layout=getattr(self.adapter, "floor_layout", None),
-                           ceiling_names=self._ceiling_names())
+        meta = next(iter(held.envelopes.values())).meta if held.envelopes else {}
+        layout = getattr(self.adapter, "floor_layout", None)
+        if (self.reconciling is not None and self.reconciling.get("running_floor") is not None
+                and self.reconciling.get("running_floor") != held.set_id):
+            matched = floors.matched_action_rule(kind, held.bodies, request, layout=layout)
+            if matched is not None:
+                return None, self._record_floor_unable(
+                    matched, floors.UNABLE_RUNTIME_MISMATCH, floors.rule_purpose(meta, matched))
+        answer = floors.ask(kind, held.bodies, request, floor=True, layout=layout,
+                            ceiling_names=self._ceiling_names())
+        if answer.unable_reason is not None:
+            rule_key = answer.rule or "floor"
+            return None, self._record_floor_unable(
+                rule_key, answer.unable_reason, floors.rule_purpose(meta, rule_key))
         if answer.outcome not in (floors.ALLOW, floors.ESCALATE):
-            return None                                               # AF2: silent
+            return None, None
         would, would_policy = self._would(request)
         override = would.outcome != floors.ALLOW
-        meta = next(iter(held.envelopes.values())).meta if held.envelopes else {}
         outcome, cause, counted = answer.outcome, answer.cause, None
+        purpose = floors.rule_purpose(meta, answer.rule)
         book = self.book()
         if outcome == floors.ALLOW and override and meta.get("rate") is not None:
-            counted = book.spend(answer.rule, meta["rate"], self.time())
+            try:
+                counted = book.spend(answer.rule, meta["rate"], self.time())
+            except OSError:
+                return None, self._record_floor_unable(
+                    answer.rule or "floor", floors.UNABLE_SAVE_FAILED, purpose)
             if counted is None:
                 if answer.allow_only or kind not in floors.ESCALATING:
-                    return None                                       # AF8: past the rate the release decides
+                    return None, self._record_floor_unable(
+                        answer.rule or "floor", floors.UNABLE_RATE_SPENT, purpose)
                 outcome, cause = floors.ESCALATE, floors.RATE
         if outcome == floors.ALLOW:
-            cause = floors.ALLOWED                                     # RC3
+            cause = floors.ALLOWED
         record = self.installed.record
-        self.installed.save(replace(record, answers=min(record.answers + 1, 2 ** 32 - 1),
-                                    overrides=min(record.overrides + (1 if override else 0), 2 ** 32 - 1)))
+        try:
+            self.installed.save(replace(record, answers=min(record.answers + 1, 2 ** 32 - 1),
+                                        overrides=min(record.overrides + (1 if override else 0), 2 ** 32 - 1)))
+        except OSError:
+            return None, self._record_floor_unable(
+                answer.rule or "floor", floors.UNABLE_SAVE_FAILED, purpose)
         mark = self.receipt_mark()
         doc = {"basis": "floor", "cause": cause, "mark": mark, "outcome": outcome, "policy_sha256": held.policy_sha256,
-               "would": would.document(would_policy), "zone": answer.zone, **self._receipt_place(request)}
+               "purpose": purpose, "would": would.document(would_policy), "zone": answer.zone,
+               **self._receipt_place(request)}
         if counted is not None:
-            doc.update(rule=answer.rule, window=counted[0], count=counted[1])          # RC3
+            doc.update(rule=answer.rule, window=counted[0], count=counted[1])
         data, digest = floors.receipt(doc)
         if outcome == floors.ESCALATE:
-            book.escalated(digest, held.policy_sha256, self.time())    # OP3
+            try:
+                book.escalated(digest, held.policy_sha256, self.time(), rule=answer.rule)
+            except OSError:
+                return None, self._record_floor_unable(
+                    answer.rule or "floor", floors.UNABLE_SAVE_FAILED, purpose)
         return {"decision": outcome, "cause": cause, "mark": mark, "basis": "floor",
-                "policy_sha256": held.policy_sha256, "would": would.document(would_policy), "zone": answer.zone,
-                "override": override, "receipt": data, "receipt_sha256": digest,
-                **({"rule": answer.rule, "window": counted[0], "count": counted[1]} if counted is not None else {})}
+                "policy_sha256": held.policy_sha256, "purpose": purpose, "would": would.document(would_policy),
+                "zone": answer.zone, "override": override, "receipt": data, "receipt_sha256": digest,
+                **({"rule": answer.rule, "window": counted[0], "count": counted[1]}
+                   if counted is not None else {})}, None
 
     def book(self) -> "floors.Book":
         """AF8, OP3, OP4: the rate counts and the open escalations, beside the install record in both copies."""
@@ -1891,6 +2075,12 @@ class Pep:
         if cause is None and kept.seq < self.trust.floors.get(kept.stream, 0):
             cause = "dist:seq-replay"                                 # R4: below a floor a revocation raised
         if cause is None and not install.inside(self.adapter.kind, self.installed.ceiling, kept.bodies):
+            self._audit_ceiling_triggered(
+                trigger="refusal",
+                stopped={"release": kept.release, "seq": kept.seq, "policy_sha256": kept.policy_sha256},
+                ceiling=self.installed.ceiling,
+                bodies=kept.bodies,
+                whole=True)
             self.store.write("active.json", _ACTIVE, {"release": self.active.document() if self.active else None,
                                                      "previous": None})
             self.previous = None                                      # CL2: the kept release is dropped, once written
@@ -1995,8 +2185,8 @@ class Pep:
         retired = install._retire(held.retired, dropped)
         if set(part.keys) & set(held.keys):
             return replace(part, retired=retired, seqs=dict(held.seqs), sets=dict(held.sets), answers=held.answers,
-                           overrides=held.overrides)
-        return replace(part, retired=retired, answers=held.answers, overrides=held.overrides)   # disjoint: anew
+                           overrides=held.overrides, unable=held.unable)
+        return replace(part, retired=retired, answers=held.answers, overrides=held.overrides, unable=held.unable)
 
     def confirm(self, fingerprint: str) -> bytes:
         """P2 step 4, P3, P5: the operator confirmed `fingerprint`. The runtime is withdrawn first, and when it does

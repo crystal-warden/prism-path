@@ -97,9 +97,11 @@ def joined(tmp_path, monkeypatch):
     # acknowledges it, since a first floor widens (H13)
     ceiling, floor = _dist.agent_bounds(_dist.fields_of(STRICT))
     signers = [_dist.GEN.test_key("N1"), _dist.GEN.test_key("N2")]
+    from prismpath.distribution import floor as floors
     for kind, bodies in ((install.CEILING, ceiling), (install.FLOOR, floor)):
+        extra = {"purpose": floors.default_purposes("agent", bodies, "safe")} if kind == install.FLOOR else {}
         bound = install.seal_set(kind, bodies, stream=STREAM, seq=1, target="agent", signers=signers,
-                                 not_before=now - 60, widens=kind == install.FLOOR)
+                                 not_before=now - 60, widens=kind == install.FLOOR, **extra)
         for sealed, data in bound:
             controller.put(sealed, data)
         if kind == install.FLOOR:

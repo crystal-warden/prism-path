@@ -207,11 +207,18 @@ class Point:
                     **seal_args) -> list:
         """The (sealed, body) pairs of an install set of `install_kind` for this point, signed by `signers` (test key
         names, by default the first `install_threshold` install keys). A `policy.ppt` gets the image's `meta`."""
-        from prismpath.distribution import install
+        from prismpath.distribution import floor as floors
+        from prismpath.distribution import install, kinds
         names = signers if signers is not None else self.install_keys[:self.install_threshold]
         metas = dict(metas or {})
         if "policy.ppt" in bodies and "policy.ppt" not in metas:
             metas["policy.ppt"] = GEN.image_meta(bodies["policy.ppt"])
+        if (install_kind == install.FLOOR and "purpose" not in seal_args
+                and not any("purpose" in value for value in metas.values())):
+            try:
+                seal_args["purpose"] = floors.default_purposes(self.kind, bodies, "safe")
+            except kinds.Refused:
+                pass
         # the bounds a point is provisioned with are valid at its clock, also a clock set before NOT_BEFORE
         seal_args.setdefault("not_before", min(NOT_BEFORE, self.clock()) if getattr(self, "bounding", False) else NOT_BEFORE)
         return install.seal_set(install_kind, bodies, stream=self.stream, seq=seq, target=self.kind,

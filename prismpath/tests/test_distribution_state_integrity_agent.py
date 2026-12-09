@@ -197,10 +197,12 @@ def test_case_340_a_floor_replaced_mid_session_answers_in_its_own_run(tmp_path, 
     hosts = canon.canon2_bytes(["floor.example.com", "other.example.com"])
     newer = _floor_core('-> allow: when tool == "read_file" and path_scope == "workspace"',
                         '-> allow: when tool == "list_dir" and path_scope == "workspace"')
-    from prismpath.distribution import install
-    pairs = install.seal_set("install.floor", {"policy.core": newer, "egress.hosts": hosts}, stream=_dist.STREAM,
+    from prismpath.distribution import floor as floors, install
+    floor_bodies = {"policy.core": newer, "egress.hosts": hosts}
+    pairs = install.seal_set("install.floor", floor_bodies, stream=_dist.STREAM,
                              seq=2, target="agent", signers=[_dist.GEN.test_key("N1"), _dist.GEN.test_key("N2")],
-                             widens=True, not_before=_dist.NOT_BEFORE)
+                             widens=True, not_before=_dist.NOT_BEFORE,
+                             purpose=floors.default_purposes("agent", floor_bodies, "safe"))
     for sealed, body in pairs:
         pep.stage(sealed, body)
     assert agent_home.floor_image(home_dir) == newer

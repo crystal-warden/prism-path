@@ -1402,7 +1402,7 @@ def test_case_345_the_sealing_tool_and_the_controller_hold_a_pair_s_floor_to_its
                "--pair-set", f"policy.ppt={tmp_path / 'floor.ppt'}", "--yes", *common,
                "--out", str(tmp_path / "ceiling")) == 0
     floor_args = ["--kind", "floor", "--set", f"policy.ppt={tmp_path / 'floor.ppt'}", "--layout",
-                  str(tmp_path / "layout.json"), "--command", "0", "--qualification",
+                  str(tmp_path / "layout.json"), "--command", "0", "--purpose", "safe", "--qualification",
                   str(tmp_path / "qualification.json"), "--pair-seq", "2", *common]
     (tmp_path / "other.list").write_bytes(install.ceiling_body([image(5)]))
     assert run("install", *floor_args, "--pair-set", f"policy.list={tmp_path / 'other.list'}",

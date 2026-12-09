@@ -779,7 +779,7 @@ def test_case_210_a_mesh_record_carries_the_install_entry_in_one_frame(tmp_path)
         data = frames.encode(frames.State(0, signed))
         read = state_record.read(signed, point.key.public_raw)
         kinds_of = [kind for kind, _value in state_record.extension_entries(read.extensions)]
-        assert len(data) == 246 and kinds_of == [3] and len(read.install.extension()) == 3 + 27
+        assert len(data) == 250 and kinds_of == [3] and len(read.install.extension()) == 3 + 31
         return read
     decisions = [point.pep.decide(lambda: "release", request=ask) for ask in asks[:2]]
     assert all(one["basis"] == "floor" and not one["override"] for one in decisions)
@@ -803,7 +803,7 @@ def test_case_210_a_mesh_record_carries_the_install_entry_in_one_frame(tmp_path)
     assert applied.event == "install-applied" and applied.install.subject == FLOOR
     assert applied.install.install_id != after.install.install_id
     for one in (applied,):
-        assert len(frames.encode(frames.State(0, state_record.build(one, point.key)))) == 246
+        assert len(frames.encode(frames.State(0, state_record.build(one, point.key)))) == 250
 
 
 def test_case_185_the_acknowledger_s_command_names_envelope_ids_and_signs_nothing(tmp_path, capsys):

@@ -157,7 +157,7 @@ def verify(run: Path, keys: Path) -> Dict:
 
 STATES = ("no-policy", "active", "locked")
 EVENTS = ("beat", "staged", "refused", "committed", "aborted", "trust-applied", "lapsed", "rolled-back", "provisioned",
-          "held", "fallback", "install-applied", "install-widened", "answered")
+          "held", "fallback", "install-applied", "install-widened", "answered", "reconciling", "floor-unable")
 _STATE_HEAD = b"DSSEv1 36 application/vnd.prismpath.dist-state "
 
 

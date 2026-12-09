@@ -152,6 +152,7 @@ class Record:
     sets: Mapping[str, Optional[HeldSet]] = field(default_factory=lambda: {kind: None for kind in SET_KINDS})
     answers: int = 0
     overrides: int = 0
+    unable: int = 0
     domain: str = ""
 
     def document(self) -> dict:
@@ -161,7 +162,8 @@ class Record:
                 "overrides": self.overrides, "retired": list(self.retired),
                 "seqs": {kind: self.seqs[kind] for kind in SET_KINDS},
                 "sets": {kind: (None if self.sets[kind] is None else self.sets[kind].document()) for kind in SET_KINDS},
-                "threshold": self.threshold, "trust_id": self.trust_id, "trust_seq": self.trust_seq}
+                "threshold": self.threshold, "trust_id": self.trust_id, "trust_seq": self.trust_seq,
+                "unable": self.unable}
 
     def to_bytes(self) -> bytes:
         return canon.canon2_bytes(self.document())
@@ -169,9 +171,10 @@ class Record:
     @classmethod
     def from_bytes(cls, raw: bytes) -> "Record":
         doc = kinds.load_canonical(raw, "install record")
-        members = {"encoding", "format", "answers", "domain", "keys", "operators", "overrides", "retired", "seqs",
-                   "sets", "threshold", "trust_id", "trust_seq"}
-        if not (isinstance(doc, dict) and set(doc) == members and doc["format"] == RECORD_FORMAT
+        base_members = {"encoding", "format", "answers", "domain", "keys", "operators", "overrides", "retired", "seqs",
+                        "sets", "threshold", "trust_id", "trust_seq"}
+        if not (isinstance(doc, dict) and set(doc) in (base_members, base_members | {"unable"})
+                and doc["format"] == RECORD_FORMAT
                 and _hexes(doc["keys"]) and _hexes(doc["operators"]) and _hexes(doc["retired"])
                 and 1 <= len(doc["keys"]) <= kinds.INSTALL_KEYS and len(doc["operators"]) <= kinds.OPERATOR_KEYS
                 and len(doc["retired"]) <= MAX_RETIRED and is_int(doc["threshold"], 1, len(doc["keys"]))
@@ -180,7 +183,8 @@ class Record:
                 and isinstance(doc["seqs"], dict) and set(doc["seqs"]) == set(SET_KINDS)
                 and all(is_int(seq, 0, kinds.MAX_SEQ) for seq in doc["seqs"].values())
                 and isinstance(doc["sets"], dict) and set(doc["sets"]) == set(SET_KINDS)
-                and all(is_int(doc[name], 0, 2 ** 32 - 1) for name in ("answers", "overrides"))):
+                and all(is_int(doc[name], 0, 2 ** 32 - 1) for name in ("answers", "overrides"))
+                and is_int(doc.get("unable", 0), 0, 2 ** 32 - 1)):
             raise Refused(kinds.BAD_FORMAT, "not an install record")
         try:
             sets = {kind: None if doc["sets"][kind] is None else HeldSet.from_document(kind, doc["sets"][kind])
@@ -191,7 +195,8 @@ class Record:
         operators = {env.key_id(bytes.fromhex(one)): bytes.fromhex(one) for one in doc["operators"]}
         return cls(keys=keys, threshold=doc["threshold"], operators=operators, retired=tuple(doc["retired"]),
                    trust_seq=doc["trust_seq"], trust_id=doc["trust_id"], seqs=dict(doc["seqs"]), sets=sets,
-                   answers=doc["answers"], overrides=doc["overrides"], domain=doc["domain"])
+                   answers=doc["answers"], overrides=doc["overrides"], unable=doc.get("unable", 0),
+                   domain=doc["domain"])
 
     # ------------------------------------------------------------------ S3 to S5 for the role install
     def counting(self, entries: Sequence[Tuple[str, bytes]], message: bytes) -> Verdict:
@@ -546,6 +551,51 @@ def inside(kind: str, ceiling: Optional[HeldSet], bodies: Mapping[str, bytes], *
         names.discard("policy.core")
     return all(artifact_inside(name, ceiling.bodies.get(name), bodies.get(name)) for name in sorted(names)
                if name in bodies or name == "agent.zones")
+
+
+def ceiling_witness(kind: str, ceiling: Optional[HeldSet], bodies: Mapping[str, bytes], *,
+                    whole: bool = True) -> Optional[dict]:
+    """Return the witness explaining why bodies exceed ceiling, or None when inside."""
+    if ceiling is None or ceiling.empty:
+        return None
+    if kinds.POLICY_LIST in ceiling.bodies:
+        listed = set(kinds.read_ceiling_list(ceiling.bodies[kinds.POLICY_LIST])["bodies"])
+        for name in ("policy.ppt", "cfs.table"):
+            if name in bodies:
+                digest = canon.sha256_hex(bodies[name])
+                if digest not in listed:
+                    return {"artifact": name, "body_sha256": digest, "reason": "unlisted_body"}
+        return None
+    from prismpath.distribution import widening
+    names = set(bodies) - kinds.TRUST_ARTIFACTS
+    if whole:
+        names |= {"agent.zones"} & set(ceiling.bodies)
+    if kind == "gateway" and "policy.core" in names and "gateway.routes" in ceiling.bodies:
+        witness = widening.gateway_policy_witness(
+            ceiling.bodies["policy.core"], bodies["policy.core"],
+            ceiling.bodies["gateway.routes"], bodies.get("gateway.routes"))
+        if witness is not None:
+            return {"artifact": "policy.core", **witness}
+        names.discard("policy.core")
+    for name in sorted(names):
+        if name not in bodies and name != "agent.zones":
+            continue
+        ceiling_body = ceiling.bodies.get(name)
+        proposed_body = bodies.get(name)
+        if artifact_inside(name, ceiling_body, proposed_body):
+            continue
+        if name == "policy.core" and ceiling_body is not None and proposed_body is not None:
+            witness = widening.policy_witness(ceiling_body, proposed_body)
+            return {"artifact": name, **(witness or {"reason": "above_ceiling"})}
+        if name == "egress.hosts" and ceiling_body is not None and proposed_body is not None:
+            allowed_hosts = set(kinds.read("egress.hosts", ceiling_body))
+            extra_hosts = sorted(set(kinds.read("egress.hosts", proposed_body)) - allowed_hosts)
+            return {"artifact": name, "host": extra_hosts[0] if extra_hosts else ""}
+        if name == "agent.zones":
+            missing_zones = sorted(_names(ceiling_body) - _names(proposed_body))
+            return {"artifact": name, "zone": missing_zones[0] if missing_zones else ""}
+        return {"artifact": name, "reason": "above_ceiling"}
+    return None
 
 
 # ------------------------------------------------------------------ IS12: the widening of an install set
@@ -1444,29 +1494,35 @@ def seal_set(install_kind: str, bodies: Mapping[str, bytes], *, stream: str, seq
              policy_sha256: Optional[str] = None, replaces: str = "", widens: bool = False,
              metas: Optional[Mapping[str, Mapping[str, Any]]] = None, not_before: int = 0,
              rate: Optional[Mapping[str, int]] = None, answer_rate: Optional[Mapping[str, int]] = None,
-             layout: Optional[bytes] = None, check: bool = True) -> List[Tuple[bytes, bytes]]:
+             layout: Optional[bytes] = None, purpose: Optional[Mapping[str, str]] = None,
+             check: bool = True) -> List[Tuple[bytes, bytes]]:
     """The (sealed, body) pairs of one install set of `install_kind` for a PEP of kind `target`, signed by every key in
     `signers`. `bodies` maps each artifact `as` to its body, `{"none": b""}` for the empty set. `metas` gives the
     `meta` members of each artifact beyond `as`. The policy hash is the set's `policy.core` or the table's, the list's
-    hash for a policy list, and 64 zeros for the empty set, unless given. An action floor carries `rate` and
-    `answer_rate` on every statement (AF8, OP4), and a table floor names `layout`, the layout document of AF10, by its
-    hash. With `check` the tool refuses an action floor that is not narrow (AF9, AF10, `dist:floor-broad`) or that can
-    escalate with no `answer_rate` (OP4), as a PEP would."""
+    hash for a policy list, and 64 zeros for the empty set, unless given. An action floor carries `rate`,
+    `answer_rate`, and `purpose` on every statement, and a table floor names `layout` by its hash. With `check` the
+    tool refuses an action floor that is not narrow, whose rule carries no signed purpose, or that can escalate with
+    no `answer_rate`."""
     from prismpath.distribution import floor
     names = sorted(bodies)
     floor_meta = {}
     if install_kind == FLOOR:
-        floor_meta = {**({"rate": dict(rate)} if rate else {}), **({"answer_rate": dict(answer_rate)} if answer_rate else {})}
+        floor_meta = {**({"rate": dict(rate)} if rate else {}),
+                      **({"answer_rate": dict(answer_rate)} if answer_rate else {}),
+                      **({"purpose": dict(purpose)} if purpose is not None else {})}
         if layout is not None:
             floor_meta["layout"] = canon.sha256_hex(layout)
     if install_kind == FLOOR and check and names != [kinds.NONE]:
         for name in names:
             meta = {**floor_meta, **dict((metas or {}).get(name, {}))}
             if floor.needs_answer_rate(target, name, bodies[name], meta) and "answer_rate" not in meta:
-                raise Refused(kinds.BAD_FORMAT, "an action floor that can escalate carries answer_rate (OP4)")
+                raise Refused(kinds.BAD_FORMAT, "an action floor that can escalate carries answer_rate")
             cause = floor.narrow(target, name, bodies[name], meta, layout)
             if cause is not None:
-                raise Refused(cause, f"the action floor's {name} is not narrow (AF9, AF10)")
+                raise Refused(cause, f"the action floor {name} is not narrow")
+            purpose_cause = floor.purpose_problem(target, name, bodies[name], meta)
+            if purpose_cause is not None:
+                raise Refused(purpose_cause, f"every action floor rule in {name} requires a signed purpose")
     release = env.install_release_id([(name, canon.sha256_hex(bodies[name])) for name in names])
     if policy_sha256 is None:
         if names == [kinds.NONE]:

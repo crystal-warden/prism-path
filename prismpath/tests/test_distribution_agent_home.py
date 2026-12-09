@@ -326,12 +326,14 @@ def _bound_dirs(tmp_path) -> list:
     from prismpath.distribution import install as install_module
     ceiling, floor = _dist.agent_bounds(_dist.fields_of(DEFAULT))
     dirs = []
+    from prismpath.distribution import floor as floors
     for kind, bodies, widens in ((install_module.CEILING, ceiling, False), (install_module.FLOOR, floor, True)):
         directory = tmp_path / kind
         directory.mkdir()
+        extra = {"purpose": floors.default_purposes("agent", bodies, "safe")} if kind == install_module.FLOOR else {}
         pairs = install_module.seal_set(kind, bodies, stream=STREAM, seq=1, target="agent",
                                         signers=[_dist.GEN.test_key("BK")], widens=widens,
-                                        not_before=int(__import__("time").time()) - 60)
+                                        not_before=int(__import__("time").time()) - 60, **extra)
         for number, (sealed, body) in enumerate(pairs):
             (directory / f"{number}.sealed").write_bytes(sealed)
             (directory / f"{number}.body").write_bytes(body)
