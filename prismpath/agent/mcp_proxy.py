@@ -19,8 +19,9 @@ A client message with no `method` that answers a server request (`result` or `er
 relayed. A decided request:
 
   1. is read into the classifier's call shape (mcp_map.py: a `tools/call` by its `name` and `arguments`, a
-     resource request of a `file:` URI as a read of its path, anything else and a tool it does not know as
-     `unknown`), classified against the workspace, and decided by the core against the policy;
+     resource request of a `file:` URI as a read of its path unless the decoded path still holds a percent sign,
+     anything else and a tool it does not know as `unknown`), classified against the workspace, and decided by the
+     core against the policy. The resource mapping is held by tests and not by the Lean classifier model;
   2. the decision is appended as a receipt to the proxy session's run (run.RunStore), durably, before
      anything else happens to the call;
   3. allow: the request's own bytes go to the child and the child's answer comes back as it is.
