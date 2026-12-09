@@ -94,3 +94,49 @@ def test_the_real_tree_passes():
     # The frozen paths need main's history, which a shallow CI checkout lacks. The docs job and the gate hold them.
     result, failures = arch_guard.run(str(root), str(root / "tools" / "arch_guard.config.json"), branch="main")
     assert failures == 0, {key: value for key, value in result.items() if isinstance(value, dict) and not value.get("PASS", True)}
+
+
+BARE_VOCABULARY = {**VOCABULARY, "bare_words": [{"word": "point", "terms": ["information point", "enforcement point"],
+                                                 "qualifiers": ["information", "enforcement", "entry"],
+                                                 "allowed_paths": ["pkg/geometry/"], "note": "rule 15"}]}
+BARE_DICTIONARY = DICTIONARY + "\n**information point**: supplies evidence.\n\n**enforcement point**: decides.\n"
+
+
+def _bare(tmp_path, text, path="pkg/workers/zone.py", dictionary=BARE_DICTIONARY):
+    return _run(_tree(tmp_path, extra={path: text}, vocabulary=BARE_VOCABULARY, dictionary=dictionary))
+
+
+def test_a_bare_point_in_an_identifier_fails_with_the_qualified_names(tmp_path):
+    result, failures = _bare(tmp_path, "def ask(point):\n    return point.reach('x')\n")
+    findings = result["bare_words"]["findings"]
+    assert failures == len(findings) == 2 and {finding["line"] for finding in findings} == {1, 2}
+    assert all(finding["identifier"] == "point" and finding["file"] == "pkg/workers/zone.py" for finding in findings)
+    assert "information_point or enforcement_point" in findings[0]["fix"] and "allowed_paths" in findings[0]["fix"]
+
+
+def test_every_shape_of_a_bare_point_identifier_is_found(tmp_path):
+    text = ("POINTS = {}\nclass RecordingPoint:\n    pass\ndef point_for(home, points=()):\n    return home.zone_point\n"
+            "ask(points=1)\nimport os.path as point_module\n")
+    result, failures = _bare(tmp_path, text)
+    found = {(finding["line"], finding["identifier"]) for finding in result["bare_words"]["findings"]}
+    assert found == {(1, "POINTS"), (2, "RecordingPoint"), (4, "point_for"), (4, "points"), (5, "zone_point"),
+                     (6, "points"), (7, "point_module")} and failures == len(found)
+
+
+def test_a_qualified_point_and_point_in_prose_pass(tmp_path):
+    text = ("information_point = enforcement_points = INFORMATION_POINTS = EnforcementPoint = entry_point = 1\n"
+            "# the point of a comment is prose\nmessage = 'a point in a string is prose'\n")
+    result, failures = _bare(tmp_path, text)
+    assert failures == 0 and result["bare_words"]["findings"] == []
+
+
+def test_a_bare_point_in_an_allowed_or_certified_path_passes(tmp_path):
+    for path in ("pkg/geometry/curve.py", "pkg/certified/curve.py"):
+        result, failures = _bare(tmp_path / path.replace("/", "_"), "point = (0, 1)\n", path=path)
+        assert failures == 0 and result["bare_words"]["findings"] == [], path
+
+
+def test_a_bare_word_whose_term_has_no_entry_is_vocabulary_drift(tmp_path):
+    result, failures = _bare(tmp_path, "x = 1\n", dictionary=DICTIONARY + "\n**information point**: supplies evidence.\n")
+    assert failures == 1
+    assert any("'enforcement point'" in problem and "no such entry" in problem for problem in result["vocabulary_drift"]["problems"])
