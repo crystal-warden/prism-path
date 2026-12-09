@@ -1940,9 +1940,11 @@ impl Installed {
     }
 
     /// SI4, SI8: write the witness (record=new digest, prior=old digest, floors raised, owed merged), then both copies
-    /// of the record, then the witness again with prior empty (ignoring a failure of that last write).
+    /// of the record, then the witness again with prior empty (ignoring a failure of that last write). The events
+    /// carried are those owed for the record held (`owed`), never those of a witness that names a record a failed write
+    /// left behind, so a set whose apply did not take is never reported at the resend of the set held before it.
     pub fn save_owed(&mut self, record: Record, owed: Option<(SetKind, &'static str)>) -> Result<(), HostError> {
-        let mut owing = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
+        let mut owing = self.owed.clone();
         if let Some((kind, event)) = owed {
             owing.insert(kind, event);
         }
@@ -1951,14 +1953,14 @@ impl Installed {
 
     /// IS16: `save_owed` for a bound pair, one write of the record naming both owed events.
     pub fn save_owed_pair(&mut self, record: Record, owed: [(SetKind, &'static str); 2]) -> Result<(), HostError> {
-        let mut owing = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
+        let mut owing = self.owed.clone();
         owing.extend(owed);
         self.save_with(record, owing)
     }
 
     /// SI4, SI8: save a provisioned record, dropping any owed event whose set was dropped by the provisioning.
     pub fn save_provisioned(&mut self, record: Record) -> Result<(), HostError> {
-        let mut owing = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
+        let mut owing = self.owed.clone();
         owing.retain(|kind, _| record.applied(*kind).is_some());
         self.save_with(record, owing)
     }

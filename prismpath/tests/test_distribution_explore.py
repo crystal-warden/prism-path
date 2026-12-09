@@ -641,6 +641,43 @@ def test_rust_a_disjoint_provisioning_cut_at_any_write_keeps_a_lost_ceiling_lost
     assert not findings, _format_mid_findings(99, "Rust mid-cut", findings)
 
 
+# Seeds 4698095286954449179 and 17525520369206889191 of the weekly checkpoint: a fallback policy at a new `seq` whose
+# record write fails or is cut after the witness that names it was written, then the old ceiling sent again and a
+# provisioning. The witness owed the new set's event for a record that never took.
+FAILED_FALLBACK_THEN_PROVISIONED = ("held", ["fb_new", "fb_new", "ceil_old", "prov_good"], 1)
+
+
+def test_python_a_fallback_whose_record_write_fails_owes_no_event_at_the_resend_of_the_one_held(tmp_path):
+    """SI8, SI4: a fallback policy whose record write fails or is cut after the witness naming it was written leaves the
+    fallback policy held before it in force with no event owed, so a provisioning after it carries none, and that
+    policy sent again is a `beat`, never `install-widened` for a set that did not apply."""
+    seed_name, steps, target = FAILED_FALLBACK_THEN_PROVISIONED
+    ctx = E.run_sequence(tmp_path / "gen", "host", seed_name, steps, probe_end=False)
+    old_ops = E._old_set_probe_ops(ctx.wire_document(seed_name), len(E.SEEDS[seed_name]) + target)
+    assert "old:install.fallback:2" in [op["tag"] for op in old_ops]
+    h1 = E._py_observe_mid(tmp_path / "h1", "host", seed_name, steps, old_ops)
+    h0 = E._py_observe_mid(tmp_path / "h0", "host", seed_name, steps[:target] + steps[target + 1:], old_ops)
+    findings = []
+    for mode in ("f", "c"):
+        for at in range(1, 11):
+            faulted = list(steps)
+            faulted[target] = f"{steps[target]}!{mode}{at}"
+            got = E._py_observe_mid(tmp_path / f"{mode}{at}", "host", seed_name, faulted, old_ops)
+            findings += [{"seed": seed_name, "steps": steps, "where": f"{faulted[target]}@{target}", "label": label,
+                          "what": what, "detail": detail}
+                         for label in h1 for what, detail in E.judge_mid_observation(got[label], h0[label], h1[label])]
+    assert not findings, _format_mid_findings(0, "Python mid-fault of a fallback policy", findings)
+
+
+@pytest.mark.cross_language
+def test_rust_a_fallback_whose_record_write_fails_owes_no_event_at_the_resend_of_the_one_held(rust_cargo, tmp_path):
+    """The same fallback policy on the Rust host PEP, failed at each of its first ten writes going on, failed and
+    started again, and cut."""
+    findings = E.run_rust_mid_fails(ROOT, rust_cargo, tmp_path / "rs_mid_fb", seed=0, max_writes=10,
+                                    cases=[FAILED_FALLBACK_THEN_PROVISIONED])
+    assert not findings, _format_mid_findings(0, "Rust mid-fail of a fallback policy", findings)
+
+
 @pytest.mark.checkpoint
 @pytest.mark.parametrize("kind", ["host", "mesh"])
 def test_python_mid_sequence_cuts_checkpoint(tmp_path, kind):

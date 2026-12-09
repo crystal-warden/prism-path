@@ -1215,7 +1215,9 @@ class Installed:
         # SI4: the record this write replaces is the one on disk, which a start takes first, and not a record the
         # witness names that a cut kept from the disk
         old = self.on_disk if self.on_disk is not None else (self.witness.record if self.witness is not None else "")
-        owing = {**(self.witness.owed if self.witness is not None else {}), **(owed or {})}
+        # SI8: the events owed for the record held, never those of a witness that names a record a failed write left
+        # behind, so a set whose apply did not take is never reported at the resend of the set held before it
+        owing = {**self.owed, **(owed or {})}
         if forget_owed:                                      # SI8, CL4: no event for a set the record no longer holds
             owing = {kind: event for kind, event in owing.items() if sets[kind] is not None}
         self.write_witness(record=digest, prior=old if old != digest else "", owed=owing,

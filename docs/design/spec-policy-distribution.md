@@ -3164,8 +3164,10 @@ leaves `no-policy`, never `active` with the runtime withdrawn.
 **SI8.** The owed event in Python and Rust. The apply of an install set writes its owed event into the witness with
 the record (SI4). The event is made at the end of the apply, and the witness is then written with it cleared. A
 witness whose `owed` names a kind while its `record` is the record held makes that event at the next start, or at the
-resend of a statement of that kind, before anything else. A provisioning whose record drops the set drops the owed
-event. So no set is in force without its event in any of the three, which is what SF4 gives the C core.
+resend of a statement of that kind, before anything else. A write of the record carries the events owed for the
+record the PEP holds, never those of a witness that names a record a write that failed left behind, so a set whose
+apply did not take owes no event at the resend of the set held before it. A provisioning whose record drops the set
+drops the owed event. So no set is in force without its event in any of the three, which is what SF4 gives the C core.
 
 **SI9.** A record whose counter write does not take is not sent (H3). In Python and Rust the call fails as SF2 says.
 The C core makes no record of that call and keeps the counter it raised in memory, so a record it sends later never
