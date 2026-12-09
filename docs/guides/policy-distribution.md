@@ -386,6 +386,11 @@ Neither log names an assessment plan. A Gemara assessment plan needs a layer 2 r
 control catalog to take one from, so the rule that decided a call is cited once, as the action's enforcement method,
 which the Policy declares. The logs validate without the plan, which the schema makes optional.
 
+The CI Gemara job runs `cue vet -c -d '#Policy'` on a Policy emitted from a test release and a test people file,
+beside the checks of the logs, and the local test does the same when `GEMARA_CUE` and `GEMARA_SCHEMAS` are set. A test
+holds that every method the logs of a run name under a release's image resolves to an enforcement method of that
+release's Policy.
+
 The Policy has limits of its own. A floor receipt and an operator answer cite the floor's policy, which is an install
 set and not a release, so no Policy is emitted for it and those methods resolve to no Policy document. No control
 catalog or guidance catalog exists, so the Policy imports none and names no risks and no retention.

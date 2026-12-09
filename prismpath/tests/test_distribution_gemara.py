@@ -930,7 +930,7 @@ PEOPLE = {
 }
 
 
-def _signed_release(tmp_path: Path, people: Optional[Dict[str, Any]] = PEOPLE) -> Tuple[Path, str]:
+def signed_release(tmp_path: Path, people: Optional[Dict[str, Any]] = PEOPLE) -> Tuple[Path, str]:
     """A signed manifest of the agent default starter with an egress host list and a zone file, the people file
     beside it when `people` is given, and the authority public key it is checked against."""
     from prismpath.tests.test_manifest_seal import HOSTS, Owner, zones as zone_file
@@ -944,7 +944,7 @@ def _signed_release(tmp_path: Path, people: Optional[Dict[str, Any]] = PEOPLE) -
 
 def test_a_policy_is_exported_from_a_signed_release_and_its_people_file(tmp_path: Path):
     import hashlib
-    manifest, pub = _signed_release(tmp_path)
+    manifest, pub = signed_release(tmp_path)
     policy = gemara.export_policy(manifest, [pub])
     image = _default_policy_image()
     image_sha = hashlib.sha256(image).hexdigest()
@@ -971,8 +971,34 @@ def test_a_policy_is_exported_from_a_signed_release_and_its_people_file(tmp_path
     assert meta["id"] in {ref["id"] for ref in bundle["enforcement_log"]["metadata"]["mapping-references"]}
 
 
+def test_every_method_a_probe_runs_logs_name_under_the_release_resolves_to_the_policy(tmp_path: Path):
+    manifest, pub = signed_release(tmp_path)
+    policy = gemara.export_policy(manifest, [pub])
+    declared = {m["id"] for m in policy["adherence"]["enforcement-methods"]}
+    bundle = _probe_bundle(tmp_path)
+    floor_ids = {"prismpath-policy-" + "11" * 8}
+    named = 0
+    for action in bundle["enforcement_log"]["actions"]:
+        method = action["method"]
+        if method["reference-id"] in floor_ids:
+            continue            # the floor's own policy is an install set, which no Policy describes
+        assert method["reference-id"] == policy["metadata"]["id"]
+        assert method["entry-id"] in declared, method
+        named += 1
+    assert named == 5
+    # and a receipt the export cannot attribute, or one the kernel refused before any rule, resolves as well
+    for receipt in ({"decision": "route", "target": "allow"},
+                    {"decision": "refuse", "cause": "route:contract-violation", "cause_code": 37}):
+        record = gemara.record_from_dict({"receipt": {"format": "prismpath.core-receipt/1",
+                                                      "image_sha256": policy["metadata"]["version"], **receipt},
+                                          "reading": {}, "time": 1765000500})
+        action = gemara.export_records([record], target_id="odd")["enforcement_log"]["actions"][0]
+        assert action["method"]["reference-id"] == policy["metadata"]["id"]
+        assert action["method"]["entry-id"] in declared, action["method"]
+
+
 def test_a_manifest_that_does_not_hold_exports_no_policy(tmp_path: Path):
-    manifest, pub = _signed_release(tmp_path)
+    manifest, pub = signed_release(tmp_path)
     manifest.write_text(manifest.read_text(encoding="utf-8").replace("A release.", "A changed release."),
                         encoding="utf-8")
     with pytest.raises(gemara.GemaraExportError, match="does not hold as a signed release"):
@@ -982,7 +1008,7 @@ def test_a_manifest_that_does_not_hold_exports_no_policy(tmp_path: Path):
 def test_a_policy_without_its_people_file_is_refused_and_all_skips_it(tmp_path: Path,
                                                                        capsys: pytest.CaptureFixture[str]):
     from prismpath import cli
-    manifest, pub = _signed_release(tmp_path, people=None)
+    manifest, pub = signed_release(tmp_path, people=None)
     people = gemara.people_path_for(manifest)
     with pytest.raises(gemara.PeopleFileError) as raised:
         gemara.export_policy(manifest, [pub])
@@ -1025,7 +1051,7 @@ def test_a_policy_without_its_people_file_is_refused_and_all_skips_it(tmp_path: 
 def test_a_people_file_that_lacks_what_a_policy_needs_is_refused_by_name(tmp_path: Path, change, said):
     doc = json.loads(json.dumps(PEOPLE))
     change(doc)
-    manifest, pub = _signed_release(tmp_path, people=doc)
+    manifest, pub = signed_release(tmp_path, people=doc)
     with pytest.raises(gemara.PeopleFileError, match="does not hold what a Policy needs") as raised:
         gemara.export_policy(manifest, [pub])
     assert said in str(raised.value)
@@ -1202,3 +1228,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
     b_unverified = gemara.export_run(combined_run, unverified=True, floor_log=floor_path)
     _vet_doc("unverified-enforcement.json", "#EnforcementLog", b_unverified["enforcement_log"])
     _vet_doc("unverified-evaluation.json", "#EvaluationLog", b_unverified["evaluation_log"])
+
+    # 7. The Policy of a signed release with a test people file
+    manifest, pub = signed_release(tmp_path / "vet-policy")
+    _vet_doc("release-policy.json", "#Policy", gemara.export_policy(manifest, [pub]))
