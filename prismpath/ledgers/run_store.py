@@ -100,6 +100,7 @@ IMAGE = "image.bin"
 OBSERVATIONS = "observations.jsonl"
 OUTCOMES = "outcomes.jsonl"
 JOURNAL_MEMBER = "journal_sha256"      # the one member `run.json` gains at the seal: the journal's hash
+WITNESS_PIN = "witness.pub"            # the witness's raw public key a home pins, beside its instance key
 OUTCOME_FORMAT = "prismpath.outcome/1"
 MAX_UNBOUND_OUTCOMES = 256
 MAX_TOOL_NAME = 128
@@ -1137,6 +1138,7 @@ class Run:
         result["bound"] = self.bound_digests()                    # the route table and host list digests, kept on the journal
         result["sealed_now"] = sealed_now                         # None, or the state this call found and signed over
         result["marks"] = self._check_journal_bound()             # "covered" or "not covered"; RunCorrupt on a changed journal
+        result["witness"] = self._witness_report(Path(keys))
         return result
 
     def _check_journal_bound(self) -> str:
@@ -1153,6 +1155,22 @@ class Run:
                 raise RunCorrupt(f"session {self.session}: the journal is not the one the seal covered, so a mark kept "
                                  f"beside a receipt was changed, or receipts came after the seal")
             return "covered"
+
+    def _witness_report(self, keys: Path) -> Dict[str, Any]:
+        """The outside witness's standing for this run's root statement, `witness.verify` read over the cosigned roots
+        file beside the roots when the home pins a witness key (`witness.pub`, the raw public key). No key pinned says
+        so, and nothing is read."""
+        from prismpath.ledgers import witness
+        pin = keys / WITNESS_PIN
+        if not pin.is_file():
+            return {"status": "not pinned"}
+        public = pin.read_bytes()
+        if len(public) != 32:
+            return {"status": witness.INVALID, "findings": [{"finding": "witness_key_not_32_bytes"}]}
+        roots = self.dir / "receipts.roots.jsonl"
+        statements = [canon2.loads(line) for line in roots.read_bytes().split(b"\n") if line]
+        cosignatures, findings = witness.read(witness.witness_path_for(str(roots)))
+        return witness.verify(statements, cosignatures, [public], findings)
 
 
 def _sealed_floor(home: Path, image: bytes):

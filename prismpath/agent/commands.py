@@ -1055,13 +1055,14 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                 if summary["seal"] == "diverged":
                     row["was"] = "sealed over other receipts than the journal's"
                 result = run.verify(home, seal=summary["seal"] != "diverged")
-                checks = (result["disagree"] == 0 and result["root_statement"] == "signed")
+                checks = (result["disagree"] == 0 and result["root_statement"] == "signed"
+                          and result["witness"]["status"] != "invalid")
                 # a run this call had to seal is signed over what the journal holds now: a record cut before that
                 # shows nothing, so it is reported as sealed now and never counted as verified
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],
                            root_statement=result["root_statement"], observations=result.get("observations", 0),
                            outcomes=result.get("outcomes", 0), bound=result.get("bound", {}),
-                           marks=result["marks"], sealed_now=result["sealed_now"],
+                           marks=result["marks"], witness=result["witness"], sealed_now=result["sealed_now"],
                            refused=not checks, verified=checks and result["sealed_now"] is None)
         except (RunError, Exception) as exc:  # noqa: BLE001 - one bad run does not stop the others
             row.update(verified=False, refused=True, error=home_detail(exc))
@@ -1097,6 +1098,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                       f"(was {row['was']}){' REFUSED' if row['refused'] else ''}"
                       + (f"; SEALED NOW, not verified: the run was {row['sealed_now']} and this command signed the "
                          f"journal as it stands, so a receipt cut before now cannot show" if row.get("sealed_now") else "")
+                      + witness_text(row.get("witness"))
                       + (f"; {row['observations']} sandbox observations bound to their receipts, none of them a decision"
                          if row.get("observations") else "")
                       + (f"; {row['outcomes']} outcome entries chained and bound to their receipts (outside the signed root, none of them a decision)"
@@ -1123,6 +1125,13 @@ def marks_text(row: Dict[str, Any]) -> str:
     """Where the marks kept beside a receipt stand against the signed root, for a verify line."""
     return ("under the signed root through the journal hash" if row.get("marks") == "covered"
             else "outside the signed root")
+
+
+def witness_text(report: Optional[Dict[str, Any]]) -> str:
+    """`; witness <status>` for a verify line when the home pins a witness key, else nothing."""
+    if not report or report.get("status") == "not pinned":
+        return ""
+    return f"; witness {report['status']}" + (f" ({len(report['findings'])} findings)" if report.get("findings") else "")
 
 
 def _tamper_demo(home: Path, verified_rows) -> Dict[str, Any]:

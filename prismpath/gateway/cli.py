@@ -219,13 +219,14 @@ def verify(home: Path, as_json: bool, out=None) -> int:
                 row.update(receipts=0, verified=True)
             else:
                 result = run.verify(home, seal=summary["seal"] != "diverged")
-                checks = (result["disagree"] == 0 and result["root_statement"] == "signed")
+                checks = (result["disagree"] == 0 and result["root_statement"] == "signed"
+                          and result["witness"]["status"] != "invalid")
                 # a run this call had to seal is signed over what the journal holds now, so it is never counted as
                 # verified: a record cut before that shows nothing
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],
                            root_statement=result["root_statement"],
                            routes_sha256=result["bound"]["routes_sha256"], marks=result["marks"],
-                           sealed_now=result["sealed_now"], refused=not checks,
+                           witness=result["witness"], sealed_now=result["sealed_now"], refused=not checks,
                            verified=checks and result["sealed_now"] is None)
         except Exception as exc:   # noqa: BLE001 - one bad run does not stop the others
             row.update(verified=False, refused=True, error=onion_home.detail(exc))
@@ -245,6 +246,7 @@ def verify(home: Path, as_json: bool, out=None) -> int:
                       f"{r['disagree']} disagree, root statement {r['root_statement']}{' REFUSED' if r['refused'] else ''}"
                       + (f"; SEALED NOW, not verified: the run was {r['sealed_now']} and this command signed the "
                          f"journal as it stands, so a receipt cut before now cannot show" if r.get("sealed_now") else "")
+                      + (f"; witness {r['witness']['status']}" if r["witness"]["status"] != "not pinned" else "")
                       + f"; route table sha256 {', '.join(r['routes_sha256']) or 'not recorded'} (kept on the journal "
                       f"lines, " + ("under the signed root through the journal hash" if r["marks"] == "covered"
                                     else "outside the signed root, the run was sealed before the journal was bound")

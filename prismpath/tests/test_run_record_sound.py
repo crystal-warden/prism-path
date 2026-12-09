@@ -201,3 +201,74 @@ def test_an_append_after_the_seal_binds_the_longer_journal_at_the_next_seal(tmp_
     _append(run, "later.txt")
     result = run.verify(home)
     assert result["receipts"] == 3 and result["marks"] == "covered" and result["sealed_now"] == "behind"
+
+
+# ------------------------------------------------------------------------------ the witness
+def _witness(tmp_path):
+    info = root_statement.keygen(str(tmp_path / "witness"), "witness")
+    return root_statement.InstanceKey.load(info["private"]), Path(info["public"]).read_bytes()
+
+
+def _cosign(run, wkey, wpub, tmp_path, name="w"):
+    signers = [(run.dir / "instance.pub").read_bytes()]
+    w = witness.Witness(wkey, signers, str(tmp_path / f"{name}.state"))
+    statement = canon2.loads(_lines(run.dir / "receipts.roots.jsonl")[0])
+    witness.append(witness.witness_path_for(str(run.dir / "receipts.roots.jsonl")), w.cosign(statement))
+
+
+def test_with_no_witness_pinned_the_result_says_so(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    run = _run(home / "runs")
+    run.seal(home)
+    assert run.verify(home)["witness"] == {"status": "not pinned"}
+
+
+def test_a_pinned_witness_with_no_cosignature_reads_unwitnessed(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    _wkey, wpub = _witness(tmp_path)
+    (home / "witness.pub").write_bytes(wpub)
+    run = _run(home / "runs")
+    run.seal(home)
+    assert run.verify(home)["witness"]["status"] == "unwitnessed"
+
+
+def test_a_cosigned_run_reads_witnessed(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    wkey, wpub = _witness(tmp_path)
+    (home / "witness.pub").write_bytes(wpub)
+    run = _run(home / "runs")
+    run.seal(home)
+    _cosign(run, wkey, wpub, tmp_path)
+    assert run.verify(home)["witness"]["status"] == "witnessed"
+    out = io.StringIO()
+    commands.verify(False, out=out)
+    assert "witness witnessed" in out.getvalue()
+
+
+def test_a_cut_the_instance_key_holder_sealed_again_reads_invalid_when_a_witness_is_pinned(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    wkey, wpub = _witness(tmp_path)
+    (home / "witness.pub").write_bytes(wpub)
+    run = _run(home / "runs", receipts=3)
+    run.seal(home, time_us=SEAL_TIME_US)
+    _cosign(run, wkey, wpub, tmp_path)
+    _cut_last_receipt(run)
+    run = Run(run.dir, "s1")
+    run.seal(home, time_us=SEAL_TIME_US - 5_000_000)      # the key holder seals the cut run again, five seconds earlier
+    result = run.verify(home)
+    assert result["receipts"] == 2 and result["root_statement"] == "signed"     # the review's probe, still passing
+    assert result["witness"]["status"] == "invalid"
+    code, report = _verify_out(home)
+    assert code == 1 and report["runs"][0]["witness"]["status"] == "invalid" and report["verified"] is False
+
+
+def test_a_cut_resealed_with_no_cosignature_to_contradict_it_reads_unwitnessed(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    _wkey, wpub = _witness(tmp_path)
+    (home / "witness.pub").write_bytes(wpub)
+    run = _run(home / "runs", receipts=3)
+    run.seal(home)
+    _cut_last_receipt(run)
+    run = Run(run.dir, "s1")
+    run.seal(home)
+    assert run.verify(home)["witness"]["status"] == "unwitnessed"
