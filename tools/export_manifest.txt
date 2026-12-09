@@ -869,6 +869,7 @@ prismpath/tests/test_connector.py
 prismpath/tests/test_context_ledger.py
 prismpath/tests/test_contract.py
 prismpath/tests/test_contract_corpus.py
+prismpath/tests/test_control_dirs_rename.py
 prismpath/tests/test_crypto_agility.py
 prismpath/tests/test_crypto_host.py
 prismpath/tests/test_crypto_migration.py
