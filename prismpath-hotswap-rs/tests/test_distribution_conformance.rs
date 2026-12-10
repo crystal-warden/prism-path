@@ -775,7 +775,7 @@ impl prismpath_hotswap_rs::dist::pep::Adapter for CorpusResetAdapter {
         self.inner.deactivate(cause)
     }
     fn reset(
-        &self,
+        &mut self,
         fallback: Option<&prismpath_hotswap_rs::dist::pep::Release>,
         cause: &str,
         floor: Option<&prismpath_hotswap_rs::dist::install::InstallSet>,
