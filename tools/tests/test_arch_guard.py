@@ -246,6 +246,27 @@ def test_the_real_concepts_are_the_ones_architecture_md_prints():
     assert sorted(printed) == sorted(config["concepts"])
 
 
+def test_the_real_core_list_is_the_decision_core_and_what_it_stands_on():
+    from tools import arch_concepts
+    config = json.loads((ROOT / "tools" / "arch_guard.config.json").read_text())
+    entries = {entry: concept for concept, names in config["concepts"].items() for entry in names}
+    core = config["core_modules"]
+    assert len(core) == len(set(core)) == 24
+    assert {arch_concepts.concept_of(path, entries) for path in core} <= {"decision core", "policy", "flow language"}
+    decision_files = [path for path in (ROOT / "prismpath").rglob("*.py") if "tests" not in path.parts]
+    decision_core = [str(path.relative_to(ROOT / "prismpath")) for path in decision_files
+                     if arch_concepts.concept_of(str(path.relative_to(ROOT / "prismpath")), entries) == "decision core"]
+    assert sorted(path for path in decision_core if not path.startswith("safety/")) == sorted(path for path in core if path in decision_core)
+
+
+def test_a_domain_noun_in_a_core_file_fails_the_guard(tmp_path):
+    root = make_tree(tmp_path)
+    configure(root, core_modules=["kernel/core.py"])
+    (root / "prismpath" / "kernel" / "core.py").write_text("# the learner decides\ndef decide():\n    return 1\n")
+    code, summary, _out = guard(root)
+    assert code != 0 and summary["signal_1_violations"] == 1
+
+
 # ------------------------------------------------------------------------------------------- S7, private
 def test_a_planted_new_private_use_fails(tree):
     (tree / "prismpath" / "beta" / "two.py").write_text("from prismpath.kernel import core\n\n\ndef f():\n    return core._hidden()\n")
