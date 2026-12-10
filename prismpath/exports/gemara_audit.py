@@ -334,7 +334,8 @@ def export_audit(
         "date": when,
         "description": (
             f"Gemara AuditLog of the verified PrismPath run {target['id']} ({len(records)} receipt(s)), derived read "
-            "only from the run and the logs exported from it. The author, owner and stakeholders are the people file's. "
+            "only from the run and the logs exported from it. The author, owner and stakeholders are the people file's, "
+            "which is not signed and was not checked against the release the run was decided under. "
             "The date is the run's seal time. "
             + generator_sentence(enforcement["metadata"]["author"]) + " "
             + ("A witness the reader pinned cosigned the run's root statement." if witnessed
@@ -351,7 +352,8 @@ def export_audit(
                             len(enforcement["actions"]) - len(records)),
         "criteria": [{"reference-id": policy_ref_id,
                       "remarks": f"The signed policy image {image_sha}, whose authority signature the export checked "
-                                 "under the pinned key"}],
+                                 "under the pinned key. A Policy document with this id exists only where a signed "
+                                 "manifest of this image was exported with --kind policy"}],
         "results": results,
     }
 

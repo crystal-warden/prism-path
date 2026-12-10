@@ -300,7 +300,9 @@ and a run of such denies is invisible to the logs. A decision still running at t
 for an answer Claude Code never received, which exports as the decision the line records. Claude Code was told deny,
 so such a line can only show less protection than happened (SPEC.md, the hook's time bound). An allowed call whose
 outcome line is bound to it names that outcome and its source in the action's message, so a call that ran, one that
-failed and one with no outcome are told apart. The audited target is the session and not a resource, so the
+failed and one with no outcome are told apart. The Gemara logs cover decisions on requests. A change of the policy itself, such as a release accepted or refused
+at a point, a widening, a rollback, a lapse or a revocation, is exported in the OpenTelemetry, OCSF and in-toto forms
+only, and no Gemara document records it. The audited target is the session and not a resource, so the
 logs name the session id as their target and no workspace or route.
 
 Each decision receipt becomes an action in a Gemara EnforcementLog. Refusals map to Enforced, calls that ran after
@@ -438,7 +440,9 @@ release here, so `--pub` is not needed, and the run's own policy image is the cr
   plain message the Policy gives.
 - The criterion is the signed policy image, by the mapping reference id the Policy uses (`prismpath-policy-` and the
   first 16 hex digits of the image hash). The reference has a url only if the Policy has one, and the Policy has none,
-  so the AuditLog has none either, and a reader finds the image by its hash.
+  so the AuditLog has none either, and a reader finds the image by its hash. A Policy document with that id exists only
+  where a signed manifest of the image was exported, and a home made from a starter with no manifest has none, which
+  the criterion's remarks say.
 - One result is made for each rule that decided in the run (`rule:N`, or the kernel refusal or target a decision
   could not be put to a rule under). A rule whose calls were all answered with a refusal or held is a Strength. On a
   receipt of the agent's hook that refusal is the hook's deny, which Claude Code is trusted to obey, and the summary

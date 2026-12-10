@@ -341,3 +341,14 @@ def test_the_summary_counts_the_floor_and_operator_actions_no_result_covers(tmp_
             in bundle["audit_log"]["summary"])
     alone = gemara_audit.export_run(run_dir, keys=keys, people_path=gemara_tests._audit_people(tmp_path))
     assert "The cited EnforcementLog also holds" not in alone["audit_log"]["summary"]
+
+
+def test_the_audit_log_says_its_people_are_unchecked_and_when_its_criterion_has_a_policy(tmp_path: Path):
+    """The review's probe three, part four: an AuditLog was made with --manifest naming no file, and its people read
+    as the release's."""
+    bundle, _run = gemara_tests._audit_bundle(tmp_path)
+    audit = bundle["audit_log"]
+    assert ("which is not signed and was not checked against the release the run was decided under"
+            in audit["metadata"]["description"])
+    assert ("A Policy document with this id exists only where a signed manifest of this image was exported"
+            in audit["criteria"][0]["remarks"])
