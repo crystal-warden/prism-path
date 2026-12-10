@@ -49,11 +49,13 @@ get the same profile and the same hash, and a receipt records the image's hash b
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import itertools
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from prismpath.agent import profile_search
 from prismpath.reading.fields import AGENT_DOMAIN, KNOWN_CATEGORIES, REQUIRED_FIELDS, agent_domain
 from prismpath.kernel import canon2
 from prismpath.kernel import domain as _kernel_domain
@@ -77,6 +79,11 @@ NETWORK_VALUES = ("network", "unknown")
 CHANGING_TOOLS = ("write_file", "delete_path")
 CHANGING_COMMANDS = ("mutating", "network", "git", "unknown")
 CHANGING_GIT_OPS = ("local_write", "mutating", "push", "network", "unknown")
+
+
+# The fields `reading_needs` reads, so the walk knows a combination's needs once these are assigned. A named test
+# (test_reading_needs_reads_only_the_need_fields) holds the list to what it reads.
+NEED_FIELDS = ("path_scope", "command_class", "git_op", "tool", "net_dest")
 
 
 NET_STATES = ("none", "proxy_model", "proxy_allow")
@@ -195,6 +202,12 @@ def _net_gives(reading: Dict[str, Any]) -> Tuple[bool, bool]:
     return dest == "model_api", dest == "allowed_host"
 
 
+def reading_needs(reading: Dict[str, Any]) -> Tuple[bool, bool, bool, bool, bool]:
+    """(outside, outside_write, network, model_api, allowed_host) of one allowed reading. It reads only `NEED_FIELDS`,
+    which the pruned walk relies on, and prismpath/tests/test_profile_search.py checks it."""
+    return (*_gives(reading), *_net_gives(reading))
+
+
 def _first_allows(policy, reading: Dict[str, Any]) -> bool:
     """A quick screen, never the answer: the two steps of the reference's decision (`system_boundary`, then the
     first rule that holds, as `core_reference._python_verdict` takes them) without the policy check
@@ -218,6 +231,14 @@ def _first_allows(policy, reading: Dict[str, Any]) -> bool:
         return True
 
 
+def reading_allowed(policy, reading: Dict[str, Any]) -> bool:
+    """True when the screen (`_first_allows`) passes a reading and the reference (`Policy.decide`) runs it: how the
+    walk decides the representative reading of a combination of classes."""
+    if _first_allows(policy, reading) and policy.decide(policy.reading_bytes(reading)).runs:
+        return True
+    return False
+
+
 def needs(policy) -> Tuple[bool, bool, bool]:
     """(outside, outside_write, network) of `needs_all`, the three a bash role profile is made from."""
     return needs_all(policy)[:3]
@@ -230,22 +251,16 @@ def needs_all(policy, read_also: Tuple[str, ...] = ()) -> Tuple[bool, bool, bool
 
     The domain is walked by classes of values (see `_classes`), so a group is decided once, by its first value;
     when it is allowed, every value of the group is allowed alike, and the need of each reading of the group
-    (a product of its members) is counted. A group whose readings need nothing not already found is not
-    decided at all, since its answer could not change the result."""
+    (a product of its members) is counted. The walk (`profile_search.union_of_needs`) assigns a field at a time and
+    leaves a subtree unwalked when the rules already refuse all of it, when nothing its readings need is still
+    unknown, or when the classifier never gives it, so a compile takes a fraction of a second, not the minute that
+    deciding every combination took. Each combination it reaches is decided as before."""
     names, constant, groups = _kernel_domain.domain_classes([policy.doc], policy.domain, read_also)
-    found = [False] * 5
-    for combo in itertools.product(*groups):
-        if _unproduced(names, combo):
-            continue
-        gave = [False] * 5
-        for members in itertools.product(*combo):
-            reading = dict(zip(names, members), **constant)
-            gave = [a or b for a, b in zip(gave, (*_gives(reading), *_net_gives(reading)))]
-        if all(f or not g for f, g in zip(found, gave)):
-            continue        # nothing this group needs is still unknown, so it is not worth a decision
-        reading = dict(zip(names, (g[0] for g in combo)), **constant)
-        if _first_allows(policy, reading) and policy.decide(policy.reading_bytes(reading)).runs:
-            found = [f or g for f, g in zip(found, gave)]
+    edges = policy.graph.nodes[policy.graph.start].edges
+    found = profile_search.union_of_needs(
+        names, constant, groups, edges, NEED_FIELDS, reading_needs,
+        functools.partial(reading_allowed, policy),
+        _unproduced, 5)
     return found[0], found[1], found[2], found[3], found[4]
 
 

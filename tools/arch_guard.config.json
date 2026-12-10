@@ -299,6 +299,7 @@
       "agent/observe.py",
       "agent/policy.py",
       "agent/profile.py",
+      "agent/profile_search.py",
       "agent/sandbox_exec.py",
       "agent/sandbox_hook.py",
       "agent/target.py",

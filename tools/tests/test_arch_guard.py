@@ -525,13 +525,14 @@ def test_a_decision_or_a_write_added_to_a_baselined_scope_is_new_and_one_taken_a
 def test_the_real_tree_has_the_decision_flows_its_baseline_names():
     """The sites on main the decision flow rule finds. `ask_floor` is not one, since the floor decision, its receipt
     and its spool now live behind the onion's home helpers. The three left decide readings they make up and decide no
-    call: `allow_set` lists what a policy allows, `needs_all` finds what the sandbox profile of every allowed shell command must permit, and
-    `counterexample` finds whether a policy is accepted when it loads. Each site is a numbered line."""
+    call: `allow_set` lists what a policy allows, `reading_allowed` decides each reading the walk of `needs_all`
+    reaches, which finds what the sandbox profile of every allowed shell command must permit, and `counterexample`
+    finds whether a policy is accepted when it loads. Each site is a numbered line."""
     assert baseline_of(ROOT)["decision_flow"] == [
         "agent/profile.py :: allow_set :: acts with no receipt #1",
         "agent/profile.py :: allow_set :: decides #1",
-        "agent/profile.py :: needs_all :: acts with no receipt #1",
-        "agent/profile.py :: needs_all :: decides #1",
+        "agent/profile.py :: reading_allowed :: acts with no receipt #1",
+        "agent/profile.py :: reading_allowed :: decides #1",
         "agent/target.py :: counterexample :: acts with no receipt #1",
         "agent/target.py :: counterexample :: decides #1",
         "agent/target.py :: counterexample :: decides #2",

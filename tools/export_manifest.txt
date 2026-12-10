@@ -249,6 +249,7 @@ prismpath/agent/policy/agent_session.core.json
 prismpath/agent/policy/agent_session.policy.md
 prismpath/agent/policy/agent_session.rules.md
 prismpath/agent/profile.py
+prismpath/agent/profile_search.py
 prismpath/agent/rules.py
 prismpath/agent/sandbox_exec.py
 prismpath/agent/sandbox_hook.py
@@ -1024,6 +1025,7 @@ prismpath/tests/test_prefilter.py
 prismpath/tests/test_prefilter_shadow.py
 prismpath/tests/test_prefilter_tune.py
 prismpath/tests/test_profile_differential.py
+prismpath/tests/test_profile_search.py
 prismpath/tests/test_projecttests_canary.py
 prismpath/tests/test_pysprint_gate.py
 prismpath/tests/test_queue.py
