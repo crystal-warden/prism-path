@@ -67,7 +67,8 @@ log and no network: receipt to leaf to inclusion path to signed root to signatur
 key was trusted, exit 0, and it says so) or `invalid` (exit 1, with the step that failed); a file that is
 not a bundle, or has a damaged path or hash, is `invalid` too and never an error trace. A bundle holds one
 statement and not the chain around it, so it shows that the deployment's key signed a root that holds
-this receipt and says nothing about the log's other receipts; `trail LOG --pub KEY` checks those.
+this receipt and says nothing about the log's other receipts; `trail LOG --pub KEY` checks those. Every unsigned or
+unpinned result says so in its own line.
 
 What signing does not prove. A statement's time is the signer's clock, and whoever holds the instance
 key can sign anything; a log and its statements cut back together leave a shorter chain that still

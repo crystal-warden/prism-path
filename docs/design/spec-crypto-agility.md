@@ -261,8 +261,8 @@ runtime (attestation detects, it does not prevent).
 
 ## 11. Honest caveats
 
-- **Control plane, not cipher** (restating §0 because it is the load bearing honesty): this governs
-  *selection*, *proof*, and *attestation*. It does not encrypt, does not replace TLS, and cannot make a
+- **The control plane governs which suite runs and proves it. It is not a cipher** (restating §0 because it is the
+  load bearing honesty): it governs *selection*, *proof*, and *attestation*. It does not encrypt, does not replace TLS, and cannot make a
   weak suite strong; it can only prove a weak suite is *outside the approved envelope* if the deployer
   put a stronger floor there.
 - **`strength_rank` is a declared policy input**, not a theorem about relative cryptographic strength.

@@ -2721,7 +2721,7 @@ roots is bound once and looked up by name, and it narrows no walk at `widening_r
 reading only when Context Cloud reports it holds on the index the answer comes from, and the digest of every indexed
 file's path and sha256 it is bound to matches the disk on that call. A statement that is broken, unchecked, unknown
 to Context Cloud or unbound is not used, and the question is asked as if it were not there. No statement's failure
-makes a reading `none`. No contract statement allows an edit today (the owner's decision of 2026-12-06). A review of the
+makes a reading `none`. An edit is allowed only on a reading that names what it reaches, so no contract statement allows one (the owner's decision of 2026-12-06). A review of the
 held test roots allow found 34 edits under held test roots that changed what protected code returns, because the check
 rests on what it cannot show: that the index is the program (links, ignored, oversize and compiled files, files added
 later), that a module has one name (a `src` layout, a script's directory, `PYTHONPATH`, a package's `__path__`), that
@@ -2802,8 +2802,9 @@ for each floor rule apart, so one action cannot spend the allowance of another. 
 `egress.hosts` or of a `net.dests` is a rule for this count. A floor answer whose `would` is an allow is
 not counted and never limited, so a request the release allows always stands. The PEP counts in fixed
 windows of its own time (T1, T2) and saves the start of the window and the count of a rule before it
-acts on an override of that rule, so a restart does not begin a new window. An authority envelope that
-raises the time floor can end a window early, and that is the stated limit of this count. Past the rate
+acts on an override of that rule, so a restart does not begin a new window. Rate windows follow the
+enforcement point's own time, which a signed envelope can only move forward, so an authority envelope that raises the
+time floor can end a window early. Past the rate
 the action floor escalates an override it would have allowed, with `dist:floor-rate` and basis `floor`,
 and an operator's signed answer lets one such request through (OP2). On a kind with no escalation (AF2)
 the floor is silent past the rate, so the release decides. The `xdp` kind takes no rate, since it

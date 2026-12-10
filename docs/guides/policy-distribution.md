@@ -459,7 +459,8 @@ release here, so `--pub` is not needed, and the run's own policy image is the cr
   A rule that decided any allowed or tolerated call, which includes an escalation that ran after an approval inferred
   from its outcome line, is an Observation. A rule with any call that was not settled, such as an escalation with no
   recorded outcome, is a Finding, and a Finding outranks an Observation. Allowed calls are Observations by the
-  exporter's own reading, since the owner's defaults name only the other three. No result is a Gap.
+  exporter's own reading, since the owner's defaults name only the other three. No result is a Gap, by design. The
+  AuditLog states no retention period and does not say the audit was independent, since neither is in the run.
 - Each result cites the files its statements rest on, each as evidence by the digest of the whole file and its size.
   It cites the EvaluationLog and the EnforcementLog with the entry id of the rule, which selects the control or the
   actions of that rule. It cites the run's `receipts.jsonl` and `receipts.roots.jsonl`, which the signature covers,
