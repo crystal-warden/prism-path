@@ -294,7 +294,13 @@ journal's hash in the signed manifest, so a run whose journal changed after the 
 the manifest named that hash binds no mark. The outcomes file is chained and bound to the journal but is not under the
 signed root, so a cut tail of it cannot be told from a file that never had more lines. Verification covers the
 receipts present and claims no completeness, since an older complete sealed set verifies and a receipt never written
-leaves no trace, and each log's description says so. The audited target is the session and not a resource, so the
+leaves no trace, and each log's description says so. The agent's hook answers a decision not made within its 30
+second deadline with a deny and the cause `agent:hook-error` and writes no receipt, so no action shows that refusal,
+and a run of such denies is invisible to the logs. A decision still running at that deadline can leave a journal line
+for an answer Claude Code never received, which exports as the decision the line records. Claude Code was told deny,
+so such a line can only show less protection than happened (SPEC.md, the hook's time bound). An allowed call whose
+outcome line is bound to it names that outcome and its source in the action's message, so a call that ran, one that
+failed and one with no outcome are told apart. The audited target is the session and not a resource, so the
 logs name the session id as their target and no workspace or route.
 
 Each decision receipt becomes an action in a Gemara EnforcementLog. Refusals map to Enforced, calls that ran after
