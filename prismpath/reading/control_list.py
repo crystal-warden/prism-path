@@ -3,9 +3,9 @@
 """The agent's control paths as prose lists, written from the classifier's constants.
 
 The classifier decides which names count as control paths (`CONTROL_NAMES`, `GIT_CONTROL_FILES`, `GIT_CONTROL_TREES`,
-`TOOL_CONTROL_NAMES`, `TOOL_CONTROL_FILES` and `DEPENDENCY_TREES` in prismpath/agent/classifier.py). SPEC.md, the
+`TOOL_CONTROL_NAMES`, `TOOL_CONTROL_FILES` and `DEPENDENCY_TREES` in prismpath/reading/classifier.py). SPEC.md, the
 Dictionary's control file entry and the governed agent guide say the same names in sentences, and the meaning of the
-`path_control` field in prismpath/agent/fields.py says them again. This module is the one place that turns the constants
+`path_control` field in prismpath/reading/fields.py says them again. This module is the one place that turns the constants
 into those lists, so that no copy is typed by hand. tools/gen_control_lists.py writes each list into the documents
 between marker comments, and fields.py calls the same functions.
 """
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Callable, Dict, Sequence
 
-from prismpath.agent import classifier
+from prismpath.reading import classifier
 
 
 def _joined(names: Sequence[str], quote: bool) -> str:

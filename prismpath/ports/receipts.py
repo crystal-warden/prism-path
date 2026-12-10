@@ -14,7 +14,7 @@ The adapter is the file journal in `prismpath.ledgers.run_store` (`Run` and `Run
 
 A `SessionFold` is what a target kind counts over its own journal lines, so that a decision which reads the
 session's history reads only the lines since the last count. The journal keeps the counts in its validated-prefix
-record and never reads their meaning. The agent's fold is `prismpath.agent.session_state.FOLD`.
+record and never reads their meaning. The agent's fold is `prismpath.reading.session_state.FOLD`.
 """
 from __future__ import annotations
 

@@ -12,7 +12,7 @@ differential see a reading like any other.
   session_shell_runs          none | few | many   the receipts of this session that were not refused and read as a
                                              `run_command`, banded: none for 0, few below `SHELL_MANY`, many from it
 
-Where the state comes from. Only the session's journal (prismpath/agent/run.py), the receipts the decider itself
+Where the state comes from. Only the session's journal (prismpath/ledgers/run_store.py), the receipts the decider itself
 appended, each checked against its reading and the policy image when it was appended, and counted then: the journal's
 validated-prefix record keeps the counts (`Run.session_counts`), so a call reads only the lines since. Under
 `prismpath agent run` the state is every session of the launch (`read(launch=...)`), so `/clear` does not reset it. Nothing the agent can
@@ -70,7 +70,7 @@ ZERO = {"changes": 0, "shell": 0}
 def step(counts: Mapping[str, int], entry: Mapping[str, Any]) -> Dict[str, int]:
     """`counts` after one more journal line. A line is counted unless its receipt is a refusal. A change whose
     `zone_reach` is missing or anything but `none` sets `changes`; a `run_command` adds one to `shell`."""
-    from prismpath.agent import run as run_module
+    from prismpath.ledgers import run_store as run_module
     from prismpath.kernel import canon2
     if run_module.receipt_kind(entry["receipt"]) == "refuse":
         return dict(counts)
@@ -137,7 +137,7 @@ def read(store, session: str, launch: Sequence[str] = ()) -> Tuple[Dict[str, str
     `launch` is the sessions that came before `session` under the same `prismpath agent run` (`commands.hook`): their
     receipts count too, so starting a new Claude Code session inside one launch (`/clear`) does not reset the state.
     Any of them that cannot be read makes the whole state `RESTRICTIVE`."""
-    from prismpath.agent import run as run_module
+    from prismpath.ledgers import run_store as run_module
     try:
         counts, held = dict(ZERO), 0
         for name in [*(other for other in launch if other != session), session]:

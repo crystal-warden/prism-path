@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import classifier, zones
+from prismpath.agent import zones
+from prismpath.reading import classifier
 from prismpath.information import fixed as fixed_points
 from prismpath.information import contextcloud
 from prismpath.ports.information import Change, Evidence, InformationPoint

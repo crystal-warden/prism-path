@@ -18,7 +18,7 @@ pytest.importorskip("cryptography")
 
 from prismpath import canon  # noqa: E402
 from prismpath.agent import dist_kind as agent_kind, profile  # noqa: E402
-from prismpath.agent import fields as agent_fields
+from prismpath.reading import fields as agent_fields
 from prismpath.agent.policy import Policy, starter_path  # noqa: E402
 from prismpath.distribution import kinds, state_record, widening  # noqa: E402
 from prismpath.distribution.adapters import CANNOT_DECIDE, LARGER, NOT_LARGER  # noqa: E402

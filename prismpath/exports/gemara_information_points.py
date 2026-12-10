@@ -3,7 +3,7 @@
 """The Gemara exporter's assessments of the evidence information points, and how it reports an absent field.
 
 The fields each information point supplies come from the point's own declaration (prismpath/information/catalog.py),
-the classifier's from prismpath/agent/fields.py, and a field the reading lacks is reported the way the decision reads it
+the classifier's from prismpath/reading/fields.py, and a field the reading lacks is reported the way the decision reads it
 (`absent_fields_read_restrictive`). The zone point's assessment stays with the exporter (prismpath/exports/gemara.py),
 which keeps the receipt's zone and engine facts.
 """
@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from prismpath.agent import fields as classifier_fields
+from prismpath.reading import fields as classifier_fields
 from prismpath.information import catalog
 from prismpath.information.parsefacts import ParseFacts
 from prismpath.information.projecttests import ProjectTests
@@ -37,7 +37,7 @@ def absent_fields_read_restrictive(information_point: Any, reading: Mapping[str,
     """The fields the decision would have read from `reading` for one information point that the reading lacks, each with
     the restrictive value the decision reads in its place and the absence rule its declaration gives.
 
-    The authorities are the declarations: `prismpath.agent.fields` for the classifier's fields (the zone point's
+    The authorities are the declarations: `prismpath.reading.fields` for the classifier's fields (the zone point's
     `classifier_fields`, which the classifier gives on every reading) and `prismpath.information.catalog` for the evidence
     fields the point adds. A point's evidence fields count only when the reading carries one of them, since a policy
     reads them only when it was built with the point, and the classifier's fields count whenever the point is reported.

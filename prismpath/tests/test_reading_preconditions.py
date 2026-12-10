@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 
 import prismpath
-from prismpath.agent import fields, profile, zones
+from prismpath.agent import profile, zones
+from prismpath.reading import fields
 from prismpath.information import fixed
 
 PACKAGE = Path(prismpath.__file__).resolve().parent
@@ -32,12 +33,12 @@ def imported_modules(relative):
 
 
 def test_the_classifier_imports_neither_the_zone_file_reader_nor_the_sandbox_profile():
-    imported = imported_modules("agent/classifier.py")
+    imported = imported_modules("reading/classifier.py")
     assert "prismpath.agent.zones" not in imported and "prismpath.agent.profile" not in imported
 
 
 def test_the_reading_fields_import_neither_the_sandbox_profile_nor_the_zone_file_reader():
-    imported = imported_modules("agent/fields.py")
+    imported = imported_modules("reading/fields.py")
     assert "prismpath.agent.profile" not in imported and "prismpath.agent.zones" not in imported
 
 

@@ -16,7 +16,8 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import classifier, commands, policy as agent_policy, zones  # noqa: E402
+from prismpath.agent import commands, policy as agent_policy, zones  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
 from prismpath.exports import gemara  # noqa: E402
 from prismpath.information import fixed as fixed_points  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402

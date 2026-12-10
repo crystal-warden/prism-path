@@ -10,7 +10,7 @@ status` and `agent doctor`. Each check here is the agent's own (prismpath/agent/
 on the image the compiler just made, so the author learns it with the line it is about.
 
   outside the domain   every rule is asked `profile.outside_domain` on its own, so each value is named on its rule's line
-  unknown fields       a declared field the classifier never reads (prismpath/agent/fields.py), or one declared with
+  unknown fields       a declared field the classifier never reads (prismpath/reading/fields.py), or one declared with
                        another kind than the classifier gives it
   required fields      `fields.REQUIRED`
   control files        `policy.control_gap`, every change to a control file refused
@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from typing import List, Sequence, Tuple, Union
 
-from prismpath.agent import fields as agent_fields
+from prismpath.reading import fields as agent_fields
 from prismpath.information import catalog
 
 Where = Union[None, str, int]       # a field name, a rule index, or the whole policy

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import fields as agent_fields
+from prismpath.reading import fields as agent_fields
 from prismpath.agent import policy as agent_policy
 from prismpath.agent import profile, target
 from prismpath.information import catalog, indexstatement

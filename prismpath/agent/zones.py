@@ -2,7 +2,7 @@
 
 A firewall groups addresses into zones and sets rules between them. Here the zones are the owner's protected
 functions, classes and modules (token checks, payments), and a call that changes files gets the reading field
-`zone_reach` (prismpath/agent/classifier.py): `none`, `protected` or `unknown`. The policy asks about a change that
+`zone_reach` (prismpath/reading/classifier.py): `none`, `protected` or `unknown`. The policy asks about a change that
 reaches a zone, or whose reach is not known, and leaves a change that does not as it was.
 The rule protects the resource, whatever the worker that changes it is.
 
@@ -418,7 +418,7 @@ class ContextCloudZones(contextcloud.ContextCloudZones):
     def __init__(self, doc: Dict[str, Any], home: Path, executable: str, budget_s: float = DEFAULT_BUDGET_S,
                  run=subprocess.run, host_write: bool = False, unconfined=None, host_path=None,
                  required_certainty="likely", engine_agreement=1):
-        from prismpath.agent import classifier
+        from prismpath.reading import classifier
         super().__init__(doc, home, executable, budget_s, run, host_write,
                          unconfined=_agent_unconfined if unconfined is None else unconfined,
                          host_path=classifier.host_path if host_path is None else host_path,

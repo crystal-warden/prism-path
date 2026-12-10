@@ -66,14 +66,16 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from prismpath.agent import claude_code, classifier, mcp_map  # noqa: E402
+from prismpath.agent import claude_code  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
+from prismpath.reading import mcp_map  # noqa: E402
 
 ORACLE = Path(os.environ.get("PRISMPATH_CLASSIFIER_ORACLE")
               or ROOT / "formal" / ".lake" / "build" / "bin" / "classifier-oracle")
 FIXTURES = ROOT / "prismpath" / "tests" / "fixtures" / "claude_code_hooks.json"
 ZONE_FIXTURES = ROOT / "prismpath" / "tests" / "fixtures" / "claude_code_zone_hooks.json"   # recorded inputs with a zone answer
 _IMAGES = sorted((ROOT / "prismpath" / "agent" / "policy").glob("*.core.json"))
-# An image that defines a session field (prismpath/agent/session_state.py) is decided on readings that carry the fields, so
+# An image that defines a session field (prismpath/reading/session_state.py) is decided on readings that carry the fields, so
 # the stateless checks say nothing of it; it is held to the stateless starter it is made from instead (`check_session`).
 SESSION_BASES = {"agent_session.core.json": "agent_default.core.json"}
 POLICIES = [image for image in _IMAGES if image.name not in SESSION_BASES]

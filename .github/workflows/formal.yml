@@ -8,7 +8,7 @@ on:
   push:
     branches: [main]
     paths: ["formal/**", "prismpath/telemetry/conformance/**", "prismpath/portable/conformance/**",
-            "prismpath/telemetry/quantizer.py", "prismpath/kernel/**", "prismpath/agent/**",
+            "prismpath/telemetry/quantizer.py", "prismpath/kernel/**", "prismpath/agent/**", "prismpath/reading/**",
             "integrations/governed_harness/**", "prismpath/tests/fixtures/claude_code_hooks.json",
             "prismpath/distribution/**", "prismpath/exports/**", "prismpath/tests/_explore.py", "prismpath/tests/_dist.py",
             "integrations/governed_population/**", "prismpath/__init__.py", "prismpath/canon.py",
@@ -19,7 +19,7 @@ on:
             ".github/workflows/formal.yml"]
   pull_request:
     paths: ["formal/**", "prismpath/telemetry/conformance/**", "prismpath/portable/conformance/**",
-            "prismpath/telemetry/quantizer.py", "prismpath/kernel/**", "prismpath/agent/**",
+            "prismpath/telemetry/quantizer.py", "prismpath/kernel/**", "prismpath/agent/**", "prismpath/reading/**",
             "integrations/governed_harness/**", "prismpath/tests/fixtures/claude_code_hooks.json",
             "prismpath/distribution/**", "prismpath/exports/**", "prismpath/tests/_explore.py", "prismpath/tests/_dist.py",
             "integrations/governed_population/**", "prismpath/__init__.py", "prismpath/canon.py",

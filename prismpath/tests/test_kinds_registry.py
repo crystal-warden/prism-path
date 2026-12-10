@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from prismpath.agent import dist_kind as agent_kind, profile
-from prismpath.agent import fields as agent_fields
+from prismpath.reading import fields as agent_fields
 from prismpath.distribution import install, kinds, widening
 from prismpath.gateway import dist_kind as gateway_kind
 from prismpath.kernel import policy_source
@@ -151,17 +151,17 @@ def test_each_kind_is_checked_against_its_own_domain_and_the_rest_against_the_ag
     reading domain, and a kind with none of its own is checked against the agent's."""
     for kind in ("agent", "xdp", "cfs", "host", "mesh"):
         assert kinds.reading_domain(kind) is agent_fields.AGENT_DOMAIN
-    from prismpath.gateway import reading
+    from prismpath.reading import http_request
     gateway = kinds.reading_domain("gateway")
     assert gateway.name == "gateway" and gateway.name_field is None and dict(gateway.defaults) == {}
-    assert dict(gateway.categories) == {"method_class": reading.METHOD_CLASSES, "body_class": reading.BODY_CLASSES,
-                                        "content_class": reading.CONTENT_CLASSES, "query": reading.QUERY_CLASSES,
-                                        "grant": reading.GRANT_STATES}
-    assert not {"path_class", reading.WORKLOAD, reading.AGENT} & set(gateway.categories)   # the owner's, listed nowhere
+    assert dict(gateway.categories) == {"method_class": http_request.METHOD_CLASSES, "body_class": http_request.BODY_CLASSES,
+                                        "content_class": http_request.CONTENT_CLASSES, "query": http_request.QUERY_CLASSES,
+                                        "grant": http_request.GRANT_STATES}
+    assert not {"path_class", http_request.WORKLOAD, http_request.AGENT} & set(gateway.categories)   # the owner's, listed nowhere
     assert install.built_categories("xdp") == frozenset(agent_fields.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
     assert install.built_categories("agent") == frozenset(agent_fields.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
-    from prismpath.gateway import reading
-    assert install.built_categories("gateway") == frozenset(reading.ALL_FIELDS)   # CL4: a ceiling may state `workload`, `agent`
+    from prismpath.reading import http_request
+    assert install.built_categories("gateway") == frozenset(http_request.ALL_FIELDS)   # CL4: a ceiling may state `workload`, `agent`
 
 
 def test_the_registered_readers_and_comparators_are_the_kinds_own():

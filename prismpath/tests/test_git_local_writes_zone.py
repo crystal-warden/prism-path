@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import claude_code, classifier, zones
+from prismpath.agent import claude_code, zones
+from prismpath.reading import classifier
 from prismpath.information import fixed as fixed_points
 from prismpath.agent.policy import Policy, starter_path
 from prismpath.information import contextcloud

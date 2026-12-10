@@ -15,7 +15,7 @@ Where things live. Everything the commands keep is in one directory of the user'
                                  before distribution envelopes holds the older `prismpath.core-image/1` attestation here, which
                                  is still read, with a `legacy_form` event in audit.log, until `init` runs again
   audit.log                      the home's own audit log (`legacy_form` events, signed by the instance key)
-  runs/<session>                 one run per Claude Code session (`prismpath.agent.run`)
+  runs/<session>                 one run per Claude Code session (`prismpath.ledgers.run_store`)
 
 `init` makes the keys (never replacing one), records the policy with its attestation, and writes the hook
 entries into the project's `.claude/settings.json` only after showing the change and being told yes.
@@ -579,8 +579,8 @@ def hook_main() -> int:
 
 # ------------------------------------------------------------------------------------------ verify, status
 def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
-    from prismpath.agent import session_state
-    from prismpath.agent.run import RunError
+    from prismpath.reading import session_state
+    from prismpath.ledgers.run_store import RunError
     out = out or sys.stdout
     home = config_dir()
     stream = onion_home.is_distributed(home)
@@ -898,7 +898,7 @@ def outcome_line(c: Dict[str, int]) -> str:
 
 def status(project: Path, as_json: bool, out=None) -> int:
     from prismpath.agent.policy import STARTERS, control_check, older_date, older_starter_of, starter_of
-    from prismpath.agent import session_state
+    from prismpath.reading import session_state
     out = out or sys.stdout
     home = config_dir()
     keys = {role: {"present": all(p.is_file() for p in key_paths(home, role)), "id": key_id(home, role)}

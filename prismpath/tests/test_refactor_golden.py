@@ -28,13 +28,15 @@ pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
 from prismpath import canon  # noqa: E402
-from prismpath.agent import classifier, commands, egress_policy, mcp_proxy, profile  # noqa: E402
+from prismpath.agent import commands, egress_policy, mcp_proxy, profile  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
 from prismpath.agent import policy as policymod  # noqa: E402
-from prismpath.agent.run import RunStore  # noqa: E402
+from prismpath.ledgers.run_store import RunStore  # noqa: E402
 from prismpath.distribution import envelope as env  # noqa: E402
 from prismpath.distribution import floor as floors  # noqa: E402
 from prismpath.distribution import heartbeat, install, kinds, state_record  # noqa: E402
-from prismpath.gateway import cli as gateway_cli, proxy as gateway_proxy, reading as gateway_reading  # noqa: E402
+from prismpath.gateway import cli as gateway_cli, proxy as gateway_proxy  # noqa: E402
+from prismpath.reading import http_request as gateway_reading  # noqa: E402
 from prismpath.tests import _dist  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]

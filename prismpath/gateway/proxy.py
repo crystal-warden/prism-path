@@ -82,7 +82,7 @@ from prismpath.gateway import dist_kind  # noqa: F401 - registers the gateway ki
 from prismpath.ledgers.run_store import Extras
 from prismpath.onion import home as onion_home
 from prismpath.onion.governor import Governor, Outcome  # noqa: F401 - the outcome of one request is the governor's
-from . import reading as rd
+from prismpath.reading import http_request as rd
 
 CAUSE_NAME = "gateway:request-refused"
 FLOOR_HEADER = "PrismPath-Floor"

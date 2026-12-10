@@ -89,7 +89,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from . import classifier, session_state
+from prismpath.reading import classifier
+from prismpath.reading import session_state
 from .policy import DEFAULT_POLICY_PATH, Decision, Policy
 
 RECEIPT_PLACEHOLDER = "{receipt}"      # the caller replaces it with the receipt's id (fill_receipt)

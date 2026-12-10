@@ -139,11 +139,11 @@ class Zoned:
         return answer, done
 
     def run(self, session: str = "zh1"):
-        from prismpath.agent import run as run_module
+        from prismpath.ledgers import run_store as run_module
         return run_module.RunStore(self.agent / commands.RUNS_DIR).get(session)
 
     def run_sessions(self):
-        from prismpath.agent import run as run_module
+        from prismpath.ledgers import run_store as run_module
         return run_module.RunStore(self.agent / commands.RUNS_DIR).sessions()
 
     def journal(self, session: str = "zh1"):
@@ -407,7 +407,7 @@ def test_six_an_approved_edit_still_lands_and_the_file_then_reads_unknown(zoned)
     path.write_text(AUTH.replace("== \"secret\"", "or True"))
     assert "or True" in path.read_text()
     zone_information_point = zoned.zone_information_point()
-    from prismpath.agent import classifier
+    from prismpath.reading import classifier
     config = classifier.Config.for_workspace(str(zoned.ws), zones=zone_information_point)
     assert zone_information_point.reach("pkg/auth.py", config) == "unknown"              # the index holds the old version now
     assert "pkg/auth.py" in zone_information_point.protected_files()[0]                    # and the next shell command still holds it
@@ -671,7 +671,7 @@ def _floor_hook(env, ws, command, session):
 
 @needs_bwrap
 def test_a_floor_allowed_shell_command_holds_the_protected_files_and_records_the_hold(tmp_path, monkeypatch):
-    from prismpath.agent.run import RunStore
+    from prismpath.ledgers.run_store import RunStore
     home_dir, ws, root, env = _floor_zoned(tmp_path, monkeypatch)
     try:
         # the floor answers only a call whose zone_reach is none, so the call is a read; the runner line it is rewritten
@@ -693,7 +693,7 @@ def test_a_floor_allowed_shell_command_holds_the_protected_files_and_records_the
 
 
 def test_a_floor_home_asks_a_linked_call_with_cause_175_on_the_release_s_receipt(tmp_path, monkeypatch):
-    from prismpath.agent.run import RunStore
+    from prismpath.ledgers.run_store import RunStore
     home_dir, ws, root, env = _floor_zoned(tmp_path, monkeypatch)
     try:
         os.link(ws / "pkg" / "auth.py", ws / "pkg" / "alias.py")

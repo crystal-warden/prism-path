@@ -5,8 +5,8 @@
 This is the reference the guide's field table is generated from (docs/guides/writing-agent-rules.md, written by
 tools/gen_rules_reference.py). It adds no vocabulary. The values of a category come from `KNOWN_CATEGORIES` below,
 the reading domain the agent loads a policy against, and the tests hold that list to the classifier's own field
-list (prismpath/agent/classifier.py), the oracle's tuples (prismpath/agent/policy.py) and the session fields
-(prismpath/agent/session_state.py). What each field means is said once here, in the words of the classifier's
+list (prismpath/reading/classifier.py), the oracle's tuples (prismpath/agent/policy.py) and the session fields
+(prismpath/reading/session_state.py). What each field means is said once here, in the words of the classifier's
 docstring, and where a value depends on something outside the rules (a host list, a zone file, a fixed number)
 the entry says where that lives.
 
@@ -24,11 +24,12 @@ from __future__ import annotations
 
 from typing import Any, Dict, NamedTuple, Optional, Tuple
 
-from prismpath.agent import control_list, session_state
+from prismpath.reading import control_list
+from prismpath.reading import session_state
 from prismpath.kernel.domain import ReadingDomain
 
 # The agent's reading domain: the values each classifier field takes (the field list at the top of
-# prismpath/agent/classifier.py) and the two session fields (prismpath/agent/session_state.py). The agent kind registers
+# prismpath/reading/classifier.py) and the two session fields (prismpath/reading/session_state.py). The agent kind registers
 # it (prismpath/agent/dist_kind.py), and the trust path asks the kind registry for it.
 AGENT_DOMAIN = ReadingDomain(
     name="agent",
@@ -83,14 +84,14 @@ def agent_domain(information_points=()) -> ReadingDomain:
 # The fields `compile_profile` projects a sandbox from. A policy without them cannot have its sandbox built.
 REQUIRED_FIELDS = ("path_scope", "command_class", "git_op")
 
-# The producers of the agent's reading. The classifier reads a call in two halves (prismpath/agent/classifier.py): the
+# The producers of the agent's reading. The classifier reads a call in two halves (prismpath/reading/classifier.py): the
 # syntactic half off the call's text, which the Lean model holds, and the disk half off the workspace as it is. The zone
 # information point answers through the classifier, and the session fields come from the session's own receipts.
 SYNTACTIC = "the classifier, from the call's text"
 DISK = "the classifier, from the workspace on the disk"
 ZONES = "the zone information point, asked by the classifier"
 HOOK = "the hook, from the protected files the zone information point names (prismpath/agent/zone_hold.py)"
-SESSION = "the session's own receipts (prismpath/agent/session_state.py)"
+SESSION = "the session's own receipts (prismpath/reading/session_state.py)"
 
 # How a field the policy defines reads when a reading lacks it. The classifier gives every field of every reading, so
 # a reading without one did not come from it, and the system boundary refuses it. A session field the decider did not
@@ -117,7 +118,7 @@ class ReadingField(NamedTuple):
         if self.kind == "bool":
             return (False, True)
         if self.kind == "int":
-            from prismpath.agent import classifier
+            from prismpath.reading import classifier
             return (classifier.CLASSIFIER_VERSION,)
         return tuple(KNOWN_CATEGORIES.get(self.name, ()))
 

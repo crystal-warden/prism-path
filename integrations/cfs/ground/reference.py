@@ -50,7 +50,7 @@ def reading_bytes(payload: bytes) -> bytes:
 
 
 def receipt_line(policy: Policy, idx: int, case: str, reading: int, payload: bytes) -> bytes:
-    """The core receipt for one decision, exactly as core_evidence.produce and agent.evidence write one."""
+    """The core receipt for one decision, exactly as core_evidence.produce and ledgers.evidence write one."""
     raw = reading_bytes(payload)
     receipt = {"format": core_evidence.RECEIPT_FORMAT, "idx": idx, "case": case, "reading": reading,
                "image_sha256": core_evidence.sha256_hex(policy.image), "reading_sha256": core_evidence.sha256_hex(raw),

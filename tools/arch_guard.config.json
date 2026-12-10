@@ -171,8 +171,6 @@
       "ports/target.py"
     ],
     "onion": [
-      "agent/evidence.py",
-      "agent/run.py",
       "distribution/__init__.py",
       "distribution/devbuild.py",
       "distribution/envelope.py",
@@ -264,12 +262,6 @@
     ],
     "reading": [
       "agent/classifier.py",
-      "agent/control_list.py",
-      "agent/controls.py",
-      "agent/fields.py",
-      "agent/mcp_map.py",
-      "agent/session_state.py",
-      "gateway/reading.py",
       "information/__init__.py",
       "information/catalog.py",
       "information/contextcloud.py",
@@ -279,7 +271,15 @@
       "information/indexstatement.py",
       "information/parsefacts.py",
       "information/projecttests.py",
-      "information/protectedfacts.py"
+      "information/protectedfacts.py",
+      "reading/__init__.py",
+      "reading/classifier.py",
+      "reading/control_list.py",
+      "reading/controls.py",
+      "reading/fields.py",
+      "reading/http_request.py",
+      "reading/mcp_map.py",
+      "reading/session_state.py"
     ],
     "adapter": [
       "agent/__init__.py",
@@ -574,12 +574,7 @@
       "agent/policy.py"
     ],
     "reading": [
-      "agent/classifier.py",
-      "agent/fields.py",
-      "agent/session_state.py",
-      "agent/mcp_map.py",
-      "agent/controls.py",
-      "gateway/reading.py"
+      "reading/"
     ],
     "evidence": [
       "ledgers/",

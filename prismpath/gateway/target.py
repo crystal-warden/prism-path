@@ -4,8 +4,8 @@
 
 The core accepts any image that is well formed. The gateway needs more, and until now it found out late: a policy whose
 fields are not the gateway reading's is refused when the home is made (`gateway init`, `Gateway.__init__`), and a rule
-that names a value the reading never gives decides nothing. Each check here is the gateway's own (prismpath/gateway/
-reading.py), run on the image the compiler just made, so the author learns it with the line it is about.
+that names a value the reading never gives decides nothing. Each check here is the gateway's own (prismpath/reading/
+http_request.py), run on the image the compiler just made, so the author learns it with the line it is about.
 
   fields          the seven fields of the reading, with `workload` and `agent` when the policy reads them, and no
                   other
@@ -25,13 +25,13 @@ from __future__ import annotations
 
 from typing import List, Tuple, Union
 
-from prismpath.gateway import reading
+from prismpath.reading import http_request
 
 Where = Union[None, str, int]       # a field name, a rule index, or the whole policy
 
-CLASSES = {"method_class": reading.METHOD_CLASSES, "body_class": reading.BODY_CLASSES,
-           "content_class": reading.CONTENT_CLASSES, "query": reading.QUERY_CLASSES, "grant": reading.GRANT_STATES}
-KINDS = {name: "category" for name in reading.ALL_FIELDS}
+CLASSES = {"method_class": http_request.METHOD_CLASSES, "body_class": http_request.BODY_CLASSES,
+           "content_class": http_request.CONTENT_CLASSES, "query": http_request.QUERY_CLASSES, "grant": http_request.GRANT_STATES}
+KINDS = {name: "category" for name in http_request.ALL_FIELDS}
 KINDS["http_reading_version"] = "int"
 
 
@@ -58,7 +58,7 @@ def check(image: bytes) -> List[Tuple[Where, str]]:
         elif text.split()[:1] != [KINDS[name]]:
             found.append((name, f"the gateway's reading gives {name} as a {KINDS[name]}, not a "
                                 f"{(text.split() or ['nothing'])[0]}"))
-    for name in reading.FIELDS:
+    for name in http_request.FIELDS:
         if name not in declared:
             found.append((None, f"the policy declares no {name} field, which every gateway policy reads"))
     version = declared.get("http_reading_version")
@@ -68,9 +68,9 @@ def check(image: bytes) -> List[Tuple[Where, str]]:
             low, high = int(options["min"]), int(options["max"])
         except (KeyError, ValueError):
             low = high = None
-        if low is None or not low <= reading.READING_VERSION <= high:
+        if low is None or not low <= http_request.READING_VERSION <= high:
             found.append(("http_reading_version", f"the gateway's reading carries http_reading_version "
-                                                  f"{reading.READING_VERSION}, which this definition does not hold"))
+                                                  f"{http_request.READING_VERSION}, which this definition does not hold"))
     rule_domain = domain()
     for index, rule in enumerate(doc["rules"]):
         outside = kdomain.outside_domain({"fields": declared, "rules": [rule]}, rule_domain)
@@ -86,9 +86,9 @@ def check(image: bytes) -> List[Tuple[Where, str]]:
         loaded = onion_home.policy_of("gateway", image)
     except (ValueError, onion_home.AgentError) as error:
         return [(None, f"the gateway cannot load this policy ({error})")]
-    if not reading.fields_ok(loaded.fields):
-        return [(None, f"the policy's fields {loaded.fields} are not the gateway reading's {sorted(reading.FIELDS)}, "
-                       f"with or without {' and '.join(reading.OPTIONAL)}")]
+    if not http_request.fields_ok(loaded.fields):
+        return [(None, f"the policy's fields {loaded.fields} are not the gateway reading's {sorted(http_request.FIELDS)}, "
+                       f"with or without {' and '.join(http_request.OPTIONAL)}")]
     return found
 
 

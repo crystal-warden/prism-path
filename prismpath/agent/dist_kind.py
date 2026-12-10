@@ -447,7 +447,7 @@ ROW = kinds.Target(needs=frozenset({"policy.core", "egress.hosts"}), decides=Tru
 
 def reading_domain():
     """The agent's reading domain, the values the classifier produces (`fields.AGENT_DOMAIN`)."""
-    from prismpath.agent import fields
+    from prismpath.reading import fields
     return fields.AGENT_DOMAIN
 
 
@@ -460,7 +460,7 @@ def policy(image: bytes):
 
 def domain_document() -> dict:
     """CL4, P4: the domain an agent PEP is built with, the values the classifier produces for each category."""
-    from prismpath.agent import fields
+    from prismpath.reading import fields
     return {"kind": "agent", "categories": {name: list(values) for name, values in fields.KNOWN_CATEGORIES.items()}}
 
 

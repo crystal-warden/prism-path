@@ -237,8 +237,8 @@ def test_the_layers_are_ranked_with_reading_between_the_onion_and_the_adapters()
 def test_the_real_reading_layer_holds_the_producers_and_no_pair_lets_the_agent_reach_information():
     config = json.loads((ROOT / "tools" / "arch_guard.config.json").read_text())
     reading = set(config["layers"]["reading"])
-    assert {"agent/classifier.py", "agent/fields.py", "agent/session_state.py", "agent/mcp_map.py", "agent/controls.py",
-            "gateway/reading.py"} <= reading
+    assert {"reading/classifier.py", "reading/fields.py", "reading/session_state.py", "reading/mcp_map.py", "reading/controls.py",
+            "reading/http_request.py"} <= reading
     assert {path for path in config["layers"]["adapter"] if path.startswith("information/")} == set()
     assert {path for path in reading if path.startswith("information/")} == {
         f"information/{path.name}" for path in (ROOT / "prismpath" / "information").glob("*.py")}

@@ -4,8 +4,8 @@
 
 A policy that reads an evidence field must be built with the information point that supplies it (`policy.points` of a
 manifest), or the compile refuses it with the line of the field. The classifier's own
-fields (prismpath/agent/fields.py) are not here, and no starter image declares one of these. The agent kind's reading
-domain is the classifier's fields plus the fields of the information points named (`prismpath.agent.fields.agent_domain`).
+fields (prismpath/reading/fields.py) are not here, and no starter image declares one of these. The agent kind's reading
+domain is the classifier's fields plus the fields of the information points named (`prismpath.reading.fields.agent_domain`).
 
 Each information point's fields, their closed value lists and their restrictive values are class attributes of the information point, so this
 catalog reads them without building one. A restrictive value is the value a field reads when its information point cannot
@@ -25,7 +25,7 @@ INFORMATION_POINTS: Mapping[str, Any] = {cls.name: cls for cls in (ParseFacts, P
 
 
 # How an evidence field reads when a reading lacks it: the agent kind's reading domain gives it the restrictive value
-# (`prismpath.agent.fields.agent_domain`, its `defaults`), so absence never reads better than an answer would.
+# (`prismpath.reading.fields.agent_domain`, its `defaults`), so absence never reads better than an answer would.
 ABSENT_RESTRICTIVE = "read as its restrictive value"
 
 

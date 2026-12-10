@@ -10,6 +10,7 @@ that needs it, and this module checks the list against the tree. Dependency free
 import importlib
 import json
 import os
+import re
 import warnings
 
 try:                                              # run as a script (tools/ on the path) or imported as a package
@@ -45,6 +46,12 @@ def import_without_warning(dotted):
         return importlib.import_module(dotted)
 
 
+def imports_module(text, dotted):
+    """Whether a file names a module by its dotted path or imports it by name from its package."""
+    package, leaf = dotted.rsplit(".", 1)
+    return dotted in text or re.search(rf"from {re.escape(package)} import[^\n]*\b{re.escape(leaf)}\b", text) is not None
+
+
 def listed_alias_problems(root, config, vocabulary, table, importer=import_without_warning):
     """Problems of the listed aliases: one that is not an alias in the tree, one whose certified importer is not a
     certified file that names it, and one that is not the same object as its target."""
@@ -61,7 +68,7 @@ def listed_alias_problems(root, config, vocabulary, table, importer=import_witho
             problems.append(f"{old}: {importer_file} is not under a certified path, so it is no reason to keep an alias")
         try:
             with open(os.path.join(root, importer_file), encoding="utf-8") as handle:
-                names_it = old in handle.read()
+                names_it = imports_module(handle.read(), old)
         except OSError:
             names_it = False
         if not names_it:
@@ -75,13 +82,11 @@ def listed_alias_problems(root, config, vocabulary, table, importer=import_witho
 
 
 def unlisted_alias_problems(root, config, table):
-    """An alias module in the tree that the table does not list, and a first party alias entry that is not one."""
+    """An alias module in the tree that the table does not list."""
     listed = {module_file(entry["old"]) for entry in table["aliases"] if entry.get("old", "").startswith("prismpath.")}
-    pending = set(table["first_party_aliases_not_yet_removed"])
     present = set(alias_files(root, config))
     problems = [f"{path} is an alias module that no certified file needs; update its importers and delete it, or list it with its "
-                f"certified importer in {TABLE_FILE}" for path in sorted(present - listed - pending)]
-    problems += [f"{path} is listed as a first party alias and is not one; remove it from {TABLE_FILE}" for path in sorted(pending - present)]
+                f"certified importer in {TABLE_FILE}" for path in sorted(present - listed)]
     return problems
 
 

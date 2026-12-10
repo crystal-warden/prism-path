@@ -79,7 +79,7 @@ DEFAULT = Terms()
 def implied_information_points(image: bytes) -> Tuple[str, ...]:
     """The information points whose evidence fields `image` declares, sorted. A field that is neither the classifier's
     nor an information point's names no information point here; the image's own checks refuse it."""
-    from prismpath.agent import fields as agent_fields
+    from prismpath.reading import fields as agent_fields
     from prismpath.kernel import canon2
     declared = canon2.loads(_bare(image))["fields"]
     known = agent_fields.by_name()

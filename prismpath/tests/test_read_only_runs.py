@@ -27,7 +27,8 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import claude_code, classifier
+from prismpath.agent import claude_code
+from prismpath.reading import classifier
 from prismpath.agent.policy import Policy
 
 HERE = Path(__file__).parent

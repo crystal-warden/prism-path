@@ -3,7 +3,7 @@
 """Each field of the agent's reading is declared once, and the tables in SPEC.md and the Dictionary are written from
 the declarations.
 
-The classifier's and the session's fields are declared in prismpath/agent/fields.py, and each information point
+The classifier's and the session's fields are declared in prismpath/reading/fields.py, and each information point
 declares its own evidence fields, which prismpath/information/catalog.py gathers. A declaration says the values, the
 meaning, the producer, the restrictive value, how absence reads and the classifier version the field entered at.
 tools/gen_reading_fields.py writes the table of every field into the two documents, and the first test here fails
@@ -12,7 +12,10 @@ import importlib.util
 
 import pytest
 
-from prismpath.agent import classifier, fields, profile, session_state
+from prismpath.agent import profile
+from prismpath.reading import classifier
+from prismpath.reading import fields
+from prismpath.reading import session_state
 from prismpath.information import catalog
 from prismpath.tests._repo import REPO_ROOT
 

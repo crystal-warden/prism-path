@@ -4,7 +4,7 @@
 
 The classifier's docstring lists each field and its values, `fields.KNOWN_CATEGORIES` is the reading domain a
 policy is loaded against, the oracle's tuples in prismpath/agent/policy.py walk the same values, the session fields
-are in prismpath/agent/session_state.py, and prismpath/agent/fields.py is the reference the guide's table is
+are in prismpath/reading/session_state.py, and prismpath/reading/fields.py is the reference the guide's table is
 generated from (tools/gen_rules_reference.py). The cause table of the guide is the registry's routing class.
 """
 import importlib.util
@@ -16,7 +16,10 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import classifier, fields, policy, profile, session_state
+from prismpath.agent import policy, profile
+from prismpath.reading import classifier
+from prismpath.reading import fields
+from prismpath.reading import session_state
 from prismpath.kernel import causes
 from prismpath.kernel import policy_source as ps
 

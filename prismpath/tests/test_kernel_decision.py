@@ -18,8 +18,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from prismpath.agent import policy as agent_policy, profile, session_state  # noqa: E402
-from prismpath.agent import fields as agent_fields
+from prismpath.agent import policy as agent_policy, profile  # noqa: E402
+from prismpath.reading import session_state  # noqa: E402
+from prismpath.reading import fields as agent_fields
 from prismpath.kernel import canon2, decision, domain  # noqa: E402
 
 PACKAGE = Path(decision.__file__).resolve().parents[1]

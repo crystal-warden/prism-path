@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""State across calls (prismpath/agent/session_state.py, the `session` starter, causes 133 and 134).
+"""State across calls (prismpath/reading/session_state.py, the `session` starter, causes 133 and 134).
 
 What a session already did enters a decision as two reading fields computed from the session's own journal. These tests hold
 the derivation (a pure function of the journal lines), the fail safe (a history that cannot be read is the most restrictive
@@ -18,7 +18,10 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import claude_code, classifier, commands, decide, run as run_module, sandbox_hook, session_state, zones  # noqa: E402
+from prismpath.agent import claude_code, commands, decide, sandbox_hook, zones  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
+from prismpath.ledgers import run_store as run_module  # noqa: E402
+from prismpath.reading import session_state  # noqa: E402
 from prismpath.agent.policy import STARTERS, Policy, starter_path  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
 

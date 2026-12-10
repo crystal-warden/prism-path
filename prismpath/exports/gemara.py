@@ -80,7 +80,7 @@ AUTHOR_TYPE = "Software"
 
 # The fields each information point supplies, read from the point's own declaration (prismpath/information/catalog.py)
 # so a field a point gains is seen here without a second list to change. The zone point's fields include the two the
-# classifier also declares (`zone_reach`, `zone_contract`), which a test holds to prismpath/agent/fields.py.
+# classifier also declares (`zone_reach`, `zone_contract`), which a test holds to prismpath/reading/fields.py.
 INFORMATION_POINT_FIELDS: Mapping[str, Tuple[str, ...]] = {
     name: tuple(cls.fields) for name, cls in catalog.INFORMATION_POINTS.items()}
 CONTEXTCLOUD_FIELDS = INFORMATION_POINT_FIELDS[ContextCloudZones.name]
@@ -1129,7 +1129,7 @@ def record_from_dict(
 # ------------------------------------------------------------------ information point assessments
 
 #: the reading of a call that changes files, as the agent's classifier asks its zone information point about one
-#: (prismpath/agent/classifier.py `zone_reach`); a test holds the two to the same answer
+#: (prismpath/reading/classifier.py `zone_reach`); a test holds the two to the same answer
 FILE_CHANGING_TOOLS = ("write_file", "delete_path")
 
 
@@ -1165,7 +1165,7 @@ def _extract_information_point_assessments(rec: DecisionRecord) -> List[Informat
         )
         steps = []
         if reach is not None:
-            steps.append("prismpath.agent.classifier:zone_reach")
+            steps.append("prismpath.reading.classifier:zone_reach")
         if rec.zone is not None:
             steps.append("prismpath.distribution.floor:ask")
         if asked:
@@ -1201,7 +1201,7 @@ def _extract_information_point_assessments(rec: DecisionRecord) -> List[Informat
             res = "Unknown"
             msg = f"Zone information point reported unrecognized zone_reach={reach!r}."
         if not steps:
-            steps.append("prismpath.agent.classifier:zone_reach")
+            steps.append("prismpath.reading.classifier:zone_reach")
         contract = zone_fields.get("zone_contract")
         if contract == "breaks" and res in ("Passed", "Not Applicable"):
             res = "Needs Review"

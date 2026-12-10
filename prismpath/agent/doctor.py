@@ -355,7 +355,8 @@ def _check_dry_run(home: Path, project: Path, interpreter: Optional[str], budget
 
 # -------------------------------------------------------------------------------------------- runs
 def _check_runs(home: Path, now: float) -> Dict[str, Any]:
-    from prismpath.agent import run as runmod, session_state
+    from prismpath.ledgers import run_store as runmod
+    from prismpath.reading import session_state
     store = runmod.RunStore(home / RUNS_DIR, fold=session_state.FOLD)
     try:
         runs = store.runs()

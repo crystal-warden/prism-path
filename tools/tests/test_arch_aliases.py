@@ -27,7 +27,7 @@ def small_tree(tmp_path, alias_source=ALIAS, importer_text="import prismpath.old
 def row(**changes):
     entry = {"old": "prismpath.old_core", "new": "prismpath.kernel.core", "certified_importer": "prismpath-hw/uses_it.py"}
     entry.update(changes)
-    return {"aliases": [entry], "first_party_aliases_not_yet_removed": []}
+    return {"aliases": [entry]}
 
 
 def same_object(dotted):
@@ -53,7 +53,7 @@ def test_a_listed_alias_with_a_certified_importer_passes(tmp_path):
 
 
 def test_an_alias_the_table_does_not_list_fails(tmp_path):
-    problems = check(tmp_path, {"aliases": [], "first_party_aliases_not_yet_removed": []})
+    problems = check(tmp_path, {"aliases": []})
     assert problems == [f"old_core.py is an alias module that no certified file needs; update its importers and delete it, "
                         f"or list it with its certified importer in {arch_aliases.TABLE_FILE}"]
 
@@ -74,14 +74,8 @@ def test_a_listed_alias_that_is_gone_or_is_no_alias_fails(tmp_path):
     assert any("is listed and is not an alias module" in problem for problem in problems)
 
 
-def test_a_first_party_alias_entry_that_stopped_being_an_alias_fails(tmp_path):
-    table = {"aliases": row()["aliases"], "first_party_aliases_not_yet_removed": ["kernel/core.py"]}
-    assert any("is listed as a first party alias and is not one" in problem for problem in check(tmp_path, table))
-
-
-def test_the_two_first_party_aliases_still_import_as_the_module_they_name():
-    table = arch_aliases.load_table(str(ROOT))
-    assert table["first_party_aliases_not_yet_removed"]
-    for old_file in table["first_party_aliases_not_yet_removed"]:
-        old = arch_aliases.import_without_warning("prismpath." + old_file[:-len(".py")].replace("/", "."))
-        assert old.__name__ != "prismpath." + old_file[:-len(".py")].replace("/", ".")
+def test_an_importer_that_names_the_module_through_its_package_counts(tmp_path):
+    problems = check(tmp_path, row(), importer_text="from prismpath import old_core\n")
+    assert problems == []
+    assert arch_aliases.imports_module("from prismpath.agent import zones, classifier  # noqa\n", "prismpath.agent.classifier")
+    assert not arch_aliases.imports_module("from prismpath.agent import classifier_x\n", "prismpath.agent.classifier")

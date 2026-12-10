@@ -28,7 +28,8 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import classifier, commands, launcher  # noqa: E402
+from prismpath.agent import commands, launcher  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
 from prismpath.kernel import causes  # noqa: E402
 from prismpath.onion import home as onion_home  # noqa: E402
 

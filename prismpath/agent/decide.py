@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from prismpath.agent import dist_kind  # noqa: F401 - registers the agent kind for every reader of a home
 from prismpath.onion import home as onion_home
+from prismpath.reading import session_state
 from prismpath.onion.home import (RUNS_DIR, AgentError, Committed, config_dir, hook_code_paths,  # noqa: F401
                                   load_distributed)
 
@@ -42,7 +43,7 @@ def load_checked(home: Path):
     present and read, the instance key is not the authority key, and the policy's attestation verifies under
     the authority key (`home.load_checked`). Raises with the reason otherwise; the hook answers that reason with a
     deny. A home that follows a stream reads its committed release instead (`load_distributed`)."""
-    from prismpath.agent import session_state
+    from prismpath.reading import session_state
     from prismpath.agent import manifest_home
     policy = onion_home.load_checked(home)
     try:
@@ -148,7 +149,7 @@ def floor_session(session: str) -> str:
 def floor_run(home: Path, session: str, runs: Optional[Path] = None):
     """The run of the action floor's decisions in `session`, under the floor's own image, so each receipt replays
     under the set that made it (RC1, RC4): one session is decided by one policy."""
-    from prismpath.agent import session_state
+    from prismpath.reading import session_state
     from prismpath.agent import dist_kind as agent_home
     image = agent_home.floor_image(home)
     if image is None:
@@ -178,7 +179,8 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
     of the policy in force (`policy_image`, or none when no release or fallback decides, which reads `unknown`), and
     `zone_name` beside `zone_reach` (`classifier.zone_of`). `session`, the asking session, is named on the floor's
     receipt with the reading's tool. Returns (decision, reading bytes, the floor's answer)."""
-    from prismpath.agent import claude_code, classifier, zones as zone_module
+    from prismpath.agent import claude_code, zones as zone_module
+    from prismpath.reading import classifier
     from prismpath.information import fixed as fixed_points
     from prismpath.agent.policy import Decision, Policy
     from prismpath.agent import dist_kind as agent_home
@@ -225,7 +227,7 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
 
 def _runtime_control_paths(home: Path, workspace: str) -> Tuple[str, ...]:
     """The PrismPath home and any hook code path sitting inside `workspace`, as sandbox control paths."""
-    from prismpath.agent import controls as controls_module
+    from prismpath.reading import controls as controls_module
     ws = Path(workspace)
     out: List[str] = []
     home_control = str(home).rstrip("/") + "/"
@@ -320,7 +322,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
                                              held=hold.held if hold is not None else ()) if profile is not None else None
         return claude_code.fill_receipt(claude_code.hook_answer(decision, updated),
                                         f"floor receipt {answered['receipt_sha256']}"), None
-    from prismpath.agent import run as run_module
+    from prismpath.ledgers import run_store as run_module
     from prismpath.onion.governor import Governor, Proposal
     outcome = Governor(None, run).govern(lambda _state: Proposal(raw, decision, run_module.Extras(
         sandbox_profile=profile.hash() if profile is not None else None,
@@ -416,8 +418,8 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
         mismatch = classifier_mismatch(policy)
         if mismatch:
             raise AgentError(mismatch)          # a deny with the hook-error cause and the fix, not a bare cause 37
-        from prismpath.agent import run as run_module, session_state, zones as zone_module
-        from prismpath.agent import sandbox_hook, zone_hold
+        from prismpath.agent import sandbox_hook, zone_hold, zones as zone_module
+        from prismpath.ledgers import run_store as run_module
         from prismpath.onion.governor import Governor, Proposal
         # A policy that reads the session's history decides against the receipts the session holds when the decision
         # is made, and the append names that count: a receipt appended meanwhile (a parallel tool call) means the
@@ -525,5 +527,5 @@ def hook_within(raw: bytes, deadline_s: Optional[float] = None, decide=None) -> 
 
 
 def _run_dir(session: str) -> str:
-    from prismpath.agent.run import run_dir_name
+    from prismpath.ledgers.run_store import run_dir_name
     return run_dir_name(session)

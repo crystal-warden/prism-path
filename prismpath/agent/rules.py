@@ -24,7 +24,7 @@ A receipt carries no time of its own, so the time of a hit is the time of its ru
 statement of a sealed run, else the modification time of its journal (the last receipt appended). It can be
 later than the hit itself. `--since` keeps the runs whose time is at or after it.
 
-Outcomes. What became of each receipt is read from the run's `outcomes.jsonl` (prismpath/agent/run.py), after
+Outcomes. What became of each receipt is read from the run's `outcomes.jsonl` (prismpath/ledgers/run_store.py), after
 `verify` has checked its chain and binding. Per rule the report adds `allowed_ran` and `allowed_no_outcome` for a
 rule that allows, `asked_approved` (the person said yes and the call ran), `asked_failed` (it was started and failed or was
 interrupted, so it was not a call that ran) and `asked_no_outcome` (declined, or approved and never ran, which cannot
@@ -35,7 +35,7 @@ are records, never decisions: nothing here changes a rule, a policy or a verdict
 Unreachable. A rule is unreachable when no reading in the reading domain makes it the first rule that holds.
 The domain is every combination of values of the policy's fields: a bool is true or false, an int is its min
 to max range (up to 64 values), and a category is one of the values the classifier produces
-(`prismpath.agent.classifier`, listed in the agent's reading domain, `prismpath.agent.fields.AGENT_DOMAIN`). The combinations include ones the classifier never
+(`prismpath.reading.classifier`, listed in the agent's reading domain, `prismpath.reading.fields.AGENT_DOMAIN`). The combinations include ones the classifier never
 produces together, so a rule that only an impossible combination reaches is not reported (the finding is
 conservative). A field with no finite domain (a category the classifier does not produce, a fixed point
 number, an int with a wide range) is not enumerated: the rules that read it are reported as not checked, and
@@ -139,8 +139,8 @@ def _run_time(directory: Path, seal: str) -> float:
 
 def _read_runs(home: Path, policy, since: Optional[datetime]) -> Dict[str, Any]:
     """Count the receipts of every run that verifies, on scratch copies. Returns the tallies."""
-    from prismpath.agent import session_state
-    from prismpath.agent.run import IMAGE, JOURNAL, RunStore
+    from prismpath.reading import session_state
+    from prismpath.ledgers.run_store import IMAGE, JOURNAL, RunStore
     from prismpath.kernel import canon2
     from prismpath.ledgers import journal_reader
     tally: Dict[str, Any] = {"hits": {}, "last": {}, "core": {}, "core_last": {}, "counted": 0, "not_verified": 0,
@@ -155,7 +155,7 @@ def _read_runs(home: Path, policy, since: Optional[datetime]) -> Dict[str, Any]:
                 continue
             copy = scratch / str(n)
             shutil.copytree(run.dir, copy)
-            from prismpath.agent.run import Run
+            from prismpath.ledgers.run_store import Run
             work = Run(copy, run.session, session_state.FOLD)
             try:
                 summary = work.summary()
@@ -244,7 +244,7 @@ def _count_lines(path: Path) -> int:
 def _domain(name: str, text: str):
     """The finite list of values of a field from its definition text, or None when it has no finite domain (the
     kernel's walk, `prismpath.kernel.domain`, over the agent's domain)."""
-    from prismpath.agent.fields import AGENT_DOMAIN
+    from prismpath.reading.fields import AGENT_DOMAIN
     from prismpath.kernel import domain
     try:
         return domain.field_values(name, text, AGENT_DOMAIN)
@@ -255,7 +255,7 @@ def _domain(name: str, text: str):
 def unreachable(policy) -> Dict[str, Any]:
     """Which rules no reading can reach, by deciding every reading of the finite domain through the reference."""
     from prismpath.kernel import predicates
-    from prismpath.agent.fields import AGENT_DOMAIN
+    from prismpath.reading.fields import AGENT_DOMAIN
     from prismpath.kernel.domain import names_read
     doc = policy.doc
     fields = doc["fields"]

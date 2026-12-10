@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
-from prismpath.agent import classifier
+from prismpath.reading import classifier
 
 ROOT_CONTROL_NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 _COMMONDIR_PLACEHOLDERS = (b".\n", b"../..\n")

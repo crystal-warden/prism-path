@@ -54,7 +54,7 @@ import itertools
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple, Union
 
-from prismpath.agent.fields import AGENT_DOMAIN, KNOWN_CATEGORIES, REQUIRED_FIELDS, agent_domain
+from prismpath.reading.fields import AGENT_DOMAIN, KNOWN_CATEGORIES, REQUIRED_FIELDS, agent_domain
 from prismpath.kernel import canon2
 from prismpath.kernel import domain as _kernel_domain
 from prismpath.kernel.decision import kind_of  # noqa: F401 - the kind `Policy.decide` gives a reading, for the widening walk

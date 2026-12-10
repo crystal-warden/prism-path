@@ -19,7 +19,9 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import claude_code, classifier, commands, decide, session_state, zones
+from prismpath.agent import claude_code, commands, decide, zones
+from prismpath.reading import classifier
+from prismpath.reading import session_state
 from prismpath.information import fixed as fixed_points
 from prismpath.agent.policy import STARTERS, Policy, starter_path
 
@@ -1247,7 +1249,7 @@ def test_cached_disagreement_keeps_counts_and_edges(world):
 
 
 def test_disagreeing_engine_and_edge_reach_the_receipt_journal(world, home, image, monkeypatch, tmp_path):
-    from prismpath.agent import run as run_module
+    from prismpath.ledgers import run_store as run_module
     from prismpath.kernel import canon2
     monkeypatch.setenv("HOME", str(tmp_path / "userhome"))
     monkeypatch.setattr(commands, "config_dir", lambda env=None: home)

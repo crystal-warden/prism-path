@@ -2,7 +2,7 @@
 
 *Specification of the in-toto Statement v1 and DSSE v1.0 envelope produced and verified by
 `prismpath/ledgers/intoto.py` for a sealed core run (`prismpath/ledgers/core_evidence.py`,
-`prismpath/agent/evidence.py`, `prismpath/agent/run.py`).*
+`prismpath/ledgers/evidence.py`, `prismpath/ledgers/run_store.py`).*
 
 ## 1. Envelope and Pre-Authentication Encoding (PAE)
 

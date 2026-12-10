@@ -230,7 +230,7 @@ def test_default_policy_differs_from_rules_only_in_unreadable_and_shell_mutation
     default = claude_code.load_default_policy()
     names = {"ask": 124}
     for call in ({"tool": "unknown", "args": {}}, {"tool": "run_command", "args": {"argv": ["mytool"]}}):
-        from prismpath.agent import classifier
+        from prismpath.reading import classifier
         raw = classifier.classify(call, classifier.Config.for_workspace(world["ws"]))
         assert rules.decide(rules.reading_bytes(raw)).cause_code == 104
         got = default.decide(default.reading_bytes(raw))
@@ -239,7 +239,7 @@ def test_default_policy_differs_from_rules_only_in_unreadable_and_shell_mutation
     # everything else decides the same under both
     for case in FIXTURES:
         hook_call = claude_code.hook_call(_hook_input(case, world), _env(case, world))
-        from prismpath.agent import classifier
+        from prismpath.reading import classifier
         raw = classifier.classify(hook_call.call, classifier.Config.for_workspace(hook_call.workspace))
         a, b = rules.decide(rules.reading_bytes(raw)), default.decide(default.reading_bytes(raw))
         if raw["command_class"] == "mutating" and raw["path_scope"] != "unknown":

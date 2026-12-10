@@ -18,7 +18,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pytest
 
-from prismpath.agent import classifier, policy as agent_policy, zones
+from prismpath.agent import policy as agent_policy, zones
+from prismpath.reading import classifier
 from prismpath.distribution import floor
 from prismpath.exports import gemara
 from prismpath.information import fixed as fixed_points

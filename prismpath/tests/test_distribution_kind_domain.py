@@ -14,7 +14,7 @@ pytest.importorskip("cryptography")
 
 from prismpath import canon  # noqa: E402
 from prismpath.agent import commands, profile  # noqa: E402
-from prismpath.agent import fields as agent_fields
+from prismpath.reading import fields as agent_fields
 from prismpath.distribution import envelope as env  # noqa: E402
 from prismpath.distribution import install, kinds, manifest_cli, seal as sealing, state_record  # noqa: E402
 from prismpath.distribution.controller import Controller  # noqa: E402

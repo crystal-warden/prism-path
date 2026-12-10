@@ -20,7 +20,8 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import claude_code, classifier, commands, zones
+from prismpath.agent import claude_code, commands, zones
+from prismpath.reading import classifier
 from prismpath.agent.policy import Policy, starter_path
 from prismpath.distribution import kinds
 from prismpath.information import contracts as contract_rules

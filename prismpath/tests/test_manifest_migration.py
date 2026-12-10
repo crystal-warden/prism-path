@@ -17,9 +17,10 @@ import pytest
 pytest.importorskip("cryptography")
 
 from prismpath import canon, kinds_builtin  # noqa: E402
-from prismpath.agent import classifier, claude_code, commands, dist_kind, manifest_home, zones  # noqa: E402
+from prismpath.agent import claude_code, commands, dist_kind, manifest_home, zones  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
 from prismpath.information import fixed as fixed_points
-from prismpath.agent import run as run_module  # noqa: E402
+from prismpath.ledgers import run_store as run_module  # noqa: E402
 from prismpath.agent.policy import Policy, STARTERS  # noqa: E402
 from prismpath.distribution import kinds, manifest_cli, seal  # noqa: E402
 from prismpath.distribution.kinds import Refused  # noqa: E402
@@ -948,8 +949,9 @@ def test_no_producer_gives_a_reading_the_never_produced_rows_exclude(tmp_path):
     import os
     import random
     from types import SimpleNamespace
-    from prismpath.agent import egress_policy, mcp_map, profile
-    from prismpath.agent import fields as agent_fields
+    from prismpath.agent import egress_policy, profile
+    from prismpath.reading import mcp_map
+    from prismpath.reading import fields as agent_fields
     rng = random.Random(20261128)
     rows = agent_fields.AGENT_DOMAIN.unproduced
     ws = str(tmp_path)
