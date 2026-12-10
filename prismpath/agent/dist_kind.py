@@ -57,10 +57,11 @@ class AgentHomeAdapter(Adapter):
     """The adapter of one agent home at `home`. `home` is also the directory K2 looks in for an authority key."""
     kind = "agent"
 
-    def __init__(self, home, *, end_session=None):
+    def __init__(self, home, *, end_session=None, kill_session=None):
         self.home = str(home)
         self.running = None
         self.end_session = end_session or end_process
+        self.kill_session = kill_session
         self.tries: Dict[int, int] = {}                # withdrawals each session has been asked to end in
 
     def check(self, artifact: str, body: bytes, staged: Mapping[str, Tuple[Any, bytes]]) -> Optional[str]:
@@ -111,6 +112,27 @@ class AgentHomeAdapter(Adapter):
         finds the fallback set (`pep.read_committed_release`)."""
         self.deactivate(cause)
         self.running = fallback.policy_sha256
+
+    def reset(self, fallback, cause: str, *, floor=None) -> None:
+        """Force kill every remaining sandboxed session so the hook decides under the action floor and fallback."""
+        remaining = []
+        for pid in sessions(self.home):
+            identity = session_identity(self.home, pid)
+            if self.kill_session is not None:
+                killed = self.kill_session(pid, identity)
+            elif self.end_session is end_process:
+                killed = kill_process(pid, identity)
+            else:
+                killed = self.end_session(pid, identity, max(self.tries.get(pid, 0), 1))
+            if killed:
+                self.tries.pop(pid, None)
+                forget_session(self.home, pid)
+            else:
+                self.tries[pid] = max(self.tries.get(pid, 0), 1) + 1
+                remaining.append(pid)
+        if remaining:
+            raise SessionsRunning(f"{len(remaining)} sandboxed session(s) could not be killed: {remaining}")
+        self.running = fallback.policy_sha256 if fallback is not None else None
 
 
 class SessionsRunning(RuntimeError):
@@ -193,6 +215,11 @@ def sessions(home) -> list:
     except OSError:
         return []
     return sorted(int(name[:-5]) for name in names if name.endswith(".json") and name[:-5].isdigit())
+
+
+def kill_process(pid: int, identity: Optional[Tuple[str, int]]) -> bool:
+    """Force kill a verified sandboxed session process group immediately without a terminate grace pass."""
+    return end_process(pid, identity, 1)
 
 
 def end_process(pid: int, identity: Optional[Tuple[str, int]], tries: int) -> bool:

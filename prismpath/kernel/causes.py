@@ -219,7 +219,10 @@ REGISTRY: Tuple[Tuple[int, str, str, str], ...] = (
     (173, "dist:bounds-missing",         "state",     "a release refused at staging, at commit or at a rollback because the enforcement point does not hold both an installed action floor and an installed ceiling, or only a ceiling where its layout labels no command field, a fallback policy refused because it holds no ceiling, and the cause its heartbeat carries until it has held both; a policy cannot be checked as inside its bounds without both"),
     (174, "agent:zone-contract-asked",   "routing",   "an agent call that would change a file and would break a contract statement the owner signed in the zone file beside the protected names and Context Cloud found to hold (zone_contract breaks), or whose effect on one the zone information point cannot read (zone_contract unknown), with none of the earlier refusals holding, under every starter policy; escalated and not run"),
     (171, "dist:floor-unable",           "state",     "a matched action floor rule that could not answer because an independent field was absent or stale, its rate was spent with no escalation, its save failed, zone_reach was unknown, the runtime did not hold the action floor, or its escalation closed unanswered, and the controller finding for it"),
+    (172, "dist:reconcile-timeout",      "state",     "a reconciling enforcement point passed its reconcile deadline, lapsed its held release and ran its kind's reset into contained, and the controller finding while status 4 lasts"),
 )
+
+DIST_RECONCILE_TIMEOUT = 172
 
 CODES: Dict[int, Tuple[str, str, str]] = {cause_code: (canonical_name, class_name, description)
                                           for cause_code, canonical_name, class_name, description in REGISTRY}

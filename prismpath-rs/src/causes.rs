@@ -11,7 +11,7 @@
 pub const CAUSE_NONE: u8 = 0;
 
 /// `registry_sha256()` of the Python registry when this file was generated.
-pub const REGISTRY_SHA256: &str = "01b36f84a373ac99eaa119ee3bae10eb6ed0adf1df68a754b8893534142b8848";
+pub const REGISTRY_SHA256: &str = "30b7a3c5c918b87a74e124ca1af4557e3307c28d618cab105088f1e9f3716440";
 
 /// The cause class, the semantic axis of the registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,6 +323,8 @@ pub const DIST_BOUNDS_MISSING: u8 = 173;
 pub const AGENT_ZONE_CONTRACT_ASKED: u8 = 174;
 /// `dist:floor-unable`
 pub const DIST_FLOOR_UNABLE: u8 = 171;
+/// `dist:reconcile-timeout`
+pub const DIST_RECONCILE_TIMEOUT: u8 = 172;
 
 /// Every registered cause, in registry order.
 pub const REGISTRY: &[Cause] = &[
@@ -465,6 +467,7 @@ pub const REGISTRY: &[Cause] = &[
     Cause { code: 173, name: "dist:bounds-missing", class: CauseClass::State, description: "a release refused at staging, at commit or at a rollback because the enforcement point does not hold both an installed action floor and an installed ceiling, or only a ceiling where its layout labels no command field, a fallback policy refused because it holds no ceiling, and the cause its heartbeat carries until it has held both; a policy cannot be checked as inside its bounds without both" },
     Cause { code: 174, name: "agent:zone-contract-asked", class: CauseClass::Routing, description: "an agent call that would change a file and would break a contract statement the owner signed in the zone file beside the protected names and Context Cloud found to hold (zone_contract breaks), or whose effect on one the zone information point cannot read (zone_contract unknown), with none of the earlier refusals holding, under every starter policy; escalated and not run" },
     Cause { code: 171, name: "dist:floor-unable", class: CauseClass::State, description: "a matched action floor rule that could not answer because an independent field was absent or stale, its rate was spent with no escalation, its save failed, zone_reach was unknown, the runtime did not hold the action floor, or its escalation closed unanswered, and the controller finding for it" },
+    Cause { code: 172, name: "dist:reconcile-timeout", class: CauseClass::State, description: "a reconciling enforcement point passed its reconcile deadline, lapsed its held release and ran its kind's reset into contained, and the controller finding while status 4 lasts" },
 ];
 
 /// The engine's stop vocabulary mapped onto the registry; `terminal` and `waiting` are clean and have no cause.

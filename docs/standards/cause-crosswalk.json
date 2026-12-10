@@ -3644,6 +3644,27 @@
     "none": "An internal enforcement point state transition recording that an action floor rule matched and could not answer, not an enforcement of an SP 800-53 control."
    }
   },
+  "172": {
+   "name": "dist:reconcile-timeout",
+   "class": "state",
+   "kind": "internal",
+   "owasp_asi": {
+    "ids": [],
+    "none": "An enforcement point reconciling past its action floor deadline that lapsed its held release and ran its runtime reset into containment. It records a fail closed runtime lifecycle state, not a weakness or an attack."
+   },
+   "mitre_atlas": {
+    "ids": [],
+    "none": "An enforcement point reconciling past its action floor deadline that lapsed its held release and ran its runtime reset into containment. It records a fail closed runtime lifecycle state, not a weakness or an attack."
+   },
+   "cwe": {
+    "ids": [],
+    "none": "An enforcement point reconciling past its action floor deadline that lapsed its held release and ran its runtime reset into containment. It records a fail closed runtime lifecycle state, not a weakness or an attack."
+   },
+   "nist_800_53_r5": {
+    "ids": [],
+    "none": "An internal enforcement point lifecycle transition recording reconcile timeout containment and its controller finding, not an enforcement of an SP 800-53 control."
+   }
+  },
   "173": {
    "name": "dist:bounds-missing",
    "class": "state",
