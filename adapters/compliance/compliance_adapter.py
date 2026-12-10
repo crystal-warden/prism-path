@@ -4,7 +4,7 @@
 """Compliance adapter (#2) — the domain code behind PrismPath's ports for NIST 800-171 assessment.
 
 NO compliance vocabulary lives in the core engine; it lives HERE, behind the ports (ADAPTER_CONTRACT.md).
-Built on the **Connector SDK** (`prismpath.connector.BaseConnector` — the six hexagonal ports;
+Built on the **Connector SDK** (`prismpath.workers.connector.BaseConnector` — the six hexagonal ports;
 `ComplianceConnector` below), with the module-level functions kept as the stable API exactly like
 the SOC adapter's migration. The Attestation port REUSES the core `ledger_airgap` (#53) through
 the SDK — proving it is shared core, not re-implemented.

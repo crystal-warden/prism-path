@@ -11,10 +11,10 @@ tracks whatever sprint SWARM_PROJ points at:
                       the repeated GOAL/ARCH/BLUEPRINT boilerplate folded away.
   GET /interactions   JSON feed backing the lens (status summary + recent interaction events).
 
-Interaction events are written by prismpath/interactions.py at the three model tap points
+Interaction events are written by prismpath/ledgers/interactions.py at the three model tap points
 (served chat, swarm dispatch, cecli) to  $SWARM_PROJ/interactions.jsonl.
 
-Run:  SWARM_PROJ=/tmp/demo python -u prismpath/swarm_exporter.py   # binds 0.0.0.0:9108
+Run:  SWARM_PROJ=/tmp/demo python -u prismpath/orchestration/swarm_exporter.py   # binds 0.0.0.0:9108
 """
 import glob
 import html

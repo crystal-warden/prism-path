@@ -2,8 +2,8 @@
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
 //! durable.rs: durable execution + attestation manifests, feature `durable`.
 //!
-//! Faithful port of the runtime-relevant parts of `prismpath/checkpoint.py` and
-//! `prismpath/ledger_airgap.py`:
+//! Faithful port of the runtime-relevant parts of `prismpath/ledgers/checkpoint.py` and
+//! `prismpath/ledgers/ledger_airgap.py`:
 //!
 //!   * the JSON checkpoint: `run_durable` persists a sidecar at every step (atomic
 //!     write-then-rename), `resume` re-parses the READ-ONLY `.md` and re-enters the engine at the

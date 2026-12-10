@@ -2,8 +2,8 @@
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
 //! prismpath-hotswap-rs — the secure policy hot-swap, natively.
 //!
-//! Faithful port of `prismpath/policy_pack.py` (Authorized + Envelope-bounded gates) and
-//! `prismpath/policy_host.py` (Attested + Audited-and-atomic host), per
+//! Faithful port of `prismpath/hotswap/policy_pack.py` (Authorized + Envelope-bounded gates) and
+//! `prismpath/hotswap/policy_host.py` (Attested + Audited-and-atomic host), per
 //! `docs/design/spec-secure-hotswap.md`. The `.ppt` image is a READ-ONLY input — same as the
 //! Python reference, nothing here touches the compiler or the image bytes, so certified hashes
 //! stay exactly what the FPGA/eBPF evidence rows cite.

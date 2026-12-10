@@ -17,7 +17,7 @@ API (this is the contract the chat-UI sprint codes against):
   GET  /api/session/{id}/artifact                 -> zip of the built project
   GET  /api/health
 
-Run:  python -u prismpath/orchestrator.py
+Run:  python -u prismpath/orchestration/orchestrator.py
 """
 import glob
 import io
@@ -137,7 +137,7 @@ def approve(sid: str):
     env = dict(os.environ, SPRINT_PROJ=session["proj"], SPRINT_GATE=TARGET, SPRINT_ARCH=ARCH_FILE,
                SPRINT_NUDGE_FILE=nf, SPRINT_FRESH="0", LLM_BASE=BASE, LLM_MODEL=MODEL)
     out = open(os.path.join(session["proj"], "orch_run.out"), "w")
-    session["proc"] = subprocess.Popen(["python", "-u", "prismpath/run_sprint.py"], cwd=REPO, env=env,
+    session["proc"] = subprocess.Popen(["python", "-u", "prismpath/orchestration/run_sprint.py"], cwd=REPO, env=env,
                                  stdout=out, stderr=subprocess.STDOUT)
     session["phase"] = "executing"
     return {"phase": "executing"}

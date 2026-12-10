@@ -11,7 +11,7 @@ bound by byte-equality fixtures: derived and baked must describe the identical l
 
 Fail-closed at build: the builder runs the static lint and REFUSES a flow that does not declare
 `packing: spiral` or that violates the profile's authoring rules  -  a convention-violating flow
-cannot become a baked pack. (The verifier's hash check is in `prismpath.policy_pack`; the semantic
+cannot become a baked pack. (The verifier's hash check is in `prismpath.hotswap.policy_pack`; the semantic
 re-derivation lives here, where the adapter may import both halves.)
 
 Sidecar v1 bakes numeric and boolean fields only (the mesh's world). Categorical fields need the

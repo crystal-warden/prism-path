@@ -2,7 +2,7 @@
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
 //! connector.rs: the six-port Connector SDK, natively (feature `durable`).
 //!
-//! Faithful port of the PORT SURFACE of `prismpath/connector.py`: Ingestion, Retrieval,
+//! Faithful port of the PORT SURFACE of `prismpath/workers/connector.py`: Ingestion, Retrieval,
 //! Adjudicator, Action/Sink, Attestation, Deferral. Domains implement the trait; the defaults
 //! reproduce the reference's portable behaviors bit-for-bit where they are data (hashes, the
 //! flattened prompt surface, the attestation manifest: gated against `conformance/connector.json`)
@@ -247,7 +247,7 @@ pub trait DeferralStore {
 }
 
 /// File-backed deferral store, BYTE-COMPATIBLE with the reference's `FileDeferralStore`
-/// (`prismpath/deferral.py`): one JSON record per unit at
+/// (`prismpath/workers/deferral.py`): one JSON record per unit at
 /// `<dir>/<sha256(unit_id)[:16]>.json` with the same field set and lifecycle
 /// (`status: pending -> resolved`, ISO-8601Z timestamps) - so a unit deferred by either runtime
 /// can be listed and resumed by the other against one shared directory.

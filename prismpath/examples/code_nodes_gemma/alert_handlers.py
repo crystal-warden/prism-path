@@ -2,7 +2,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Code-node handlers for the mixed md + code-node demo (alert_router.md).
 
-Importable by dotted path (a real module, no lambdas / __main__), so `prismpath.sandbox.SandboxRunner`
+Importable by dotted path (a real module, no lambdas / __main__), so `prismpath.workers.sandbox.SandboxRunner`
 can load them into the bwrap subprocess. Each handler is a LEAF ACTION: it returns outcome fields and
 decides nothing — the branching lives on the flow's edges.
 """

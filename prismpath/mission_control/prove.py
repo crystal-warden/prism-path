@@ -4,7 +4,7 @@
 
 Text-in: callers POST a flow *document*, never a server-side path. That is what makes this a clean,
 safe API for other services — there is no filesystem surface to traverse. All proving runs against
-the same `prismpath.model_check` the kernel and CLI use, so a verdict here is the verdict everywhere.
+the same `prismpath.kernel.model_check` the kernel and CLI use, so a verdict here is the verdict everywhere.
 """
 from fastapi import APIRouter, HTTPException
 

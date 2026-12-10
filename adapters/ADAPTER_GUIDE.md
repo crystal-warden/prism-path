@@ -37,13 +37,13 @@ These are the ports a domain adapter implements. They are not the Engine Interfa
 Minimum viable adapter = Ingestion + Adjudicator + Sink + Attestation. Add Retrieval when decisions need
 domain knowledge, Deferral when a human must be able to override or evidence is requested.
 
-**Auxiliary (not ports):** the *cheap gate* (`prismpath.prefilter.PrefilterCache`, §4.7) and the
+**Auxiliary (not ports):** the *cheap gate* (`prismpath.routing.prefilter.PrefilterCache`, §4.7) and the
 *embedder* are shared infrastructure an adapter may use; they appear in adapter contracts as extra
 rows, but the boundary is the six ports above.
 
 ## 2b. Building on the Connector SDK
 
-`prismpath.connector.BaseConnector` implements all six ports as one subclassable surface, plus
+`prismpath.workers.connector.BaseConnector` implements all six ports as one subclassable surface, plus
 `PayloadFlattener` (the nested-payload → flat key/value middleware behind invariant §4.3) and
 node-handler dispatch that makes a connector instance a flow agent (with `_worker` provenance on
 every outcome). It is the substrate for an **LLM-adjudicator** adapter: the domain keeps its
@@ -88,7 +88,7 @@ adapters/<domain>/
 6. **No domain nouns in core.** Register the domain's nouns in `tools/arch_guard.config.json`
    (`domain_nouns.<domain>`) so Signal-1 guards the boundary; list the adapter under `adapters.<domain>`.
 8. **Model I/O crosses the guard.** Every call into a model or tool goes through
-   `prismpath.guard.guarded_exchange`, composed from the statutory floor plus any augmentation the
+   `prismpath.safety.guard.guarded_exchange`, composed from the statutory floor plus any augmentation the
    adapter's domain needs. The safety boundary is a layer, not an adapter concern: an adapter may add
    strictness and can never subtract it (the policy language has no permitting verb). Bind
    `guard.policy_hash` into the attestation manifest so *which safety policy ran* is provable. See

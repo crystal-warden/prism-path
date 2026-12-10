@@ -2,7 +2,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Authoring linter: the one *non-decidable* check, layered on top of static analysis.
 
-`prismpath.analysis` covers everything decidable (reachability, shadowing, stuck, cycles, dead
+`prismpath.kernel.analysis` covers everything decidable (reachability, shadowing, stuck, cycles, dead
 edges - no model needed). This module adds the single check that genuinely needs the embedder:
 a node only routes reliably if its *semantic* conditions are distinguishable, so for each
 branching node it embeds the conditions and flags pairs that are too similar (high cosine) -

@@ -4,7 +4,7 @@
 """Conformance harness: run tshark with facet.lua over the committed pcap corpus.
 
 Checks:
-  1. Parity: Lua cause lookup table matches prismpath/causes.py.
+  1. Parity: Lua cause lookup table matches prismpath/kernel/causes.py.
   2. Pass 1: dissect corpus frames with facet.interpret_receipts false and compare against facet_corpus.expected.json.
   3. Pass 2: dissect corpus frames with facet.interpret_receipts true and verify cause fields on receipt frames.
 
@@ -24,7 +24,7 @@ REPO = HERE.parents[1]
 
 
 def check_parity() -> bool:
-    """Verify Lua cause code table in facet.lua matches prismpath/causes.py exactly."""
+    """Verify Lua cause code table in facet.lua matches prismpath/kernel/causes.py exactly."""
     sys.path.insert(0, str(REPO))
     from prismpath.kernel import causes
 
@@ -51,7 +51,7 @@ def check_parity() -> bool:
             print(f"  Mismatched names: {mismatch}")
         return False
 
-    print("PARITY OK: Lua cause table matches prismpath/causes.py")
+    print("PARITY OK: Lua cause table matches prismpath/kernel/causes.py")
     return True
 
 

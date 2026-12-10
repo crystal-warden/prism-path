@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """trail: the operator's read side of the receipts. Summarise an append only audit log (the JSONL
-`prismpath.audit_log` writes: decisions, swaps, attestations) over a window, in cause code terms, and
+`prismpath.ledgers.audit_log` writes: decisions, swaps, attestations) over a window, in cause code terms, and
 say whether the log's Merkle root still verifies. What decisions have been shifting, and why, is the
 input to "should the policy change today"; the assessor uses the same verb after the fact.
 

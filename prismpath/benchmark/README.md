@@ -75,7 +75,7 @@ A second human, when available, adjudicates `disagreements.jsonl` for the inter-
 ## Growing it further
 
 - `python -m prismpath.cli label routes.jsonl`; the labeling workbench: steps through unlabeled routing
-  decisions captured from real runs (`prismpath.routelog.run_logged`) and records the correct edge; the
+  decisions captured from real runs (`prismpath.routing.routelog.run_logged`) and records the correct edge; the
   path to **deployment-traffic** labels (which the risk-controlled calibration assumes; authored
   fixtures are not deployment traffic).
 - `python -m prismpath.cli test <flow> --emit-labels labels.jsonl`; every routing fixture row is a

@@ -262,7 +262,7 @@ trimmed; `_outcomes` is last-write-per-node and already bounded by the node coun
 (`transcript=lots`, `transcript=0`) raises at run start, a declared bound that silently didn't bind
 would be worse than none. Programmatic callers can override with `run(..., max_transcript=N)`.
 
-### Fan out & sub-flow composition (`@spawn`, `prismpath.composer`)
+### Fan out & sub-flow composition (`@spawn`, `prismpath.workers.composer`)
 
 Parallelism without impurity: a **fan out node** spawns one durable child run per item and waits for
 them to finish. Fan-in *semantics* live in the document (event edges); concurrency *mechanics* live in
@@ -294,7 +294,7 @@ compiled clean.
   `timeout_s`: the ordinary scheduler delivers `on timeout` if the join never completes.
 - **Sub flow composition is the N=1 case**: a single child is a fan out over a one item list; identical
   code path.
-- **The harness** `prismpath.composer.advance_fanouts(worker)` (CLI: `prismpath compose`) is a restartable
+- **The harness** `prismpath.workers.composer.advance_fanouts(worker)` (CLI: `prismpath compose`) is a restartable
   scan, exactly like the timeout scanner: it spawns each child under a **deterministic** id
   (`parent.node.item_id`, no timestamp/randomness), so a re-scan re-attaches to existing children and
   **never double-spawns**; when the join is ready it aggregates the children into
@@ -340,7 +340,7 @@ explicit `choose`) applies it. So the UI decision and the execution are decouple
 needs the flow's worker. Backing calls: `checkpoint.list_queue()` and `record_decision()`; every
 decision is logged to the Mission Control audit.
 
-### The git Flow Ledger (`prismpath.ledger`): proof commits, opt in
+### The git Flow Ledger (`prismpath.ledgers.ledger`): proof commits, opt in
 
 Where the checkpoint makes a run *resumable*, the **Flow Ledger** makes each gate green unit a
 durable, content addressed **proof**. Behind `SPRINT_LEDGER=1`, every unit the sprint marks done
@@ -403,7 +403,7 @@ never double-appends. Reference: `prismpath/flows/wazuh_triage.md` (`SPRINT_LEDG
 ## 6a. What `validate` / `lint` guarantee: "your flow compiles"
 
 Because the flow *is* the graph (a Markdown file, not code), the whole control structure can be
-checked statically. `prismpath.analysis.analyze(graph)` runs every **decidable** check (no model, no
+checked statically. `prismpath.kernel.analysis.analyze(graph)` runs every **decidable** check (no model, no
 embeddings, no execution) and returns `Finding(severity, code, node, message)`:
 
 | code | severity | catches |
@@ -492,7 +492,7 @@ outcome. `lint` can require every node to carry an error path if you want failur
   history exists: 95.3% at 360 calls/1k on the N=300 suite (`benchmark/hybrid_sweep.py`); derive
   the margin with `prismpath calibrate` rather than hand-picking a constant).
 
-### The routing lockfile: reproducible semantic routing (`prismpath.lockfile`)
+### The routing lockfile: reproducible semantic routing (`prismpath.routing.lockfile`)
 
 Semantic routing is a function of the embedder's exact numerics: a model update, a different ONNX
 build, even hardware float differences can shift a margin across δ and change routing with **no diff
