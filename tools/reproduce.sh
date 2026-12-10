@@ -326,8 +326,11 @@ step_differential_harnesses() {
 step_classifier_diff() {
   # Exact step from .github/workflows/formal.yml: "The classifier differential harness"
   cd "$REPO"
-  PRISMPATH_REQUIRE_CLASSIFIER_ORACLE=1 "$VENV_PY" -m pytest prismpath/tests/test_classifier_diff.py -q
-  "$VENV_PY" formal/diff/classifier_diff.py --cases 20000 --seed 1
+  # The two test files hold the recorded inputs, the policy checks and the session check; the script holds the generated
+  # run. Together that is every check, and none is run twice.
+  PRISMPATH_REQUIRE_CLASSIFIER_ORACLE=1 "$VENV_PY" -m pytest prismpath/tests/test_classifier_diff.py \
+    prismpath/tests/test_classifier_session_diff.py -q
+  "$VENV_PY" formal/diff/classifier_diff.py --cases 20000 --seed 1 --generated-only
 }
 
 step_corpora_check() {
