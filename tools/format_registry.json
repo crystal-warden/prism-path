@@ -862,6 +862,17 @@
    ]
   },
   {
+   "name": "prismpath.journal-line",
+   "version": 1,
+   "owner": "prismpath/ledgers/journal_reader.py",
+   "readers": [
+    "prismpath/ledgers/run_store.py"
+   ],
+   "held_by": [
+    "prismpath/tests/test_journal_line_reader.py"
+   ]
+  },
+  {
    "name": "prismpath.manifest-floor",
    "version": 1,
    "owner": "prismpath/agent/manifest_home.py",

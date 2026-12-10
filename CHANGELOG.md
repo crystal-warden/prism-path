@@ -8,6 +8,13 @@ spec stable.
 
 ## [Unreleased]
 
+### Changed: journal lines carry their format (2026-12-09)
+
+- **Each journal line a run writes names `prismpath.journal-line/1`.** This changes the bytes of every new journal, and
+  so `journal_sha256` in `run.json` and the root statement over it. A line with no format member reads as it always
+  did, so a run written earlier verifies, seals and exports unchanged. A line that names any other format is refused
+  as unverifiable. One reader, `prismpath/ledgers/journal_reader.py`, parses every journal line.
+
 ### Changed: the state integrity of an enforcement point (2026-12-04)
 
 - **A PEP keeps a witness of its install state, signed by its instance key (SI2, SI3).** It names the node, the

@@ -142,6 +142,7 @@ def _read_runs(home: Path, policy, since: Optional[datetime]) -> Dict[str, Any]:
     from prismpath.agent import session_state
     from prismpath.agent.run import IMAGE, JOURNAL, RunStore
     from prismpath.kernel import canon2
+    from prismpath.ledgers import journal_reader
     tally: Dict[str, Any] = {"hits": {}, "last": {}, "core": {}, "core_last": {}, "counted": 0, "not_verified": 0,
                              "other_policy": 0, "runs_counted": 0, "skipped": [], "outcome": {}, "approved": {}}
     scratch = Path(tempfile.mkdtemp(prefix="prismpath-rules-"))
@@ -180,8 +181,8 @@ def _read_runs(home: Path, policy, since: Optional[datetime]) -> Dict[str, Any]:
             tally["runs_counted"] += 1
             done = work.outcome_map()
             for line in (copy / JOURNAL).read_bytes().split(b"\n")[:-1]:
-                journal_line = canon2.loads(line)
-                raw = bytes.fromhex(journal_line["reading"])
+                journal_line = journal_reader.parse_line(line)
+                raw = journal_reader.reading_bytes(journal_line)
                 tally["counted"] += 1
                 index = rule_index(policy, raw)
                 had = journal_line["i"] in done
