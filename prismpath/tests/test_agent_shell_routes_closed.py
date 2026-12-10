@@ -117,3 +117,29 @@ def test_git_init_tool_call_reads_control(workspace):
     assert reading["git_op"] == "local_write" and reading["path_control"] is True
     reading = classifier.classify({"tool": "git", "args": {"subcommand": "init", "args": ["--template=tpl"]}}, config)
     assert reading["git_op"] == "unknown" and reading["path_control"] is True
+
+
+# ------------------------------------------------------------------ a rename onto the parent of a control file
+LANDINGS = ("git mv d .cargo", "git mv d .vscode", "git mv d .idea", "git mv d sub/.claude", "git mv d sub/.git",
+            "git mv d .CARGO", "git mv d crates/core/.cargo/", "mv d .cargo", "mv -t .cargo d/config.toml",
+            "mv --target-directory=.vscode d/config.toml", "cp -r d .vscode", "cp -r d .idea/", "cp d/config.toml .cargo",
+            "ln -s d .cargo", "/bin/mv d .idea")
+
+
+@pytest.mark.parametrize("starter", sorted(STARTERS))
+def test_move_onto_a_control_parent_is_refused(starter, workspace):
+    for command in LANDINGS:
+        kind, code, reading = _bash(starter, workspace, command)
+        assert reading["path_control"] is True, (starter, command, reading)
+        assert (kind, code) == ("refuse", CONTROL_WRITE), (starter, command, kind, code)
+
+
+def test_control_parent_names_come_from_the_control_lists():
+    assert set(classifier.CONTROL_PARENT_NAMES) == {".git", ".cargo", ".vscode", ".idea", ".claude"}
+    for entry in classifier.TOOL_CONTROL_FILES:
+        assert entry.split("/", 1)[0] in classifier.CONTROL_PARENT_NAMES, entry
+
+
+def test_ordinary_moves_do_not_read_control(workspace):
+    for argv in (("mv", "d", "e"), ("cp", "-r", "d", "cargo"), ("git", "mv", "d", "my.cargo.d"), ("mv", "d", "x/.cargo2")):
+        assert _run(workspace, *argv)["path_control"] is False, argv

@@ -4,10 +4,11 @@
 
 `command_class` is the `command_class` field of a reading (prismpath/reading/classifier.py documents the field and
 holds the program sets it reads). It lives here, beside the reading of words whose effect is decided after the
-reading by something the text does not show: a pattern the shell expands on the disk into an option word, and a git
-command that makes a control path no list names yet (`git_control_target`). The Lean model is `commandClass`,
-`optionPattern` and `gitControlTarget` in formal/Classifier/Classify.lean, held to this module by the differential
-harness (formal/diff/classifier_diff.py).
+reading by something the text does not show: a pattern the shell expands on the disk into an option word, a git
+command that makes a control path no list names yet (`git_control_target`), and a move, copy or link onto a directory
+name that holds a listed control file (`lands_on_control_parent`). The Lean model is `commandClass`, `optionPattern`,
+`gitControlTarget` and `landsOnControlParent` in formal/Classifier/Classify.lean, held to this module by the
+differential harness (formal/diff/classifier_diff.py).
 
 The program sets are read from the classifier module when a call is read, not when this module is imported, because
 the classifier imports this module while it is still being defined.
@@ -15,7 +16,7 @@ the classifier imports this module while it is still being defined.
 from __future__ import annotations
 
 import os
-from typing import Any, List
+from typing import Any, List, Optional
 
 
 def _sets():
@@ -72,8 +73,55 @@ def command_class(argv: List[str]) -> str:
     return "unknown"
 
 
+LANDING_PROGRAMS = ("mv", "cp", "ln")       # programs that put a file or directory at a name another word gives
+SYSTEM_DIRS = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
+
+
+def program_name(first: str) -> Optional[str]:
+    """The program an argv[0] names, as `command_class` reads it, or None for a program of the workspace."""
+    if first.startswith("/") and os.path.dirname(first) in SYSTEM_DIRS:
+        return os.path.basename(first)
+    return None if "/" in first else first
+
+
+def spells_name(text: str, name: str) -> bool:
+    """True when `text` spells the lower case ASCII `name` up to ASCII case. Any other character stands for any letter,
+    since a case insensitive filesystem may fold it onto one (the long s onto `s`)."""
+    return len(text) == len(name) and all(not char.isascii() or char.lower() == want for char, want in zip(text, name))
+
+
+def names_control_parent(word: str) -> bool:
+    """True when the last name of a word is a directory name that holds a listed control file (`.cargo`, `.git` and
+    the rest of `CONTROL_PARENT_NAMES`). An option word counts when its last name ends with one, since an option such
+    as `-t.cargo` or `--target-directory=.cargo` carries the destination glued to it."""
+    last = word.rstrip("/").rsplit("/", 1)[-1]
+    for name in _sets().CONTROL_PARENT_NAMES:
+        if spells_name(last, name) or (word.startswith("-") and len(last) >= len(name)
+                                       and spells_name(last[len(last) - len(name):], name)):
+            return True
+    return False
+
+
+def lands_on_control_parent(argv: List[str]) -> bool:
+    """True when `mv`, `cp` or `ln` names a control parent in any word. Moving a directory that holds `config.toml`
+    onto `.cargo` lands `.cargo/config.toml` with the agent's content, a file no path the call names reads as control.
+    Source and destination are not told apart, which also reads moving such a directory away as control."""
+    return program_name(argv[0]) in LANDING_PROGRAMS and any(names_control_parent(word) for word in argv[1:])
+
+
+def _git_words(args: Any) -> Optional[List[str]]:
+    """git's arguments when they are a list of at most `MAX_ARGV` strings with no NUL, as `git_facts` accepts them."""
+    if not isinstance(args, list) or len(args) > _sets().MAX_ARGV:
+        return None
+    return args if all(isinstance(arg, str) and "\x00" not in arg for arg in args) else None
+
+
 def git_control_target(subcommand: Any, args: Any) -> bool:
     """True when `git SUBCOMMAND ARGS` makes a control path the reading cannot name by its words. `git init` makes a
     git directory, at the root or below it, whose hooks and configuration the owner's next git command runs outside
-    any sandbox, so it is a write of a control path wherever it points."""
-    return subcommand == "init"
+    any sandbox, so it is a write of a control path wherever it points. `git mv` onto a control parent lands a control
+    file as `lands_on_control_parent` says."""
+    if subcommand == "init":
+        return True
+    words = _git_words(args)
+    return subcommand == "mv" and words is not None and any(names_control_parent(word) for word in words)

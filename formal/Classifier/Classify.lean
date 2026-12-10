@@ -297,10 +297,40 @@ def gitPlan (remotes : List Str) (sub : Option Str) (args : Option (List Str)) :
       else (.unknown, .none, [])
   | _, _ => (.unknown, .none, [])
 
+/-- `classifier.CONTROL_PARENT_NAMES`, the authority, which derives them from the control lists: the directory names
+that hold a listed control file. The differential harness holds this copy to it. -/
+def CONTROL_PARENT_NAMES : List Str := wordsOf [".git", ".cargo", ".vscode", ".idea", ".claude"]
+
+/-- `argv_reading.LANDING_PROGRAMS`: programs that put a file or directory at a name another word gives. -/
+def LANDING_PROGRAMS : List Str := wordsOf ["mv", "cp", "ln"]
+
+def lowerAscii (c : Char) : Char := if isAsciiUpper c then Char.ofNat (c.toNat + 32) else c
+
+/-- `argv_reading.spells_name`: `text` spells the lower case ASCII `name` up to ASCII case, any other character
+standing for any letter, since a case insensitive filesystem may fold it onto one. -/
+def spellsName (text name : Str) : Bool :=
+  text.length == name.length && (text.zip name).all (fun p => p.1.toNat ≥ 128 || lowerAscii p.1 == p.2)
+
+/-- `argv_reading.names_control_parent`: the word's last name is a control parent, or, for an option word, ends with
+one. -/
+def namesControlParent (w : Str) : Bool :=
+  let last := basename (rstripSlash w)
+  CONTROL_PARENT_NAMES.any (fun n => spellsName last n ||
+    (startsWith w (lit "-") && n.length ≤ last.length && spellsName (last.drop (last.length - n.length)) n))
+
+/-- `argv_reading.lands_on_control_parent`: `mv`, `cp` or `ln` with a control parent in any word. -/
+def landsOnControlParent : List Str → Bool
+  | [] => false
+  | first :: args =>
+    match program first with
+    | some base => LANDING_PROGRAMS.contains base && args.any namesControlParent
+    | none => false
+
 /-- `argv_reading.git_control_target`: a git subcommand that makes a control path the reading cannot name by its words.
-`git init` makes a git directory whose hooks and configuration the owner's next git command runs, wherever it points. -/
-def gitControlTarget (sub : Option Str) (_args : Option (List Str)) : Bool :=
-  sub == some (lit "init")
+`git init` makes a git directory whose hooks and configuration the owner's next git command runs, wherever it points,
+and `git mv` onto a control parent lands a control file. -/
+def gitControlTarget (sub : Option Str) (args : Option (List Str)) : Bool :=
+  sub == some (lit "init") || (sub == some (lit "mv") && (args.getD []).any namesControlParent)
 
 /-! ## One call -/
 
@@ -361,7 +391,7 @@ def runPlan (remotes : List Str) (argv : List Str) : Reading × List Str :=
     let (op, rc, ps) := gitPlan remotes (argv.drop 1).head? (some (argv.drop 2))
     ({ base with gitOp := op, remoteClass := rc,
                  pathControl := gitControlTarget (argv.drop 1).head? (some (argv.drop 2)) }, ps)
-  else (base, pathLike false (argv.drop 1))
+  else ({ base with pathControl := landsOnControlParent argv }, pathLike false (argv.drop 1))
 
 /-- The reading of one call before its path facts are merged, and the paths whose facts it merges. -/
 def plan (remotes : List Str) (call : J) : Reading × List Str :=

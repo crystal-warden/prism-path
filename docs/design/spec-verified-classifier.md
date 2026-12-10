@@ -180,6 +180,14 @@ on every platform** (Unicode NFC and `casefold`), it is any of:
   subdirectory no control list names (`argv_reading.git_control_target`, `gitControlTarget` in Lean,
   `runPlan_git_control`). Its `--template` and `--separate-git-dir` options are in `GIT_UNSAFE_LONG`, so with either
   one the git operation reads `unknown` and every starter refuses it before the control rule;
+- **a directory landed onto a control parent**: a `mv`, `cp`, `ln` or `git mv` with a word whose last name is a
+  directory that holds a listed control file (`CONTROL_PARENT_NAMES`, derived from `CONTROL_TREES`, `CONTROL_FILES`,
+  `TOOL_CONTROL_FILES` and `CONTROL_DIR_NAMES`, so today `.git`, `.cargo`, `.vscode`, `.idea` and `.claude`) reads
+  `path_control`, since `git mv d .cargo` with a `d/config.toml` lands `.cargo/config.toml` with the agent's content
+  and no path the call names is a control file. The match is on the text: ASCII case is ignored, any other character
+  stands for any letter, an option word such as `-t.cargo` counts when its last name ends with the name, and source
+  and destination are not told apart (`argv_reading.lands_on_control_parent`, `landsOnControlParent` and
+  `gitControlTarget` in Lean, `runPlan_landing_control` and `runPlan_git_control`);
 - **a hard link to any of these**: a file whose device and inode match a control file that exists (`os.stat`
   `st_dev`/`st_ino`, checked only when the path's link count is above one). A link made after the call is classified is
   the sandbox's job, not the classifier's, like any change to the disk between classification and execution.

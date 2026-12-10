@@ -122,6 +122,13 @@ theorem runPlan_git_control (remotes : List Str) {argv : List Str} (hg : command
   simp only [runPlan, hg]
   simpa using ht
 
+/-- **A move, copy or link onto a control parent reads as control**, whatever the disk says. -/
+theorem runPlan_landing_control (remotes : List Str) {argv : List Str} (hg : commandClass argv ≠ .git)
+    (hl : landsOnControlParent argv = true) : (runPlan remotes argv).1.pathControl = true := by
+  have : (commandClass argv == .git) = false := by simpa using hg
+  simp only [runPlan, this, Bool.false_eq_true, if_false]
+  exact hl
+
 theorem isChange_classifyD (disk : Str → Disk) (remotes : List Str) (call : J) :
     isChange (classifyD disk remotes call) = isChange (classify disk remotes call) := rfl
 

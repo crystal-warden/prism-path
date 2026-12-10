@@ -83,7 +83,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from prismpath.ports.information import InformationPoint
-from prismpath.reading.argv_reading import command_class, git_control_target
+from prismpath.reading.argv_reading import command_class, git_control_target, lands_on_control_parent
 
 CLASSIFIER_VERSION = 3
 MOUNT = "/workspace"          # where the sandbox mounts the workspace, and the path the model is told
@@ -181,6 +181,10 @@ TOOL_CONTROL_FILES = (
     ".idea/workspace.xml",          # JetBrains IDE workspace config holding run configs, external tools and startup tasks
 )
 TOOL_CONTROL_DIRS = tuple(dict.fromkeys(entry.split("/", 1)[0] for entry in TOOL_CONTROL_FILES))
+# The directory names that hold a listed control file, derived from the lists so they cannot drift. A move, copy or link
+# onto one of these names lands that file with the agent's content (argv_reading.lands_on_control_parent).
+CONTROL_PARENT_NAMES = tuple(dict.fromkeys([entry.split("/", 1)[0] for entry in CONTROL_TREES + CONTROL_FILES + TOOL_CONTROL_FILES
+                                            if "/" in entry] + list(CONTROL_DIR_NAMES)))
 # Tool config files where creating an empty 0-byte placeholder at the workspace root breaks the tool itself
 # (rustup refuses to run cargo/rustc if an empty rust-toolchain or rust-toolchain.toml file is present).
 TOOL_PLACEHOLDER_SKIP = frozenset({"rust-toolchain", "rust-toolchain.toml"})
@@ -1404,6 +1408,7 @@ def _classify_base(call: Any, config: Config) -> Dict[str, Any]:
         reading["path_control"] = git_control_target(argv[1] if len(argv) > 1 else None, argv[2:])
         _merge_paths(reading, paths)
     else:
+        reading["path_control"] = lands_on_control_parent(argv)
         _merge_paths(reading, [path_facts(arg, config) for arg in _path_like_args(argv[1:])])
     return reading
 
