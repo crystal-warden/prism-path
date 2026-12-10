@@ -135,12 +135,12 @@ elif step["op"] == "python_commits":
     control.add_anchor(bytes.fromhex(step["anchor"]), QUALIFICATION)
     control.put(statement_sealed, statement)
     stored = control.put(sealed, body)
-    point = instance("P")
-    pep_id = control.enroll(point.public_raw, "host", STREAM, install_envelopes=handed(control))
+    enforcement_point = instance("P")
+    pep_id = control.enroll(enforcement_point.public_raw, "host", STREAM, install_envelopes=handed(control))
     control.offer("default", STREAM, 1)
     state = os.path.join(directory, "python_host")
-    host = PolicyHost(state, [], dict(QUALIFICATION), instance_key=point)
-    pep = Pep(state, HostAdapter(host), point, lambda: NOW)
+    host = PolicyHost(state, [], dict(QUALIFICATION), instance_key=enforcement_point)
+    pep = Pep(state, HostAdapter(host), enforcement_point, lambda: NOW)
     pep.confirm(pep.provision(bytes.fromhex(step["anchor"]), bounds()))
     assert pep.take_statement(control.statement(STREAM))         # H9: the anchor names C, so the PEP takes its epoch
     pep.stage(statement_sealed, statement)
@@ -150,7 +150,7 @@ elif step["op"] == "python_commits":
     pep.commit(STREAM, 1, canon.sha256_hex(body))
     records = pep.drain()
     receives += [control.receive(record) for record in records]
-    out = {"public": point.public_raw.hex(), "records": [record.hex() for record in records],
+    out = {"public": enforcement_point.public_raw.hex(), "records": [record.hex() for record in records],
            "findings_filed": receives, "rollout": control.rollouts[-1].state, "envelope_id": stored.envelope_id,
            "host_active": host.active()["active"], "findings": findings(control)}
 print(json.dumps(out))

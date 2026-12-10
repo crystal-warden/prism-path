@@ -1399,14 +1399,14 @@ pub fn py_float_repr(num: f64) -> String {
     let (mantissa, exp_text) = sci.split_once('e').unwrap_or((&sci, "0"));
     let exp: i32 = exp_text.parse().unwrap_or(0);
     let digits: String = mantissa.chars().filter(|ch| *ch != '.').collect();
-    let point = exp + 1;
+    let integer_digit_count = exp + 1;
     if (-4..16).contains(&exp) {
-        if point <= 0 {
-            format!("{sign}0.{}{digits}", "0".repeat((-point) as usize))
-        } else if point as usize >= digits.len() {
-            format!("{sign}{digits}{}.0", "0".repeat(point as usize - digits.len()))
+        if integer_digit_count <= 0 {
+            format!("{sign}0.{}{digits}", "0".repeat((-integer_digit_count) as usize))
+        } else if integer_digit_count as usize >= digits.len() {
+            format!("{sign}{digits}{}.0", "0".repeat(integer_digit_count as usize - digits.len()))
         } else {
-            format!("{sign}{}.{}", &digits[..point as usize], &digits[point as usize..])
+            format!("{sign}{}.{}", &digits[..integer_digit_count as usize], &digits[integer_digit_count as usize..])
         }
     } else {
         let head = if digits.len() > 1 { format!("{}.{}", &digits[..1], &digits[1..]) } else { digits.clone() };
