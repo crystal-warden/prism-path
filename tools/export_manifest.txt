@@ -450,6 +450,7 @@ prismpath/ledgers/ledger_ots.py
 prismpath/ledgers/ledger_runner.py
 prismpath/ledgers/otel.py
 prismpath/ledgers/root_statement.py
+prismpath/ledgers/run_seal_files.py
 prismpath/ledgers/run_store.py
 prismpath/ledgers/signer_daemon.py
 prismpath/ledgers/witness.py

@@ -79,7 +79,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from prismpath.kernel import canon2
-from prismpath.ledgers import core_evidence, journal_reader
+from prismpath.ledgers import core_evidence, journal_reader, run_seal_files
 from prismpath.ports.receipts import SessionFold
 
 try:                                    # Linux, macOS
@@ -937,9 +937,8 @@ class Run:
     def verify_observations(self) -> int:
         """Check every observation against the journal and return how many there are: each hashes to itself, the
         chain holds, and each names a receipt that exists, whose canonical bytes hash to the recorded value, whose
-        image hash it carries and whose journal line holds its profile hash. Raises RunCorrupt otherwise. An
-        observation file that was cut short cannot be told from one that never had more lines (it is not under
-        the signed root)."""
+        image hash it carries and whose journal line holds its profile hash. Raises RunCorrupt otherwise. A cut of
+        its end is caught by the count and last hash the seal signs (`verify`)."""
         with _locked(self.dir / LOCK):
             lines = self._observation_lines()
             if not lines:
@@ -1006,10 +1005,10 @@ class Run:
 
         An outcome is a record that an allowed call, or a call the person was asked about, did or did not run. It
         is never a decision and nothing that decides reads it. It is kept in its own hash-chained file, not in the
-        journal and not under the signed root, so `core-receipt/1` and the root statement are unchanged. It fails
-        open: an event that cannot be bound (no id, no receipt with that id, a receipt that was a refusal, a
-        second outcome for one receipt) is recorded as `unbound` with the reason and changes nothing. What the
-        tool returned is not kept, only the class of the outcome, the tool's name and the receipt's index."""
+        journal, so `core-receipt/1` is unchanged, and the seal signs its line count and last hash. It fails open:
+        an event that cannot be bound (no id, no receipt with that id, a receipt that was a refusal, a second
+        outcome for one receipt) is recorded as `unbound` with the reason. What the tool returned is not kept,
+        only the class of the outcome, the tool's name and the receipt's index."""
         if event not in HOOK_EVENTS:
             raise RunError(f"{event!r} is not an outcome event")
         with _locked(self.dir / LOCK):
@@ -1102,8 +1101,7 @@ class Run:
         chain holds, and each bound one names a receipt that exists, hashes to the recorded value, was an allow or
         an ask (the recorded decision), carries the journal line's tool_use_id (or none where the line has none),
         and is the only one of its source for that receipt; an outcome class fits its source. Raises RunCorrupt
-        otherwise. The file is not under the signed root, so a cut tail cannot be told from a file that never had
-        more lines."""
+        otherwise. A cut of its end is caught by the count and last hash the seal signs (`verify`)."""
         with _locked(self.dir / LOCK):
             lines = self._outcome_lines()
             if not lines:
@@ -1194,7 +1192,7 @@ class Run:
                         "excluded": [], "cases_sha256": core_evidence.sha256_hex(out["cases.jsonl"]),
                         "images_sha256": core_evidence.sha256_hex(out["images.jsonl"]),
                         "authority_key_id": authority_id, "instance_key_id": instance.key_id,
-                        JOURNAL_MEMBER: self._journal_sha256()}
+                        JOURNAL_MEMBER: self._journal_sha256(), **run_seal_files.seal_members(self.dir)}
             manifest_bytes = canon2.dumps(manifest)
             out["run.json"] = manifest_bytes + b"\n"
             out["receipts.jsonl"] = receipts
@@ -1238,7 +1236,7 @@ class Run:
                     "excluded": [], "cases_sha256": core_evidence.sha256_hex(out["cases.jsonl"]),
                     "images_sha256": core_evidence.sha256_hex(out["images.jsonl"]),
                     "authority_key_id": core_evidence.sha256_hex(anchor), "instance_key_id": instance.key_id,
-                    JOURNAL_MEMBER: self._journal_sha256()}
+                    JOURNAL_MEMBER: self._journal_sha256(), **run_seal_files.seal_members(self.dir)}
         manifest_bytes = canon2.dumps(manifest)
         out["run.json"] = manifest_bytes + b"\n"
         out["receipts.jsonl"] = receipts
@@ -1286,12 +1284,13 @@ class Run:
         return result
 
     def _check_journal_bound(self) -> str:
-        """Whether the marks kept beside the receipts are under the signed root. A manifest that names the journal's
-        hash (`journal_sha256`) binds every extra on every journal line, so a journal that is not those bytes is
-        refused. A manifest sealed before the member existed binds nothing of the journal, and the result says so."""
+        """Whether the marks kept beside the receipts are under the signed root, and the files the seal counted still
+        hold their lines. A manifest that names the journal's hash binds every extra on every journal line, so another
+        journal is refused. A manifest sealed before the member existed binds nothing, and the result says so."""
         with _locked(self.dir / LOCK):
             self._entries()                  # a torn tail is cut first, as it was before the seal
             manifest = canon2.loads((self.dir / "run.json").read_bytes().rstrip(b"\n"))
+            run_seal_files.require_unchanged(self.dir, manifest, RunCorrupt, self.session)
             if JOURNAL_MEMBER not in manifest:
                 return "not covered"
             path = self.dir / JOURNAL

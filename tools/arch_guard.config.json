@@ -230,6 +230,7 @@
       "ledgers/otel.py",
       "ledgers/root_statement.py",
       "ledgers/run_store.py",
+      "ledgers/run_seal_files.py",
       "ledgers/signer_daemon.py",
       "ledgers/witness.py",
       "ledgers/witness_service.py",

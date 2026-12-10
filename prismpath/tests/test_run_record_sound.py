@@ -149,7 +149,8 @@ def test_the_journal_hash_is_one_member_of_run_json(tmp_path, monkeypatch):
     manifest = run.seal(home)
     assert manifest["journal_sha256"] == core_evidence.sha256_hex((run.dir / "journal.jsonl").read_bytes())
     assert set(manifest) == {"format", "decider", "cases", "receipts", "excluded", "cases_sha256", "images_sha256",
-                             "authority_key_id", "instance_key_id", "journal_sha256"}
+                             "authority_key_id", "instance_key_id", "journal_sha256", "observations_sealed",
+                             "outcomes_sealed"}
 
 
 def test_stripping_a_mark_kept_beside_a_receipt_fails_verify(tmp_path, monkeypatch):
