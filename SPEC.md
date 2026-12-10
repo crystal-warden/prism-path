@@ -1124,17 +1124,17 @@ Claude Code's search tool follows symlinks, which is a stated limit (under `pris
 workspace are not mounted in the sandbox). A
 recorded Claude Code run whose transcript shows that a denied call never ran is future work.
 
-**The hook's time bound.** The hook keeps its own deadline of 120 seconds in every mode. A decision that is not made by
+**The hook's time bound.** The hook keeps its own deadline of 30 seconds in every mode. A decision that is not made by
 then is answered with a deny and the registered cause 126 `agent:hook-error`, and no receipt is written for it. Under
-`prismpath agent run` the hook client also times out after 120 seconds and denies, and the direct hook entry
+`prismpath agent run` the hook client also times out after 30 seconds and denies, and the direct hook entry
 `prismpath agent init` installs does the same inside the hook process. The entry for the event that decides a call
-also carries `timeout` set to 130 seconds, a little above that deadline, and `onFailure` set to `"block"`, so that in
+also carries `timeout` set to 35 seconds, a little above that deadline, and `onFailure` set to `"block"`, so that in
 Claude Code 2.1.295 and later a hook that crashes or is cancelled at its timeout stops the tool call as well. Without
 those fields Claude Code applies its default command hook timeout of 600 seconds and lets a call whose hook timed out
 go on, so the deadline inside the hook is what holds on a Claude Code that ignores them. A decision still running at
 the deadline keeps going until the hook process leaves, and if it finishes in that moment its journal line can record
 an answer Claude Code never received. Claude Code was told deny, so such a line can only show less protection than
-happened, never more. The deadline is long because a hook's first call for a new policy compiles the sandbox profile, which took about 14 seconds on a fast machine and more than 30 on a loaded CI runner. The zone point's budget of 0.1 second per path is separate.
+happened, never more. A hook's first call for a policy it has not seen compiles the sandbox profile, which takes well under a second. The zone point's budget of 0.1 second per path is separate.
 
 **Secrets inside the workspace.** A secret stored inside the workspace (such as a `.env` file or a token in a remote URL
 in `.git/config`) is readable by the hook's allowed read tools, the per call sandbox and the launched agent, and the

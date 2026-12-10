@@ -32,7 +32,7 @@ from prismpath.onion.home import (RUNS_DIR, AgentError, Committed, config_dir, h
 HOOK_ERROR = "agent:hook-error"
 SANDBOX_ERROR = "agent:sandbox-unavailable"
 OUTCOME_EVENTS = ("PostToolUse", "PostToolUseFailure")
-HOOK_DEADLINE_S = 120.0    # the same bound the hook client of `agent run` keeps; Claude Code's own is 600 and fails open
+HOOK_DEADLINE_S = 30.0     # the same bound the hook client of `agent run` keeps; Claude Code's own is 600 and fails open
 STATE_ATTEMPTS = 8      # how often a decision is made again when a parallel call appended a receipt first
 
 home_detail = onion_home.detail
