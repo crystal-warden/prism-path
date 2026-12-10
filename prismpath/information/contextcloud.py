@@ -65,7 +65,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from prismpath.information import contracts as contract_rules
-from prismpath.information import editreach
+from prismpath.information import editreach, indexstatement
 from prismpath.ports.information import Change, Evidence
 
 CACHE_FILE = "zones-cache.json"
@@ -136,6 +136,7 @@ FORWARD, REVERSE, ADDED = "forward", "reverse", "added"
 # direction) that caused it when one did, in `stats["unknown_because"]` and on the decision's journal line.
 UNKNOWN_REASONS = (
     "untrusted_index",            # the index, or the program that reads it, could have been written by the agent
+    "unknown_index_schema",       # an unknown schema version, or a table or column the index lacks (`indexstatement`)
     "bad_requirement",            # the policy's Context Cloud requirement is not a value the grammar allows
     "no_host_path",               # the information point was built without the function that names a host path
     "not_indexed",                # not a Python file the index holds, not on the disk, or outside the project
@@ -1576,14 +1577,13 @@ class ContextCloudZones:
         self._general_none = False
         self._named_way = False
         self.stats = {"functions": 0, "cached": False, "seconds": 0.0}
-        if self.requirement_why or self.why or self._host_path is None:
+        self.schema_why = indexstatement.schema_problem(str(self.index)) if not self.why else ""
+        if self.requirement_why or self.why or self.schema_why or self._host_path is None:
             self._contract_fact = "unknown"             # an information point that cannot answer reads its restrictive values
-            if self.why:
-                self.stats["untrusted_index"] = self.why
-                self._because("untrusted_index")
-            if self.requirement_why:
-                self.stats["bad_requirement"] = self.requirement_why
-                self._because("bad_requirement")
+            for reason, text in {"untrusted_index": self.why, "bad_requirement": self.requirement_why, "unknown_index_schema": self.schema_why}.items():
+                if text:
+                    self.stats[reason] = text
+                    self._because(reason)
             if self._host_path is None:
                 self._because("no_host_path")
             return "unknown", True, frozenset()
@@ -1670,7 +1670,7 @@ class ContextCloudZones:
                             {"unknown_because": [{"reason": "cc_failed", "name": None, "direction": None}]})
         finally:
             self._edits = bound
-        why = self.requirement_why or self.why or ("no function that names the host path was supplied" if self._host_path is None else "")
+        why = self.requirement_why or self.why or self.schema_why or ("no function that names the host path was supplied" if self._host_path is None else "")
         contract = self.contract_facts.get(str(change.raw_path), "unknown")
         if contract not in ZONE_CONTRACT:
             contract = "unknown"

@@ -18,7 +18,7 @@
    have written. It stops the zone file, the index path and the program being swapped without a new signature.
 
 The statement is a canonical JSON object with exactly these keys: `format` ("prismpath.cc-index/1"), `schema`
-("contextcloud-sqlite/1": the tables `files` and `symbols` the information point reads), `index` (a path under the project, no
+("contextcloud-sqlite/1": the tables the information point reads, declared below in `REQUIRED_TABLES` and `OPTIONAL_TABLES`), `index` (a path under the project, no
 `..`) and `program` (`path` and `package`, absolute, as the zone file records them). This module imports nothing from
 prismpath.
 """
@@ -35,6 +35,25 @@ FORMAT = "prismpath.cc-index/1"
 SCHEMA = "contextcloud-sqlite/1"
 KEYS = ("format", "index", "program", "schema")
 MAX_BYTES = 4096
+
+# The SQLite schema behind the index, declared once. Context Cloud stamps its index version with `PRAGMA user_version`
+# (INDEX_VERSION in its journeyman module, 9 at the time of writing). The information point reads `unknown` for a
+# version outside this set, and for an index that carries no stamp (0) only when every required table is present with
+# the columns it reads. A version joins the set when its tables have been checked against what the point reads.
+KNOWN_SCHEMA_VERSIONS = (9,)
+UNSTAMPED_VERSION = 0
+# Every table the information point reads, with the columns it reads. A test fails when the point reads a table that is
+# in neither list. A required table that is missing makes the whole index unreadable. An optional table may be absent,
+# and the point then reads each file from the disk instead.
+REQUIRED_TABLES = {
+    "files": frozenset({"file", "module", "sha256", "tier"}),
+    "symbols": frozenset({"file", "symbol", "symbol_kind", "tier"}),
+    "edges": frozenset({"kind", "subject", "name", "target", "tier"}),
+}
+OPTIONAL_TABLES = {
+    "vf_files": frozenset({"file", "tier", "parsed"}),
+    "vf_functions": frozenset({"symbol", "tier", "generator", "is_async"}),
+}
 
 
 def effective_protected(zones: Iterable[str], manifest: Iterable[str]) -> Tuple[str, ...]:
@@ -92,21 +111,46 @@ def matches(statement: IndexStatement, zone_doc: Mapping[str, Any]) -> Optional[
     return None
 
 
-def schema_ok(index_path: str) -> bool:
-    """The index has the tables and columns the information point reads (nothing is written; the file is opened read only)."""
-    needs = {"files": {"file", "module", "sha256", "tier"}, "symbols": {"file", "symbol", "symbol_kind", "tier"}}
+def _open_read_only(index_path: str) -> sqlite3.Connection:
+    """The index opened read only. A write protected index in a write protected directory cannot be opened as a WAL
+    database (SQLite must create its -shm file), so the second try opens it as immutable, as the point's own reads do."""
+    uri = Path(os.path.abspath(index_path)).as_uri()
     try:
-        db = sqlite3.connect(Path(os.path.abspath(index_path)).as_uri() + "?mode=ro", uri=True, timeout=0.05)
+        db = sqlite3.connect(uri + "?mode=ro", uri=True, timeout=0.05)
+        db.execute("PRAGMA user_version").fetchone()
+        return db
+    except sqlite3.Error:
+        return sqlite3.connect(uri + "?immutable=1", uri=True, timeout=0.05)
+
+
+def schema_problem(index_path: str) -> str:
+    """Why the information point cannot read the index's schema, or '' when it can. Nothing is written. A stamped
+    version outside `KNOWN_SCHEMA_VERSIONS` is a problem, whatever the tables hold. A known or unstamped index needs
+    every table of `REQUIRED_TABLES` with the columns the point reads. An index that cannot be opened or read is a
+    problem, never a pass."""
+    try:
+        db = _open_read_only(index_path)
         try:
-            for table, columns in needs.items():
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version != UNSTAMPED_VERSION and version not in KNOWN_SCHEMA_VERSIONS:
+                known = ", ".join(str(known) for known in KNOWN_SCHEMA_VERSIONS)
+                return f"the index is stamped with schema version {version}, and this PrismPath knows only {known}"
+            for table, columns in REQUIRED_TABLES.items():
                 have = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+                if not have:
+                    return f"the index has no table {table}"
                 if not columns <= have:
-                    return False
+                    return f"the table {table} of the index lacks the columns {', '.join(sorted(columns - have))}"
         finally:
             db.close()
-    except sqlite3.Error:
-        return False
-    return True
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        return f"the index cannot be read ({type(exc).__name__})"
+    return ""
+
+
+def schema_ok(index_path: str) -> bool:
+    """The index has the tables and columns the information point reads (nothing is written; the file is opened read only)."""
+    return schema_problem(index_path) == ""
 
 
 def fresh(index_path: str, max_age_s: int, now: float) -> bool:
