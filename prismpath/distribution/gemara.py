@@ -1350,8 +1350,9 @@ def _reading_summary(reading: Mapping[str, Any]) -> str:
 def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
     """Return `(gemara_result, message)` for the policy decision itself.
 
-    The assessment is of the call against the PrismPath policy rule that decided it, so a refusal is the rule
-    holding and is Passed. Failed is never written for a refusal: the session that asked was governed correctly."""
+    The assessment is of the call against the PrismPath policy rule that decided it, so a refused call is Failed.
+    That finding is what the Enforced action answers, as the EnforcementLog schema words it. The refusal itself is
+    the rule holding, and the message says so."""
     rule_desc = (
         f"rule {rec.policy_rule_index} (when {_format_when(rec.policy_rule.get('when'))} -> {rec.target})"
         if rec.policy_rule_index is not None and rec.policy_rule is not None
@@ -1373,7 +1374,7 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
             )
         if rec.decision_kind == "refuse":
             return (
-                "Passed",
+                "Failed",
                 f"Operator answer {rec.operator_answer_id or 'unnamed'} refused escalated receipt "
                 f"{rec.answered_receipt_sha256 or 'unnamed'} ({reading_desc}).",
             )
@@ -1392,7 +1393,7 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
         if rec.decision_kind == "escalate":
             return ("Needs Review", f"Action floor escalated via {rule_desc} ({cause_desc}; {reading_desc}).")
         if rec.decision_kind == "refuse":
-            return ("Passed", f"Action floor refused via {rule_desc} ({cause_desc}; {reading_desc}); the refusal is "
+            return ("Failed", f"Action floor refused via {rule_desc} ({cause_desc}; {reading_desc}); the refusal is "
                               "the rule holding.")
         return ("Unknown", f"Action floor outcome could not be determined ({reading_desc}).")
 
@@ -1402,7 +1403,7 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
             extra += f", field={rec.field}"
         if rec.reason:
             extra += f", reason={rec.reason}"
-        return ("Passed", f"Policy refused via {rule_desc} with {cause_desc}{extra}; the refusal is the rule holding, "
+        return ("Failed", f"Policy refused via {rule_desc} with {cause_desc}{extra}; the refusal is the rule holding, "
                           f"and the EnforcementLog records it as Enforced; reading: {reading_desc}.")
 
     if rec.decision_kind == "escalate":

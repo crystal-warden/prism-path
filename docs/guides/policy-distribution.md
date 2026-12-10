@@ -304,7 +304,8 @@ codes map to NIST control identifiers from the cause crosswalk in a Gemara Mappi
 The EvaluationLog evaluates each call against the PrismPath policy rule that decided it and nothing else. Its
 requirement is that rule of the policy image. A requirement id is a per receipt name, `receipt-N:` followed by the
 method id, and is not an entry of any control catalog. Each assessment's required `applicability` holds the receipt
-format, because PrismPath keeps no applicability group. A refusal is the rule holding, so it is Passed and never Failed.
+format, because PrismPath keeps no applicability group. A refused call reads Failed, and the Enforced action in the EnforcementLog cites that finding, as the
+EnforcementLog schema words it. The refusal is the rule holding, and the message of the finding says so.
 No NIST control appears in either log. How a cause relates to NIST SP 800-53 is stated once, in the MappingDocument,
 with the crosswalk's note of what each cause does not satisfy. Every pointer from an EnforcementLog action into the
 EvaluationLog names an assessment the EvaluationLog holds, and a test holds that.

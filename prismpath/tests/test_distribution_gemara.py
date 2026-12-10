@@ -193,12 +193,12 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
     assert "agent:outside-workspace" in refused_act["method"]["remarks"]
     assert refused_act["start"] == SEAL_TIME_RFC3339
     assert "end" not in refused_act
-    # evaluated against its policy rule only: no NIST entry, and the refusal is the rule holding, never Failed
+    # evaluated against its policy rule only: no NIST entry, and the refused call reads Failed
     ref_findings = refused_act["justification"]["assessments"]
     assert all(f["requirement"]["reference-id"] != "nist-800-53-r5" for f in ref_findings)
     policy_finding = [f for f in ref_findings if f["requirement"]["reference-id"].startswith("prismpath-policy-")]
     assert [f["requirement"]["entry-id"] for f in policy_finding] == [f"receipt-0:{refused_act['method']['entry-id']}"]
-    assert policy_finding[0]["result"] == "Passed"
+    assert policy_finding[0]["result"] == "Failed"
 
     # 2. Allowed call with passed assessments -> Clear
     assert allowed_act["disposition"] == "Clear"
@@ -224,7 +224,7 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
 
     # EvaluationLog carries zone assessments with inline reading and referenced receipt evidence
     assert evl["metadata"]["type"] == "EvaluationLog"
-    assert evl["result"] != "Failed"
+    assert evl["result"] == "Failed"      # the refused call of the set reads Failed
     zone_evals = [e for e in evl["evaluations"] if e["control"]["reference-id"] == "prismpath-ip-contextcloud"]
     assert len(zone_evals) == 1
     zone_results = [a["result"] for a in zone_evals[0]["assessment-logs"]]
@@ -553,14 +553,17 @@ def test_no_log_names_an_assessment_plan_and_the_method_stays_on_the_action(tmp_
         assert action["method"]["entry-id"]
 
 
-def test_a_refusal_is_never_a_failed_control(tmp_path: Path):
+def test_a_refusal_reads_failed_and_the_enforced_action_cites_that_finding(tmp_path: Path):
     bundle = _probe_bundle(tmp_path)
     actions = bundle["enforcement_log"]["actions"]
-    refused = [n for n, a in enumerate(actions) if a["disposition"] == "Enforced"]
+    refused = [n for n, a in enumerate(actions) if a["disposition"] == "Enforced"
+               and a["method"]["entry-id"].startswith("rule:")]
     assert refused
     for n in refused:
-        assert all(f["result"] != "Failed" for f in actions[n]["justification"]["assessments"])
-    assert bundle["evaluation_log"]["result"] != "Failed"
+        policy_findings = [f for f in actions[n]["justification"]["assessments"]
+                           if f["requirement"]["reference-id"].startswith("prismpath-policy-")]
+        assert [f["result"] for f in policy_findings] == ["Failed"]
+    assert bundle["evaluation_log"]["result"] == "Failed"
 
 
 def _zone_findings(action: Dict[str, Any]) -> List[Dict[str, Any]]:
