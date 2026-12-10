@@ -236,6 +236,7 @@
       "ledgers/floor_log.py",
       "ledgers/interactions.py",
       "ledgers/intoto.py",
+      "ledgers/journal_reader.py",
       "ledgers/ledger.py",
       "ledgers/ledger_airgap.py",
       "ledgers/ledger_ots.py",

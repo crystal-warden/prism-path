@@ -55,6 +55,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 from prismpath.kernel import canon2, causes, decision as kernel_decision
+from prismpath.ledgers import journal_reader
 
 GEMARA_VERSION = "1.1.0"
 POLICY_TYPE = "Policy"
@@ -887,16 +888,12 @@ def load_run_records(
                 policy_doc = None
         outcomes = _read_outcomes_ro(directory)
         records: List[DecisionRecord] = []
-        for idx, line in enumerate(_read_lines_ro(journal_path)):
-            try:
-                entry = canon2.loads(line)
-            except Exception as exc:
-                raise GemaraExportError(f"journal.jsonl line {idx} does not read ({exc})") from None
-            if not isinstance(entry, dict) or not isinstance(entry.get("receipt"), dict):
-                raise GemaraExportError(f"journal.jsonl line {idx} has no receipt")
-            reading_hex = entry.get("reading")
-            reading = _decode_reading_bytes(bytes.fromhex(reading_hex)) if isinstance(reading_hex, str) else {}
-            receipt = entry["receipt"]
+        try:
+            parsed = journal_reader.parse_lines(_read_lines_ro(journal_path))
+        except journal_reader.JournalLineUnreadable as exc:
+            raise GemaraExportError(f"journal.jsonl {exc}") from None
+        for idx, (entry, receipt, reading_raw) in enumerate(parsed):
+            reading = _decode_reading_bytes(reading_raw) if reading_raw is not None else {}
             line_idx = entry.get("i", idx)
             records.append(_normalize_core_receipt(
                 len(records),
@@ -981,11 +978,9 @@ def load_receipt_jsonl(
     name = file_path.name
     for idx, line in enumerate(_read_lines_ro(file_path)):
         try:
-            doc = canon2.loads(line)
-        except Exception as exc:
-            raise GemaraExportError(f"{file_path} line {idx} does not read ({exc})") from None
-        if not isinstance(doc, dict):
-            raise GemaraExportError(f"{file_path} line {idx} is not an object")
+            doc = journal_reader.parse_document(line)
+        except journal_reader.JournalLineUnreadable as exc:
+            raise GemaraExportError(f"{file_path} line {idx} {exc}") from None
         coord = f"{name}#{idx}"
         if "receipt" in doc and isinstance(doc["receipt"], dict):
             reading_raw = doc.get("reading")
@@ -1068,6 +1063,10 @@ def record_from_dict(
     if isinstance(item, DecisionRecord):
         return item
     if "receipt" in item and isinstance(item["receipt"], Mapping):
+        try:
+            journal_reader.check_family(item)
+        except journal_reader.JournalLineUnreadable as exc:
+            raise GemaraExportError(f"the receipt document {exc}") from None
         reading_raw = item.get("reading")
         if isinstance(reading_raw, str):
             reading = _decode_reading_bytes(bytes.fromhex(reading_raw))

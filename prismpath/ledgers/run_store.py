@@ -6,16 +6,16 @@ Each hook call of an agent is a separate short-lived process, so the receipts of
 a run directory, one per session id under a root the caller names (`RunStore`). A run holds:
 
   * `image.bin`: the policy image of the session, written once; a later call with other bytes is refused;
-  * `journal.jsonl`: the open part. One canon/2 line per decided reading, `{"i", "reading" (hex), "receipt"}`
-    where `receipt` is exactly the `prismpath.core-receipt/1` that `evidence.EpisodeRun.record` writes. A line may
-    carry extras beside them: `sandbox` (the profile hash and backend of an allowed shell call), `tool_use_id` (the
-    id Claude Code gave the call), `grant` (the grant a gateway request presented), `routes_sha256` (the digest of
-    the gateway's route table), `hosts_sha256` (the digest of the egress proxy's allowed host list) and `enforcement_point` (the MCP
-    proxy, which holds an escalated call, names itself). The journal check binds the extras to their line
-    (`Extras.valid` and the line's own canon/2 bytes). The sealed root covers only the receipts, and the manifest
-    `run.json`, which the root statement binds by hash, names the journal's own hash (`journal_sha256`), so a seal puts
-    every extra under the signature and a journal that was changed after it fails verify. A run sealed before that
-    member existed has no such binding and says so;
+  * `journal.jsonl`: the open part. One canon/2 line per decided reading, `{"format", "i", "reading" (hex), "receipt"}`
+    where `receipt` is exactly the `prismpath.core-receipt/1` that `evidence.EpisodeRun.record` writes and `format` is
+    `prismpath.journal-line/1` (`journal_reader`). A line may carry extras beside them: `sandbox` (the profile hash and
+    backend of an allowed shell call), `tool_use_id` (the id Claude Code gave the call), `grant` (the grant a gateway
+    request presented), `routes_sha256` (the digest of the gateway's route table), `hosts_sha256` (the digest of the egress
+    proxy's allowed host list) and `enforcement_point` (the MCP proxy, which holds an escalated call, names itself). The
+    journal check binds the extras to their line (`Extras.valid` and the line's own canon/2 bytes). The sealed root covers
+    only the receipts, and the manifest `run.json`, which the root statement binds by hash, names the journal's own hash
+    (`journal_sha256`), so a seal puts every extra under the signature and a journal that was changed after it fails verify.
+    A run sealed before that member existed has no such binding and says so;
   * `lock`: the lock file every operation takes exclusively (`fcntl.flock`);
   * `journal.prefix`: the validated-prefix record that keeps an append's cost independent of the run's length;
   * after a seal, the files `core_evidence.verify` reads, in the layout of `prismpath.ledgers.evidence`:
@@ -80,7 +80,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from prismpath.kernel import canon2
-from prismpath.ledgers import core_evidence
+from prismpath.ledgers import core_evidence, journal_reader
 from prismpath.ports.receipts import SessionFold
 
 try:                                    # Linux, macOS
@@ -322,8 +322,8 @@ class Extras:
 
     @staticmethod
     def valid(entry: Dict[str, Any]) -> bool:
-        """A journal line holds `i`, `reading` and `receipt`, and at most the keys in `KEYS`, each well formed."""
-        if not {"i", "reading", "receipt"} <= set(entry) <= {"i", "reading", "receipt", *Extras.KEYS}:
+        """A journal line holds `i`, `reading`, `receipt`, a `format` (checked by `journal_reader.parse_line`) and at most `KEYS`."""
+        if not {"i", "reading", "receipt"} <= set(entry) <= {journal_reader.FORMAT_MEMBER, "i", "reading", "receipt", *Extras.KEYS}:
             return False
         if any(key in entry and not _HEX64.fullmatch(str(entry[key])) for key in BOUND_DIGESTS):
             return False
@@ -487,9 +487,9 @@ def journal_line(line: bytes, n: int, session: str, image_sha256: str) -> Dict[s
     `session` for its own reading under the image `image_sha256`, and well formed extras (`Extras.valid`). The one
     check of a line that `Run` and a read only reader (the Gemara exporter) both apply."""
     try:
-        entry = canon2.loads(line)
-        reading = bytes.fromhex(entry["reading"])
-        receipt = entry["receipt"]
+        entry = journal_reader.parse_line(line)
+        reading = journal_reader.reading_bytes(entry)
+        receipt = journal_reader.receipt_of(entry)
         ok = (canon2.dumps(entry) == line and entry["i"] == n and receipt["idx"] == n
               and receipt["case"] == session and receipt["reading"] == n
               and receipt["reading_sha256"] == core_evidence.sha256_hex(reading)
@@ -784,7 +784,7 @@ class Run:
                 tail = parts[0] if position > 0 else b""        # a partial first line waits for the next block
                 for line in reversed(parts[1:] if position > 0 else parts):
                     if needle in line:
-                        entry = canon2.loads(line)
+                        entry = journal_reader.parse_line(line)
                         if entry.get("tool_use_id") == tool_use_id and Extras.valid(entry):
                             return entry
         return None
@@ -804,7 +804,7 @@ class Run:
                        "image_sha256": core_evidence.sha256_hex(image),
                        "reading_sha256": core_evidence.sha256_hex(reading), "decider": decider,
                        **core_evidence.receipt_decision(verdict)}
-            entry = {"i": n, "reading": reading.hex(), "receipt": receipt}
+            entry = journal_reader.build_line(n, reading, receipt)
             extras.apply(entry)
             if not Extras.valid(entry):
                 raise RunError(f"session {self.session}: a journal line's sandbox or grant record is malformed")
@@ -1350,7 +1350,7 @@ class RunStore:
             if name.startswith("x-"):
                 try:
                     with open(self.root / name / JOURNAL, "rb") as handle:
-                        session = canon2.loads(handle.readline().rstrip(b"\n"))["receipt"]["case"]
+                        session = journal_reader.receipt_of(journal_reader.parse_line(handle.readline().rstrip(b"\n")))["case"]
                 except Exception:   # noqa: BLE001 - no journal yet, or one the full validation will refuse
                     session = name
                 if run_dir_name(session) != name:

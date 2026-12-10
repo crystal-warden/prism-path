@@ -447,6 +447,7 @@ prismpath/ledgers/evidence.py
 prismpath/ledgers/floor_log.py
 prismpath/ledgers/interactions.py
 prismpath/ledgers/intoto.py
+prismpath/ledgers/journal_reader.py
 prismpath/ledgers/ledger.py
 prismpath/ledgers/ledger_airgap.py
 prismpath/ledgers/ledger_ots.py
@@ -975,6 +976,7 @@ prismpath/tests/test_information_port.py
 prismpath/tests/test_installed_package.py
 prismpath/tests/test_intoto.py
 prismpath/tests/test_intoto_bundle.py
+prismpath/tests/test_journal_line_reader.py
 prismpath/tests/test_kappa.py
 prismpath/tests/test_kernel_decision.py
 prismpath/tests/test_kernel_hygiene.py
