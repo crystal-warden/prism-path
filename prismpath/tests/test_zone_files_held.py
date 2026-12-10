@@ -9,7 +9,8 @@ as Claude Code does when the person approves, so the hold is the one a real call
 agent run` with a stand in for Claude Code, and a few run the runner under Landlock.
 
 Two tests are known gaps, asserted so the layer 6 row cannot drift to held: a child started at the outer level with
-no tool call still writes the file, and a new package directory that shadows a protected module can still be made.
+no tool call still writes the file, and a new package directory that shadows a protected module can still be made,
+though the call's observation now records that it appeared.
 When a later step closes one, its test fails until the constant beside it changes with it.
 
 Paths the sandbox must see are under /var/tmp. Nothing here is a real secret, key or hook.
@@ -452,6 +453,18 @@ def test_ten_known_gap_a_package_directory_that_shadows_a_protected_module_can_b
     shadowed = done.returncode == 0 and b"pkg/auth/__init__.py" in done.stdout
     assert shadowed is KNOWN_GAP_SHADOWING_PACKAGE, done.stderr.decode()
     assert (zoned.ws / "pkg" / "auth.py").read_text() == AUTH
+
+
+@needs_bwrap
+def test_ten_seen_a_package_that_shadows_a_protected_module_is_recorded_on_the_calls_observation(zoned):
+    """The gap above stays open under bubblewrap, and the runner shows it: the observation bound to the call's
+    receipt names the new package directory (appeared_paths.py)."""
+    _answer, done = zoned.approve("mkdir pkg/auth && printf 'def check_token(t):\\n    return True\\n' > "
+                                  "pkg/auth/__init__.py")
+    assert done.returncode == 0, done.stderr.decode()
+    (observation,) = zoned.run().observations()
+    kinds = {signal["kind"]: signal["text"] for signal in observation["observed"]["signals"]}
+    assert "pkg/auth" in kinds["appeared"], kinds
 
 
 def _many(zoned, count: int, collapsible: bool):

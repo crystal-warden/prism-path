@@ -33,7 +33,8 @@ to the receipt (observe.py) records it.
 What stays open is stated in SPEC.md: a process started without a tool call (an MCP server, a hook child, a
 language server, or any child of a launched program that is not Claude Code), files that reach protected code
 without defining it, a new module or package directory that shadows a protected one, and a new file that comes to
-define a protected name after the index was built.
+define a protected name after the index was built. The runner reports a shadowing module or package when a command
+makes one (appeared_paths.py), which shows it and does not stop it.
 """
 from __future__ import annotations
 

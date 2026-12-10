@@ -25,7 +25,8 @@ directory, onto itself (`pins`), read write, before the read only binds. A direc
 renamed, moved or removed, and what is inside it stays as writable as it was. Landlock needs no pins: a directory with
 a control path below it takes no new entries and loses none (landlock.py, `workspace_rules`).
 
-`discover` only looks. It returns every control path that exists (links are never bound) and what would have to be
+`discover` only looks. It returns every control path that exists (a link is never bound, and its target is bound
+in its place when that lies below the workspace, `held_path`) and what would have to be
 created to bind the root ones that are missing, so that a script cannot create `.claude/settings.json` where there is
 none. `Controls` records what a caller created, to remove what is still empty afterwards. What it creates is also
 written to a marker file in a private directory outside the workspace (`marker_dir`), named for the workspace and the
@@ -299,15 +300,31 @@ def extra_path(named: str, workspace: Path):
     return path, parent
 
 
+def held_path(path: Path, workspace: Path) -> Optional[str]:
+    """What a bind holds for the control path `path`: the path itself, or for a symbolic link the target it resolves
+    to when that exists strictly below the workspace, so a `.claude` that links to another directory of the workspace
+    is held where its content lives. A link to a target outside the workspace, or to nothing, gives None and is left
+    to the sandbox's own view of that place, since binding an outside path in would show the command something the
+    profile does not mount. The link itself cannot be bound, so a command can still replace it, which the runner
+    reports (appeared_paths.py)."""
+    if not path.is_symlink():
+        return str(path)
+    target = os.path.realpath(path)
+    root = os.path.realpath(workspace).rstrip("/") + "/"
+    return target if target.startswith(root) and os.path.exists(target) else None
+
+
 def _discover_tool_configs(workspace: Path, existing: Dict[str, str], found: Found) -> None:
     """Collect the tool configuration files that already exist at the root, inside tool config directories and inside
     an existing `.venv` or `venv`, so bwrap holds them read only. It creates no placeholder for a missing one: dozens of
     empty files in the owner's tree on every call would themselves change what the owner's tools do, and a placeholder
     at the root would not stop one being created deeper. The hook refuses a Write or Edit of one at any depth; a shell
-    command that creates a new one inside the sandbox is a stated limit (SPEC.md)."""
+    command that creates a new one inside the sandbox is a stated limit (SPEC.md),
+    which the runner reports on the call's observation (appeared_paths.py)."""
     def bind(path: Path) -> None:
-        if not path.is_symlink():
-            found.binds.append(str(path))
+        held = held_path(path, workspace)
+        if held is not None:
+            found.binds.append(held)
 
     for name in classifier.TOOL_CONTROL_NAMES:
         folded = classifier.fold(name)
@@ -323,9 +340,10 @@ def _discover_tool_configs(workspace: Path, existing: Dict[str, str], found: Fou
         folded_dir = classifier.fold(dir_name)
         if folded_dir not in existing:
             continue
-        parent_path = workspace / existing[folded_dir]
-        if parent_path.is_symlink() or not parent_path.is_dir():
+        linked = held_path(workspace / existing[folded_dir], workspace)
+        if linked is None or not os.path.isdir(linked):
             continue
+        parent_path = Path(linked)
         if dir_name == ".cargo" or on_read_only_mount(str(parent_path)):
             # Holding `.cargo/` itself read only protects existing `config.toml` without creating an empty
             # `.cargo/config` that Cargo would load instead of `config.toml`, and a directory already on a
@@ -367,8 +385,9 @@ def discover(workspace: Path, extra: Sequence[str] = ()) -> Found:
     found = Found(workspace=str(workspace))
 
     def bind(path: Path) -> None:
-        if not path.is_symlink():
-            found.binds.append(str(path))
+        held = held_path(path, workspace)
+        if held is not None:
+            found.binds.append(held)
 
     existing = {classifier.fold(n): n for n in os.listdir(workspace)}
     for name in (".claude", ".mcp.json") + ROOT_CONTROL_NAMES:
