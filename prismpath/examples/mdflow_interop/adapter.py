@@ -2,7 +2,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """adapter.py — run Lindquist's `mdflow` tasks as PrismPath worker nodes.
 
-Thin layer over `prismpath.cli_worker`, specialized to mdflow's documented machine-facing
+Thin layer over `prismpath.workers.cli_worker`, specialized to mdflow's documented machine-facing
 contract (Flow UX Protocol v1, github.com/johnlindquist/mdflow, MIT):
 
   `mdflow <task.<engine>.md> --json`  ->  one JSON object

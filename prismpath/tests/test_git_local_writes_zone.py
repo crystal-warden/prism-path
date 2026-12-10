@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import claude_code, classifier, zones
+from prismpath.agent import claude_code, zones
+from prismpath.reading import classifier
+from prismpath.information import fixed as fixed_points
 from prismpath.agent.policy import Policy, starter_path
 from prismpath.information import contextcloud
 
@@ -85,7 +87,7 @@ def _eval_bash(tmp_path: Path, command: str, starter: str, information_point):
 def test_git_local_writes_read_unknown_and_hook_asks_with_zone_information_point(tmp_path, starter, command):
     """Reproduces the gap: with a zone information point calling every path protected, each local git write command reads
     zone_reach unknown with reason git_writes_unnamed_paths and the hook asks under default and strict."""
-    fixed_result = _eval_bash(tmp_path, command, starter, zones.fixed("protected"))
+    fixed_result = _eval_bash(tmp_path, command, starter, fixed_points.fixed("protected"))
     assert fixed_result.reading["git_op"] == "local_write"
     assert fixed_result.reading["zone_reach"] == "unknown"
     assert (fixed_result.decision.kind, fixed_result.decision.cause_code) == ("escalate", 132)
@@ -118,7 +120,7 @@ def test_git_mutating_writes_read_unknown_and_stay_refused_with_zone_information
 @pytest.mark.parametrize("starter", ["default", "strict"])
 def test_git_pull_stays_refused_as_network_with_zone_information_point(tmp_path, starter):
     """git pull reads git_op network and stays refused under default and strict."""
-    result = _eval_bash(tmp_path, "git pull", starter, zones.fixed("protected"))
+    result = _eval_bash(tmp_path, "git pull", starter, fixed_points.fixed("protected"))
     assert result.reading["git_op"] == "network"
     assert (result.decision.kind, result.decision.cause_code) == ("refuse", 106)
     assert result.answer["hookSpecificOutput"]["permissionDecision"] == "deny"
@@ -153,7 +155,7 @@ def test_git_tool_local_write_reads_unknown_with_zone_information_point(tmp_path
 @pytest.mark.parametrize("command", GIT_LOCAL_WRITE_COMMANDS)
 def test_with_no_zone_information_point_git_local_writes_are_unchanged(tmp_path, starter, command):
     """With no zone information point declared (None / NO_ZONES), local git writes keep zone_reach none and allow."""
-    for information_point in (None, zones.NO_ZONES):
+    for information_point in (None, fixed_points.NO_ZONES):
         result = _eval_bash(tmp_path, command, starter, information_point)
         assert result.reading["git_op"] == "local_write"
         assert result.reading["zone_reach"] == "none"
@@ -165,7 +167,7 @@ def test_with_no_zone_information_point_git_local_writes_are_unchanged(tmp_path,
 @pytest.mark.parametrize("command", GIT_READ_ONLY_COMMANDS)
 def test_read_only_git_commands_are_unchanged(tmp_path, starter, command):
     """git status, git diff and git log still read local_read, zone_reach none and allow with or without a zone information point."""
-    for information_point in (None, zones.NO_ZONES, zones.fixed("protected"), zones.UNKNOWN_ZONES, RecordingInformationPoint()):
+    for information_point in (None, fixed_points.NO_ZONES, fixed_points.fixed("protected"), fixed_points.UNKNOWN_ZONES, RecordingInformationPoint()):
         result = _eval_bash(tmp_path, command, starter, information_point)
         assert result.reading["git_op"] == "local_read"
         assert result.reading["zone_reach"] == "none"

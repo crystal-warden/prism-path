@@ -198,7 +198,7 @@ def _new_worker_pack(name: str) -> int:
     """Scaffold `prismpath-<name>/` - a pip-installable worker pack. One `pip install -e` later its
     workers are visible in `prismpath plugins` (entry-point source) and bindable with
     `@worker(<name>.<worker>)`. The generated example shows both worker shapes: a pure function,
-    and a CLI wrapped via `prismpath.cli_worker.CliWorker` (commented - the 'any tool is a worker'
+    and a CLI wrapped via `prismpath.workers.cli_worker.CliWorker` (commented - the 'any tool is a worker'
     bridge)."""
     import re as _re
     if not _re.fullmatch(r"[a-z][a-z0-9_]*", name):

@@ -3,13 +3,13 @@
 """The Gemara exporter reads the fields each producer declares, so a new field cannot be added without it seeing it.
 
 The authorities are the information points' own field declarations (prismpath/information/catalog.py) and the
-classifier's fields (prismpath/agent/fields.py). The exporter keeps no list of its own that nothing checks.
+classifier's fields (prismpath/reading/fields.py). The exporter keeps no list of its own that nothing checks.
 """
 from __future__ import annotations
 
 from typing import Any, Dict, Tuple
 
-from prismpath.agent import fields as classifier_fields
+from prismpath.reading import fields as classifier_fields
 from prismpath.distribution import floor
 from prismpath.exports import gemara
 from prismpath.information import catalog

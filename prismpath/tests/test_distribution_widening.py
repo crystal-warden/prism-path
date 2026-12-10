@@ -18,6 +18,7 @@ pytest.importorskip("cryptography")
 
 from prismpath import canon  # noqa: E402
 from prismpath.agent import dist_kind as agent_kind, profile  # noqa: E402
+from prismpath.reading import fields as agent_fields
 from prismpath.agent.policy import Policy, starter_path  # noqa: E402
 from prismpath.distribution import kinds, state_record, widening  # noqa: E402
 from prismpath.distribution.adapters import CANNOT_DECIDE, LARGER, NOT_LARGER  # noqa: E402
@@ -522,7 +523,7 @@ def test_case_142_only_allowing_more_on_a_combination_the_classifier_never_gives
     other.commit(asks)
     assert _read(other, other.stage(base, 2)).event == "staged"
     assert _read(other, other.pep.commit(STREAM, 2, H(base))).event == "committed"
-    known = " and ".join(f'tool != "{tool}"' for tool in profile.KNOWN_CATEGORIES["tool"])
+    known = " and ".join(f'tool != "{tool}"' for tool in agent_fields.KNOWN_CATEGORIES["tool"])
     complement = Policy(compile_source("---\nname: small\nstart: core_decision\nfield.tool: category\n"
                                        "field.path_scope: category\n---\n## core_decision\n"
                                        f"-> allow: when {known}\n"))

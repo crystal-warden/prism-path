@@ -2,7 +2,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Mixed md + code-node flow on LOCAL Gemma — proof that both worker kinds run together, governed.
 
-  parse, decide        -> code nodes, executed in the bwrap SANDBOX (prismpath.sandbox.SandboxRunner),
+  parse, decide        -> code nodes, executed in the bwrap SANDBOX (prismpath.workers.sandbox.SandboxRunner),
                           each under its declared @code(net=false, fs=none, ...) envelope.
   triage, page_oncall,
   file_ticket          -> markdown nodes, executed by the local served GEMMA endpoint (chat_agent).

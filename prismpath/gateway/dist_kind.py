@@ -228,7 +228,7 @@ class Following:
 def read_routes(body: bytes):
     """`gateway.routes`: a route table in canon/2 bytes, read by `Routes.from_doc` and spelled as
     `Routes.canonical` spells it, so one table is one body. `Refused` with `dist:bad-format` otherwise."""
-    from prismpath.gateway.reading import RouteError, Routes
+    from prismpath.reading.http_request import RouteError, Routes
     doc = kinds.load_canonical(body, "gateway.routes")
     try:
         routes = Routes.from_doc(doc)
@@ -369,9 +369,9 @@ def check_policy_core(envelope, body: bytes, pep) -> Optional[str]:
     cause = kinds.check_policy_core(envelope, body, pep)
     if cause is not None:
         return cause
-    from prismpath.gateway import reading
+    from prismpath.reading import http_request
     from prismpath.kernel import canon2
-    if not reading.fields_ok(canon2.loads(bytes(body))["fields"]):
+    if not http_request.fields_ok(canon2.loads(bytes(body))["fields"]):
         return "policy:out-of-domain"
     return None
 
@@ -384,11 +384,11 @@ ROW = kinds.Target(needs=frozenset({"policy.core", "gateway.routes"}), decides=T
 
 def domain_document() -> dict:
     """CL4, P4: the domain a gateway PEP is built with, the classes its reading gives."""
-    from prismpath.gateway import reading
-    return {"kind": "gateway", "fields": list(reading.FIELDS),
-            "categories": {"method_class": list(reading.METHOD_CLASSES), "body_class": list(reading.BODY_CLASSES),
-                           "content_class": list(reading.CONTENT_CLASSES), "query": list(reading.QUERY_CLASSES),
-                           "grant": list(reading.GRANT_STATES)}}
+    from prismpath.reading import http_request
+    return {"kind": "gateway", "fields": list(http_request.FIELDS),
+            "categories": {"method_class": list(http_request.METHOD_CLASSES), "body_class": list(http_request.BODY_CLASSES),
+                           "content_class": list(http_request.CONTENT_CLASSES), "query": list(http_request.QUERY_CLASSES),
+                           "grant": list(http_request.GRANT_STATES)}}
 
 
 def reading_domain():
@@ -401,8 +401,8 @@ def categories() -> frozenset:
     """CL4: the category fields of the domain a gateway PEP is built with, the fields its reading gives, with the
     `workload` and the `agent` it gives when it reads the identity kinds (ID6, section 13.3), so a ceiling can state
     them."""
-    from prismpath.gateway import reading
-    return frozenset(reading.ALL_FIELDS)
+    from prismpath.reading import http_request
+    return frozenset(http_request.ALL_FIELDS)
 
 
 def compile_checks(image: bytes, values, information_points=()) -> list:

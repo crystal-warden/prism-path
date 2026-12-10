@@ -19,7 +19,10 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import claude_code, classifier, commands, decide, session_state, zones
+from prismpath.agent import claude_code, commands, decide, zones
+from prismpath.reading import classifier
+from prismpath.reading import session_state
+from prismpath.information import fixed as fixed_points
 from prismpath.agent.policy import STARTERS, Policy, starter_path
 
 DEMO = Path.home() / "contextcloud-demo"
@@ -61,18 +64,18 @@ NO_CHANGES = [_call("read_file", path="src/a.py"), _call("list_dir", path="src")
 @pytest.mark.parametrize("call", CHANGES, ids=lambda c: json.dumps(c)[:50])
 def test_with_no_information_point_every_changing_call_reads_unknown(call):
     assert _read(None, call)["zone_reach"] == "unknown"
-    assert _read(zones.UNKNOWN_ZONES, call)["zone_reach"] == "unknown"
+    assert _read(fixed_points.UNKNOWN_ZONES, call)["zone_reach"] == "unknown"
 
 
 @pytest.mark.parametrize("call", NO_CHANGES, ids=lambda c: json.dumps(c)[:50])
 def test_a_call_that_changes_no_file_reads_none_whatever_the_information_point(call):
-    for information_point in (None, zones.UNKNOWN_ZONES, zones.fixed("protected"), zones.NO_ZONES):
+    for information_point in (None, fixed_points.UNKNOWN_ZONES, fixed_points.fixed("protected"), fixed_points.NO_ZONES):
         assert _read(information_point, call)["zone_reach"] == "none"
 
 
 def test_the_default_information_point_of_a_workspace_declares_no_zone_so_nothing_is_protected():
     config = classifier.Config.for_workspace("/ws")
-    assert config.zones is zones.NO_ZONES
+    assert config.zones is fixed_points.NO_ZONES
     assert classifier.classify(CHANGES[0], config)["zone_reach"] == "none"
     assert classifier.Config(Path("/ws"), ()).zones is None          # built by hand: no point at all, so unknown
     assert classifier.classify(CHANGES[0], classifier.Config(Path("/ws"), ()))["zone_reach"] == "unknown"
@@ -110,7 +113,7 @@ def test_an_answer_outside_the_three_or_an_error_is_unknown():
 
 def test_the_other_fields_do_not_change_with_the_information_point():
     for call in CHANGES + NO_CHANGES:
-        a, b = _read(zones.fixed("none"), call), _read(zones.fixed("protected"), call)
+        a, b = _read(fixed_points.fixed("none"), call), _read(fixed_points.fixed("protected"), call)
         a.pop("zone_reach"), b.pop("zone_reach")
         assert a == b
 
@@ -124,16 +127,16 @@ def _decide(name, reading):
 @pytest.mark.parametrize("name", sorted(STARTERS))
 def test_a_write_that_reaches_a_zone_or_whose_reach_is_unknown_asks_with_cause_132(name):
     for answer in ("protected", "unknown"):
-        decision = _decide(name, _read(zones.fixed(answer), _call("write_file", path="src/a.py", content="")))
+        decision = _decide(name, _read(fixed_points.fixed(answer), _call("write_file", path="src/a.py", content="")))
         assert (decision.kind, decision.cause_code) == ("escalate", 132), (name, answer)
-        decision = _decide(name, _read(zones.fixed(answer), _call("delete_path", path="src/a.py")))
+        decision = _decide(name, _read(fixed_points.fixed(answer), _call("delete_path", path="src/a.py")))
         assert (decision.kind, decision.cause_code) == ("escalate", 132), (name, answer)
 
 
 @pytest.mark.parametrize("name,verdict", [("strict", ("allow", None)), ("default", ("allow", None)),
                                           ("review", ("escalate", 127))])
 def test_a_write_that_reaches_no_zone_keeps_its_old_verdict(name, verdict):
-    decision = _decide(name, _read(zones.fixed("none"), _call("write_file", path="src/a.py", content="")))
+    decision = _decide(name, _read(fixed_points.fixed("none"), _call("write_file", path="src/a.py", content="")))
     assert (decision.kind, decision.cause_code) == verdict
 
 
@@ -141,9 +144,9 @@ def test_a_write_that_reaches_no_zone_keeps_its_old_verdict(name, verdict):
                                                ("strict", ("refuse", 112))])
 def test_a_file_changing_command_keeps_its_old_verdict_unless_it_reaches_a_zone(name, none_verdict):
     rm = _call("run_command", argv=["rm", "src/a.py"])
-    decision = _decide(name, _read(zones.fixed("none"), rm))
+    decision = _decide(name, _read(fixed_points.fixed("none"), rm))
     assert (decision.kind, decision.cause_code) == none_verdict
-    decision = _decide(name, _read(zones.fixed("protected"), rm))
+    decision = _decide(name, _read(fixed_points.fixed("protected"), rm))
     # strict refuses every file changing command, with or without a zone: its rule never turns a refusal into a question
     assert (decision.kind, decision.cause_code) == (("refuse", 112) if name == "strict" else ("escalate", 132))
 
@@ -157,9 +160,9 @@ def test_with_no_information_point_the_starters_ask_about_every_write_and_never_
 
 @pytest.mark.parametrize("name", sorted(STARTERS))
 def test_an_earlier_refusal_is_not_softened_by_the_zone_rule(name):
-    outside = _decide(name, _read(zones.fixed("unknown"), _call("write_file", path="/etc/x", content="")))
+    outside = _decide(name, _read(fixed_points.fixed("unknown"), _call("write_file", path="/etc/x", content="")))
     assert outside.kind == "refuse" and outside.cause_code in (107, 111)       # a toolchain path, or outside the workspace
-    traversal = _decide(name, _read(zones.fixed("protected"), _call("write_file", path="../x", content="")))
+    traversal = _decide(name, _read(fixed_points.fixed("protected"), _call("write_file", path="../x", content="")))
     assert (traversal.kind, traversal.cause_code) == ("refuse", 109)
 
 
@@ -167,7 +170,7 @@ def test_an_earlier_refusal_is_not_softened_by_the_zone_rule(name):
 def test_reads_are_decided_as_before_whatever_the_information_point(name):
     for call in NO_CHANGES[:5]:
         a = _decide(name, _read(None, call))
-        b = _decide(name, _read(zones.fixed("none"), call))
+        b = _decide(name, _read(fixed_points.fixed("none"), call))
         assert (a.kind, a.cause) == (b.kind, b.cause)
 
 
@@ -234,7 +237,7 @@ def test_the_hook_information_point_is_none_for_no_zone_file_and_unknown_for_a_d
                                                                                            monkeypatch):
     project = tmp_path / "proj"
     project.mkdir()
-    assert zones.information_point(home, image, project, {}) is zones.NO_ZONES
+    assert zones.information_point(home, image, project, {}) is fixed_points.NO_ZONES
     _signed(home, image, project)
     monkeypatch.delenv("CONTEXTCLOUD", raising=False)
     env = {"PATH": str(tmp_path / "nowhere")}
@@ -1246,7 +1249,7 @@ def test_cached_disagreement_keeps_counts_and_edges(world):
 
 
 def test_disagreeing_engine_and_edge_reach_the_receipt_journal(world, home, image, monkeypatch, tmp_path):
-    from prismpath.agent import run as run_module
+    from prismpath.ledgers import run_store as run_module
     from prismpath.kernel import canon2
     monkeypatch.setenv("HOME", str(tmp_path / "userhome"))
     monkeypatch.setattr(commands, "config_dir", lambda env=None: home)

@@ -26,7 +26,7 @@ import threading
 from pathlib import Path
 from typing import Iterable, Optional, Tuple
 
-from prismpath.agent import classifier
+from prismpath.reading import classifier
 from prismpath.agent.profile import Profile
 from prismpath.ledgers.run_store import Extras
 from prismpath.onion.governor import Governor

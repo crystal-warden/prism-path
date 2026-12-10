@@ -4,7 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import classifier, zones
+from prismpath.agent import zones
+from prismpath.reading import classifier
+from prismpath.information import fixed as fixed_points
 from prismpath.information import contextcloud
 from prismpath.ports.information import Change, Evidence, InformationPoint
 
@@ -40,7 +42,7 @@ def _read(information_point, tmp_path):
     return classifier.classify(call, classifier.Config.for_workspace(tmp_path, zones=information_point))
 
 
-@pytest.mark.parametrize("information_point", [zones.NO_ZONES, zones.UNKNOWN_ZONES, zones.fixed("protected"), RaisingInformationPoint()])
+@pytest.mark.parametrize("information_point", [fixed_points.NO_ZONES, fixed_points.UNKNOWN_ZONES, fixed_points.fixed("protected"), RaisingInformationPoint()])
 def test_every_information_point_has_the_port_shape(information_point):
     assert isinstance(information_point, InformationPoint)
     assert set(information_point.restrictive) <= set(information_point.fields)
@@ -49,7 +51,7 @@ def test_every_information_point_has_the_port_shape(information_point):
 
 @pytest.mark.parametrize("answer", ["none", "protected", "unknown"])
 def test_a_fixed_point_answers_through_facts_and_through_reach(answer):
-    information_point = zones.fixed(answer)
+    information_point = fixed_points.fixed(answer)
     evidence = information_point.facts(Change("src/a.py", None), 0.1)
     assert evidence.readings == {"zone_reach": answer, "zone_contract": "unknown" if answer == "unknown" else "none",
                                  "cc_certainty": "none" if answer == "none" else "unknown",
@@ -59,8 +61,8 @@ def test_a_fixed_point_answers_through_facts_and_through_reach(answer):
 
 
 def test_cc_certainty_is_none_exactly_when_zone_reach_is_none_for_every_fixed_point():
-    for information_point in (zones.NO_ZONES, zones.UNKNOWN_ZONES, zones.fixed("none"), zones.fixed("protected"),
-                  zones.fixed("unknown")):
+    for information_point in (fixed_points.NO_ZONES, fixed_points.UNKNOWN_ZONES, fixed_points.fixed("none"), fixed_points.fixed("protected"),
+                  fixed_points.fixed("unknown")):
         readings = information_point.facts(Change("src/a.py", None), 0.1).readings
         assert (readings["zone_reach"] == "none") == (readings["cc_certainty"] == "none")
         assert set(readings) == set(information_point.fields) and set(information_point.restrictive) == set(information_point.fields)

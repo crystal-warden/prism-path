@@ -4,7 +4,7 @@
 """Regenerate the table of the agent's reading fields in SPEC.md and in the Dictionary's reading entry.
 
 Each field of the agent's reading is declared once by its producer: the classifier's and the session's fields in
-prismpath/agent/fields.py (`ReadingField`), and each information point's evidence fields as class attributes of the
+prismpath/reading/fields.py (`ReadingField`), and each information point's evidence fields as class attributes of the
 point, which prismpath/information/catalog.py gathers (`EvidenceField`). This tool writes one table of every field
 from those declarations, between marker comments, into the two documents. The prose around a block is written by
 hand and the tool never touches it. prismpath/tests/test_reading_fields.py fails when a committed block differs from
@@ -48,7 +48,7 @@ def rows():
     """(name, kind, values, producer, restrictive, absence, entered, meaning) for every field of the agent's reading,
     the classifier's and the session's first in the classifier's order, then each information point's evidence fields
     in the catalog's order."""
-    from prismpath.agent import fields
+    from prismpath.reading import fields
     from prismpath.information import catalog
     found = []
     for field in fields.FIELDS:
@@ -64,7 +64,7 @@ def rows():
 
 def block():
     lines = ["The fields of the governed agent's reading, each as its producer declares it "
-             "(prismpath/agent/fields.py and the information points through prismpath/information/catalog.py).", "",
+             "(prismpath/reading/fields.py and the information points through prismpath/information/catalog.py).", "",
              "| field | kind | values | producer | restrictive value | when absent | since classifier version | meaning |",
              "|---|---|---|---|---|---|---|---|"]
     for name, kind, values, producer, restrictive, absence, entered, meaning in rows():

@@ -14,7 +14,7 @@ _ASSERTS_AN_ABSENCE = ("test_cli_without_js_engine.py",)
 collect_ignore = list(_ASSERTS_AN_ABSENCE) if _CARRIES_THE_JAVASCRIPT_KERNEL else []
 
 
-# The profile's walk over a policy's reading domain (`profile.needs_all`) takes 1 to 10 s an image and is a pure
+# The profile's walk over a policy's reading domain (`profile.needs_all`) is a pure
 # function of the policy document and the fields read besides it, and dozens of tests compile the same starter images.
 # Within one test session each (document, fields) pair is walked once and the answer shared. A test that checks the
 # walk itself gives the same answer twice is marked `fresh_needs` and walks every time.

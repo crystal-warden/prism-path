@@ -3,7 +3,7 @@
 //! crypto_agility.rs: Crypto-agility proofs + envelope conformance (§4.2, §5).
 //!
 //! Replays the P1-P5 proofs over parsed flow graphs and signed registries, matching
-//! `prismpath/crypto_agility.py` byte-for-byte against frozen conformance fixtures.
+//! `prismpath/hotswap/crypto_agility.py` byte-for-byte against frozen conformance fixtures.
 
 use crate::durable::{document_bytes, CanonicalError};
 use crate::{check_reach, flow_level_m, is_catchall, reachable, Graph};

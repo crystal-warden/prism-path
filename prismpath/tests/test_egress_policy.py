@@ -21,7 +21,8 @@ if not (ROOT / "formal" / "diff" / "core_diff.py").exists():
     pytest.skip("formal/diff is not beside this package (an installed wheel)", allow_module_level=True)
 sys.path.insert(0, str(ROOT / "formal" / "diff"))
 import core_diff  # noqa: E402
-from prismpath.agent import classifier, commands, egress, egress_policy  # noqa: E402
+from prismpath.agent import commands, egress, egress_policy  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
 from prismpath.agent.policy import STARTERS, Policy, starter_path  # noqa: E402
 from prismpath.agent.profile import FORMAT, FORMAT_NET, Profile, ProfileError, compile_profile  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402

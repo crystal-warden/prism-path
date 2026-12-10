@@ -59,7 +59,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
-from prismpath.agent import controls
+from prismpath.reading import controls
 from prismpath.agent.profile import Profile
 from prismpath.ports.sandbox import SandboxResult, SandboxUnavailable
 

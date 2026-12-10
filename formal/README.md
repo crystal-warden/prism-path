@@ -144,7 +144,7 @@ per reading (spec section 8); `--batch` serves the differential harness.
 
 ## The governed agent's classifier (formal/Classifier)
 
-`formal/Classifier` is the syntactic half of the governed agent's classifier (`prismpath/agent/classifier.py`)
+`formal/Classifier` is the syntactic half of the governed agent's classifier (`prismpath/reading/classifier.py`)
 and of its Claude Code and MCP mappings, defined over the call as the Python sees it, with the disk's
 observations of each named path given as inputs (docs/design/spec-verified-classifier.md). It imports the core's
 evaluator, not Mathlib. The theorems (`Theorems.lean`) say that a reading depends on the disk only at the paths

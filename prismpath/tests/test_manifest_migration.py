@@ -17,8 +17,10 @@ import pytest
 pytest.importorskip("cryptography")
 
 from prismpath import canon, kinds_builtin  # noqa: E402
-from prismpath.agent import classifier, claude_code, commands, dist_kind, manifest_home, zones  # noqa: E402
-from prismpath.agent import run as run_module  # noqa: E402
+from prismpath.agent import claude_code, commands, dist_kind, manifest_home, zones  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
+from prismpath.information import fixed as fixed_points
+from prismpath.ledgers import run_store as run_module  # noqa: E402
 from prismpath.agent.policy import Policy, STARTERS  # noqa: E402
 from prismpath.distribution import kinds, manifest_cli, seal  # noqa: E402
 from prismpath.distribution.kinds import Refused  # noqa: E402
@@ -933,8 +935,8 @@ def test_a_bash_command_the_hazard_scan_reads_gets_the_policys_own_cause(tmp_pat
     for command in ("echo hi > ../x.py", "cat a | tee /etc/x", "rm -rf ~/x && ls"):
         payload = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(tmp_path),
                    "tool_input": {"command": command}}
-        plain = claude_code.evaluate(payload, {}, starter, zones.NO_ZONES).decision
-        read = claude_code.evaluate(payload, {}, cc, zones.NO_ZONES)
+        plain = claude_code.evaluate(payload, {}, starter, fixed_points.NO_ZONES).decision
+        read = claude_code.evaluate(payload, {}, cc, fixed_points.NO_ZONES)
         assert read.decision.cause == plain.cause and read.decision.kind == plain.kind, command
         assert read.reading.get("cc_certainty") in ("unknown", None)
 
@@ -947,9 +949,11 @@ def test_no_producer_gives_a_reading_the_never_produced_rows_exclude(tmp_path):
     import os
     import random
     from types import SimpleNamespace
-    from prismpath.agent import egress_policy, mcp_map, profile
+    from prismpath.agent import egress_policy, profile
+    from prismpath.reading import mcp_map
+    from prismpath.reading import fields as agent_fields
     rng = random.Random(20261128)
-    rows = profile.AGENT_DOMAIN.unproduced
+    rows = agent_fields.AGENT_DOMAIN.unproduced
     ws = str(tmp_path)
     Path(ws, "a.py").write_text("x=1\n")
     Path(ws, "d").mkdir()

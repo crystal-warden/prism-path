@@ -1,0 +1,10 @@
+{
+  "_doc": "Every alias module under prismpath/ is a module moved away from a path a certified file still imports. Certified files never move, so each listed alias stays for as long as its importer does, and it has no exit release. A move whose old path no certified file imports leaves no alias. tools/arch_aliases.py holds the check and tools/tests/test_arch_aliases.py runs it.",
+  "aliases": [
+    {
+      "old": "prismpath.agent.classifier",
+      "new": "prismpath.reading.classifier",
+      "certified_importer": "prismpath-ebpf/net_from_policy.py"
+    }
+  ]
+}

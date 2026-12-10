@@ -17,7 +17,10 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import claude_code, classifier, mcp_map, session_state
+from prismpath.agent import claude_code
+from prismpath.reading import classifier
+from prismpath.reading import mcp_map
+from prismpath.reading import session_state
 from prismpath.agent.policy import STARTERS, Policy, starter_path
 from prismpath.kernel import causes
 
@@ -387,7 +390,7 @@ def test_nested_ordinary_file_with_claude_or_mcp_in_name_is_not_control(name, ta
 
 
 def test_prepare_binds_existing_nested_claude_and_mcp_without_creating_placeholders(ws, tmp_path, monkeypatch):
-    from prismpath.agent import controls
+    from prismpath.reading import controls
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))

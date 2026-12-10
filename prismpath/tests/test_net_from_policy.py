@@ -43,7 +43,7 @@ sys.path.insert(0, str(repo_file("formal", "diff")))
 import net_cert  # noqa: E402
 import net_compile  # noqa: E402
 import net_from_policy as nf  # noqa: E402
-from prismpath.agent import classifier  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
 from prismpath.agent.egress_policy import PROXY_CLASSES  # noqa: E402
 from prismpath.agent.policy import STARTERS, Policy, starter_path  # noqa: E402
 from prismpath.agent.profile import compile_profile  # noqa: E402

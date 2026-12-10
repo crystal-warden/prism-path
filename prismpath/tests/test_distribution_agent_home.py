@@ -642,7 +642,7 @@ def test_case_187_the_real_home_asks_its_floor_first_in_the_hook_the_proxies_and
             "tool_input": {"file_path": str(project / "a.txt")}, "cwd": str(project)}
     answer = commands.hook(json.dumps(data).encode(), {"HOME": str(tmp_path), "CLAUDE_PROJECT_DIR": str(project)})
     assert answer["hookSpecificOutput"]["permissionDecision"] == "allow", answer
-    from prismpath.agent.run import RunStore
+    from prismpath.ledgers.run_store import RunStore
     runs = RunStore(home_dir / commands.RUNS_DIR)
     assert commands.floor_session("s1") in runs.sessions()
     receipts = (home_dir / "dist" / "install" / agent_home.FLOOR_RECEIPTS).read_bytes().splitlines()
@@ -745,7 +745,7 @@ def _floor_receipts(home_dir):
 
 
 def _floor_run_lines(runs_root, session):
-    from prismpath.agent.run import RunStore
+    from prismpath.ledgers.run_store import RunStore
     store = RunStore(runs_root)
     if commands.floor_session(session) not in store.sessions():
         return []
@@ -831,7 +831,7 @@ def _run_verify(runs_root, session, keys):
     receipt replayed under the run's image. A home that follows a stream holds no authority key, so `prismpath agent
     verify` refuses before it reads a run there, and its floor run is never sealed, so `prismpath evidence verify` has
     nothing to read. This function is what checks a floor run today."""
-    from prismpath.agent.run import RunStore
+    from prismpath.ledgers.run_store import RunStore
     return RunStore(runs_root).get(commands.floor_session(session)).verify(keys)
 
 
@@ -897,7 +897,7 @@ def _floor_receipt_digest(home_dir, index):
 def test_the_classifier_names_the_one_zone_a_change_reaches(tmp_path):
     """AF1: `zone_name` is the one protected name a change reaches, empty when it reaches none or the information point cannot
     say which, and a change that reaches two names reads `zone_reach` `unknown`, so no floor rule overrides it."""
-    from prismpath.agent import classifier
+    from prismpath.reading import classifier
 
     class Named:
         control_paths = ()
@@ -928,7 +928,7 @@ def test_the_classifier_names_the_one_zone_a_change_reaches(tmp_path):
 def test_agent_hook_reports_unable_floor_purpose_and_reason_only(tmp_path, monkeypatch):
     """When an agent floor rule matches a call whose zone_reach is unknown, the hook refusal text names only the
     rule purpose and reason, never the floor rule, and spools the unable event to the PEP."""
-    from prismpath.agent import classifier
+    from prismpath.reading import classifier
     home_dir, _floor, project = _floor_home(tmp_path, monkeypatch)
     monkeypatch.setattr(classifier, "zone_of", lambda call, reading, config: ("unknown", ""))
     data = {"session_id": "unable-session", "hook_event_name": "PreToolUse", "tool_name": "Read",

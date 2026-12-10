@@ -4,8 +4,8 @@
 """Real signed, anchored, replayable receipts for AI-safety determinations, so the AST-3 facts are
 MEASURED rather than declared.
 
-Reuses the engine's own Ed25519 primitives (prismpath.policy_pack) and its content-addressed
-provenance manifest (prismpath.ledger_airgap), the same core the rest of PrismPath signs and anchors
+Reuses the engine's own Ed25519 primitives (prismpath.hotswap.policy_pack) and its content-addressed
+provenance manifest (prismpath.ledgers.ledger_airgap), the same core the rest of PrismPath signs and anchors
 with. Nothing here reads the clock: signed_at is passed in, so a receipt is reproducible.
 
 A receipt binds the sha256 of the canonical determination (the determination_root) under an Ed25519

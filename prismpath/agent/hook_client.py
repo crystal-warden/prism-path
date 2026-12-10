@@ -19,7 +19,7 @@ import sys
 
 MAX_INPUT = 1 << 20
 MAX_REPLY = 1 << 20
-TIMEOUT_S = 120.0
+TIMEOUT_S = 30.0
 CAUSE = "126 agent:hook-error"
 
 

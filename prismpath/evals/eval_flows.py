@@ -8,8 +8,8 @@ number — we only score the genuinely-semantic transitions the router has to ju
 EmbeddingRouter accuracy per flow, and optionally HybridRouter accuracy if a local LLM is
 available (skipped by default to keep the eval cheap/CPU-only).
 
-  EMBED_DEVICE=cpu python prismpath/eval_flows.py            # embed-only
-  PRISMPATH_EVAL_HYBRID=1 python prismpath/eval_flows.py                              # +hybrid (LLM)
+  EMBED_DEVICE=cpu python prismpath/evals/eval_flows.py            # embed-only
+  PRISMPATH_EVAL_HYBRID=1 python prismpath/evals/eval_flows.py                              # +hybrid (LLM)
 """
 from __future__ import annotations
 

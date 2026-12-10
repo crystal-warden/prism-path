@@ -20,9 +20,9 @@ Full walkthrough: [docs/guides/workers.md](../../../docs/guides/workers.md).
 Python and Node need no build step:
 
 ```python
-from prismpath.parser import parse_file
-from prismpath.engine import run
-from prismpath.cli_worker import cli_worker
+from prismpath.kernel.parser import parse_file
+from prismpath.kernel.engine import run
+from prismpath.workers.cli_worker import cli_worker
 
 worker = cli_worker(["python", "ci_gate.py"], pass_state=["report"])
 res = run(parse_file("ci_gate.md"), worker, state={"report": "tests=48 failed=0 coverage=91"})

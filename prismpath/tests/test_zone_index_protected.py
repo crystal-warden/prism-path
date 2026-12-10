@@ -10,7 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import claude_code, classifier, controls, sandbox_exec, sandbox_hook, session_state, zones
+from prismpath.agent import claude_code, sandbox_exec, sandbox_hook, zones
+from prismpath.reading import classifier
+from prismpath.reading import controls
+from prismpath.reading import session_state
 from prismpath.information import contextcloud
 from prismpath.agent.policy import Policy, starter_path
 from prismpath.agent.profile import Profile

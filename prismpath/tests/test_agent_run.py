@@ -14,7 +14,9 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import classifier, policy, run as runmod  # noqa: E402
+from prismpath.agent import policy  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
+from prismpath.ledgers import run_store as runmod  # noqa: E402
 from prismpath.ledgers import core_evidence  # noqa: E402
 
 POL = policy.Policy.load()
@@ -65,7 +67,9 @@ def test_another_image_is_refused(tmp_path):
 _WRITER = """
 import sys
 from pathlib import Path
-from prismpath.agent import classifier, policy, run as runmod
+from prismpath.agent import policy
+from prismpath.ledgers import run_store as runmod
+from prismpath.reading import classifier
 pol = policy.Policy.load()
 cfg = classifier.Config.for_workspace(Path('/tmp/ws'))
 run = runmod.RunStore(Path(sys.argv[1])).open('k', pol.image)

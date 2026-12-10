@@ -162,7 +162,7 @@ prismpath trail run.audit.jsonl --last 200       # the most recent 200 events
 prismpath trail run.audit.jsonl --since 2026-09-09T00:00:00Z --json
 ```
 
-It reads the append only log `prismpath.audit_log` writes, checks that the Merkle root still verifies,
+It reads the append only log `prismpath.ledgers.audit_log` writes, checks that the Merkle root still verifies,
 and summarises the window in cause code terms: how many decisions, which outcomes and rules, which
 causes (0 clean, 34 the worker asked for a human, 36 nothing matched, 64 state went stale, 66 a swap
 reset the resident state, and the rest of the registry), and every swap, refusal, rollback, and

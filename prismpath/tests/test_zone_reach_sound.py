@@ -13,7 +13,8 @@ import os
 
 import pytest
 
-from prismpath.agent import claude_code, classifier, zones
+from prismpath.agent import claude_code, zones
+from prismpath.reading import classifier
 from prismpath.agent.policy import Policy, starter_path
 from prismpath.ledgers import run_store
 from prismpath.tests.test_zones import HOOK_INPUT, World, home, image  # noqa: F401 - fixtures

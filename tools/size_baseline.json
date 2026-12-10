@@ -9,18 +9,18 @@
     "prismpath-rs/src/contract.rs": 1465,
     "prismpath-rs/src/engine.rs": 1239,
     "prismpath-rs/src/field_definitions.rs": 1359,
-    "prismpath/agent/classifier.py": 1436,
     "prismpath/distribution/cli.py": 1459,
     "prismpath/distribution/controller.py": 1200,
     "prismpath/exports/gemara.py": 2247,
     "prismpath/information/contextcloud.py": 2229,
     "prismpath/information/editreach.py": 1249,
     "prismpath/kernel/analysis.py": 1027,
-    "prismpath/ledgers/run_store.py": 1390,
+    "prismpath/ledgers/run_store.py": 1389,
     "prismpath/orchestration/run_sprint.py": 1758,
     "prismpath/portable/gen_distribution_corpus.py": 1163,
     "prismpath/portable/gen_receipt_fixtures.py": 1290,
-    "tools/arch_guard.py": 1224
+    "prismpath/reading/classifier.py": 1436,
+    "tools/arch_guard.py": 1217
   },
   "functions": {
     "adapters/fusion/bench/wire.py::run": 133,

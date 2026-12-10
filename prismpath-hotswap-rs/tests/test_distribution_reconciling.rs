@@ -1272,8 +1272,8 @@ fn contained_decides_by_fallback_survives_restart_and_leaves_only_by_widened_com
     let sealed_release = ppt(&old(), &w_args);
     let (sealed_statement, statement_body) = statement_of(&sealed_release, &[h(&new())]);
     rig.pep.stage(&sealed_statement, &statement_body).unwrap();
-    let refused_from = read(&rig.pep.stage(&sealed_release, &old()).unwrap());
-    assert_eq!((refused_from.event, refused_from.cause.as_deref()), ("refused", Some("dist:widening-unsigned")));
+    let refused_read = read(&rig.pep.stage(&sealed_release, &old()).unwrap());
+    assert_eq!((refused_read.event, refused_read.cause.as_deref()), ("refused", Some("dist:widening-unsigned")));
     assert_eq!(rig.pep.state(), "contained");
 
     // Way 1 out: commit widened from empty succeeds and leaves contained.

@@ -90,7 +90,9 @@ from typing import Any, BinaryIO, Dict, List, Optional, Sequence
 
 from prismpath.onion import governor as onion_governor
 from prismpath.onion.governor import Outcome  # noqa: F401 - the outcome of one call is the governor's
-from . import classifier, mcp_map, session_state
+from prismpath.reading import classifier
+from prismpath.reading import mcp_map
+from prismpath.reading import session_state
 from . import policy as policymod
 
 PROTOCOL_VERSION = "2026-07-28"
@@ -247,7 +249,8 @@ class Governor:
             contracts = claude_code.zone_contracts(information_point, reading)
         except Exception as exc:   # noqa: BLE001
             return Outcome("refuse", failure=f"the call could not be decided ({type(exc).__name__}: {exc})")
-        from prismpath.agent import dist_kind as agent_home, run as run_module
+        from prismpath.agent import dist_kind as agent_home
+        from prismpath.ledgers import run_store as run_module
         # the governor decides and writes the receipt before anything is forwarded; a receipt that is not durable is a
         # refusal. A home that follows a stream is told the reading for its heartbeat, after the decision.
         # every line names the proxy, which holds an escalated call and never forwards it, so an export can say so

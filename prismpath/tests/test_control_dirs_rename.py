@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import controls, landlock, sandbox_exec
+from prismpath.agent import landlock, sandbox_exec
+from prismpath.reading import controls
 from prismpath.agent.profile import Profile
 from prismpath.tests.test_sandbox_exec import needs_bwrap
 

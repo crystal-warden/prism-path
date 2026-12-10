@@ -5,7 +5,7 @@ import Classifier.ScanTheorems
 /-!
 # State across calls: the session fields and the policies that read them
 
-A policy may read what the session already did. The decider (`prismpath/agent/session_state.py`) adds two fields to the
+A policy may read what the session already did. The decider (`prismpath/reading/session_state.py`) adds two fields to the
 reading of a call, computed from the session's own journal, and the core decides the reading as it does any other, so
 the core stays a pure function of (policy, reading):
 

@@ -22,7 +22,8 @@ pytest.importorskip("fcntl")
 from prismpath import canon  # noqa: E402
 from prismpath.agent import dist_kind as agent_home  # noqa: E402
 from prismpath.exports import gemara  # noqa: E402
-from prismpath.gateway import agents, dist_kind, proxy, reading as rd, secret_store  # noqa: E402
+from prismpath.gateway import agents, dist_kind, proxy, secret_store  # noqa: E402
+from prismpath.reading import http_request as rd  # noqa: E402
 from prismpath.gateway import cli as gcli  # noqa: E402
 from prismpath.kernel import canon2, policy_source  # noqa: E402
 from prismpath.ledgers.run_store import Extras, RunStore  # noqa: E402

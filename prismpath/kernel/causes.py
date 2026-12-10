@@ -167,7 +167,7 @@ REGISTRY: Tuple[Tuple[int, str, str, str], ...] = (
     # -- the sandbox around an allowed shell call (prismpath/agent/sandbox_exec.py, commands.py hook): an allowed
     # Bash call runs only inside the sandbox the signed policy compiles to, so one that cannot be sandboxed is denied.
     (129, "agent:sandbox-unavailable",   "routing",   "an allowed agent shell command that could not be run inside the sandbox compiled from the signed policy (the profile did not compile, or the sandbox program is missing); refused and not run, never run without the sandbox"),
-    # -- the egress of the sandboxed agent (prismpath/agent/classifier.py `net_dest`, every starter): a connection the
+    # -- the egress of the sandboxed agent (prismpath/reading/classifier.py `net_dest`, every starter): a connection the
     # agent asks the proxy to open to anything but the model's own API is refused, so a destination is never reached on a guess.
     (130, "agent:net-refused",           "routing",   "an agent connection to a destination that is not the model's own API (a host the classifier reads as other, as an allowed host a starter policy does not list, or cannot read, or a port outside 1 to 65535); refused and not opened, under every starter policy"),
     # -- the gateway in front of a resource (prismpath/gateway): an HTTP request to a service behind a PrismPath
@@ -176,7 +176,7 @@ REGISTRY: Tuple[Tuple[int, str, str, str], ...] = (
     # -- the owner's zones (prismpath/agent/zones.py, every starter): a change to a file the owner's zone file protects, or
     # whose reach into one is not known, waits for the person, so protected code is asked about whatever the worker is.
     (132, "agent:zone-asked",            "routing",   "an agent call that would change a file that reaches code in one of the owner's zones, or whose reach is not known (no zone information point answered, or the file is not one it can read), with none of the earlier refusals holding, under every starter policy; escalated and not run"),
-    # -- state across calls (prismpath/agent/session_state.py, the `session` starter): what this session already did, read from its
+    # -- state across calls (prismpath/reading/session_state.py, the `session` starter): what this session already did, read from its
     # own receipts, makes a call that would have run without asking wait for the person.
     (133, "agent:session-change-asked",  "routing",   "an agent call that would change a file inside the workspace, commit, or push to an allowed remote, in a session that already made a change to code in one of the owner's zones (a change whose reach was protected or not known, asked about or let through) or whose history could not be read, with none of the earlier refusals holding, under the session starter policy; escalated and not run"),
     (134, "agent:session-shell-asked",   "routing",   "an agent shell command that would run without asking (a read only command or a local git operation inside the workspace), in a session that already ran many shell commands or whose history could not be read, with none of the earlier refusals holding, under the session starter policy; escalated and not run"),
