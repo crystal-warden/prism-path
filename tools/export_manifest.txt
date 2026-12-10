@@ -902,6 +902,7 @@ prismpath/tests/test_crypto_agility.py
 prismpath/tests/test_crypto_host.py
 prismpath/tests/test_crypto_migration.py
 prismpath/tests/test_crypto_registry.py
+prismpath/tests/test_data_paths.py
 prismpath/tests/test_deferral.py
 prismpath/tests/test_distribution_agent_home.py
 prismpath/tests/test_distribution_agent_session_end.py
@@ -1125,6 +1126,7 @@ tools/README.md
 tools/__init__.py
 tools/acceptance.sh
 tools/arch_baseline_file.py
+tools/arch_concepts.py
 tools/arch_kind_names.py
 tools/check_boundary.py
 tools/check_compatibility.py

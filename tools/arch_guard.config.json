@@ -591,6 +591,109 @@
   "layer_exempt_dirs": [
     "tests"
   ],
+  "_concepts_doc": "The concept of every production file under prismpath/, the idea a reader finds it under (docs/design/architecture.md, section Concepts). A layer says who may import whom, a concept says what a stranger is looking at, so one package may hold files of several. An entry is a file or a directory ending in a slash, and the longest entry that matches a file names its concept. A file with no entry fails, an entry that names nothing fails, and an alias module takes the concept of the module it names.",
+  "concepts": {
+    "flow language": [
+      "kernel/",
+      "bundle_compile.py",
+      "flow_files.py",
+      "routing/",
+      "workers/",
+      "evals/"
+    ],
+    "decision core": [
+      "canon.py",
+      "kernel/causes.py",
+      "kernel/canon2.py",
+      "kernel/decision.py",
+      "kernel/domain.py",
+      "kernel/core_policy.py",
+      "kernel/core_reference.py",
+      "kernel/core_render.py",
+      "ports/",
+      "onion/governor.py",
+      "safety/guard.py",
+      "safety/guard_ledger.py",
+      "safety/guard_semantic.py"
+    ],
+    "policy": [
+      "kernel/policy_manifest.py",
+      "kernel/policy_source.py",
+      "kernel/ppt_compile.py",
+      "hotswap/",
+      "agent/policy.py"
+    ],
+    "reading": [
+      "agent/classifier.py",
+      "agent/fields.py",
+      "agent/session_state.py",
+      "agent/mcp_map.py",
+      "agent/controls.py",
+      "gateway/reading.py"
+    ],
+    "evidence": [
+      "ledgers/",
+      "trail.py",
+      "telemetry/",
+      "distribution/export.py",
+      "distribution/gemara.py",
+      "distribution/gemara_information_points.py"
+    ],
+    "distribution": [
+      "distribution/"
+    ],
+    "enforcement point kind": [
+      "agent/",
+      "gateway/",
+      "onion/",
+      "kinds_builtin.py",
+      "distribution/adapters/"
+    ],
+    "information point": [
+      "information/"
+    ],
+    "surface": [
+      "__init__.py",
+      "__main__.py",
+      "ci_report.py",
+      "extras.py",
+      "lsp.py",
+      "cli/",
+      "mission_control/",
+      "orchestration/",
+      "plugins/",
+      "agent/commands.py",
+      "agent/doctor.py",
+      "agent/rules.py",
+      "gateway/cli.py",
+      "telemetry/canary_verify.py",
+      "telemetry/decode.py",
+      "telemetry/facet_init.py",
+      "telemetry/facet_mcp.py",
+      "telemetry/preflight.py",
+      "distribution/cli.py",
+      "distribution/controller.py",
+      "distribution/controller_install.py",
+      "distribution/manifest_cli.py",
+      "distribution/seal.py"
+    ],
+    "tooling": [
+      "comparisons/",
+      "benchmark/",
+      "examples/",
+      "portable/",
+      "safety/",
+      "telemetry/bench/",
+      "telemetry/gen_boundary_corpus.py",
+      "telemetry/gen_decisions_corpus.py",
+      "telemetry/gen_defined_wire_corpus.py",
+      "telemetry/gen_grouped_corpus.py",
+      "telemetry/gen_policy_forms_corpus.py",
+      "telemetry/gen_profile_corpora.py",
+      "telemetry/gen_spiral_corpus.py",
+      "telemetry/gen_wire_parity.py"
+    ]
+  },
   "adapter_allowed_pairs": [
     [
       "agent",

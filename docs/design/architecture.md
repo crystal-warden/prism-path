@@ -153,6 +153,26 @@ The onion holds two jobs. The Governance layer is active authority, the governor
 Evidence layer is passive accountability, the receipt journal, the ledgers and the floor's receipt log (`ledgers/`).
 The governor writes its receipts through the Evidence layer.
 
+### Concepts
+
+A layer says who may import whom. A concept says what a reader is looking at, and one package can hold files of
+several. Every production file is in exactly one concept, from the `concepts` table of `tools/arch_guard.config.json`,
+where an entry is a file or a directory and the longest entry that matches wins. The guard fails a file that no entry
+covers and an entry that names no file. An alias module takes the concept of the module it names.
+
+| concept | what a reader finds | where it lives |
+|---|---|---|
+| `flow language` | The language the decision runs on and the products around it | `kernel/` apart from the decision core and the policy files, `routing/`, `workers/`, `evals/`, `flow_files.py`, `bundle_compile.py` |
+| `decision core` | The cause registry, canonical bytes, the decision of one reading, the interfaces and the receipt before the act | `kernel/causes.py`, `kernel/canon2.py`, `kernel/decision.py`, `kernel/domain.py`, `kernel/core_*.py`, `canon.py`, `ports/`, `onion/governor.py`, `safety/guard*.py` |
+| `policy` | Authoring, signing and the lifecycle of a policy | `kernel/policy_manifest.py`, `kernel/policy_source.py`, `kernel/ppt_compile.py`, `hotswap/`, `agent/policy.py` |
+| `reading` | What produces a reading apart from the information points | `agent/classifier.py`, `agent/fields.py`, `agent/session_state.py`, `agent/mcp_map.py`, `agent/controls.py`, `gateway/reading.py` |
+| `information point` | What supplies evidence and decides nothing | `information/` |
+| `evidence` | Receipts, journals, roots, witnesses, the wire codec and the exporters | `ledgers/`, `telemetry/`, `trail.py`, `distribution/export.py`, `distribution/gemara.py` |
+| `distribution` | The enforcement point machine, the floor, trust, the envelope, the controller and the transports | `distribution/` |
+| `enforcement point kind` | One kind of enforcement point and the parts every kind shares | `agent/`, `gateway/`, `onion/`, `distribution/adapters/`, `kinds_builtin.py` |
+| `surface` | What a person or a process starts | `cli/`, `mission_control/`, `orchestration/`, `plugins/`, `lsp.py`, the command files of the kinds and of `telemetry/` and `distribution/` |
+| `tooling` | Generators, corpora, comparisons, benchmarks and examples | `comparisons/`, `benchmark/`, `examples/`, `portable/`, `safety/` apart from the guard, the generators of `telemetry/` |
+
 ## 5. The Engine Interfaces
 
 Each file of `prismpath/ports/` names one Engine Interface. A port file imports kernel types and nothing else from the package

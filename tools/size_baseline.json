@@ -23,7 +23,7 @@
     "prismpath/orchestration/run_sprint.py": 1758,
     "prismpath/portable/gen_distribution_corpus.py": 1163,
     "prismpath/portable/gen_receipt_fixtures.py": 1290,
-    "tools/arch_guard.py": 1224
+    "tools/arch_guard.py": 1223
   },
   "functions": {
     "adapters/fusion/bench/wire.py::run": 133,

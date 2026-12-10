@@ -11,12 +11,22 @@ on:
             "prismpath/telemetry/quantizer.py", "prismpath/kernel/**", "prismpath/agent/**",
             "integrations/governed_harness/**", "prismpath/tests/fixtures/claude_code_hooks.json",
             "prismpath/distribution/**", "prismpath/tests/_explore.py", "prismpath/tests/_dist.py",
+            "integrations/governed_population/**", "prismpath/__init__.py", "prismpath/canon.py", "prismpath/model_check.py",
+            "prismpath/gateway/grants.py", "prismpath/ledgers/__init__.py", "prismpath/ledgers/core_evidence.py",
+            "prismpath/ledgers/ledger_ots.py", "prismpath/portable/gen_causes_rs.py", "prismpath/telemetry/__init__.py",
+            "prismpath/telemetry/spiral.py", "prismpath/telemetry/spiral_groups.py", "prismpath/telemetry/zeckendorf.py",
+            "prismpath/tests/__init__.py", "prismpath/tests/test_causes_rs.py", "prismpath/tests/test_read_only_runs.py",
             ".github/workflows/formal.yml"]
   pull_request:
     paths: ["formal/**", "prismpath/telemetry/conformance/**", "prismpath/portable/conformance/**",
             "prismpath/telemetry/quantizer.py", "prismpath/kernel/**", "prismpath/agent/**",
             "integrations/governed_harness/**", "prismpath/tests/fixtures/claude_code_hooks.json",
             "prismpath/distribution/**", "prismpath/tests/_explore.py", "prismpath/tests/_dist.py",
+            "integrations/governed_population/**", "prismpath/__init__.py", "prismpath/canon.py", "prismpath/model_check.py",
+            "prismpath/gateway/grants.py", "prismpath/ledgers/__init__.py", "prismpath/ledgers/core_evidence.py",
+            "prismpath/ledgers/ledger_ots.py", "prismpath/portable/gen_causes_rs.py", "prismpath/telemetry/__init__.py",
+            "prismpath/telemetry/spiral.py", "prismpath/telemetry/spiral_groups.py", "prismpath/telemetry/zeckendorf.py",
+            "prismpath/tests/__init__.py", "prismpath/tests/test_causes_rs.py", "prismpath/tests/test_read_only_runs.py",
             ".github/workflows/formal.yml"]
   workflow_dispatch:
   schedule:

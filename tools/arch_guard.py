@@ -46,10 +46,9 @@ import subprocess
 import sys
 
 try:                                              # run as a script (tools/ on the path) or imported as a package
-    import arch_baseline_file
-    import arch_kind_names
+    import arch_baseline_file, arch_concepts, arch_kind_names
 except ImportError:
-    from tools import arch_baseline_file, arch_kind_names
+    from tools import arch_baseline_file, arch_concepts, arch_kind_names
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -339,8 +338,7 @@ class Resolver:
         return self.aliases[path] or path
 
     def alias_target(self, path):
-        if "/" in path:
-            return None
+        # An alias at any depth counts, so a module moved out of a package is judged as the one it names.
         try:
             with open(os.path.join(self.package_directory, path), encoding="utf-8") as handle:
                 source = handle.read()
@@ -991,6 +989,7 @@ def layer_findings(root, config):
     package_directory = os.path.join(root, config["package_dir"])
     table, problems = layer_problems(package_directory, config)
     resolver = Resolver(package_directory, table)
+    problems += arch_concepts.concept_problems(config, resolver, production_files(package_directory, set(config.get("layer_exempt_dirs", ["tests"]))))
     allowed_pairs = {tuple(pair) for pair in config.get("adapter_allowed_pairs", [])}
     imports, private, deciders, trees = set(), [], set(), {}
     for path in sorted(table):

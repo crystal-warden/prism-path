@@ -195,6 +195,57 @@ def test_an_alias_module_is_judged_as_the_module_it_names(tree):
     assert guard(tree)[1]["baseline_new"]["import_direction"] == ["kernel/core.py -> onion/governor.py (kernel -> onion)"]
 
 
+def test_an_alias_inside_a_package_is_judged_as_the_module_it_names_and_must_sit_in_its_layer(tree):
+    alias = ("# moved\nimport sys as _sys\nfrom prismpath.onion import governor as _m\n_sys.modules[__name__] = _m\n")
+    make_tree(tree, extra={"alpha/old_gov.py": ("onion", alias)})
+    (tree / "prismpath" / "kernel" / "core.py").write_text("from prismpath.alpha import old_gov\n")
+    assert guard(tree)[1]["baseline_new"]["import_direction"] == ["kernel/core.py -> onion/governor.py (kernel -> onion)"]
+    make_tree(tree, extra={"alpha/old_gov.py": ("adapter", alias)})
+    code, _summary, out = guard(tree)
+    assert code != 0 and "alpha/old_gov.py is an alias of onion/governor.py and must sit in its layer" in out
+
+
+# ------------------------------------------------------------------------------------------------ concepts
+CONCEPTS = {"decision core": ["kernel/", "ports/", "onion/governor.py"], "enforcement point kind": ["onion/", "alpha/", "beta/"],
+            "surface": ["__init__.py", "cli.py"], "tooling": ["tools_gen.py"]}
+
+
+def test_a_file_with_no_concept_fails_and_the_most_specific_entry_wins(tree):
+    configure(tree, concepts=CONCEPTS)
+    assert guard(tree)[0] == 0                       # onion/governor.py is the decision core, the rest of onion/ is a kind
+    configure(tree, concepts={**CONCEPTS, "tooling": []})
+    code, _summary, out = guard(tree)
+    assert code != 0 and "tools_gen.py is in no concept" in out
+
+
+def test_a_concept_entry_that_names_no_file_or_sits_under_two_concepts_fails(tree):
+    configure(tree, concepts={**CONCEPTS, "tooling": ["tools_gen.py", "gone/"]})
+    code, _summary, out = guard(tree)
+    assert code != 0 and "the concept tooling lists gone/, which names no production file" in out
+    configure(tree, concepts={**CONCEPTS, "tooling": ["tools_gen.py", "cli.py"]})
+    assert "the concept entry cli.py is under two concepts" in guard(tree)[2]
+
+
+def test_an_alias_needs_no_concept_of_its_own(tree):
+    alias = "import sys as _sys\nfrom prismpath.onion import governor as _m\n_sys.modules[__name__] = _m\n"
+    make_tree(tree, extra={"old_gov.py": ("onion", alias)})
+    configure(tree, concepts=CONCEPTS)
+    assert guard(tree)[0] == 0
+
+
+def test_a_config_with_no_concept_table_holds_no_concept_contract(tree):
+    assert "concepts" not in json.loads((tree / "tools" / "arch_guard.config.json").read_text())
+    assert guard(tree)[0] == 0
+
+
+def test_the_real_concepts_are_the_ones_architecture_md_prints():
+    config = json.loads((ROOT / "tools" / "arch_guard.config.json").read_text())
+    text = (ROOT / "docs" / "design" / "architecture.md").read_text()
+    section = text[text.index("### Concepts"):text.index("## 5.")]
+    printed = [line.split("|")[1].strip().strip("`") for line in section.splitlines() if line.startswith("| `")]
+    assert sorted(printed) == sorted(config["concepts"])
+
+
 # ------------------------------------------------------------------------------------------- S7, private
 def test_a_planted_new_private_use_fails(tree):
     (tree / "prismpath" / "beta" / "two.py").write_text("from prismpath.kernel import core\n\n\ndef f():\n    return core._hidden()\n")
