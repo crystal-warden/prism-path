@@ -16,7 +16,7 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import outcome_text  # noqa: E402
+from prismpath.agent import decide, hook_errors, outcome_text  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
 from prismpath.ledgers import run_outcome_report, run_seal_files  # noqa: E402
 
@@ -192,3 +192,36 @@ def test_a_cut_at_the_end_of_the_observations_file_is_refused(tmp_path):
     assert "cut after the seal" in run_seal_files.problem_with(tmp_path, members)
 
 
+# ------------------------------------------------------------------------------ the hook error record
+def test_a_hook_error_answer_leaves_one_line_in_the_home(tmp_path, monkeypatch):
+    monkeypatch.setattr(hook_errors, "default_home", lambda: tmp_path)
+    answer = decide.deny_answer("the decision took longer than 30 seconds")
+    assert "cause 126" in answer["hookSpecificOutput"]["permissionDecisionReason"]
+    (line,) = (tmp_path / hook_errors.HOOK_ERRORS_FILE).read_bytes().split(b"\n")[:-1]
+    assert json.loads(line)["detail"] == "the decision took longer than 30 seconds"
+    assert hook_errors.count(tmp_path) == 1
+
+
+def test_a_refusal_for_another_cause_leaves_no_hook_error_line(tmp_path, monkeypatch):
+    monkeypatch.setattr(hook_errors, "default_home", lambda: tmp_path)
+    decide.deny_answer("no sandbox", decide.SANDBOX_ERROR)
+    assert hook_errors.count(tmp_path) == 0
+
+
+def test_the_hook_error_file_stops_growing_at_its_cap_and_never_raises(tmp_path, monkeypatch):
+    monkeypatch.setattr(hook_errors, "MAX_FILE_BYTES", 64)
+    for _ in range(10):
+        hook_errors.record("x" * 40, tmp_path)
+    assert 1 <= hook_errors.count(tmp_path) < 10
+    hook_errors.record("unwritable", tmp_path / "missing" / "\0bad")          # swallowed
+
+
+def test_status_and_doctor_count_hook_errors(project):
+    home, ws = project
+    for _ in range(2):
+        hook_errors.record("the decision took longer than 30 seconds", _agent_dir(home))
+    assert _status_json(home)["hook_errors"] == 2
+    assert "hook errors: 2 calls were refused with cause 126" in _status_text(home)
+    doctor = json.loads(_cli(home, "agent", "doctor", "--json", "--project", str(ws)).stdout)
+    row = next(check for check in doctor["checks"] if check["check"] == "hook-errors")
+    assert row["status"] == "warn" and row["hook_errors"] == 2

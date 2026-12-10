@@ -293,6 +293,7 @@
       "agent/egress.py",
       "agent/egress_policy.py",
       "agent/hook_client.py",
+      "agent/hook_errors.py",
       "agent/hook_settings.py",
       "agent/landlock.py",
       "agent/launcher.py",

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from prismpath.agent import dist_kind  # noqa: F401 - registers the agent kind for every reader of a home
+from prismpath.agent import hook_errors
 from prismpath.onion import home as onion_home
 from prismpath.reading import session_state
 from prismpath.onion.home import (RUNS_DIR, AgentError, Committed, config_dir, hook_code_paths,  # noqa: F401
@@ -63,6 +64,8 @@ def _cause_code(name: str = HOOK_ERROR) -> Optional[int]:
 
 
 def deny_answer(detail: str, name: str = HOOK_ERROR) -> Dict[str, Any]:
+    if name == HOOK_ERROR:
+        hook_errors.record(detail)          # no receipt is written for this answer, so this line is its only record
     code = _cause_code(name)
     cause = f"{code} {name}" if code is not None else name
     return {"hookSpecificOutput": {

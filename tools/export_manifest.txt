@@ -227,6 +227,7 @@ prismpath/agent/egress.py
 prismpath/agent/egress_policy.py
 prismpath/reading/fields.py
 prismpath/agent/hook_client.py
+prismpath/agent/hook_errors.py
 prismpath/agent/hook_settings.py
 prismpath/agent/landlock.py
 prismpath/agent/launcher.py

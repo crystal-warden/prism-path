@@ -22,6 +22,7 @@ Checks, in the order they are reported:
   hook-dry-run              a recorded Read of a file in the project answers allow within the budget
   runs                      an open run older than a day (warn), a run that fails verification (fail)
   disk                      free space under the runs directory (warn under 1 GiB)
+  hook-errors               the calls refused with cause 126 that left no receipt (warn when there are any)
 """
 from __future__ import annotations
 
@@ -37,6 +38,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from prismpath.agent import commands
+from prismpath.agent import hook_errors
 from prismpath.agent import policy as policy_mod
 from prismpath.agent.commands import (ATTESTATION_FILE, KEY_ROLES, POLICY_FILE, RUNS_DIR, home_detail, is_ours,
                                       key_paths, sha256_hex)
@@ -406,6 +408,15 @@ def _check_disk(home: Path) -> Dict[str, Any]:
     return _check("disk", "ok", f"{gib:.1f} GiB free under {home / RUNS_DIR}", free_bytes=free)
 
 
+def _check_hook_errors(home: Path) -> Dict[str, Any]:
+    count = hook_errors.count(home)
+    if count:
+        return _check("hook-errors", "warn", f"{count} calls were refused with cause 126 and left no receipt; each is a "
+                      f"line in {home / hook_errors.HOOK_ERRORS_FILE}", f"read {_q(home / hook_errors.HOOK_ERRORS_FILE)}",
+                      hook_errors=count)
+    return _check("hook-errors", "ok", "no call was refused for a hook error", hook_errors=0)
+
+
 # ----------------------------------------------------------------------------------------- report
 def _control_rows(home: Path) -> List[Dict[str, Any]]:
     """The control-files row, only where a recorded policy is usable (the policy row already failed otherwise)."""
@@ -432,7 +443,8 @@ def diagnose(project: Path, budget_ms: float = BUDGET_MS, now: Optional[float] =
                   _check("hook-dry-run", "fail", "not run: there is no configuration directory", "prismpath agent init",
                          budget_ms=budget_ms))
     if home.is_dir():
-        checks += [_check_runs(home, time.time() if now is None else now), _check_disk(home)]
+        checks += [_check_runs(home, time.time() if now is None else now), _check_disk(home),
+                   _check_hook_errors(home)]
     counts = {s: sum(1 for c in checks if c["status"] == s) for s in ("ok", "warn", "fail")}
     return {"config_dir": str(home), "project": str(project), "budget_ms": budget_ms, "ok": counts["fail"] == 0,
             "counts": counts, "checks": checks}

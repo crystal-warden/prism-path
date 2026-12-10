@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from prismpath.agent import dist_kind  # noqa: F401 - registers the agent kind for every reader of a home
-from prismpath.agent import outcome_text
+from prismpath.agent import hook_errors, outcome_text
 from prismpath.agent.outcome_text import outcome_line  # noqa: F401 - `status` prints it, older callers import it here
 from prismpath.onion import home as onion_home
 from prismpath.reading import session_state
@@ -946,7 +946,7 @@ def status(project: Path, as_json: bool, out=None) -> int:
         for key, value in (r.get("outcomes") or {}).items():
             totals[key] = totals.get(key, 0) + value
     report = {"config_dir": str(home), "keys": keys, "policy": policy, "runs": runs, "shell": confinement,
-              "outcomes": totals, "project": {"settings": str(settings_path), "hooks": installed}}
+              "outcomes": totals, "hook_errors": hook_errors.count(home), "project": {"settings": str(settings_path), "hooks": installed}}
     try:
         report["manifest_reset"] = json.loads((home / RESET_NOTICE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -972,6 +972,9 @@ def status(project: Path, as_json: bool, out=None) -> int:
         print(f"hooks in {settings_path}: " + ", ".join(f"{e} {'yes' if v else 'no'}" for e, v in installed.items()),
               file=out)
         print(f"shell commands: {confinement['detail']}", file=out)
+        if report["hook_errors"]:
+            print(f"hook errors: {report['hook_errors']} calls were refused with cause 126 and left no receipt "
+                  f"(see {home / hook_errors.HOOK_ERRORS_FILE})", file=out)
         if not runs:
             print("runs: none", file=out)
         for r in runs:
