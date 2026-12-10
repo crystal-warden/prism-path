@@ -329,7 +329,7 @@ def add_parser(subparsers) -> None:
                                             "swaps and attestations, whether the Merkle root verifies, and whether "
                                             "its signed roots do; or check a receipt bundle offline (--verify-bundle)")
     parser.add_argument("audit_log", nargs="?", default=None,
-                        help="an append only JSONL written by prismpath.audit_log (decisions, swaps, attestations); "
+                        help="an append only JSONL written by prismpath.ledgers.audit_log (decisions, swaps, attestations); "
                              "not given with --verify-bundle")
     parser.add_argument("--since", default=None, help="ISO 8601 lower bound on event time (UTC if no zone)")
     parser.add_argument("--last", type=int, default=None, help="only the most recent N events")

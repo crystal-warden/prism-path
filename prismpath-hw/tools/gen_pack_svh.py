@@ -20,7 +20,7 @@ Manifest JSON drives it (the pack definition is itself an artifact):
       "ctrl_table": "ctrl_table.json"          // optional; emits ppt_ctrl_pack.svh
     }
 
-Signature policy: a policy with "pubkeys" is verified via prismpath.policy_pack.verify_pack and the
+Signature policy: a policy with "pubkeys" is verified via prismpath.hotswap.policy_pack.verify_pack and the
 generator REFUSES to emit on failure. A policy without "pubkeys" is emitted with an UNSIGNED
 provenance note (useful for bench work; not for the demo's signed finale).
 
