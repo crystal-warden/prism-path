@@ -9,6 +9,7 @@ are in no receipt, log, refusal or Gemara export. Nothing touches the network be
 import hashlib
 import json
 import os
+import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -499,10 +500,23 @@ def test_every_attach_and_refusal_is_a_receipt_and_the_secret_is_absent_from_eve
     assert gcli.verify(gw.state_dir, True) == 0
     printed = capsys.readouterr()
     assert not any(secret.decode() in printed.out + printed.err for secret in secrets)
-    exported = gemara.export_run(run_dir)
+    # the export verifies the run under the reader's own copies of the gateway's instance key and trust anchor
+    pinned = gw.state_dir.parent / "pinned"
+    (pinned / "dist").mkdir(parents=True)
+    shutil.copyfile(gw.state_dir / "instance.pub", pinned / "instance.pub")
+    shutil.copyfile(gw.state_dir / "dist" / "anchor.json", pinned / "dist" / "anchor.json")
+    exported = gemara.export_run(run_dir, keys=pinned)
     text = json.dumps(exported)
     assert not any(secret.decode() in text for secret in secrets)
     messages = [action["message"] for action in _actions(exported["enforcement_log"])]
+    assert messages and not any(message.startswith(gemara.UNVERIFIED_MARK) for message in messages)
+    broker_items = [item for evaluation in exported["evaluation_log"]["evaluations"]
+                    for assessment in evaluation["assessment-logs"] for item in assessment["evidence"]
+                    if item["type"] == "prismpath.broker"]
+    assert {item["id"] for item in broker_items} == {f"ev-broker-{n}" for n in range(len(lines))}
+    for item in broker_items:      # inline like the receipt, with no digest that does not cover a whole source file
+        assert not {"digest", "size", "download-url"} & set(item["source"])
+        assert item["payload"] == lines[int(item["id"].rsplit("-", 1)[1])]["broker"]
     assert "agent=deployer" in messages[0] and "admin_token for role deploy" in messages[0] and "attached" in messages[0]
     assert "not attached (not-bound)" in messages[1]
     dispositions = [action["disposition"] for action in _actions(exported["enforcement_log"])]
