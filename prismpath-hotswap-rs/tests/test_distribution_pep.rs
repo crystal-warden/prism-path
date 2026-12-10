@@ -572,7 +572,7 @@ fn case_111_a_host_an_agent_a_gateway_and_an_xdp_pep_refuse_to_start_with_hold()
     let scratch = common::Scratch::new("dist_pep_111");
     for kind in [TargetKind::Agent, TargetKind::Gateway, TargetKind::Xdp] {
         let started = Pep::new(scratch.join(kind.name()).to_str().unwrap(), Unbuilt(kind), test_key("I"), Box::new(|| NOW), HOLD, true);
-        let expected = format!("no enforcement enforcement_point of kind {} is built", kind.name());
+        let expected = format!("no enforcement point of kind {} is built", kind.name());
         assert!(matches!(&started, Err(PepError::Refused(text)) if *text == expected), "{kind}");
     }
     // a host PEP provisioned to refuse is refused a start with HOLD later (X10)
