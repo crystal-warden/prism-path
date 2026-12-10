@@ -294,6 +294,7 @@ prismpath/distribution/export.py
 prismpath/distribution/floor.py
 prismpath/distribution/frames.py
 prismpath/distribution/gemara.py
+prismpath/distribution/gemara_information_points.py
 prismpath/distribution/heartbeat.py
 prismpath/distribution/http.py
 prismpath/distribution/install.py
@@ -906,6 +907,7 @@ prismpath/tests/test_distribution_floor.py
 prismpath/tests/test_distribution_frames.py
 prismpath/tests/test_distribution_gateway.py
 prismpath/tests/test_distribution_gemara.py
+prismpath/tests/test_gemara_reads_producers.py
 prismpath/tests/test_distribution_hatches.py
 prismpath/tests/test_distribution_heartbeat.py
 prismpath/tests/test_distribution_http.py
