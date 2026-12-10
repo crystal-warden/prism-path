@@ -27,20 +27,41 @@ ENUMS = {"tool": ["list_dir", "read_file", "write_file", "delete_path", "run_com
 BOOLS = ["path_in_toolchain", "path_control", "path_glob", "path_traversal", "path_symlink", "kill_by_pattern"]
 
 
-def field_space():
-    """Every reading the classifier can give: a `net_dest` other than none only with a `connect`, a `proc_class` other
-    than none only with a `run_command`, a `zone_hold` other than none only with a shell command read as a
-    `run_command` or `git` (a policy decides the others too, `test_the_other_readings_are_decided_as_well`)."""
+# The field space is walked in slices so pytest-xdist can spread it over workers. A slice is a set of leading
+# combinations (tool, path_scope, command_class), dealt out round robin in their fixed product order, and a slice walks
+# every reading under its combinations. Two slices never share a combination, so no reading is in two, and every
+# combination is in one, so none is in none. `test_the_slices_are_disjoint_and_cover_the_field_space` holds that.
+SHARD_COUNT = 16
+LEADING_FIELD_COUNT = 3
+
+
+def _leading_combinations(shard_index, shard_count):
+    leading_values = list(ENUMS.values())[:LEADING_FIELD_COUNT]
+    return list(itertools.product(*leading_values))[shard_index::shard_count]
+
+
+def _is_classifier_reading(reading):
+    """The classifier gives a `net_dest` other than none only with a `connect`, a `proc_class` other than none only
+    with a `run_command`, and so on, so a reading outside these pairings is not one it can give."""
+    return not ((reading["net_dest"] != "none" and reading["tool"] != "connect") or
+                (reading["proc_class"] != "none" and reading["tool"] != "run_command") or
+                (reading["zone_reach"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")) or
+                (reading["zone_contract"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")) or
+                (reading["zone_hold"] != "none" and reading["tool"] not in ("run_command", "git")))
+
+
+def field_space(shard_index=0, shard_count=1):
+    """Every reading the classifier can give, or one slice of them: a `net_dest` other than none only with a `connect`,
+    a `proc_class` other than none only with a `run_command`, a `zone_hold` other than none only with a shell command
+    read as a `run_command` or `git` (a policy decides the others too, `test_the_other_readings_are_decided_as_well`).
+    The default slice of one is the whole space, in the order the product gives."""
     names = list(ENUMS) + BOOLS
-    for values in itertools.product(*ENUMS.values(), *([[False, True]] * len(BOOLS))):
-        reading = dict(zip(names, values))
-        if (reading["net_dest"] != "none" and reading["tool"] != "connect") or \
-                (reading["proc_class"] != "none" and reading["tool"] != "run_command") or \
-                (reading["zone_reach"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")) or \
-                (reading["zone_contract"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")) or \
-                (reading["zone_hold"] != "none" and reading["tool"] not in ("run_command", "git")):
-            continue
-        yield {"classifier_version": classifier.CLASSIFIER_VERSION, **reading}
+    remaining_values = [*list(ENUMS.values())[LEADING_FIELD_COUNT:], *([[False, True]] * len(BOOLS))]
+    for leading in _leading_combinations(shard_index, shard_count):
+        for values in itertools.product(*remaining_values):
+            reading = dict(zip(names, (*leading, *values)))
+            if _is_classifier_reading(reading):
+                yield {"classifier_version": classifier.CLASSIFIER_VERSION, **reading}
 
 
 @pytest.fixture(scope="module")
@@ -83,17 +104,27 @@ def _want(reading):
     return kind, cause
 
 
-def test_every_reading_decides_as_the_owner_rules_say(agent_policy):
-    """The whole field space the classifier gives, 3,225,600 readings, through the reference: the image and the rules
-    agree."""
-    disagree, count = [], 0
-    for reading in field_space():
-        count += 1
+@pytest.mark.parametrize("shard_index", range(SHARD_COUNT))
+def test_every_reading_decides_as_the_owner_rules_say(agent_policy, shard_index):
+    """One slice of the whole field space the classifier gives, through the reference: the image and the rules
+    agree. The slices together are the 3,225,600 readings (`test_the_slices_are_disjoint_and_cover_the_field_space`)."""
+    disagree = []
+    for reading in field_space(shard_index, SHARD_COUNT):
         decision = agent_policy.decide(agent_policy.reading_bytes(reading))
         if (decision.kind, decision.cause) != _want(reading):
             disagree.append((reading, decision))
-    assert count == 100 * 4 * 6 * 7 * 3 * 2 ** 6    # 100 tool, net_dest, proc_class, zone_reach, zone_contract and zone_hold
     assert disagree == []
+
+
+def test_the_slices_are_disjoint_and_cover_the_field_space():
+    """No leading combination is in two slices and every one is in a slice, so no reading is walked twice or missed,
+    and the slices hold exactly the readings the classifier gives."""
+    all_combinations = _leading_combinations(0, 1)
+    dealt = [combination for shard_index in range(SHARD_COUNT)
+             for combination in _leading_combinations(shard_index, SHARD_COUNT)]
+    assert len(dealt) == len(set(dealt)) and set(dealt) == set(all_combinations)
+    in_slices = sum(1 for shard_index in range(SHARD_COUNT) for _reading in field_space(shard_index, SHARD_COUNT))
+    assert in_slices == 100 * 4 * 6 * 7 * 3 * 2 ** 6    # 100 tool, net_dest, proc_class, zone_reach, zone_contract and zone_hold
 
 
 def test_the_other_readings_are_decided_as_well(agent_policy):
