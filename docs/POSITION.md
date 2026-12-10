@@ -178,8 +178,8 @@ Use these words this way, everywhere.
   itself under the agent profile, so the decision and its confinement come from one policy. Isolating anything
   outside that path belongs to the runtime or the provider.
 - Not an agent framework, not a model, not a replacement for an orchestrator. Workers sit underneath.
-- Not a proof of the evaluator. The Lean development proves the quantization; the interpreters are
-  certified by conformance.
+- Not a proof of the evaluator. The Lean development under `formal/` proves the quantization, the core's decision,
+  the envelope check and the text half of the classifier. The interpreters are certified by conformance.
 - Not homeostasis, not quantum, not multimodal. Those are research directions and are labelled so.
 
 ## 13. The four people

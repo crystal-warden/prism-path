@@ -90,7 +90,7 @@ asserted. That is the same C1 compensation the ledger spec calls "bind the logic
 ### 3.6 Separate authorship, separate signing
 Floor and augmentation are separate documents with separate `authority:` fields and separate source
 hashes. They are reviewed on different cadences by different people and should be signed by different
-keys. The `Policy.source_hash` is the hook for that; signing itself is future work (§5).
+keys. The `Policy.source_hash` is the hook for that; signing itself shipped as Ed25519 signed packs (§5, [spec-secure-hotswap.md](spec-secure-hotswap.md)).
 
 ## 4. What this does NOT do *(read before claiming anything)*
 
