@@ -338,6 +338,8 @@
       "distribution/export.py",
       "distribution/gemara.py",
       "distribution/gemara_information_points.py",
+      "distribution/gemara_journal_binding.py",
+      "distribution/gemara_statements.py",
       "distribution/http.py",
       "embedder.py",
       "gateway/__init__.py",
