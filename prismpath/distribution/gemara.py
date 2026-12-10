@@ -54,7 +54,7 @@ from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from prismpath.distribution import floor
+from prismpath.distribution import floor, gemara_journal_binding
 from prismpath.distribution.gemara_information_points import (
     InformationPointAssessment, absence_message, absent_fields_read_restrictive, evidence_information_point_assessments)
 from prismpath.information import catalog
@@ -779,10 +779,11 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
     """Check a run directory the way `prismpath agent verify` does, read only, and return what was checked.
 
     The sealed files are checked by `core_evidence.verify` under the keys pinned in `keys`, with every receipt replayed
-    through the reference kernel. The journal, when the run has one, must check line by line and its receipts must be
-    the sealed receipts byte for byte. The outcomes file, when there is one, must hold its hash chain and each bound
-    line must name a journal receipt it fits (`run_store.check_outcomes`). Any failure raises
-    `UnverifiedEvidenceError` naming it. Nothing is locked, sealed or written."""
+    through the reference kernel. The journal, when the run has one, must check line by line, its receipts must be the
+    sealed receipts byte for byte, and its hash must be the one the signed manifest names, which binds every mark. The
+    outcomes file, when there is one, must hold its hash chain and each bound line must name a journal receipt it fits
+    (`run_store.check_outcomes`). Any failure raises `UnverifiedEvidenceError` naming it. Nothing is locked, sealed or
+    written."""
     directory = Path(run_dir)
     if not directory.is_dir():
         raise GemaraExportError(f"run directory does not exist: {directory}")
@@ -795,6 +796,7 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
         cases = core_evidence.read_cases(directory / "cases.jsonl")
         sealed = (directory / "receipts.jsonl").read_bytes()
         entries: List[Dict[str, Any]] = []
+        outcomes = 0
         if (directory / run_store.JOURNAL).exists():
             if len(cases) != 1:
                 raise UnverifiedEvidenceError("a run with a journal seals one case, and this one seals another count")
@@ -802,15 +804,13 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
             entries = run_store.read_journal(directory, session)
             if run_store.journal_receipt_bytes(entries) != sealed:
                 raise UnverifiedEvidenceError("the journal's receipts are not the sealed receipts")
+            gemara_journal_binding.journal_is_covered(directory)
             outcomes_path = directory / run_store.OUTCOMES
-            outcomes = 0
             if outcomes_path.exists():
                 outcomes = run_store.check_outcomes(
                     run_store.outcome_lines(outcomes_path.read_bytes(), session), entries, session)
         elif (directory / run_store.OUTCOMES).exists():
             raise UnverifiedEvidenceError("the run has outcome lines and no journal to bind them to")
-        else:
-            outcomes = 0
     except UnverifiedEvidenceError as error:
         raise UnverifiedEvidenceError(f"{directory} does not verify: {error}") from None
     except core_evidence.Bad as error:

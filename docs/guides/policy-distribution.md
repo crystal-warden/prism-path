@@ -287,10 +287,10 @@ reference says signed.
 
 The verification has limits. It covers what the run's signature covers. Receipts cut from a journal together with
 its seal files leave a run that reads as never sealed, which exports only as unverified. The marks a journal line
-carries beside its receipt, such as the uncovered flags, the grant and the route table digest, are bound to the line
-and not to the signed root, so a writer who strips one and leaves the receipt changes the export without failing a
-check. The outcomes file is chained and bound to the journal but is not under the signed root either, so a cut tail
-of it cannot be told from a file that never had more lines.
+carries beside its receipt, such as the uncovered flags, the grant and the route table digest, are covered through the
+journal's hash in the signed manifest, so a run whose journal changed after the seal exports nothing. A run sealed before
+the manifest named that hash binds no mark. The outcomes file is chained and bound to the journal but is not under the
+signed root, so a cut tail of it cannot be told from a file that never had more lines.
 
 Each decision receipt becomes an action in a Gemara EnforcementLog. Refusals map to Enforced, calls that ran after
 an escalation and operator answers map to Tolerated with the exception named, undecidable or unanswered
@@ -318,7 +318,7 @@ An escalation is Undetermined when a person may still answer it and no answer is
 agent's hook. The gateway and the MCP proxy ask no person. Each answers an escalated request by refusing to forward
 it, so an escalation decided there is exported as Enforced with a message that says where it was held. The export
 knows the point from the journal line, where a gateway line carries the digest of its route table and an MCP proxy
-line names the proxy. Those marks sit beside the receipt and outside the signed root, like every other mark.
+line names the proxy. Those marks sit beside the receipt and are covered by the journal's hash in the signed manifest.
 
 Every evidence item is carried inline. A receipt's evidence is the receipt itself, and its description gives the
 SHA-256 of the receipt's canonical bytes, which is the leaf the run's signed Merkle root covers. Gemara reads a

@@ -808,6 +808,34 @@ def test_a_rewritten_journal_exports_nothing_and_never_as_clear(tmp_path: Path):
                        if ref["id"].startswith("prismpath-policy-"))
 
 
+def test_a_mark_changed_in_the_journal_after_the_seal_exports_nothing(tmp_path: Path):
+    # A hook escalation reads Undetermined. Adding the proxy mark would read it as held and refused (Enforced), a
+    # change the receipts do not show, so only the signed journal hash can catch it.
+    run_dir = _escalation_run(tmp_path, "t-hook", Extras(tool_use_id="toolu_01Hook"))
+    keys = _keys_of(tmp_path, "t-hook")
+    assert gemara.export_run(run_dir, keys=keys)["enforcement_log"]["actions"][0]["disposition"] == "Undetermined"
+    lines = (run_dir / "journal.jsonl").read_bytes().split(b"\n")
+    entry = canon2.loads(lines[0])
+    entry["enforcement_point"] = "mcp-proxy"
+    lines[0] = canon2.dumps(entry)
+    (run_dir / "journal.jsonl").write_bytes(b"\n".join(lines))
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="journal is not the one the seal covered"):
+        gemara.export_run(run_dir, keys=keys)
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="journal is not the one the seal covered"):
+        gemara.verify_run(run_dir, keys)
+
+
+def test_a_mark_stripped_from_the_journal_after_the_seal_exports_nothing(tmp_path: Path):
+    run_dir = _escalation_run(tmp_path, "t-unc", Extras(tool_use_id="toolu_01Hook", uncovered=("--allow-host",)))
+    lines = (run_dir / "journal.jsonl").read_bytes().split(b"\n")
+    entry = canon2.loads(lines[0])
+    entry.pop("uncovered")
+    lines[0] = canon2.dumps(entry)
+    (run_dir / "journal.jsonl").write_bytes(b"\n".join(lines))
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="journal is not the one the seal covered"):
+        gemara.export_run(run_dir, keys=_keys_of(tmp_path, "t-unc"))
+
+
 def test_a_forged_outcome_line_exports_nothing_and_never_as_an_owner_approval(tmp_path: Path):
     run_dir = _probe_run(tmp_path)
     keys = _keys_of(tmp_path, "probe")
