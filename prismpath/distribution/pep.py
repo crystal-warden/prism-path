@@ -1515,7 +1515,7 @@ class Pep:
                                                  "previous": previous.document() if previous else None})
         self._end_ring(release)
         self.active, self.previous, self.held, self.retry_runtime = release, previous, False, False
-        if self.adapter.kind == "agent":                             # FB9: kept with the install record
+        if kinds.registered(self.adapter.kind).keeps_zones:          # FB9: kept with the install record
             zones = release.bodies.get("agent.zones")
             self.installed.keep_zones(kinds.read_zones(zones)["protected"] if zones is not None else [])
         if self.staged is not None and self.staged.seq <= release.seq:
@@ -1950,7 +1950,7 @@ class Pep:
     def _expire_escalations(self) -> None:
         """Close open floor escalations past the answer lifetime and report each as unable."""
         if (self.installed.record is None or self.installed.record_lost
-                or self.adapter.kind not in floors.ESCALATING):
+                or not kinds.floor_form(self.adapter.kind).escalates):
             return
         book = self.book()
         expired = book.expire_unanswered(self.time())
@@ -2016,7 +2016,7 @@ class Pep:
                 return None, self._record_floor_unable(
                     answer.rule or "floor", floors.UNABLE_SAVE_FAILED, purpose)
             if counted is None:
-                if answer.allow_only or kind not in floors.ESCALATING:
+                if answer.allow_only or not kinds.floor_form(kind).escalates:
                     return None, self._record_floor_unable(
                         answer.rule or "floor", floors.UNABLE_RATE_SPENT, purpose)
                 outcome, cause = floors.ESCALATE, floors.RATE

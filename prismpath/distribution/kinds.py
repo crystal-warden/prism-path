@@ -33,6 +33,7 @@ from typing import Any, Callable, Dict, FrozenSet, Optional, Tuple
 
 from prismpath import canon
 from prismpath.kernel import canon2, causes
+from prismpath.ports.target import ActionFloorForm, TargetKind
 
 BAD_FORMAT = "dist:bad-format"
 # refusals a later clock or the next trust statement may remove, so the envelope is offered and tried again
@@ -738,11 +739,39 @@ def sealable() -> FrozenSet[str]:
 def register_target(name: str, target: Target) -> None:
     """Add the row of a target kind whose checks live outside this package, as the cFS app's table layout does: a
     kind with a row and nothing else (`register`)."""
-    from prismpath.ports.target import TargetKind
     register(TargetKind(name=name, row=target))
 
 
-def reading_domain(kind: str = "agent"):
+FALLBACK_DOMAIN_KIND = "agent"                       # Q4: the kind whose reading domain every kind without one is checked against
+
+
+def registered(kind: str) -> TargetKind:
+    """The registration of `kind`, or a bare one with no attribute set for a kind that never registered, so a caller
+    asks `registered(kind).escalates`-style questions of any name and a kind with no registration answers no."""
+    return KINDS.get(kind) or TargetKind(name=kind, row=TARGETS.get(kind))
+
+
+def floor_form(kind: str) -> ActionFloorForm:
+    """The action floor form of `kind` (`ActionFloorForm`), the empty one for a kind that never registered."""
+    return registered(kind).floor
+
+
+def all_slow_link(names) -> bool:
+    """Whether `names` is not empty and every kind in it is reached over a slow link (`TargetKind.slow_link`)."""
+    return bool(names) and all(registered(name).slow_link for name in names)
+
+
+def core_holder(artifact: str) -> Optional[TargetKind]:
+    """The registered kind whose table holds a core image in `artifact` (`ActionFloorForm.core_artifact`), or None."""
+    return next((one for _name, one in sorted(KINDS.items()) if one.floor.core_artifact == artifact), None)
+
+
+def owner_of(artifact: str) -> Optional[str]:
+    """The name of the registered kind that holds the reader of `artifact` (`TargetKind.readers`), or None."""
+    return next((name for name, one in sorted(KINDS.items()) if artifact in one.readers), None)
+
+
+def reading_domain(kind: str = FALLBACK_DOMAIN_KIND):
     """The reading domain the kernel's policy of a PEP of `kind` is built under (9.4): the kind's own when it
     registered one, as `agent` and `gateway` do, else the agent kind's, which a kind with no reading of its own in
     this package (`xdp`) is still checked against (owner answer Q4). `Refused` with `dist:bad-format` when neither is
@@ -750,13 +779,32 @@ def reading_domain(kind: str = "agent"):
     own = KINDS.get(kind)
     if own is not None and own.domain is not None:
         return own.domain()
-    agent = KINDS.get("agent")
+    agent = KINDS.get(FALLBACK_DOMAIN_KIND)
     if agent is None or agent.domain is None:
         raise Refused(BAD_FORMAT, "no reading domain is registered: the agent kind, whose domain every kind's policy "
                                   "is checked against (Q4), is not loaded in this process")
     return agent.domain()
 
 
+def _destination_rule_problem(equal: Dict[str, Any], _tested) -> Optional[str]:
+    """AF9 for an `xdp` floor rule: the destination class is tested for equality, never as `other` or `unknown`."""
+    if equal["net_dest"] in ("other", "unknown"):
+        return "an xdp floor rule tests the destination class `net_dest` for equality, never `other` or `unknown`"
+    return None
+
+
+# The kinds whose enforcement points are built in this package and have no module of their own to register from:
+# their rows are `TARGETS` above and their attributes are here, so the machine holds no branch on a name (AF2, AF9).
+for _built_in in (
+        TargetKind(name="host", row=TARGETS["host"], needs_qualification=True, change_statements=True,
+                   floor=ActionFloorForm(registers=True, layout_required=True, warns_locally=True)),
+        TargetKind(name="mesh", row=TARGETS["mesh"], change_statements=True, slow_link=True,
+                   floor=ActionFloorForm(registers=True, layout_required=True)),
+        TargetKind(name="xdp", row=TARGETS["xdp"],
+                   floor=ActionFloorForm(action_field="net_dest", rule_problem=_destination_rule_problem,
+                                         own_artifacts=frozenset({"net.dests", "net.edge"}), forbids_rate=True,
+                                         warns_locally=True))):
+    KINDS[_built_in.name] = _built_in
 for _name, _target in TARGETS.items():
     _check_row(_name, _target)
 assert TRUST_ARTIFACTS <= set(ARTIFACTS) and ON_TRUST_STREAM <= TRUST_ARTIFACTS

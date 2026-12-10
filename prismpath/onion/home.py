@@ -621,7 +621,7 @@ def ask_home_floor(home, request: Mapping[str, Any], *, kind: str = "agent", now
         if outcome == floors.ALLOW and override and meta.get("rate") is not None:
             counted = book.count(answer.rule, meta["rate"], now)
             if counted is None:
-                if answer.allow_only or kind not in floors.ESCALATING:
+                if answer.allow_only or not dist_kinds.floor_form(kind).escalates:
                     notice = record_floor_unable(home, kind, answer.rule, floors.UNABLE_RATE_SPENT, purpose, now)
                     if report_unable:
                         return {"decision": "unable", "cause": floors.UNABLE, "code": causes.code(floors.UNABLE),

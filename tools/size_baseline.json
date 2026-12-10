@@ -13,7 +13,7 @@
     "prismpath/agent/commands.py": 1471,
     "prismpath/distribution/cli.py": 1464,
     "prismpath/distribution/controller.py": 1226,
-    "prismpath/distribution/floor.py": 1166,
+    "prismpath/distribution/floor.py": 1163,
     "prismpath/distribution/gemara.py": 2325,
     "prismpath/distribution/install.py": 1622,
     "prismpath/distribution/pep.py": 2385,

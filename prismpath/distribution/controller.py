@@ -384,8 +384,8 @@ class Controller(InstallDesk):
         qualification envelope its PEPs admit images under (V11), and a table kind whose anchor has install keys
         may name the layout document its action floors are checked against (AF10)."""
         anchor = read_anchor(raw)
-        if anchor.target == "host" and qualification is None:
-            raise ValueError("a host stream needs the qualification envelope its PEPs hold")
+        if kinds.registered(anchor.target).needs_qualification and qualification is None:
+            raise ValueError(f"a {anchor.target} stream needs the qualification envelope its PEPs hold")
         with open(os.path.join(self.dir, "anchors", anchor.fingerprint), "wb") as handle:
             handle.write(bytes(raw))
         self.anchors[anchor.fingerprint] = {"target": anchor.target, "stream": anchor.stream,
@@ -732,14 +732,14 @@ class Controller(InstallDesk):
         if self.stage_window is not None:
             return self.stage_window
         kinds_of = {self.members[pep].kind for pep in rollout.members if pep in self.members}
-        return MESH_STAGE_WINDOW if kinds_of == {"mesh"} else STAGE_WINDOW
+        return MESH_STAGE_WINDOW if kinds.all_slow_link(kinds_of) else STAGE_WINDOW
 
     def _commit_window(self, rollout: Rollout) -> float:
         """F3: 120 seconds, and on the mesh the commit's delay plus 2 seconds, unless the controller sets one."""
         if self.commit_window is not None:
             return self.commit_window
         kinds_of = {self.members[pep].kind for pep in rollout.members if pep in self.members}
-        return rollout.delay_ms / 1000.0 + MESH_COMMIT_SLACK if kinds_of == {"mesh"} else COMMIT_WINDOW
+        return rollout.delay_ms / 1000.0 + MESH_COMMIT_SLACK if kinds.all_slow_link(kinds_of) else COMMIT_WINDOW
 
     def _send_commit(self, rollout: Rollout, pep: str) -> None:
         rollout.members[pep] = "committing"

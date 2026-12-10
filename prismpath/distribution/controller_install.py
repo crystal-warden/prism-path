@@ -421,7 +421,7 @@ class InstallDesk:
     def _compare_tables(self, target: str, kind: str, follows: Optional[install.HeldSet], new: install.HeldSet):
         """W8 over the `policy.ppt` of an action floor or a fallback policy on `host` and `mesh` and the one of the set
         it follows, with their signed field dictionaries, or None when there is nothing to compare."""
-        if target not in ("host", "mesh") or kind not in kinds.CHANGES_SETS or follows is None or follows.empty:
+        if not kinds.registered(target).change_statements or kind not in kinds.CHANGES_SETS or follows is None or follows.empty:
             return None
         if "policy.ppt" not in follows.bodies or "policy.ppt" not in new.bodies:
             return None

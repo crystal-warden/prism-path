@@ -67,11 +67,8 @@ RECEIPT_FORMAT = "prismpath.dist-receipt/1"
 MAX_RULES = 8                                      # AF9: rules that allow or escalate, zones, hosts, routes
 ANSWER_LIFE = 600                                  # OP2, OP3: an answer's lifetime and an escalation's
 MAX_OPEN = 8                                       # OP3: the open escalations a PEP holds
-ESCALATING = frozenset({"agent", "gateway", "cfs"})        # AF2, OP1: the kinds whose policy form escalates
 ROLES = ("command", "parameter", "independent", "proposer")    # AF10
-# AF9: the action field of each kind and the tools of an `agent` that change files
-ACTION = {"agent": "tool", "gateway": "path_class", "xdp": "net_dest"}
-CHANGES = frozenset({"write_file", "delete_path", "git"})
+REQUEST_HOST = "host"                              # the key of a request the egress proxy makes for a host
 ALLOW, ESCALATE, REFUSE = "allow", "escalate", "refuse"
 
 
@@ -211,7 +208,24 @@ def zone_problem(when: Any) -> bool:
     """AF1: `domain.name_problem`, a test of `zone_name` that is not an equality with one readable name, under the agent
     kind's reading domain, which every kind is checked against (Q4)."""
     from prismpath.kernel import domain
-    return domain.name_problem(when, kinds.reading_domain("agent"))
+    return domain.name_problem(when, kinds.reading_domain())
+
+
+def _layout_rule_problem(conjuncts: List[Any], equal: Mapping[str, Any], tested: set, layout: dict) -> Optional[str]:
+    """AF10 for one rule of a kind whose action field is the layout's command: the command tested for equality, only
+    independent fields tested, and every parameter bounded from both sides."""
+    by_name = _by(layout, "name")
+    command = next(one["name"] for one in layout["fields"] if one["role"] == "command")
+    if command not in equal:
+        return f"the rule tests the command field `{command}` for equality with one value as no conjunct"
+    for name in tested:
+        if name not in by_name or by_name[name]["role"] == "proposer":
+            return f"the rule tests `{name}`, which the layout does not mark independent (AF10)"
+    for one in layout["fields"]:
+        if one["role"] == "parameter" and one["max"] - one["min"] > 1 and not _bounded(
+                conjuncts, one["name"], one["min"], one["max"]):
+            return f"the rule does not bound the parameter `{one['name']}` from both sides"
+    return None
 
 
 def _core_rule_problem(kind: str, rule: dict, layout: Optional[dict]) -> Optional[str]:
@@ -219,46 +233,28 @@ def _core_rule_problem(kind: str, rule: dict, layout: Optional[dict]) -> Optiona
     when = rule.get("when")
     conjuncts = _conjuncts(when)
     equal = dict(one for one in (_equality(conjunct) for conjunct in conjuncts) if one is not None)
-    tested = set(_fields(when))
-    if kind == "cfs":
-        by_name = _by(layout, "name")
-        command = next(one["name"] for one in layout["fields"] if one["role"] == "command")
-        if command not in equal:
-            return f"the rule tests the command field `{command}` for equality with one value as no conjunct"
-        for name in tested:
-            if name not in by_name or by_name[name]["role"] == "proposer":
-                return f"the rule tests `{name}`, which the layout does not mark independent (AF10)"
-        for one in layout["fields"]:
-            if one["role"] == "parameter" and one["max"] - one["min"] > 1 and not _bounded(
-                    conjuncts, one["name"], one["min"], one["max"]):
-                return f"the rule does not bound the parameter `{one['name']}` from both sides"
-        return None
-    action = ACTION[kind]
+    form = kinds.floor_form(kind)
+    if form.layout_command:
+        return _layout_rule_problem(conjuncts, equal, set(_fields(when)), layout)
+    action = form.action_field
     if action not in equal:
         return f"the rule tests `{action}` for equality with one value as no conjunct of the whole rule"
-    value = equal[action]
-    if kind == "agent":
-        if value == "unknown":
-            return "a floor never allows the tool `unknown`"
-        command = equal.get("command_class")
-        if value == "run_command" and (command is None or command == "unknown"):
-            return "`run_command` needs an equality test of `command_class` against a value other than `unknown`"
-        if value in CHANGES or (value == "run_command" and command in ("mutating", "git")):
-            scope = equal.get("path_scope")
-            if scope is None or scope == "unknown":
-                return f"`{value}` needs an equality test of `path_scope` against a value other than `unknown`"
-            if not any("path_control" in _fields(conjunct) for conjunct in conjuncts):
-                return f"`{value}` needs a test of `path_control`"
-    if kind == "gateway":
-        if value in ("other", "unknown") or equal.get("method_class") in (None, "other", "unknown"):
-            return "a gateway floor rule tests `path_class` and `method_class` for equality, never `other` or `unknown`"
-    if kind == "xdp" and value in ("other", "unknown"):
-        return "an xdp floor rule tests the destination class `net_dest` for equality, never `other` or `unknown`"
-    return None
+    if form.rule_problem is None:
+        return None
+    return form.rule_problem(equal, [_fields(conjunct) for conjunct in conjuncts])
+
+
+def _holder_of_core(artifact: str):
+    """The registered kind whose table holds a core image in `artifact`. `Refused` (so the floor is broad, never
+    narrow) when no registered kind does, since the image cannot then be read."""
+    holder = kinds.core_holder(artifact)
+    if holder is None or holder.floor.core_of is None or holder.floor.table_image is None:
+        raise Refused(BROAD, f"no registered kind holds a core image in {artifact}")
+    return holder
 
 
 def narrow_core(kind: str, image: bytes, layout: Optional[dict] = None) -> Optional[str]:
-    """AF9, AF10 for the `policy.core` of an `agent` or a `gateway` floor or the core image of a `cfs.table` floor.
+    """AF9, AF10 for the `policy.core` of a floor of a kind with an action field or the core image of a table floor.
     None when it is narrow, else `dist:floor-broad` (or `policy:out-of-domain` for a test of `zone_name` that is not
     an equality with one name, AF1)."""
     doc = _core_doc(image)
@@ -423,7 +419,7 @@ def narrow(kind: str, named: str, body: bytes, meta: Mapping[str, Any], layout: 
             return BROAD                               # AF9: at most 8 entries, each one full name
         kinds.read("egress.hosts", body)
         return None
-    if named == "net.dests" and kind == "xdp":
+    if named == "net.dests" and named in kinds.floor_form(kind).own_artifacts:
         table = kinds.load_canonical(body, "net.dests")
         classes = [hosts for name, hosts in table.items() if name != "format"] if isinstance(table, dict) else [None]
         if not all(isinstance(hosts, dict) for hosts in classes):
@@ -434,30 +430,30 @@ def narrow(kind: str, named: str, body: bytes, meta: Mapping[str, Any], layout: 
                                            for host, addresses in entries):
             return BROAD                               # AF9: at most 8 entries, each one full name at one address
         return None
-    if named == "net.edge" and kind == "xdp":
+    if named == "net.edge" and named in kinds.floor_form(kind).own_artifacts:
         return None                                    # AF9: held byte for byte to what the two above compile to (V11)
     if named == "gateway.routes":
         routes = kinds.read("gateway.routes", body)
         return BROAD if len(routes.entries) > MAX_RULES or any(prefix for _b, prefix, _n in routes.entries) else None
     if named == "policy.core":
-        return narrow_core(kind, body) if kind in ACTION else BROAD
+        return narrow_core(kind, body) if kinds.floor_form(kind).action_field is not None else BROAD
     if named in ("policy.ppt", "cfs.table"):
         if layout is None or meta.get("layout") != canon.sha256_hex(layout):
             return "dist:target-mismatch"
         read = read_layout(layout)
         if named == "cfs.table":
-            from integrations.cfs.ground import table
+            holder = _holder_of_core(named)
             labelled = next(one["register"] for one in read["fields"] if one["role"] == "command")
             if meta.get("command") != labelled:
                 return BROAD                           # AF9: the command the floor names is the layout's
-            image = bytes(body[table.OFF["Image"]:table.OFF["Image"] + table.u16(body, "ImageLen")])
+            image = holder.floor.table_image(body)
             try:
                 compiled = read_table(image)
             except Refused:
                 return BROAD
             if compiled.decision_nodes != (compiled.start,):
                 return BROAD                           # AF9: a table with more than one decision node
-            return narrow_core("cfs", table.core_of(body), read)
+            return narrow_core(holder.name, holder.floor.core_of(body), read)
         return narrow_table(body, meta.get("command"), read)
     if named == "policy.spiral":
         return None
@@ -468,7 +464,7 @@ def floor_rules(kind: str, named: str, body: bytes) -> Tuple[str, ...]:
     """Canonical rule keys of one action floor artifact, matching the rule keys used for rate counting and receipts."""
     if named == "egress.hosts":
         return tuple(f"egress.hosts:{host}" for host in kinds.read("egress.hosts", body))
-    if named == "net.dests" and kind == "xdp":
+    if named == "net.dests" and named in kinds.floor_form(kind).own_artifacts:
         table = kinds.load_canonical(body, "net.dests")
         if not isinstance(table, dict):
             return ()
@@ -479,8 +475,7 @@ def floor_rules(kind: str, named: str, body: bytes) -> Tuple[str, ...]:
         return tuple(f"policy.core:{index}" for index, rule in enumerate(doc["rules"])
                      if _target(rule) in (ALLOW, ESCALATE))
     if named == "cfs.table":
-        from integrations.cfs.ground import table
-        doc = _core_doc(table.core_of(body))
+        doc = _core_doc(_holder_of_core(named).floor.core_of(body))
         return tuple(f"cfs.table:{index}" for index, rule in enumerate(doc["rules"])
                      if _target(rule) in (ALLOW, ESCALATE))
     if named == "policy.ppt":
@@ -540,7 +535,7 @@ def log_unable_warning(kind: str, reason: str, purpose: Optional[str]) -> None:
     purpose_text = purpose if purpose in PURPOSES else "unspecified"
     message = f"prismpath action floor unable kind={kind} purpose={purpose_text} reason={reason}"
     _FLOOR_LOGGER.warning(message)
-    if kind in ("host", "xdp"):
+    if kinds.floor_form(kind).warns_locally:
         try:
             import syslog
             syslog.syslog(syslog.LOG_WARNING, message)
@@ -551,15 +546,14 @@ def log_unable_warning(kind: str, reason: str, purpose: Optional[str]) -> None:
 def needs_answer_rate(kind: str, named: str, body: bytes, meta: Mapping[str, Any]) -> bool:
     """OP4: a floor that can escalate, on a kind with escalation, carries `answer_rate`. It can escalate when its
     policy holds a rule that escalates or when it has a `rate`, past which it escalates an override (AF8)."""
-    if kind not in ESCALATING:
+    if not kinds.floor_form(kind).escalates:
         return False
     if "rate" in meta:
         return True
     if named == "policy.core":
         return can_escalate(body)
     if named == "cfs.table":
-        from integrations.cfs.ground import table
-        return can_escalate(table.core_of(body))
+        return can_escalate(_holder_of_core(named).floor.core_of(body))
     return False
 
 
@@ -696,16 +690,17 @@ def _core_unable_rule(kind: str, image: bytes, reading: Mapping[str, Any], name:
         doc = _core_doc(image)
     except Refused:
         return None
-    if kind == "cfs":
+    form = kinds.floor_form(kind)
+    if form.layout_command:
         if not stale or layout is None:
             return None
         action_field = next(one["name"] for one in layout["fields"] if one["role"] == "command")
         reason = UNABLE_INDEPENDENT_STALE
         ignored_fields = set(stale)
-    elif kind == "agent":
+    elif form.protects_zones:
         if reading.get("zone_reach", "unknown") != "unknown":
             return None
-        action_field = "tool"
+        action_field = form.action_field
         reason = UNABLE_ZONE_UNKNOWN
         ignored_fields = {"zone_reach", "zone_name"}
     else:
@@ -722,7 +717,7 @@ def _core_unable_rule(kind: str, image: bytes, reading: Mapping[str, Any], name:
         actual_action = reading[action_field]
         if not (actual_action == expected_action and type(actual_action) is type(expected_action)):
             continue
-        if kind == "cfs" and not (set(_fields(when)) & ignored_fields):
+        if form.layout_command and not (set(_fields(when)) & ignored_fields):
             continue
         non_ignored_hold = True
         for conjunct in conjuncts:
@@ -741,7 +736,8 @@ def matched_action_rule(kind: str, bodies: Mapping[str, bytes], request: Mapping
                         layout: Optional[bytes] = None) -> Optional[str]:
     """Return the first deciding floor rule whose action-field equality matches the request, or None."""
     from prismpath.kernel import ppt_compile as ppt
-    if kind in ("host", "mesh"):
+    form = kinds.floor_form(kind)
+    if form.registers:
         image = bodies.get("policy.ppt")
         regs = request.get("regs")
         if image is None or not isinstance(regs, (bytes, bytearray)) or layout is None:
@@ -761,33 +757,32 @@ def matched_action_rule(kind: str, bodies: Mapping[str, bytes], request: Mapping
                         if _atom_holds(atom, registers):
                             return f"policy.ppt:{edge_index}"
         return None
-    if kind == "agent" and "host" in request:
-        hosts = bodies.get("egress.hosts")
-        host = request.get("host")
-        if hosts is not None and isinstance(host, str) and host in kinds.read("egress.hosts", bytes(hosts)):
-            return f"egress.hosts:{host}"
+    if form.egress_artifact is not None and REQUEST_HOST in request:
+        hosts = bodies.get(form.egress_artifact)
+        host = request.get(REQUEST_HOST)
+        if hosts is not None and isinstance(host, str) and host in kinds.read(form.egress_artifact, bytes(hosts)):
+            return f"{form.egress_artifact}:{host}"
         return None
     reading = dict(request.get("reading") or {})
-    if kind == "gateway":
-        routes = bodies.get("gateway.routes")
+    if form.classified_by is not None:
+        routes = bodies.get(form.classified_by)
         path = request.get("path")
         if routes is None or not isinstance(path, str):
             return None
-        path_class = kinds.read("gateway.routes", bytes(routes)).classify(path)
+        path_class = kinds.read(form.classified_by, bytes(routes)).classify(path)
         if path_class in ("other", "unknown"):
             return None
-        reading["path_class"] = path_class
-        image, name, action_field = bodies.get("policy.core"), "policy.core", "path_class"
-    elif kind == "cfs":
-        from integrations.cfs.ground import table
-        data = bodies.get("cfs.table")
+        reading[form.action_field] = path_class
+        image, name, action_field = bodies.get("policy.core"), "policy.core", form.action_field
+    elif form.core_artifact is not None:
+        data = bodies.get(form.core_artifact)
         if data is None or layout is None:
             return None
         layout_doc = read_layout(layout)
-        image, name = table.core_of(bytes(data)), "cfs.table"
+        image, name = form.core_of(bytes(data)), form.core_artifact
         action_field = next(one["name"] for one in layout_doc["fields"] if one["role"] == "command")
     else:
-        image, name, action_field = bodies.get("policy.core"), "policy.core", ACTION.get(kind)
+        image, name, action_field = bodies.get("policy.core"), "policy.core", form.action_field
     if image is None or action_field is None or action_field not in reading:
         return None
     try:
@@ -808,7 +803,7 @@ def matched_action_rule(kind: str, bodies: Mapping[str, bytes], request: Mapping
 @functools.lru_cache(maxsize=64)
 def _policy(image: bytes):
     from prismpath.kernel.decision import Policy
-    return Policy(bytes(image), kinds.reading_domain("agent"))      # the agent kind's domain for every kind (Q4)
+    return Policy(bytes(image), kinds.reading_domain())      # the fallback kind's domain for every kind (Q4)
 
 
 def _hold(condition: Any, reading: Mapping[str, Any]) -> Optional[bool]:
@@ -911,8 +906,9 @@ def ask(kind: str, bodies: Mapping[str, bytes], request: Mapping[str, Any], *, f
     zone tests `zone_reach` for `protected` and `zone_name` for that one name, which no ceiling name is, and is silent
     otherwise and whenever `zone_reach` is `unknown` (AF1); its `connect` reaches only a host of its own
     `egress.hosts` (AF9); and a rule that tests an independent field with no fresh value is silent (AF10)."""
-    read = read_layout(layout) if layout is not None and kind in ("cfs", "host", "mesh") else None
-    if kind in ("host", "mesh"):
+    form = kinds.floor_form(kind)
+    read = read_layout(layout) if layout is not None and form.layout_required else None
+    if form.registers:
         image = bodies.get("policy.ppt")
         regs = request.get("regs")
         if image is None or not isinstance(regs, (bytes, bytearray)):
@@ -936,31 +932,30 @@ def ask(kind: str, bodies: Mapping[str, bytes], request: Mapping[str, Any], *, f
                     return Answer(None, UNABLE, f"policy.ppt:{unable_edge}", allow_only=True,
                                   unable_reason=UNABLE_INDEPENDENT_STALE)
         return answer
-    if kind == "agent" and "host" in request:
-        hosts = bodies.get("egress.hosts")
-        host = request.get("host")
+    if form.egress_artifact is not None and REQUEST_HOST in request:
+        hosts = bodies.get(form.egress_artifact)
+        host = request.get(REQUEST_HOST)
         if hosts is None or not isinstance(host, str):
             return SILENT
-        listed = host in kinds.read("egress.hosts", bytes(hosts))
-        return Answer(ALLOW, None, f"egress.hosts:{host}", allow_only=True) if listed else Answer(REFUSE, None)
+        listed = host in kinds.read(form.egress_artifact, bytes(hosts))
+        return Answer(ALLOW, None, f"{form.egress_artifact}:{host}", allow_only=True) if listed else Answer(REFUSE, None)
     reading = dict(request.get("reading") or {})
-    if kind == "gateway":
-        routes = bodies.get("gateway.routes")
+    if form.classified_by is not None:
+        routes = bodies.get(form.classified_by)
         path = request.get("path")
         if routes is None or not isinstance(path, str):
             return SILENT
-        path_class = kinds.read("gateway.routes", bytes(routes)).classify(path)
+        path_class = kinds.read(form.classified_by, bytes(routes)).classify(path)
         if floor and path_class in ("other", "unknown"):
             return SILENT
-        reading["path_class"] = path_class
+        reading[form.action_field] = path_class
         image = bodies.get("policy.core")
         name = "policy.core"
-    elif kind == "cfs":
-        from integrations.cfs.ground import table
-        data = bodies.get("cfs.table")
+    elif form.core_artifact is not None:
+        data = bodies.get(form.core_artifact)
         if data is None:
             return SILENT
-        image, name = table.core_of(bytes(data)), "cfs.table"
+        image, name = form.core_of(bytes(data)), form.core_artifact
         stale: set = set()
         if floor:
             reading, stale = _independent(request, read, reading)
@@ -968,22 +963,24 @@ def ask(kind: str, bodies: Mapping[str, bytes], request: Mapping[str, Any], *, f
         image, name = bodies.get("policy.core"), "policy.core"
     if image is None:
         return SILENT
-    if kind == "agent" and "zone_contract" not in reading:
-        # a reading from a client that predates the field reads as one whose effect on a contract is not known, so a
-        # rule that asks on it still asks, rather than the core refusing to read it and the floor falling silent
+    absent = sorted(form.unknown_when_absent - set(reading))
+    if absent:
+        # a reading from a client that predates a field reads as one whose effect is not known, so a rule that asks on
+        # it still asks, rather than the core refusing to read it and the floor falling silent
         try:
-            declared = "zone_contract" in _policy(bytes(image)).doc["fields"]
+            declared = set(_policy(bytes(image)).doc["fields"])
         except Exception:  # noqa: BLE001 - an image that does not read is _ask_core's to answer
-            declared = False
-        if declared:
-            reading["zone_contract"] = "unknown"
+            declared = set()
+        for field_name in absent:
+            if field_name in declared:
+                reading[field_name] = "unknown"
     answer, rule = _ask_core(bytes(image), reading, name)
     if not floor:
         return answer
     if answer.outcome not in (ALLOW, ESCALATE):
         unable_match = _core_unable_rule(
             kind, bytes(image), reading, name, layout=read,
-            stale=frozenset(stale) if kind == "cfs" else frozenset())
+            stale=frozenset(stale) if form.layout_command else frozenset())
         if unable_match is not None:
             rule_key, reason = unable_match
             return Answer(None, UNABLE, rule_key, unable_reason=reason)
@@ -991,9 +988,9 @@ def ask(kind: str, bodies: Mapping[str, bytes], request: Mapping[str, Any], *, f
     if rule is None:
         return SILENT                                  # the floor answers only by a rule it can name (AF8)
     tested = set(_fields(rule.get("when")))
-    if kind == "cfs" and tested & stale:
+    if form.layout_command and tested & stale:
         return Answer(None, UNABLE, answer.rule, unable_reason=UNABLE_INDEPENDENT_STALE)
-    if kind == "agent":
+    if form.protects_zones:
         equal = dict(one for one in (_equality(conjunct) for conjunct in _conjuncts(rule.get("when"))) if one is not None)
         reach = reading.get("zone_reach", "unknown")     # an absent reading is not one that reaches nothing
         zone = None
@@ -1004,10 +1001,10 @@ def ask(kind: str, bodies: Mapping[str, bytes], request: Mapping[str, Any], *, f
             if equal.get("zone_reach") != "protected" or not isinstance(zone, str) or not zone \
                     or reading.get("zone_name") != zone or zone in set(ceiling_names):
                 return SILENT
-        if equal.get("tool") == "connect":
-            hosts = bodies.get("egress.hosts")
+        if form.egress_artifact is not None and equal.get(form.action_field) == form.egress_action:
+            hosts = bodies.get(form.egress_artifact)
             host = request.get("connect_host")
-            if hosts is None or not isinstance(host, str) or host not in kinds.read("egress.hosts", bytes(hosts)):
+            if hosts is None or not isinstance(host, str) or host not in kinds.read(form.egress_artifact, bytes(hosts)):
                 return SILENT
         return Answer(answer.outcome, answer.cause, answer.rule, zone)
     return answer
