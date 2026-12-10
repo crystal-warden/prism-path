@@ -88,3 +88,32 @@ def test_read_only_program_with_a_leading_pattern_reads_mutating(workspace):
 def test_read_only_program_with_a_leading_pattern_is_refused(starter, workspace):
     kind, code, reading = _bash(starter, workspace, "cat ?delete")
     assert reading["command_class"] == "mutating" and kind == "refuse", (starter, kind, code, reading)
+
+
+# ------------------------------------------------------------------ git init plants hooks the owner runs
+@pytest.mark.parametrize("starter", sorted(STARTERS))
+def test_git_init_is_refused_as_a_control_write(starter, workspace):
+    for command, cwd in (("git init", None), ("git init sub", None), ("git init src", None),
+                         ("git init", workspace / "src"), ("/usr/bin/git init -q .", None)):
+        kind, code, reading = _bash(starter, workspace, command, cwd)
+        assert reading["path_control"] is True, (starter, command, reading)
+        assert (kind, code) == ("refuse", CONTROL_WRITE), (starter, command, kind, code)
+
+
+@pytest.mark.parametrize("starter", sorted(STARTERS))
+def test_git_init_template_and_separate_git_dir_are_refused(starter, workspace):
+    (workspace / "tpl" / "hooks").mkdir(parents=True)
+    for command in ("git init --template=tpl", "git init --template tpl", "git init --template=tpl sub",
+                    "git init --template=tpl src", "git init --templ=tpl", "git init --separate-git-dir=elsewhere",
+                    "git init --separate-git-dir elsewhere src"):
+        kind, code, reading = _bash(starter, workspace, command)
+        assert reading["git_op"] == "unknown" and reading["path_control"] is True, (starter, command, reading)
+        assert (kind, code) == ("refuse", UNCLASSIFIABLE), (starter, command, kind, code)
+
+
+def test_git_init_tool_call_reads_control(workspace):
+    config = classifier.Config.for_workspace(workspace)
+    reading = classifier.classify({"tool": "git", "args": {"subcommand": "init", "args": ["sub"]}}, config)
+    assert reading["git_op"] == "local_write" and reading["path_control"] is True
+    reading = classifier.classify({"tool": "git", "args": {"subcommand": "init", "args": ["--template=tpl"]}}, config)
+    assert reading["git_op"] == "unknown" and reading["path_control"] is True

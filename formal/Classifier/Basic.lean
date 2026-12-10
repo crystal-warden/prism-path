@@ -158,7 +158,7 @@ def GIT_UNSAFE_OPTIONS : List Str := wordsOf ["--exec", "--upload-pack", "--rece
 /-- `GIT_UNSAFE_LONG`: long options a read subcommand must not carry, as a prefix `git` would accept too. -/
 def GIT_UNSAFE_LONG : List Str := wordsOf ["--exec", "--upload-pack", "--receive-pack", "--config", "--git-dir",
   "--work-tree", "--output", "--open-files-in-pager", "--no-index", "--ext-diff", "--contents",
-  "--ignore-revs-file", "--remerge-diff"]
+  "--ignore-revs-file", "--remerge-diff", "--template", "--separate-git-dir"]
 
 def TOOLS : List Str := wordsOf ["list_dir", "read_file", "write_file", "delete_path", "run_command", "git"]
 def MAX_PATH : Nat := 4096

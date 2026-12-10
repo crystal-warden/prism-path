@@ -99,6 +99,29 @@ theorem classify_control {disk : Str → Disk} {remotes : List Str} {call : J} {
   rw [classify_eq]
   exact merge_control (List.mem_map_of_mem hp) (pathFacts_control disk hok hc) _
 
+theorem mergePaths_control_keeps (fs : List PathFacts) : ∀ (r : Reading), r.pathControl = true →
+    (mergePaths r fs).pathControl = true := by
+  induction fs with
+  | nil => intro r h; simpa [mergePaths] using h
+  | cons f fs ih =>
+    intro r h
+    show (mergePaths (mergeOne r f) fs).pathControl = true
+    exact ih _ (by simp [mergeOne, h])
+
+/-- A reading the plan marks as control, before any path fact is merged, keeps the mark. -/
+theorem classify_plan_control {disk : Str → Disk} {remotes : List Str} {call : J}
+    (h : (plan remotes call).1.pathControl = true) : (classify disk remotes call).pathControl = true := by
+  rw [classify_eq]
+  exact mergePaths_control_keeps _ _ h
+
+/-- **A git command that makes a control path reads as control** (`git init`, wherever it points), whatever the
+disk says. -/
+theorem runPlan_git_control (remotes : List Str) {argv : List Str} (hg : commandClass argv = .git)
+    (ht : gitControlTarget (argv.drop 1).head? (some (argv.drop 2)) = true) :
+    (runPlan remotes argv).1.pathControl = true := by
+  simp only [runPlan, hg]
+  simpa using ht
+
 theorem isChange_classifyD (disk : Str → Disk) (remotes : List Str) (call : J) :
     isChange (classifyD disk remotes call) = isChange (classify disk remotes call) := rfl
 

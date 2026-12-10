@@ -297,6 +297,11 @@ def gitPlan (remotes : List Str) (sub : Option Str) (args : Option (List Str)) :
       else (.unknown, .none, [])
   | _, _ => (.unknown, .none, [])
 
+/-- `argv_reading.git_control_target`: a git subcommand that makes a control path the reading cannot name by its words.
+`git init` makes a git directory whose hooks and configuration the owner's next git command runs, wherever it points. -/
+def gitControlTarget (sub : Option Str) (_args : Option (List Str)) : Bool :=
+  sub == some (lit "init")
+
 /-! ## One call -/
 
 /-- A value's kind as the schema names it. -/
@@ -354,7 +359,8 @@ def runPlan (remotes : List Str) (argv : List Str) : Reading × List Str :=
                           procClass := procClassOf argv }
   if base.commandClass == .git then
     let (op, rc, ps) := gitPlan remotes (argv.drop 1).head? (some (argv.drop 2))
-    ({ base with gitOp := op, remoteClass := rc }, ps)
+    ({ base with gitOp := op, remoteClass := rc,
+                 pathControl := gitControlTarget (argv.drop 1).head? (some (argv.drop 2)) }, ps)
   else (base, pathLike false (argv.drop 1))
 
 /-- The reading of one call before its path facts are merged, and the paths whose facts it merges. -/
@@ -377,7 +383,7 @@ def plan (remotes : List Str) (call : J) : Reading × List Str :=
               let sub := match get? am "subcommand" with | some (.str s) => some s.toList | _ => none
               let gargs := match get? am "args" with | some (.arr xs) => gitArgsOf? xs | _ => some []
               let (op, rc, ps) := gitPlan remotes sub gargs
-              ({ tool := .git, gitOp := op, remoteClass := rc }, ps)
+              ({ tool := .git, gitOp := op, remoteClass := rc, pathControl := gitControlTarget sub gargs }, ps)
             | .run_command =>
               match get? am "argv" with
               | some (.arr xs) =>

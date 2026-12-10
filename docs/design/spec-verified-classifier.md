@@ -175,6 +175,11 @@ on every platform** (Unicode NFC and `casefold`), it is any of:
   every reading made without a zone file is unchanged and `CLASSIFIER_VERSION` is not bumped. The sandbox backends and the
   launcher hold the same paths read only (`controls.discover`, `extra`), and bubblewrap holds the directories above
   them as mount points so they cannot be renamed (`controls.pin_dirs`);
+- **a git directory being made**: `git init` reads `path_control` whatever directory it names, since it makes a git
+  directory whose hooks and configuration the owner's next git command runs outside any sandbox, at the root or in a
+  subdirectory no control list names (`argv_reading.git_control_target`, `gitControlTarget` in Lean,
+  `runPlan_git_control`). Its `--template` and `--separate-git-dir` options are in `GIT_UNSAFE_LONG`, so with either
+  one the git operation reads `unknown` and every starter refuses it before the control rule;
 - **a hard link to any of these**: a file whose device and inode match a control file that exists (`os.stat`
   `st_dev`/`st_ino`, checked only when the path's link count is above one). A link made after the call is classified is
   the sandbox's job, not the classifier's, like any change to the disk between classification and execution.

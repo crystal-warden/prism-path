@@ -83,7 +83,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from prismpath.ports.information import InformationPoint
-from prismpath.reading.argv_reading import command_class
+from prismpath.reading.argv_reading import command_class, git_control_target
 
 CLASSIFIER_VERSION = 3
 MOUNT = "/workspace"          # where the sandbox mounts the workspace, and the path the model is told
@@ -284,9 +284,11 @@ _FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")
 GIT_UNSAFE_OPTIONS = ("--exec", "--upload-pack", "--receive-pack", "-c", "--config", "--git-dir", "--work-tree", "-C")
 # Options of the read subcommands that write a file, run a program or read outside the repository. git accepts any
 # unambiguous prefix of a long option, so a long argument that is a prefix of one of these (or of the options above)
-# is unsafe too, and a short cluster that holds `O` (`git grep -Osh`, `git diff -Oorderfile`) is unsafe.
+# is unsafe too, and a short cluster that holds `O` (`git grep -Osh`, `git diff -Oorderfile`) is unsafe. `--template`
+# copies hooks into a new git directory and `--separate-git-dir` puts one where no control list names it.
 GIT_UNSAFE_LONG = ("--exec", "--upload-pack", "--receive-pack", "--config", "--git-dir", "--work-tree", "--output",
-                   "--open-files-in-pager", "--no-index", "--ext-diff", "--contents", "--ignore-revs-file", "--remerge-diff")
+                   "--open-files-in-pager", "--no-index", "--ext-diff", "--contents", "--ignore-revs-file", "--remerge-diff",
+                   "--template", "--separate-git-dir")
 
 
 def git_unsafe_option(arg: str) -> bool:
@@ -1385,6 +1387,7 @@ def _classify_base(call: Any, config: Config) -> Dict[str, Any]:
     if tool == "git":
         op, remote, paths = git_facts(args["subcommand"], args.get("args", []), config)
         reading["git_op"], reading["remote_class"] = op, remote
+        reading["path_control"] = git_control_target(args["subcommand"], args.get("args", []))
         _merge_paths(reading, paths)
         return reading
     argv = args["argv"]
@@ -1398,6 +1401,7 @@ def _classify_base(call: Any, config: Config) -> Dict[str, Any]:
     if reading["command_class"] == "git":
         op, remote, paths = git_facts(argv[1] if len(argv) > 1 else None, argv[2:], config)
         reading["git_op"], reading["remote_class"] = op, remote
+        reading["path_control"] = git_control_target(argv[1] if len(argv) > 1 else None, argv[2:])
         _merge_paths(reading, paths)
     else:
         _merge_paths(reading, [path_facts(arg, config) for arg in _path_like_args(argv[1:])])

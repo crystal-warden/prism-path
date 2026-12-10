@@ -147,6 +147,9 @@ elab "#assert_standard_axioms " id:ident : command => do
 #assert_standard_axioms Classifier.pathFacts_control
 #assert_standard_axioms Classifier.merge_control
 #assert_standard_axioms Classifier.classify_control
+#assert_standard_axioms Classifier.mergePaths_control_keeps
+#assert_standard_axioms Classifier.classify_plan_control
+#assert_standard_axioms Classifier.runPlan_git_control
 #assert_standard_axioms Classifier.change_on_control_refused
 #assert_standard_axioms Classifier.write_control_refused
 #assert_standard_axioms Classifier.delete_control_refused

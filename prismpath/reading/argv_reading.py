@@ -4,9 +4,10 @@
 
 `command_class` is the `command_class` field of a reading (prismpath/reading/classifier.py documents the field and
 holds the program sets it reads). It lives here, beside the reading of words whose effect is decided after the
-reading by something the text does not show: a pattern the shell expands on the disk into an option word. The Lean
-model is `commandClass` and `optionPattern` in formal/Classifier/Classify.lean, held to this module by the
-differential harness (formal/diff/classifier_diff.py).
+reading by something the text does not show: a pattern the shell expands on the disk into an option word, and a git
+command that makes a control path no list names yet (`git_control_target`). The Lean model is `commandClass`,
+`optionPattern` and `gitControlTarget` in formal/Classifier/Classify.lean, held to this module by the differential
+harness (formal/diff/classifier_diff.py).
 
 The program sets are read from the classifier module when a call is read, not when this module is imported, because
 the classifier imports this module while it is still being defined.
@@ -14,7 +15,7 @@ the classifier imports this module while it is still being defined.
 from __future__ import annotations
 
 import os
-from typing import List
+from typing import Any, List
 
 
 def _sets():
@@ -69,3 +70,10 @@ def command_class(argv: List[str]) -> str:
     if base in sets.MUTATING or base in sets.INSTALLERS:
         return "mutating"
     return "unknown"
+
+
+def git_control_target(subcommand: Any, args: Any) -> bool:
+    """True when `git SUBCOMMAND ARGS` makes a control path the reading cannot name by its words. `git init` makes a
+    git directory, at the root or below it, whose hooks and configuration the owner's next git command runs outside
+    any sandbox, so it is a write of a control path wherever it points."""
+    return subcommand == "init"
