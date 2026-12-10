@@ -600,21 +600,8 @@ def ceiling_witness(kind: str, ceiling: Optional[HeldSet], bodies: Mapping[str, 
 
 # ------------------------------------------------------------------ IS12: the widening of an install set
 
-DEFAULT_RECONCILE_SECONDS = 300
-
-
-def effective_reconcile(envelopes: Optional[Mapping[str, Any]]) -> Tuple[int, bool]:
-    """Return the reconcile deadline in seconds and whether it was defaulted because the action floor omitted it."""
-    first = next(iter(envelopes.values()), None) if envelopes else None
-    value = first.meta.get("reconcile") if first is not None else None
-    if value is None:
-        return DEFAULT_RECONCILE_SECONDS, True
-    return int(value), False
-
-
-def reconcile_longer(old_envelopes: Optional[Mapping[str, Any]], new_envelopes: Optional[Mapping[str, Any]]) -> bool:
-    """Return whether the new action floor gives a longer reconcile deadline than the held action floor."""
-    return effective_reconcile(new_envelopes)[0] > effective_reconcile(old_envelopes)[0]
+from prismpath.distribution import reconcile as reconcile_rule
+from prismpath.distribution.reconcile import DEFAULT_RECONCILE_SECONDS, effective_reconcile, reconcile_longer
 
 
 def _rates(envelopes: Mapping[str, Any]) -> Tuple[Any, Any]:
@@ -1522,18 +1509,8 @@ def seal_set(install_kind: str, bodies: Mapping[str, bytes], *, stream: str, seq
     escalate with no `answer_rate`."""
     from prismpath.distribution import floor
     names = sorted(bodies)
-    floor_meta: Dict[str, Any] = {}
-    if reconcile is not None and install_kind != FLOOR:
-        raise Refused(kinds.BAD_FORMAT, "reconcile deadline belongs only on an action floor")
-    if install_kind == FLOOR:
-        if reconcile is not None and not kinds.is_int(reconcile, 1, kinds.MAX_SEQ):
-            raise Refused(kinds.BAD_FORMAT, "reconcile deadline must be a positive whole number of seconds")
-        floor_meta = {**({"rate": dict(rate)} if rate else {}),
-                      **({"answer_rate": dict(answer_rate)} if answer_rate else {}),
-                      **({"purpose": dict(purpose)} if purpose is not None else {}),
-                      **({"reconcile": int(reconcile)} if reconcile is not None else {})}
-        if layout is not None:
-            floor_meta["layout"] = canon.sha256_hex(layout)
+    floor_meta = reconcile_rule.build_floor_meta(
+        install_kind, FLOOR, rate=rate, answer_rate=answer_rate, purpose=purpose, layout=layout, reconcile=reconcile)
     if install_kind == FLOOR and check and names != [kinds.NONE]:
         for name in names:
             meta = {**floor_meta, **dict((metas or {}).get(name, {}))}
@@ -1638,8 +1615,7 @@ def ceiling_body(tables: Iterable[bytes]) -> bytes:
 
 
 __all__ = ["Record", "HeldSet", "Staged", "Installed", "check_trust", "trust_widens", "read_anchor_part",
-           "change_body", "seal_change", "changes_set", "DEFAULT_RECONCILE_SECONDS", "effective_reconcile",
-           "reconcile_longer",
+           "change_body", "seal_change", "changes_set", "DEFAULT_RECONCILE_SECONDS", "effective_reconcile", "reconcile_longer",
            "anchor_part", "domain_sha256", "built_categories", "out_of_scope", "inside", "resends", "set_larger",
            "widens_ok", "protected_names", "seal_set",
            "trust_body", "seal_trust", "ceiling_body", "CANNOT_DECIDE", "LARGER"]

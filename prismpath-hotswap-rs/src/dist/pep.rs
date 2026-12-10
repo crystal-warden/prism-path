@@ -65,6 +65,10 @@
 //!
 //! A home holding the private half of a trusted authority key is refused at start (K2).
 
+#[path = "reconcile.rs"]
+pub mod reconcile;
+
+use self::reconcile::reconcile_timeout_cause;
 use super::envelope::{self as env, Envelope};
 use super::floor::{self as floors, Answer, Request};
 use super::install::{self, AsName, InstallSet, Installed, Record, SetKind};
@@ -73,10 +77,10 @@ use super::statement::{self as statements, Statement};
 use super::trust::{read_anchor, Anchor, TrustStore};
 use super::verify::{self, Floor, InstallView, PepKind, PepView, Staged, SKEW};
 use super::{
-    load, reconcile_timeout_cause, ActiveFormat, ArtifactKind, PendingInstallFormat, Canon2Tag, ContainedFormat, CounterFormat, FloorFormat, FreshFormat, Hex64, MaybeHex64, Meta, PendingFormat, ReconcileFormat,
+    load, ActiveFormat, ArtifactKind, PendingInstallFormat, Canon2Tag, CounterFormat, FloorFormat, FreshFormat, Hex64, MaybeHex64, Meta, PendingFormat,
     Refused, SettingFormat, SortedSet, StagedFormat, Stream, Target, TargetKind, AUTHORITY, BAD_FORMAT, EXPIRED, FLOOR_LOST, HELD,
     INCOMPLETE, MAX_SEQ, NOT_STAGED, NOT_YET_VALID, POLICY_LAPSED, REVOKED, SEQ_REPLAY, SIDECAR_MISMATCH,
-    SIDECAR_MISSING, UNKNOWN_KEY, WIDENING_UNSIGNED, RECONCILING, ABOVE_CEILING, FALLBACK, FLOOR_ALLOWED, FLOOR_UNABLE, INSTALL_LOST, BOUNDS_MISSING,
+    SIDECAR_MISSING, UNKNOWN_KEY, WIDENING_UNSIGNED, RECONCILING, ABOVE_CEILING, FLOOR_ALLOWED, FLOOR_UNABLE, INSTALL_LOST, BOUNDS_MISSING,
     INSTALL_WIDENED, TRUST_REPLAY,
 };
 use crate::host::{abspath, atomic_write_private_bytes, fsync_dir, make_private_dirs, AuditLog, Fields, HostError, PolicyHost};
@@ -401,9 +405,9 @@ struct StagedDoc {
 /// The intent record of a commit, a rollback or a lapse (C7): the transition, the release it makes active or
 /// none, the cause of a lapse, the release the runtime ran when it started, in full, and whether the runtime
 /// was withdrawn since (C10). The last three are read as none and false when absent, as in the Python form.
-struct PendingDoc {
+pub(super) struct PendingDoc {
     #[serde(default)]
-    cause: Option<String>,
+    pub(super) cause: Option<String>,
     encoding: Canon2Tag,
     format: PendingFormat,
     op: String,
@@ -430,25 +434,6 @@ struct ActiveDoc {
     format: ActiveFormat,
     previous: Option<ReleaseDoc>,
     release: Option<ReleaseDoc>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReconcileDoc {
-    encoding: Canon2Tag,
-    errors: Vec<String>,
-    format: ReconcileFormat,
-    since: i64,
-    timed_out: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ContainedDoc {
-    cause: String,
-    encoding: Canon2Tag,
-    format: ContainedFormat,
-    since: i64,
 }
 
 /// A release as the PEP holds it (E7): what its envelopes share, the blob names of each, and the envelopes,
@@ -521,7 +506,7 @@ impl Release {
 }
 
 /// The PEP's directory: whole canon/2 documents and content addressed blobs, each write synced.
-struct Store {
+pub(super) struct Store {
     dir: String,
     blobs: String,
 }
@@ -538,17 +523,17 @@ impl Store {
         format!("{}/{name}", self.dir)
     }
 
-    fn exists(&self, name: &str) -> bool {
+    pub(super) fn exists(&self, name: &str) -> bool {
         std::path::Path::new(&self.path(name)).exists()
     }
 
     /// The document `name`, or `Refused` when it is missing or is not its form.
-    fn read<T: DeserializeOwned>(&self, name: &str) -> Result<T, Refused> {
+    pub(super) fn read<T: DeserializeOwned>(&self, name: &str) -> Result<T, Refused> {
         let raw = std::fs::read(self.path(name)).map_err(|error| Refused::new(super::BAD_FORMAT, format!("{name}: {error}")))?;
         load(&raw, name)
     }
 
-    fn write<T: Serialize>(&self, name: &str, doc: &T) -> Result<(), HostError> {
+    pub(super) fn write<T: Serialize>(&self, name: &str, doc: &T) -> Result<(), HostError> {
         let raw = codec::to_bytes(doc).map_err(|error| HostError::Canonical(format!("{name}: {error}")))?;
         atomic_write_private_bytes(&self.path(name), &raw)
     }
@@ -557,7 +542,7 @@ impl Store {
         atomic_write_private_bytes(&self.path(name), data)
     }
 
-    fn remove(&self, name: &str) -> Result<(), HostError> {
+    pub(super) fn remove(&self, name: &str) -> Result<(), HostError> {
         match crate::host::remove_file(self.path(name)) {
             Ok(()) => fsync_dir(&self.dir),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -798,22 +783,22 @@ pub struct Pep<A: Adapter> {
     clock: Box<dyn Fn() -> i64>,
     expiry_response: String,
     has_clock: bool,
-    store: Store,
+    pub(super) store: Store,
     held: bool,
-    outbox: Vec<Vec<u8>>,
+    pub(super) outbox: Vec<Vec<u8>>,
     hook: Option<PepHook>,
-    locked: bool,
-    provisioned: bool,
+    pub(super) locked: bool,
+    pub(super) provisioned: bool,
     stream: Option<Stream>,
-    trust: TrustStore,
+    pub(super) trust: TrustStore,
     floor: Floor,
     counter: i64,
-    active: Option<Release>,
+    pub(super) active: Option<Release>,
     previous: Option<Release>,
     staged: Option<Release>,
     pending: Option<PendingDoc>,
     /// Section 9.5 while it lasts.
-    reconciling: Option<Reconciling>,
+    pub(super) reconciling: Option<Reconciling>,
     /// C10: the runtime step of a switch between two releases with the same bodies failed. The PEP stays
     /// active and each tick tries the step again.
     retry_runtime: bool,
@@ -839,20 +824,16 @@ pub struct Pep<A: Adapter> {
     heartbeat_interval: i64,
     /// Last timestamp when an unable action floor state record was emitted for each rule.
     floor_unable_sent: BTreeMap<String, i64>,
-    /// Durable reconciling entry time on the enforcement point clock.
-    reconcile_since: Option<i64>,
-    /// Whether the active reconciling episode already passed its deadline and lapsed any held release.
-    reconcile_timed_out: bool,
-    /// Bounded history of runtime errors collected during the active reconciling episode.
-    reconcile_errors: Vec<String>,
-    /// Durable contained state entered after a reconcile deadline reset succeeds.
-    contained: bool,
+    pub(super) reconcile_since: Option<i64>,
+    pub(super) reconcile_timed_out: bool,
+    pub(super) reconcile_errors: Vec<String>,
+    pub(super) contained: bool,
 }
 
 /// The record a transition owes once its runtime step works (C9, H14). `Installed` is a fallback policy applied
 /// whose runtime step it is (FB8), widened or not (IS12).
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Owed {
+pub(super) enum Owed {
     Nothing,
     Committed,
     RolledBack,
@@ -874,7 +855,7 @@ impl Owed {
         }
     }
 
-    fn cause(&self) -> Option<&str> {
+    pub(super) fn cause(&self) -> Option<&str> {
         match self {
             Owed::Lapsed(cause) => Some(cause),
             Owed::Installed(true) => Some(INSTALL_WIDENED),
@@ -882,7 +863,7 @@ impl Owed {
         }
     }
 
-    fn subject(&self) -> Option<&'static str> {
+    pub(super) fn subject(&self) -> Option<&'static str> {
         matches!(self, Owed::Installed(_)).then_some(SetKind::Fallback.name())
     }
 }
@@ -890,12 +871,12 @@ impl Owed {
 /// The state of section 9.5. The held release is the active one. `running` is the release the runtime may
 /// still run, kept only while the withdrawal has not worked (C10).
 #[derive(Debug, Clone)]
-struct Reconciling {
-    owed: Owed,
-    running: Option<Release>,
-    withdrawn: bool,
+pub(super) struct Reconciling {
+    pub(super) owed: Owed,
+    pub(super) running: Option<Release>,
+    pub(super) withdrawn: bool,
     /// The cause the running release fell for, named in every record until the withdrawal works (C10).
-    running_fell: Option<&'static str>,
+    pub(super) running_fell: Option<&'static str>,
 }
 
 impl<A: Adapter> Pep<A> {
@@ -1029,7 +1010,7 @@ impl<A: Adapter> Pep<A> {
         self.hook = hook;
     }
 
-    fn fault(&self, step: PepStep) -> Result<(), PepError> {
+    pub(super) fn fault(&self, step: PepStep) -> Result<(), PepError> {
         match &self.hook {
             Some(hook) => hook(step).map_err(|_| PepError::Host(HostError::Injected(step.name().to_string()))),
             None => Ok(()),
@@ -1120,19 +1101,7 @@ impl<A: Adapter> Pep<A> {
                 withdrawn: false,
             }));
         }
-        if self.store.exists("reconcile.json") {
-            if let Ok(doc) = self.store.read::<ReconcileDoc>("reconcile.json") {
-                if (0..=MAX_SEQ).contains(&doc.since) {
-                    self.reconcile_since = Some(doc.since);
-                    self.reconcile_timed_out = doc.timed_out;
-                    let keep_from = doc.errors.len().saturating_sub(32);
-                    self.reconcile_errors = doc.errors[keep_from..].to_vec();
-                }
-            }
-        }
-        if self.store.exists("contained.json") {
-            self.contained = true;
-        }
+        self.load_reconcile_state();
         self.kept = self.read_fresh();
         Ok(())
     }
@@ -1297,29 +1266,14 @@ impl<A: Adapter> Pep<A> {
             (owed, running) = (state.owed, state.running);
         }
         if self.reconcile_timed_out && !self.locked {
-            self.reconciling = Some(Reconciling {
-                owed: Owed::Lapsed(reconcile_timeout_cause().to_string()),
-                running,
-                withdrawn,
-                running_fell: None,
-            });
-            self.handle_reconcile_timeout()?;
-            return Ok(());
+            return self.recover_timed_out_reconcile(running, withdrawn);
         }
         let stepped = self.step(&owed);
         match stepped {
             Ok(()) if owed == Owed::Nothing => {
                 self.clear_reconcile()?;
                 if self.fallback_decides() {
-                    // FB3: a start with nothing committed goes to its fallback policy
-                    let cause = if self.locked {
-                        FLOOR_LOST
-                    } else if self.contained {
-                        reconcile_timeout_cause()
-                    } else {
-                        FALLBACK
-                    };
-                    self.make_record("fallback", Some(cause))?;
+                    self.make_record("fallback", Some(self.start_fallback_cause()))?;
                 }
                 Ok(())
             }
@@ -1343,7 +1297,7 @@ impl<A: Adapter> Pep<A> {
 
     /// C10, FB1: make the runtime run no release: the fallback set where the PEP holds one that may decide, else
     /// nothing. A fallback policy held on a PEP that holds no ceiling, or under a hold, is never run (IS3, FB6).
-    fn withdraw(&self, cause: &str) -> Result<(), PepError> {
+    pub(super) fn withdraw(&self, cause: &str) -> Result<(), PepError> {
         match self.installed.held(SetKind::Fallback).filter(|_| self.fallback_may_decide()) {
             Some(fallback) => self.adapter.withdraw_to(&self.release_of_set(fallback), cause),
             None => self.adapter.deactivate(cause),
@@ -1377,7 +1331,7 @@ impl<A: Adapter> Pep<A> {
 
     /// FB6, IS3: the PEP holds a fallback policy that may decide once no release does: no hold is on and it holds
     /// its ceiling or knows the one it held is lost.
-    fn fallback_may_decide(&self) -> bool {
+    pub(super) fn fallback_may_decide(&self) -> bool {
         self.installed.held(SetKind::Fallback).is_some() && !self.held && self.ceiling_bound()
     }
 
@@ -1394,7 +1348,7 @@ impl<A: Adapter> Pep<A> {
     }
 
     /// FB3: the event of a lapse, `fallback` where the PEP holds a fallback policy.
-    fn owed_event(&self, owed: &Owed) -> &'static str {
+    pub(super) fn owed_event(&self, owed: &Owed) -> &'static str {
         owed.event(self.installed.held(SetKind::Fallback).is_some())
     }
 
@@ -1411,30 +1365,6 @@ impl<A: Adapter> Pep<A> {
         } else {
             "no-policy"
         }
-    }
-
-    /// Return the reconcile deadline in seconds and whether it was defaulted because the floor omitted it.
-    pub fn reconcile_deadline(&self) -> (i64, bool) {
-        let held_floor = if self.installed.record_lost {
-            None
-        } else {
-            self.installed.held(SetKind::Floor)
-        };
-        install::effective_reconcile(held_floor)
-    }
-
-    fn reconcile_deadline_entry(&self) -> Option<state_record::ReconcileDeadlineEntry> {
-        if !matches!(self.adapter.kind(), TargetKind::Host | TargetKind::Agent | TargetKind::Xdp) {
-            return None;
-        }
-        if self.installed.record.is_none() && !self.installed.record_lost {
-            return None;
-        }
-        let (seconds, defaulted) = self.reconcile_deadline();
-        Some(state_record::ReconcileDeadlineEntry {
-            seconds: u64::try_from(seconds).unwrap_or(install::DEFAULT_RECONCILE_SECONDS as u64),
-            defaulted,
-        })
     }
 
     /// SI7: what the install part holds and whether it froze the PEP, for status.
@@ -1487,7 +1417,7 @@ impl<A: Adapter> Pep<A> {
     }
 
     /// The refusal of what the PEP holds, whatever its runtime runs: what the runtime step makes it do.
-    fn own_refusal(&self) -> Option<&'static str> {
+    pub(super) fn own_refusal(&self) -> Option<&'static str> {
         if self.locked {
             Some(FLOOR_LOST)
         } else if self.active.is_some() && self.trust.is_readable() {
@@ -1589,7 +1519,7 @@ impl<A: Adapter> Pep<A> {
 
     /// Make one record, its counter durable first (H3), and put it in the outbox. The active fields name the
     /// held release in every state, and a reconciling PEP's record carries the entry of H14.
-    fn make_record(&mut self, event: &'static str, cause: Option<&str>) -> Result<Vec<u8>, PepError> {
+    pub(super) fn make_record(&mut self, event: &'static str, cause: Option<&str>) -> Result<Vec<u8>, PepError> {
         self.make_record_about(event, cause, None)
     }
 
@@ -1597,7 +1527,7 @@ impl<A: Adapter> Pep<A> {
     /// `install-widened` or `beat` is about. A beat of a locked PEP carries `dist:floor-lost`, and one of a frozen
     /// PEP carries `dist:install-lost` with subject none (record lost), `install.ceiling` (ceiling lost) or
     /// `install.floor` (floor lost) (SI7).
-    fn make_record_about(&mut self, event: &'static str, cause: Option<&str>, subject: Option<&'static str>) -> Result<Vec<u8>, PepError> {
+    pub(super) fn make_record_about(&mut self, event: &'static str, cause: Option<&str>, subject: Option<&'static str>) -> Result<Vec<u8>, PepError> {
         let (cause, subject) = if event == "beat" && cause.is_none() {
             if self.locked {
                 (Some(FLOOR_LOST), subject)
@@ -2674,7 +2604,7 @@ impl<A: Adapter> Pep<A> {
         Ok(record)
     }
 
-    fn cleanup(&mut self) -> Result<(), PepError> {
+    pub(super) fn cleanup(&mut self) -> Result<(), PepError> {
         if self.staged.is_none() {
             self.store.remove("staged.json")?;
         }
@@ -2684,52 +2614,9 @@ impl<A: Adapter> Pep<A> {
         Ok(())
     }
 
-    fn record_reconcile_error(&mut self, message: &str) {
-        if !message.is_empty() && self.reconcile_errors.last().map(String::as_str) != Some(message) {
-            self.reconcile_errors.push(message.to_string());
-            if self.reconcile_errors.len() > 32 {
-                let keep_from = self.reconcile_errors.len() - 32;
-                self.reconcile_errors.drain(..keep_from);
-            }
-        }
-    }
-
-    fn save_reconcile(&self) -> Result<(), PepError> {
-        if let Some(since) = self.reconcile_since.filter(|_| self.provisioned) {
-            self.store.write(
-                "reconcile.json",
-                &ReconcileDoc {
-                    encoding: Canon2Tag,
-                    errors: self.reconcile_errors.clone(),
-                    format: ReconcileFormat,
-                    since,
-                    timed_out: self.reconcile_timed_out,
-                },
-            )?;
-        }
-        Ok(())
-    }
-
-    fn clear_reconcile(&mut self) -> Result<(), PepError> {
-        self.reconcile_since = None;
-        self.reconcile_timed_out = false;
-        self.reconcile_errors.clear();
-        self.store.remove("reconcile.json")?;
-        Ok(())
-    }
-
-    fn deadline_reached(&self) -> bool {
-        let Some(since) = self.reconcile_since else { return false };
-        if self.reconcile_timed_out {
-            return true;
-        }
-        let (deadline_seconds, _defaulted) = self.reconcile_deadline();
-        self.time() - since >= deadline_seconds
-    }
-
     // ------------------------------------------------------------------ section 9.5: reconciling
     /// What the runtime is told when it is withdrawn.
-    fn withdraw_cause(&self) -> String {
+    pub(super) fn withdraw_cause(&self) -> String {
         match &self.reconciling {
             _ if self.locked => FLOOR_LOST.to_string(),
             Some(Reconciling { owed: Owed::Lapsed(cause), .. }) => cause.clone(),
@@ -2737,35 +2624,8 @@ impl<A: Adapter> Pep<A> {
         }
     }
 
-    /// C6, C10, C12: the runtime step failed. The PEP withdraws the runtime at once, unless the step that failed
-    /// was the withdrawal itself, writes `reconciling` with the runtime's error and sends a record with that
-    /// event. When the withdrawal works the intent record notes it and only the held release is tracked.
-    fn enter_reconciling(&mut self, owed: Owed, running: Option<Release>, error: &str) -> Result<Vec<u8>, PepError> {
-        let stepped_withdrawal = self.locked || self.active.is_none() || !self.trust.is_readable();
-        self.reconciling = Some(Reconciling { owed, running, withdrawn: false, running_fell: None });
-        if self.reconcile_since.is_none() {
-            self.reconcile_since = Some(self.time());
-        }
-        self.record_reconcile_error(error);
-        if !stepped_withdrawal {
-            match self.withdraw(&self.withdraw_cause()) {
-                Ok(()) => self.note_withdrawn()?,
-                Err(withdraw_error) => self.record_reconcile_error(&withdraw_error.to_string()),
-            }
-        }
-        self.save_reconcile()?;
-        let withdrawn = self.reconciling.as_ref().is_some_and(|state| state.withdrawn);
-        self.audit.append(
-            "distribution",
-            "reconciling",
-            vec![("error", json!(error)), ("withdrawn", json!(withdrawn)), ("result", json!("reconciling"))],
-        )?;
-        self.run_tests(true)?;
-        self.make_record("reconciling", None)
-    }
-
     /// C10: the withdrawal worked. The runtime runs no release, and the intent record says so.
-    fn note_withdrawn(&mut self) -> Result<(), PepError> {
+    pub(super) fn note_withdrawn(&mut self) -> Result<(), PepError> {
         if let Some(state) = self.reconciling.as_mut() {
             state.withdrawn = true;
             state.running = None;
@@ -2781,7 +2641,7 @@ impl<A: Adapter> Pep<A> {
 
     /// C10, H14: the runtime may run `release`, which the PEP names until a withdrawal works, and the intent
     /// record says so (C7).
-    fn note_running(&mut self, release: &Release) -> Result<(), PepError> {
+    pub(super) fn note_running(&mut self, release: &Release) -> Result<(), PepError> {
         if let Some(state) = self.reconciling.as_mut() {
             state.withdrawn = false;
             state.running = Some(release.clone());
@@ -2815,7 +2675,7 @@ impl<A: Adapter> Pep<A> {
     /// C10: hold the held release, and the running one while the withdrawal has not worked, to the tests. A
     /// held release that falls becomes a lapse with the cause it fell for, never installed. A PEP whose trust
     /// store does not read treats the held release as none and runs no test. No runtime is tried here.
-    fn run_tests(&mut self, untried: bool) -> Result<(), PepError> {
+    pub(super) fn run_tests(&mut self, untried: bool) -> Result<(), PepError> {
         if self.reconciling.is_none() || self.locked || !self.trust.is_readable() {
             return Ok(());
         }
@@ -2837,7 +2697,7 @@ impl<A: Adapter> Pep<A> {
     /// a restart of a transition that flipped cannot say. The audit event says the release never ran when that is
     /// so and the runtime is not named as running it. The commit hook sees the intent record, the audit event and
     /// the active record, as in a lapse (C7).
-    fn held_falls(&mut self, cause: &'static str, untried: bool) -> Result<(), PepError> {
+    pub(super) fn held_falls(&mut self, cause: &'static str, untried: bool) -> Result<(), PepError> {
         let Some(fell) = self.active.clone() else { return Ok(()) };
         let state = self.reconciling.clone().expect("only a reconciling PEP");
         let running = if state.withdrawn { None } else { state.running.as_ref() };
@@ -2874,179 +2734,6 @@ impl<A: Adapter> Pep<A> {
         fields.push(("result", json!("lapsed")));
         self.audit.append("distribution", "lapsed", fields)?;
         Ok(())
-    }
-
-    /// C9: one try. The tests of C10, the withdrawal again when it has not worked, then the held release run
-    /// with nothing more when none is held. When the switch works the state ends and the record the transition
-    /// owed goes, a `beat` when nothing was. When it fails the next tick tries again.
-    ///
-    /// An install that fails may have switched the runtime part way, as a host whose record flipped before its
-    /// clean up failed has, so from the moment it starts the runtime may run the held release (C10, H14, X3). The
-    /// intent record says so before the install, and a failed install is followed at once by the withdrawal. Only
-    /// when that fails too does the PEP go on naming the held release as the one the runtime may run.
-    fn speak_reset_failed(&mut self) -> Option<Vec<u8>> {
-        let held_floor = if self.installed.record_lost {
-            None
-        } else {
-            self.installed.held(SetKind::Floor).cloned()
-        };
-        let first_rule = held_floor
-            .as_ref()
-            .and_then(|set| set.envelopes.values().next())
-            .and_then(install::install_meta)
-            .and_then(|meta| meta.purpose.as_ref())
-            .and_then(|map| map.keys().next())
-            .cloned()
-            .unwrap_or_else(|| "floor".to_string());
-        let purpose = held_floor.as_ref().and_then(|set| set.purpose(&first_rule)).map(str::to_string);
-        let before = self.outbox.len();
-        let _ = self.record_floor_unable_with_force(&first_rule, floors::UNABLE_RUNTIME_MISMATCH, purpose.as_deref(), true);
-        (self.outbox.len() > before).then(|| self.outbox.last().cloned()).flatten()
-    }
-
-    fn enter_contained(&mut self) -> Result<Vec<u8>, PepError> {
-        let timeout_cause = reconcile_timeout_cause();
-        let previous_reconciling = self.reconciling.take();
-        let errors = self.reconcile_errors.clone();
-        self.store.write(
-            "contained.json",
-            &ContainedDoc {
-                cause: timeout_cause.to_string(),
-                encoding: Canon2Tag,
-                format: ContainedFormat,
-                since: self.time(),
-            },
-        )?;
-        self.contained = true;
-        let event = self.owed_event(&Owed::Lapsed(timeout_cause.to_string()));
-        let record = match self.make_record(event, Some(timeout_cause)) {
-            Ok(record) => record,
-            Err(error) => {
-                self.reconciling = previous_reconciling;
-                self.contained = false;
-                return Err(error);
-            }
-        };
-        self.audit.append(
-            "distribution",
-            "contained",
-            vec![("cause", json!(timeout_cause)), ("errors", json!(errors)), ("result", json!("contained"))],
-        )?;
-        self.cleanup()?;
-        Ok(record)
-    }
-
-    fn handle_reconcile_timeout(&mut self) -> Result<Option<Vec<u8>>, PepError> {
-        if self.reconciling.is_none() {
-            return Ok(None);
-        }
-        let timeout_cause = reconcile_timeout_cause();
-        if !self.reconcile_timed_out {
-            let (deadline_seconds, _defaulted) = self.reconcile_deadline();
-            let elapsed = self.reconcile_since.map_or(deadline_seconds, |since| self.time() - since);
-            self.reconcile_timed_out = true;
-            self.save_reconcile()?;
-            self.audit.append(
-                "distribution",
-                "reconcile-timeout",
-                vec![
-                    ("cause", json!(timeout_cause)),
-                    ("deadline", json!(deadline_seconds)),
-                    ("elapsed", json!(elapsed)),
-                    ("errors", json!(self.reconcile_errors)),
-                    ("result", json!("reconcile-timeout")),
-                ],
-            )?;
-            if self.active.is_some() {
-                self.held_falls(timeout_cause, true)?;
-            } else {
-                if let Some(state) = self.reconciling.as_mut() {
-                    state.owed = Owed::Lapsed(timeout_cause.to_string());
-                }
-                if let Ok(mut intent) = self.store.read::<PendingDoc>("pending.json") {
-                    intent.cause = Some(timeout_cause.to_string());
-                    let _ = self.store.write("pending.json", &intent);
-                }
-            }
-        }
-        let fallback_release = self
-            .installed
-            .held(SetKind::Fallback)
-            .filter(|_| self.fallback_may_decide())
-            .map(|set| self.release_of_set(set));
-        let held_floor = if self.installed.record_lost {
-            None
-        } else {
-            self.installed.held(SetKind::Floor).cloned()
-        };
-        if let Err(reset_error) = self.adapter.reset(fallback_release.as_ref(), timeout_cause, held_floor.as_ref()) {
-            self.record_reconcile_error(&reset_error.to_string());
-            self.save_reconcile()?;
-            return Ok(self.speak_reset_failed());
-        }
-        self.enter_contained().map(Some)
-    }
-
-    fn try_runtime(&mut self) -> Result<Option<Vec<u8>>, PepError> {
-        if !self.locked && self.deadline_reached() {
-            return self.handle_reconcile_timeout();
-        }
-        self.run_tests(true)?;
-        let Some(state) = self.reconciling.clone() else { return Ok(None) };
-        if !state.withdrawn {
-            if let Err(withdraw_error) = self.withdraw(&self.withdraw_cause()) {
-                self.record_reconcile_error(&withdraw_error.to_string());
-                self.save_reconcile()?;
-                return Ok(None);
-            }
-            self.note_withdrawn()?;
-        }
-        if let (None, Some(held)) = (self.own_refusal(), self.active.clone()) {
-            self.note_running(&held)?;
-            if let Err(activate_error) = self.adapter.activate(&held) {
-                self.record_reconcile_error(&activate_error.to_string());
-                if let Err(withdraw_error) = self.withdraw(&self.withdraw_cause()) {
-                    self.record_reconcile_error(&withdraw_error.to_string());
-                } else {
-                    self.note_withdrawn()?;
-                }
-                self.save_reconcile()?;
-                return Ok(None);
-            }
-        }
-        self.leave().map(Some)
-    }
-
-    /// C9, C10: with the runtime withdrawn and no release held the switch is done, so the state ends at once,
-    /// with no runtime call.
-    fn end_if_switched(&mut self) -> Result<Option<Vec<u8>>, PepError> {
-        match &self.reconciling {
-            Some(state) if state.withdrawn && !self.locked && self.active.is_none() && !self.reconcile_timed_out => {
-                self.leave().map(Some)
-            }
-            _ => Ok(None),
-        }
-    }
-
-    /// C9, C12: the state ends. The owed record, then `reconciled`, then the clean up, which takes the intent
-    /// record.
-    fn leave(&mut self) -> Result<Vec<u8>, PepError> {
-        let state = self.reconciling.take().expect("only a reconciling PEP leaves the state");
-        let event = self.owed_event(&state.owed);
-        let record = match self.make_record_about(event, state.owed.cause(), state.owed.subject()) {
-            Ok(record) => record,
-            Err(error) => {
-                self.reconciling = Some(state);
-                return Err(error);
-            }
-        };
-        self.audit.append("distribution", "reconciled", vec![("result", json!("reconciled"))])?;
-        if !self.locked {
-            // a locked PEP read no active record, so what it names and the intent record wait for provisioning
-            self.fault(PepStep::Cleanup)?;
-            self.cleanup()?;
-        }
-        Ok(record)
     }
 
     // ------------------------------------------------------------------ A1: abort
@@ -3210,7 +2897,7 @@ impl<A: Adapter> Pep<A> {
         self.record_floor_unable_with_force(rule, reason, purpose, false)
     }
 
-    fn record_floor_unable_with_force(
+    pub(super) fn record_floor_unable_with_force(
         &mut self,
         rule: &str,
         reason: &'static str,
@@ -3764,10 +3451,7 @@ impl<A: Adapter> Pep<A> {
         for name in ["active.json", "staged.json", "pending.json", "fresh.json", "reconcile.json", "contained.json"] {
             self.store.remove(name)?;
         }
-        self.reconcile_since = None;
-        self.reconcile_timed_out = false;
-        self.reconcile_errors.clear();
-        self.contained = false;
+        self.reset_reconcile_on_provision();
         // P3, H15, H16
         self.fresh = read.fresh;
         self.kept = None;

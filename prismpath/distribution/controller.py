@@ -47,13 +47,12 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from prismpath import canon
 from prismpath.distribution import envelope as env
-from prismpath.distribution import frames, heartbeat, install, kinds, state_record, statement as statements, table_compare, widening
+from prismpath.distribution import frames, heartbeat, install, kinds, reconcile, state_record, statement as statements, table_compare, widening
 from prismpath.distribution import controller_install
 from prismpath.distribution.controller_install import FALLBACK_FINDING, WIDENED, InstallDesk
 from prismpath.distribution.kinds import Refused
 from prismpath.distribution.trust import TrustStore, check_drops, read_anchor
 from prismpath.distribution.verify import PepView, verify
-from prismpath.kernel import causes
 from prismpath.ledgers.audit_log import AuditLog
 from prismpath.onion.dir_store import DirStore
 from prismpath.ports.store import StateStore
@@ -71,7 +70,6 @@ SILENT_AFTER = 3                                   # H7: intervals with no accep
 STATE_INVALID, STATE_REPLAY, POLICY_MISMATCH, SILENT, HELD, RECONCILING, FLOOR_UNABLE = (
     "fleet:state-invalid", "fleet:state-replay", "fleet:policy-mismatch", "fleet:silent", "dist:held",
     "dist:reconciling", "dist:floor-unable")
-RECONCILE_TIMEOUT = causes.name(causes.DIST_RECONCILE_TIMEOUT)
 MAX_UNKNOWN = 64                                   # the senders of records from no enrolled PEP that are kept
 MAX_RECORD = (144 + 2 + state_record.MAX_BODY + 2 + state_record.MAX_EXTENSIONS
               + state_record.SIGNATURE_SIZE)       # the longest record that reads, so longer bytes are not kept
@@ -958,15 +956,13 @@ class Controller(InstallDesk):
             first = self._file(member, STATE_REPLAY, f"epoch {record.epoch} is not "
                                                      f"{self.epoch_of(member.stream)} or the one before")
         member.counter, member.seen = record.counter, self.clock()
-        deadline = record.reconcile_deadline
         member.last = {"event": record.event, "state": record.state, "cause": record.cause, "counter": record.counter,
                        "time": record.time, "epoch": record.epoch, "policy": _hex(record.active_policy),
                        "release": _hex(record.active_release), "seq": record.active_seq, "floor": record.floor,
                        "staged_release": _hex(record.staged_release), "staged_seq": record.staged_seq,
                        "trust_seq": record.trust_seq, "held": record.held, "dev_build": record.dev_build,
                        "unverified": unverified, "no_controller_key": self._no_controller_key(member, record),
-                       "reconcile": deadline.seconds if deadline is not None else None,
-                       "reconcile_defaulted": deadline.defaulted if deadline is not None else None}
+                       **reconcile.deadline_fields(record)}
         member.records[record.event] = data.hex()
         self._log("ack", pep=pep, event=record.event, cause=record.cause, counter=record.counter, seq=record.active_seq,
                   **({"unverified": True} if unverified else {}))
@@ -981,10 +977,6 @@ class Controller(InstallDesk):
             self._file(member, FALLBACK_FINDING, "deciding under its fallback policy")
         else:
             self._clear(member, FALLBACK_FINDING)
-        if record.state == "contained":
-            self._file(member, RECONCILE_TIMEOUT, "contained after reconcile deadline")
-        else:
-            self._clear(member, RECONCILE_TIMEOUT)
         about_install = self.install_progress(member, record)             # IS8, H12, H13
         if not about_install:
             self._progress(member, record)
@@ -1012,37 +1004,11 @@ class Controller(InstallDesk):
         return first
 
     def _reconciling(self, member: Member, record: state_record.StateRecord) -> None:
-        """H14: a record with the reconciling entry is filed `dist:reconciling` at once when the entry names a
-        running release, when the floor the runtime holds is not the held one (the action floor of the install record
-        the controller expects of the PEP, or of the one before while a set is offered, none when it expects none),
-        or when the PEP is locked, and in any case once its records have carried the entry for three intervals. The finding stays open until a record without the entry, and the running
-        release is shown beside the reported one while the entry is sent."""
-        entry = record.reconciling
-        if entry is None:
-            member.reconciling_since = None
-            member.last["running"] = None
-            self._clear(member, RECONCILING)
-            return
-        now = self.clock()
-        if member.reconciling_since is None:
-            member.reconciling_since = now
-        running = entry.running_release != bytes(16)
-        member.last["running"] = {"policy": _hex(entry.running_policy), "release": _hex(entry.running_release),
-                                  "seq": entry.running_seq, "floor": _hex(entry.floor), "owed": entry.owed,
-                                  "cause": entry.cause}
-        held = {bytes(16)} if member.install is None else set()
-        for comps in (member.install, member.install_previous):
-            floor = comps["sets"].get(install.FLOOR) if comps else None
-            if comps:
-                held.add(bytes.fromhex(floor[0])[:16] if floor else bytes(16))
-        other_floor = bytes(entry.floor) not in held
-        if running or other_floor or record.state == "locked":
-            reason = ("the runtime may still run another release" if running else
-                      "the runtime holds another action floor" if other_floor else
-                      "a locked PEP whose runtime has not withdrawn")
-            self._file(member, RECONCILING, reason)
-        elif now - member.reconciling_since >= SILENT_AFTER * self.interval:
-            self._file(member, RECONCILING, f"reconciling for {SILENT_AFTER} intervals")
+        """Update controller reconciling and post-deadline containment findings for a member."""
+        reconcile.update_reconciling_findings(
+            member, record, now=self.clock(), interval=self.interval, silent_after=SILENT_AFTER,
+            file_finding=self._file, clear_finding=self._clear, reconciling_cause=RECONCILING,
+            hex_fn=_hex, floor_kind=install.FLOOR)
 
     def _image(self, policy_prefix: str) -> Optional[bytes]:
         """The stored `policy.core` image whose policy hash starts with `policy_prefix`, or None."""
@@ -1157,9 +1123,7 @@ class Controller(InstallDesk):
                                         for code, detail in sorted(member.findings.items())]}},
                          "expected": {"policy": member.expected[0], "release": member.expected[1],
                                       "seq": member.expected[2]},
-                         "reported": {key: last.get(key) for key in ("policy", "release", "seq", "floor", "trust_seq",
-                                                                     "state", "event", "counter", "epoch",
-                                                                     "reconcile", "reconcile_defaulted")},
+                         "reported": {key: last.get(key) for key in reconcile.REPORTED_KEYS},
                          "unverified": bool(last.get("unverified")),                   # H6: not shown fresh
                          "no_controller_key": bool(last.get("no_controller_key")),
                          "running": last.get("running"),                             # H14

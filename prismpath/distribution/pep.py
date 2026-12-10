@@ -58,26 +58,22 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, FrozenSet, Iterable, Optional, Tuple
 
 from prismpath import canon
-from prismpath.distribution import devbuild, heartbeat, install, kinds, state_record, statement as statements, widening
+from prismpath.distribution import devbuild, heartbeat, install, kinds, reconcile, state_record, statement as statements, widening
 from prismpath.distribution.adapters import LARGER, NOT_LARGER
 from prismpath.distribution import envelope as env
 from prismpath.distribution import floor as floors
 from prismpath.distribution.kinds import Refused
 from prismpath.distribution.trust import TrustStore, read_anchor
 from prismpath.distribution.verify import SKEW, Floor, InstallView, PepView, Staged, verify
-from prismpath.kernel import causes
 from prismpath.ledgers.audit_log import AuditLog
 from prismpath.onion.dir_store import DirStore
 from prismpath.ports.store import StateStore
 
 REFUSE, HOLD = "refuse", "hold"
-RECONCILING_KINDS = frozenset({"host", "agent", "xdp"})
 RECONCILING, POLICY_LAPSED, FLOOR_LOST, EXPIRED, REVOKED = (
     "dist:reconciling", "dist:policy-lapsed", "dist:floor-lost", "dist:expired", "dist:revoked")
-RECONCILE_TIMEOUT = causes.name(causes.DIST_RECONCILE_TIMEOUT)
+RECONCILE_TIMEOUT = reconcile.RECONCILE_TIMEOUT
 _FRESH = "prismpath.dist-fresh/1"
-_RECONCILE = "prismpath.dist-reconcile/1"
-_CONTAINED = "prismpath.dist-contained/1"
 K2_SCAN, K2_SKIP = 4096, frozenset({"runs"})          # K2: the bound of the scan of a home for an authority key
 _FLOOR, _ACTIVE, _STAGED, _PENDING, _COUNTER, _SETTING = (
     "prismpath.dist-floor/1", "prismpath.dist-active/1", "prismpath.dist-staged/1", "prismpath.dist-pending/1",
@@ -468,25 +464,8 @@ class Pep:
                 self.pending = self.store.read("pending.json", _PENDING)
             except Refused:
                 self.pending = {"op": "unknown", "release": None}
-        if self.store.exists("reconcile.json"):
-            try:
-                reconcile_doc = self.store.read("reconcile.json", _RECONCILE)
-                since = reconcile_doc.get("since")
-                timed_out = reconcile_doc.get("timed_out")
-                errors = reconcile_doc.get("errors")
-                if (kinds.is_int(since, 0, kinds.MAX_SEQ) and isinstance(timed_out, bool)
-                        and isinstance(errors, list) and all(isinstance(item, str) for item in errors)):
-                    self.reconcile_since = since
-                    self.reconcile_timed_out = timed_out
-                    self.reconcile_errors = list(errors[-32:])
-            except (Refused, KeyError, TypeError):
-                pass
-        if self.store.exists("contained.json"):
-            try:
-                self.store.read("contained.json", _CONTAINED)
-                self.contained = True
-            except Refused:
-                self.contained = True
+        self.reconcile_since, self.reconcile_timed_out, self.reconcile_errors, self.contained = (
+            reconcile.load_state(self.store))
         self.kept = self._read_fresh()
 
     def _check_setting(self) -> None:
@@ -675,18 +654,12 @@ class Pep:
     def reconcile_deadline(self) -> Tuple[int, bool]:
         """Return the reconcile deadline in seconds and whether it was defaulted because the floor omitted it."""
         held = self.floor_set()
-        if held is None:
-            return install.DEFAULT_RECONCILE_SECONDS, True
-        return install.effective_reconcile(held.envelopes)
+        return reconcile.effective_reconcile(held.envelopes if held is not None else None)
 
     def reconcile_deadline_entry(self) -> bytes:
         """Encode the reconcile deadline extension for reconciling target kinds that hold an install record."""
-        if self.adapter.kind not in RECONCILING_KINDS:
-            return b""
-        if self.installed.record is None and not self.installed.record_lost:
-            return b""
         seconds, defaulted = self.reconcile_deadline()
-        return state_record.ReconcileDeadlineEntry(seconds=seconds, defaulted=defaulted).extension()
+        return reconcile.deadline_extension(self.adapter.kind, self.installed, seconds, defaulted)
 
     def install_status(self) -> dict:
         """SI7: what the install part holds and whether it froze the PEP, for status."""
@@ -1635,93 +1608,27 @@ class Pep:
         self.store.remove("pending.json")
         self._clear_reconcile()
 
-    def _record_reconcile_error(self, error: Exception) -> None:
-        """Keep a bounded history of runtime errors seen during the active reconciling episode."""
-        message = str(error)
-        if message and (not self.reconcile_errors or self.reconcile_errors[-1] != message):
-            self.reconcile_errors.append(message)
-            if len(self.reconcile_errors) > 32:
-                self.reconcile_errors = self.reconcile_errors[-32:]
-
-    def _save_reconcile(self) -> None:
-        """Persist the reconciling start clock timestamp, timeout state, and runtime errors across restarts."""
-        if self.provisioned and self.reconcile_since is not None:
-            self.store.write("reconcile.json", _RECONCILE, {
-                "since": self.reconcile_since,
-                "timed_out": self.reconcile_timed_out,
-                "errors": list(self.reconcile_errors),
-            })
-
     def _clear_reconcile(self) -> None:
-        """Clear durable reconciling deadline tracking once reconciling ends cleanly or by provisioning."""
-        self.reconcile_since = None
-        self.reconcile_timed_out = False
-        self.reconcile_errors = []
-        self.store.remove("reconcile.json")
+        self.reconcile_since, self.reconcile_timed_out, self.reconcile_errors = reconcile.clear_state(self.store)
 
     def _deadline_reached(self) -> bool:
-        """Return whether the reconcile deadline on the enforcement point's own clock has passed."""
-        if self.reconcile_since is None:
-            return False
-        if self.reconcile_timed_out:
-            return True
         deadline_seconds, _defaulted = self.reconcile_deadline()
-        return self.time() - self.reconcile_since >= deadline_seconds
+        return reconcile.is_deadline_reached(self.reconcile_since, self.reconcile_timed_out, self.time(), deadline_seconds)
 
     # ------------------------------------------------------------------ section 9.5: reconciling
     def _withdraw_cause(self) -> str:
-        """What the runtime is told when it is withdrawn."""
-        if self.locked:
-            return FLOOR_LOST
-        state = self.reconciling
-        return (state["cause"] if state is not None and state["owed"] in ("lapsed", "fallback") and state["cause"]
-                else RECONCILING)
+        return reconcile.withdraw_cause(self, floor_lost=FLOOR_LOST, reconciling_cause=RECONCILING)
 
     def _enter(self, owed: Tuple[str, Optional[str]], running: Optional[Release], error: Exception, *,
                withdrawn: bool = False, floor_before: Optional[str] = None) -> bytes:
-        """C6, C10, C12: the runtime step failed. The PEP withdraws the runtime at once, unless the step that failed
-        was the withdrawal itself, writes `reconciling` with the runtime's error and sends a record with that
-        event. When the withdrawal works the intent record notes it and only the held release is tracked. A step that
-        installed a new action floor names the set id of the floor before, `floor_before`, as the one the runtime
-        holds until the withdrawal works (C10, H14)."""
-        stepped_withdrawal = self.own_refusal() is not None
-        self.reconciling = self._state(owed, running, withdrawn)
-        self.reconciling["running_floor"] = floor_before
-        if self.reconcile_since is None:
-            self.reconcile_since = self.time()
-        self._record_reconcile_error(error)
-        if not withdrawn and not stepped_withdrawal:
-            try:
-                self._withdraw(self._withdraw_cause())
-                self._note_withdrawn()
-            except Exception as withdraw_error:  # noqa: BLE001 - a withdrawal that fails is tried again at every tick
-                self._record_reconcile_error(withdraw_error)
-        self._save_reconcile()
-        self.audit.append("distribution", "reconciling", {"error": str(error), "withdrawn": self.reconciling["withdrawn"],
-                                                         "result": "reconciling"})
-        self._drain_adapter_unable()
-        if floor_before is not None and not self.reconciling["withdrawn"]:
-            held_floor = self.floor_set()
-            meta = next(iter(held_floor.envelopes.values())).meta if held_floor and held_floor.envelopes else {}
-            rule_keys = (floors.floor_rules(self.adapter.kind, next(iter(held_floor.bodies)),
-                                            next(iter(held_floor.bodies.values())))
-                         if held_floor and held_floor.bodies else ())
-            first_rule = rule_keys[0] if rule_keys else "floor"
-            self._record_floor_unable(first_rule, floors.UNABLE_RUNTIME_MISMATCH,
-                                      floors.rule_purpose(meta, first_rule), emit_record=True)
-        self._run_tests(never_ran=True)
-        return self._record("reconciling")
+        return reconcile.enter_reconciling(
+            self, owed, running, error, withdrawn=withdrawn, floor_before=floor_before,
+            make_state=self._state, withdraw_fn=self._withdraw, withdraw_cause_fn=self._withdraw_cause,
+            note_withdrawn_fn=self._note_withdrawn, drain_unable=self._drain_adapter_unable,
+            record_floor_unable=self._record_floor_unable, run_tests=self._run_tests, emit_record=self._record)
 
     def _note_withdrawn(self) -> None:
-        """C10: the withdrawal worked. The runtime runs no release, and the intent record says so."""
-        state = self.reconciling
-        state["withdrawn"], state["running"], state["running_fell"], state["running_floor"] = True, None, None, None
-        if self.store.exists("pending.json"):
-            try:
-                intent = self.store.read("pending.json", _PENDING)
-            except Refused:
-                return
-            self.store.write("pending.json", _PENDING, {**intent, "running": None, "withdrawn": True})
+        reconcile.note_withdrawn(self, _PENDING)
 
     def _fell(self, release: Release) -> Optional[str]:
         """Why `release` falls, the test of R5, then expiry (X1, and H16's freshness), then the ceiling (CL3), else
@@ -1774,126 +1681,34 @@ class Pep:
         self._keep_blobs()
 
     def _speak_reset_failed(self) -> Optional[bytes]:
-        """Emit an unable action floor notice when a reconcile reset fails so the controller and local log hear it."""
-        held_floor = self.floor_set()
-        meta = next(iter(held_floor.envelopes.values())).meta if held_floor and held_floor.envelopes else {}
-        rule_keys = (floors.floor_rules(self.adapter.kind, next(iter(held_floor.bodies)),
-                                        next(iter(held_floor.bodies.values())))
-                     if held_floor and held_floor.bodies else ())
-        first_rule = rule_keys[0] if rule_keys else "floor"
+        first_rule, purpose = reconcile.first_floor_rule(self.adapter.kind, self.floor_set())
         before = len(self.outbox)
-        self._record_floor_unable(first_rule, floors.UNABLE_RUNTIME_MISMATCH,
-                                  floors.rule_purpose(meta, first_rule), emit_record=True, force_record=True)
+        self._record_floor_unable(first_rule, floors.UNABLE_RUNTIME_MISMATCH, purpose,
+                                  emit_record=True, force_record=True)
         return self.outbox[-1] if len(self.outbox) > before else None
 
-    def _enter_contained(self) -> bytes:
-        """Persist contained state, write the contained audit event, emit status 4, and clean up reconciling state."""
-        previous_reconciling = self.reconciling
-        errors = list(self.reconcile_errors)
-        self.store.write("contained.json", _CONTAINED, {"cause": RECONCILE_TIMEOUT, "since": self.time()})
-        self.contained = True
-        self.reconciling = None
-        try:
-            record = self._record(self._lapse_event(), RECONCILE_TIMEOUT)
-        except Exception:
-            self.reconciling = previous_reconciling
-            self.contained = False
-            raise
-        self.audit.append("distribution", "contained", {
-            "cause": RECONCILE_TIMEOUT,
-            "errors": errors,
-            "result": "contained",
-        })
-        self._cleanup()
-        return record
-
     def _handle_reconcile_timeout(self) -> Optional[bytes]:
-        """Lapse any held release at the reconcile deadline, audit the timeout, and run the target kind's reset."""
-        state = self.reconciling
-        if state is None:
-            return None
-        if not self.reconcile_timed_out:
-            deadline_seconds, _defaulted = self.reconcile_deadline()
-            elapsed = self.time() - self.reconcile_since if self.reconcile_since is not None else deadline_seconds
-            self.reconcile_timed_out = True
-            self._save_reconcile()
-            self.audit.append("distribution", "reconcile-timeout", {
-                "cause": RECONCILE_TIMEOUT,
-                "deadline": deadline_seconds,
-                "elapsed": elapsed,
-                "errors": list(self.reconcile_errors),
-                "result": "reconcile-timeout",
-            })
-            if self.active is not None:
-                self._held_falls(RECONCILE_TIMEOUT, True)
-            else:
-                state["owed"], state["cause"] = self._lapse_event(), RECONCILE_TIMEOUT
-                if self.store.exists("pending.json"):
-                    try:
-                        intent = self.store.read("pending.json", _PENDING)
-                        self.store.write("pending.json", _PENDING, {**intent, "cause": RECONCILE_TIMEOUT})
-                    except Refused:
-                        pass
         fallback_set = self.installed.fallback if self._fallback_may_decide() else None
         fallback_release = self.installed.release_of(fallback_set) if fallback_set is not None else None
-        held_floor = self.floor_set()
-        try:
-            self.adapter.reset(fallback_release, RECONCILE_TIMEOUT, floor=held_floor)
-        except Exception as reset_error:  # noqa: BLE001 - a failed reset retries on each subsequent tick
-            self._record_reconcile_error(reset_error)
-            self._save_reconcile()
-            return self._speak_reset_failed()
-        return self._enter_contained()
+        return reconcile.handle_timeout(
+            self, lapse_event=self._lapse_event(), pending_format=_PENDING, held_falls=self._held_falls,
+            fallback_release=fallback_release, emit_reset_failed=self._speak_reset_failed,
+            emit_record=self._record, cleanup=self._cleanup)
 
     def _try(self) -> Optional[bytes]:
-        """C9: one try. The tests of C10, the withdrawal again when it has not worked, then the held release run.
-        When the switch works the state ends and the record the transition owed goes, a `beat` when nothing was.
-        When it fails nothing more changes and the next tick tries again."""
-        if not self.locked and self._deadline_reached():
-            return self._handle_reconcile_timeout()
-        self._run_tests(never_ran=True)
-        state = self.reconciling
-        if state is None:
-            return None
-        if not state["withdrawn"]:
-            try:
-                self._withdraw(self._withdraw_cause())
-            except Exception as withdraw_error:  # noqa: BLE001 - the next tick tries again
-                self._record_reconcile_error(withdraw_error)
-                self._save_reconcile()
-                return None
-            self._note_withdrawn()
-        if self.own_refusal() is None:
-            try:
-                self.adapter.activate(self.active)
-            except Exception as activate_error:  # noqa: BLE001 - the next tick tries again
-                self._record_reconcile_error(activate_error)
-                self._save_reconcile()
-                return None
-        return self._leave()
+        return reconcile.try_reconcile(
+            self, deadline_reached_fn=self._deadline_reached, handle_timeout_fn=self._handle_reconcile_timeout,
+            run_tests=self._run_tests, withdraw_fn=self._withdraw, withdraw_cause_fn=self._withdraw_cause,
+            note_withdrawn_fn=self._note_withdrawn, leave_fn=self._leave)
 
     def _end_if_switched(self) -> Optional[bytes]:
-        """C9, C10: with the runtime withdrawn and no release held the switch is done, so the state ends at once,
-        with no runtime call."""
         state = self.reconciling
-        if (state is not None and state["withdrawn"] and not self.locked and self.active is None
-                and not self.reconcile_timed_out):
+        if state is not None and state["withdrawn"] and not self.locked and self.active is None and not self.reconcile_timed_out:
             return self._leave()
         return None
 
     def _leave(self) -> bytes:
-        """C9, C12: the state ends. The owed record, then `reconciled`, then the clean up, which takes the intent
-        record. A locked PEP read no active record, so its clean up waits for provisioning."""
-        state, self.reconciling = self.reconciling, None
-        try:
-            record = self._record(state["owed"], state["cause"])
-        except Exception:
-            self.reconciling = state
-            raise
-        self.audit.append("distribution", "reconciled", {"result": "reconciled"})
-        if not self.locked:
-            self._cleanup()
-        return record
+        return reconcile.leave_reconciling(self, emit_record=self._record, cleanup=self._cleanup)
 
     # ------------------------------------------------------------------ A1: abort
     def abort(self, stream: str, seq: int, policy_sha256: str) -> bytes:

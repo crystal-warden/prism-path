@@ -42,7 +42,7 @@ from typing import List, Optional
 
 from prismpath import canon
 from prismpath.distribution import envelope as env
-from prismpath.distribution import kinds, state_record
+from prismpath.distribution import kinds, reconcile, state_record
 from prismpath.distribution.kinds import Refused
 from prismpath.distribution.seal import (NOT_CONFIRMED, build_sealed, change_sealed, check_scope, policy_meta,
                                          read_set_dir, replaced, scope_mark, seal_release, table_comparison,
@@ -167,16 +167,7 @@ def add_parser(subparsers) -> None:
                            'the rest once the canary reports it applied with no unexpected lapse (CL7)')
     inst.add_argument('--canary', default='canary', metavar='GROUP',
                       help='with --staged, the controller group offered the ceiling first (default canary)')
-    inst.add_argument('--rate', default=None, metavar='ALLOWS/WINDOW', help="a floor's signed rate of overrides (AF8)")
-    inst.add_argument('--answer-rate', default=None, metavar='ALLOWS/WINDOW',
-                      help="a floor's signed rate of operator allows (OP4)")
-    inst.add_argument('--layout', default=None, metavar='FILE', help="a table floor's layout document (AF10)")
-    inst.add_argument('--command', dest='command_register', type=int, default=None,
-                      help="a table floor's command register (AF9)")
-    inst.add_argument('--purpose', action='append', default=[], metavar='RULE=WORD',
-                      help="signed purpose for each action floor rule, RULE=safe or RULE=recover, or one word for all")
-    inst.add_argument('--reconcile', type=int, default=None, metavar='SECONDS',
-                      help="action floor reconcile deadline in seconds before containment (default 300)")
+    reconcile.add_floor_install_arguments(inst)
     inst.add_argument('--out', required=True, metavar='DIR', help='where each <as>.sealed and <as>.body is written')
     inst.set_defaults(func=install_cmd)
 
@@ -967,14 +958,7 @@ def install_cmd(args) -> int:
         if kind != install.CEILING and real and not install.inside(args.target, ceiling, real,
                                                                   whole=kind != install.FLOOR):
             return _fail(install.ABOVE_CEILING, "the set is above the held ceiling (CL3)")
-        rates = {name: _rate(getattr(args, name)) for name in ("rate", "answer_rate")}
-        reconcile_seconds = args.reconcile
-        if reconcile_seconds is not None:
-            if kind != install.FLOOR:
-                return _fail(kinds.BAD_FORMAT, "reconcile deadline belongs only on an action floor")
-            if not kinds.is_int(reconcile_seconds, 1, kinds.MAX_SEQ):
-                return _fail(kinds.BAD_FORMAT, "reconcile deadline must be a positive whole number of seconds")
-        floor_options = {**rates, **({"reconcile": reconcile_seconds} if reconcile_seconds is not None else {})}
+        rates, floor_options, reconcile_seconds = reconcile.parse_floor_install_options(args, kind, install.FLOOR, _rate)
         layout = _read(args.layout) if args.layout else None
         if kind == install.FLOOR and layout is not None:
             floor.read_layout(layout)                 # AF10: a staleness bound of 0 is refused here

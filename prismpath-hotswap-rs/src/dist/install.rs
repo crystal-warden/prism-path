@@ -169,9 +169,6 @@ impl TryFrom<RateDoc> for Rate {
     }
 }
 
-/// Default reconcile deadline in seconds when an action floor omits the reconcile member.
-pub const DEFAULT_RECONCILE_SECONDS: i64 = 300;
-
 /// E11, IS1: the `meta` of an install set's statement: `as`, the members of the artifact it names, read as that
 /// artifact's own form, and on an action floor `rate`, `answer_rate`, `command`, `layout`, `purpose`, and `reconcile`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,20 +209,8 @@ pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Err
                 command = Some(register);
             }
             "layout" if floor => layout = Some(codec::from_doc::<Hex64>(value)?),
-            "purpose" if floor => {
-                let map = codec::from_doc::<BTreeMap<String, String>>(value)?;
-                if map.is_empty() || map.iter().any(|(rule, word)| rule.is_empty() || !matches!(word.as_str(), "safe" | "recover")) {
-                    return Err(de::Error::custom("a floor purpose map names non-empty rules with safe or recover"));
-                }
-                purpose = Some(map);
-            }
-            "reconcile" if floor => {
-                let seconds = codec::from_doc::<i64>(value)?;
-                if !(1..=MAX_SEQ).contains(&seconds) {
-                    return Err(de::Error::custom("a floor reconcile deadline must be a positive whole number of seconds"));
-                }
-                reconcile = Some(seconds);
-            }
+            "purpose" if floor => purpose = Some(super::floor::parse_purpose_meta(value)?),
+            "reconcile" if floor => reconcile = Some(super::pep::reconcile::parse_reconcile_meta(value)?),
             "pair_seq" if paired => {
                 let seq = codec::from_doc::<i64>(value)?;
                 if !(1..=MAX_SEQ).contains(&seq) {
@@ -549,11 +534,6 @@ impl InstallSet {
             .and_then(|meta| meta.purpose.as_ref())
             .and_then(|map| map.get(rule))
             .map(String::as_str)
-    }
-
-    /// Signed reconcile deadline in seconds from the action floor metadata, if explicitly set.
-    pub fn reconcile(&self) -> Option<i64> {
-        self.envelopes.values().next().and_then(install_meta).and_then(|meta| meta.reconcile)
     }
 
     /// AF9, AF10: the `layout` and the `command` register a table floor is read with.
@@ -962,19 +942,6 @@ pub fn looser(old: Option<Rate>, new: Option<Rate>) -> bool {
     }
 }
 
-/// Return the reconcile deadline in seconds and whether it was defaulted because the action floor omitted it.
-pub fn effective_reconcile(held: Option<&InstallSet>) -> (i64, bool) {
-    match held.and_then(InstallSet::reconcile) {
-        Some(seconds) => (seconds, false),
-        None => (DEFAULT_RECONCILE_SECONDS, true),
-    }
-}
-
-/// Return whether the proposed action floor carries a longer reconcile deadline than the held action floor.
-pub fn reconcile_longer(held: &InstallSet, new: &InstallSet) -> bool {
-    effective_reconcile(Some(new)).0 > effective_reconcile(Some(held)).0
-}
-
 /// IS10, IS12: whether a ceiling the PEP lost was held, and the set its install record names for it, None when only
 /// the mark of IS10 says one was held.
 #[derive(Debug, Clone, Copy, Default)]
@@ -1019,11 +986,7 @@ pub fn set_larger(kind: SetKind, held: Option<&InstallSet>, new: &InstallSet, ca
     if empty {
         return false;
     }
-    if kind == SetKind::Floor
-        && (looser(held.rate(), new.rate())
-            || looser(held.answer_rate(), new.answer_rate())
-            || reconcile_longer(held, new))
-    {
+    if kind == SetKind::Floor && (looser(held.rate(), new.rate()) || looser(held.answer_rate(), new.answer_rate()) || super::pep::reconcile::reconcile_longer(held, new)) {
         return true; // AF8, OP4, IS12: a looser `rate`, `answer_rate`, or longer reconcile deadline widens
     }
     if carried {

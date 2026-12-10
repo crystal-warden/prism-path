@@ -71,11 +71,6 @@ pub const FLOOR_BROAD: &str = "dist:floor-broad";
 pub const FLOOR_UNABLE: &str = "dist:floor-unable";
 /// IS3: a release on a PEP that does not hold both bounds.
 pub const BOUNDS_MISSING: &str = "dist:bounds-missing";
-/// Return the canonical registered name for the reconcile timeout cause from the generated registry.
-pub fn reconcile_timeout_cause() -> &'static str {
-    prismpath_rs::causes::name(prismpath_rs::causes::DIST_RECONCILE_TIMEOUT)
-        .expect("reconcile timeout cause is registered")
-}
 /// D2: a dev build is the cargo feature `dev-hatches`, off by default, and no environment or setting makes one.
 pub const DEV_BUILD: bool = cfg!(feature = "dev-hatches");
 /// Every cause this module reports itself, each a registered name (`tests` checks the registry).
@@ -453,8 +448,6 @@ fixed_string!(
 fixed_string!(ActiveFormat = "prismpath.dist-active/1");
 fixed_string!(StagedFormat = "prismpath.dist-staged/1");
 fixed_string!(PendingFormat = "prismpath.dist-pending/1");
-fixed_string!(ReconcileFormat = "prismpath.dist-reconcile/1");
-fixed_string!(ContainedFormat = "prismpath.dist-contained/1");
 fixed_string!(CounterFormat = "prismpath.dist-counter/1");
 fixed_string!(SettingFormat = "prismpath.dist-setting/1");
 fixed_string!(
