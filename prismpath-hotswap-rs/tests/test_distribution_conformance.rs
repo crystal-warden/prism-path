@@ -730,71 +730,170 @@ fn reconcile_deadline_cases() -> &'static [Value] {
     corpus()["reconcile_deadline"].as_array().expect("the corpus has reconcile_deadline")
 }
 
-fn replay_reconcile_deadline_entry(entry: &Value) -> Value {
-    use prismpath_hotswap_rs::dist::install::InstallSet;
-    use prismpath_hotswap_rs::dist::pep::{Adapter, HostAdapter, Pep, PepError, Release, REFUSE};
-    use prismpath_hotswap_rs::dist::{state_record, ArtifactKind, TargetKind};
+/// The runtime steps a reconcile deadline case makes fail, kept outside the adapter so a restart keeps them
+/// (`reconcile_corpus.FAILURES`).
+#[derive(Clone, Default)]
+struct CorpusFailures {
+    activate: std::rc::Rc<std::cell::Cell<bool>>,
+    withdraw: std::rc::Rc<std::cell::Cell<bool>>,
+    reset: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+/// The host adapter of `reconcile_corpus.CorpusHostAdapter`: its install, withdrawal and reset fail while the
+/// switches say so.
+struct CorpusResetAdapter {
+    inner: prismpath_hotswap_rs::dist::pep::HostAdapter,
+    failing: CorpusFailures,
+}
+
+impl prismpath_hotswap_rs::dist::pep::Adapter for CorpusResetAdapter {
+    fn kind(&self) -> prismpath_hotswap_rs::dist::TargetKind {
+        self.inner.kind()
+    }
+    fn home(&self) -> Option<String> {
+        self.inner.home()
+    }
+    fn qualification(&self) -> Option<Value> {
+        self.inner.qualification()
+    }
+    fn floor_layout(&self) -> Option<Vec<u8>> {
+        self.inner.floor_layout()
+    }
+    fn check(&self, artifact: ArtifactKind, body: &[u8], staged: &prismpath_hotswap_rs::dist::pep::Release) -> Option<String> {
+        self.inner.check(artifact, body, staged)
+    }
+    fn activate(&self, release: &prismpath_hotswap_rs::dist::pep::Release) -> Result<(), prismpath_hotswap_rs::dist::pep::PepError> {
+        if self.failing.activate.get() {
+            return Err(prismpath_hotswap_rs::dist::pep::PepError::Refused("injected install failure".to_string()));
+        }
+        self.inner.activate(release)
+    }
+    fn deactivate(&self, cause: &str) -> Result<(), prismpath_hotswap_rs::dist::pep::PepError> {
+        if self.failing.withdraw.get() {
+            return Err(prismpath_hotswap_rs::dist::pep::PepError::Refused("injected withdrawal failure".to_string()));
+        }
+        self.inner.deactivate(cause)
+    }
+    fn reset(
+        &self,
+        fallback: Option<&prismpath_hotswap_rs::dist::pep::Release>,
+        cause: &str,
+        floor: Option<&prismpath_hotswap_rs::dist::install::InstallSet>,
+    ) -> Result<(), prismpath_hotswap_rs::dist::pep::PepError> {
+        if self.failing.reset.get() {
+            return Err(prismpath_hotswap_rs::dist::pep::PepError::Refused("injected reset failure".to_string()));
+        }
+        self.inner.reset(fallback, cause, floor)
+    }
+}
+
+type CorpusPep = prismpath_hotswap_rs::dist::pep::Pep<CorpusResetAdapter>;
+
+/// A host PEP over `dir`, opened as a start opens it (`reconcile_corpus.open_host_pep`).
+fn open_corpus_host_pep(dir: &std::path::Path, layout: &[u8], failing: &CorpusFailures, now: &std::rc::Rc<std::cell::Cell<i64>>) -> CorpusPep {
+    use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
     use prismpath_hotswap_rs::host::PolicyHost;
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    struct CorpusResetAdapter {
-        inner: HostAdapter,
-        fail_withdraw: Rc<Cell<bool>>,
-    }
-
-    impl Adapter for CorpusResetAdapter {
-        fn kind(&self) -> TargetKind {
-            self.inner.kind()
-        }
-        fn home(&self) -> Option<String> {
-            self.inner.home()
-        }
-        fn qualification(&self) -> Option<Value> {
-            self.inner.qualification()
-        }
-        fn floor_layout(&self) -> Option<Vec<u8>> {
-            self.inner.floor_layout()
-        }
-        fn check(&self, artifact: ArtifactKind, body: &[u8], staged: &Release) -> Option<String> {
-            self.inner.check(artifact, body, staged)
-        }
-        fn activate(&self, release: &Release) -> Result<(), PepError> {
-            self.inner.activate(release)
-        }
-        fn deactivate(&self, cause: &str) -> Result<(), PepError> {
-            if self.fail_withdraw.get() {
-                return Err(PepError::Refused("injected withdrawal failure".to_string()));
-            }
-            self.inner.deactivate(cause)
-        }
-        fn reset(&self, fallback: Option<&Release>, cause: &str, floor: Option<&InstallSet>) -> Result<(), PepError> {
-            self.inner.reset(fallback, cause, floor)
-        }
-    }
-
-    let name = entry["name"].as_str().unwrap();
-    let dir = std::env::temp_dir().join(format!("pp-rd-corpus-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
     let qualification = json!({
         "caps": {"max_atoms": 2048, "max_edges": 1024, "max_nodes": 512, "max_prog_words": 4096, "max_stack": 64, "max_steps": 64},
         "envelope_id": "dist-demo",
         "fields": {"x": "int"}
     });
+    let host = PolicyHost::new(dir.to_str().unwrap(), Vec::new(), qualification, Vec::new()).unwrap();
+    let adapter = CorpusResetAdapter { inner: HostAdapter::with_layout(host, layout.to_vec()), failing: failing.clone() };
+    let clock_now = std::rc::Rc::clone(now);
+    Pep::new(dir.to_str().unwrap(), adapter, test_key("I"), Box::new(move || clock_now.get()), REFUSE, true).unwrap()
+}
+
+/// What the trace keeps of one state record (`reconcile_corpus.record_summary`).
+fn reconcile_record_summary(parsed: &prismpath_hotswap_rs::dist::state_record::StateRecord) -> Value {
+    use prismpath_hotswap_rs::dist::state_record;
+    let reconciling = state_record::reconciling_entry(parsed).unwrap();
+    let installed = state_record::install_entry(parsed).unwrap();
+    json!({
+        "event": parsed.event,
+        "state": parsed.state,
+        "status": parsed.status().unwrap() & 0x0F,
+        "fallback": parsed.fallback,
+        "cause": parsed.cause,
+        "running_seq": reconciling.map(|entry| entry.running_seq),
+        "unable": installed.map(|entry| entry.unable),
+    })
+}
+
+/// Make one step on the PEP (`reconcile_corpus.run_step`). Returns what a step that sends no record of its own
+/// reports.
+fn run_reconcile_step(pep: &mut CorpusPep, step: &Value, failing: &CorpusFailures) -> Option<Value> {
+    match step["op"].as_str().unwrap() {
+        "stage" => {
+            let sealed = hex::decode(step["sealed"].as_str().unwrap()).unwrap();
+            let body = hex::decode(step["body"].as_str().unwrap()).unwrap();
+            pep.stage(&sealed, &body).unwrap();
+        }
+        "commit" => {
+            let policy = Hex64::try_from(step["policy_sha256"].as_str().unwrap()).unwrap();
+            pep.commit("host/demo", step["seq"].as_i64().unwrap(), &policy, 0).unwrap();
+        }
+        "fail_withdraw" => failing.withdraw.set(true),
+        "runtime" => {
+            let named: Vec<&str> = step["fail"].as_array().unwrap().iter().map(|name| name.as_str().unwrap()).collect();
+            failing.activate.set(named.contains(&"activate"));
+            failing.withdraw.set(named.contains(&"withdraw"));
+            failing.reset.set(named.contains(&"reset"));
+        }
+        "lapse" => {
+            pep.lapse(step["cause"].as_str().unwrap()).unwrap();
+        }
+        "tick" => {
+            pep.tick().unwrap();
+        }
+        "rollback" => {
+            pep.rollback().unwrap();
+        }
+        "statement" => {
+            let statement = hex::decode(step["statement"].as_str().unwrap()).unwrap();
+            return Some(json!({"taken": pep.take_statement(&statement).unwrap()}));
+        }
+        "decide" => {
+            let decision = pep.decide(|| "release").unwrap();
+            return Some(json!({"decided": decision.decision.is_some(), "cause": decision.cause, "basis": decision.basis}));
+        }
+        "restart" => {}
+        other => panic!("unexpected reconcile deadline step {other}"),
+    }
+    None
+}
+
+/// C17: whether the ledger holds `reconcile-timeout` and `contained`, and whether both carry runtime errors
+/// (`reconcile_corpus.audit_summary`).
+fn reconcile_audit_summary(dir: &std::path::Path) -> (bool, bool, bool) {
+    let audit_text = std::fs::read_to_string(dir.join("dist/audit.log")).unwrap_or_default();
+    let events: Vec<Value> = audit_text.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).collect();
+    let last_errors = |action: &str| {
+        events
+            .iter()
+            .filter(|event| event["action"] == action)
+            .last()
+            .map(|event| event["data"]["errors"].as_array().is_some_and(|errors| !errors.is_empty()))
+    };
+    let (timeout, contained) = (last_errors("reconcile-timeout"), last_errors("contained"));
+    (timeout.is_some(), contained.is_some(), timeout == Some(true) && contained == Some(true))
+}
+
+fn replay_reconcile_deadline_entry(entry: &Value) -> Value {
+    use prismpath_hotswap_rs::dist::state_record;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let name = entry["name"].as_str().unwrap();
+    let dir = std::env::temp_dir().join(format!("pp-rd-corpus-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
     let layout = hex::decode(entry["layout"].as_str().unwrap()).unwrap();
     let anchor = hex::decode(entry["anchor"].as_str().unwrap()).unwrap();
-    let instance_key = test_key("I");
-    let instance_pub = instance_key.verifying_key().to_bytes();
+    let instance_pub = test_key("I").verifying_key().to_bytes();
     let now = Rc::new(Cell::new(entry["now"].as_i64().unwrap()));
-    let clock_now = Rc::clone(&now);
-    let fail_withdraw = Rc::new(Cell::new(false));
-    let host = PolicyHost::new(dir.to_str().unwrap(), Vec::new(), qualification, Vec::new()).unwrap();
-    let adapter = CorpusResetAdapter {
-        inner: HostAdapter::with_layout(host, layout),
-        fail_withdraw: Rc::clone(&fail_withdraw),
-    };
-    let mut pep = Pep::new(dir.to_str().unwrap(), adapter, instance_key, Box::new(move || clock_now.get()), REFUSE, true).unwrap();
+    let failing = CorpusFailures::default();
+    let mut pep = open_corpus_host_pep(&dir, &layout, &failing, &now);
     let fingerprint = pep.provision(&anchor).unwrap();
     pep.confirm(&fingerprint).unwrap();
     pep.drain();
@@ -803,37 +902,19 @@ fn replay_reconcile_deadline_entry(entry: &Value) -> Value {
     let mut lapse_event: Option<&'static str> = None;
     let mut lapse_cause: Option<String> = None;
     let mut after_deadline_status: Option<u8> = None;
-
+    let mut trace = Vec::new();
     for step in entry["steps"].as_array().unwrap() {
         if let Some(at) = step["at"].as_i64() {
             now.set(at);
         }
-        match step["op"].as_str().unwrap() {
-            "stage" => {
-                let sealed = hex::decode(step["sealed"].as_str().unwrap()).unwrap();
-                let body = hex::decode(step["body"].as_str().unwrap()).unwrap();
-                let _ = pep.stage(&sealed, &body).unwrap();
-            }
-            "commit" => {
-                let seq = step["seq"].as_i64().unwrap();
-                let policy = Hex64::try_from(step["policy_sha256"].as_str().unwrap()).unwrap();
-                let _ = pep.commit("host/demo", seq, &policy, 0).unwrap();
-            }
-            "fail_withdraw" => {
-                fail_withdraw.set(true);
-            }
-            "lapse" => {
-                let cause = step["cause"].as_str().unwrap();
-                let _ = pep.lapse(cause).unwrap();
-            }
-            "tick" => {
-                let _ = pep.tick().unwrap();
-                if step.get("check").and_then(Value::as_str) == Some("before_deadline") {
-                    before_deadline_state = Some(pep.state());
-                }
-            }
-            other => panic!("unexpected reconcile_deadline op {other}"),
+        if step["op"] == "restart" {
+            pep = open_corpus_host_pep(&dir, &layout, &failing, &now);
         }
+        let said = run_reconcile_step(&mut pep, step, &failing);
+        if step.get("check").and_then(Value::as_str) == Some("before_deadline") {
+            before_deadline_state = Some(pep.state());
+        }
+        let mut records = Vec::new();
         for raw_record in pep.drain() {
             let parsed = state_record::read(&raw_record, &instance_pub).unwrap();
             if matches!(parsed.event, "lapsed" | "fallback") && parsed.state == "contained" {
@@ -841,23 +922,17 @@ fn replay_reconcile_deadline_entry(entry: &Value) -> Value {
                 lapse_cause = parsed.cause.clone();
                 after_deadline_status = Some(parsed.status().unwrap() & 0x0F);
             }
+            records.push(reconcile_record_summary(&parsed));
         }
+        let mut traced = json!({"op": step["op"], "state": pep.state(), "records": records});
+        if let Some(said) = said {
+            traced["said"] = said;
+        }
+        trace.push(traced);
     }
 
     let (deadline_seconds, deadline_defaulted) = pep.reconcile_deadline();
-    let audit_text = std::fs::read_to_string(dir.join("dist/audit.log")).unwrap_or_default();
-    let events: Vec<Value> = audit_text.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).collect();
-    let timeout_events: Vec<&Value> = events.iter().filter(|event| event["action"] == "reconcile-timeout").collect();
-    let contained_events: Vec<&Value> = events.iter().filter(|event| event["action"] == "contained").collect();
-    let errors_recorded = timeout_events
-        .last()
-        .and_then(|event| event["data"]["errors"].as_array())
-        .is_some_and(|errors| !errors.is_empty())
-        && contained_events
-            .last()
-            .and_then(|event| event["data"]["errors"].as_array())
-            .is_some_and(|errors| !errors.is_empty());
-
+    let (audit_reconcile_timeout, audit_contained, audit_errors_recorded) = reconcile_audit_summary(&dir);
     let after_deadline_state = pep.state();
     let _ = std::fs::remove_dir_all(&dir);
     json!({
@@ -868,9 +943,10 @@ fn replay_reconcile_deadline_entry(entry: &Value) -> Value {
         "after_deadline_status": after_deadline_status,
         "lapse_event": lapse_event,
         "lapse_cause": lapse_cause,
-        "audit_reconcile_timeout": !timeout_events.is_empty(),
-        "audit_contained": !contained_events.is_empty(),
-        "audit_errors_recorded": errors_recorded,
+        "audit_reconcile_timeout": audit_reconcile_timeout,
+        "audit_contained": audit_contained,
+        "audit_errors_recorded": audit_errors_recorded,
+        "trace": trace,
     })
 }
 

@@ -967,10 +967,18 @@ fn a_withdrawal_that_worked_is_in_the_intent_record_a_restart_reads() {
 }
 
 /// C10, X1. A start holds the held release to the tests before its runtime step: a release that expired while the
-/// PEP was down is lapsed, never installed, and the commit's record is not sent.
+/// PEP was down is lapsed, never installed, and the commit's record is not sent. The PEP enters the state ten seconds
+/// before the expiry, so the start comes inside the reconcile deadline (C14), where a start would time out instead.
 #[test]
 fn a_start_tests_the_held_release_before_it_installs_it() {
-    let mut rig = withdrawn_commit("start_tests");
+    let mut rig = Rig::new("start_tests");
+    rig.commit_at(&old(), 1);
+    rig.now.set(EXPIRES - 10);
+    rig.stage(&ppt(&new(), &at(2)), &new());
+    rig.switches.set(true, false);
+    rig.pep.commit(STREAM, 2, &h(&new()), 0).unwrap();
+    assert_eq!((rig.pep.state(), rig.host_active()), ("reconciling", json!(null)));
+    rig.pep.drain();
     let activations = rig.switches.tries().0;
     rig.switches.set(false, false);
     rig.now.set(EXPIRES);

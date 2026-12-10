@@ -315,7 +315,8 @@ def _commit_table(enforcement_point, table: bytes, seq: int, *, widens: bool = T
 
 
 def test_restart_and_high_epoch_do_not_move_reconcile_deadline(tmp_path):
-    """A restart midway through reconciling and a high controller epoch statement do not move the reconcile deadline."""
+    """case_320: a restart midway through reconciling and a high controller epoch statement do not move the reconcile
+    deadline."""
     from prismpath.distribution import statement as statements
     from prismpath.distribution.pep import Pep, RECONCILE_TIMEOUT
 
@@ -474,7 +475,8 @@ def test_deadline_lapse_runs_host_reset_with_floor_and_fallback(tmp_path):
 
 
 def test_agent_reset_kills_stuck_sessions_past_deadline(tmp_path):
-    """An agent enforcement point whose sandboxed session refuses normal termination kills it at the reconcile deadline."""
+    """An agent enforcement point whose sandboxed session refuses normal termination kills it at the
+    reconcile deadline."""
     from prismpath.agent import dist_kind as agent_dist
     from prismpath.distribution.pep import Pep, RECONCILE_TIMEOUT
     from prismpath.tests.test_distribution_floor import HOSTS, NARROW, RELEASE, WIDE
@@ -539,7 +541,8 @@ def test_agent_reset_kills_stuck_sessions_past_deadline(tmp_path):
 
 @pytest.mark.parametrize("floor_attach_fails,expected_mode", [(False, "floor"), (True, "drop-all")])
 def test_xdp_reset_attaches_pinned_floor_or_drop_all_and_never_detaches(tmp_path, floor_attach_fails, expected_mode):
-    """When XDP swap and withdrawal fail past the deadline, reset attaches the pinned floor program or falls back to drop all without detaching."""
+    """When XDP swap and withdrawal fail past the deadline, reset attaches the pinned floor program or falls
+    back to drop all without detaching."""
     import subprocess
     from pathlib import Path
     from prismpath.distribution.pep import RECONCILE_TIMEOUT
@@ -677,7 +680,8 @@ def test_shorter_reconcile_deadline_applied_while_reconciling_takes_effect_at_on
 
 
 def test_failed_reset_retries_each_tick_stays_fail_closed_and_names_running_release(tmp_path):
-    """When reset fails at the deadline, each tick emits an unable notice, stays fail closed, and names the running release until reset succeeds."""
+    """When reset fails at the deadline, each tick emits an unable notice, stays fail closed, and names the
+    running release until reset succeeds."""
     from prismpath.distribution.pep import Pep, RECONCILE_TIMEOUT
 
     key = _dist.instance_key("retry-reset")
@@ -837,7 +841,8 @@ def test_contained_decides_by_fallback_and_survives_restart(tmp_path):
 
 
 def test_contained_leaves_only_by_widened_commit_from_empty_or_provisioning(tmp_path):
-    """Contained refuses rollback and non-widened or non-empty-from commits, and leaves only by a commit widened from empty or by provisioning."""
+    """Contained refuses rollback and non-widened or non-empty-from commits, and leaves only by a commit
+    widened from empty or by provisioning."""
     from prismpath.distribution.pep import Pep, RECONCILE_TIMEOUT
 
     def make_contained(label: str):
@@ -1052,4 +1057,66 @@ def test_controller_files_reconcile_timeout_while_status_4_lasts(tmp_path):
     assert RECONCILE_TIMEOUT not in fleet_after["findings"]
 
 
+
+def _reconciling_host(tmp_path, label: str, *, reconcile: int):
+    """A host PEP that committed release 1 and is reconciling on the commit of release 2, both runtime steps failing.
+    Returns a function that opens the PEP again over the same store with the failures the caller sets, the clock, the
+    instance key, the failure switches and the open PEP."""
+    from prismpath.distribution.pep import Pep
+
+    key = _dist.instance_key(label)
+    clock = _dist.Clock()
+    state_dir = tmp_path / label
+    failing = {"fail_activate": False, "fail_deactivate": False}
+
+    def open_pep():
+        adapter = FailingHostAdapter.build(state_dir, key, **failing)
+        return Pep(str(state_dir), adapter, key, clock)
+
+    anchor_src = _table_host(tmp_path, f"{label}_src", key=key)
+    pep = open_pep()
+    pep.confirm(pep.provision(anchor_src.anchor()))
+    for sealed, body in _ceiling_pairs(anchor_src, 1, RELEASE_TABLE, FLOOR_TABLE, FALLBACK_TABLE):
+        pep.stage(sealed, body)
+    for sealed, body in _floor_pairs(anchor_src, 1, reconcile=reconcile, widens=True):
+        pep.stage(sealed, body)
+    widening_empty = canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-widening/1", "from": []})
+    for seq, table, replaces in ((1, RELEASE_TABLE, ""), (2, FALLBACK_TABLE, canon.sha256_hex(RELEASE_TABLE))):
+        release_id = env.release_id([("policy.ppt", canon.sha256_hex(table))])
+        pep.stage(_dist.seal("trust.widening", widening_empty, stream=STREAM, seq=seq, targets=["host"],
+                             not_before=NOT_BEFORE, expires=0, policy_sha256=canon.sha256_hex(table),
+                             release=release_id, replaces=replaces, widens=True), widening_empty)
+        pep.stage(_dist.seal("policy.ppt", table, stream=STREAM, seq=seq, targets=["host"],
+                             not_before=NOT_BEFORE, expires=_dist.EXPIRES, policy_sha256=canon.sha256_hex(table),
+                             release=release_id, replaces=replaces, widens=True, meta=GEN.image_meta(table)), table)
+        if seq == 2:
+            pep.adapter.fail_activate = pep.adapter.fail_deactivate = True
+        pep.commit(STREAM, seq, canon.sha256_hex(table))
+    assert pep.state() == "reconciling"
+    pep.drain()
+    return open_pep, clock, key, failing, pep
+
+
+def test_case_320_a_start_past_the_deadline_times_out_though_the_runtime_now_works(tmp_path):
+    """C14: the deadline is saved, so a PEP that died reconciling and starts after it lapses the held release with
+    `dist:reconcile-timeout` and is contained, even though the runtime step of the start would now work. A start
+    before the deadline with a working runtime leaves the state as C9 says."""
+    from prismpath.distribution.pep import RECONCILE_TIMEOUT
+
+    open_pep, clock, key, _failing, pep = _reconciling_host(tmp_path, "start_past", reconcile=120)
+    entered = pep.reconcile_since
+    clock.now = entered + 200
+    restarted = open_pep()
+    records = [state_record.read(raw, key.public_raw) for raw in restarted.drain()]
+    assert [(record.event, record.cause, record.state) for record in records][-1:] == [
+        ("lapsed", RECONCILE_TIMEOUT, "contained")]
+    assert restarted.state() == "contained" and restarted.active is None
+    assert [event["action"] for event in restarted.audit.events].count("reconcile-timeout") == 1
+
+    open_early, early_clock, early_key, _early_failing, early = _reconciling_host(tmp_path, "start_early", reconcile=120)
+    early_clock.now = early.reconcile_since + 119
+    early_restarted = open_early()
+    early_records = [state_record.read(raw, early_key.public_raw) for raw in early_restarted.drain()]
+    assert [(record.event, record.state) for record in early_records][-1:] == [("committed", "active")]
+    assert early_restarted.reconcile_since is None
 

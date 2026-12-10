@@ -1265,7 +1265,7 @@ impl<A: Adapter> Pep<A> {
             tested?;
             (owed, running) = (state.owed, state.running);
         }
-        if self.reconcile_timed_out && !self.locked {
+        if self.start_past_deadline() {
             return self.recover_timed_out_reconcile(running, withdrawn);
         }
         let stepped = self.step(&owed);

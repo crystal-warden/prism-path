@@ -228,6 +228,13 @@ impl<A: Adapter> Pep<A> {
         self.time() - since >= deadline_seconds
     }
 
+    /// C14: a start is a try (C9), and a try past the saved deadline is the timeout. Testing only the flag a
+    /// timeout sets would let a PEP that died reconciling and starts after its deadline leave the state by a
+    /// runtime step that now works, which moves the deadline to never. A locked PEP stays under Q5 (C13).
+    pub(super) fn start_past_deadline(&self) -> bool {
+        !self.locked && self.deadline_reached()
+    }
+
     pub(super) fn enter_reconciling(
         &mut self,
         owed: Owed,
