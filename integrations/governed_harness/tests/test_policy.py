@@ -77,6 +77,10 @@ def test_the_image_is_its_canonical_bytes_and_the_source_canonicalizes_to_it():
 
 
 def test_the_lean_port_accepts_the_image_and_every_target_names_a_registered_cause(agent_policy):
+    import sys
+    # core_policy is the Lean port's Python reference in formal/diff, which this test names itself rather than
+    # rely on another integration's test having put it on the path first.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "formal" / "diff"))
     import core_policy
     assert core_policy.load_policy(agent_policy.image) is None
     seen = set()

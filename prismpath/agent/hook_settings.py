@@ -14,7 +14,7 @@ from prismpath.onion.home import AgentError
 # (decide.hook_within), so the hook's deny comes first. With `onFailure` set to `block` (Claude Code 2.1.295 and later) a
 # hook that crashes or is cancelled at this bound stops the tool call instead of letting it go on. Only the event that
 # decides a call gets them; the other events report what already happened, and SessionEnd has its own short budget.
-ENTRY_TIMEOUT_S = 35
+ENTRY_TIMEOUT_S = 130
 FAIL_CLOSED_FIELDS = {"timeout": ENTRY_TIMEOUT_S, "onFailure": "block"}
 
 # (event, matcher) of the entries init writes. PreToolUse decides. The two Post events only record what became of a call
