@@ -282,6 +282,7 @@
       "agent/__init__.py",
       "agent/classifier.py",
       "agent/claude_code.py",
+      "agent/control_list.py",
       "agent/controls.py",
       "agent/decider.py",
       "agent/dist_kind.py",

@@ -216,6 +216,7 @@ prismpath/agent/__init__.py
 prismpath/agent/classifier.py
 prismpath/agent/claude_code.py
 prismpath/agent/commands.py
+prismpath/agent/control_list.py
 prismpath/agent/controls.py
 prismpath/agent/decider.py
 prismpath/agent/dist_kind.py
@@ -893,6 +894,7 @@ prismpath/tests/test_context_ledger.py
 prismpath/tests/test_contract.py
 prismpath/tests/test_contract_corpus.py
 prismpath/tests/test_control_dirs_rename.py
+prismpath/tests/test_control_lists.py
 prismpath/tests/test_crypto_agility.py
 prismpath/tests/test_crypto_host.py
 prismpath/tests/test_crypto_migration.py
@@ -1142,3 +1144,4 @@ tools/tests/test_release_eligibility.py
 tools/tests/test_size_ratchet.py
 tools/tree.py
 prismpath/tests/test_test_shards.py
+tools/gen_control_lists.py
