@@ -48,7 +48,7 @@ def verifier(home, now=NOW):
 
 
 def older_grant(home, sha, paths, methods, ttl, now=None):
-    """A grant of the older form `prismpath.grant/1`, signed by the home's authority key, as writers before 0.3.0
+    """A grant of the older form `prismpath.grant/1`, signed by the home's authority key, as writers before distribution envelopes
     made them. Nothing in the package writes this form any more (L1)."""
     import time
     key, pub = commands._key_paths(home, "authority")

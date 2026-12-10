@@ -1786,7 +1786,7 @@ attestation (agent and gateway homes, and `ImageSig` in the cFS table), `prismpa
 (destination tables), `prismpath.grant/1` (grants), `prismpath.zones.attestation/1` (the agent home's zone
 file), `prismpath.cfs-table/1` (`TableSig`) and the mesh's `PPTM1` message. Each has its own revocation or none.
 
-**L1.** From package version 0.3.0 every writer emits only distribution envelopes. The bodies are the same
+**L1.** Every writer emits only distribution envelopes. The bodies are the same
 bytes as before, so an image, a table or a core image keeps its hash.
 
 **L2.** A PEP that has committed any distribution envelope on a stream refuses the older forms for that
@@ -1795,8 +1795,8 @@ forms are never a way around a floor, an expiry or a revocation. The PEP keeps t
 anchor part, apart from the trust store, so no provisioning clears it (P3), whether or not the PEP ever
 held an install statement.
 
-**L3.** A reader accepts the older forms on a PEP that L2 does not cover through the 0.3 series, and
-writes a `legacy_form` audit event each time. From 0.4.0 the older forms are refused everywhere with
+**L3.** A reader accepts the older forms on a PEP that L2 does not cover, and
+writes a `legacy_form` audit event each time. In a later release the older forms are refused everywhere with
 `dist:legacy-refused`.
 
 **L4.** The flow manifest (`prismpath-flow-manifest/1`), the qualification envelope, the crypto registry
@@ -2041,7 +2041,7 @@ the bound pair the owner decided the same day (IS16).
 | 97 | Each hatch of D1 in a production build | `dist:hatch-refused` and the check runs | D1, D2 | P R C |
 | 98 | Each hatch in a dev build | it works, the audit event says `dev_build`, and the state record carries the bit | D2, D3 | P |
 | 99 | With the marker written in the checkout, a wheel built straight from it, the sdist and the export tree, and `git ls-files` | none holds the marker, and it is ignored and not tracked | D2, D4 | P |
-| 100 | A writer at 0.3.0 asked for each older form | it writes a distribution envelope | L1 | P |
+| 100 | A writer asked for each older form | it writes a distribution envelope | L1 | P |
 | 101 | A PEP that committed an envelope is given a valid `ppt-pack/1` pack with a higher version | `dist:legacy-refused` | L2 | P R |
 | 102 | A PEP with no envelope yet is given each older form | accepted with a `legacy_form` audit event | L3 | P |
 | 103 | A flow manifest, a qualification envelope and a root statement | verified as before | L4 | P |

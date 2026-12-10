@@ -4,7 +4,7 @@
 envelopes (L1, case 100), and a reader given an older form where no envelope was committed accepts it with a
 `legacy_form` audit event (L3, case 102).
 
-The older forms are written here by test helpers, as writers before 0.3.0 made them, and never by a writer of the
+The older forms are written here by test helpers, as writers before distribution envelopes made them, and never by a writer of the
 package's command line."""
 import hashlib
 import json
@@ -36,7 +36,7 @@ FLOW = "# f\n## start\n-> hot: when temp >= 100\n-> cold: else\n## hot\n-> end\n
 NOW = 1_800_000_000
 
 
-# ------------------------------------------------------------------ the older forms, as writers before 0.3.0
+# ------------------------------------------------------------------ the older forms, as writers before distribution envelopes
 def older_pack(ppt, keys, version, envelope_id="env1"):
     """A `ppt-pack/1` pack: the manifest and its detached signature beside the image."""
     return pp.build_pack(str(ppt), FIELDS, version, envelope_id, keys["private"], keys["public"])

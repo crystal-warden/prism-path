@@ -46,7 +46,7 @@ def env(tmp_path):
 
 def _pack(env, name, version, hot=100, envelope_id="env1", fields=FIELDS, older=False):
     """A pack as `swap pack` writes it, a sealed `policy.ppt` envelope, or with `older` the older `ppt-pack/1`
-    manifest a host still reads through the 0.3 series (L3)."""
+    manifest a host still reads (L3)."""
     ppt = env["tmp"] / f"{name}.ppt"
     ppt.write_bytes(pc.compile_flow(parse(_flow(hot))).serialize())
     (pp.build_pack if older else pp.seal_pack)(str(ppt), fields, version=version, envelope_id=envelope_id,
