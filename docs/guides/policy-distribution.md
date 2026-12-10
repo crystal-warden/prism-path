@@ -360,7 +360,10 @@ A reading the export cannot attribute gets no rule index and is named by its tar
 An `Enforced` action on a receipt of the agent's hook means the hook answered deny and Claude Code is trusted to obey
 that answer. No test runs Claude Code to show that a denied call never ran, which is a stated limit. Under
 `prismpath agent run` the sandbox also holds what it confines. A recorded Claude Code run that shows a denied call
-never ran is future work (SPEC.md, what a hook receipt shows).
+never ran is future work (SPEC.md, what a hook receipt shows). When Claude Code sends a PostToolUse or
+PostToolUseFailure event for a call the hook refused, the run keeps it as an unbound outcome line with the reason
+`receipt-was-a-refusal`. The export puts that line to the refusal with the same tool use id and exports the refusal as
+Undetermined with a message naming the event, so its rule is a Finding in the AuditLog and never a Strength.
 
 #### The Policy of a signed release
 

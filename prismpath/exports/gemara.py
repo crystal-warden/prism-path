@@ -55,7 +55,8 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from prismpath.distribution import floor
 from prismpath.exports import (
-    gemara_holding_enforcement_points, gemara_journal_binding, gemara_journal_marks, gemara_statements, gemara_witness)
+    gemara_holding_enforcement_points, gemara_journal_binding, gemara_journal_marks, gemara_refused_reported,
+    gemara_statements, gemara_witness)
 from prismpath.exports.gemara_information_points import (
     InformationPointAssessment, absence_message, absent_fields_read_restrictive, evidence_information_point_assessments)
 from prismpath.information import catalog
@@ -888,7 +889,7 @@ def load_run_records(
                     policy_doc = loaded
             except Exception:
                 policy_doc = None
-        outcomes = _read_outcomes_ro(directory)
+        outcomes, reported = _read_outcomes_ro(directory), gemara_refused_reported.by_tool_use_id(directory)
         records: List[DecisionRecord] = []
         try:
             parsed = journal_reader.parse_lines(_read_lines_ro(journal_path))
@@ -903,7 +904,7 @@ def load_run_records(
                 reading=reading,
                 policy_doc=policy_doc,
                 source_coordinate=f"journal.jsonl#{line_idx}",
-                owner_outcome=outcomes.get(line_idx),
+                owner_outcome=outcomes.get(line_idx) or gemara_refused_reported.for_entry(entry, receipt, reported),
                 extras=entry,
                 timestamp=run_ts,
                 timestamp_source=run_ts_src,
@@ -1781,6 +1782,8 @@ def export_records(
             })
 
         disposition, exceptions, disp_note = _choose_disposition(rec, policy_result, information_point_assessments)
+        disposition, disp_note = gemara_refused_reported.disposition(rec.decision_kind, rec.owner_outcome, disposition,
+                                                                     disp_note)
         for exc in exceptions:
             ref_id = exc["reference-id"]
             if ref_id not in enf_refs:

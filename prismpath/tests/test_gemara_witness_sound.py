@@ -401,3 +401,24 @@ def test_the_policy_names_what_follows_non_compliance_and_who_carries_out_each_m
     target.write_bytes(gemara_audit.document_bytes(policy))
     vetted = gemara_tests._cue_vet(cue_bin, schemas_dir, "#Policy", target)
     assert vetted.returncode == 0, vetted.stderr
+
+
+# ------------------------------------------------------------------ a refused call Claude Code reported as run
+
+def test_a_refused_call_claude_code_reported_as_run_is_a_finding_and_not_enforced(tmp_path: Path):
+    """The hook refused a write, then a PostToolUse event arrived for the same call. The run keeps it as an unbound
+    outcome line, and the export no longer calls that refusal Enforced or its rule a Strength."""
+    from prismpath.exports import gemara_audit
+    outside = {"tool": "write_file", "args": {"path": str(tmp_path / "outside.txt"), "content": "x"}}
+    run_dir = gemara_tests._build_real_run(tmp_path, "reported", [
+        (outside, fixed_points.NO_ZONES, "toolu_01Denied", "PostToolUse"),
+        (outside, fixed_points.NO_ZONES, "toolu_02Obeyed", None),
+    ])
+    lines = [json.loads(line) for line in (run_dir / "outcomes.jsonl").read_text().splitlines()]
+    assert [(line["outcome"], line["reason"]) for line in lines] == [("unbound", "receipt-was-a-refusal")]
+    bundle = gemara_audit.export_run(run_dir, keys=gemara_tests._keys_of(tmp_path, "reported"),
+                                     people_path=gemara_tests._audit_people(tmp_path))
+    first, second = bundle["enforcement_log"]["actions"]
+    assert first["disposition"] == "Undetermined" and "the deny may not have been obeyed" in first["message"]
+    assert second["disposition"] == "Enforced"
+    assert [result["type"] for result in bundle["audit_log"]["results"]] == ["Finding"]
