@@ -3,7 +3,7 @@
 """The fields an agent rules source may declare, for a person writing one.
 
 This is the reference the guide's field table is generated from (docs/guides/writing-agent-rules.md, written by
-tools/gen_rules_reference.py). It adds no vocabulary. The values of a category come from `profile.KNOWN_CATEGORIES`,
+tools/gen_rules_reference.py). It adds no vocabulary. The values of a category come from `KNOWN_CATEGORIES` below,
 the reading domain the agent loads a policy against, and the tests hold that list to the classifier's own field
 list (prismpath/agent/classifier.py), the oracle's tuples (prismpath/agent/policy.py) and the session fields
 (prismpath/agent/session_state.py). What each field means is said once here, in the words of the classifier's
@@ -24,7 +24,64 @@ from __future__ import annotations
 
 from typing import Any, Dict, NamedTuple, Optional, Tuple
 
-from prismpath.agent import control_list, profile, session_state
+from prismpath.agent import control_list, session_state
+from prismpath.kernel.domain import ReadingDomain
+
+# The agent's reading domain: the values each classifier field takes (the field list at the top of
+# prismpath/agent/classifier.py) and the two session fields (prismpath/agent/session_state.py). The agent kind registers
+# it (prismpath/agent/dist_kind.py), and the trust path asks the kind registry for it.
+AGENT_DOMAIN = ReadingDomain(
+    name="agent",
+    categories={
+        "tool": ("list_dir", "read_file", "write_file", "delete_path", "run_command", "git", "connect", "unknown"),
+        "path_scope": ("none", "workspace", "outside", "unknown"),
+        "command_class": ("none", "read_only", "mutating", "network", "git", "unknown"),
+        "git_op": ("none", "local_read", "local_write", "mutating", "push", "network", "unknown"),
+        "remote_class": ("none", "allowed", "other"),
+        "net_dest": ("none", "model_api", "allowed_host", "other", "unknown"),
+        "proc_class": ("none", "single", "tree", "unknown"),
+        "zone_reach": ("none", "protected", "unknown"),
+        "zone_contract": ("none", "breaks", "unknown"),
+        "zone_hold": ("none", "linked"),
+        "session_protected_changes": ("none", "some"),
+        "session_shell_runs": ("none", "few", "many"),
+    },
+    # What the classifier never produces: a `net_dest` other than none only for a `connect`, a `proc_class` other than
+    # none only for a `run_command`, a `zone_reach` or `zone_contract` other than none only for a file tool, a
+    # `run_command` or `git`. A group of values is skipped only when it holds no empty value and its gate group holds none of
+    # the gate values, so a policy whose rules cannot tell the gate values apart is still walked whole. Without this
+    # the four fields multiply the walk by their classes.
+    unproduced=(("net_dest", "none", "tool", ("connect",)), ("proc_class", "none", "tool", ("run_command",)),
+                ("zone_reach", "none", "tool", ("write_file", "delete_path", "run_command", "git")),
+                ("zone_contract", "none", "tool", ("write_file", "delete_path", "run_command", "git"))),
+    name_field="zone_name",
+    name_max=512,
+    defaults={"session_protected_changes": "some", "session_shell_runs": "many"},
+)
+KNOWN_CATEGORIES = AGENT_DOMAIN.categories
+
+
+def agent_domain(information_points=()) -> ReadingDomain:
+    """The agent's reading domain with the evidence fields of the information points named: the classifier's fields,
+    and the fields each information point declares (`prismpath.information.catalog`), a category with its values and every one with
+    its restrictive value as the default a reading that lacks it is given. With no information point it is `AGENT_DOMAIN` itself.
+    ValueError for a name that is no information point."""
+    names = tuple(information_points)
+    if not names:
+        return AGENT_DOMAIN
+    from dataclasses import replace
+    from prismpath.information import catalog
+    found = catalog.fields_of(names)
+    clash = sorted(set(found) & (set(AGENT_DOMAIN.categories) | set(AGENT_DOMAIN.defaults)
+                                 | set(by_name())))
+    if clash:
+        raise ValueError(f"the evidence field {clash[0]} is also a field of the classifier")
+    categories = {**AGENT_DOMAIN.categories, **{n: f.values for n, f in found.items() if f.kind == "category"}}
+    defaults = {**AGENT_DOMAIN.defaults, **{n: f.restrictive for n, f in found.items()}}
+    return replace(AGENT_DOMAIN, name="agent+" + "+".join(sorted(names)), categories=categories, defaults=defaults)
+
+# The fields `compile_profile` projects a sandbox from. A policy without them cannot have its sandbox built.
+REQUIRED_FIELDS = ("path_scope", "command_class", "git_op")
 
 # The producers of the agent's reading. The classifier reads a call in two halves (prismpath/agent/classifier.py): the
 # syntactic half off the call's text, which the Lean model holds, and the disk half off the workspace as it is. The zone
@@ -62,7 +119,7 @@ class ReadingField(NamedTuple):
         if self.kind == "int":
             from prismpath.agent import classifier
             return (classifier.CLASSIFIER_VERSION,)
-        return tuple(profile.KNOWN_CATEGORIES.get(self.name, ()))
+        return tuple(KNOWN_CATEGORIES.get(self.name, ()))
 
 
 def _field(name, kind, meaning, producer, restrictive, entered, absence=ABSENT_REFUSED) -> ReadingField:
@@ -97,14 +154,14 @@ FIELDS: Tuple[ReadingField, ...] = (
 
 # The fields `compile_profile` projects a sandbox from, then the two the control and connection checks read.
 REQUIRED: Tuple[Tuple[str, str], ...] = tuple(
-    [(name, "since the sandbox profile is projected from it, and an allowed shell call is refused without one (cause 129)") for name in profile.REQUIRED_FIELDS]
+    [(name, "since the sandbox profile is projected from it, and an allowed shell call is refused without one (cause 129)") for name in REQUIRED_FIELDS]
     + [("path_control", "since without it no rule can refuse a change to a control file (cause 128)"),
        ("net_dest", "since without it no rule can refuse a connection (cause 130)")])
 
 
 def values(name: str) -> Tuple[str, ...]:
     """The values a category field takes, as the agent's reading domain lists them; () for another kind."""
-    return tuple(profile.KNOWN_CATEGORIES.get(name, ()))
+    return tuple(KNOWN_CATEGORIES.get(name, ()))
 
 
 def by_name() -> Dict[str, Tuple[str, str]]:

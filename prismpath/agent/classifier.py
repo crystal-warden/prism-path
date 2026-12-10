@@ -39,7 +39,7 @@ protected, else `unknown` when any answers anything but none, else `none`. A cha
 information point (`Config.zones` is None), reads `unknown`. A git call whose `git_op` is `local_write` or `mutating`
 can rewrite working tree files without naming paths the information point can check, so whenever a zone information point is set (or `Config.zones`
 is None) it reads `unknown` with reason `git_writes_unnamed_paths` without asking per path, and reads `none` when no zone
-is declared (`zones.NO_ZONES`). A call that changes no file (including read-only git, `local_read`) reads `none`. It is
+is declared (`fixed.NO_ZONES`). A call that changes no file (including read-only git, `local_read`) reads `none`. It is
 never `none` unless no zone is declared or an information point answered `none` for every path it was asked about.
 
 `zone_contract` is read off the same information point for the same paths (`zone_contract_fact`, the information point's `contract_of`): `breaks`
@@ -324,8 +324,8 @@ class Config:
         dirs = [workspace / ".toolchain", Path("/usr"), Path("/opt"), Path("/etc"), home_dir / ".cargo",
                 home_dir / ".rustup", home_dir / ".elan", home_dir / ".local", home_dir / ".npm", home_dir / ".pyenv"]
         if isinstance(zones, str) and zones == "none":     # no zone declared: the default information point says nothing is protected
-            from prismpath.agent import zones as zone_module
-            zones = zone_module.NO_ZONES
+            from prismpath.information import fixed as fixed_points
+            zones = fixed_points.NO_ZONES
         return cls(workspace, tuple(dirs), tuple(allowed_remotes), tuple(allowed_hosts), zones,
                    Path(home) if home is not None else None,
                    tuple(str(p) for p in hook_code) if hook_code is not None else None)
@@ -1134,9 +1134,9 @@ def _git_changing(reading: Dict[str, Any]) -> bool:
 
 
 def _no_zones(config: Config) -> bool:
-    """True when the workspace declared no zone (`zones.NO_ZONES`)."""
-    from prismpath.agent import zones as zone_module
-    return config.zones is zone_module.NO_ZONES
+    """True when the workspace declared no zone (`fixed.NO_ZONES`)."""
+    from prismpath.information import fixed as fixed_points
+    return config.zones is fixed_points.NO_ZONES
 
 
 def zone_reach(call: Any, reading: Dict[str, Any], config: Config) -> str:

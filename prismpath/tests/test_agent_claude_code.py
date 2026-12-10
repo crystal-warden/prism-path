@@ -37,6 +37,7 @@ from pathlib import Path
 import pytest
 
 from prismpath.agent import claude_code, zones
+from prismpath.information import fixed as fixed_points
 from prismpath.agent.policy import Policy
 from prismpath.kernel import causes
 
@@ -92,7 +93,7 @@ ZONE_FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "claude_code_zo
 
 @pytest.mark.parametrize("case", FIXTURES + ZONE_FIXTURES, ids=[c["id"] for c in FIXTURES + ZONE_FIXTURES])
 def test_hook_answer(case, world, policy):
-    information_point = zones.fixed(case["zone"]) if "zone" in case else None        # a recorded zone answer for the case
+    information_point = fixed_points.fixed(case["zone"]) if "zone" in case else None        # a recorded zone answer for the case
     result = claude_code.evaluate(_hook_input(case, world), _env(case, world), policy, information_point)
     out = result.answer["hookSpecificOutput"]
     expect = case["expect"]

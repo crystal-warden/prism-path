@@ -50,12 +50,11 @@ def evidence_findings(image: bytes, information_points: Sequence[str] = ()) -> L
     """Only the findings about evidence fields: one for each field the image declares that an information point
     supplies and `points` does not name, or declares as another kind than the information point gives it, and one for an information point
     name that is no information point. The manifest check runs this on the image its rules compile to."""
-    from prismpath.agent import profile
     from prismpath.kernel import canon2
 
     declared = canon2.loads(image)["fields"]
     try:
-        profile.agent_domain(tuple(information_points))
+        agent_fields.agent_domain(tuple(information_points))
     except ValueError as error:
         return [(None, str(error))]
     known = agent_fields.by_name()
@@ -288,7 +287,7 @@ def check(image: bytes, information_points: Sequence[str] = ()) -> List[Tuple[Wh
     known = agent_fields.by_name()
     try:
         domain_information_points = tuple(information_points)
-        profile.agent_domain(domain_information_points)
+        agent_fields.agent_domain(domain_information_points)
     except ValueError as error:
         return [(None, str(error))]
     evidence = catalog.evidence_fields()

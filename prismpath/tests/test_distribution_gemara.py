@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pytest
 
 from prismpath.agent import classifier, policy as agent_policy, zones
+from prismpath.information import fixed as fixed_points
 from prismpath.distribution import floor, gemara
 from prismpath.kernel import canon2, causes
 from prismpath.ledgers import core_evidence, root_statement
@@ -167,10 +168,10 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
         tmp_path,
         "four",
         [
-            ({"tool": "write_file", "args": {"path": outside_file, "content": "x"}}, zones.NO_ZONES, None, None),
-            ({"tool": "read_file", "args": {"path": ws_file}}, zones.NO_ZONES, None, None),
-            ({"tool": "write_file", "args": {"path": ws_file, "content": "x"}}, zones.fixed("protected"), "toolu_01Approved", "PostToolUse"),
-            ({"tool": "write_file", "args": {"path": ws_file, "content": "x"}}, zones.UNKNOWN_ZONES, "toolu_02Unknown", "session-end"),
+            ({"tool": "write_file", "args": {"path": outside_file, "content": "x"}}, fixed_points.NO_ZONES, None, None),
+            ({"tool": "read_file", "args": {"path": ws_file}}, fixed_points.NO_ZONES, None, None),
+            ({"tool": "write_file", "args": {"path": ws_file, "content": "x"}}, fixed_points.fixed("protected"), "toolu_01Approved", "PostToolUse"),
+            ({"tool": "write_file", "args": {"path": ws_file, "content": "x"}}, fixed_points.UNKNOWN_ZONES, "toolu_02Unknown", "session-end"),
         ],
         seal=True,
     )
@@ -389,7 +390,7 @@ def test_unsealed_run_refuses_to_invent_timestamp_unless_explicitly_given(tmp_pa
     run_dir = _build_real_run(
         tmp_path,
         "unsealed",
-        [({"tool": "read_file", "args": {"path": ws_file}}, zones.NO_ZONES, None, None)],
+        [({"tool": "read_file", "args": {"path": ws_file}}, fixed_points.NO_ZONES, None, None)],
         seal=False,
     )
     keys = tmp_path / "keys-unsealed"
@@ -411,7 +412,7 @@ def test_export_run_is_strictly_read_only(tmp_path: Path):
     run_dir = _build_real_run(
         tmp_path,
         "readonly",
-        [({"tool": "read_file", "args": {"path": ws_file}}, zones.NO_ZONES, None, None)],
+        [({"tool": "read_file", "args": {"path": ws_file}}, fixed_points.NO_ZONES, None, None)],
         seal=True,
     )
     before = sorted(p.name for p in run_dir.iterdir())
@@ -439,8 +440,8 @@ def test_dist_export_cli_emits_gemara_documents_read_only(tmp_path: Path, capsys
         tmp_path,
         "cli",
         [
-            ({"tool": "write_file", "args": {"path": outside_file, "content": "x"}}, zones.NO_ZONES, None, None),
-            ({"tool": "read_file", "args": {"path": ws_file}}, zones.NO_ZONES, None, None),
+            ({"tool": "write_file", "args": {"path": outside_file, "content": "x"}}, fixed_points.NO_ZONES, None, None),
+            ({"tool": "read_file", "args": {"path": ws_file}}, fixed_points.NO_ZONES, None, None),
         ],
         seal=True,
     )
@@ -485,11 +486,11 @@ def _probe_run(tmp_path: Path) -> Path:
     unknown zone with no outcome at the session's end, and a protected write that was asked and has no outcome."""
     ws = tmp_path / "ws-probe"
     return _build_real_run(tmp_path, "probe", [
-        ({"tool": "write_file", "args": {"path": str(tmp_path / "outside.txt"), "content": "x"}}, zones.NO_ZONES, None, None),
-        ({"tool": "read_file", "args": {"path": str(ws / "ok.py")}}, zones.NO_ZONES, None, None),
-        ({"tool": "write_file", "args": {"path": str(ws / "pay.py"), "content": "x"}}, zones.fixed("protected"), "toolu_03Yes", "PostToolUse"),
-        ({"tool": "write_file", "args": {"path": str(ws / "unk.py"), "content": "x"}}, zones.UNKNOWN_ZONES, "toolu_04Unk", "session-end"),
-        ({"tool": "write_file", "args": {"path": str(ws / "ask.py"), "content": "x"}}, zones.fixed("protected"), "toolu_05Ask", None),
+        ({"tool": "write_file", "args": {"path": str(tmp_path / "outside.txt"), "content": "x"}}, fixed_points.NO_ZONES, None, None),
+        ({"tool": "read_file", "args": {"path": str(ws / "ok.py")}}, fixed_points.NO_ZONES, None, None),
+        ({"tool": "write_file", "args": {"path": str(ws / "pay.py"), "content": "x"}}, fixed_points.fixed("protected"), "toolu_03Yes", "PostToolUse"),
+        ({"tool": "write_file", "args": {"path": str(ws / "unk.py"), "content": "x"}}, fixed_points.UNKNOWN_ZONES, "toolu_04Unk", "session-end"),
+        ({"tool": "write_file", "args": {"path": str(ws / "ask.py"), "content": "x"}}, fixed_points.fixed("protected"), "toolu_05Ask", None),
     ], seal=True)
 
 
@@ -571,9 +572,9 @@ def _zone_findings(action: Dict[str, Any]) -> List[Dict[str, Any]]:
 def test_a_call_that_changes_nothing_has_no_zone_assessment(tmp_path: Path):
     ws = tmp_path / "ws-reads"
     run_dir = _build_real_run(tmp_path, "reads", [
-        ({"tool": "read_file", "args": {"path": str(ws / "a.py")}}, zones.NO_ZONES, None, None),
-        ({"tool": "read_file", "args": {"path": str(ws / "auth.py")}}, zones.fixed("protected"), None, None),
-        ({"tool": "list_dir", "args": {"path": str(ws)}}, zones.fixed("protected"), None, None),
+        ({"tool": "read_file", "args": {"path": str(ws / "a.py")}}, fixed_points.NO_ZONES, None, None),
+        ({"tool": "read_file", "args": {"path": str(ws / "auth.py")}}, fixed_points.fixed("protected"), None, None),
+        ({"tool": "list_dir", "args": {"path": str(ws)}}, fixed_points.fixed("protected"), None, None),
     ], seal=True)
     bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "reads"))
     for action in bundle["enforcement_log"]["actions"]:
@@ -586,7 +587,7 @@ def test_a_call_that_changes_nothing_has_no_zone_assessment(tmp_path: Path):
 def test_a_change_with_no_zone_declared_is_not_applicable_and_names_no_context_cloud_step(tmp_path: Path):
     ws = tmp_path / "ws-nozone"
     run_dir = _build_real_run(tmp_path, "nozone", [
-        ({"tool": "write_file", "args": {"path": str(ws / "a.py"), "content": "x"}}, zones.NO_ZONES, None, None),
+        ({"tool": "write_file", "args": {"path": str(ws / "a.py"), "content": "x"}}, fixed_points.NO_ZONES, None, None),
     ], seal=True)
     bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "nozone"))
     action = bundle["enforcement_log"]["actions"][0]
@@ -635,7 +636,7 @@ def test_the_exporters_file_change_test_is_the_classifiers(tmp_path: Path):
     # the classifier asks its zone information point about a call exactly when the exporter says the call changes files
     ws = tmp_path / "ws-corpus"
     ws.mkdir()
-    cfg = classifier.Config.for_workspace(ws, zones=zones.fixed("protected"))
+    cfg = classifier.Config.for_workspace(ws, zones=fixed_points.fixed("protected"))
     calls = [
         {"tool": "read_file", "args": {"path": str(ws / "a.py")}},
         {"tool": "list_dir", "args": {"path": str(ws)}},
@@ -666,7 +667,7 @@ def _escalation_run(tmp_path: Path, session: str, extras: Extras) -> Path:
     image = _default_policy_image()
     pol = agent_policy.Policy(image)
     run = Run.open(tmp_path / "runs", session, image)
-    cfg = classifier.Config.for_workspace(ws, zones=zones.fixed("protected"))
+    cfg = classifier.Config.for_workspace(ws, zones=fixed_points.fixed("protected"))
     raw = pol.reading_bytes(classifier.classify({"tool": "write_file", "args": {"path": str(ws / "a.py"), "content": "x"}}, cfg))
     decision = pol.decide(raw)
     assert decision.verdict["target"].startswith("escalate_")
@@ -1152,7 +1153,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
     refused_run = _build_real_run(
         tmp_path,
         "vet-refused",
-        [({"tool": "write_file", "args": {"path": str(tmp_path / "escape.txt"), "content": "x"}}, zones.NO_ZONES, None, None)],
+        [({"tool": "write_file", "args": {"path": str(tmp_path / "escape.txt"), "content": "x"}}, fixed_points.NO_ZONES, None, None)],
         seal=True,
     )
     b_ref = gemara.export_run(refused_run, keys=_keys_of(tmp_path, "vet-refused"))
@@ -1165,7 +1166,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
     allowed_run = _build_real_run(
         tmp_path,
         "vet-allowed",
-        [({"tool": "read_file", "args": {"path": str(tmp_path / "ws-vet-allowed" / "readme.md")}}, zones.NO_ZONES, None, None)],
+        [({"tool": "read_file", "args": {"path": str(tmp_path / "ws-vet-allowed" / "readme.md")}}, fixed_points.NO_ZONES, None, None)],
         seal=True,
     )
     b_allow = gemara.export_run(allowed_run, keys=_keys_of(tmp_path, "vet-allowed"))
@@ -1179,7 +1180,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         "vet-approved",
         [(
             {"tool": "write_file", "args": {"path": str(tmp_path / "ws-vet-approved" / "auth.py"), "content": "x"}},
-            zones.fixed("protected"),
+            fixed_points.fixed("protected"),
             "toolu_01OwnerYes",
             "PostToolUse",
         )],
@@ -1197,7 +1198,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         "vet-unknown",
         [(
             {"tool": "write_file", "args": {"path": str(tmp_path / "ws-vet-unknown" / "billing.py"), "content": "x"}},
-            zones.UNKNOWN_ZONES,
+            fixed_points.UNKNOWN_ZONES,
             "toolu_01UnknownZone",
             "session-end",
         )],
@@ -1214,10 +1215,10 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         tmp_path,
         "vet-combined",
         [
-            ({"tool": "write_file", "args": {"path": str(tmp_path / "outside2.txt"), "content": "x"}}, zones.NO_ZONES, None, None),
-            ({"tool": "read_file", "args": {"path": str(tmp_path / "ws-vet-combined" / "ok.py")}}, zones.NO_ZONES, None, None),
-            ({"tool": "write_file", "args": {"path": str(tmp_path / "ws-vet-combined" / "pay.py"), "content": "x"}}, zones.fixed("protected"), "toolu_03Yes", "PostToolUse"),
-            ({"tool": "write_file", "args": {"path": str(tmp_path / "ws-vet-combined" / "unk.py"), "content": "x"}}, zones.UNKNOWN_ZONES, "toolu_04Unk", "session-end"),
+            ({"tool": "write_file", "args": {"path": str(tmp_path / "outside2.txt"), "content": "x"}}, fixed_points.NO_ZONES, None, None),
+            ({"tool": "read_file", "args": {"path": str(tmp_path / "ws-vet-combined" / "ok.py")}}, fixed_points.NO_ZONES, None, None),
+            ({"tool": "write_file", "args": {"path": str(tmp_path / "ws-vet-combined" / "pay.py"), "content": "x"}}, fixed_points.fixed("protected"), "toolu_03Yes", "PostToolUse"),
+            ({"tool": "write_file", "args": {"path": str(tmp_path / "ws-vet-combined" / "unk.py"), "content": "x"}}, fixed_points.UNKNOWN_ZONES, "toolu_04Unk", "session-end"),
         ],
         seal=True,
     )
@@ -1234,7 +1235,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
     nozone_run = _build_real_run(
         tmp_path,
         "vet-nozone",
-        [({"tool": "write_file", "args": {"path": str(tmp_path / "ws-vet-nozone" / "a.py"), "content": "x"}}, zones.NO_ZONES, None, None)],
+        [({"tool": "write_file", "args": {"path": str(tmp_path / "ws-vet-nozone" / "a.py"), "content": "x"}}, fixed_points.NO_ZONES, None, None)],
         seal=True,
     )
     b_nozone = gemara.export_run(nozone_run, keys=_keys_of(tmp_path, "vet-nozone"))

@@ -23,7 +23,7 @@ capability is switched on only if some allowed reading needs it:
 Nothing here decides a reading itself: the allow set is the set of readings the reference decides `allow`.
 
 The domain walk is the kernel's (prismpath/kernel/domain.py), bound here to the agent's reading domain
-(`AGENT_DOMAIN`). `prismpath agent rules` uses the same walk for its unreachable finding, with the same domains and the
+(`fields.AGENT_DOMAIN`). `prismpath agent rules` uses the same walk for its unreachable finding, with the same domains and the
 same constant for a field no rule reads, and a bool field such as `path_control` needs no entry in the domain because
 a bool is enumerated by its definition, not by name.
 
@@ -54,6 +54,7 @@ import itertools
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from prismpath.agent.fields import AGENT_DOMAIN, KNOWN_CATEGORIES, REQUIRED_FIELDS, agent_domain
 from prismpath.kernel import canon2
 from prismpath.kernel import domain as _kernel_domain
 from prismpath.kernel.decision import kind_of  # noqa: F401 - the kind `Policy.decide` gives a reading, for the widening walk
@@ -69,60 +70,6 @@ WORKSPACE = "workspace"        # the role of the one read write path; the runner
 MAX_PROCESSES = 64
 TIMEOUT_S = 30                 # the harness's limit for one call (integrations/governed_harness/sandbox.py)
 
-# The agent's reading domain: the values each classifier field takes (the field list at the top of
-# prismpath/agent/classifier.py) and the two session fields (prismpath/agent/session_state.py). The agent kind registers
-# it (prismpath/agent/dist_kind.py), and the trust path asks the kind registry for it.
-AGENT_DOMAIN = ReadingDomain(
-    name="agent",
-    categories={
-        "tool": ("list_dir", "read_file", "write_file", "delete_path", "run_command", "git", "connect", "unknown"),
-        "path_scope": ("none", "workspace", "outside", "unknown"),
-        "command_class": ("none", "read_only", "mutating", "network", "git", "unknown"),
-        "git_op": ("none", "local_read", "local_write", "mutating", "push", "network", "unknown"),
-        "remote_class": ("none", "allowed", "other"),
-        "net_dest": ("none", "model_api", "allowed_host", "other", "unknown"),
-        "proc_class": ("none", "single", "tree", "unknown"),
-        "zone_reach": ("none", "protected", "unknown"),
-        "zone_contract": ("none", "breaks", "unknown"),
-        "zone_hold": ("none", "linked"),
-        "session_protected_changes": ("none", "some"),
-        "session_shell_runs": ("none", "few", "many"),
-    },
-    # What the classifier never produces: a `net_dest` other than none only for a `connect`, a `proc_class` other than
-    # none only for a `run_command`, a `zone_reach` or `zone_contract` other than none only for a file tool, a
-    # `run_command` or `git`. A group of values is skipped only when it holds no empty value and its gate group holds none of
-    # the gate values, so a policy whose rules cannot tell the gate values apart is still walked whole. Without this
-    # the four fields multiply the walk by their classes.
-    unproduced=(("net_dest", "none", "tool", ("connect",)), ("proc_class", "none", "tool", ("run_command",)),
-                ("zone_reach", "none", "tool", ("write_file", "delete_path", "run_command", "git")),
-                ("zone_contract", "none", "tool", ("write_file", "delete_path", "run_command", "git"))),
-    name_field="zone_name",
-    name_max=512,
-    defaults={"session_protected_changes": "some", "session_shell_runs": "many"},
-)
-KNOWN_CATEGORIES = AGENT_DOMAIN.categories
-
-
-def agent_domain(information_points=()) -> ReadingDomain:
-    """The agent's reading domain with the evidence fields of the information points named: the classifier's fields,
-    and the fields each information point declares (`prismpath.information.catalog`), a category with its values and every one with
-    its restrictive value as the default a reading that lacks it is given. With no information point it is `AGENT_DOMAIN` itself.
-    ValueError for a name that is no information point."""
-    names = tuple(information_points)
-    if not names:
-        return AGENT_DOMAIN
-    from dataclasses import replace
-    from prismpath.information import catalog
-    found = catalog.fields_of(names)
-    from prismpath.agent import fields as _agent_fields
-    clash = sorted(set(found) & (set(AGENT_DOMAIN.categories) | set(AGENT_DOMAIN.defaults)
-                                 | set(_agent_fields.by_name())))
-    if clash:
-        raise ValueError(f"the evidence field {clash[0]} is also a field of the classifier")
-    categories = {**AGENT_DOMAIN.categories, **{n: f.values for n, f in found.items() if f.kind == "category"}}
-    defaults = {**AGENT_DOMAIN.defaults, **{n: f.restrictive for n, f in found.items()}}
-    return replace(AGENT_DOMAIN, name="agent+" + "+".join(sorted(names)), categories=categories, defaults=defaults)
-REQUIRED_FIELDS = ("path_scope", "command_class", "git_op")
 # What the classifier never produces, so the walk does not decide it (`ReadingDomain.unproduced`)
 CLASSIFIER_ONLY = AGENT_DOMAIN.unproduced
 OUTSIDE_SCOPES = ("outside", "unknown", None)

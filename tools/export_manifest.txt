@@ -411,6 +411,7 @@ prismpath/information/catalog.py
 prismpath/information/contextcloud.py
 prismpath/information/contracts.py
 prismpath/information/editreach.py
+prismpath/information/fixed.py
 prismpath/information/indexstatement.py
 prismpath/information/parsefacts.py
 prismpath/information/projecttests.py
@@ -1067,6 +1068,7 @@ prismpath/tests/test_queue_event.py
 prismpath/tests/test_reach_conformance.py
 prismpath/tests/test_read_only_runs.py
 prismpath/tests/test_reading_fields.py
+prismpath/tests/test_reading_preconditions.py
 prismpath/tests/test_receipt_vectors.py
 prismpath/tests/test_refactor_golden.py
 prismpath/tests/test_regulatory_mapping.py

@@ -7,7 +7,8 @@ reaches a zone, or whose reach is not known, and leaves a change that does not a
 The rule protects the resource, whatever the worker that changes it is.
 
 Where the fact comes from. The classifier asks an INFORMATION POINT, an object with `reach(raw_path, config)` that
-answers `none`, `protected` or `unknown` for one path. Three points exist.
+answers `none`, `protected` or `unknown` for one path. Three points exist. The two fixed ones are in
+prismpath/information/fixed.py, with the information points that read a real answer.
 
   NO_ZONES       the owner declared no zone: nothing is protected, so every path is `none` (the default of
                  `Config.for_workspace`, and what the hook installs when `zones.json` does not exist)
@@ -92,13 +93,13 @@ import stat
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Mapping, Optional
 
 from prismpath.information import contextcloud
 from prismpath.information import contracts as contract_rules
 from prismpath.information.contextcloud import (CACHE_FILE, DEFAULT_BUDGET_S, clean_env, contextcloud_executable,
                                                 control_paths_of, program_argv)
-from prismpath.ports.information import Change, Evidence
+from prismpath.information.fixed import NO_ZONES, FixedInformationPoint, unusable
 
 ZONE_FORMAT = "prismpath.zones/1"
 ATTESTATION_FORMAT = "prismpath.zones.attestation/1"
@@ -107,74 +108,10 @@ ZONES_FILE = "zones.json"
 ATTESTATION_FILE = "zones.attestation.json"
 MAX_NAMES = 10000
 MAX_NAME = 512
-ANSWERS = ("none", "protected", "unknown")
 
 
 class ZoneError(Exception):
     """A zone file that cannot be made, read or trusted."""
-
-
-class _Fixed:
-    name = "fixed"
-    fields = {"zone_reach": ANSWERS, "zone_contract": contextcloud.ZONE_CONTRACT, "cc_certainty": contextcloud.CC_CERTAINTY,
-              "cc_engine_agreement": contextcloud.CC_ENGINE_AGREEMENT,
-              "cc_engine_disagreement": contextcloud.CC_ENGINE_DISAGREEMENT}
-    restrictive = {"zone_reach": "unknown", "zone_contract": "unknown", "cc_certainty": "unknown",
-                   "cc_engine_agreement": 0, "cc_engine_disagreement": contextcloud.MAX_ENGINES}
-    control_paths: Tuple[str, ...] = ()
-
-    def __init__(self, answer: str, why: str):
-        """`cc_certainty` is `none` and `cc_engine_disagreement` is 0 exactly when the answer is `none` (an information point with
-        no zone to reach), and `unknown` / 63 for every other fixed answer, since a fixed point has no Context Cloud
-        answer to report."""
-        self.answer, self.why = answer, why
-        self.certainty = "none" if answer == "none" else "unknown"
-        self.disagreement = 0 if answer == "none" else contextcloud.MAX_ENGINES
-
-    def reach(self, raw: str, config: Any = None) -> str:
-        return self.answer
-
-    def reach_names(self, raw: str, config: Any = None) -> Tuple[str, frozenset]:
-        """`reach` and the protected names the path reaches, none known for a fixed answer."""
-        return self.answer, frozenset()
-
-    def protected_files(self) -> Tuple[Optional[frozenset], str]:
-        """No zone declared protects no file. Any other fixed answer cannot name the files it protects, so the set is
-        not known (None) and the reason is the point's own."""
-        return (frozenset(), "") if self.answer == "none" else (None, self.why)
-
-    def contract_of(self, raw: str) -> str:
-        """`zone_contract`: a fixed answer holds no contract statement (`none`), and a zone file that cannot be used
-        cannot say which statements hold (`unknown`)."""
-        return "unknown" if self.answer == "unknown" else "none"
-
-    def facts(self, change: Change, budget_s: float) -> Evidence:
-        return Evidence({"zone_reach": self.answer, "zone_contract": self.contract_of(change.raw_path),
-                         "cc_certainty": self.certainty, "cc_engine_agreement": 0,
-                         "cc_engine_disagreement": self.disagreement},
-                        frozenset(), self.why, {})
-
-    def __repr__(self) -> str:
-        return f"<zones {self.answer}: {self.why}>"
-
-
-NO_ZONES = _Fixed("none", "no zone is declared")
-UNKNOWN_ZONES = _Fixed("unknown", "no information point")
-
-
-def fixed(answer: str) -> "_Fixed":
-    """An information point that answers `answer` for every path (for tests and the recorded inputs)."""
-    if answer not in ANSWERS:
-        raise ZoneError(f"{answer!r} is not one of {ANSWERS}")
-    return _Fixed(answer, "a fixed answer")
-
-
-def unusable(why: str, control_paths: Sequence[str] = ()) -> "_Fixed":
-    """The information point of a declared zone file that cannot be used: it says `unknown` for every path. `control_paths` are
-    those of the verified zone document, if there was one, which stay control paths whether the information point works or not."""
-    information_point = _Fixed("unknown", why)
-    information_point.control_paths = tuple(control_paths)
-    return information_point
 
 
 # ------------------------------------------------------------------------------------------------ the zone file
@@ -493,7 +430,7 @@ def status(home: Path, policy_image: bytes, workspace: Path, env: Optional[Mappi
     zone_information_point = information_point(home, policy_image, workspace, env)
     if zone_information_point is NO_ZONES:
         return {"declared": False, "point": "none", "detail": "no zone file: nothing is protected"}
-    if isinstance(zone_information_point, _Fixed):
+    if isinstance(zone_information_point, FixedInformationPoint):
         return {"declared": True, "point": "unknown", "detail": zone_information_point.why}
     out = {"declared": True, "point": "contextcloud", "protected": zone_information_point.protected, "index": str(zone_information_point.index),
            "executable": zone_information_point.exe, "control_paths": list(zone_information_point.control_paths),

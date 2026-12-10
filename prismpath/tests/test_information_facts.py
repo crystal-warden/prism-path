@@ -367,14 +367,14 @@ def test_a_value_outside_a_information_points_field_is_out_of_domain_on_its_rule
 
 
 def test_the_domain_is_the_classifiers_plus_the_fields_of_the_information_points_named():
-    assert profile.agent_domain() is profile.AGENT_DOMAIN
-    domain = profile.agent_domain(("parse", "tests"))
+    assert agent_fields.agent_domain() is agent_fields.AGENT_DOMAIN
+    domain = agent_fields.agent_domain(("parse", "tests"))
     assert domain.categories["edit_kind"] == ("comment", "docstring", "annotation", "code")
     assert domain.categories["tests_pass"] == ("true", "false", "not_run") and "behaviour_preserving" not in domain.categories
-    assert domain.defaults == {**profile.AGENT_DOMAIN.defaults, "edit_kind": "code", "behaviour_preserving": False,
+    assert domain.defaults == {**agent_fields.AGENT_DOMAIN.defaults, "edit_kind": "code", "behaviour_preserving": False,
                                "tests_pass": "false"}
-    assert "tests_pass" not in profile.AGENT_DOMAIN.categories and "edit_kind" not in profile.AGENT_DOMAIN.defaults
-    assert domain.categories["tool"] == profile.AGENT_DOMAIN.categories["tool"]
+    assert "tests_pass" not in agent_fields.AGENT_DOMAIN.categories and "edit_kind" not in agent_fields.AGENT_DOMAIN.defaults
+    assert domain.categories["tool"] == agent_fields.AGENT_DOMAIN.categories["tool"]
 
 
 def test_a_reading_that_lacks_an_evidence_field_is_given_its_restrictive_value():
@@ -396,7 +396,7 @@ def test_a_policy_with_no_evidence_field_loads_and_compiles_as_it_always_did():
     text = _source("", '-> allow: when tool == "read_file"\n')
     assert _found(text) == [] == _found(text, ("parse",))
     compiled = ps.compile_full(text)
-    assert agent_policy.Policy(compiled.image).domain is profile.AGENT_DOMAIN
+    assert agent_policy.Policy(compiled.image).domain is agent_fields.AGENT_DOMAIN
 
 
 def test_the_compile_command_names_no_information_point_and_a_manifest_is_where_one_is_named(tmp_path, capsys):
@@ -631,7 +631,7 @@ def test_an_evidence_field_named_like_a_classifier_bool_or_int_is_a_clash(monkey
     fake = catalog.EvidenceField("path_control", "parse", "bool", (False, True), False)
     monkeypatch.setattr(catalog, "fields_of", lambda names: {"path_control": fake})
     with pytest.raises(ValueError, match="also a field of the classifier"):
-        profile.agent_domain(("parse",))
+        agent_fields.agent_domain(("parse",))
 
 
 # ------------------------------------------------------ the Context Cloud information point's three fields (certainty, A6)
@@ -662,13 +662,13 @@ def test_the_engine_agreement_must_be_declared_over_the_information_points_range
 
 
 def test_the_certainty_fields_are_in_the_domain_with_their_restrictive_defaults():
-    domain = profile.agent_domain(("contextcloud",))
+    domain = agent_fields.agent_domain(("contextcloud",))
     assert domain.categories["cc_certainty"] == ("none", "likely", "certain", "unknown")
     assert "cc_engine_agreement" not in domain.categories                       # an int is declared by the source
     assert "cc_engine_disagreement" not in domain.categories
     assert domain.defaults["cc_certainty"] == "unknown" and domain.defaults["cc_engine_agreement"] == 0
     assert domain.defaults["cc_engine_disagreement"] == 63
-    assert "zone_reach" in profile.AGENT_DOMAIN.categories and "cc_certainty" not in profile.AGENT_DOMAIN.categories
+    assert "zone_reach" in agent_fields.AGENT_DOMAIN.categories and "cc_certainty" not in agent_fields.AGENT_DOMAIN.categories
 
 
 def test_a_policy_reads_the_certainty_fields_and_a_reading_without_them_reads_the_restrictive_values():

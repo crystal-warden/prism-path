@@ -41,7 +41,7 @@ HERE = Path(__file__).resolve().parent
 
 from prismpath.kernel import decision  # noqa: E402
 from prismpath.kernel.decision import Decision, OutsideDomain, kind_of, target_decision  # noqa: E402,F401
-from prismpath.agent.profile import AGENT_DOMAIN, agent_domain  # noqa: E402,F401
+from prismpath.agent.fields import AGENT_DOMAIN, agent_domain  # noqa: E402,F401
 
 POLICY_PATH = HERE / "policy" / "agent_rules.core.json"
 SOURCE_PATH = HERE / "policy" / "agent_rules.rules.md"   # the readable rules the image compiles from
@@ -349,7 +349,7 @@ class Policy(decision.Policy):
     session fields when the policy reads the session's history)."""
 
     def __init__(self, image: bytes, information_points=()):
-        """`points` are the names of the information points the policy is built with (`profile.agent_domain`); none for
+        """`points` are the names of the information points the policy is built with (`fields.agent_domain`); none for
         a policy that reads the classifier's fields only."""
         super().__init__(image, agent_domain(information_points))
         from prismpath.information import catalog

@@ -14,6 +14,7 @@ pytest.importorskip("cryptography")
 
 from prismpath import canon  # noqa: E402
 from prismpath.agent import commands, profile  # noqa: E402
+from prismpath.agent import fields as agent_fields
 from prismpath.distribution import envelope as env  # noqa: E402
 from prismpath.distribution import install, kinds, manifest_cli, seal as sealing, state_record  # noqa: E402
 from prismpath.distribution.controller import Controller  # noqa: E402
@@ -140,7 +141,7 @@ def test_case_322_a_reader_of_an_agent_home_holds_the_record_to_the_domain_too(t
     pairs = enforcement_point.install_set(FALLBACK, {"policy.core": core, "egress.hosts": HOSTS}, 1, widens=True)
     assert enforcement_point.send(pairs)[-1].event == "install-widened"
     assert read_committed_release(str(enforcement_point.state_dir), "agent", NOW).basis == "fallback"
-    monkeypatch.setitem(profile.KNOWN_CATEGORIES, "colour", ("red", "unknown"))
+    monkeypatch.setitem(agent_fields.KNOWN_CATEGORIES, "colour", ("red", "unknown"))
     with pytest.raises(Refused):
         read_committed_release(str(enforcement_point.state_dir), "agent", NOW)
     assert ("refused", "dist:install-lost") in _drained(enforcement_point, _reopen(enforcement_point))
@@ -180,7 +181,7 @@ def test_case_323_an_agent_pep_checks_a_policy_in_the_domain_its_kind_builds(tmp
     assert _read(enforcement_point, enforcement_point.stage(OUTSIDE_INFORMATION_POINT_DOMAIN, 2)).cause == "policy:out-of-domain"
     from prismpath.kernel.decision import Policy
     for body in (CC_IMAGE, OUTSIDE_INFORMATION_POINT_DOMAIN):
-        Policy(body, profile.AGENT_DOMAIN)               # today's check of every kind, which let both through
+        Policy(body, agent_fields.AGENT_DOMAIN)               # today's check of every kind, which let both through
 
 
 def test_case_323_a_gateway_pep_checks_a_policy_in_the_classes_its_reading_gives(tmp_path, monkeypatch):
@@ -387,7 +388,7 @@ def test_case_322_the_agent_hook_and_proxies_ask_no_floor_of_another_domain(tmp_
     assert agent_home.floor_image(home_dir) == floor and agent_home.floor_hosts(home_dir) == ("floor.example.com",)
     assert agent_home.ask_floor(home_dir, {"reading": reading}) is not None
     written = receipts.read_bytes().count(b"\n")
-    monkeypatch.setitem(profile.KNOWN_CATEGORIES, "colour", ("red", "unknown"))
+    monkeypatch.setitem(agent_fields.KNOWN_CATEGORIES, "colour", ("red", "unknown"))
     assert ("refused", "dist:install-lost") in _drained(enforcement_point, _reopen(enforcement_point))
     request["session_id"] = "s2"
     assert commands.hook(json.dumps(request).encode(), environ)["hookSpecificOutput"]["permissionDecision"] != "allow"

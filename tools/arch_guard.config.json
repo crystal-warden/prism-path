@@ -322,6 +322,7 @@
       "information/contextcloud.py",
       "information/contracts.py",
       "information/editreach.py",
+      "information/fixed.py",
       "information/indexstatement.py",
       "information/parsefacts.py",
       "information/projecttests.py",
