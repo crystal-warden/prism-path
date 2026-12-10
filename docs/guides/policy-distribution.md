@@ -318,7 +318,8 @@ does not keep an allowed call from Clear, since Gemara holds a Clear action to c
 Passed only when the journal line records how many questions the zone information point put to Context Cloud. A floor receipt
 names the zone its rule matched and carries no `zone_reach`, so the export carries the zone's name and never adds a
 `zone_reach` value. The limit the zone information point has stays in the export too. A local git command that rewrites files,
-such as `git stash pop`, is not a call the zone information point is asked about, so it has no zone assessment.
+such as `git stash pop`, counts as a call that changes files, so when its reading carries zone fields it gets a zone
+assessment the way a write does.
 
 An escalation is Undetermined when a person may still answer it and no answer is recorded, which is the case at the
 agent's hook. The gateway and the MCP proxy ask no person. Each answers an escalated request by refusing to forward
