@@ -223,6 +223,13 @@ inductive ZoneContract where
   | none | breaks | unknown
   deriving DecidableEq, Repr, Inhabited
 
+/-- Whether a shell command the hook rewrites runs while a file the owner's zone protects is a link the per call
+sandbox cannot hold read only by its path (`zone_hold`). The hook sets `linked` from the disk after the classifier
+read the call, so the classifier itself gives every reading `none`. -/
+inductive ZoneHold where
+  | none | linked
+  deriving DecidableEq, Repr, Inhabited
+
 /-- One reading. `classifier_version` is the constant `CLASSIFIER_VERSION` and is written by `Reading.json`. -/
 structure Reading where
   tool : Tool := .unknown
@@ -240,6 +247,7 @@ structure Reading where
   procClass : ProcClass := .none
   zoneReach : Zone := .none
   zoneContract : ZoneContract := .none
+  zoneHold : ZoneHold := .none
   deriving DecidableEq, Repr, Inhabited
 
 /-- The unknown reading (`classifier.unknown_reading`): it routes to `agent:unclassifiable`. -/
@@ -268,6 +276,8 @@ def Zone.name : Zone → String
   | .none => "none" | .protectedZ => "protected" | .unknown => "unknown"
 def ZoneContract.name : ZoneContract → String
   | .none => "none" | .breaks => "breaks" | .unknown => "unknown"
+def ZoneHold.name : ZoneHold → String
+  | .none => "none" | .linked => "linked"
 def ProcClass.name : ProcClass → String
   | .none => "none" | .single => "single" | .tree => "tree" | .unknown => "unknown"
 
@@ -289,6 +299,7 @@ def Reading.members (r : Reading) : List (String × J) :=
    ("remote_class", .str r.remoteClass.name),
    ("tool", .str r.tool.name),
    ("zone_contract", .str r.zoneContract.name),
+   ("zone_hold", .str r.zoneHold.name),
    ("zone_reach", .str r.zoneReach.name)]
 
 def Reading.json (r : Reading) : J := .obj r.members

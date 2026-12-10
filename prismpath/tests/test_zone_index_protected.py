@@ -17,7 +17,7 @@ from prismpath.agent.profile import Profile
 from prismpath.agent.sandbox_exec import SandboxUnavailable
 from prismpath.tests.test_zones import Touching, _reach
 
-# the stand-in's answer, `no` either way (a point reads a change to every line of a file the test hands no text for)
+# the stand-in's answer, `no` either way (an information point reads a change to every line of a file the test hands no text for)
 ANSWER_NO = ("import json, sys\n"
              "rev = {'direction': 'reverse', 'unknown_named': 0, 'unknown_unnamed': 0, 'value_calls_in_reach': 0,"
              " 'unknown_call_names': []}\n"
@@ -90,11 +90,11 @@ class Project:
         record = {"path": os.path.realpath(exe or self.exe), "package": str(package or self.pkg)}
         return zones.zone_document(["pkg.secure.check"], self.root, index or self.index, image, program=record)
 
-    def point(self, image=b"image", index=None):
+    def information_point(self, image=b"image", index=None):
         return Touching(self.doc(index, image), self.home, str(self.exe), budget_s=5.0)
 
-    def config(self, point):
-        return classifier.Config.for_workspace(self.root, zones=point)
+    def config(self, information_point):
+        return classifier.Config.for_workspace(self.root, zones=information_point)
 
 
 @pytest.fixture()
@@ -113,7 +113,7 @@ def _decide(project, tool, tool_input):
     hook = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": tool_input,
             "cwd": str(project.root)}
     result = claude_code.evaluate(hook, {"CLAUDE_PROJECT_DIR": str(project.root)}, policy,
-                                  zones=project.point(policy.image), session=session_state.FRESH)
+                                  zones=project.information_point(policy.image), session=session_state.FRESH)
     return result
 
 
@@ -145,14 +145,14 @@ def test_a_hard_link_to_the_index_is_a_control_path_too(project, tmp_path):
     link = project.root / "pkg" / "alias.sqlite"
     os.link(project.index, link)
     reading = classifier.classify({"tool": "write_file", "args": {"path": "pkg/alias.sqlite", "content": "x"}},
-                                  project.config(project.point()))
+                                  project.config(project.information_point()))
     assert reading["path_control"] is True
 
 
 def test_the_control_paths_are_the_index_directory_or_the_files_when_the_index_is_in_the_root(project):
-    assert project.point().control_paths == (str(project.root / ".contextcloud") + "/",)
+    assert project.information_point().control_paths == (str(project.root / ".contextcloud") + "/",)
     root_index = project.root / "index.sqlite"
-    assert project.point(index=root_index).control_paths == (str(root_index), str(root_index) + "-wal", str(root_index) + "-shm")
+    assert project.information_point(index=root_index).control_paths == (str(root_index), str(root_index) + "-wal", str(root_index) + "-shm")
 
 
 # ------------------------------------------------------------------------------------------------ the sandboxes
@@ -171,13 +171,13 @@ def test_a_sandboxed_command_cannot_change_the_zone_index(project, backend, mark
     if mark.args[0]:
         pytest.skip(mark.kwargs["reason"])
     original = project.index.read_bytes()
-    point = project.point()
+    information_point = project.information_point()
     if backend == "bwrap":
         done = sandbox_exec.run_backend("bwrap", ATTACK, project.root, Profile(timeout_s=60), stdin=b"",
-                                        mount=str(project.root), control_paths=point.control_paths)
+                                        mount=str(project.root), control_paths=information_point.control_paths)
     else:
         done = sandbox_exec.run_landlock(ATTACK, project.root, Profile(timeout_s=60), stdin=b"",
-                                         control_paths=point.control_paths)
+                                         control_paths=information_point.control_paths)
     assert done.backend == backend, done.stderr
     _untouched(project, original)
 
@@ -197,7 +197,7 @@ def test_the_same_command_changes_the_index_when_it_is_not_a_control_path(projec
 def test_the_hook_passes_the_zone_index_to_the_runner(project):
     profile = Profile()
     command = sandbox_hook.rewrite_command("true", str(project.root), str(project.root), profile,
-                                           control_paths=project.point().control_paths)
+                                           control_paths=project.information_point().control_paths)
     assert f"--control-path {project.root}/.contextcloud" in command
 
 
@@ -220,46 +220,46 @@ def _no_sandbox(monkeypatch):
 
 
 def test_an_index_in_a_direct_subdirectory_of_the_project_is_trusted_where_the_sandbox_confines_the_agent(project):
-    point = project.point()
-    assert point.why == ""
-    assert _reach(point, "pkg/caller.py", project.config(point)) == "none"
+    information_point = project.information_point()
+    assert information_point.why == ""
+    assert _reach(information_point, "pkg/caller.py", project.config(information_point)) == "none"
 
 
 def test_a_forged_index_that_claims_no_reach_reads_unknown_when_the_agent_could_have_written_it(project, monkeypatch):
     _no_sandbox(monkeypatch)                                           # no per call sandbox: only the file's owner and mode decide
-    point = project.point()
-    assert "owns or can write" in point.why
+    information_point = project.information_point()
+    assert "owns or can write" in information_point.why
     for rel in ("pkg/caller.py", "pkg/secure.py"):
-        assert point.reach(rel, project.config(point)) == "unknown"
+        assert information_point.reach(rel, project.config(information_point)) == "unknown"
 
 
 def test_an_index_the_agents_user_owns_is_untrusted_even_when_read_only(project, monkeypatch):
     _no_sandbox(monkeypatch)
     project.index.chmod(0o444)
     (project.root / ".contextcloud").chmod(0o555)                      # the owner can chmod it back
-    point = project.point()
-    assert "owns or can write" in point.why and point.reach("pkg/caller.py", project.config(point)) == "unknown"
+    information_point = project.information_point()
+    assert "owns or can write" in information_point.why and information_point.reach("pkg/caller.py", project.config(information_point)) == "unknown"
 
 
 def test_the_same_index_owned_by_another_user_and_read_only_is_trusted_without_a_sandbox(project, monkeypatch, other_user):
     _no_sandbox(monkeypatch)
     project.index.chmod(0o444)
     (project.root / ".contextcloud").chmod(0o555)
-    point = project.point()
-    assert point.why == ""
-    assert _reach(point, "pkg/caller.py", project.config(point)) == "none"
+    information_point = project.information_point()
+    assert information_point.why == ""
+    assert _reach(information_point, "pkg/caller.py", project.config(information_point)) == "none"
 
 
 def test_a_writable_sibling_or_directory_alone_makes_the_index_untrusted(project, monkeypatch, other_user):
     _no_sandbox(monkeypatch)
     project.index.chmod(0o444)
-    assert project.point().why                                          # the directory is still writable
+    assert project.information_point().why                                          # the directory is still writable
     (project.root / ".contextcloud").chmod(0o555)
-    assert project.point().why == ""
+    assert project.information_point().why == ""
     (project.root / ".contextcloud").chmod(0o755)
     (project.root / ".contextcloud" / "index.sqlite-wal").write_text("")
     (project.root / ".contextcloud").chmod(0o555)
-    assert project.point().why                                          # a writable -wal file
+    assert project.information_point().why                                          # a writable -wal file
 
 
 def _outside(project, tmp_path):
@@ -272,8 +272,8 @@ def _outside(project, tmp_path):
 
 def test_an_index_outside_the_project_is_trusted_under_the_sandbox_and_not_when_the_profile_writes_the_host(project, tmp_path, other_user):
     outside, target = _outside(project, tmp_path)
-    point = project.point(index=target)
-    assert point.why == "" and _reach(point, "pkg/caller.py", project.config(point)) == "none"
+    information_point = project.information_point(index=target)
+    assert information_point.why == "" and _reach(information_point, "pkg/caller.py", project.config(information_point)) == "none"
     doc = project.doc(target)
     writes_host = Touching(doc, project.home, str(project.exe), host_write=True)
     assert "owns or can write" in writes_host.why and writes_host.reach("pkg/caller.py", project.config(writes_host)) == "unknown"
@@ -286,20 +286,20 @@ def test_an_index_outside_the_project_is_trusted_under_the_sandbox_and_not_when_
 def test_an_index_outside_the_project_is_untrusted_without_a_sandbox_unless_read_only(project, tmp_path, monkeypatch, other_user):
     _no_sandbox(monkeypatch)
     outside, target = _outside(project, tmp_path)
-    assert "owns or can write" in project.point(index=target).why
+    assert "owns or can write" in project.information_point(index=target).why
     target.chmod(0o444)
     outside.chmod(0o555)
-    assert project.point(index=target).why == ""
+    assert project.information_point(index=target).why == ""
 
 
 def test_an_index_directly_in_the_project_root_is_trusted_by_permissions_only(project, other_user):
     root_index = project.root / "index.sqlite"
     root_index.write_bytes(project.index.read_bytes())
-    assert "owns or can write" in project.point(index=root_index).why     # the sandbox cannot protect the root directory
+    assert "owns or can write" in project.information_point(index=root_index).why     # the sandbox cannot protect the root directory
     root_index.chmod(0o444)
     project.root.chmod(0o555)
     try:
-        assert project.point(index=root_index).why == ""
+        assert project.information_point(index=root_index).why == ""
     finally:
         project.root.chmod(0o755)
 
@@ -312,8 +312,8 @@ def test_an_index_path_that_goes_through_a_link_is_not_trusted(project, tmp_path
     link.symlink_to(real)
     doc = project.doc(real / "index.sqlite")
     doc["index"] = str(link / "index.sqlite")                        # the signed document names a path through a link
-    point = Touching(doc, project.home, str(project.exe))
-    assert "link" in point.why and point.reach("pkg/caller.py", project.config(point)) == "unknown"
+    information_point = Touching(doc, project.home, str(project.exe))
+    assert "link" in information_point.why and information_point.reach("pkg/caller.py", project.config(information_point)) == "unknown"
 
 
 # ------------------------------------------------------------------------------------------------ the review's seven fixes
@@ -329,7 +329,7 @@ def _signed_world(project, tmp_path):
     return home, image
 
 
-def test_1_an_unusable_point_keeps_the_control_paths_of_the_signed_document(project, tmp_path):
+def test_1_an_unusable_information_point_keeps_the_control_paths_of_the_signed_document(project, tmp_path):
     home, image = _signed_world(project, tmp_path)
     no_program = zones.information_point(home, image, project.root, {"PATH": ""})
     assert no_program.answer == "unknown" and no_program.control_paths == (str(project.root / ".contextcloud") + "/",)
@@ -370,9 +370,9 @@ def test_2_a_deeper_index_directory_is_not_trusted_by_the_sandbox(project, monke
     deep = project.root / "a" / "b" / ".cc"
     deep.mkdir(parents=True)
     (deep / "index.sqlite").write_bytes(project.index.read_bytes())
-    point = project.point(index=deep / "index.sqlite")
-    assert "owns or can write" in point.why                            # the parent a/b can be renamed under bwrap
-    assert point.reach("pkg/caller.py", project.config(point)) == "unknown"
+    information_point = project.information_point(index=deep / "index.sqlite")
+    assert "owns or can write" in information_point.why                            # the parent a/b can be renamed under bwrap
+    assert information_point.reach("pkg/caller.py", project.config(information_point)) == "unknown"
 
 
 @pytest.mark.skipif(not _bwrap_ok(), reason="bwrap cannot start here")
@@ -390,20 +390,20 @@ def test_2_under_bwrap_a_nested_index_directory_is_held_so_it_cannot_be_swapped(
 
 def test_3_an_index_with_another_hard_link_is_untrusted(project):
     os.link(project.index, project.root / "pkg" / "alias.sqlite")
-    point = project.point()
-    assert "one link" in point.why and point.reach("pkg/caller.py", project.config(point)) == "unknown"
+    information_point = project.information_point()
+    assert "one link" in information_point.why and information_point.reach("pkg/caller.py", project.config(information_point)) == "unknown"
 
 
 def test_3_an_existing_wal_with_another_hard_link_is_untrusted(project):
     (project.root / ".contextcloud" / "index.sqlite-wal").write_text("")
     os.link(project.root / ".contextcloud" / "index.sqlite-wal", project.root / "pkg" / "w")
-    assert "one link" in project.point().why
+    assert "one link" in project.information_point().why
 
 
 def test_4_under_host_write_an_inner_directory_is_not_trusted_and_the_cache_is_not_read(project, other_user):
     doc = project.doc()
-    point = Touching(doc, project.home, str(project.exe), host_write=True)
-    assert "owns or can write" in point.why and point.reach("pkg/caller.py", project.config(point)) == "unknown"
+    information_point = Touching(doc, project.home, str(project.exe), host_write=True)
+    assert "owns or can write" in information_point.why and information_point.reach("pkg/caller.py", project.config(information_point)) == "unknown"
     trusted = Touching(doc, project.home, str(project.exe))
     assert _reach(trusted, "pkg/caller.py", project.config(trusted)) == "none"        # filled the cache
     assert any(project.home.glob(zones.CACHE_FILE))
@@ -418,9 +418,9 @@ def test_5_the_owner_of_a_read_only_index_is_not_trusted_but_another_owner_is(pr
     _no_sandbox(monkeypatch)
     project.index.chmod(0o444)
     (project.root / ".contextcloud").chmod(0o555)
-    assert "owns or can write" in project.point().why
+    assert "owns or can write" in project.information_point().why
     monkeypatch.setattr(contextcloud, "agent_uid", lambda: os.getuid() + 1)
-    assert project.point().why == ""
+    assert project.information_point().why == ""
 
 
 def test_6_a_program_inside_the_project_is_never_trusted_and_runs_outside_the_workspace(project, tmp_path):
@@ -428,8 +428,8 @@ def test_6_a_program_inside_the_project_is_never_trusted_and_runs_outside_the_wo
     inside.write_text(project.exe.read_text())
     inside.chmod(0o755)
     doc = project.doc(exe=inside)
-    point = Touching(doc, project.home, str(inside))
-    assert "inside the project" in point.why and point.reach("pkg/caller.py", project.config(point)) == "unknown"
+    information_point = Touching(doc, project.home, str(inside))
+    assert "inside the project" in information_point.why and information_point.reach("pkg/caller.py", project.config(information_point)) == "unknown"
     link = tmp_path / "linked-cc"
     link.symlink_to(inside)
     assert "inside the project" in Touching(doc, project.home, str(link)).why      # the real path is tested
@@ -448,10 +448,10 @@ def test_6_a_program_outside_is_untrusted_without_a_sandbox_when_its_directory_i
     _no_sandbox(monkeypatch)
     project.index.chmod(0o444)
     (project.root / ".contextcloud").chmod(0o555)
-    assert project.point().why == ""
+    assert project.information_point().why == ""
     project.bin.chmod(0o755)
-    point = project.point()
-    assert "part of the Context Cloud program" in point.why and point.reach("pkg/caller.py", project.config(point)) == "unknown"
+    information_point = project.information_point()
+    assert "part of the Context Cloud program" in information_point.why and information_point.reach("pkg/caller.py", project.config(information_point)) == "unknown"
 
 
 def test_7_zones_set_deletes_and_rebuilds_an_existing_index_after_signing(project, tmp_path, monkeypatch):
@@ -497,13 +497,13 @@ def _answered_no(command):
 
 
 def test_the_cache_follows_the_index_rule_so_a_planted_entry_is_not_used_without_a_sandbox(project, monkeypatch, other_user):
-    point = project.point()
-    assert _reach(point, "pkg/caller.py", project.config(point)) == "none"           # confined: asked, then cached
+    information_point = project.information_point()
+    assert _reach(information_point, "pkg/caller.py", project.config(information_point)) == "none"           # confined: asked, then cached
     assert (project.home / zones.CACHE_FILE).exists()
     _no_sandbox(monkeypatch)
     project.index.chmod(0o444)
     (project.root / ".contextcloud").chmod(0o555)
-    unconfined = project.point()
+    unconfined = project.information_point()
     assert unconfined.why == "" and not unconfined._confined()                      # trusted by owner and mode, not by the sandbox
     calls = []
     unconfined._run = lambda *a, **k: calls.append(a) or (_ for _ in ()).throw(OSError("asked"))
@@ -517,24 +517,24 @@ def test_the_cache_follows_the_index_rule_so_a_planted_entry_is_not_used_without
 def test_a_package_inside_the_project_reads_unknown(project):
     inside = project.root / "vendor" / "contextcloud"
     inside.mkdir(parents=True)
-    point = Touching(project.doc(package=inside), project.home, str(project.exe))
-    assert "package" in point.why and "inside the project" in point.why
-    assert point.reach("pkg/caller.py", project.config(point)) == "unknown"
+    information_point = Touching(project.doc(package=inside), project.home, str(project.exe))
+    assert "package" in information_point.why and "inside the project" in information_point.why
+    assert information_point.reach("pkg/caller.py", project.config(information_point)) == "unknown"
 
 
 def test_recorded_paths_that_no_longer_match_the_program_read_unknown(project, tmp_path):
     other = tmp_path / "other-cc"
     other.write_text(project.exe.read_text())
     other.chmod(0o755)
-    point = Touching(project.doc(), project.home, str(other))
-    assert "not the" in point.why and point.reach("pkg/caller.py", project.config(point)) == "unknown"
+    information_point = Touching(project.doc(), project.home, str(other))
+    assert "not the" in information_point.why and information_point.reach("pkg/caller.py", project.config(information_point)) == "unknown"
 
 
 def test_a_zone_document_without_the_program_reads_unknown(project):
     doc = project.doc()
     del doc["program"]
-    point = Touching(doc, project.home, str(project.exe))
-    assert "does not record" in point.why and point.reach("pkg/caller.py", project.config(point)) == "unknown"
+    information_point = Touching(doc, project.home, str(project.exe))
+    assert "does not record" in information_point.why and information_point.reach("pkg/caller.py", project.config(information_point)) == "unknown"
     doc["program"] = {"path": 3}
     assert Touching(doc, project.home, str(project.exe)).why
 
@@ -543,9 +543,9 @@ def test_a_package_of_a_host_without_a_sandbox_is_tested_by_owner_and_mode(proje
     _no_sandbox(monkeypatch)
     project.index.chmod(0o444)
     (project.root / ".contextcloud").chmod(0o555)
-    assert project.point().why == ""
+    assert project.information_point().why == ""
     project.pkg.chmod(0o755)
-    assert "part of the Context Cloud program" in project.point().why
+    assert "part of the Context Cloud program" in project.information_point().why
 
 
 def test_zones_set_finds_the_program_and_package_with_the_programs_own_interpreter(tmp_path):
@@ -584,10 +584,10 @@ def test_status_says_what_is_checked(project, tmp_path):
 def test_the_program_that_runs_is_the_real_path_that_was_tested(project, tmp_path):
     link = tmp_path / "cc-link"
     link.symlink_to(project.exe)
-    point = Touching(project.doc(), project.home, str(link))
+    information_point = Touching(project.doc(), project.home, str(link))
     seen = []
-    point._run = lambda command, **k: seen.append(command) or _answered_no(command)
-    assert _reach(point, "pkg/caller.py", project.config(point)) == "none"
+    information_point._run = lambda command, **k: seen.append(command) or _answered_no(command)
+    assert _reach(information_point, "pkg/caller.py", project.config(information_point)) == "none"
     assert seen and seen[0][:3] == [sys.executable, "-I", os.path.realpath(project.exe)]     # its own interpreter, -I, the real path
 
 
@@ -615,8 +615,8 @@ def test_a_pythonpath_inside_the_project_never_reaches_the_program(project, tmp_
     subprocess.run([sys.executable, str(exe)], capture_output=True, text=True)       # the plant works against an unscrubbed run
     assert marker.exists()
     marker.unlink()
-    point = Touching(project.doc(exe=exe), project.home, str(exe))
-    assert point.why == "" and _reach(point, "pkg/caller.py", project.config(point)) == "none"
+    information_point = Touching(project.doc(exe=exe), project.home, str(exe))
+    assert information_point.why == "" and _reach(information_point, "pkg/caller.py", project.config(information_point)) == "none"
     assert not marker.exists()                                                        # never imported
     env = zones.clean_env(project.home)
     assert not [k for k in env if k.startswith("PYTHON")] and env["PATH"] == "/usr/local/bin:/usr/bin:/bin"

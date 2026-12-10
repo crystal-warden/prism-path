@@ -20,7 +20,7 @@ implement. No patent is sought or intended.*
 
 ## 0. The boundary, stated first
 
-**PrismPath is a control plane, not a cipher. It never encrypts a byte.** It governs *which* crypto
+**PrismPath is a control plane, not a cipher. It never encrypts any data it governs.** Its cost measurement runs the vetted provider on a throwaway message. It governs *which* crypto
 policy is authorized to be live, proves properties about that policy, and attests what actually ran:
 nothing more. Every cryptographic operation (KEM, signature, AEAD) is delegated to a vetted provider
 (`cryptography` / libsodium / a platform HSM), pinned by a signed registry, and invoked through an
@@ -36,7 +36,7 @@ being finished right now under the post quantum migration. What is **not** solve
 swap on the substrates and at the assurance level that matter:
 
 - a swap to a **weaker or deprecated suite** (a downgrade) that is a *rejected, audited* event rather
-  than a silent success, enforced at load time, without trusting the box performing the swap;
+  than a silent success, enforced at load time against a signed image;
 - a **tamper evident record** of which suite was live on which node from T1 to T2, that an auditor can
   verify against an anchored root;
 - the algorithm's **monotone forward migration**: a proof that no reachable path falls back to a
@@ -124,7 +124,8 @@ verifies **image native**, no source flow required at swap time:
 
 Any miss → **reject before staging**, logged as an attempted downgrade. This is the guarantee negotiation
 stacks do not give: not "resist downgrade within one handshake," but "this fleet may **never** activate
-a suite outside the approved set," enforced at load, without trusting the box.
+a suite outside the approved set" through a swap. The host enforces that at load against a signed image.
+A fully compromised runtime is outside this guarantee.
 
 ### 4.3 Attested
 The runtime exposes the `sha256` + `version` + `since` + active `envelope_id` of the live policy (an API

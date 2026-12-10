@@ -129,12 +129,12 @@ def gw(tmp_path, monkeypatch):
     """A gateway PEP that committed the agent policy with the enrollment and the binding at seq 1, and holds the
     secret store."""
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
-    point = GatewayHome(tmp_path / "gateway", bound_ceiling=CEILING)
-    records = release(point, AGENT_POLICY, 1, EXTRA)
+    enforcement_point = GatewayHome(tmp_path / "gateway", bound_ceiling=CEILING)
+    records = release(enforcement_point, AGENT_POLICY, 1, EXTRA)
     assert records[-1].event == "committed", records
-    os.chmod(point.state_dir, 0o700)                  # a gateway home is the gateway user's alone, as `make_dir` makes it
-    secret_store.write(point.state_dir, SECRETS)
-    return point
+    os.chmod(enforcement_point.state_dir, 0o700)                  # a gateway home is the gateway user's alone, as `make_dir` makes it
+    secret_store.write(enforcement_point.state_dir, SECRETS)
+    return enforcement_point
 
 
 @pytest.fixture
@@ -496,6 +496,7 @@ def test_every_attach_and_refusal_is_a_receipt_and_the_secret_is_absent_from_eve
     run_dir = RunStore(gw.state_dir / "runs").get("t1").dir
     for path in [p for p in gw.state_dir.rglob("*") if p.is_file() and p.name != secret_store.FILE]:
         assert not any(secret in path.read_bytes() for secret in secrets), path
+    assert gcli.verify(gw.state_dir, True) == 2          # the run was open: verify sealed it now
     assert gcli.verify(gw.state_dir, True) == 0
     printed = capsys.readouterr()
     assert not any(secret.decode() in printed.out + printed.err for secret in secrets)

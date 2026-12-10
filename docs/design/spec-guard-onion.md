@@ -13,8 +13,9 @@ its own filter: a deterministic blocklist applied to model input and output insi
 component. Good discipline, wrong location: per app, per language, unversioned, untestable in
 isolation, and it protects exactly one caller.
 
-This spec makes the safety boundary a **layer**: authored once, inherited by every adapter, bypassable
-by none.
+This spec makes the safety boundary a **layer**, authored once and inherited by every adapter that
+composes it. It is optional, it is not part of the portable kernels, and it is a literal pattern floor
+that obfuscated text can slip past.
 
 ## 1.5 Scope & responsibility boundary
 

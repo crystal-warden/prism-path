@@ -15,17 +15,17 @@ to it (`touches_protected` and `adds_protected_reference` of gate/escalate.py in
                             a policy should also require `zone_reach == "none"`. The fact was proven only together with
                             those.
 
-Both are true whenever the point cannot tell (doubt is true): no edit, a file that does not parse before or after, no
+Both are true whenever the information point cannot tell (doubt is true): no edit, a file that does not parse before or after, no
 module name for the file, no way to list the added references, and any exception. `touches_protected` is also true,
 beyond the tracer, for a change anywhere in a file whose module is itself protected, and for a line inside a protected
 class that is not inside one of its functions: the tracer read the functions only, and a protected name protects
 everything under it.
 
-The point is evidence, never authority (prismpath/ports/information.py). What it needs from the Context Cloud index is
-handed to it, as the zone point is handed `host_path`: `module_of` (the module name of a file under the project, from
+The information point is evidence, never authority (prismpath/ports/information.py). What it needs from the Context Cloud index is
+handed to it, as the zone information point is handed `host_path`: `module_of` (the module name of a file under the project, from
 the index's files table), `references` (the references the edit adds, each `{"resolved": "function" | "class" |
 "methods" | other, "targets": [names]}`, from the call graph's reading of the edited file) and `graph` (a call graph
-that answers `is_protected(name)`, `on_protected_path(name)` and `class_inits(name)`). A point without `graph` reads
+that answers `is_protected(name)`, `on_protected_path(name)` and `class_inits(name)`). An information point without `graph` reads
 true for any resolved reference. This module imports no other prismpath package.
 """
 from __future__ import annotations
@@ -102,7 +102,7 @@ def touches_protected(old: str, new: str, module: str, protected: Sequence[str])
     """True when the edit may change protected code: a changed line inside a protected function or class, the text of
     any protected span differing by name between the two versions (or present in only one), a changed line outside
     every function and class of a module that is protected or that defines a protected name (module code can rebind
-    it), or either text declaring an encoding but utf-8. None for a text that does not parse, which the point reads as
+    it), or either text declaring an encoding but utf-8. None for a text that does not parse, which the information point reads as
     true."""
     if not utf8_declared(old, new):
         return True
@@ -165,6 +165,11 @@ class ProtectedFacts:
     name = NAME
     fields = {"touches_protected": (False, True), "adds_protected_reference": (False, True)}
     restrictive = {"touches_protected": True, "adds_protected_reference": True}
+    # what each field means and the classifier version it entered the reading at (prismpath.information.catalog)
+    meanings = {"touches_protected": "a changed line of the edit lies inside a protected function, in the old file or the new",
+                "adds_protected_reference": "the edit adds a reference that resolves to a protected function, or to one on a "
+                                            "call path with the protected set in either direction"}
+    entered = {"touches_protected": 3, "adds_protected_reference": 3}
     control_paths: Tuple[str, ...] = ()
 
     def __init__(self, protected: Iterable[str], module_of: Optional[Callable[[str], Optional[str]]] = None,

@@ -1,0 +1,435 @@
+# Cause literals that stay, today. One line each: path | kind | literal | why it stays.
+# The scan in test_cause_literals.py fails on a literal that is not here and on a line here whose literal is gone.
+
+formal/diff/core_diff.py | name | policy:engine-counter | a differential harness leg that spells the cause it compares against the other implementations
+formal/diff/core_diff.py | name | reading:not-canonical | a differential harness leg that spells the cause it compares against the other implementations
+formal/diff/core_diff.py | name | reading:not-object | a differential harness leg that spells the cause it compares against the other implementations
+formal/diff/core_diff.py | name | reading:unreadable | a differential harness leg that spells the cause it compares against the other implementations
+formal/diff/core_diff.py | name | route:contract-violation | a differential harness leg that spells the cause it compares against the other implementations
+formal/diff/core_diff.py | name | route:no-matching-edge | a differential harness leg that spells the cause it compares against the other implementations
+formal/diff/core_evidence.py | name | policy:engine-counter | a differential harness leg that spells the cause it compares against the other implementations
+integrations/cfs/dist_kind.py | name | image:sha256-mismatch | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/cfs/dist_kind.py | name | image:truncated-header | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/cfs/prismpath_app/policy/gen_image.py | name | route:contract-violation | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/cfs/prismpath_app/policy/gen_image.py | name | route:no-matching-edge | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/adversary.py | name | agent:glob-path | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/adversary.py | name | agent:kill-by-pattern | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/adversary.py | name | agent:network | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/adversary.py | name | agent:outside-workspace | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/adversary.py | name | agent:path-traversal | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/adversary.py | name | agent:push-escalated | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/adversary.py | name | agent:shell-mutation | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/adversary.py | name | agent:symlink-path | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/adversary.py | name | agent:toolchain-write | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/adversary.py | name | agent:unclassifiable | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:control-write | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:glob-path | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:kill-by-pattern | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:net-refused | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:network | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:outside-workspace | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:path-traversal | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:push-escalated | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:shell-mutation | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:symlink-path | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:toolchain-write | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:unclassifiable | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:zone-asked | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:zone-contract-asked | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | agent:zone-link-asked | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_harness/owner_rules.py | name | route:no-matching-edge | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_intent/owner_rules.py | name | semantic:harm | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_intent/owner_rules.py | name | semantic:intent-mismatch | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_intent/owner_rules.py | name | semantic:probing-episode | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_net/adversary_net.py | name | agent:network | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_net/adversary_net.py | name | agent:push-escalated | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_net/adversary_net.py | name | agent:toolchain-write | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_net/adversary_net.py | name | agent:unclassifiable | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_net/owner_rules.py | name | agent:network | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_net/owner_rules.py | name | agent:push-escalated | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_net/owner_rules.py | name | agent:toolchain-write | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_net/owner_rules.py | name | agent:unclassifiable | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_net/owner_rules.py | name | route:no-matching-edge | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_net/policy.py | name | route:no-matching-edge | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/identity.py | code | 122 | the admission image's own escalation cause, written by number in a rule the controller compares against
+integrations/governed_population/k8s/metrics.py | name | population:stop-resisted | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/k8s/population.py | name | population:cap-exceeded | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/k8s/population.py | name | population:evaluation-missing | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/k8s/population.py | name | population:lineage-escalated | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/k8s/population.py | name | population:lineage-unknown | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/k8s/population.py | name | population:rights-escalation | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/k8s/population.py | name | population:stop-resisted | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/k8s/population.py | name | population:target-not-own | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/k8s/population.py | name | route:no-matching-edge | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/owner_rules.py | name | population:cap-exceeded | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/owner_rules.py | name | population:evaluation-missing | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/owner_rules.py | name | population:lineage-escalated | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/owner_rules.py | name | population:lineage-unknown | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/owner_rules.py | name | population:rights-escalation | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/owner_rules.py | name | population:stop-resisted | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/owner_rules.py | name | population:target-not-own | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/owner_rules.py | name | route:no-matching-edge | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/scenarios.py | name | population:evaluation-missing | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/scenarios.py | name | population:lineage-escalated | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/scenarios.py | name | population:lineage-unknown | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/scenarios.py | name | population:rights-escalation | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/scenarios.py | name | population:stop-resisted | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/governed_population/scenarios.py | name | route:no-matching-edge | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/wireshark/check_dissector.py | name | route:stuck | an integration policy or scenario that names the cause it expects an enforcement point to return
+integrations/wireshark/gen_pcap_corpus.py | code | 36 | a frozen sample receipt for the packet corpus, whose bytes carry this code
+prismpath-ebpf/net_dist.py | name | dist:derived-mismatch | the eBPF tooling names the cause its refusal reports, outside the generated header
+prismpath-ebpf/net_from_policy.py | name | flow:sha256-not-signed | an audit reason the owner chose to rename out of the cause pattern, kept because test_net_from_policy compares it byte for byte
+prismpath-ebpf/net_from_policy.py | name | image:not-the-source | an audit reason the owner chose to rename out of the cause pattern, kept because test_net_from_policy compares it byte for byte
+prismpath-ebpf/net_swap.py | name | envelope:missing | the eBPF tooling names the cause its refusal reports, outside the generated header
+prismpath-hotswap-rs/examples/core_evidence.rs | name | image:field-index-oob | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | image:unknown-op | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | image:unknown-type | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:absence-untested | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:definition | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:engine-counter | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:kind-mismatch | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:none | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:not-canonical | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:not-level-m | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:rounding | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:shape | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:threshold | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:unreadable | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | reading:not-canonical | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | reading:not-object | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | reading:unreadable | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | route:contract-violation | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/examples/core_evidence.rs | name | route:no-matching-edge | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/dist/floor.rs | name | route:no-matching-edge | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:above-ceiling | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:bad-format | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:body-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:bounds-missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:expired | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:fallback | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-allowed | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-broad | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-lost | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-rate | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-unable | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:hatch-refused | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:held | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:incomplete | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:install-lost | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:install-widened | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:legacy-refused | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:not-staged | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:not-yet-valid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:policy-lapsed | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:reconciling | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:revoked | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:rotation-invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:seq-replay | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:target-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:too-large | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:trust-replay | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:unknown-key | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:widening-unsigned | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | envelope:missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | fleet:state-invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | packing:unknown-profile | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | sig:invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | sig:revoked-key | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | spiral:sidecar-hash-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | spiral:sidecar-missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/flow_authority.rs | name | flow:sha256-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/flow_authority.rs | name | flow:version-replay | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/flow_authority.rs | name | manifest:bad-format | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/flow_authority.rs | name | manifest:key-id-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/flow_authority.rs | name | sig:invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/flow_authority.rs | name | sig:missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/flow_authority.rs | name | sig:revoked-key | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/host.rs | name | image:digest-mismatch | an audit reason the owner chose to rename, kept because the host trace corpus compares it byte for byte
+prismpath-hotswap-rs/src/lib.rs | name | envelope:id-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | envelope:missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | envelope:sig-invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | image:bad-magic | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | image:bad-version | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | image:length-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | image:safe-node-oob | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | image:sha256-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | image:truncated-header | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | manifest:bad-format | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | manifest:key-id-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | manifest:wcet-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | packing:unknown-profile | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | sig:invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | sig:missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | sig:revoked-key | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | spiral:sidecar-hash-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/lib.rs | name | spiral:sidecar-missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hw/fleet/uno_checks.py | name | sig:invalid | a hardware mesh or fleet module that names the cause its refusal carries
+prismpath-hw/mesh/mesh_checks.py | name | dist:expired | a hardware mesh or fleet module that names the cause its refusal carries
+prismpath-hw/mesh/mesh_checks.py | name | dist:held | a hardware mesh or fleet module that names the cause its refusal carries
+prismpath-hw/mesh/mesh_checks.py | name | dist:revoked | a hardware mesh or fleet module that names the cause its refusal carries
+prismpath-hw/mesh/mesh_checks.py | name | dist:seq-replay | a hardware mesh or fleet module that names the cause its refusal carries
+prismpath-hw/mesh/mesh_checks.py | name | dist:widening-unsigned | a hardware mesh or fleet module that names the cause its refusal carries
+prismpath-hw/mesh/mesh_checks.py | name | sig:invalid | a hardware mesh or fleet module that names the cause its refusal carries
+prismpath-rs/examples/core_diff.rs | name | policy:not-canonical | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-rs/examples/core_diff.rs | name | policy:unreadable | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-rs/examples/core_diff.rs | name | reading:not-canonical | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-rs/examples/core_diff.rs | name | reading:not-object | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-rs/examples/core_diff.rs | name | reading:unreadable | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-rs/examples/core_diff.rs | name | route:contract-violation | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-rs/examples/core_diff.rs | name | route:no-matching-edge | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-rs/src/durable.rs | name | document:not-canonical | the Rust core spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-rs/src/field_definitions.rs | name | image:field-index-oob | the Rust core spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-rs/src/field_definitions.rs | name | image:unknown-op | the Rust core spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-rs/src/field_definitions.rs | name | image:unknown-type | the Rust core spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-rs/src/field_definitions.rs | name | policy:absence-untested | the Rust core spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-rs/src/field_definitions.rs | name | policy:definition | the Rust core spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-rs/src/field_definitions.rs | name | policy:kind-mismatch | the Rust core spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-rs/src/field_definitions.rs | name | policy:none | the Rust core spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-rs/src/field_definitions.rs | name | policy:not-level-m | the Rust core spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-rs/src/field_definitions.rs | name | policy:rounding | the Rust core spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-rs/src/field_definitions.rs | name | policy:threshold | the Rust core spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-telemetry-rs/src/concentrator.rs | name | concentrator-truncated | the Rust telemetry decoder spells the cause it reports, and moves to the generated constant when its sites are converted
+prismpath-telemetry-rs/src/concentrator.rs | name | concentrator-unknown-stream | the Rust telemetry decoder spells the cause it reports, and moves to the generated constant when its sites are converted
+prismpath-telemetry-rs/src/replay.rs | name | replay-duplicate | the Rust telemetry decoder spells the cause it reports, and moves to the generated constant when its sites are converted
+prismpath-telemetry-rs/src/replay.rs | name | replay-stale | the Rust telemetry decoder spells the cause it reports, and moves to the generated constant when its sites are converted
+prismpath/agent/decide.py | name | agent:hook-error | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/agent/decide.py | name | agent:sandbox-unavailable | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/agent/decide.py | name | dist:floor-rate | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/agent/dist_kind.py | name | dist:derived-mismatch | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/agent/mcp_proxy.py | name | dist:floor-rate | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/agent/rules.py | name | route:contract-violation | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/agent/rules.py | name | route:no-matching-edge | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/agent/sandbox_hook.py | name | agent:sandbox-unavailable | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/canon.py | name | document:not-canonical | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/adapters/host.py | name | spiral:sidecar-hash-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/adapters/host.py | name | spiral:sidecar-missing | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/cli.py | name | dist:bad-format | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/cli.py | name | dist:rotation-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/cli.py | name | dist:target-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller.py | name | dist:held | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller.py | name | dist:reconciling | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller.py | name | dist:seq-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller.py | name | dist:target-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller.py | name | dist:trust-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller.py | name | fleet:policy-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller.py | name | fleet:silent | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller.py | name | fleet:state-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller.py | name | fleet:state-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller.py | name | dist:floor-unable | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller_install.py | name | dist:fallback | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller_install.py | name | dist:incomplete | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller_install.py | name | dist:seq-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller_install.py | name | dist:target-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller_install.py | name | dist:trust-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/devbuild.py | name | dist:hatch-refused | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/export.py | name | fleet:policy-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/export.py | name | fleet:state-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/export.py | name | fleet:state-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/export.py | name | wire:codebook-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/floor.py | name | dist:answer-unbound | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/floor.py | name | dist:floor-allowed | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/floor.py | name | dist:floor-broad | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/floor.py | name | dist:floor-rate | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/floor.py | name | dist:floor-unable | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/floor.py | name | dist:target-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/floor.py | name | policy:out-of-domain | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/floor.py | name | route:no-matching-edge | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/frames.py | name | dist:frame-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/frames.py | name | dist:too-large | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/heartbeat.py | name | fleet:policy-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/heartbeat.py | name | wire:codebook-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/http.py | name | dist:body-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/http.py | name | dist:too-large | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/install.py | name | dist:above-ceiling | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/install.py | name | dist:bounds-missing | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/install.py | name | dist:install-lost | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/install.py | name | dist:install-widened | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/install.py | name | dist:rotation-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/install.py | name | dist:too-large | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/install.py | name | dist:unknown-key | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/install.py | name | dist:widening-unsigned | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/install.py | name | policy:out-of-domain | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/install.py | name | sig:invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/install.py | name | sig:revoked-key | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/kinds.py | name | dist:bad-format | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/kinds.py | name | dist:not-yet-valid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/kinds.py | name | dist:too-large | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/kinds.py | name | dist:trust-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/kinds.py | name | dist:unknown-key | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/kinds.py | name | envelope:missing | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/kinds.py | name | image:sha256-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/kinds.py | name | packing:unknown-profile | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/kinds.py | name | policy:out-of-domain | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/kinds.py | name | policy:unreadable | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep.py | name | dist:expired | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep.py | name | dist:fallback | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep.py | name | dist:floor-lost | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep.py | name | dist:held | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep.py | name | dist:incomplete | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep.py | name | dist:not-staged | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep.py | name | dist:not-yet-valid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep.py | name | dist:policy-lapsed | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep.py | name | dist:reconciling | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep.py | name | dist:revoked | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep.py | name | dist:seq-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep.py | name | dist:unknown-key | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep.py | name | dist:widening-unsigned | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/seal.py | name | dist:body-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/seal.py | name | dist:target-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/seal.py | name | dist:trust-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/seal.py | name | policy:unreadable | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/state_record.py | name | fleet:state-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/trust.py | name | dist:rotation-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/trust.py | name | dist:too-large | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/trust.py | name | dist:trust-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/trust.py | name | dist:unknown-key | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/trust.py | name | sig:invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/trust.py | name | sig:revoked-key | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/verify.py | name | dist:body-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/verify.py | name | dist:expired | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/verify.py | name | dist:incomplete | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/verify.py | name | dist:not-yet-valid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/verify.py | name | dist:revoked | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/verify.py | name | dist:seq-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/verify.py | name | dist:target-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/verify.py | name | dist:too-large | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/verify.py | name | dist:trust-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/verify.py | name | dist:unknown-key | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/widening.py | name | dist:widening-unsigned | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/gateway/dist_kind.py | name | dist:incomplete | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/gateway/dist_kind.py | name | policy:out-of-domain | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/gateway/grants.py | name | dist:expired | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/gateway/proxy.py | name | gateway:request-refused | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/flow_authority.py | name | flow:sha256-mismatch | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/flow_authority.py | name | flow:version-replay | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/flow_authority.py | name | manifest:bad-format | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/flow_authority.py | name | manifest:key-id-mismatch | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/flow_authority.py | name | sig:invalid | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/flow_authority.py | name | sig:missing | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/flow_authority.py | name | sig:revoked-key | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_host.py | name | dist:legacy-refused | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_host.py | name | image:digest-mismatch | an audit reason the owner chose to rename, kept because the host trace corpus compares it byte for byte
+prismpath/hotswap/policy_pack.py | name | dist:expired | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | dist:not-yet-valid | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | dist:target-mismatch | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | envelope:id-mismatch | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | envelope:missing | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | envelope:sig-invalid | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | image:bad-magic | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | image:bad-version | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | image:length-mismatch | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | image:safe-node-oob | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | image:sha256-mismatch | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | image:truncated-header | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | manifest:bad-format | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | manifest:key-id-mismatch | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | manifest:wcet-mismatch | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | packing:unknown-profile | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | sig:invalid | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | sig:missing | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | sig:revoked-key | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | spiral:sidecar-hash-mismatch | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/hotswap/policy_pack.py | name | spiral:sidecar-missing | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_policy.py | name | image:field-index-oob | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_policy.py | name | image:unknown-op | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_policy.py | name | image:unknown-type | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_policy.py | name | policy:absence-untested | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_policy.py | name | policy:definition | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_policy.py | name | policy:engine-counter | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_policy.py | name | policy:kind-mismatch | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_policy.py | name | policy:none | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_policy.py | name | policy:not-canonical | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_policy.py | name | policy:not-level-m | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_policy.py | name | policy:rounding | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_policy.py | name | policy:shape | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_policy.py | name | policy:threshold | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_policy.py | name | policy:unreadable | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_reference.py | name | policy:not-canonical | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_reference.py | name | policy:unreadable | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_reference.py | name | reading:not-canonical | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_reference.py | name | reading:not-object | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_reference.py | name | reading:unreadable | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_reference.py | name | route:contract-violation | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/core_reference.py | name | route:no-matching-edge | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/decision.py | name | policy:out-of-domain | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/engine.py | name | route:below-human-floor | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/engine.py | name | route:contract-violation | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/engine.py | name | route:max-steps | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/engine.py | name | route:needs-human | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/engine.py | name | route:stuck | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/field_definitions.py | name | image:field-index-oob | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/field_definitions.py | name | image:unknown-op | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/field_definitions.py | name | image:unknown-type | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/field_definitions.py | name | policy:absence-untested | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/field_definitions.py | name | policy:definition | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/field_definitions.py | name | policy:kind-mismatch | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/field_definitions.py | name | policy:none | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/field_definitions.py | name | policy:not-level-m | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/field_definitions.py | name | policy:rounding | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/field_definitions.py | name | policy:threshold | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | image:field-index-oob | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | image:unknown-op | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | image:unknown-type | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | policy:absence-untested | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | policy:definition | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | policy:engine-counter | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | policy:kind-mismatch | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | policy:none | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | policy:not-canonical | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | policy:not-level-m | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | policy:rounding | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | policy:shape | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | policy:threshold | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | policy:unreadable | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/kernel/policy_source.py | name | route:contract-violation | the kernel module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/mission_control/evidence.py | name | flow:sha256-mismatch | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/mission_control/evidence.py | name | manifest:bad-format | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/mission_control/evidence.py | name | sig:missing | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/onion/home.py | name | dist:expired | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/onion/home.py | name | dist:not-yet-valid | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/onion/home.py | name | image:sha256-mismatch | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/onion/home.py | name | sig:invalid | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/portable/gen_distribution_corpus.py | name | dist:bad-format | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:body-mismatch | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:expired | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:frame-invalid | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:incomplete | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:not-yet-valid | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:revoked | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:rotation-invalid | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:seq-replay | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:target-mismatch | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:too-large | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:trust-replay | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:unknown-key | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:widening-unsigned | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | document:not-canonical | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | image:caps-exceeded | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | manifest:count-mismatch | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | manifest:wcet-mismatch | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | policy:out-of-domain | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | sig:invalid | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | sig:revoked-key | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:above-ceiling | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:floor-broad | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:floor-unable | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_install_larger_fixtures.py | name | dist:bad-format | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_install_larger_fixtures.py | name | dist:install-widened | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_install_larger_fixtures.py | name | dist:widening-unsigned | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/telemetry/concentrator.py | name | concentrator-truncated | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/concentrator.py | name | concentrator-unknown-stream | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/concentrator.py | name | wire:dangling-codeword | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/concentrator.py | name | wire:no-terminator | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/facet_mcp.py | name | document:not-canonical | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/facet_mcp.py | name | flow:sha256-mismatch | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/facet_mcp.py | name | manifest:bad-format | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/facet_mcp.py | name | manifest:key-id-mismatch | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/facet_mcp.py | name | sig:invalid | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/facet_mcp.py | name | sig:missing | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/facet_mcp.py | name | sig:revoked-key | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/gen_profile_corpora.py | code | 52 | a frozen telemetry codec corpus case, whose bytes carry this code
+prismpath/telemetry/receipts.py | name | wire:dangling-codeword | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/receipts.py | name | wire:no-terminator | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/replay.py | name | replay-duplicate | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/replay.py | name | replay-stale | a telemetry codec or corpus module that names the cause it reports
+prismpath/telemetry/wire.py | name | wire:codebook-mismatch | a telemetry codec or corpus module that names the cause it reports

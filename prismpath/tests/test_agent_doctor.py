@@ -217,11 +217,11 @@ def test_a_hook_command_without_exit_2_fails(setup):
 
 @pytest.mark.skipif(os.name == "nt", reason="the hook command is a POSIX shell line")
 def test_an_interpreter_that_does_not_exist_fails_and_the_dry_run_is_not_run(setup):
-    def point(data):
+    def swap_interpreter(data):
         for event in doctor.EVENTS:
             hook = data["hooks"][event][0]["hooks"][0]
             hook["command"] = hook["command"].replace(sys.executable, "/nonexistent/python")
-    _edit_settings(setup, point)
+    _edit_settings(setup, swap_interpreter)
     rows = _by(_report(setup))
     assert rows["hook-PreToolUse"]["status"] == "fail" and "/nonexistent/python" in rows["hook-PreToolUse"]["detail"]
     assert rows["hook-dry-run"]["status"] == "fail" and "not run" in rows["hook-dry-run"]["detail"]
@@ -233,10 +233,10 @@ def test_an_interpreter_that_cannot_import_prismpath_fails(setup, tmp_path):
     broken.write_text("#!/bin/sh\necho 'ModuleNotFoundError: No module named prismpath' >&2\nexit 1\n")
     broken.chmod(0o755)
 
-    def point(data):
+    def swap_interpreter(data):
         hook = _hook_command(data)
         hook["command"] = hook["command"].replace(sys.executable, str(broken))
-    _edit_settings(setup, point)
+    _edit_settings(setup, swap_interpreter)
     row = _by(_report(setup))["hook-PreToolUse"]
     assert row["status"] == "fail" and "cannot import prismpath" in row["detail"]
 
@@ -270,6 +270,7 @@ def test_an_open_run_older_than_a_day_warns_and_a_fresh_one_does_not(setup):
 
 def test_a_sealed_run_verifies_and_a_tampered_one_fails(setup):
     run = _make_run(setup)
+    assert _cli(setup["home"], "agent", "verify").returncode in (0, 2)     # 2 when this verify sealed the run now
     assert _cli(setup["home"], "agent", "verify").returncode == 0
     assert _by(_report(setup))["runs"]["status"] == "ok"
     target = run / "receipts.jsonl"

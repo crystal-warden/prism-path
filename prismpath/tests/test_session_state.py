@@ -18,7 +18,7 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import claude_code, classifier, commands, run as run_module, sandbox_hook, session_state, zones  # noqa: E402
+from prismpath.agent import claude_code, classifier, commands, decide, run as run_module, sandbox_hook, session_state, zones  # noqa: E402
 from prismpath.agent.policy import STARTERS, Policy, starter_path  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
 
@@ -27,7 +27,7 @@ FRESH, RESTRICTIVE = session_state.FRESH, session_state.RESTRICTIVE
 
 
 class Table:
-    """A zone point that answers per path (`unknown` for a path it was not given)."""
+    """A zone information point that answers per path (`unknown` for a path it was not given)."""
 
     def __init__(self, **answers):
         self.answers = answers
@@ -288,7 +288,7 @@ def hooked(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
-    monkeypatch.setattr(sandbox_hook, "supported", lambda: False)         # decided and not confined: the state is the point here
+    monkeypatch.setattr(sandbox_hook, "supported", lambda: False)         # decided and not confined: the state is the information point here
     import io
     assert commands.init(ws, yes=True, as_json=True, policy="session", out=io.StringIO()) == 0
     env = dict(os.environ)
@@ -297,8 +297,8 @@ def hooked(tmp_path, monkeypatch):
         pass
     world = World()
     world.home, world.ws, world.env = commands.config_dir(env), ws, env
-    world.point = Table(**{"secure.py": "protected", "plain.py": "none"})
-    monkeypatch.setattr(zones, "information_point", lambda *args, **kwargs: world.point)
+    world.information_point = Table(**{"secure.py": "protected", "plain.py": "none"})
+    monkeypatch.setattr(zones, "information_point", lambda *args, **kwargs: world.information_point)
     counter = iter(range(10 ** 6))
 
     world.launch = None
@@ -501,7 +501,7 @@ def test_under_one_launch_an_earlier_session_that_cannot_be_read_makes_the_state
 def test_the_decider_keeps_one_launch_list_for_every_call(monkeypatch, tmp_path):
     from prismpath.agent import decider
     seen = []
-    monkeypatch.setattr(commands, "hook", lambda raw, env, nested=None, launch=None: seen.append(launch) or {})
+    monkeypatch.setattr(decide, "hook", lambda raw, env, nested=None, launch=None: seen.append(launch) or {})
     d = decider.Decider(tmp_path / "d.sock", env={})
     d._handler(b"{}")
     d._handler(b"{}")

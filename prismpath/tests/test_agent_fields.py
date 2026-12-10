@@ -39,8 +39,8 @@ def _docstring_fields():
 def test_the_reference_lists_every_classifier_field_with_its_values():
     documented = _docstring_fields()
     session = set(session_state.FIELDS)
-    assert [name for name, _k, _m in fields.FIELDS if name not in session] == list(documented)
-    for name, kind, _meaning in fields.FIELDS:
+    assert [field.name for field in fields.FIELDS if field.name not in session] == list(documented)
+    for name, kind in ((field.name, field.kind) for field in fields.FIELDS):
         if kind == "category":
             expected = documented.get(name) or session_state.VALUES[name]
             assert fields.values(name) == expected, name
@@ -56,9 +56,9 @@ def test_the_reading_domain_agrees_with_the_oracle_tuples_and_the_session_fields
     assert known["proc_class"] == policy._PROC_CLASSES
     for name in session_state.FIELDS:
         assert known[name] == session_state.VALUES[name]
-    categories = {name for name, kind, _m in fields.FIELDS if kind == "category"}
+    categories = {field.name for field in fields.FIELDS if field.kind == "category"}
     assert categories == set(known)
-    assert set(policy._FLAGS) | {"path_control"} == {name for name, kind, _m in fields.FIELDS if kind == "bool"}
+    assert set(policy._FLAGS) | {"path_control"} == {field.name for field in fields.FIELDS if field.kind == "bool"}
 
 
 def test_every_field_a_starter_declares_is_in_the_reference_and_the_required_ones_in_every_starter():

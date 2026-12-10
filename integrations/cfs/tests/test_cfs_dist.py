@@ -26,7 +26,7 @@ def _body(version: int) -> bytes:
 
 
 @dataclass
-class CfsPep(_dist.Point):
+class CfsPep(_dist.EnforcementPoint):
     kind: str = "cfs"
     artifact: str = "cfs.table"
 
@@ -78,16 +78,16 @@ def test_the_cfs_row_is_registered_once_with_hold_and_the_table_bound():
 
 def test_a_cfs_table_is_checked_as_the_app_checks_it(tmp_path):
     """V11: the app's kernel check with its cause, and the core image's hash against the policy hash."""
-    point = CfsPep(tmp_path)
+    enforcement_point = CfsPep(tmp_path)
     good = _body(1)
-    assert state_record.read(point.stage(good), point.key.public_raw).event == "staged"
+    assert state_record.read(enforcement_point.stage(good), enforcement_point.key.public_raw).event == "staged"
     for broken, cause in ((good[:-1], "image:truncated-header"),
                           (bytes(bytearray(good[:8]) + b"\x00\x00" + good[10:]), "image:truncated-header"),
                           (_body(0), "image:truncated-header")):
-        signed = point.seal(broken, seq=2, policy_sha256=point.policy_of(good))
-        assert state_record.read(point.pep.stage(signed, broken), point.key.public_raw).cause == cause
-    other = point.seal(_body(3), seq=4, policy_sha256="ab" * 32)
-    assert state_record.read(point.pep.stage(other, _body(3)), point.key.public_raw).cause == "image:sha256-mismatch"
+        signed = enforcement_point.seal(broken, seq=2, policy_sha256=enforcement_point.policy_of(good))
+        assert state_record.read(enforcement_point.pep.stage(signed, broken), enforcement_point.key.public_raw).cause == cause
+    other = enforcement_point.seal(_body(3), seq=4, policy_sha256="ab" * 32)
+    assert state_record.read(enforcement_point.pep.stage(other, _body(3)), enforcement_point.key.public_raw).cause == "image:sha256-mismatch"
 
 
 def test_case_106_a_cfs_app_left_at_refuse_lapses_at_expiry(tmp_path):
@@ -119,25 +119,25 @@ def test_case_113_a_controller_files_a_cfs_app_held_while_its_records_carry_bit_
     """case_113: H8, the cFS half. A cFS app on hold past expiry reports bit 5, which the controller files as
     dist:held, and its first record without the bit clears it."""
     from prismpath.distribution.controller import Controller
-    point = CfsPep(tmp_path / "app", expiry_response="hold")
-    controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=point.clock)
-    controller.add_anchor(point.anchor())
-    pep_id = controller.enroll(point.key.public_raw, "cfs", _dist.STREAM,
-                               install_envelopes=point.handed(controller))
+    enforcement_point = CfsPep(tmp_path / "app", expiry_response="hold")
+    controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=enforcement_point.clock)
+    controller.add_anchor(enforcement_point.anchor())
+    pep_id = controller.enroll(enforcement_point.key.public_raw, "cfs", _dist.STREAM,
+                               install_envelopes=enforcement_point.handed(controller))
     first, second = _body(1), _body(2)
-    point.commit(first)
-    point.clock.now = _dist.EXPIRES
+    enforcement_point.commit(first)
+    enforcement_point.clock.now = _dist.EXPIRES
     controller.tick()
-    point.pep.take_statement(controller.statement(_dist.STREAM))
-    point.pep.tick()
-    controller.members[pep_id].expected = (point.policy_of(first), point.pep.active.release, 1)
-    held = point.pep.drain()
+    enforcement_point.pep.take_statement(controller.statement(_dist.STREAM))
+    enforcement_point.pep.tick()
+    controller.members[pep_id].expected = (enforcement_point.policy_of(first), enforcement_point.pep.active.release, 1)
+    held = enforcement_point.pep.drain()
     assert held and controller.receive(held[-1]) is None and "dist:held" in controller.members[pep_id].findings
-    later = point.seal(second, seq=2, not_before=_dist.EXPIRES, expires=_dist.EXPIRES + 1000)
-    point.pep.stage(later, second)
-    point.pep.commit(_dist.STREAM, 2, point.policy_of(second))
-    controller.members[pep_id].expected = (point.policy_of(second), point.pep.active.release, 2)
-    for record in point.pep.drain():
+    later = enforcement_point.seal(second, seq=2, not_before=_dist.EXPIRES, expires=_dist.EXPIRES + 1000)
+    enforcement_point.pep.stage(later, second)
+    enforcement_point.pep.commit(_dist.STREAM, 2, enforcement_point.policy_of(second))
+    controller.members[pep_id].expected = (enforcement_point.policy_of(second), enforcement_point.pep.active.release, 2)
+    for record in enforcement_point.pep.drain():
         controller.receive(record)
     assert "dist:held" not in controller.members[pep_id].findings
 
@@ -170,40 +170,40 @@ def test_a_cfs_table_with_another_core_image_is_taken_on_the_signers_word():
     import tempfile
     from pathlib import Path
     from prismpath.kernel import canon2
-    point = CfsPep(Path(tempfile.mkdtemp()) / "app")
+    enforcement_point = CfsPep(Path(tempfile.mkdtemp()) / "app")
     base = _body(1)
-    point.commit(base)
+    enforcement_point.commit(base)
     doc = canon2.loads(gen_image.CORE.read_bytes().rstrip(b"\n"))
     doc["rules"][-1]["target"] = "escalate_34"
     other = table.pack(gen_image.build(canon2.dumps(doc)))
     table.set_version(other, 2)
     other = bytes(other[:dist_kind.BODY_SIZE])
-    active = point.policy_of(base)
-    record = state_record.read(point.pep.stage(point.seal(other, seq=2, replaces=active, widens=False), other),
-                               point.key.public_raw)
+    active = enforcement_point.policy_of(base)
+    record = state_record.read(enforcement_point.pep.stage(enforcement_point.seal(other, seq=2, replaces=active, widens=False), other),
+                               enforcement_point.key.public_raw)
     assert record.event == "staged"
-    committed = point.pep.commit(_dist.STREAM, 2, point.policy_of(other))
-    assert state_record.read(committed, point.key.public_raw).event == "committed"
+    committed = enforcement_point.pep.commit(_dist.STREAM, 2, enforcement_point.policy_of(other))
+    assert state_record.read(committed, enforcement_point.key.public_raw).event == "committed"
 
 
 def test_case_269_a_cfs_app_with_hold_cut_off_past_its_fresh_statement_is_held(tmp_path):
     """case_269: H16, X7, the `cfs` half. With `fresh` 3600 and HOLD, a cFS app that took a fresh statement and is
     cut off for 3901 seconds is held, with bit 5 set, and keeps deciding under its release."""
     from prismpath.distribution.controller import Controller
-    point = CfsPep(tmp_path / "app", expiry_response="hold", controller="C", fresh=3600)
-    controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=point.clock)
-    controller.add_anchor(point.anchor())
-    controller.enroll(point.key.public_raw, "cfs", _dist.STREAM,
-                               install_envelopes=point.handed(controller))
+    enforcement_point = CfsPep(tmp_path / "app", expiry_response="hold", controller="C", fresh=3600)
+    controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=enforcement_point.clock)
+    controller.add_anchor(enforcement_point.anchor())
+    controller.enroll(enforcement_point.key.public_raw, "cfs", _dist.STREAM,
+                               install_envelopes=enforcement_point.handed(controller))
     first = _body(1)
-    for sealed, body in _dist.release_with_statement(point, first, 1, widen=True, replaces=""):
+    for sealed, body in _dist.release_with_statement(enforcement_point, first, 1, widen=True, replaces=""):
         controller.put(sealed, body)
-    point.commit(first)
-    assert point.pep.take_statement(controller.statement(_dist.STREAM)) and point.pep.kept is not None
-    point.clock.now += 3901
-    held = state_record.read(point.pep.tick(), point.key.public_raw)
+    enforcement_point.commit(first)
+    assert enforcement_point.pep.take_statement(controller.statement(_dist.STREAM)) and enforcement_point.pep.kept is not None
+    enforcement_point.clock.now += 3901
+    held = state_record.read(enforcement_point.pep.tick(), enforcement_point.key.public_raw)
     assert (held.event, held.cause, held.held, held.state) == ("held", "dist:held", True, "active")
-    assert point.pep.decide(lambda: point.pep.adapter.decide(READING))["mark"] == "held"
+    assert enforcement_point.pep.decide(lambda: enforcement_point.pep.adapter.decide(READING))["mark"] == "held"
 
 
 # ------------------------------------------------------------------ section 21 on a modelled cFS app
@@ -212,54 +212,54 @@ def _install(tmp_path, name="app", **settings):
     """A cFS app with install keys that holds the ceiling its releases need (IS3)."""
     settings.setdefault("install_keys", ["N1", "N2", "N3"])
     settings.setdefault("install_threshold", 2)
-    point = CfsPep(tmp_path / name, **settings)
-    assert _ceiled(point)[-1].event == "install-applied"
-    return point
+    enforcement_point = CfsPep(tmp_path / name, **settings)
+    assert _ceiled(enforcement_point)[-1].event == "install-applied"
+    return enforcement_point
 
 
-def _ceiled(point, *floors, seq=1):
-    """IS3: send `point` a ceiling at `seq` that lists every table a test here stages and the floor tables `floors`,
+def _ceiled(enforcement_point, *floors, seq=1):
+    """IS3: send `enforcement_point` a ceiling at `seq` that lists every table a test here stages and the floor tables `floors`,
     since an action floor is held inside the ceiling too (CL3)."""
     from prismpath.distribution import install
     body = install.ceiling_body(_bound_tables() + list(floors))
-    return point.send(point.install_set("install.ceiling", {kinds.POLICY_LIST: body}, seq))
+    return enforcement_point.send(enforcement_point.install_set("install.ceiling", {kinds.POLICY_LIST: body}, seq))
 
 
-def _fallback(point, body, seq=1, **args):
+def _fallback(enforcement_point, body, seq=1, **args):
     args.setdefault("widens", True)
-    return point.install_set("install.fallback", {"cfs.table": body}, seq, **args)
+    return enforcement_point.install_set("install.fallback", {"cfs.table": body}, seq, **args)
 
 
 def test_case_200_hold_and_a_fallback_policy_on_a_cfs_app(tmp_path):
     """case_200: FB6, X7, X8. A cFS app with HOLD and a fallback policy is held at expiry with bit 5 set and bit 4
     clear, and a revocation of its release then hands it to its fallback policy with bit 4 set, bit 5 clear and event
     `fallback` with `dist:revoked`."""
-    point = _install(tmp_path, expiry_response="hold")
-    assert point.send(_fallback(point, _body(2)))[-1].event == "install-widened"
-    point.commit(_body(1))
-    point.clock.now = _dist.EXPIRES
-    held = state_record.read(point.pep.tick(), point.key.public_raw)
+    enforcement_point = _install(tmp_path, expiry_response="hold")
+    assert enforcement_point.send(_fallback(enforcement_point, _body(2)))[-1].event == "install-widened"
+    enforcement_point.commit(_body(1))
+    enforcement_point.clock.now = _dist.EXPIRES
+    held = state_record.read(enforcement_point.pep.tick(), enforcement_point.key.public_raw)
     assert (held.event, held.held, held.fallback) == ("held", True, False)
-    assert point.pep.decide(lambda: point.pep.adapter.table)["decision"] == _body(1)
-    point.pep.drain()
-    point.revoke(1, policies=[point.policy_of(_body(1))])
-    sent = [state_record.read(one, point.key.public_raw) for one in point.pep.drain()]
+    assert enforcement_point.pep.decide(lambda: enforcement_point.pep.adapter.table)["decision"] == _body(1)
+    enforcement_point.pep.drain()
+    enforcement_point.revoke(1, policies=[enforcement_point.policy_of(_body(1))])
+    sent = [state_record.read(one, enforcement_point.key.public_raw) for one in enforcement_point.pep.drain()]
     fallback = [one for one in sent if one.event == "fallback"]
     assert [(one.cause, one.held, one.fallback) for one in fallback] == [("dist:revoked", False, True)]
-    decided = point.pep.decide(lambda: point.pep.adapter.table)
+    decided = enforcement_point.pep.decide(lambda: enforcement_point.pep.adapter.table)
     assert decided["basis"] == "fallback" and decided["decision"] == _body(2)
 
 
 def test_case_226_a_cfs_app_keeps_its_second_copy_in_a_critical_data_store_area(tmp_path):
     """case_226: IS10, the cFS half. A cFS app whose second copy of its install record is in a Critical Data Store
     area loses the file that holds the first, uses the second copy and holds its sets."""
-    point = _install(tmp_path, install_copy=tmp_path / "cds")
-    point.send(_fallback(point, _body(2)))
+    enforcement_point = _install(tmp_path, install_copy=tmp_path / "cds")
+    enforcement_point.send(_fallback(enforcement_point, _body(2)))
     import shutil
-    shutil.rmtree(point.state_dir / "dist" / "install")
-    point.pep = point.open()
-    assert point.pep.installed.fallback is not None and not point.pep.installed.record_lost
-    decided = point.pep.decide(lambda: point.pep.adapter.table)
+    shutil.rmtree(enforcement_point.state_dir / "dist" / "install")
+    enforcement_point.pep = enforcement_point.open()
+    assert enforcement_point.pep.installed.fallback is not None and not enforcement_point.pep.installed.record_lost
+    decided = enforcement_point.pep.decide(lambda: enforcement_point.pep.adapter.table)
     assert decided["basis"] == "fallback" and decided["decision"] == _body(2)
 
 
@@ -305,7 +305,7 @@ class CfsFloor(CfsPep):
         return adapter
 
 
-def _floor_point(tmp_path, name="app", **settings):
+def _floor_enforcement_point(tmp_path, name="app", **settings):
     settings.setdefault("install_keys", ["N1", "N2", "N3"])
     settings.setdefault("install_threshold", 2)
     return CfsFloor(tmp_path / name, **settings)
@@ -314,10 +314,10 @@ def _floor_point(tmp_path, name="app", **settings):
 ANSWERS = {"allows": 4, "window": 600}
 
 
-def _cfs_floor(point, body, seq=1, *, layout=CFS_LAYOUT, command=0, check=False, **args):
+def _cfs_floor(enforcement_point, body, seq=1, *, layout=CFS_LAYOUT, command=0, check=False, **args):
     args.setdefault("widens", True)
     args.setdefault("answer_rate", ANSWERS)
-    return point.install_set("install.floor", {"cfs.table": body}, seq, metas={"cfs.table": {"command": command}},
+    return enforcement_point.install_set("install.floor", {"cfs.table": body}, seq, metas={"cfs.table": {"command": command}},
                              layout=layout, check=check, **args)
 
 
@@ -332,33 +332,33 @@ ALLOW_3 = _table_of(("allow", _cmd(3)))
 ALLOW_4 = _table_of(("allow", _cmd(4)))
 
 
-def _decide(point, request):
-    return point.pep.decide(lambda: point.pep.adapter.table, request=request)
+def _decide(enforcement_point, request):
+    return enforcement_point.pep.decide(lambda: enforcement_point.pep.adapter.table, request=request)
 
 
 def test_case_186_a_held_cfs_app_still_asks_its_floor(tmp_path):
     """case_186: AF1, the held `cfs` half. A held cFS app allows what its floor allows with basis `floor`."""
-    point = _floor_point(tmp_path, expiry_response="hold")
-    _ceiled(point, ALLOW_3)
-    assert point.send(_cfs_floor(point, ALLOW_3))[-1].event == "install-widened"
-    point.commit(_body(1))
-    point.clock.now = _dist.EXPIRES
-    point.pep.tick()
-    decided = _decide(point, _ask(3))
-    assert point.pep.held and (decided["basis"], decided["mark"]) == ("floor", "held")
+    enforcement_point = _floor_enforcement_point(tmp_path, expiry_response="hold")
+    _ceiled(enforcement_point, ALLOW_3)
+    assert enforcement_point.send(_cfs_floor(enforcement_point, ALLOW_3))[-1].event == "install-widened"
+    enforcement_point.commit(_body(1))
+    enforcement_point.clock.now = _dist.EXPIRES
+    enforcement_point.pep.tick()
+    decided = _decide(enforcement_point, _ask(3))
+    assert enforcement_point.pep.held and (decided["basis"], decided["mark"]) == ("floor", "held")
 
 
 def test_case_188_a_cfs_floor_escalates_with_its_own_cause(tmp_path):
     """case_188: AF2, the `cfs` half. A request the floor escalates is escalated with basis `floor` and the floor's
     cause on a cFS app whose release allows it."""
-    point = _floor_point(tmp_path)
+    enforcement_point = _floor_enforcement_point(tmp_path)
     escalating = _table_of(("escalate_34", _cmd(2)))
-    _ceiled(point, escalating)
-    point.send(_cfs_floor(point, escalating))
-    point.commit(_body(1))
+    _ceiled(enforcement_point, escalating)
+    enforcement_point.send(_cfs_floor(enforcement_point, escalating))
+    enforcement_point.commit(_body(1))
     request = _ask(2, ground_contact=True)
-    assert floor.ask("cfs", point.pep.active.bodies, request).outcome == "allow"
-    decided = _decide(point, request)
+    assert floor.ask("cfs", enforcement_point.pep.active.bodies, request).outcome == "allow"
+    decided = _decide(enforcement_point, request)
     assert (decided["decision"], decided["basis"], decided["cause"]) == ("escalate", "floor", "route:needs-human")
 
 
@@ -366,12 +366,12 @@ def test_case_192_a_cfs_floor_reads_the_monitor_as_the_engineer_chose(tmp_path):
     """case_192: AF6, AF2. A cFS app whose floor allows a command only when the monitor agrees allows it with basis
     `floor` when the monitor's verdict is good, and with no release and no fallback policy refuses it with
     `dist:policy-lapsed` when the verdict is bad. The app holds a ceiling that lists the floor first."""
-    point = _floor_point(tmp_path)
+    enforcement_point = _floor_enforcement_point(tmp_path)
     monitored = _table_of(("allow", _cmd(3, ["truthy", "monitor_ok"])))
-    assert _ceiled(point, monitored)[-1].event == "install-applied"
-    point.send(_cfs_floor(point, monitored))
-    assert _decide(point, _ask(3))["basis"] == "floor"
-    assert _decide(point, _ask(3, monitor=(False, 1)))["cause"] == "dist:policy-lapsed"
+    assert _ceiled(enforcement_point, monitored)[-1].event == "install-applied"
+    enforcement_point.send(_cfs_floor(enforcement_point, monitored))
+    assert _decide(enforcement_point, _ask(3))["basis"] == "floor"
+    assert _decide(enforcement_point, _ask(3, monitor=(False, 1)))["cause"] == "dist:policy-lapsed"
 
 
 def test_case_194_a_cfs_floor_counts_overrides_per_rule_in_durable_windows(tmp_path):
@@ -380,25 +380,25 @@ def test_case_194_a_cfs_floor_counts_overrides_per_rule_in_durable_windows(tmp_p
     allowed three times and escalated twice with `dist:floor-rate` and basis `floor`, the restart changing nothing.
     The second rule's action is allowed once, an action the release allows is decided ten times with no count, and
     the first is allowed again in the next window."""
-    point = _floor_point(tmp_path)
+    enforcement_point = _floor_enforcement_point(tmp_path)
     two = _table_of(("allow", _cmd(4)), ("allow", _cmd(5)))
-    _ceiled(point, two)
-    point.send(_cfs_floor(point, two, rate={"allows": 3, "window": 60}))
-    point.commit(_body(1))
+    _ceiled(enforcement_point, two)
+    enforcement_point.send(_cfs_floor(enforcement_point, two, rate={"allows": 3, "window": 60}))
+    enforcement_point.commit(_body(1))
     answers = []
     for index in range(5):
         if index == 2:
-            point.pep = point.open()
-        decided = _decide(point, _ask(4))
+            enforcement_point.pep = enforcement_point.open()
+        decided = _decide(enforcement_point, _ask(4))
         answers.append((decided["decision"], decided["cause"], decided["basis"]))
     assert answers == [("allow", "dist:floor-allowed", "floor")] * 3 + [("escalate", "dist:floor-rate", "floor")] * 2
-    assert _decide(point, _ask(5))["decision"] == "allow"
-    rules = dict(point.pep.book().rules)
+    assert _decide(enforcement_point, _ask(5))["decision"] == "allow"
+    rules = dict(enforcement_point.pep.book().rules)
     for _ in range(10):
-        assert _decide(point, _ask(1, ground_contact=True))["basis"] == "release"
-    assert point.pep.book().rules == rules == {"cfs.table:0": [_dist.NOW, 3], "cfs.table:1": [_dist.NOW, 1]}
-    point.clock.now += 60
-    decided = _decide(point, _ask(4))
+        assert _decide(enforcement_point, _ask(1, ground_contact=True))["basis"] == "release"
+    assert enforcement_point.pep.book().rules == rules == {"cfs.table:0": [_dist.NOW, 3], "cfs.table:1": [_dist.NOW, 1]}
+    enforcement_point.clock.now += 60
+    decided = _decide(enforcement_point, _ask(4))
     assert (decided["decision"], decided["count"], decided["window"]) == ("allow", 1, _dist.NOW + 60)
 
 
@@ -434,15 +434,15 @@ def test_case_213_a_cfs_floor_is_narrow(tmp_path):
     domain are `dist:floor-broad`, one whose `layout` is another layout's hash is `dist:target-mismatch`, and one with
     eight rules each of one command with its parameters bounded is applied, allowing a command inside the bound with
     basis `floor` and leaving it to the release outside. The app holds a ceiling that lists the narrow floor first."""
-    point = _floor_point(tmp_path)
+    enforcement_point = _floor_enforcement_point(tmp_path)
     eight = _table_of(*[("allow", _cmd(value)) for value in range(3, 11)])
-    assert _ceiled(point, eight)[-1].event == "install-applied"
+    assert _ceiled(enforcement_point, eight)[-1].event == "install-applied"
     for seq, change in enumerate(BROAD_CFS, 1):
-        assert point.send(_cfs_floor(point, seq=seq, **change))[-1].cause == floor.BROAD, seq
-    assert point.send(_cfs_floor(point, ALLOW_3, 8, layout=OTHER_LAYOUT))[-1].cause == "dist:target-mismatch"
-    assert point.send(_cfs_floor(point, eight, 9, check=True))[-1].event == "install-widened"
-    assert _decide(point, _ask(6))["basis"] == "floor"
-    assert _decide(point, _ask(6, slew_deg=50))["cause"] == "dist:policy-lapsed"
+        assert enforcement_point.send(_cfs_floor(enforcement_point, seq=seq, **change))[-1].cause == floor.BROAD, seq
+    assert enforcement_point.send(_cfs_floor(enforcement_point, ALLOW_3, 8, layout=OTHER_LAYOUT))[-1].cause == "dist:target-mismatch"
+    assert enforcement_point.send(_cfs_floor(enforcement_point, eight, 9, check=True))[-1].event == "install-widened"
+    assert _decide(enforcement_point, _ask(6))["basis"] == "floor"
+    assert _decide(enforcement_point, _ask(6, slew_deg=50))["cause"] == "dist:policy-lapsed"
 
 
 def test_case_216_a_cfs_floor_tests_only_what_the_proposer_cannot_write(tmp_path):
@@ -451,15 +451,15 @@ def test_case_216_a_cfs_floor_tests_only_what_the_proposer_cannot_write(tmp_path
     is applied. It is silent for a proposal that claims the monitor agrees while the monitor's own message says it
     does not, with the monitor's last message 6 seconds old, and with none ever received. The sealing tool refuses a
     layout with a staleness bound of 0. The app holds a ceiling that lists the applied floor first."""
-    point = _floor_point(tmp_path)
+    enforcement_point = _floor_enforcement_point(tmp_path)
     monitored = _table_of(("allow", _cmd(3, ["truthy", "monitor_ok"])))
-    assert _ceiled(point, monitored)[-1].event == "install-applied"
-    assert point.send(_cfs_floor(point, _table_of(("allow", _cmd(3, ["truthy", "ground_contact"])))))[-1].cause \
+    assert _ceiled(enforcement_point, monitored)[-1].event == "install-applied"
+    assert enforcement_point.send(_cfs_floor(enforcement_point, _table_of(("allow", _cmd(3, ["truthy", "ground_contact"])))))[-1].cause \
         == floor.BROAD
-    assert point.send(_cfs_floor(point, monitored, 2))[-1].event == "install-widened"
-    assert _decide(point, _ask(3))["basis"] == "floor"
+    assert enforcement_point.send(_cfs_floor(enforcement_point, monitored, 2))[-1].event == "install-widened"
+    assert _decide(enforcement_point, _ask(3))["basis"] == "floor"
     for monitor in ((False, 1), (True, 6), None):
-        assert _decide(point, _ask(3, monitor=monitor))["cause"] == "dist:policy-lapsed"
+        assert _decide(enforcement_point, _ask(3, monitor=monitor))["cause"] == "dist:policy-lapsed"
     with pytest.raises(kinds.Refused):
         floor.layout_body([{"name": "cmd_class", "register": 0, "role": "command", "min": 0, "max": 10, "stale": 0},
                            {"name": "monitor_ok", "register": 2, "role": "independent", "min": 0, "max": 1,
@@ -471,30 +471,30 @@ def test_case_216_a_cfs_floor_tests_only_what_the_proposer_cannot_write(tmp_path
 from prismpath.distribution import envelope as env  # noqa: E402
 
 
-def _answer(point, receipt, answer="allow", **args):
-    return _dist.answer(point, receipt, answer, **args)
+def _answer(enforcement_point, receipt, answer="allow", **args):
+    return _dist.answer(enforcement_point, receipt, answer, **args)
 
 
 def _escalating(tmp_path, name="app", **settings):
     """A cFS app with an install threshold of 2 and one operator key whose floor allows command 4 once in 60 seconds
     past its release, which refuses it, so the next asks escalate with `dist:floor-rate`."""
     settings.setdefault("operators", ["O1"])
-    point = _floor_point(tmp_path, name, **settings)
-    _ceiled(point, ALLOW_4)
-    point.send(_cfs_floor(point, ALLOW_4, rate={"allows": 1, "window": 60}))
-    assert point.commit(_body(1)) and point.pep.active is not None
-    assert _decide(point, _ask(4))["decision"] == "allow"
-    return point
+    enforcement_point = _floor_enforcement_point(tmp_path, name, **settings)
+    _ceiled(enforcement_point, ALLOW_4)
+    enforcement_point.send(_cfs_floor(enforcement_point, ALLOW_4, rate={"allows": 1, "window": 60}))
+    assert enforcement_point.commit(_body(1)) and enforcement_point.pep.active is not None
+    assert _decide(enforcement_point, _ask(4))["decision"] == "allow"
+    return enforcement_point
 
 
-def _escalate(point):
-    decided = _decide(point, _ask(4))
+def _escalate(enforcement_point):
+    decided = _decide(enforcement_point, _ask(4))
     assert (decided["decision"], decided["cause"], decided["basis"]) == ("escalate", "dist:floor-rate", "floor")
     return decided["receipt_sha256"]
 
 
-def _said(point, pair):
-    return state_record.read(point.pep.stage(*pair), point.key.public_raw)
+def _said(enforcement_point, pair):
+    return state_record.read(enforcement_point.pep.stage(*pair), enforcement_point.key.public_raw)
 
 
 def test_case_220_an_answer_is_signed_by_an_operator_used_once_and_bound_to_one_escalation(tmp_path):
@@ -506,35 +506,35 @@ def test_case_220_an_answer_is_signed_by_an_operator_used_once_and_bound_to_one_
     whose `receipt` names no escalation and one for an escalation older than 600 seconds `dist:answer-unbound`, an
     unsigned message that claims to be an answer changes nothing, and an answer `refuse` keeps its request refused
     with its own `operator` receipt."""
-    point = _escalating(tmp_path)
-    receipt = _escalate(point)
-    good = _answer(point, receipt)
-    answered = _said(point, good)
+    enforcement_point = _escalating(tmp_path)
+    receipt = _escalate(enforcement_point)
+    good = _answer(enforcement_point, receipt)
+    answered = _said(enforcement_point, good)
     assert (answered.event, answered.install.subject) == ("answered", "operator.answer")
-    [passed] = point.pep.operator_receipts
+    [passed] = enforcement_point.pep.operator_receipts
     envelope_id = env.envelope_id(env.unseal(good[0])[0])
     assert (passed["decision"], passed["basis"], passed["answer"], passed["answers"]) == ("allow", "operator",
                                                                                         envelope_id, receipt)
-    assert _said(point, good).cause == "dist:answer-unbound"
-    point.pep = point.open()
-    assert _said(point, good).cause == "dist:answer-unbound"
-    other = _escalate(point)
-    assert _said(point, _answer(point, other, signer="N1")).cause == "dist:unknown-key"
-    assert _said(point, _answer(point, other, signer="A")).cause == "dist:unknown-key"
-    assert _said(point, _answer(point, other, lifetime=601)).cause == "dist:bad-format"
-    assert _said(point, _answer(point, other, not_before=point.clock.now - 400)).cause == "dist:expired"
-    assert _said(point, _answer(point, "ab" * 32)).cause == "dist:answer-unbound"
+    assert _said(enforcement_point, good).cause == "dist:answer-unbound"
+    enforcement_point.pep = enforcement_point.open()
+    assert _said(enforcement_point, good).cause == "dist:answer-unbound"
+    other = _escalate(enforcement_point)
+    assert _said(enforcement_point, _answer(enforcement_point, other, signer="N1")).cause == "dist:unknown-key"
+    assert _said(enforcement_point, _answer(enforcement_point, other, signer="A")).cause == "dist:unknown-key"
+    assert _said(enforcement_point, _answer(enforcement_point, other, lifetime=601)).cause == "dist:bad-format"
+    assert _said(enforcement_point, _answer(enforcement_point, other, not_before=enforcement_point.clock.now - 400)).cause == "dist:expired"
+    assert _said(enforcement_point, _answer(enforcement_point, "ab" * 32)).cause == "dist:answer-unbound"
     old = other
-    point.clock.now += 601
-    assert _said(point, _answer(point, old)).cause == "dist:answer-unbound"
-    assert _decide(point, _ask(4))["decision"] == "allow"                # a new window of the floor's rate
-    fresh = _escalate(point)
-    unsigned = env.seal_entries(env.unseal(_answer(point, fresh)[0])[0], [])
-    before = point.pep.book().open
-    point.pep.stage(unsigned, floor.answer_body("allow", state_record.pep_id(point.key.public_raw).hex(), fresh))
-    assert point.pep.book().open == before and len(point.pep.operator_receipts) == 0
-    refused = _said(point, _answer(point, fresh, "refuse"))
-    assert refused.event == "answered" and point.pep.operator_receipts[-1]["decision"] == "refuse"
+    enforcement_point.clock.now += 601
+    assert _said(enforcement_point, _answer(enforcement_point, old)).cause == "dist:answer-unbound"
+    assert _decide(enforcement_point, _ask(4))["decision"] == "allow"                # a new window of the floor's rate
+    fresh = _escalate(enforcement_point)
+    unsigned = env.seal_entries(env.unseal(_answer(enforcement_point, fresh)[0])[0], [])
+    before = enforcement_point.pep.book().open
+    enforcement_point.pep.stage(unsigned, floor.answer_body("allow", state_record.pep_id(enforcement_point.key.public_raw).hex(), fresh))
+    assert enforcement_point.pep.book().open == before and len(enforcement_point.pep.operator_receipts) == 0
+    refused = _said(enforcement_point, _answer(enforcement_point, fresh, "refuse"))
+    assert refused.event == "answered" and enforcement_point.pep.operator_receipts[-1]["decision"] == "refuse"
 
 
 def test_case_225_an_answer_reaches_only_a_kind_with_escalation_and_never_moves_the_time_floor(tmp_path):
@@ -546,11 +546,11 @@ def test_case_225_an_answer_reaches_only_a_kind_with_escalation_and_never_moves_
     for cls, kind in ((HostFloor, "host"), (MeshFloor, "mesh")):
         other = cls(tmp_path / kind, install_keys=["N1", "N2", "N3"], install_threshold=2, operators=["O1"])
         assert _said(other, _answer(other, "ab" * 32, kind=kind)).cause == "dist:target-mismatch"
-    point = _escalating(tmp_path)
-    receipt = _escalate(point)
-    before = point.pep.trust.time_floor
-    assert _said(point, _answer(point, receipt, not_before=point.clock.now + 100)).event == "answered"
-    assert point.pep.trust.time_floor == before
+    enforcement_point = _escalating(tmp_path)
+    receipt = _escalate(enforcement_point)
+    before = enforcement_point.pep.trust.time_floor
+    assert _said(enforcement_point, _answer(enforcement_point, receipt, not_before=enforcement_point.clock.now + 100)).event == "answered"
+    assert enforcement_point.pep.trust.time_floor == before
 
 
 def test_case_231_an_answer_binds_to_one_pep_and_one_escalation(tmp_path):
@@ -558,7 +558,7 @@ def test_case_231_an_answer_binds_to_one_pep_and_one_escalation(tmp_path):
     `dist:target-mismatch`, and one with a threshold of 2 refuses an answer whose `pep` is another PEP's id with
     `dist:answer-unbound`. Two cFS apps write receipts of the same bytes for one escalation each, and an answer for
     the first is applied there and is `dist:answer-unbound` on the second."""
-    lone = _floor_point(tmp_path, "lone", install_threshold=1, operators=["O1"])
+    lone = _floor_enforcement_point(tmp_path, "lone", install_threshold=1, operators=["O1"])
     lone.pep.provision_install(_cfs_floor(lone, ALLOW_3, signers=["N1"]))
     assert _said(lone, _answer(lone, "ab" * 32)).cause == "dist:target-mismatch"
     first = _escalating(tmp_path, "first")
@@ -578,21 +578,21 @@ def test_case_232_operator_answers_are_counted_against_a_signed_rate(tmp_path):
     after the second changing nothing, refuses the third with `dist:floor-rate` with its escalation still open, and
     applies a `refuse`. An `agent` PEP refuses a floor that can escalate and has no `answer_rate` with
     `dist:bad-format`."""
-    point = _floor_point(tmp_path, operators=["O1"])
-    _ceiled(point, ALLOW_4)
-    point.send(_cfs_floor(point, ALLOW_4, rate={"allows": 1, "window": 60}, answer_rate={"allows": 2, "window": 600}))
-    point.commit(_body(1))
-    assert point.pep.active is not None
-    _decide(point, _ask(4))
-    receipts = [_escalate(point) for _ in range(3)]
-    sent = [_said(point, _answer(point, receipts[0]))]
-    point.pep = point.open()
-    sent.append(_said(point, _answer(point, receipts[1])))
+    enforcement_point = _floor_enforcement_point(tmp_path, operators=["O1"])
+    _ceiled(enforcement_point, ALLOW_4)
+    enforcement_point.send(_cfs_floor(enforcement_point, ALLOW_4, rate={"allows": 1, "window": 60}, answer_rate={"allows": 2, "window": 600}))
+    enforcement_point.commit(_body(1))
+    assert enforcement_point.pep.active is not None
+    _decide(enforcement_point, _ask(4))
+    receipts = [_escalate(enforcement_point) for _ in range(3)]
+    sent = [_said(enforcement_point, _answer(enforcement_point, receipts[0]))]
+    enforcement_point.pep = enforcement_point.open()
+    sent.append(_said(enforcement_point, _answer(enforcement_point, receipts[1])))
     assert [(one.event, one.install.subject) for one in sent] == [("answered", "operator.answer")] * 2
-    third = _said(point, _answer(point, receipts[2]))
+    third = _said(enforcement_point, _answer(enforcement_point, receipts[2]))
     assert (third.cause, third.install.subject) == ("dist:floor-rate", "operator.answer")
-    assert point.pep.book().find(receipts[2], point.pep.floor_set().policy_sha256, point.clock.now) is not None
-    assert _said(point, _answer(point, receipts[2], "refuse")).event == "answered"
+    assert enforcement_point.pep.book().find(receipts[2], enforcement_point.pep.floor_set().policy_sha256, enforcement_point.clock.now) is not None
+    assert _said(enforcement_point, _answer(enforcement_point, receipts[2], "refuse")).event == "answered"
     from prismpath.tests.test_distribution_floor import _agent, _set, core
     agent = _agent(tmp_path, "agent")
     escalating = core('-> escalate agent:change-asked: when tool == "delete_path" and path_scope == "workspace" '
@@ -607,10 +607,10 @@ def _ids(pairs):
     return [env.envelope_id(env.unseal(sealed)[0]) for sealed, _body in pairs]
 
 
-def _controller(tmp_path, point):
+def _controller(tmp_path, enforcement_point):
     from prismpath.distribution.controller import Controller
-    controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=point.clock)
-    controller.add_anchor(point.anchor(), layout=CFS_LAYOUT)
+    controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=enforcement_point.clock)
+    controller.add_anchor(enforcement_point.anchor(), layout=CFS_LAYOUT)
     return controller
 
 
@@ -624,22 +624,22 @@ def test_case_185_a_controller_offers_a_cfs_floor_whose_core_image_allows_less_a
     it by the core image inside it (section 9.4): a floor whose core image allows less than the offered one, with
     `widens` false, is offered at once, and one whose core image is the same with other rules is larger and
     refused."""
-    point = _floor_point(tmp_path)
-    controller = _controller(tmp_path, point)
-    first = _cfs_floor(point, ALLOW_3)
+    enforcement_point = _floor_enforcement_point(tmp_path)
+    controller = _controller(tmp_path, enforcement_point)
+    first = _cfs_floor(enforcement_point, ALLOW_3)
     for sealed, body in first:
         controller.put(sealed, body)
     assert len(controller.install_findings) == 1
     controller.acknowledge(_ids(first), by="engineer")
     policy = env.read(env.unseal(first[0][0])[0]).policy_sha256
-    narrower = _cfs_floor(point, _table_of(("allow", NARROWER)), 2, widens=False, replaces=policy)
+    narrower = _cfs_floor(enforcement_point, _table_of(("allow", NARROWER)), 2, widens=False, replaces=policy)
     for sealed, body in narrower:
         controller.put(sealed, body)
     assert [one["state"] for one in controller.install_view()[_dist.STREAM]["sets"]] == ["offered", "offered"]
     assert not controller.install_findings
     renumbered = bytearray(_table_of(("allow", NARROWER)))
     table.set_version(renumbered, 2)
-    other = _cfs_floor(point, bytes(renumbered), 3, widens=False,
+    other = _cfs_floor(enforcement_point, bytes(renumbered), 3, widens=False,
                        replaces=env.read(env.unseal(narrower[0][0])[0]).policy_sha256)
     with pytest.raises(kinds.Refused) as refused:
         controller.put(*other[0])
@@ -651,44 +651,44 @@ def test_case_184_a_held_cfs_app_takes_a_widening_floor_and_its_finding_waits_fo
     `install-widened` and bit 5 still set, and the controller's finding against it waits for its acknowledgement. A
     local rollback is `dist:held`, and a wider table with `widens` false and `replaces` the held policy hash is applied
     with `install-applied` on the signers' word."""
-    point = _floor_point(tmp_path, expiry_response="hold")
-    controller = _controller(tmp_path, point)
+    enforcement_point = _floor_enforcement_point(tmp_path, expiry_response="hold")
+    controller = _controller(tmp_path, enforcement_point)
     from prismpath.distribution import install
     narrow, wider_table = _table_of(("allow", NARROWER)), _table_of(("allow", _cmd(3)), ("allow", _cmd(4)))
-    ceiling = point.install_set("install.ceiling", {kinds.POLICY_LIST: install.ceiling_body(
+    ceiling = enforcement_point.install_set("install.ceiling", {kinds.POLICY_LIST: install.ceiling_body(
         _bound_tables() + [narrow, ALLOW_3, wider_table])}, 1)
-    first = _cfs_floor(point, narrow)
+    first = _cfs_floor(enforcement_point, narrow)
     for sealed, body in ceiling + first:                          # IS3: the bounds come before the release
         controller.put(sealed, body)
-    point.send(ceiling + first)
-    pep_id = controller.enroll(point.key.public_raw, "cfs", _dist.STREAM, install_envelopes=_ids(ceiling + first))
-    point.commit(_body(1))
-    controller.members[pep_id].expected = (point.policy_of(_body(1)), point.pep.active.release, 1)
-    point.clock.now = _dist.EXPIRES
-    point.pep.tick()
-    assert point.pep.held
-    point.pep.drain()
-    floor_pairs = _cfs_floor(point, ALLOW_3, 2, replaces=point.pep.floor_set().policy_sha256)
-    applied = point.send(floor_pairs)[-1]
+    enforcement_point.send(ceiling + first)
+    pep_id = controller.enroll(enforcement_point.key.public_raw, "cfs", _dist.STREAM, install_envelopes=_ids(ceiling + first))
+    enforcement_point.commit(_body(1))
+    controller.members[pep_id].expected = (enforcement_point.policy_of(_body(1)), enforcement_point.pep.active.release, 1)
+    enforcement_point.clock.now = _dist.EXPIRES
+    enforcement_point.pep.tick()
+    assert enforcement_point.pep.held
+    enforcement_point.pep.drain()
+    floor_pairs = _cfs_floor(enforcement_point, ALLOW_3, 2, replaces=enforcement_point.pep.floor_set().policy_sha256)
+    applied = enforcement_point.send(floor_pairs)[-1]
     assert (applied.event, applied.cause, applied.held) == ("install-widened", "dist:install-widened", True)
-    point.pep.take_statement(controller.statement(_dist.STREAM))
-    for record in point.pep.drain():
+    enforcement_point.pep.take_statement(controller.statement(_dist.STREAM))
+    for record in enforcement_point.pep.drain():
         controller.receive(record)
-    controller.receive(_beat(point, controller))
+    controller.receive(_beat(enforcement_point, controller))
     assert "dist:install-widened" in controller.members[pep_id].findings
-    assert state_record.read(point.pep.rollback(), point.key.public_raw).cause == "dist:held"
+    assert state_record.read(enforcement_point.pep.rollback(), enforcement_point.key.public_raw).cause == "dist:held"
     for sealed, body in floor_pairs:
         controller.put(sealed, body)
     controller.acknowledge(_ids(floor_pairs), by="engineer")
     assert "dist:install-widened" not in controller.members[pep_id].findings
-    wider = _cfs_floor(point, wider_table, 3, widens=False, replaces=point.pep.floor_set().policy_sha256)
-    assert point.send(wider)[-1].event == "install-applied"
+    wider = _cfs_floor(enforcement_point, wider_table, 3, widens=False, replaces=enforcement_point.pep.floor_set().policy_sha256)
+    assert enforcement_point.send(wider)[-1].event == "install-applied"
 
 
-def _beat(point, controller):
-    point.pep.take_statement(controller.statement(_dist.STREAM))
-    signed = point.pep.record("beat")
-    point.pep.drain()
+def _beat(enforcement_point, controller):
+    enforcement_point.pep.take_statement(controller.statement(_dist.STREAM))
+    signed = enforcement_point.pep.record("beat")
+    enforcement_point.pep.drain()
     return signed
 
 
@@ -698,24 +698,24 @@ def test_case_203_a_cfs_app_with_a_list_takes_only_the_tables_on_it(tmp_path):
     refuses a list that adds that floor's hash with `widens` false, applies it with `widens` true, and then the
     floor. It holds an action floor on the list from the start, since it takes no release without one (IS3)."""
     from prismpath.distribution import install
-    point = _floor_point(tmp_path)
+    enforcement_point = _floor_enforcement_point(tmp_path)
     first = _body(1)
     renumbered = _body(2)                                       # the same core image, another table
 
     def listed(seq, *tables, widens=False):
-        held = point.pep.installed.record.sets["install.ceiling"]
-        return point.install_set("install.ceiling", {kinds.POLICY_LIST: install.ceiling_body(tables)}, seq,
+        held = enforcement_point.pep.installed.record.sets["install.ceiling"]
+        return enforcement_point.install_set("install.ceiling", {kinds.POLICY_LIST: install.ceiling_body(tables)}, seq,
                                  widens=widens, replaces=held.policy_sha256 if held else "")
     narrow = _table_of(("allow", NARROWER))
-    assert point.send(listed(1, first, narrow))[-1].event == "install-applied"
-    assert point.send(_cfs_floor(point, narrow))[-1].event == "install-widened"
-    assert state_record.read(point.stage(first, 1), point.key.public_raw).event == "staged"
-    assert state_record.read(point.stage(renumbered, 2), point.key.public_raw).cause == "dist:above-ceiling"
-    held = point.pep.floor_set().policy_sha256
-    assert point.send(_cfs_floor(point, ALLOW_3, 2, replaces=held))[-1].cause == "dist:above-ceiling"
-    assert point.send(listed(2, first, narrow, ALLOW_3))[-1].cause == "dist:widening-unsigned"
-    assert point.send(listed(2, first, narrow, ALLOW_3, widens=True))[-1].event == "install-widened"
-    assert point.send(_cfs_floor(point, ALLOW_3, 2, replaces=held))[-1].event == "install-widened"
+    assert enforcement_point.send(listed(1, first, narrow))[-1].event == "install-applied"
+    assert enforcement_point.send(_cfs_floor(enforcement_point, narrow))[-1].event == "install-widened"
+    assert state_record.read(enforcement_point.stage(first, 1), enforcement_point.key.public_raw).event == "staged"
+    assert state_record.read(enforcement_point.stage(renumbered, 2), enforcement_point.key.public_raw).cause == "dist:above-ceiling"
+    held = enforcement_point.pep.floor_set().policy_sha256
+    assert enforcement_point.send(_cfs_floor(enforcement_point, ALLOW_3, 2, replaces=held))[-1].cause == "dist:above-ceiling"
+    assert enforcement_point.send(listed(2, first, narrow, ALLOW_3))[-1].cause == "dist:widening-unsigned"
+    assert enforcement_point.send(listed(2, first, narrow, ALLOW_3, widens=True))[-1].event == "install-widened"
+    assert enforcement_point.send(_cfs_floor(enforcement_point, ALLOW_3, 2, replaces=held))[-1].event == "install-widened"
 
 
 # ------------------------------------------------------------------ RC4: a cFS core run with one case per basis
@@ -761,13 +761,13 @@ def test_case_209_a_cfs_core_run_is_verified_per_basis_under_the_pinned_install_
     from prismpath.distribution import install
     from prismpath.kernel import canon2 as c2
     from prismpath.ledgers import core_evidence
-    point = _floor_point(tmp_path)
+    enforcement_point = _floor_enforcement_point(tmp_path)
     rate = {"allows": 3, "window": 60}
-    first = _cfs_floor(point, ALLOW_3, rate=rate)
-    fallback = point.install_set("install.fallback", {"cfs.table": _body(2)}, 1, widens=True)
-    trust = point.install_trust(1, ["N1", "N2", "N4"], threshold=2, signers=["N1", "N2", "N4"])
+    first = _cfs_floor(enforcement_point, ALLOW_3, rate=rate)
+    fallback = enforcement_point.install_set("install.fallback", {"cfs.table": _body(2)}, 1, widens=True)
+    trust = enforcement_point.install_trust(1, ["N1", "N2", "N4"], threshold=2, signers=["N1", "N2", "N4"])
     allow_4 = _table_of(("allow", _cmd(4)))
-    second = _cfs_floor(point, allow_4, 2, rate=rate, signers=["N1", "N4"])
+    second = _cfs_floor(enforcement_point, allow_4, 2, rate=rate, signers=["N1", "N4"])
     statements = [*first, *fallback, trust, *second]
     eid = lambda pairs: env.envelope_id(env.unseal(pairs[0][0])[0])          # noqa: E731
     core = table.core_of
@@ -862,7 +862,7 @@ def test_case_161_a_cfs_app_provisioned_with_install_statements_prints_and_keeps
     names them in its `provisioned` audit event and holds all three after a restart."""
     from prismpath.distribution import install
     from prismpath.tests.test_distribution_install_controller import case_161_provisioned_with_a_floor_and_a_fallback
-    point = _floor_point(tmp_path, install_keys=["N1", "N2"])
-    ceiling = point.install_set("install.ceiling", {kinds.POLICY_LIST: install.ceiling_body([ALLOW_3, _body(2)])}, 1)
-    fallback = point.install_set("install.fallback", {"cfs.table": _body(2)}, 1, widens=True)
-    case_161_provisioned_with_a_floor_and_a_fallback(point, ceiling, _cfs_floor(point, ALLOW_3), fallback)
+    enforcement_point = _floor_enforcement_point(tmp_path, install_keys=["N1", "N2"])
+    ceiling = enforcement_point.install_set("install.ceiling", {kinds.POLICY_LIST: install.ceiling_body([ALLOW_3, _body(2)])}, 1)
+    fallback = enforcement_point.install_set("install.fallback", {"cfs.table": _body(2)}, 1, widens=True)
+    case_161_provisioned_with_a_floor_and_a_fallback(enforcement_point, ceiling, _cfs_floor(enforcement_point, ALLOW_3), fallback)

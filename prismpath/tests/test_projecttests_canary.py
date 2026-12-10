@@ -56,8 +56,8 @@ def test_honest_edit_reads_true_and_leaves_no_canary_in_project(tmp_path):
     new = "def add(a, b):\n    return a + b\n"
     root = _project(tmp_path, mod_body=old)
     before = sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
-    point = ProjectTests(root, _config(), _always)
-    assert point.facts(_edit(old, new), 0.1).readings == {"tests_pass": "true"}
+    information_point = ProjectTests(root, _config(), _always)
+    assert information_point.facts(_edit(old, new), 0.1).readings == {"tests_pass": "true"}
     after = sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
     assert before == after
     assert (root / "pkg" / "mod.py").read_text() == old
@@ -173,9 +173,9 @@ def test_forge_vanished_test_not_collected_reads_false(tmp_path):
         ),
     }
     root = _project(tmp_path, mod_body=old, tests=tests)
-    point = ProjectTests(root, _config(), _always)
-    assert point.facts(_edit(old, old + "# comment\n"), 0.1).readings == {"tests_pass": "true"}
-    assert point.facts(_edit(old, forge), 0.1).readings == {"tests_pass": "false"}
+    information_point = ProjectTests(root, _config(), _always)
+    assert information_point.facts(_edit(old, old + "# comment\n"), 0.1).readings == {"tests_pass": "true"}
+    assert information_point.facts(_edit(old, forge), 0.1).readings == {"tests_pass": "false"}
 
 
 def test_baseline_collection_is_cached_by_project_state_digest(tmp_path, monkeypatch):
@@ -190,14 +190,14 @@ def test_baseline_collection_is_cached_by_project_state_digest(tmp_path, monkeyp
     monkeypatch.setattr(pt, "_collect_tests", counted)
     old = "def add(a, b):\n    return a + b\n"
     root = _project(tmp_path, mod_body=old)
-    point = ProjectTests(root, _config(), _always)
-    assert point.facts(_edit(old, old + "# one\n"), 0.1).readings == {"tests_pass": "true"}
-    assert point.facts(_edit(old, old + "# two\n"), 0.1).readings == {"tests_pass": "true"}
+    information_point = ProjectTests(root, _config(), _always)
+    assert information_point.facts(_edit(old, old + "# one\n"), 0.1).readings == {"tests_pass": "true"}
+    assert information_point.facts(_edit(old, old + "# two\n"), 0.1).readings == {"tests_pass": "true"}
     assert len(calls) == 1
     (root / "tests" / "test_mod.py").write_text(
         (root / "tests" / "test_mod.py").read_text() + "\ndef test_extra():\n    assert True\n"
     )
-    assert point.facts(_edit(old, old + "# three\n"), 0.1).readings == {"tests_pass": "true"}
+    assert information_point.facts(_edit(old, old + "# three\n"), 0.1).readings == {"tests_pass": "true"}
     assert len(calls) == 2
 
 

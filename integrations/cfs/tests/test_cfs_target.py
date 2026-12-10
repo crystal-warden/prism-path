@@ -63,7 +63,7 @@ def test_more_rules_than_the_table_holds_are_named_on_the_first_one_over():
 
 
 def test_the_cfs_app_reads_no_information_point():
-    found = _found(HEAD + "-> allow: always\n", points=("tests",))
+    found = _found(HEAD + "-> allow: always\n", information_points=("tests",))
     assert found and "no information point" in found[0][1]
 
 

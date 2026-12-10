@@ -22,20 +22,23 @@ ENUMS = {"tool": ["list_dir", "read_file", "write_file", "delete_path", "run_com
          "net_dest": ["none", "model_api", "allowed_host", "other", "unknown"],
          "proc_class": ["none", "single", "tree", "unknown"],
          "zone_reach": ["none", "protected", "unknown"],
-         "zone_contract": ["none", "breaks", "unknown"]}
+         "zone_contract": ["none", "breaks", "unknown"],
+         "zone_hold": ["none", "linked"]}
 BOOLS = ["path_in_toolchain", "path_control", "path_glob", "path_traversal", "path_symlink", "kill_by_pattern"]
 
 
 def field_space():
     """Every reading the classifier can give: a `net_dest` other than none only with a `connect`, a `proc_class` other
-    than none only with a `run_command` (a policy decides the others too, `test_the_other_readings_are_decided_as_well`)."""
+    than none only with a `run_command`, a `zone_hold` other than none only with a shell command read as a
+    `run_command` or `git` (a policy decides the others too, `test_the_other_readings_are_decided_as_well`)."""
     names = list(ENUMS) + BOOLS
     for values in itertools.product(*ENUMS.values(), *([[False, True]] * len(BOOLS))):
         reading = dict(zip(names, values))
         if (reading["net_dest"] != "none" and reading["tool"] != "connect") or \
                 (reading["proc_class"] != "none" and reading["tool"] != "run_command") or \
                 (reading["zone_reach"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")) or \
-                (reading["zone_contract"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")):
+                (reading["zone_contract"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")) or \
+                (reading["zone_hold"] != "none" and reading["tool"] not in ("run_command", "git")):
             continue
         yield {"classifier_version": classifier.CLASSIFIER_VERSION, **reading}
 
@@ -61,7 +64,7 @@ def test_the_lean_port_accepts_the_image_and_every_target_names_a_registered_cau
         if kind != "allow":
             assert causes.code(cause) == code and causes.cause_class(code) == "routing"
             seen.add(cause)
-    assert seen == {name for code, name, _k, _d in causes._REGISTRY if 104 <= code <= 113 or code in (128, 130, 132, 174)}
+    assert seen == {name for code, name, _k, _d in causes._REGISTRY if 104 <= code <= 113 or code in (128, 130, 132, 174, 175)}
 
 
 def test_the_reading_fields_are_the_policy_fields(agent_policy):
@@ -81,7 +84,7 @@ def _want(reading):
 
 
 def test_every_reading_decides_as_the_owner_rules_say(agent_policy):
-    """The whole field space the classifier gives, 2,032,128 readings, through the reference: the image and the rules
+    """The whole field space the classifier gives, 3,225,600 readings, through the reference: the image and the rules
     agree."""
     disagree, count = [], 0
     for reading in field_space():
@@ -89,7 +92,7 @@ def test_every_reading_decides_as_the_owner_rules_say(agent_policy):
         decision = agent_policy.decide(agent_policy.reading_bytes(reading))
         if (decision.kind, decision.cause) != _want(reading):
             disagree.append((reading, decision))
-    assert count == 63 * 4 * 6 * 7 * 3 * 2 ** 6     # 63 tool, net_dest, proc_class, zone_reach and zone_contract
+    assert count == 100 * 4 * 6 * 7 * 3 * 2 ** 6    # 100 tool, net_dest, proc_class, zone_reach, zone_contract and zone_hold
     assert disagree == []
 
 

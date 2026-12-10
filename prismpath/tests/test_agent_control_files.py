@@ -326,3 +326,84 @@ def test_a_package_planted_in_the_workspace_does_not_shadow_the_hook(tmp_path):
         done = subprocess.run(["sh", "-c", line], input=b"{}", capture_output=True, cwd=work, env=env)
         assert not marker.exists(), line
         assert json.loads(done.stdout)["hookSpecificOutput"]["hookEventName"] == "PreToolUse", done.stderr
+
+
+@pytest.mark.parametrize("name", sorted(STARTERS))
+@pytest.mark.parametrize("target", [
+    "sub/.claude/settings.json",
+    "sub/.claude/skills/x/SKILL.md",
+    "sub/.mcp.json",
+    "a/b/.CLAUDE/settings.json",
+    "a/b/.MCP.JSON",
+])
+def test_nested_claude_and_mcp_files_are_refused_for_write_edit_and_redirect(name, target, ws, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    for tool, payload in (
+        ("Write", {"file_path": str(ws / target), "content": "{}\n"}),
+        ("Write", {"file_path": target, "content": "{}\n"}),
+        ("Edit", {"file_path": str(ws / target), "old_string": "a", "new_string": "b"}),
+        ("Edit", {"file_path": target, "old_string": "a", "new_string": "b"}),
+        ("Bash", {"command": f"echo x > {target}"}),
+        ("Bash", {"command": f"printf y >> {target}"}),
+    ):
+        kind, code, result = _decide(name, ws, tool, payload)
+        assert result.reading["path_control"] is True, (name, tool, target, result.reading)
+        assert (kind, code) == ("refuse", CAUSE), (name, tool, target, kind, code)
+
+
+@pytest.mark.parametrize("name", sorted(STARTERS))
+def test_nested_claude_and_mcp_holders_and_hard_links_are_control(name, ws, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    (ws / "sub" / ".claude").mkdir(parents=True)
+    (ws / "sub" / ".claude" / "settings.json").write_text("{}\n")
+    (ws / "sub_mcp").mkdir()
+    (ws / "sub_mcp" / ".mcp.json").write_text("{}\n")
+    os.link(ws / "sub" / ".claude" / "settings.json", ws / "other" / "nested_settings_link.txt")
+    os.link(ws / "sub_mcp" / ".mcp.json", ws / "other" / "nested_mcp_link.txt")
+    for link in ("other/nested_settings_link.txt", "other/nested_mcp_link.txt"):
+        kind, code, result = _decide(name, ws, "Write", {"file_path": str(ws / link), "content": "x"})
+        assert result.reading["path_control"] is True and (kind, code) == ("refuse", CAUSE), (name, link)
+    for command in ("rm -rf sub", "mv sub moved", "rm -rf sub_mcp"):
+        kind, code, result = _decide(name, ws, "Bash", {"command": command})
+        assert result.reading["path_control"] is True and (kind, code) == ("refuse", CAUSE), (name, command)
+
+
+@pytest.mark.parametrize("name", sorted(STARTERS))
+@pytest.mark.parametrize("target", ["sub/claude_notes.md", "sub/.claude_notes.md", "sub/my.mcp.json", "sub/notes.txt"])
+def test_nested_ordinary_file_with_claude_or_mcp_in_name_is_not_control(name, target, ws, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    for tool, payload in (
+        ("Write", {"file_path": str(ws / target), "content": "x\n"}),
+        ("Edit", {"file_path": target, "old_string": "a", "new_string": "b"}),
+    ):
+        _, code, result = _decide(name, ws, tool, payload)
+        assert result.reading["path_control"] is False and code != CAUSE, (name, tool, target, result.reading)
+
+
+def test_prepare_binds_existing_nested_claude_and_mcp_without_creating_placeholders(ws, tmp_path, monkeypatch):
+    from prismpath.agent import controls
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    (ws / "sub" / ".claude").mkdir(parents=True)
+    (ws / "sub" / ".claude" / "settings.json").write_text("{}\n")
+    (ws / "sub" / ".mcp.json").write_text("{}\n")
+    (ws / "plain").mkdir()
+    markers = tmp_path / "markers"
+    made = controls.Controls()
+    try:
+        found = controls.prepare(ws, made, directory=markers)
+        assert str(ws / "sub" / ".claude") in found.binds
+        assert str(ws / "sub" / ".mcp.json") in found.binds
+        assert not (ws / "plain" / ".claude").exists()
+        assert not (ws / "plain" / ".mcp.json").exists()
+        assert ws / "plain" / ".claude" not in found.create_dirs
+        assert ws / "plain" / ".mcp.json" not in found.create_files
+    finally:
+        made.remove_created()

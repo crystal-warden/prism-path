@@ -31,15 +31,19 @@ const (
 	maxBrackets        = 200
 )
 
+// BEGIN GENERATED coreCauseCodes (prismpath/portable/gen_causes_rs.py, do not edit)
 // coreCauseCodes are the registered causes (prismpath/kernel/causes.py, append only) the core's refusals carry.
 var coreCauseCodes = map[string]int{
-	"route:no-matching-edge": 32, "route:contract-violation": 37,
-	"image:unknown-op": 74, "image:unknown-type": 75, "image:field-index-oob": 76,
-	"policy:unreadable": 89, "policy:shape": 90, "policy:not-level-m": 91, "policy:definition": 92,
-	"policy:engine-counter": 93, "policy:kind-mismatch": 94, "policy:rounding": 95, "policy:threshold": 96,
-	"policy:none": 97, "policy:absence-untested": 98, "reading:unreadable": 99, "reading:not-object": 100,
-	"policy:not-canonical": 101, "reading:not-canonical": 102,
+	"route:no-matching-edge": 32, "route:contract-violation": 37, "image:unknown-op": 74,
+	"image:unknown-type": 75, "image:field-index-oob": 76, "policy:unreadable": 89,
+	"policy:shape": 90, "policy:not-level-m": 91, "policy:definition": 92,
+	"policy:engine-counter": 93, "policy:kind-mismatch": 94, "policy:rounding": 95,
+	"policy:threshold": 96, "policy:none": 97, "policy:absence-untested": 98,
+	"reading:unreadable": 99, "reading:not-object": 100, "policy:not-canonical": 101,
+	"reading:not-canonical": 102,
 }
+
+// END GENERATED coreCauseCodes
 
 // CoreCauseCode is the registered code of one of the core's causes.
 func CoreCauseCode(cause string) (int, bool) {

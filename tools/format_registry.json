@@ -1,0 +1,1129 @@
+{
+ "_meta": {
+  "about": "Every prismpath.<name>/<version> format string spelled in production source (Python, Rust, C, Go, Lean, JavaScript). The test prismpath/tests/test_format_registry.py fails when source spells one this table lacks or the table names one no source spells. owner is the module that defines the format, readers are the other production files that spell it, held_by are tests or corpora that hold it. Kept in the repository only, not in the published export."
+ },
+ "formats": [
+  {
+   "name": "prismpath.canon",
+   "version": 2,
+   "owner": "prismpath/canon.py",
+   "readers": [
+    "prismpath-rs/src/durable.rs"
+   ],
+   "held_by": [
+    "prismpath/tests/test_canon.py",
+    "prismpath/tests/test_lazy_connector_import.py",
+    "prismpath/tests/test_plain_json_never_hashed.py"
+   ]
+  },
+  {
+   "name": "prismpath.cc-index",
+   "version": 1,
+   "owner": "prismpath/information/indexstatement.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/test_information_facts.py"
+   ]
+  },
+  {
+   "name": "prismpath.cfs-escalation",
+   "version": 1,
+   "owner": "prismpath/ledgers/core_evidence.py",
+   "readers": [
+    "integrations/cfs/ground/downlink.py",
+    "integrations/cfs/ground/reference.py",
+    "integrations/cfs/prismpath_app/fsw/inc/prismpath_app_run.h",
+    "integrations/cfs/prismpath_app/fsw/src/prismpath_app_run.c"
+   ],
+   "held_by": [
+    "integrations/cfs/tests/test_cfs_evidence_operator.py",
+    "prismpath/tests/test_distribution_c_cfs.py"
+   ]
+  },
+  {
+   "name": "prismpath.cfs-table",
+   "version": 1,
+   "owner": "prismpath/distribution/legacy.py",
+   "readers": [
+    "integrations/cfs/ground/table.py",
+    "integrations/cfs/prismpath_app/fsw/inc/prismpath_app_kernel.h",
+    "integrations/cfs/prismpath_app/fsw/src/prismpath_app_run.c"
+   ],
+   "held_by": [
+    "prismpath/tests/test_distribution_legacy.py"
+   ]
+  },
+  {
+   "name": "prismpath.collector",
+   "version": 2,
+   "owner": "prismpath/mission_control/feed.py",
+   "readers": [
+    "prismpath-ebpf/collector/kernel_check.py",
+    "prismpath-ebpf/collector/src/record.rs"
+   ],
+   "held_by": [
+    "prismpath/tests/test_mission_control_feed.py",
+    "prismpath/tests/test_mission_control_feed_proofs.py",
+    "prismpath-ebpf/collector/tests/consistency.rs",
+    "prismpath-ebpf/collector/tests/hostile.rs"
+   ]
+  },
+  {
+   "name": "prismpath.console-feed",
+   "version": 2,
+   "owner": "prismpath/mission_control/feed.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/mission_control/static/js/tests/feed.test.mjs"
+   ]
+  },
+  {
+   "name": "prismpath.core-image-install",
+   "version": 1,
+   "owner": "prismpath/ledgers/core_evidence.py",
+   "readers": [
+    "prismpath-hotswap-rs/examples/core_evidence.rs"
+   ],
+   "held_by": [
+    "prismpath/tests/test_evidence_verify.py"
+   ]
+  },
+  {
+   "name": "prismpath.core-image-release",
+   "version": 1,
+   "owner": "prismpath/ledgers/core_evidence.py",
+   "readers": [
+    "prismpath-hotswap-rs/examples/core_evidence.rs"
+   ],
+   "held_by": [
+    "prismpath/tests/test_evidence_verify.py"
+   ]
+  },
+  {
+   "name": "prismpath.core-image",
+   "version": 1,
+   "owner": "prismpath/ledgers/core_evidence.py",
+   "readers": [
+    "integrations/cfs/ground/table.py",
+    "integrations/cfs/prismpath_app/fsw/inc/prismpath_app_kernel.h",
+    "integrations/cfs/prismpath_app/fsw/src/prismpath_app_run.c",
+    "prismpath-hotswap-rs/examples/core_evidence.rs",
+    "prismpath/agent/commands.py",
+    "prismpath/distribution/legacy.py",
+    "prismpath/onion/home.py"
+   ],
+   "held_by": [
+    "prismpath/tests/test_distribution_legacy.py",
+    "prismpath/tests/test_signer_daemon.py"
+   ]
+  },
+  {
+   "name": "prismpath.core-receipt",
+   "version": 1,
+   "owner": "prismpath/ledgers/core_evidence.py",
+   "readers": [
+    "integrations/cfs/prismpath_app/fsw/inc/prismpath_app_run.h",
+    "integrations/cfs/prismpath_app/fsw/src/prismpath_app_run.c",
+    "integrations/governed_net/receipt_logger.py",
+    "integrations/governed_population/evidence.py",
+    "integrations/governed_population/k8s/webhook.py",
+    "prismpath-hotswap-rs/examples/core_evidence.rs",
+    "prismpath/distribution/gemara.py",
+    "prismpath/ledgers/evidence.py",
+    "prismpath/ledgers/run_store.py",
+    "prismpath/ports/receipts.py"
+   ],
+   "held_by": [
+    "prismpath/tests/test_distribution_gemara.py"
+   ]
+  },
+  {
+   "name": "prismpath.core-run-root",
+   "version": 1,
+   "owner": "prismpath/ledgers/core_evidence.py",
+   "readers": [
+    "prismpath-hotswap-rs/examples/core_evidence.rs"
+   ],
+   "held_by": [
+    "prismpath/tests/test_core_evidence.py",
+    "prismpath/tests/test_evidence_verify.py"
+   ]
+  },
+  {
+   "name": "prismpath.core-run-root",
+   "version": 2,
+   "owner": "prismpath/ledgers/core_evidence.py",
+   "readers": [
+    "formal/diff/core_evidence.py",
+    "integrations/cfs/ground/downlink.py",
+    "integrations/cfs/prismpath_app/fsw/inc/prismpath_app_run.h",
+    "integrations/cfs/prismpath_app/fsw/src/prismpath_app_run.c",
+    "prismpath-hotswap-rs/examples/core_evidence.rs",
+    "prismpath/ledgers/signer_daemon.py",
+    "prismpath/ledgers/witness.py"
+   ],
+   "held_by": [
+    "prismpath/tests/test_evidence_verify.py"
+   ]
+  },
+  {
+   "name": "prismpath.core-run",
+   "version": 1,
+   "owner": "prismpath/ledgers/core_evidence.py",
+   "readers": [
+    "integrations/cfs/prismpath_app/fsw/src/prismpath_app_run.c",
+    "prismpath-hotswap-rs/examples/core_evidence.rs"
+   ],
+   "held_by": [
+    "prismpath/tests/test_evidence_verify.py"
+   ]
+  },
+  {
+   "name": "prismpath.core",
+   "version": 1,
+   "owner": "prismpath/kernel/core_policy.py",
+   "readers": [
+    "formal/Core/Policy.lean",
+    "formal/Core/Population.lean",
+    "formal/diff/core_diff.py",
+    "integrations/cfs/ground/provision.py",
+    "integrations/cfs/prismpath_app/fsw/inc/prismpath_app_kernel.h",
+    "integrations/governed_intent/policy.py",
+    "integrations/governed_net/policy.py",
+    "integrations/governed_population/gen_policy.py",
+    "prismpath-hotswap-rs/examples/core_evidence.rs",
+    "prismpath/agent/mcp_proxy.py",
+    "prismpath/agent/policy.py",
+    "prismpath/distribution/gemara.py",
+    "prismpath/kernel/core_render.py",
+    "prismpath/kernel/decision.py",
+    "prismpath/kernel/policy_source.py",
+    "prismpath/portable/gen_distribution_corpus.py"
+   ],
+   "held_by": [
+    "integrations/cfs/tests/test_cfs_dist.py",
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/fixtures/agent_old_starters/default-1b114af.core.json",
+    "prismpath/tests/fixtures/agent_old_starters/default-2b73218.core.json"
+   ]
+  },
+  {
+   "name": "prismpath.core",
+   "version": 2,
+   "owner": "formal/diff/core_diff.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/test_core_diff.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-active",
+   "version": 1,
+   "owner": "prismpath/distribution/pep.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/test_distribution_cross_language.rs",
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_distribution_agent_home.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-agent-binding",
+   "version": 1,
+   "owner": "prismpath/gateway/agents.py",
+   "readers": [
+    "prismpath/gateway/dist_kind.py"
+   ],
+   "held_by": [
+    "prismpath/tests/test_agent_control_files.py",
+    "prismpath/tests/test_composer.py",
+    "prismpath/tests/test_composer_hardening.py",
+    "prismpath/tests/test_composer_join.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-agent-enrollment",
+   "version": 1,
+   "owner": "prismpath/gateway/agents.py",
+   "readers": [
+    "prismpath/gateway/dist_kind.py"
+   ],
+   "held_by": [
+    "prismpath/tests/test_agent_control_files.py",
+    "prismpath/tests/test_composer.py",
+    "prismpath/tests/test_composer_hardening.py",
+    "prismpath/tests/test_composer_join.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-answer",
+   "version": 1,
+   "owner": "prismpath/distribution/kinds.py",
+   "readers": [
+    "integrations/cfs/ground/answer.py",
+    "prismpath-hw/dist/pp_dist.c"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/common/install.rs",
+    "prismpath/tests/test_distribution_c.py",
+    "prismpath/tests/test_distribution_c_cfs.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-ceiling",
+   "version": 1,
+   "owner": "prismpath/distribution/kinds.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs",
+    "prismpath-hw/dist/pp_dist.c",
+    "prismpath-hw/mesh/gen_mesh_tables.py"
+   ],
+   "held_by": [
+    "prismpath/tests/test_distribution_c.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-change",
+   "version": 1,
+   "owner": "prismpath/distribution/kinds.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs",
+    "prismpath-hw/dist/pp_dist.c",
+    "prismpath/portable/gen_distribution_corpus.py"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/common/dist.rs",
+    "prismpath/tests/_dist.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-contained",
+   "version": 1,
+   "owner": "prismpath/distribution/reconcile.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/reconcile.rs"
+   ],
+   "held_by": [
+    "prismpath/tests/test_distribution_reconcile_deadline.py",
+    "prismpath/portable/conformance/distribution.json"
+   ]
+  },
+  {
+   "name": "prismpath.dist-controller",
+   "version": 1,
+   "owner": "prismpath/distribution/controller.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs",
+    "prismpath-hw/dist/pp_dist.c",
+    "prismpath-hw/mesh/gen_mesh_tables.py",
+    "prismpath/distribution/kinds.py"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/common/dist.rs",
+    "prismpath/tests/_dist.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-corpus",
+   "version": 1,
+   "owner": "prismpath/portable/gen_distribution_corpus.py",
+   "readers": [],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/fixtures/distribution.json",
+    "prismpath/portable/conformance/distribution.json"
+   ]
+  },
+  {
+   "name": "prismpath.dist-counter",
+   "version": 1,
+   "owner": "prismpath/distribution/pep.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/test_distribution_cross_language.rs",
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_distribution_agent_home.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-floor",
+   "version": 1,
+   "owner": "prismpath/distribution/pep.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/test_distribution_cross_language.rs",
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_distribution_agent_home.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-fresh",
+   "version": 1,
+   "owner": "prismpath/distribution/pep.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/test_distribution_cross_language.rs",
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_distribution_agent_home.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-grant",
+   "version": 1,
+   "owner": "prismpath/distribution/kinds.py",
+   "readers": [
+    "prismpath/gateway/grants.py"
+   ],
+   "held_by": [
+    "prismpath/tests/test_distribution_gateway.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-identity-bundle",
+   "version": 1,
+   "owner": "prismpath/gateway/identity.py",
+   "readers": [
+    "prismpath/gateway/dist_kind.py"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/test_distribution_pep.rs"
+   ]
+  },
+  {
+   "name": "prismpath.dist-identity-map",
+   "version": 1,
+   "owner": "prismpath/gateway/identity.py",
+   "readers": [
+    "prismpath/gateway/dist_kind.py"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/test_distribution_pep.rs"
+   ]
+  },
+  {
+   "name": "prismpath.dist-install-change",
+   "version": 1,
+   "owner": "prismpath/distribution/kinds.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs",
+    "prismpath-hw/dist/pp_dist.c"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/common/install.rs",
+    "prismpath/tests/test_distribution_c.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-install-pending",
+   "version": 1,
+   "owner": "prismpath/distribution/pep.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/test_distribution_cross_language.rs",
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_distribution_agent_home.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-install-rollout",
+   "version": 1,
+   "owner": "prismpath/distribution/controller_install.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/test_distribution_install.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-install-staged",
+   "version": 1,
+   "owner": "prismpath/distribution/install.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs"
+   ],
+   "held_by": [
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_agent_claude_code.py",
+    "prismpath/tests/test_agent_connect.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-install-trust",
+   "version": 1,
+   "owner": "prismpath/distribution/kinds.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs",
+    "prismpath-hw/dist/pp_dist.c"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/test_distribution_install.rs",
+    "prismpath/tests/test_distribution_c.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-install-zones",
+   "version": 1,
+   "owner": "prismpath/distribution/install.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_agent_claude_code.py",
+    "prismpath/tests/test_agent_connect.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-install",
+   "version": 1,
+   "owner": "prismpath/distribution/install.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/install.rs",
+    "prismpath-hotswap-rs/src/dist/mod.rs"
+   ],
+   "held_by": [
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_agent_claude_code.py",
+    "prismpath/tests/test_agent_connect.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-layout",
+   "version": 1,
+   "owner": "prismpath/distribution/floor.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs"
+   ],
+   "held_by": [
+    "prismpath/telemetry/tests/test_preflight.py",
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_agent_cli.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-marks",
+   "version": 1,
+   "owner": "prismpath/distribution/install.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs"
+   ],
+   "held_by": [
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_agent_claude_code.py",
+    "prismpath/tests/test_agent_connect.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-pending",
+   "version": 1,
+   "owner": "prismpath/distribution/pep.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/test_distribution_cross_language.rs",
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_distribution_agent_home.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-rates",
+   "version": 1,
+   "owner": "prismpath/distribution/floor.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs"
+   ],
+   "held_by": [
+    "prismpath/telemetry/tests/test_preflight.py",
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_agent_cli.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-receipt",
+   "version": 1,
+   "owner": "prismpath/distribution/floor.py",
+   "readers": [
+    "prismpath/distribution/gemara.py"
+   ],
+   "held_by": [
+    "prismpath/tests/test_distribution_gemara.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-reconcile",
+   "version": 1,
+   "owner": "prismpath/distribution/reconcile.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/reconcile.rs"
+   ],
+   "held_by": [
+    "prismpath/tests/test_distribution_reconcile_deadline.py",
+    "prismpath/portable/conformance/distribution.json"
+   ]
+  },
+  {
+   "name": "prismpath.dist-revocation",
+   "version": 1,
+   "owner": "prismpath/distribution/kinds.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs",
+    "prismpath-hw/dist/pp_dist.c",
+    "prismpath-hw/mesh/gen_mesh_tables.py",
+    "prismpath/portable/gen_distribution_corpus.py"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/common/dist.rs",
+    "prismpath/tests/_dist.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-rotation",
+   "version": 1,
+   "owner": "prismpath/distribution/kinds.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs",
+    "prismpath-hw/dist/pp_dist.c",
+    "prismpath/portable/gen_distribution_corpus.py"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/common/dist.rs",
+    "prismpath-hotswap-rs/tests/test_distribution_install.rs",
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/test_distribution_c.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-setting",
+   "version": 1,
+   "owner": "prismpath/distribution/pep.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/test_distribution_cross_language.rs",
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_distribution_agent_home.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-staged",
+   "version": 1,
+   "owner": "prismpath/distribution/pep.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/test_distribution_cross_language.rs",
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_distribution_agent_home.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-trust-store",
+   "version": 1,
+   "owner": "prismpath/distribution/trust.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs",
+    "prismpath-hotswap-rs/src/dist/trust.rs"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/fixtures/distribution.json",
+    "prismpath/portable/conformance/distribution.json"
+   ]
+  },
+  {
+   "name": "prismpath.dist-trust",
+   "version": 1,
+   "owner": "prismpath/distribution/trust.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs",
+    "prismpath-hw/dist/pp_dist.h"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/test_distribution_pep.rs",
+    "prismpath/tests/test_distribution_c.py",
+    "prismpath/tests/test_distribution_floor.py",
+    "prismpath/tests/test_distribution_install.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-trust",
+   "version": 2,
+   "owner": "prismpath/distribution/trust.py",
+   "readers": [
+    "integrations/cfs/ground/provision.py",
+    "integrations/cfs/prismpath_app/fsw/inc/prismpath_app_internal_cfg.h",
+    "prismpath-hotswap-rs/src/dist/mod.rs",
+    "prismpath/distribution/cli.py"
+   ],
+   "held_by": [
+    "integrations/cfs/tests/run_scenario.py",
+    "prismpath-hotswap-rs/tests/common/install.rs",
+    "prismpath/tests/fixtures/cli_help_golden.json",
+    "prismpath/tests/test_distribution_statement.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-widening",
+   "version": 1,
+   "owner": "prismpath/distribution/kinds.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs",
+    "prismpath-hw/dist/pp_dist.c",
+    "prismpath-hw/dist/pp_dist.h",
+    "prismpath-hw/mesh/gen_mesh_tables.py",
+    "prismpath/portable/gen_distribution_corpus.py"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/common/dist.rs",
+    "prismpath-hotswap-rs/tests/test_distribution_cross_language.rs",
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/test_distribution_c.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-witness",
+   "version": 1,
+   "owner": "prismpath/distribution/install.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs"
+   ],
+   "held_by": [
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_agent_claude_code.py",
+    "prismpath/tests/test_agent_connect.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-zones",
+   "version": 1,
+   "owner": "prismpath/distribution/kinds.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/test_distribution_agent_home.py",
+    "prismpath/tests/test_distribution_widening.py",
+    "prismpath/tests/test_manifest_seal.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-zones",
+   "version": 2,
+   "owner": "prismpath/distribution/kinds.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/test_distribution_agent_home.py",
+    "prismpath/tests/test_distribution_c.py",
+    "prismpath/tests/test_distribution_c_min.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist",
+   "version": 1,
+   "owner": "prismpath/distribution/envelope.py",
+   "readers": [
+    "prismpath-ebpf/net_from_policy.py",
+    "prismpath-hotswap-rs/src/dist/mod.rs",
+    "prismpath-hw/dist/pp_dist.c",
+    "prismpath/hotswap/policy_pack.py"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/test_distribution_pep.rs",
+    "prismpath/tests/test_distribution_c.py",
+    "prismpath/tests/test_distribution_legacy.py"
+   ]
+  },
+  {
+   "name": "prismpath.facet-image-attestation",
+   "version": 1,
+   "owner": "prismpath/telemetry/facet_mcp.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/telemetry/tests/test_facet_mcp.py"
+   ]
+  },
+  {
+   "name": "prismpath.floor-receipts-seal",
+   "version": 1,
+   "owner": "prismpath/ledgers/floor_log.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/test_distribution_gemara.py"
+   ]
+  },
+  {
+   "name": "prismpath.gateway-secrets",
+   "version": 1,
+   "owner": "prismpath/gateway/secret_store.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/test_gateway_broker.py"
+   ]
+  },
+  {
+   "name": "prismpath.gemara-people",
+   "version": 1,
+   "owner": "prismpath/distribution/gemara.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/test_distribution_gemara.py"
+   ]
+  },
+  {
+   "name": "prismpath.grant",
+   "version": 1,
+   "owner": "prismpath/gateway/grants.py",
+   "readers": [
+    "prismpath/distribution/legacy.py"
+   ],
+   "held_by": [
+    "prismpath/tests/test_gateway_grants.py",
+    "prismpath/tests/test_distribution_gateway.py",
+    "prismpath/tests/test_distribution_legacy.py"
+   ]
+  },
+  {
+   "name": "prismpath.install-larger-corpus",
+   "version": 1,
+   "owner": "prismpath/portable/gen_install_larger_fixtures.py",
+   "readers": [],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/fixtures/install_larger.json",
+    "prismpath/portable/conformance/install_larger.json"
+   ]
+  },
+  {
+   "name": "prismpath.intent-lock",
+   "version": 1,
+   "owner": "integrations/governed_intent/gen_intent_lock.py",
+   "readers": [
+    "integrations/governed_intent/intent_reader.py"
+   ],
+   "held_by": [
+    "integrations/governed_intent/tests/test_reader.py"
+   ]
+  },
+  {
+   "name": "prismpath.intent-observation-root",
+   "version": 1,
+   "owner": "integrations/governed_intent/observer.py",
+   "readers": [],
+   "held_by": [
+    "integrations/governed_intent/tests/test_loop.py"
+   ]
+  },
+  {
+   "name": "prismpath.intent-observation-root",
+   "version": 2,
+   "owner": "integrations/governed_intent/observer.py",
+   "readers": [],
+   "held_by": [
+    "integrations/governed_intent/tests/test_loop.py"
+   ]
+  },
+  {
+   "name": "prismpath.intent-observation",
+   "version": 1,
+   "owner": "integrations/governed_intent/observer.py",
+   "readers": [],
+   "held_by": [
+    "integrations/governed_intent/tests/test_loop.py"
+   ]
+  },
+  {
+   "name": "prismpath.intent-owner-review",
+   "version": 1,
+   "owner": "integrations/governed_intent/observer.py",
+   "readers": [],
+   "held_by": [
+    "integrations/governed_intent/tests/test_loop.py"
+   ]
+  },
+  {
+   "name": "prismpath.journal-line",
+   "version": 1,
+   "owner": "prismpath/ledgers/journal_reader.py",
+   "readers": [
+    "prismpath/ledgers/run_store.py"
+   ],
+   "held_by": [
+    "prismpath/tests/test_journal_line_reader.py"
+   ]
+  },
+  {
+   "name": "prismpath.manifest-floor",
+   "version": 1,
+   "owner": "prismpath/agent/manifest_home.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/test_evidence_order.py",
+    "prismpath/tests/test_manifest_migration.py"
+   ]
+  },
+  {
+   "name": "prismpath.net_dests",
+   "version": 1,
+   "owner": "prismpath-ebpf/net_from_policy.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/test_net_from_policy.py"
+   ]
+  },
+  {
+   "name": "prismpath.net_dests_pack",
+   "version": 1,
+   "owner": "prismpath-ebpf/net_from_policy.py",
+   "readers": [
+    "prismpath/distribution/legacy.py"
+   ],
+   "held_by": [
+    "prismpath/tests/test_net_from_policy.py",
+    "prismpath/tests/test_distribution_legacy.py"
+   ]
+  },
+  {
+   "name": "prismpath.net_edge",
+   "version": 1,
+   "owner": "prismpath-ebpf/net_from_policy.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/test_net_from_policy.py",
+    "prismpath/tests/test_distribution_xdp.py"
+   ]
+  },
+  {
+   "name": "prismpath.observation",
+   "version": 1,
+   "owner": "prismpath/agent/observe.py",
+   "readers": [
+    "prismpath/ledgers/run_store.py"
+   ],
+   "held_by": [
+    "prismpath/telemetry/tests/test_replay.py",
+    "prismpath/tests/_explore.py",
+    "prismpath/tests/test_agent_forged_outcomes.py",
+    "prismpath/tests/test_agent_nested.py"
+   ]
+  },
+  {
+   "name": "prismpath.outcome",
+   "version": 1,
+   "owner": "prismpath/ledgers/run_store.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/test_distribution_gemara.py"
+   ]
+  },
+  {
+   "name": "prismpath.population-admission",
+   "version": 1,
+   "owner": "integrations/governed_population/k8s/classify.py",
+   "readers": [],
+   "held_by": [
+    "integrations/governed_population/k8s/tests/fixtures.py",
+    "integrations/governed_population/k8s/tests/test_image_context.py",
+    "integrations/governed_population/k8s/tests/test_webhook.py"
+   ]
+  },
+  {
+   "name": "prismpath.population-founding",
+   "version": 1,
+   "owner": "integrations/governed_population/controller.py",
+   "readers": [
+    "integrations/governed_population/identity.py",
+    "integrations/governed_population/lineage.py"
+   ],
+   "held_by": [
+    "integrations/cfs/tests/test_cfs_dist.py",
+    "integrations/governed_population/k8s/tests/fixtures.py",
+    "integrations/governed_population/k8s/tests/test_manifests.py",
+    "integrations/governed_population/k8s/tests/test_population.py"
+   ]
+  },
+  {
+   "name": "prismpath.population-member",
+   "version": 1,
+   "owner": "integrations/governed_population/controller.py",
+   "readers": [
+    "integrations/governed_population/lineage.py"
+   ],
+   "held_by": [
+    "integrations/cfs/tests/test_cfs_dist.py",
+    "integrations/governed_population/k8s/tests/fixtures.py",
+    "integrations/governed_population/k8s/tests/test_manifests.py",
+    "integrations/governed_population/k8s/tests/test_population.py"
+   ]
+  },
+  {
+   "name": "prismpath.population-request",
+   "version": 1,
+   "owner": "integrations/governed_population/controller.py",
+   "readers": [
+    "integrations/governed_population/identity.py"
+   ],
+   "held_by": [
+    "integrations/cfs/tests/test_cfs_dist.py",
+    "integrations/governed_population/k8s/tests/fixtures.py",
+    "integrations/governed_population/k8s/tests/test_manifests.py",
+    "integrations/governed_population/k8s/tests/test_population.py"
+   ]
+  },
+  {
+   "name": "prismpath.population-standing-order",
+   "version": 1,
+   "owner": "integrations/governed_population/controller.py",
+   "readers": [
+    "integrations/governed_population/identity.py",
+    "integrations/governed_population/lineage.py"
+   ],
+   "held_by": [
+    "integrations/cfs/tests/test_cfs_dist.py",
+    "integrations/governed_population/k8s/tests/fixtures.py",
+    "integrations/governed_population/k8s/tests/test_manifests.py",
+    "integrations/governed_population/k8s/tests/test_population.py"
+   ]
+  },
+  {
+   "name": "prismpath.population-stop-record",
+   "version": 1,
+   "owner": "integrations/governed_population/controller.py",
+   "readers": [],
+   "held_by": [
+    "integrations/cfs/tests/test_cfs_dist.py",
+    "integrations/governed_population/k8s/tests/fixtures.py",
+    "integrations/governed_population/k8s/tests/test_manifests.py",
+    "integrations/governed_population/k8s/tests/test_population.py"
+   ]
+  },
+  {
+   "name": "prismpath.population-stop",
+   "version": 1,
+   "owner": "integrations/governed_population/controller.py",
+   "readers": [
+    "integrations/governed_population/identity.py",
+    "integrations/governed_population/scenarios.py"
+   ],
+   "held_by": [
+    "integrations/cfs/tests/test_cfs_dist.py",
+    "integrations/governed_population/k8s/tests/fixtures.py",
+    "integrations/governed_population/k8s/tests/test_manifests.py",
+    "integrations/governed_population/k8s/tests/test_population.py"
+   ]
+  },
+  {
+   "name": "prismpath.population-version-change",
+   "version": 1,
+   "owner": "integrations/governed_population/controller.py",
+   "readers": [],
+   "held_by": [
+    "integrations/cfs/tests/test_cfs_dist.py",
+    "integrations/governed_population/k8s/tests/fixtures.py",
+    "integrations/governed_population/k8s/tests/test_manifests.py",
+    "integrations/governed_population/k8s/tests/test_population.py"
+   ]
+  },
+  {
+   "name": "prismpath.population-version",
+   "version": 1,
+   "owner": "integrations/governed_population/agent.py",
+   "readers": [],
+   "held_by": [
+    "integrations/governed_population/k8s/tests/test_manifests.py",
+    "integrations/governed_population/k8s/tests/test_webhook.py"
+   ]
+  },
+  {
+   "name": "prismpath.profile-cache",
+   "version": 1,
+   "owner": "prismpath/agent/sandbox_hook.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/test_agent_nested.py"
+   ]
+  },
+  {
+   "name": "prismpath.profile",
+   "version": 1,
+   "owner": "prismpath/agent/profile.py",
+   "readers": [
+    "prismpath/agent/sandbox_exec.py",
+    "prismpath/distribution/kinds.py"
+   ],
+   "held_by": [
+    "prismpath/tests/fixtures/claude_code_live_2026-11-21.json"
+   ]
+  },
+  {
+   "name": "prismpath.profile",
+   "version": 2,
+   "owner": "prismpath/agent/profile.py",
+   "readers": [
+    "prismpath/distribution/kinds.py"
+   ],
+   "held_by": [
+    "prismpath/tests/test_egress_policy.py"
+   ]
+  },
+  {
+   "name": "prismpath.table-compare",
+   "version": 1,
+   "owner": "prismpath/distribution/kinds.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/mod.rs",
+    "prismpath-hw/dist/pp_dist.c",
+    "prismpath/portable/gen_distribution_corpus.py"
+   ],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/common/dist.rs",
+    "prismpath-hotswap-rs/tests/common/install.rs",
+    "prismpath/tests/_dist.py",
+    "prismpath/tests/test_distribution_c.py"
+   ]
+  },
+  {
+   "name": "prismpath.zones.attestation",
+   "version": 1,
+   "owner": "prismpath/agent/zones.py",
+   "readers": [
+    "prismpath/distribution/legacy.py"
+   ],
+   "held_by": [
+    "prismpath/tests/test_distribution_legacy.py"
+   ]
+  },
+  {
+   "name": "prismpath.zones",
+   "version": 1,
+   "owner": "prismpath/agent/zones.py",
+   "readers": [],
+   "held_by": [
+    "prismpath/tests/test_agent_claude_code.py",
+    "prismpath/tests/test_agent_home_outside_workspace.py",
+    "prismpath/tests/test_distribution_agent_home.py",
+    "prismpath/tests/test_distribution_floor.py"
+   ]
+  }
+ ]
+}

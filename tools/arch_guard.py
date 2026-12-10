@@ -3,7 +3,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """The architecture guard: the Dictionary's enforceable contract, checked, plus the adapter scorecard.
 
-Seven things fail the build, each with the file, the line and what to do. The first four are the original contract.
+Nine things fail the build, each with the file, the line and what to do. The first four are the original contract.
   * a domain noun or an adapter import inside a CORE module (the hexagonal bright line, Signal 1);
   * a declared path that does not exist: a core module, an adapter's code or flow, an orchestration
     module, the console. A checker that skips a missing module is a checker that can be silenced by
@@ -12,6 +12,10 @@ Seven things fail the build, each with the file, the line and what to do. The fi
     the test that pins the warning) and outside certified paths, which never move;
   * vocabulary drift: a term named in docs/vocabulary.json with no entry in docs/DICTIONARY.md, or a
     domain the dictionary does not name, so the two files cannot part ways silently;
+  * a banned bare word in an identifier (`bare_words` of docs/vocabulary.json): a Python name, attribute, parameter,
+    keyword, function or class one of whose words is the banned word with no qualifier the entry allows just before it,
+    outside the paths that use the word in another field's sense and outside certified paths (Dictionary rule 15
+    bans a bare `point`, so `point` and `points` must be `information_point` or `enforcement_point`);
   * a production file that is in no layer, or in two, or a declared one that is gone (S1);
   * a wrong way import between layers, function level imports included, an adapter importing another adapter
     package, another module's private name used, a file outside the onion that both calls a `decide` and calls an
@@ -19,6 +23,9 @@ Seven things fail the build, each with the file, the line and what to do. The fi
     through its names and the package's functions, reaches a journal append or another write, or steers an act no
     receipt follows (`decision_flows`, one numbered line per site). Each is one line of tools/arch_baseline.json. A
     line that is not there fails, and so does a line there that is gone (--shrink-baseline deletes, nothing adds);
+  * a target kind name written as a string literal in the generic enforcement point machinery, since every such
+    literal is knowledge of one kind that belongs in that kind's row of the kind table (`kind_names`, one numbered
+    line per site, tools/arch_kind_names.py);
   * on a branch named refactor-*, a path of tools/frozen_paths.txt that is modified, deleted or renamed against
     the merge base with main (G8).
 
@@ -37,6 +44,12 @@ import os
 import re
 import subprocess
 import sys
+
+try:                                              # run as a script (tools/ on the path) or imported as a package
+    import arch_baseline_file
+    import arch_kind_names
+except ImportError:
+    from tools import arch_baseline_file, arch_kind_names
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -127,6 +140,71 @@ def scan_deprecated(root, scan_roots, vocabulary):
     return findings
 
 
+def identifier_words(identifier):
+    """The lower case words of an identifier, split at underscores and at a lower to upper case step, so
+    `information_point_for`, `INFORMATION_POINTS` and `RecordingInformationPoint` each give their words."""
+    return [word.lower() for word in re.split(r"_+|(?<=[a-z0-9])(?=[A-Z])", identifier) if word]
+
+
+def bare_word_in(identifier, word, qualifiers):
+    """True when one of the identifier's words is `word` or its plural and the word before it is not a qualifier."""
+    words = identifier_words(identifier)
+    return any(each in (word, word + "s") and (index == 0 or words[index - 1] not in qualifiers)
+               for index, each in enumerate(words))
+
+
+def names_in(tree):
+    """(line, name) for every name a Python tree binds or reads: a variable, an attribute, a parameter, a keyword
+    argument, a function, a class and an import alias. Strings and comments are prose, which this does not read."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            yield node.lineno, node.id
+        elif isinstance(node, ast.arg):
+            yield node.lineno, node.arg
+        elif isinstance(node, ast.Attribute):
+            yield node.lineno, node.attr
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            yield node.lineno, node.name
+        elif isinstance(node, ast.keyword) and node.arg:
+            yield node.lineno, node.arg
+        elif isinstance(node, ast.alias):
+            yield node.lineno, node.asname or node.name.split(".")[-1]
+
+
+def qualified_names(word, vocabulary):
+    """The qualified forms the Dictionary gives a banned word, as identifiers (`information_point`)."""
+    for entry in vocabulary.get("bare_words", []):
+        if entry["word"] == word:
+            return [term.replace(" ", "_") for term in entry.get("terms", [])] or [word]
+    return [word]
+
+
+def scan_bare_words(root, scan_roots, vocabulary):
+    """[(file, line, word, identifier)] for an identifier that holds a banned bare word, outside the entry's allowed
+    paths and the certified paths. A file that does not parse is skipped here, since the layer checks report it."""
+    certified = vocabulary.get("certified", {}).get("paths", [])
+    entries = vocabulary.get("bare_words", [])
+    findings = []
+    for relative_path in python_files(root, scan_roots):
+        if path_is_under(relative_path, certified):
+            continue
+        wanted = [entry for entry in entries if not path_is_under(relative_path, entry.get("allowed_paths", []))]
+        if not wanted:
+            continue
+        try:
+            tree = ast.parse("\n".join(read_lines(os.path.join(root, relative_path))))
+        except SyntaxError:
+            continue
+        seen = set()
+        for line_number, name in names_in(tree):
+            for entry in wanted:
+                key = (line_number, name, entry["word"])
+                if key not in seen and bare_word_in(name, entry["word"], set(entry.get("qualifiers", []))):
+                    seen.add(key)
+                    findings.append((relative_path, line_number, entry["word"], name))
+    return sorted(findings)
+
+
 def dictionary_terms(dictionary_path):
     """The set of entry names in the dictionary, the bold term before the colon."""
     return {match.group(1) for match in re.finditer(r"^\*\*([^*]+)\*\*:", "\n".join(read_lines(dictionary_path)), re.M)}
@@ -141,6 +219,10 @@ def vocabulary_drift(vocabulary, dictionary_path):
     for entry in vocabulary.get("deprecated", []) + vocabulary.get("certified", {}).get("identifiers", []):
         if entry.get("term") not in terms:
             problems.append(f"vocabulary names the term {entry.get('term')!r} for {entry['identifier']!r}, and the dictionary has no such entry")
+    for entry in vocabulary.get("bare_words", []):
+        for term in entry.get("terms", []):
+            if term not in terms:
+                problems.append(f"vocabulary bans the bare word {entry['word']!r} in favour of the term {term!r}, and the dictionary has no such entry")
     for domain in vocabulary.get("domains", {}):
         if not re.search(r"\b" + re.escape(domain) + r"\b", text):
             problems.append(f"vocabulary declares the domain {domain!r} and the dictionary never names it")
@@ -191,7 +273,9 @@ ALLOWED = {
     "surface": {"kernel", "ports", "onion", "adapter", "surface"},
     "tooling": set(LAYER_RANK),
 }
-BASELINE_SECTIONS = ("import_direction", "private_use", "decides_outside_onion", "decision_flow")
+BASELINE_SECTIONS = arch_baseline_file.BASELINE_SECTIONS
+read_baseline, write_baseline = arch_baseline_file.read_baseline, arch_baseline_file.write_baseline
+compare_baseline = arch_baseline_file.compare_baseline
 
 
 def production_files(package_directory, exempt_directories):
@@ -941,41 +1025,10 @@ def layer_findings(root, config):
         if layer not in ("onion", "tooling") and decides_outside_onion(tree):
             deciders.add(path)
     flows = decision_flow_lines(decision_flows(trees, resolver, table))
+    kind_lines, kind_problems = arch_kind_names.kind_name_sites(package_directory, config)
     return {"import_direction": sorted(imports), "private_use": sorted(private),
-            "decides_outside_onion": sorted(deciders), "decision_flow": flows}, problems
-
-
-def read_baseline(path):
-    if not os.path.exists(path):
-        return {section: [] for section in BASELINE_SECTIONS}
-    with open(path, encoding="utf-8") as handle:
-        data = json.load(handle)
-    return {section: list(data.get(section, [])) for section in BASELINE_SECTIONS}
-
-
-def write_baseline(path, sections):
-    """One line per entry, sorted, so two branches that delete different lines merge by line."""
-    doc = ("The ratchet. One line per offending import pair, per private use and per file that decides outside the onion. "
-           "A line that is not here fails tools/arch_guard.py, and so does a line here that no longer exists. "
-           "The file only loses lines. Delete them with python tools/arch_guard.py --shrink-baseline.")
-    lines = ["{", f'  "_doc": {json.dumps(doc)},']
-    for index, section in enumerate(BASELINE_SECTIONS):
-        entries = sorted(set(sections.get(section, [])))
-        lines.append(f'  "{section}": [' + ("]" if not entries else ""))
-        if entries:
-            lines += ["    " + json.dumps(entry) + ("," if position < len(entries) - 1 else "") for position, entry in enumerate(entries)]
-            lines.append("  ]")
-        lines[-1] += "," if index < len(BASELINE_SECTIONS) - 1 else ""
-    lines.append("}")
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write("\n".join(lines) + "\n")
-
-
-def compare_baseline(found, baseline):
-    """({section: new lines}, {section: stale lines})."""
-    new = {section: sorted(set(found[section]) - set(baseline[section])) for section in BASELINE_SECTIONS}
-    stale = {section: sorted(set(baseline[section]) - set(found[section])) for section in BASELINE_SECTIONS}
-    return new, stale
+            "decides_outside_onion": sorted(deciders), "decision_flow": flows,
+            "kind_names": sorted(kind_lines)}, problems + kind_problems
 
 
 FROZEN_BRANCH = re.compile(r"^refactor-")
@@ -1040,6 +1093,10 @@ def run(root, config_path, baseline=None, branch=None):
     deprecated = [{"file": path, "line": line_number, "identifier": identifier, "canonical": canonical, "text": text,
                    "fix": f"use {canonical}; if this file must keep the old name alive, add it to allowed_paths in docs/vocabulary.json with the reason"}
                   for (path, line_number, identifier, canonical, text) in scan_deprecated(root, config.get("scan_roots", [config["package_dir"]]), vocabulary)]
+    bare = [{"file": path, "line": line_number, "word": word, "identifier": identifier,
+             "fix": f"qualify the word: {' or '.join(qualified_names(word, vocabulary))}; a file that uses the word in another field's sense is "
+                    f"listed under allowed_paths of the word in docs/vocabulary.json with the reason"}
+            for (path, line_number, word, identifier) in scan_bare_words(root, config.get("scan_roots", [config["package_dir"]]), vocabulary)]
     drift = vocabulary_drift(vocabulary, dictionary_path)
 
     core_loc = sum(loc(os.path.join(package_directory, module)) for module in core if os.path.exists(os.path.join(package_directory, module)))
@@ -1061,12 +1118,13 @@ def run(root, config_path, baseline=None, branch=None):
         frozen, frozen_note = [], "the config names no frozen paths"
     ratchet_failures = sum(len(lines) for lines in new_lines.values()) + sum(len(lines) for lines in stale_lines.values())
 
-    hard_failures = len(violations) + len(missing) + len(deprecated) + len(drift) + len(layer_issues) + ratchet_failures + len(frozen)
+    hard_failures = len(violations) + len(missing) + len(deprecated) + len(bare) + len(drift) + len(layer_issues) + ratchet_failures + len(frozen)
     result = {
         "signal_1_core_purity": {"PASS": not violations, "violations": violations},
         "declared_paths": {"PASS": not missing, "missing": missing,
                            "fix": "a declared module that no longer exists is removed from tools/arch_guard.config.json in the same change that removes the file"},
         "deprecated_identifiers": {"PASS": not deprecated, "findings": deprecated},
+        "bare_words": {"PASS": not bare, "findings": bare},
         "vocabulary_drift": {"PASS": not drift, "problems": drift},
         "layers": {"PASS": not layer_issues, "problems": layer_issues,
                    "fix": "every production file is in exactly one layer of tools/arch_guard.config.json (refactor plan 1.3)"},
@@ -1089,7 +1147,7 @@ def run(root, config_path, baseline=None, branch=None):
 def render_scorecard(result, core_count):
     violations = result["signal_1_core_purity"]["violations"]
     lines = ["# PrismPath Architecture Scorecard", "",
-          "_Generated by `tools/arch_guard.py`, do not hand edit. Signal 1, declared paths, deprecated identifiers and vocabulary drift are gated; 3 and 7 are trends._", "",
+          "_Generated by `tools/arch_guard.py`, do not hand edit. Signal 1, declared paths, deprecated identifiers, bare words and vocabulary drift are gated; 3 and 7 are trends._", "",
           f"## Signal 1: core purity: {'PASS' if not violations else 'FAIL (' + str(len(violations)) + ')'}"]
     if violations:
         lines += ["| file | line | kind | detail |", "|---|---|---|---|"]
@@ -1100,6 +1158,8 @@ def render_scorecard(result, core_count):
     lines += [f"- missing: `{path}`" for path in result["declared_paths"]["missing"]]
     lines += ["", f"## Deprecated identifiers: {'PASS' if result['deprecated_identifiers']['PASS'] else 'FAIL'}"]
     lines += [f"- `{finding['file']}:{finding['line']}` uses `{finding['identifier']}`; {finding['fix']}" for finding in result["deprecated_identifiers"]["findings"][:60]]
+    lines += ["", f"## Bare words: {'PASS' if result['bare_words']['PASS'] else 'FAIL'}"]
+    lines += [f"- `{finding['file']}:{finding['line']}` names `{finding['identifier']}`; {finding['fix']}" for finding in result["bare_words"]["findings"][:60]]
     lines += ["", f"## Vocabulary drift: {'PASS' if result['vocabulary_drift']['PASS'] else 'FAIL'}"]
     lines += [f"- {problem}" for problem in result["vocabulary_drift"]["problems"]]
     churn = result["signal_3_core_churn"]
@@ -1149,6 +1209,7 @@ def main():
                "signal_1_violations": len(result["signal_1_core_purity"]["violations"]),
                "missing_declared_paths": result["declared_paths"]["missing"],
                "deprecated_identifier_findings": [f"{finding['file']}:{finding['line']} {finding['identifier']}" for finding in result["deprecated_identifiers"]["findings"][:12]],
+               "bare_word_findings": [f"{finding['file']}:{finding['line']} {finding['identifier']}" for finding in result["bare_words"]["findings"][:12]],
                "vocabulary_drift": result["vocabulary_drift"]["problems"],
                "layer_problems": result["layers"]["problems"][:12],
                "baseline_new": result["ratchet"]["new"], "baseline_stale": result["ratchet"]["stale"],

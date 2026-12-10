@@ -65,6 +65,10 @@
 //!
 //! A home holding the private half of a trusted authority key is refused at start (K2).
 
+#[path = "reconcile.rs"]
+pub mod reconcile;
+
+use self::reconcile::reconcile_timeout_cause;
 use super::envelope::{self as env, Envelope};
 use super::floor::{self as floors, Answer, Request};
 use super::install::{self, AsName, InstallSet, Installed, Record, SetKind};
@@ -76,7 +80,7 @@ use super::{
     load, ActiveFormat, ArtifactKind, PendingInstallFormat, Canon2Tag, CounterFormat, FloorFormat, FreshFormat, Hex64, MaybeHex64, Meta, PendingFormat,
     Refused, SettingFormat, SortedSet, StagedFormat, Stream, Target, TargetKind, AUTHORITY, BAD_FORMAT, EXPIRED, FLOOR_LOST, HELD,
     INCOMPLETE, MAX_SEQ, NOT_STAGED, NOT_YET_VALID, POLICY_LAPSED, REVOKED, SEQ_REPLAY, SIDECAR_MISMATCH,
-    SIDECAR_MISSING, UNKNOWN_KEY, WIDENING_UNSIGNED, RECONCILING, ABOVE_CEILING, FALLBACK, FLOOR_ALLOWED, INSTALL_LOST, BOUNDS_MISSING,
+    SIDECAR_MISSING, UNKNOWN_KEY, WIDENING_UNSIGNED, RECONCILING, ABOVE_CEILING, FLOOR_ALLOWED, FLOOR_UNABLE, INSTALL_LOST, BOUNDS_MISSING,
     INSTALL_WIDENED, TRUST_REPLAY,
 };
 use crate::host::{abspath, atomic_write_private_bytes, fsync_dir, make_private_dirs, AuditLog, Fields, HostError, PolicyHost};
@@ -308,6 +312,14 @@ pub trait Adapter {
     fn withdraw_to(&self, fallback: &Release, _cause: &str) -> Result<(), PepError> {
         self.activate(fallback)
     }
+
+    /// Replace the runtime after a reconcile deadline so it holds only the action floor and fallback policy.
+    fn reset(&self, fallback: Option<&Release>, cause: &str, _floor: Option<&InstallSet>) -> Result<(), PepError> {
+        match fallback {
+            Some(release) => self.withdraw_to(release, cause),
+            None => self.deactivate(cause),
+        }
+    }
 }
 
 // ------------------------------------------------------------------ the durable documents
@@ -393,9 +405,9 @@ struct StagedDoc {
 /// The intent record of a commit, a rollback or a lapse (C7): the transition, the release it makes active or
 /// none, the cause of a lapse, the release the runtime ran when it started, in full, and whether the runtime
 /// was withdrawn since (C10). The last three are read as none and false when absent, as in the Python form.
-struct PendingDoc {
+pub(super) struct PendingDoc {
     #[serde(default)]
-    cause: Option<String>,
+    pub(super) cause: Option<String>,
     encoding: Canon2Tag,
     format: PendingFormat,
     op: String,
@@ -494,7 +506,7 @@ impl Release {
 }
 
 /// The PEP's directory: whole canon/2 documents and content addressed blobs, each write synced.
-struct Store {
+pub(super) struct Store {
     dir: String,
     blobs: String,
 }
@@ -511,17 +523,17 @@ impl Store {
         format!("{}/{name}", self.dir)
     }
 
-    fn exists(&self, name: &str) -> bool {
+    pub(super) fn exists(&self, name: &str) -> bool {
         std::path::Path::new(&self.path(name)).exists()
     }
 
     /// The document `name`, or `Refused` when it is missing or is not its form.
-    fn read<T: DeserializeOwned>(&self, name: &str) -> Result<T, Refused> {
+    pub(super) fn read<T: DeserializeOwned>(&self, name: &str) -> Result<T, Refused> {
         let raw = std::fs::read(self.path(name)).map_err(|error| Refused::new(super::BAD_FORMAT, format!("{name}: {error}")))?;
         load(&raw, name)
     }
 
-    fn write<T: Serialize>(&self, name: &str, doc: &T) -> Result<(), HostError> {
+    pub(super) fn write<T: Serialize>(&self, name: &str, doc: &T) -> Result<(), HostError> {
         let raw = codec::to_bytes(doc).map_err(|error| HostError::Canonical(format!("{name}: {error}")))?;
         atomic_write_private_bytes(&self.path(name), &raw)
     }
@@ -530,7 +542,7 @@ impl Store {
         atomic_write_private_bytes(&self.path(name), data)
     }
 
-    fn remove(&self, name: &str) -> Result<(), HostError> {
+    pub(super) fn remove(&self, name: &str) -> Result<(), HostError> {
         match crate::host::remove_file(self.path(name)) {
             Ok(()) => fsync_dir(&self.dir),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -716,6 +728,17 @@ pub struct Decision<T> {
     pub basis: Option<&'static str>,
     pub policy_sha256: Option<Hex64>,
     pub floor: Option<FloorAnswer>,
+    pub floor_unable: Option<FloorUnable>,
+}
+
+/// Summary of an unable action floor rule that matched the request but could not answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FloorUnable {
+    pub cause: &'static str,
+    pub code: u8,
+    pub rule: String,
+    pub reason: &'static str,
+    pub purpose: Option<String>,
 }
 
 /// AF1, AF7, AF8, RC3: what the action floor answered: always an allow on `host` (AF2), with `dist:floor-allowed`,
@@ -725,6 +748,7 @@ pub struct Decision<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FloorAnswer {
     pub rule: String,
+    pub purpose: Option<String>,
     pub would: Option<(&'static str, Option<&'static str>, Hex64)>,
     pub overrides: bool,
     pub counted: Option<(i64, i64)>,
@@ -741,6 +765,8 @@ pub struct InstallStatus {
     pub lost: Vec<SetKind>,
     pub witness_lost: bool,
     pub exposed: Vec<String>,
+    pub reconcile: i64,
+    pub reconcile_defaulted: bool,
     pub install_id: Option<String>,
 }
 
@@ -757,22 +783,22 @@ pub struct Pep<A: Adapter> {
     clock: Box<dyn Fn() -> i64>,
     expiry_response: String,
     has_clock: bool,
-    store: Store,
+    pub(super) store: Store,
     held: bool,
-    outbox: Vec<Vec<u8>>,
+    pub(super) outbox: Vec<Vec<u8>>,
     hook: Option<PepHook>,
-    locked: bool,
-    provisioned: bool,
+    pub(super) locked: bool,
+    pub(super) provisioned: bool,
     stream: Option<Stream>,
-    trust: TrustStore,
+    pub(super) trust: TrustStore,
     floor: Floor,
     counter: i64,
-    active: Option<Release>,
+    pub(super) active: Option<Release>,
     previous: Option<Release>,
     staged: Option<Release>,
     pending: Option<PendingDoc>,
     /// Section 9.5 while it lasts.
-    reconciling: Option<Reconciling>,
+    pub(super) reconciling: Option<Reconciling>,
     /// C10: the runtime step of a switch between two releases with the same bodies failed. The PEP stays
     /// active and each tick tries the step again.
     retry_runtime: bool,
@@ -794,12 +820,20 @@ pub struct Pep<A: Adapter> {
     kept: Option<Kept>,
     /// H16: a PEP with no clock has taken its one raise of the time floor of this start.
     time_taken: bool,
+    /// Heartbeat interval in seconds used to throttle unable action floor state records per rule.
+    heartbeat_interval: i64,
+    /// Last timestamp when an unable action floor state record was emitted for each rule.
+    floor_unable_sent: BTreeMap<String, i64>,
+    pub(super) reconcile_since: Option<i64>,
+    pub(super) reconcile_timed_out: bool,
+    pub(super) reconcile_errors: Vec<String>,
+    pub(super) contained: bool,
 }
 
 /// The record a transition owes once its runtime step works (C9, H14). `Installed` is a fallback policy applied
 /// whose runtime step it is (FB8), widened or not (IS12).
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Owed {
+pub(super) enum Owed {
     Nothing,
     Committed,
     RolledBack,
@@ -821,7 +855,7 @@ impl Owed {
         }
     }
 
-    fn cause(&self) -> Option<&str> {
+    pub(super) fn cause(&self) -> Option<&str> {
         match self {
             Owed::Lapsed(cause) => Some(cause),
             Owed::Installed(true) => Some(INSTALL_WIDENED),
@@ -829,7 +863,7 @@ impl Owed {
         }
     }
 
-    fn subject(&self) -> Option<&'static str> {
+    pub(super) fn subject(&self) -> Option<&'static str> {
         matches!(self, Owed::Installed(_)).then_some(SetKind::Fallback.name())
     }
 }
@@ -837,12 +871,12 @@ impl Owed {
 /// The state of section 9.5. The held release is the active one. `running` is the release the runtime may
 /// still run, kept only while the withdrawal has not worked (C10).
 #[derive(Debug, Clone)]
-struct Reconciling {
-    owed: Owed,
-    running: Option<Release>,
-    withdrawn: bool,
+pub(super) struct Reconciling {
+    pub(super) owed: Owed,
+    pub(super) running: Option<Release>,
+    pub(super) withdrawn: bool,
     /// The cause the running release fell for, named in every record until the withdrawal works (C10).
-    running_fell: Option<&'static str>,
+    pub(super) running_fell: Option<&'static str>,
 }
 
 impl<A: Adapter> Pep<A> {
@@ -927,6 +961,12 @@ impl<A: Adapter> Pep<A> {
             fresh: 0,
             kept: None,
             time_taken: false,
+            heartbeat_interval: 30,
+            floor_unable_sent: BTreeMap::new(),
+            reconcile_since: None,
+            reconcile_timed_out: false,
+            reconcile_errors: Vec::new(),
+            contained: false,
         };
         pep.load()?;
         pep.check_setting()?;
@@ -970,7 +1010,7 @@ impl<A: Adapter> Pep<A> {
         self.hook = hook;
     }
 
-    fn fault(&self, step: PepStep) -> Result<(), PepError> {
+    pub(super) fn fault(&self, step: PepStep) -> Result<(), PepError> {
         match &self.hook {
             Some(hook) => hook(step).map_err(|_| PepError::Host(HostError::Injected(step.name().to_string()))),
             None => Ok(()),
@@ -1061,6 +1101,7 @@ impl<A: Adapter> Pep<A> {
                 withdrawn: false,
             }));
         }
+        self.load_reconcile_state();
         self.kept = self.read_fresh();
         Ok(())
     }
@@ -1224,17 +1265,22 @@ impl<A: Adapter> Pep<A> {
             tested?;
             (owed, running) = (state.owed, state.running);
         }
+        if self.reconcile_timed_out && !self.locked {
+            return self.recover_timed_out_reconcile(running, withdrawn);
+        }
         let stepped = self.step(&owed);
         match stepped {
             Ok(()) if owed == Owed::Nothing => {
+                self.clear_reconcile()?;
                 if self.fallback_decides() {
-                    // FB3: a start with nothing committed goes to its fallback policy
-                    let cause = if self.locked { FLOOR_LOST } else { FALLBACK };
-                    self.make_record("fallback", Some(cause))?;
+                    self.make_record("fallback", Some(self.start_fallback_cause()))?;
                 }
                 Ok(())
             }
-            Ok(()) => self.settle(owed).map(|_| ()),
+            Ok(()) => {
+                self.clear_reconcile()?;
+                self.settle(owed).map(|_| ())
+            }
             Err(error) if owed != Owed::Nothing && self.same_bodies(running.as_ref()) => self.renewal_failed(owed, &error).map(|_| ()),
             Err(error) => self.enter_reconciling(owed, running, &error.to_string()).map(|_| ()), // C6: it still starts
         }
@@ -1251,7 +1297,7 @@ impl<A: Adapter> Pep<A> {
 
     /// C10, FB1: make the runtime run no release: the fallback set where the PEP holds one that may decide, else
     /// nothing. A fallback policy held on a PEP that holds no ceiling, or under a hold, is never run (IS3, FB6).
-    fn withdraw(&self, cause: &str) -> Result<(), PepError> {
+    pub(super) fn withdraw(&self, cause: &str) -> Result<(), PepError> {
         match self.installed.held(SetKind::Fallback).filter(|_| self.fallback_may_decide()) {
             Some(fallback) => self.adapter.withdraw_to(&self.release_of_set(fallback), cause),
             None => self.adapter.deactivate(cause),
@@ -1285,7 +1331,7 @@ impl<A: Adapter> Pep<A> {
 
     /// FB6, IS3: the PEP holds a fallback policy that may decide once no release does: no hold is on and it holds
     /// its ceiling or knows the one it held is lost.
-    fn fallback_may_decide(&self) -> bool {
+    pub(super) fn fallback_may_decide(&self) -> bool {
         self.installed.held(SetKind::Fallback).is_some() && !self.held && self.ceiling_bound()
     }
 
@@ -1302,7 +1348,7 @@ impl<A: Adapter> Pep<A> {
     }
 
     /// FB3: the event of a lapse, `fallback` where the PEP holds a fallback policy.
-    fn owed_event(&self, owed: &Owed) -> &'static str {
+    pub(super) fn owed_event(&self, owed: &Owed) -> &'static str {
         owed.event(self.installed.held(SetKind::Fallback).is_some())
     }
 
@@ -1312,6 +1358,8 @@ impl<A: Adapter> Pep<A> {
             "locked"
         } else if self.reconciling.is_some() {
             "reconciling"
+        } else if self.contained {
+            "contained"
         } else if self.active.is_some() && self.trust.is_readable() {
             "active"
         } else {
@@ -1335,6 +1383,7 @@ impl<A: Adapter> Pep<A> {
             .as_ref()
             .filter(|_| !installed.record_lost)
             .map(|record| hex::encode(record.install_id()));
+        let (reconcile, reconcile_defaulted) = self.reconcile_deadline();
         InstallStatus {
             frozen: installed.record_lost || installed.ceiling_lost || installed.floor_lost(),
             bounds_missing: self.bounds_refusal() == Some(BOUNDS_MISSING),
@@ -1343,6 +1392,8 @@ impl<A: Adapter> Pep<A> {
             lost,
             witness_lost: installed.witness_lost,
             exposed: self.exposed.clone(),
+            reconcile,
+            reconcile_defaulted,
             install_id,
         }
     }
@@ -1366,7 +1417,7 @@ impl<A: Adapter> Pep<A> {
     }
 
     /// The refusal of what the PEP holds, whatever its runtime runs: what the runtime step makes it do.
-    fn own_refusal(&self) -> Option<&'static str> {
+    pub(super) fn own_refusal(&self) -> Option<&'static str> {
         if self.locked {
             Some(FLOOR_LOST)
         } else if self.active.is_some() && self.trust.is_readable() {
@@ -1468,7 +1519,7 @@ impl<A: Adapter> Pep<A> {
 
     /// Make one record, its counter durable first (H3), and put it in the outbox. The active fields name the
     /// held release in every state, and a reconciling PEP's record carries the entry of H14.
-    fn make_record(&mut self, event: &'static str, cause: Option<&str>) -> Result<Vec<u8>, PepError> {
+    pub(super) fn make_record(&mut self, event: &'static str, cause: Option<&str>) -> Result<Vec<u8>, PepError> {
         self.make_record_about(event, cause, None)
     }
 
@@ -1476,7 +1527,7 @@ impl<A: Adapter> Pep<A> {
     /// `install-widened` or `beat` is about. A beat of a locked PEP carries `dist:floor-lost`, and one of a frozen
     /// PEP carries `dist:install-lost` with subject none (record lost), `install.ceiling` (ceiling lost) or
     /// `install.floor` (floor lost) (SI7).
-    fn make_record_about(&mut self, event: &'static str, cause: Option<&str>, subject: Option<&'static str>) -> Result<Vec<u8>, PepError> {
+    pub(super) fn make_record_about(&mut self, event: &'static str, cause: Option<&str>, subject: Option<&'static str>) -> Result<Vec<u8>, PepError> {
         let (cause, subject) = if event == "beat" && cause.is_none() {
             if self.locked {
                 (Some(FLOOR_LOST), subject)
@@ -1522,6 +1573,7 @@ impl<A: Adapter> Pep<A> {
             extensions: [
                 self.install_entry(event, subject).map_or_else(Vec::new, |entry| entry.extension()),
                 self.reconciling_entry().map_or_else(Vec::new, |entry| entry.extension()),
+                self.reconcile_deadline_entry().map_or_else(Vec::new, |entry| entry.extension()),
             ]
             .concat(),
             ..StateRecord::new(event, self.state())
@@ -1550,6 +1602,7 @@ impl<A: Adapter> Pep<A> {
             subject: about.unwrap_or("none"),
             answers: kept.map_or(0, |record| record.answers),
             overrides: kept.map_or(0, |record| record.overrides),
+            unable: kept.map_or(0, |record| record.unable),
         })
     }
 
@@ -1774,6 +1827,14 @@ impl<A: Adapter> Pep<A> {
         }
         let envelope_id = id_of(&verdict);
         if let Some(cause) = &verdict.cause {
+            if cause == ABOVE_CEILING {
+                let stopped = verdict.envelope.as_ref().map_or_else(
+                    || json!({"artifact": subject, "body_sha256": Hex64::of(body).as_str()}),
+                    |env| json!({"artifact": env.artifact.name(), "seq": env.seq, "policy_sha256": env.policy_sha256.as_str(), "release": env.release.as_str()}),
+                );
+                let body_hash = Hex64::of(body);
+                self.audit_ceiling_triggered("stage", stopped, Some(&body_hash))?;
+            }
             return self.refuse_about(cause, subject, vec![("envelope_id", envelope_id)]);
         }
         if verdict.unchanged {
@@ -2014,6 +2075,11 @@ impl<A: Adapter> Pep<A> {
         let seq = staged.seq();
         let (cause, stands_out) = self.set_refusal(&staged, &record, self.installed.ceiling_lost);
         if let Some(cause) = cause {
+            if cause == ABOVE_CEILING {
+                let body_hash = staged.bodies.get(&AsName::Artifact(ArtifactKind::PolicyPpt)).map(|bytes| Hex64::of(bytes));
+                let stopped = json!({"kind": kind.name(), "seq": seq, "policy_sha256": staged.policy_sha256().as_str(), "set_id": staged.set_id().as_str()});
+                self.audit_ceiling_triggered("apply_set", stopped, body_hash.as_ref())?;
+            }
             return self.refuse_set(kind, &cause, seq);
         }
         let empty = staged.is_empty_set();
@@ -2099,6 +2165,11 @@ impl<A: Adapter> Pep<A> {
             (cause, floor_out) = self.set_refusal(&floor, &under, false);
         }
         if let Some(cause) = cause {
+            if cause == ABOVE_CEILING {
+                let body_hash = floor.bodies.get(&AsName::Artifact(ArtifactKind::PolicyPpt)).map(|bytes| Hex64::of(bytes));
+                let stopped = json!({"kind": "pair", "ceiling_seq": ceiling.seq(), "floor_seq": floor.seq(), "floor_policy_sha256": floor.policy_sha256().as_str()});
+                self.audit_ceiling_triggered("apply_pair", stopped, body_hash.as_ref())?;
+            }
             self.installed.drop_staged_pair()?;
             let mut made = Vec::new();
             for one in [&ceiling, &floor] {
@@ -2389,6 +2460,9 @@ impl<A: Adapter> Pep<A> {
         }
         let mut cause = self.still_valid(&staged, true); // C3
         if cause.is_none() && !self.inside_ceiling(&staged) {
+            let body_hash = staged.bodies.get(&ArtifactKind::PolicyPpt).map(|bytes| Hex64::of(bytes));
+            let stopped = json!({"kind": "release", "seq": staged.seq, "policy_sha256": staged.policy_sha256.as_str(), "release": staged.release.as_str()});
+            self.audit_ceiling_triggered("commit", stopped, body_hash.as_ref())?;
             cause = Some(ABOVE_CEILING.to_string()); // CL2: the ceiling may have changed since staging
         }
         if let Some(cause) = cause {
@@ -2473,6 +2547,10 @@ impl<A: Adapter> Pep<A> {
         )?;
         self.fault(PepStep::ActiveRecord)?;
         self.write_active(Some(&release), previous.as_ref())?;
+        if committing && self.contained {
+            self.store.remove("contained.json")?;
+            self.contained = false;
+        }
         self.previous = previous;
         if self.staged.as_ref().is_some_and(|staged| staged.seq <= release.seq) {
             self.staged = None;
@@ -2526,18 +2604,19 @@ impl<A: Adapter> Pep<A> {
         Ok(record)
     }
 
-    fn cleanup(&mut self) -> Result<(), PepError> {
+    pub(super) fn cleanup(&mut self) -> Result<(), PepError> {
         if self.staged.is_none() {
             self.store.remove("staged.json")?;
         }
         self.keep_blobs();
         self.store.remove("pending.json")?;
+        self.clear_reconcile()?;
         Ok(())
     }
 
     // ------------------------------------------------------------------ section 9.5: reconciling
     /// What the runtime is told when it is withdrawn.
-    fn withdraw_cause(&self) -> String {
+    pub(super) fn withdraw_cause(&self) -> String {
         match &self.reconciling {
             _ if self.locked => FLOOR_LOST.to_string(),
             Some(Reconciling { owed: Owed::Lapsed(cause), .. }) => cause.clone(),
@@ -2545,27 +2624,8 @@ impl<A: Adapter> Pep<A> {
         }
     }
 
-    /// C6, C10, C12: the runtime step failed. The PEP withdraws the runtime at once, unless the step that failed
-    /// was the withdrawal itself, writes `reconciling` with the runtime's error and sends a record with that
-    /// event. When the withdrawal works the intent record notes it and only the held release is tracked.
-    fn enter_reconciling(&mut self, owed: Owed, running: Option<Release>, error: &str) -> Result<Vec<u8>, PepError> {
-        let stepped_withdrawal = self.locked || self.active.is_none() || !self.trust.is_readable();
-        self.reconciling = Some(Reconciling { owed, running, withdrawn: false, running_fell: None });
-        if !stepped_withdrawal && self.withdraw(&self.withdraw_cause()).is_ok() {
-            self.note_withdrawn()?;
-        }
-        let withdrawn = self.reconciling.as_ref().is_some_and(|state| state.withdrawn);
-        self.audit.append(
-            "distribution",
-            "reconciling",
-            vec![("error", json!(error)), ("withdrawn", json!(withdrawn)), ("result", json!("reconciling"))],
-        )?;
-        self.run_tests(true)?;
-        self.make_record("reconciling", None)
-    }
-
     /// C10: the withdrawal worked. The runtime runs no release, and the intent record says so.
-    fn note_withdrawn(&mut self) -> Result<(), PepError> {
+    pub(super) fn note_withdrawn(&mut self) -> Result<(), PepError> {
         if let Some(state) = self.reconciling.as_mut() {
             state.withdrawn = true;
             state.running = None;
@@ -2581,7 +2641,7 @@ impl<A: Adapter> Pep<A> {
 
     /// C10, H14: the runtime may run `release`, which the PEP names until a withdrawal works, and the intent
     /// record says so (C7).
-    fn note_running(&mut self, release: &Release) -> Result<(), PepError> {
+    pub(super) fn note_running(&mut self, release: &Release) -> Result<(), PepError> {
         if let Some(state) = self.reconciling.as_mut() {
             state.withdrawn = false;
             state.running = Some(release.clone());
@@ -2615,7 +2675,7 @@ impl<A: Adapter> Pep<A> {
     /// C10: hold the held release, and the running one while the withdrawal has not worked, to the tests. A
     /// held release that falls becomes a lapse with the cause it fell for, never installed. A PEP whose trust
     /// store does not read treats the held release as none and runs no test. No runtime is tried here.
-    fn run_tests(&mut self, untried: bool) -> Result<(), PepError> {
+    pub(super) fn run_tests(&mut self, untried: bool) -> Result<(), PepError> {
         if self.reconciling.is_none() || self.locked || !self.trust.is_readable() {
             return Ok(());
         }
@@ -2637,7 +2697,7 @@ impl<A: Adapter> Pep<A> {
     /// a restart of a transition that flipped cannot say. The audit event says the release never ran when that is
     /// so and the runtime is not named as running it. The commit hook sees the intent record, the audit event and
     /// the active record, as in a lapse (C7).
-    fn held_falls(&mut self, cause: &'static str, untried: bool) -> Result<(), PepError> {
+    pub(super) fn held_falls(&mut self, cause: &'static str, untried: bool) -> Result<(), PepError> {
         let Some(fell) = self.active.clone() else { return Ok(()) };
         let state = self.reconciling.clone().expect("only a reconciling PEP");
         let running = if state.withdrawn { None } else { state.running.as_ref() };
@@ -2646,6 +2706,11 @@ impl<A: Adapter> Pep<A> {
         self.write_intent("lapse", None, Some(cause), running, state.withdrawn)?;
         self.fault(PepStep::Evidence)?;
         self.audit_lapse(Some(fell.seq), cause, never_ran)?;
+        if cause == ABOVE_CEILING {
+            let body_hash = fell.bodies.get(&ArtifactKind::PolicyPpt).map(|bytes| Hex64::of(bytes));
+            let stopped = json!({"kind": "release", "seq": fell.seq, "policy_sha256": fell.policy_sha256.as_str(), "release": fell.release.as_str()});
+            self.audit_ceiling_triggered("lapse", stopped, body_hash.as_ref())?;
+        }
         self.fault(PepStep::ActiveRecord)?;
         self.write_active(None, self.previous.as_ref())?;
         self.active = None;
@@ -2669,65 +2734,6 @@ impl<A: Adapter> Pep<A> {
         fields.push(("result", json!("lapsed")));
         self.audit.append("distribution", "lapsed", fields)?;
         Ok(())
-    }
-
-    /// C9: one try. The tests of C10, the withdrawal again when it has not worked, then the held release run
-    /// with nothing more when none is held. When the switch works the state ends and the record the transition
-    /// owed goes, a `beat` when nothing was. When it fails the next tick tries again.
-    ///
-    /// An install that fails may have switched the runtime part way, as a host whose record flipped before its
-    /// clean up failed has, so from the moment it starts the runtime may run the held release (C10, H14, X3). The
-    /// intent record says so before the install, and a failed install is followed at once by the withdrawal. Only
-    /// when that fails too does the PEP go on naming the held release as the one the runtime may run.
-    fn try_runtime(&mut self) -> Result<Option<Vec<u8>>, PepError> {
-        self.run_tests(true)?;
-        let Some(state) = self.reconciling.clone() else { return Ok(None) };
-        if !state.withdrawn {
-            if self.withdraw(&self.withdraw_cause()).is_err() {
-                return Ok(None);
-            }
-            self.note_withdrawn()?;
-        }
-        if let (None, Some(held)) = (self.own_refusal(), self.active.clone()) {
-            self.note_running(&held)?;
-            if self.adapter.activate(&held).is_err() {
-                if self.withdraw(&self.withdraw_cause()).is_ok() {
-                    self.note_withdrawn()?;
-                }
-                return Ok(None);
-            }
-        }
-        self.leave().map(Some)
-    }
-
-    /// C9, C10: with the runtime withdrawn and no release held the switch is done, so the state ends at once,
-    /// with no runtime call.
-    fn end_if_switched(&mut self) -> Result<Option<Vec<u8>>, PepError> {
-        match &self.reconciling {
-            Some(state) if state.withdrawn && !self.locked && self.active.is_none() => self.leave().map(Some),
-            _ => Ok(None),
-        }
-    }
-
-    /// C9, C12: the state ends. The owed record, then `reconciled`, then the clean up, which takes the intent
-    /// record.
-    fn leave(&mut self) -> Result<Vec<u8>, PepError> {
-        let state = self.reconciling.take().expect("only a reconciling PEP leaves the state");
-        let event = self.owed_event(&state.owed);
-        let record = match self.make_record_about(event, state.owed.cause(), state.owed.subject()) {
-            Ok(record) => record,
-            Err(error) => {
-                self.reconciling = Some(state);
-                return Err(error);
-            }
-        };
-        self.audit.append("distribution", "reconciled", vec![("result", json!("reconciled"))])?;
-        if !self.locked {
-            // a locked PEP read no active record, so what it names and the intent record wait for provisioning
-            self.fault(PepStep::Cleanup)?;
-            self.cleanup()?;
-        }
-        Ok(record)
     }
 
     // ------------------------------------------------------------------ A1: abort
@@ -2826,6 +2832,13 @@ impl<A: Adapter> Pep<A> {
         self.write_intent("lapse", None, Some(cause), running.as_ref(), false)?;
         self.fault(PepStep::Evidence)?;
         self.audit_lapse(seq, cause, false)?;
+        if cause == ABOVE_CEILING {
+            if let Some(active) = running.as_ref() {
+                let body_hash = active.bodies.get(&ArtifactKind::PolicyPpt).map(|bytes| Hex64::of(bytes));
+                let stopped = json!({"kind": "release", "seq": active.seq, "policy_sha256": active.policy_sha256.as_str(), "release": active.release.as_str()});
+                self.audit_ceiling_triggered("lapse", stopped, body_hash.as_ref())?;
+            }
+        }
         self.fault(PepStep::ActiveRecord)?;
         self.write_active(None, self.previous.as_ref())?;
         self.active = None;
@@ -2848,15 +2861,98 @@ impl<A: Adapter> Pep<A> {
         self.decide_request(None, under_release)
     }
 
+    /// Set the heartbeat interval in seconds used to throttle unable action floor state records per rule.
+    pub fn set_heartbeat_interval(&mut self, seconds: i64) {
+        if seconds > 0 {
+            self.heartbeat_interval = seconds;
+        }
+    }
+
+    /// Record a ceiling refusal or lapse in the local audit log with the stopped target, ceiling set id, and witness.
+    fn audit_ceiling_triggered(&mut self, trigger: &str, stopped: Value, body_sha256: Option<&Hex64>) -> Result<(), PepError> {
+        let ceiling_set_id = self.installed.held(SetKind::Ceiling).map(|set| set.set_id().as_str().to_string());
+        let witness = body_sha256.map(|hash| {
+            json!({
+                "artifact": ArtifactKind::PolicyPpt.name(),
+                "body_sha256": hash.as_str(),
+                "reason": "unlisted_body",
+            })
+        });
+        self.audit.append(
+            "distribution",
+            "ceiling-triggered",
+            vec![
+                ("trigger", json!(trigger)),
+                ("stopped", stopped),
+                ("ceiling_set_id", json!(ceiling_set_id)),
+                ("witness", json!(witness)),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Record a matched action floor rule that could not answer, increment the durable unable count, log a journald
+    /// warning naming only purpose and reason, and emit event 15 at most once per heartbeat interval per rule.
+    fn record_floor_unable(&mut self, rule: &str, reason: &'static str, purpose: Option<&str>) -> FloorUnable {
+        self.record_floor_unable_with_force(rule, reason, purpose, false)
+    }
+
+    pub(super) fn record_floor_unable_with_force(
+        &mut self,
+        rule: &str,
+        reason: &'static str,
+        purpose: Option<&str>,
+        force_record: bool,
+    ) -> FloorUnable {
+        if let Some(record) = self.installed.record.clone() {
+            let next = Record { unable: record.unable.saturating_add(1), ..record };
+            let _ = self.installed.save(next);
+        }
+        let purpose_text = purpose.unwrap_or("unspecified");
+        eprintln!("<4>prismpath action floor unable kind=host purpose={purpose_text} reason={reason}");
+        let code = prismpath_rs::causes::code(FLOOR_UNABLE).unwrap_or(171);
+        let _ = self.audit.append(
+            "distribution",
+            "floor_unable",
+            vec![
+                ("cause", json!(FLOOR_UNABLE)),
+                ("code", json!(code)),
+                ("rule", json!(rule)),
+                ("reason", json!(reason)),
+                ("purpose", json!(purpose)),
+            ],
+        );
+        let now = self.time();
+        let should_emit = force_record
+            || self
+                .floor_unable_sent
+                .get(rule)
+                .is_none_or(|last| now - *last >= self.heartbeat_interval);
+        if should_emit {
+            self.floor_unable_sent.insert(rule.to_string(), now);
+            let _ = self.make_record("floor-unable", Some(FLOOR_UNABLE));
+        }
+        FloorUnable {
+            cause: FLOOR_UNABLE,
+            code,
+            rule: rule.to_string(),
+            reason,
+            purpose: purpose.map(str::to_string),
+        }
+    }
+
     /// AF1: a PEP that holds an action floor asks it first on `request`, the register file of the request and the
     /// age of each independent register's value, in every state. When the floor allows, nothing else decides, and
-    /// `under_release` is not called. Otherwise the decision is made exactly as with no floor (AF2).
+    /// `under_release` is not called. Otherwise the decision is made as with no floor, carrying `floor_unable` if a
+    /// matched action floor rule could not answer.
     pub fn decide_request<T>(&mut self, request: Option<&Request>, under_release: impl FnOnce() -> T) -> Result<Decision<T>, PepError> {
         self.check_active()?;
         let receipts = self.installed.record.is_some() || self.installed.record_lost;
         let floor = self.installed.held(SetKind::Floor).filter(|_| self.ceiling_bound()).cloned(); // IS3: none alone
+        let mut floor_unable = None;
         if let (Some(request), Some(floor)) = (request, floor) {
-            if let Some(answer) = self.floor_answer(&floor, request)? {
+            let (answered, unable) = self.floor_answer(&floor, request)?;
+            if let Some(answer) = answered {
                 return Ok(Decision {
                     decision: None,
                     cause: Some(FLOOR_ALLOWED), // RC3
@@ -2864,26 +2960,37 @@ impl<A: Adapter> Pep<A> {
                     basis: Some("floor"),
                     policy_sha256: Some(floor.policy_sha256().clone()),
                     floor: Some(answer),
+                    floor_unable: None,
                 });
             }
+            floor_unable = unable;
         }
-        let decided = |decision, basis: Option<&'static str>, policy: Option<Hex64>, mark| Decision {
+        let decided = |decision, basis: Option<&'static str>, policy: Option<Hex64>, mark, unable| Decision {
             decision,
             cause: None,
             mark,
             basis,
             policy_sha256: policy,
             floor: None,
+            floor_unable: unable,
         };
         Ok(match self.refusal() {
             Some(_) if self.fallback_decides() => {
                 let policy = self.installed.held(SetKind::Fallback).map(|set| set.policy_sha256().clone());
-                decided(Some(under_release()), Some("fallback"), policy, None)
+                decided(Some(under_release()), Some("fallback"), policy, None, floor_unable)
             }
-            Some(cause) => Decision { decision: None, cause: Some(cause), mark: None, basis: None, policy_sha256: None, floor: None },
+            Some(cause) => Decision {
+                decision: None,
+                cause: Some(cause),
+                mark: None,
+                basis: None,
+                policy_sha256: None,
+                floor: None,
+                floor_unable,
+            },
             None => {
                 let policy = self.active.as_ref().map(|active| active.policy_sha256.clone()).filter(|_| receipts);
-                decided(Some(under_release()), receipts.then_some("release"), policy, self.receipt_mark())
+                decided(Some(under_release()), receipts.then_some("release"), policy, self.receipt_mark(), floor_unable)
             }
         })
     }
@@ -2903,26 +3010,38 @@ impl<A: Adapter> Pep<A> {
         None
     }
 
-    /// AF1, AF2, AF7, AF8: the action floor's answer, None when it is silent. A table floor only allows (AF2). The
-    /// release or the fallback policy is asked too and its answer is `would`. An override, a floor allow whose
-    /// `would` is not an allow, of a rule past the signed `rate` leaves the floor silent, since a `host` floor may
-    /// only allow, and the release decides. The count of a counted override, and the counts of floor answers and
-    /// overrides of the state record (H10), are durable before the PEP acts.
-    fn floor_answer(&mut self, floor: &InstallSet, request: &Request) -> Result<Option<FloorAnswer>, PepError> {
-        let Some(table) = floor.bodies.get(&AsName::Artifact(ArtifactKind::PolicyPpt)) else { return Ok(None) };
+    /// Ask the action floor and return (answered, unable). When a matched rule cannot answer because an independent
+    /// register is absent or stale, the override rate is spent, or the durable save fails, record the unable event
+    /// and return (None, Some(unable)) so the release or fallback still decides without failing open.
+    fn floor_answer(&mut self, floor: &InstallSet, request: &Request) -> Result<(Option<FloorAnswer>, Option<FloorUnable>), PepError> {
+        let Some(table) = floor.bodies.get(&AsName::Artifact(ArtifactKind::PolicyPpt)) else { return Ok((None, None)) };
         let answer = floors::ask(table, request, true, self.adapter.floor_layout().as_deref());
+        if let Some(reason) = answer.unable_reason {
+            let rule = answer.rule.unwrap_or_else(|| "floor".to_string());
+            let purpose = floor.purpose(&rule).map(str::to_string);
+            let unable = self.record_floor_unable(&rule, reason, purpose.as_deref());
+            return Ok((None, Some(unable)));
+        }
         if !answer.allows() {
-            return Ok(None); // AF2: silent
+            return Ok((None, None));
         }
         let rule = answer.rule.clone().unwrap_or_default();
+        let purpose = floor.purpose(&rule).map(str::to_string);
         let would = self.would(request);
         let overrides = !would.as_ref().is_some_and(|(answer, _)| answer.allows());
         let mut counted = None;
         if let (true, Some(rate)) = (overrides, floor.rate()) {
             let mut book = floors::Book::load(self.installed.paths("rates.json"));
-            counted = book.spend(&rule, rate, self.time())?;
-            if counted.is_none() {
-                return Ok(None); // AF8: past the rate the release decides
+            match book.spend(&rule, rate, self.time()) {
+                Ok(Some(spent)) => counted = Some(spent),
+                Ok(None) => {
+                    let unable = self.record_floor_unable(&rule, floors::UNABLE_RATE_SPENT, purpose.as_deref());
+                    return Ok((None, Some(unable)));
+                }
+                Err(_) => {
+                    let unable = self.record_floor_unable(&rule, floors::UNABLE_SAVE_FAILED, purpose.as_deref());
+                    return Ok((None, Some(unable)));
+                }
             }
         }
         if let Some(record) = self.installed.record.clone() {
@@ -2931,10 +3050,13 @@ impl<A: Adapter> Pep<A> {
                 overrides: record.overrides.saturating_add(u32::from(overrides)),
                 ..record
             };
-            self.installed.save(next)?;
+            if self.installed.save(next).is_err() {
+                let unable = self.record_floor_unable(&rule, floors::UNABLE_SAVE_FAILED, purpose.as_deref());
+                return Ok((None, Some(unable)));
+            }
         }
         let would = would.and_then(|(answer, policy)| answer.outcome.map(|outcome| (outcome, answer.cause, policy)));
-        Ok(Some(FloorAnswer { rule, would, overrides, counted }))
+        Ok((Some(FloorAnswer { rule, purpose, would, overrides, counted }), None))
     }
 
     // ------------------------------------------------------------------ RB1, RB2, X9: rollback
@@ -2953,6 +3075,9 @@ impl<A: Adapter> Pep<A> {
         if self.reconciling.is_some() {
             return self.refuse(RECONCILING, Vec::new());
         }
+        if self.contained {
+            return self.refuse(reconcile_timeout_cause(), Vec::new());
+        }
         if let Some(cause) = self.bounds_refusal() {
             return self.refuse(cause, Vec::new()); // IS3, IS10
         }
@@ -2967,6 +3092,9 @@ impl<A: Adapter> Pep<A> {
             cause = Some(SEQ_REPLAY.to_string()); // R4: below a floor a revocation raised
         }
         if cause.is_none() && !self.inside_ceiling(&kept) {
+            let body_hash = kept.bodies.get(&ArtifactKind::PolicyPpt).map(|bytes| Hex64::of(bytes));
+            let stopped = json!({"kind": "release", "seq": kept.seq, "policy_sha256": kept.policy_sha256.as_str(), "release": kept.release.as_str()});
+            self.audit_ceiling_triggered("rollback", stopped, body_hash.as_ref())?;
             // CL2: the kept release is dropped, once written
             self.write_active(self.active.as_ref(), None)?;
             self.previous = None;
@@ -3133,7 +3261,13 @@ impl<A: Adapter> Pep<A> {
         }
         let excess = retired.len().saturating_sub(install::MAX_RETIRED);
         retired.drain(..excess);
-        let counts = |record: Record| Record { retired: retired.clone(), answers: held.answers, overrides: held.overrides, ..record };
+        let counts = |record: Record| Record {
+            retired: retired.clone(),
+            answers: held.answers,
+            overrides: held.overrides,
+            unable: held.unable,
+            ..record
+        };
         if part.keys.keys().any(|kid| held.keys.contains_key(kid)) {
             return Ok(Some(counts(Record { seqs: held.seqs, sets: held.sets.clone(), applied: held.applied.clone(), ..part })));
         }
@@ -3314,9 +3448,10 @@ impl<A: Adapter> Pep<A> {
         install::make_private(&[&self.store.dir, self.installed.copy_dir()])?; // SI6: a provisioning sets the modes again
         self.exposed.clear();
         self.lost.clear();
-        for name in ["active.json", "staged.json", "pending.json", "fresh.json"] {
+        for name in ["active.json", "staged.json", "pending.json", "fresh.json", "reconcile.json", "contained.json"] {
             self.store.remove(name)?;
         }
+        self.reset_reconcile_on_provision();
         // P3, H15, H16
         self.fresh = read.fresh;
         self.kept = None;
@@ -3507,6 +3642,14 @@ impl Adapter for HostAdapter {
 
     fn deactivate(&self, cause: &str) -> Result<(), PepError> {
         self.host.withdraw(cause).map_err(host_error)?;
+        Ok(())
+    }
+
+    fn reset(&self, fallback: Option<&Release>, cause: &str, _floor: Option<&InstallSet>) -> Result<(), PepError> {
+        self.host.withdraw(cause).map_err(host_error)?;
+        if let Some(release) = fallback {
+            self.activate(release)?;
+        }
         Ok(())
     }
 }

@@ -85,6 +85,8 @@ from prismpath.onion.governor import Governor, Outcome  # noqa: F401 - the outco
 from . import reading as rd
 
 CAUSE_NAME = "gateway:request-refused"
+FLOOR_HEADER = "PrismPath-Floor"
+PROBLEM_CONTENT_TYPE = "application/problem+json"
 FORWARDED_REQUEST_HEADERS = ("accept", "accept-language", "content-type", "user-agent")
 FORWARDED_RESPONSE_HEADERS = ("content-type", "cache-control", "etag", "last-modified", "content-language")
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE")
@@ -219,19 +221,30 @@ class Gateway:
         """Read the secret store again (SIGHUP). None when it read, else why not."""
         return self.secrets.load() if self.secrets is not None else None
 
-    def refusal(self, outcome: Outcome) -> Tuple[int, Dict[str, Any]]:
+    def refusal(self, outcome: Outcome, floor_unable: Optional[Dict[str, Any]] = None) -> Tuple[int, Dict[str, Any]]:
         from prismpath.kernel import causes
         if outcome.failure:
-            return 403, {"refused": True, "decision": "refuse", "cause": CAUSE_NAME, "code": causes.code(CAUSE_NAME),
-                         "receipt": None, "run": self.session,
-                         "detail": f"PrismPath refused this request because {outcome.failure}. It was not sent to the "
-                                   f"service. No receipt was written."}
-        held = outcome.kind == "escalate"
-        return 403, {"refused": True, "decision": outcome.kind, "cause": outcome.cause, "code": outcome.code,
-                     "receipt": outcome.receipt, "run": self.session,
-                     "detail": ("PrismPath holds this request for a person's approval, which an HTTP boundary cannot ask "
-                                "for, so it was not sent to the service." if held else
-                                "PrismPath refused this request. It was not sent to the service.")}
+            status, doc = 403, {"refused": True, "decision": "refuse", "cause": CAUSE_NAME,
+                                "code": causes.code(CAUSE_NAME), "receipt": None, "run": self.session,
+                                "detail": f"PrismPath refused this request because {outcome.failure}. It was not sent "
+                                          f"to the service. No receipt was written."}
+        else:
+            held = outcome.kind == "escalate"
+            status, doc = 403, {"refused": True, "decision": outcome.kind, "cause": outcome.cause, "code": outcome.code,
+                                "receipt": outcome.receipt, "run": self.session,
+                                "detail": ("PrismPath holds this request for a person's approval, which an HTTP "
+                                           "boundary cannot ask for, so it was not sent to the service." if held else
+                                           "PrismPath refused this request. It was not sent to the service.")}
+        if floor_unable is not None:
+            purpose = floor_unable.get("purpose")
+            reason = floor_unable.get("reason", "unknown")
+            prefix = (f"Action floor unable (purpose: {purpose}, reason: {reason}). " if purpose
+                      else f"Action floor unable (reason: {reason}). ")
+            doc.update(type="urn:prismpath:cause:dist:floor-unable", title="Action floor unable", status=status,
+                       floor_reason=reason, detail=prefix + str(doc["detail"]))
+            if purpose is not None:
+                doc["floor_purpose"] = purpose
+        return status, doc
 
     # ----------------------------------------------------------------- forward
     def forward(self, method: str, target: str, headers: Dict[str, List[str]], body: bytes, receipt: int,
@@ -424,13 +437,25 @@ class _Handler(BaseHTTPRequestHandler):
             pass
         self.close_connection = True
 
-    def _json(self, status: int, doc: Dict[str, Any], head: bool = False) -> None:
+    def _json(self, status: int, doc: Dict[str, Any], head: bool = False,
+              extra_headers: Sequence[Tuple[str, str]] = (),
+              content_type: str = "application/json") -> None:
         body = json.dumps(doc, separators=(",", ":")).encode("utf-8")
-        headers = [("Content-Type", "application/json"), ("X-PrismPath-Run", str(doc.get("run"))),
+        headers = [("Content-Type", content_type), ("X-PrismPath-Run", str(doc.get("run"))),
                    ("X-PrismPath-Cause", str(doc.get("code")))]
         if doc.get("receipt") is not None:
             headers.append(("X-PrismPath-Receipt", str(doc["receipt"])))
+        headers.extend(extra_headers)
         self._send(status, headers, body, head)
+
+    def _send_refusal(self, gateway: Gateway, outcome: Outcome, head: bool = False,
+                      floor_unable: Optional[Dict[str, Any]] = None) -> None:
+        status, doc = gateway.refusal(outcome, floor_unable=floor_unable)
+        if floor_unable is not None:
+            self._json(status, doc, head, extra_headers=((FLOOR_HEADER, "unable"),),
+                       content_type=PROBLEM_CONTENT_TYPE)
+        else:
+            self._json(status, doc, head)
 
     def send_error(self, code, message=None, explain=None):
         """The parser refused the request before a handler ran: it cannot be read, so it reads `unknown`."""
@@ -464,6 +489,67 @@ class _Handler(BaseHTTPRequestHandler):
             return None
         return b"".join(chunks)
 
+    def _forward_floor_allow(self, gateway: Gateway, headers: Dict[str, List[str]], body: bytes, head: bool,
+                             answered: Dict[str, Any], held: Optional[int], length: Optional[int],
+                             broker: Optional[Broker] = None) -> None:
+        if held is None or length is None or length > rd.MAX_BODY:
+            self._send_refusal(gateway, Outcome("refuse", failure="its body could not be taken whole"), head)
+            return
+        if broker is not None:
+            broker.record(Outcome("allow"))
+            if broker.refused is not None:
+                from prismpath.kernel import causes
+                self._json(403, {"refused": True, "decision": "allow", "cause": CAUSE_NAME,
+                                 "code": causes.code(CAUSE_NAME), "receipt": answered["receipt_sha256"],
+                                 "run": gateway.session,
+                                 "detail": f"PrismPath's policy allowed this request, but the gateway refused it "
+                                           f"because {_WITHHELD[broker.refused]}. It was not sent to the service."},
+                           head)
+                return
+        try:
+            status, _reason, kept, data = gateway.forward(
+                self.command, self.path, headers, body, answered["receipt_sha256"],
+                attach=broker.values if broker is not None else None,
+                strip=broker.headers if broker is not None else ())
+        except Exception as exc:   # noqa: BLE001
+            self._json(502, {"refused": False, "decision": "allow", "cause": None, "code": None,
+                             "receipt": answered["receipt_sha256"], "run": gateway.session,
+                             "detail": f"PrismPath allowed this request but the service did not answer it "
+                                       f"({type(exc).__name__})."}, head)
+            return
+        kept.append(("X-PrismPath-Receipt", str(answered["receipt_sha256"])))
+        kept.append(("X-PrismPath-Run", gateway.session))
+        self._send(status, kept, data, head)
+
+    def _ask_gateway_floor(self, gateway: Gateway, headers: Dict[str, List[str]], body: bytes, head: bool,
+                           held: Optional[int], length: Optional[int], floor_reading: Dict[str, Any],
+                           broker: Optional[Broker] = None) -> Tuple[bool, Optional[Dict[str, Any]]]:
+        """Ask the distributed gateway home's action floor. Returns (handled, floor_unable_notice)."""
+        parsed_path, _query = rd.split_target(self.path)
+        if parsed_path is None:
+            return False, None
+        try:
+            answered = onion_home.ask_home_floor(gateway.home, {"path": parsed_path, "reading": floor_reading},
+                                                 kind="gateway", session=gateway.session, report_unable=True)
+        except onion_home.FloorSaveError as error:
+            self._send_refusal(gateway, Outcome("refuse", failure="the action floor could not save state"),
+                               head, floor_unable=error.floor_unable)
+            return True, None
+        if answered is None:
+            return False, None
+        if answered.get("decision") == "unable":
+            return False, answered.get("floor_unable")
+        if answered.get("decision") == "allow":
+            self._forward_floor_allow(gateway, headers, body, head, answered, held, length, broker=broker)
+            return True, None
+        if answered.get("decision") == "escalate":
+            from prismpath.kernel import causes
+            self._send_refusal(gateway, Outcome("escalate", cause=answered["cause"],
+                                                code=causes.code(answered["cause"]),
+                                                receipt=answered["receipt_sha256"]), head)
+            return True, None
+        return False, None
+
     def _serve(self) -> None:
         self._in_request = True
         gateway = self.server.gateway
@@ -479,9 +565,20 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 body = taken
         failure, routes, verifier, reader, agents_reader = gateway.current()
+        floor_unable: Optional[Dict[str, Any]] = None
         if failure:
-            status, doc = gateway.refusal(Outcome("refuse", failure=failure))
-            self._json(status, doc, head)
+            if gateway.follow is not None:
+                floor_set, _installed = onion_home.held_floor(gateway.home, "gateway")
+                if floor_set is not None and "gateway.routes" in floor_set.bodies:
+                    floor_routes = dist_kind.read_routes(floor_set.bodies["gateway.routes"])
+                    floor_reading, _grant = rd.read(self.command, self.path, headers, floor_routes, held,
+                                                    None, None, None)
+                    floor_reading.pop("path_class", None)
+                    handled, floor_unable = self._ask_gateway_floor(gateway, headers, body, head, held, length,
+                                                                    floor_reading)
+                    if handled:
+                        return
+            self._send_refusal(gateway, Outcome("refuse", failure=failure), head, floor_unable=floor_unable)
             return
         check = None
         try:
@@ -494,12 +591,17 @@ class _Handler(BaseHTTPRequestHandler):
             reading, grant, check = rd.unreadable(gateway.policy.fields), None, None
         broker = gateway.broker(agents_reader, check, str(reading.get("path_class"))) \
             if agents_reader is not None else None
+        if gateway.follow is not None:
+            floor_reading = {key: value for key, value in reading.items() if key != "path_class"}
+            handled, floor_unable = self._ask_gateway_floor(gateway, headers, body, head, held, length,
+                                                            floor_reading, broker=broker)
+            if handled:
+                return
         outcome = gateway.decide(reading, grant, routes, broker.record if broker is not None else None)
         if outcome.kind == "allow" and (held is None or length is None or length > rd.MAX_BODY):
             outcome = Outcome("refuse", failure="its body could not be taken whole")     # belt and braces: the policy refused these
         if outcome.kind != "allow":
-            status, doc = gateway.refusal(outcome)
-            self._json(status, doc, head)
+            self._send_refusal(gateway, outcome, head, floor_unable=floor_unable)
             return
         if broker is not None and broker.refused is not None:
             from prismpath.kernel import causes
@@ -521,6 +623,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         kept.append(("X-PrismPath-Receipt", str(outcome.receipt)))
         kept.append(("X-PrismPath-Run", gateway.session))
+        if floor_unable is not None:
+            kept.append((FLOOR_HEADER, "unable"))
         self._send(status, kept, data, head)
 
     do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_TRACE = _serve

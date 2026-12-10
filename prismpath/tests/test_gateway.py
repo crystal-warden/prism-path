@@ -113,7 +113,7 @@ def test_a_grant_read_without_a_verifier():
 def test_demo_policy_compiles_to_the_shipped_image_and_is_registered():
     text = (POLICY / "demo.rules.md").read_text(encoding="utf-8")
     assert policy_source.compile_source(text) + b"\n" == (POLICY / "demo.core.json").read_bytes()
-    assert causes.code("gateway:request-refused") == 131 and max(causes.CODES) == 174
+    assert causes.code("gateway:request-refused") == 131 and max(causes.CODES) == 175
     from prismpath.agent.policy import Policy
     assert sorted(Policy.load(POLICY / "demo.core.json").fields) == sorted(rd.FIELDS)
 
@@ -319,6 +319,7 @@ def test_every_decision_is_a_receipt_and_the_run_verifies(gw, home, upstream):
     assert len(rows) == 4
     assert len(upstream.seen) == 2
     out = open(os.devnull, "w")
+    assert gcli.verify(home, False, out=out) == 2          # the run was open: verify sealed it now
     assert gcli.verify(home, False, out=out) == 0
     report = []
 

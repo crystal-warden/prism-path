@@ -162,6 +162,8 @@ pub struct SetArgs {
     pub rate: Option<(i64, i64)>,
     pub command: Option<i64>,
     pub layout: Option<Hex64>,
+    pub purpose: Option<Value>,
+    pub reconcile: Option<i64>,
     pub not_before: i64,
     pub policy: Option<Hex64>,
     pub release: Option<Hex64>,
@@ -182,6 +184,8 @@ impl Default for SetArgs {
             rate: None,
             command: None,
             layout: None,
+            purpose: None,
+            reconcile: None,
             not_before: NOT_BEFORE,
             policy: None,
             release: None,
@@ -219,6 +223,12 @@ pub fn statement_envelope(kind: ArtifactKind, name: AsName, body: &[u8], args: &
     }
     if let Some((allows, window)) = args.rate {
         meta["rate"] = json!({"allows": allows, "window": window});
+    }
+    if let Some(purpose) = &args.purpose {
+        meta["purpose"] = purpose.clone();
+    }
+    if let Some(reconcile) = args.reconcile {
+        meta["reconcile"] = json!(reconcile);
     }
     EnvelopeDoc {
         artifact: kind,

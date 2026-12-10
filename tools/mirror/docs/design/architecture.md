@@ -15,7 +15,7 @@ parser.py ──▶ Graph ──▶ engine.run(graph, agent, router) ──▶ R
                                      └─ embedder.py (bge), llm_local.py (LLM fallback)
 ```
 
-- **`parser.py`**: `## heading` → node; `-> target: condition` → edge; YAML front matter (`name`,
+- **`parser.py`**: `## heading` → node; `-> node: condition` → edge; YAML front matter (`name`,
   `start`); terminal detection (a node with no outgoing edges).
 - **`predicates.py`**: evaluates `when <expr>` over the agent's structured outcome. **No calls,
   attribute access, or subscripts** are permitted in an expression, so a `when` clause can never

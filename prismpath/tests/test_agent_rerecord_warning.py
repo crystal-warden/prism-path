@@ -37,8 +37,10 @@ OLD_ZONE = [p for p in OLD if "1b114af" in p.name]
 OLD_CONTRACT = [p for p in OLD if "ddab517" in p.name]
 # the four recorded between the contract rule and the local git write zone rule (commit a94359d)
 OLD_GIT_ZONE = [p for p in OLD if "a94359d" in p.name]
+# the four recorded between the local git write zone rule and the link rule (commit e8bd63d): no zone_hold
+OLD_LINK = [p for p in OLD if "e8bd63d" in p.name]
 OLD_CONTROL = [p for p in OLD if "ccf2f60" not in p.name and "2b73218" not in p.name and "1b114af" not in p.name
-               and "ddab517" not in p.name and "a94359d" not in p.name]
+               and "ddab517" not in p.name and "a94359d" not in p.name and "e8bd63d" not in p.name]
 
 
 def _image(path: Path) -> bytes:
@@ -53,9 +55,9 @@ def _with_extra_rule(image: bytes) -> bytes:
     return canon2.dumps(doc)
 
 
-def test_the_fixtures_are_the_twenty_one_known_older_starters():
-    assert len(OLD) == 21 and len(OLD_NET) == 3 and len(OLD_RO) == 3 and len(OLD_ZONE) == 3 and len(OLD_CONTROL) == 4
-    assert len(OLD_CONTRACT) == 4 and len(OLD_GIT_ZONE) == 4
+def test_the_fixtures_are_the_twenty_five_known_older_starters():
+    assert len(OLD) == 25 and len(OLD_NET) == 3 and len(OLD_RO) == 3 and len(OLD_ZONE) == 3 and len(OLD_CONTROL) == 4
+    assert len(OLD_CONTRACT) == 4 and len(OLD_GIT_ZONE) == 4 and len(OLD_LINK) == 4
     found = {hashlib.sha256(_image(p)).hexdigest()[:16]: p.name.split("-")[0] for p in OLD}
     assert found == {key: value[0] for key, value in OLDER_STARTERS.items()}
     for path in OLD:
@@ -120,6 +122,16 @@ def test_a_starter_from_before_the_git_zone_rule_is_named(path):
     assert name == path.name.split("-")[0] and "before the local git write zone rule (cause 132" in what
     assert older_date(image) == "2026-12-09"
     assert "zone_contract" in Policy(image).doc["fields"] and "zone_reach" in Policy(image).doc["fields"]
+    assert control_check(image) == {"refuses_control_changes": True}
+
+
+@pytest.mark.parametrize("path", OLD_LINK, ids=lambda p: p.name)
+def test_a_starter_from_before_the_link_rule_is_named_and_has_no_zone_hold_field(path):
+    image = _image(path)
+    name, what = older_starter_of(image)
+    assert name == path.name.split("-")[0] and "before the link rule (cause 175" in what
+    assert older_date(image) == "2026-12-09"
+    assert "zone_hold" not in Policy(image).doc["fields"] and "zone_contract" in Policy(image).doc["fields"]
     assert control_check(image) == {"refuses_control_changes": True}
 
 
@@ -263,6 +275,7 @@ def test_re_recording_keeps_the_old_runs_verifying_and_the_open_session_on_its_o
     # run behind and both go on under the current starter
     assert call("open")["hookSpecificOutput"]["permissionDecision"] == "allow"
     assert call("fresh")["hookSpecificOutput"]["permissionDecision"] == "allow"
+    _cli(setup["home"], "agent", "verify", "--json")           # seals the open runs now
     verified = _cli(setup["home"], "agent", "verify", "--json")
     rows = {r["session"]: r for r in json.loads(verified.stdout)["runs"]} if verified.stdout.strip().startswith(b"{") else {}
     assert verified.returncode == 0, (verified.stdout, verified.stderr)

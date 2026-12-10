@@ -154,9 +154,9 @@ The agent must not rewrite the controls that govern it, or the files that shape 
 names reads `path_control` when, resolved (`realpath`) or normalized (`normpath`) and compared **case insensitively
 on every platform** (Unicode NFC and `casefold`), it is any of:
 
-- anything under `.claude/`, `.claude` itself included (settings, local settings, `hooks/`, `commands/`, `agents/`,
-  `skills/`);
-- `.mcp.json`, `.git/config`, and anything under `.git/hooks/` (persistence and hook execution);
+- anything under `.claude/` at any depth, `.claude` itself included (settings, local settings, `hooks/`, `commands/`,
+  `agents/`, `skills/`);
+- `.mcp.json` at any depth, `.git/config`, and anything under `.git/hooks/` (persistence and hook execution);
 - a file or directory named `CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md`, at any depth;
 - the program the installed PrismPath hook runs, when that program is inside the workspace (the first word of a hook
   command in `.claude/settings.json`);

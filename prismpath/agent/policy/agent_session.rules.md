@@ -19,6 +19,7 @@ field.session_protected_changes: category none|some
 field.session_shell_runs: category none|few|many
 field.tool: category list_dir|read_file|write_file|delete_path|run_command|git|connect|unknown
 field.zone_contract: category none|breaks|unknown
+field.zone_hold: category none|linked
 field.zone_reach: category none|protected|unknown
 ---
 ## core_decision
@@ -30,7 +31,9 @@ A git operation or a path the classifier cannot read is refused before anything 
 -> refuse agent:unclassifiable: when git_op == "unknown" or path_scope == "unknown"
 
 Calls that are never allowed, whatever else holds.
-The agent's own controls (its settings, hook scripts and MCP configuration) are never changed by the agent. These refusals
+The policy refuses any call the classifier reads as changing the agent's own controls (its settings, hook
+scripts and MCP configuration). Under `prismpath agent run` the sandbox holds that line. Under the hook alone it
+relies on Claude Code obeying the deny. These refusals
 are observations a later policy proposal may read; they never change the policy on their own.
 -> refuse agent:kill-by-pattern: when kill_by_pattern
 -> refuse agent:network: when command_class == "network" or git_op == "network"
@@ -42,6 +45,11 @@ are observations a later policy proposal may read; they never change the policy 
 -> refuse agent:symlink-path: when (tool in ["write_file", "delete_path"] or command_class == "mutating") and path_symlink
 -> refuse agent:outside-workspace: when path_scope == "outside"
 -> refuse agent:shell-mutation: when git_op == "mutating"
+
+A shell command run while a file the owner's zone protects is a symbolic link, goes through a linked directory or has
+another hard link waits for the person, whatever the command, since the sandbox cannot hold that file read only by its
+path. Approved, it runs with the other protected files held.
+-> escalate agent:zone-link-asked: when zone_hold == "linked"
 
 A change that would break a statement of the contract the owner signed beside the protected names (a statement Context
 Cloud found to hold) waits for the person with its own cause, whatever its reach.

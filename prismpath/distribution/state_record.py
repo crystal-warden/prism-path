@@ -22,14 +22,17 @@ VERSION = 1
 PAYLOAD_TYPE = "application/vnd.prismpath.dist-state"
 INVALID = "fleet:state-invalid"
 EVENTS = ("beat", "staged", "refused", "committed", "aborted", "trust-applied", "lapsed", "rolled-back",
-          "provisioned", "held", "fallback", "install-applied", "install-widened", "answered", "reconciling")
-STATES = ("no-policy", "active", "locked", "reconciling")
+          "provisioned", "held", "fallback", "install-applied", "install-widened", "answered", "reconciling",
+          "floor-unable")
+STATES = ("no-policy", "active", "locked", "reconciling", "contained")
 RECONCILING_ENTRY = 4                              # H10, H14: the extension type of the reconciling entry
 ENTRY_SIZE = 58
+RECONCILE_DEADLINE_ENTRY = 5
+RECONCILE_DEADLINE_SIZE = 9
 OWED = {"beat": 0, "committed": 3, "lapsed": 6, "rolled-back": 7, "fallback": 10, "install-applied": 11,
         "install-widened": 12}                     # H14: what a transition owes, 0 for none
 STAGED_BIT, DEV_BUILD_BIT, HELD_BIT, FALLBACK_BIT = 0x80, 0x40, 0x20, 0x10
-INSTALL_ENTRY, INSTALL_SIZE = 3, 27                # H10: the install record of a PEP that holds install keys
+INSTALL_ENTRY, INSTALL_SIZE = 3, 31
 SUBJECTS = ("none", "install.floor", "install.fallback", "install.ceiling", "install.trust", "operator.answer")
 MAX_BODY, MAX_EXTENSIONS = 1024, 512
 SIGNATURE_SIZE = 64
@@ -40,35 +43,59 @@ assert _HEAD.size == 144
 
 _ENTRY = struct.Struct("<BB16s16sQ16s")
 assert _ENTRY.size == ENTRY_SIZE
-_INSTALL = struct.Struct("<16sHBII")
+_INSTALL = struct.Struct("<16sHBIII")
 assert _INSTALL.size == INSTALL_SIZE
+_RECONCILE_DEADLINE = struct.Struct("<QB")
+assert _RECONCILE_DEADLINE.size == RECONCILE_DEADLINE_SIZE
+
+
+@dataclass(frozen=True)
+class ReconcileDeadlineEntry:
+    """Extension carrying the reconcile deadline in force in seconds and whether it was defaulted."""
+    seconds: int
+    defaulted: bool
+
+    def extension(self) -> bytes:
+        if self.seconds < 1 or self.seconds > (2 ** 64 - 1):
+            raise ValueError("reconcile deadline seconds must fit an unsigned 64 bit positive integer")
+        return (struct.pack("<BH", RECONCILE_DEADLINE_ENTRY, RECONCILE_DEADLINE_SIZE)
+                + _RECONCILE_DEADLINE.pack(self.seconds, 1 if self.defaulted else 0))
+
+    @classmethod
+    def from_bytes(cls, raw: bytes) -> "ReconcileDeadlineEntry":
+        if len(raw) != RECONCILE_DEADLINE_SIZE:
+            raise Refused(INVALID, f"a reconcile deadline entry of {len(raw)} bytes")
+        seconds, defaulted_flag = _RECONCILE_DEADLINE.unpack(bytes(raw))
+        if seconds < 1 or defaulted_flag not in (0, 1):
+            raise Refused(INVALID, "a reconcile deadline entry whose seconds or defaulted flag does not read")
+        return cls(seconds=seconds, defaulted=bool(defaulted_flag))
 
 
 @dataclass(frozen=True)
 class InstallEntry:
-    """H10, type 3: the install id, the low 16 bits of the install trust sequence, the subject of the event (0 none,
-    1 action floor, 2 fallback policy, 3 ceiling, 4 install trust statement, 5 operator answer) and the cumulative
-    counts of floor answers and floor overrides, each stopping at 2^32 - 1."""
+    """Install extension entry carrying the install id, low 16 bits of install trust sequence, event subject,
+    and cumulative counts of floor answers, floor overrides, and floor unable cases, each saturating at 2^32 - 1."""
     install_id: bytes = b"\x00" * 16
     trust_seq: int = 0
     subject: str = "none"
     answers: int = 0
     overrides: int = 0
+    unable: int = 0
 
     def extension(self) -> bytes:
         top = 2 ** 32 - 1
         return struct.pack("<BH", INSTALL_ENTRY, INSTALL_SIZE) + _INSTALL.pack(
             bytes(self.install_id), self.trust_seq & 0xFFFF, SUBJECTS.index(self.subject), min(self.answers, top),
-            min(self.overrides, top))
+            min(self.overrides, top), min(self.unable, top))
 
     @classmethod
     def from_bytes(cls, raw: bytes) -> "InstallEntry":
         if len(raw) != INSTALL_SIZE:
             raise Refused(INVALID, f"an install entry of {len(raw)} bytes")
-        install_id, trust_seq, subject, answers, overrides = _INSTALL.unpack(bytes(raw))
+        install_id, trust_seq, subject, answers, overrides, unable = _INSTALL.unpack(bytes(raw))
         if subject >= len(SUBJECTS):
             raise Refused(INVALID, "an install entry whose subject does not read")
-        return cls(install_id, trust_seq, SUBJECTS[subject], answers, overrides)
+        return cls(install_id, trust_seq, SUBJECTS[subject], answers, overrides, unable)
 
 
 @dataclass(frozen=True)
@@ -181,6 +208,14 @@ class StateRecord:
         return None
 
     @property
+    def reconcile_deadline(self) -> Optional[ReconcileDeadlineEntry]:
+        """The reconcile deadline entry the record carries, or None."""
+        for kind, value in extension_entries(self.extensions):
+            if kind == RECONCILE_DEADLINE_ENTRY:
+                return ReconcileDeadlineEntry.from_bytes(value)
+        return None
+
+    @property
     def status(self) -> int:
         return (STATES.index(self.state) | (STAGED_BIT if self.staged else 0) | (DEV_BUILD_BIT if self.dev_build else 0)
                 | (HELD_BIT if self.held else 0) | (FALLBACK_BIT if self.fallback else 0))
@@ -218,10 +253,9 @@ def _parse(data: bytes) -> Tuple[StateRecord, bytes, bytes]:
         raise Refused(INVALID, "shorter than a state record")
     (magic, version, event, status, code, pep, counter, time, epoch, stream, active_policy, active_release,
      active_seq, floor, staged_release, staged_seq, trust_seq) = _HEAD.unpack_from(data)
-    if magic != MAGIC or version != VERSION or event >= len(EVENTS) or (status & 0x03) >= len(STATES):
+    state_code = status & 0x0F
+    if magic != MAGIC or version != VERSION or event >= len(EVENTS) or state_code >= len(STATES):
         raise Refused(INVALID, "magic, version, event or state")
-    if status & 0x0C:
-        raise Refused(INVALID, "a status bit this version does not define")
     cause = causes.name(code) if code else None
     if code and cause is None:
         raise Refused(INVALID, "an unregistered cause")
@@ -233,8 +267,7 @@ def _parse(data: bytes) -> Tuple[StateRecord, bytes, bytes]:
     end = _HEAD.size + 4 + m + x
     if x > MAX_EXTENSIONS or len(data) != end + SIGNATURE_SIZE:
         raise Refused(INVALID, "an extension length or a record length")
-    state = status & 0x03
-    record = StateRecord(event=EVENTS[event], state=STATES[state], cause=cause, pep_id=pep, counter=counter,
+    record = StateRecord(event=EVENTS[event], state=STATES[state_code], cause=cause, pep_id=pep, counter=counter,
                          time=time, stream=stream, active_policy=active_policy, active_release=active_release,
                          active_seq=active_seq, floor=floor, staged_release=staged_release, staged_seq=staged_seq,
                          trust_seq=trust_seq, epoch=epoch, staged=bool(status & STAGED_BIT),
@@ -266,6 +299,11 @@ def read(data: bytes, instance_public: bytes) -> StateRecord:
         raise Refused(INVALID, "more than one install entry")
     for value in installs:
         InstallEntry.from_bytes(value)
+    deadlines = [value for kind, value in extension_entries(record.extensions) if kind == RECONCILE_DEADLINE_ENTRY]
+    if len(deadlines) > 1:
+        raise Refused(INVALID, "more than one reconcile deadline entry")
+    for value in deadlines:
+        ReconcileDeadlineEntry.from_bytes(value)
     return record
 
 
@@ -275,7 +313,7 @@ def check_reconciling(record: StateRecord) -> None:
     entries = [value for kind, value in extension_entries(record.extensions) if kind == RECONCILING_ENTRY]
     if record.state == "reconciling" and len(entries) != 1:
         raise Refused(INVALID, "a reconciling record without exactly one reconciling entry")
-    if record.state in ("no-policy", "active") and entries or len(entries) > 1:
-        raise Refused(INVALID, "a reconciling entry under status no-policy or active, or more than one")
+    if record.state in ("no-policy", "active", "contained") and entries or len(entries) > 1:
+        raise Refused(INVALID, "a reconciling entry under a status that carries none, or more than one")
     for value in entries:
         ReconcilingEntry.from_bytes(value)

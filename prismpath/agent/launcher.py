@@ -12,7 +12,7 @@ Linux only, non interactive. The launcher stays outside, trusted. It
      the PrismPath hook entries, the proxy's unix socket and its log, and, only when the caller names a file
      with `credential`, one copy of it. The agent sees it as CLAUDE_CONFIG_DIR on a private tmpfs home, with
      settings.json (and the credential) bound read only over it;
-  4. loads the recorded policy (keys checked, attestation verified: `commands.load_checked`), compiles it to the agent
+  4. loads the recorded policy (keys checked, attestation verified: `decide.load_checked`), compiles it to the agent
      profile (`compile_profile(image, "agent")`: the system prefix read only, the workspace read write, `net` from
      the allow set) and refuses to run when the image allows no connection to the model API. It binds
      the workspace's control paths read only on top of the writable workspace: `.claude/`, `.mcp.json`,
@@ -49,8 +49,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
-from prismpath.agent import classifier, commands, controls as controls_module, decider as decider_module, egress, egress_policy, hook_client, local_route, sandbox_exec, sandbox_hook
+from prismpath.agent import (classifier, controls as controls_module, decide, decider as decider_module, egress, egress_policy, hook_client,
+                             hook_settings, local_route, sandbox_exec, sandbox_hook)
 from prismpath.agent.profile import Profile, ProfileError, compile_profile
+from prismpath.onion.home import (AgentError, Committed, config_dir, home_workspace_problem, hook_code_workspace_problem,
+                                  sha256_hex)
 from prismpath.onion.bwrap import empty_env
 
 STAGE_BASE = "/var/tmp"
@@ -72,7 +75,7 @@ ROOT_CONTROL_NAMES = controls_module.ROOT_CONTROL_NAMES
 Controls = controls_module.Controls
 
 
-class LaunchError(commands.AgentError):
+class LaunchError(AgentError):
     """The run did not start, and the message says why and what to do."""
 
 
@@ -135,7 +138,7 @@ def stage(settings: dict, credential: Optional[str], base: str = STAGE_BASE) -> 
         config = root / "config"
         config.mkdir(mode=0o700)
         path = config / "settings.json"
-        path.write_text(commands.settings_text(settings))
+        path.write_text(hook_settings.settings_text(settings))
         os.chmod(path, 0o444)
         client = config / HOOK_CLIENT_NAME
         shutil.copyfile(hook_client.__file__, client)
@@ -208,9 +211,9 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
     root = Path(os.path.realpath(workspace))
     if not root.is_dir():
         raise LaunchError(f"the workspace {workspace} is not a directory, so nothing was run")
-    home_dir = Path(home) if home else commands.config_dir()
-    overlap = (commands.home_workspace_problem(home_dir, Path(workspace))
-               or commands.hook_code_workspace_problem(Path(workspace)))
+    home_dir = Path(home) if home else config_dir()
+    overlap = (home_workspace_problem(home_dir, Path(workspace))
+               or hook_code_workspace_problem(Path(workspace)))
     if overlap:             # refused before the tools are looked for, so an unsafe layout is refused on any host
         raise LaunchError(f"{overlap}, so nothing was run")
     require_linux_tools()
@@ -232,7 +235,7 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
         profile, policy, store = _policy_profile(home_dir, max_processes)
         session = session or f"egress-{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}"
         from prismpath.agent import dist_kind as agent_home
-        follow = commands.Committed(home_dir) if agent_home.is_distributed(home_dir) else None
+        follow = Committed(home_dir) if agent_home.is_distributed(home_dir) else None
         gate = egress_policy.PolicyGate(policy, store, session, root, profile, allowed_hosts, home=home_dir,
                                         follow=follow)
         decider = egress.refuse_all
@@ -244,7 +247,7 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
         raise LaunchError("the agent sandbox never binds the host filesystem read write, so nothing was run")
     real = resolve_program(command[0])
     inside, program_binds = pin_program(real, profile.ro_mounts)
-    settings = commands.merged_settings({}, hook if hook is not None else client_hook_command())
+    settings = hook_settings.merged_settings({}, hook if hook is not None else client_hook_command())
     staged = stage(settings, credential, stage_base)
     controls = Controls()
     proxy = None
@@ -298,7 +301,7 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
         if on_start:
             on_start(proc.pid)
         if follow is not None:                   # C6: a lapse or a revocation of the home's release ends it
-            agent_home.register_session(home_dir, proc.pid, commands.sha256_hex(policy.image))
+            agent_home.register_session(home_dir, proc.pid, sha256_hex(policy.image))
         try:
             status = _wait(proc)
         finally:
@@ -356,7 +359,7 @@ def warm_bash_profiles(home: Path) -> None:
     image's digest and the compiler version. Whatever fails here changes nothing, since the decider then compiles the
     profile itself and refuses as it did before."""
     try:
-        policy, _store = commands.load_checked(home)
+        policy, _store = decide.load_checked(home)
         from prismpath.agent import dist_kind as agent_home
         images = [policy.image, agent_home.floor_image(home)]
         for image in images:
@@ -369,12 +372,12 @@ def warm_bash_profiles(home: Path) -> None:
 def _policy_profile(home: Path, max_processes: int):
     """(the agent profile, the policy, the store of runs) of the recorded policy, or a LaunchError saying what to fix."""
     try:
-        policy, store = commands.load_checked(home)
+        policy, store = decide.load_checked(home)
         from prismpath.agent import dist_kind as agent_home
         # AF1: a home that follows a stream runs under the profile of the policy in force and its action floor together
         profile = agent_home.running_profile(home, "agent") if agent_home.is_distributed(home) \
             else compile_profile(policy, "agent")
-    except commands.AgentError as exc:
+    except AgentError as exc:
         raise LaunchError(f"{exc}, so nothing was run") from exc
     except ProfileError as exc:
         raise LaunchError(f"the recorded policy does not compile to an agent profile ({exc}), so nothing was run") from exc

@@ -72,9 +72,9 @@ is preserved, and existing loaders keep reading the same file.
 
 `flow.manifest.sig` is an Ed25519 signature over the canonical manifest bytes. The runtime holds
 the authority public key(s) plus a revocation list (a JSON set of `key_id`s) and verifies before
-any load. The manifest binds the **field schema** as well as the image hash: a valid signature
-over a schema mismatched image is impossible by construction, closing the pin the wrong schema
-routing hazard.
+any load. The manifest binds the **field schema** as well as the image hash, so nobody can change the schema after signing without the signature
+failing. The builder takes the schema from the flow, and the verifier checks the field counts. A signer
+who signs a wrong schema for an image is not prevented.
 
 `wcet_cycles` is this policy's worst case evaluate bound on the hardware tier: the maximum over
 nodes of the sum, across the node's edges, of `2 + max(prog_words, 1)` cycles, plus 2. For

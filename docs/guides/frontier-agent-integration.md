@@ -33,7 +33,7 @@ This architecture pairs the **determinism, auditability, and safety of PrismPath
 | :--- | :--- | :--- |
 | **Control Flow & Routing** | **PrismPath (Kernel)** | 100% deterministic, statically checkable (`prismpath validate`), $0 cost for `when` logic, bit reproducible routing. |
 | **Node Execution & Reasoning** | **Frontier Agent (Worker)** | Unconstrained problem solving, multi file code editing, complex RAG adjudication, natural language generation. |
-| **Safety & Audit** | **Flow Ledger (PrismPath)** | Cryptographic Merkle logs record every routing decision, worker outcome, and human override. |
+| **Safety & Audit** | **Flow Ledger (PrismPath)** | Cryptographic Merkle logs record every routing decision, worker outcome, and human override. A cut or rewritten log shows to anyone without the instance key, and to the key holder too when an outside witness is pinned. |
 
 ---
 
@@ -120,7 +120,7 @@ When a workflow reaches a high risk policy threshold (`-> manager_approval: when
 | :--- | :--- |
 | Agent might drift outside process bounds or hallucinate unapproved steps. | **PrismPath static analyzer (`validate`)** guarantees topology and type safety before execution. |
 | Token costs scale rapidly as the agent reevaluates routine routing decisions. | **Deterministic `when` predicates** handle routine routing for $0 in <1ms; model budget is spent only on node execution. |
-| Hard to audit why an agent took a specific branch in production. | **Git Flow Ledger** records an unalterable, tamper evident Merkle proof of every decision and human override. |
+| Hard to audit why an agent took a specific branch in production. | **Git Flow Ledger** records a tamper evident Merkle proof of every decision and human override. A cut shows to anyone without the instance key, and to the key holder too when an outside witness is pinned. |
 
 ---
 

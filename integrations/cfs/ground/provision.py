@@ -145,7 +145,7 @@ def bounds(keys: Path, ceiling_tables, floor: bytes, *, stream: str = table.STRE
     """IS3, CL1, AF10: the statement files of a ceiling that lists the table bodies `ceiling_tables` and `floor`, and of
     the action floor `floor`, a `cfs.table` body that names the app's layout and command register, each at install
     sequence `seq` and signed by both install keys in `keys`. Their `not_before` is 0, as the boot release's is."""
-    from prismpath.distribution import install, kinds
+    from prismpath.distribution import floor as floors, install, kinds
     from prismpath.hotswap import policy_pack
     signers = [policy_pack._load_private(str(Path(keys) / f"{name}.key")) for name in INSTALL_KEYS]
     import hashlib
@@ -156,6 +156,7 @@ def bounds(keys: Path, ceiling_tables, floor: bytes, *, stream: str = table.STRE
     # the app holds the floor to AF9 and AF10 against the layout it is built with, which the hash names
     pairs += install.seal_set(install.FLOOR, {"cfs.table": floor}, stream=stream, seq=seq, target="cfs",
                               signers=signers, widens=True, check=False,
+                              purpose=floors.default_purposes("cfs", {"cfs.table": floor}, "safe"),
                               metas={"cfs.table": {"command": command, "layout": layout}})
     return [table.statement_file(sealed, body) for sealed, body in pairs]
 

@@ -151,8 +151,8 @@ def _verify(sealed: bytes, body: bytes, trust: TrustStore, pep: PepView, now: in
     on_trust = envelope.artifact in kinds.ON_TRUST_STREAM
     stream = env.TRUST_STREAM if on_trust else pep.stream
     if grant:                                                       # GR2: a grant, for this gateway, on its stream
-        if envelope.artifact != "grant" or pep.kind != "gateway" or pep.kind not in envelope.targets \
-                or envelope.stream != pep.stream:
+        if envelope.artifact != "grant" or not kinds.registered(pep.kind).takes_grants \
+                or pep.kind not in envelope.targets or envelope.stream != pep.stream:
             return Verdict("dist:target-mismatch", envelope)
     elif (not (on_trust or pep.kind in envelope.targets) or envelope.stream != stream
             or not (envelope.artifact in target.uses or envelope.artifact in target.applies)):
@@ -219,28 +219,26 @@ def _answer_out_of_place(envelope_bytes: bytes, pep: "PepView", record, target) 
     """OP1: an `operator.answer` on a PEP whose kind has no escalation or whose install threshold is 1 is
     `dist:target-mismatch` whatever its signatures, as IS4 says of an install kind in a message. Read only to name
     that cause, after V3 failed, and nothing read is trusted."""
-    from prismpath.distribution import floor
     try:
         envelope = env.read(envelope_bytes, reads_meta=target.reads_meta)
     except Refused:
         return False
-    return envelope.artifact == kinds.ANSWER and (pep.kind not in floor.ESCALATING or record is None
+    return envelope.artifact == kinds.ANSWER and (not kinds.floor_form(pep.kind).escalates or record is None
                                                   or record.threshold < 2)
 
 
 def _verify_answer(envelope, body: bytes, trust: TrustStore, pep: "PepView", now: int, answering: Optional[Verdict],
                    *, through_v8: bool) -> Verdict:
     """OP2: an `operator.answer` through V2 to V6 and V9. V3 counted one operator key (OP1). V5 takes it on the PEP's
-    own stream for its own kind, only on a kind with escalation (`agent`, `gateway`, `cfs`) and an install threshold of
+    own stream for its own kind, only on a kind with escalation and an install threshold of
     2 or more, and `dist:target-mismatch` otherwise. V6 holds it to its own time and never raises the time floor
     (V13). Whether it names this PEP and an open escalation is the PEP's (`dist:answer-unbound`)."""
-    from prismpath.distribution import floor
     view = pep.install
     record = view.record if view is not None else None
     if answering is None or not answering.ok:
         return Verdict(answering.cause if answering is not None else "dist:unknown-key", envelope)
-    if (pep.kind not in floor.ESCALATING or record is None or record.threshold < 2 or envelope.stream != pep.stream
-            or envelope.targets != (pep.kind,)):
+    if (not kinds.floor_form(pep.kind).escalates or record is None or record.threshold < 2
+            or envelope.stream != pep.stream or envelope.targets != (pep.kind,)):
         return Verdict("dist:target-mismatch", envelope)
     if envelope.body_size > kinds.TARGETS[pep.kind].trust_bound:
         return Verdict("dist:too-large", envelope)
@@ -263,7 +261,7 @@ def _floor_statement(kind: str, named: str, body: bytes, meta: Mapping[str, Any]
     AF10), `dist:floor-broad` otherwise. A table floor names the layout the PEP was built with
     (`dist:target-mismatch`)."""
     from prismpath.distribution import floor
-    if kind == "xdp" and "rate" in meta:
+    if kinds.floor_form(kind).forbids_rate and "rate" in meta:
         return kinds.BAD_FORMAT
     try:
         if floor.needs_answer_rate(kind, named, body, meta) and "answer_rate" not in meta:
@@ -329,7 +327,7 @@ def _verify_install(envelope, entries, message: bytes, body: bytes, trust: Trust
     if envelope.stream != pep.stream or artifact not in install.BUILT:
         return Verdict("dist:target-mismatch", envelope)
     if artifact == install.CHANGE:
-        if pep.kind not in envelope.targets or pep.kind not in ("host", "mesh"):
+        if pep.kind not in envelope.targets or not kinds.registered(pep.kind).change_statements:
             return Verdict("dist:target-mismatch", envelope)                  # IS14: only host and mesh take it
     elif artifact != install.TRUST:
         _needed, allowed = kinds.install_form(pep.kind, artifact)
@@ -379,8 +377,9 @@ def _verify_install(envelope, entries, message: bytes, body: bytes, trust: Trust
                     envelope.policy_sha256, envelope.release, envelope.replaces, envelope.widens):
                 return Verdict("dist:incomplete", envelope)
             first = next(iter(staged.envelopes.values()), None)
-            if first is not None and (first.meta.get("rate"), first.meta.get("answer_rate")) != (
-                    envelope.meta.get("rate"), envelope.meta.get("answer_rate")):
+            if first is not None and (first.meta.get("rate"), first.meta.get("answer_rate"),
+                                      first.meta.get("reconcile")) != (
+                    envelope.meta.get("rate"), envelope.meta.get("answer_rate"), envelope.meta.get("reconcile")):
                 return Verdict("dist:incomplete", envelope)
             if first is not None and kinds.pair_of(artifact, first.meta) != kinds.pair_of(artifact, envelope.meta):
                 return Verdict("dist:incomplete", envelope)                     # IS16: one pair a set

@@ -369,10 +369,38 @@ static int pp_scan_rate(pp_c2 *c, long long *allows, long long *window) {
  * `pair_release`, each of its form, and every other member skipped as E9 allows. `as` is required of a set and nothing
  * of an install.trust, and the floor's own members are on an action floor only. The pair members are both there or
  * neither, and on a floor or a ceiling only (IS16). A member of the wrong form does not read (dist:bad-format). */
+/* Scan a signed floor rule purpose map: {"policy.ppt:0":"safe",...}, packing two bits per rule index. */
+static uint8_t pp_rule_purpose_at(uint16_t packed, int rule) {
+    if (rule < 0 || rule >= PP_FLOOR_RULES) return PP_PURPOSE_NONE;
+    return (uint8_t)((packed >> (2 * rule)) & 3u);
+}
+
+static int pp_scan_purpose(pp_c2 *c, uint16_t *purposes) {
+    const uint8_t *k, *v;
+    size_t klen, vlen;
+    int entries = 0;
+    if (!pp_c2_lit(c, "{")) return 0;
+    while (!pp_c2_lit(c, "}")) {
+        if (entries && !pp_c2_lit(c, ",")) return 0;
+        entries++;
+        if (!pp_c2_plain_string(c, &k, &klen) || klen == 0 || !pp_c2_lit(c, ":")) return 0;
+        if (!pp_c2_plain_string(c, &v, &vlen)) return 0;
+        uint8_t word = 0;
+        if (vlen == 4 && memcmp(v, "safe", 4) == 0) word = PP_PURPOSE_SAFE;
+        else if (vlen == 7 && memcmp(v, "recover", 7) == 0) word = PP_PURPOSE_RECOVER;
+        else return 0;
+        if (klen >= 2 && k[klen - 2] == ':' && k[klen - 1] >= '0' && k[klen - 1] < '0' + PP_FLOOR_RULES) {
+            int rule_index = k[klen - 1] - '0';
+            *purposes = (uint16_t)((*purposes & ~(3u << (2 * rule_index))) | ((uint16_t)word << (2 * rule_index)));
+        }
+    }
+    return entries > 0;
+}
+
 static int pp_scan_install_meta(pp_c2 *c, pp_envelope *e) {
     const uint8_t *s;
     size_t len;
-    int depth, members = 0, has_pair_seq = 0, has_pair_release = 0;
+    int depth, members = 0, has_pair_seq = 0, has_pair_release = 0, has_purpose = 0;
     if (!pp_c2_lit(c, "{")) return 0;
     while (!pp_c2_lit(c, "}")) {
         if (members && !pp_c2_lit(c, ",")) return 0;
@@ -396,6 +424,9 @@ static int pp_scan_install_meta(pp_c2 *c, pp_envelope *e) {
         } else if (len == 11 && memcmp(s, "answer_rate", 11) == 0) {
             if (!pp_scan_rate(c, &e->answer_allows, &e->answer_window)) return 0;
             e->has_answer_rate = 1;
+        } else if (len == 7 && memcmp(s, "purpose", 7) == 0) {
+            if (!pp_scan_purpose(c, &e->rule_purpose)) return 0;
+            has_purpose = 1;
         } else if (len == 8 && memcmp(s, "pair_seq", 8) == 0 && e->artifact != PP_ART_OPERATOR_ANSWER) {
             if (!pp_scan_int(c, 1, PP_MAX_SEQ, &e->pair_seq)) return 0;
             has_pair_seq = 1;
@@ -414,7 +445,7 @@ static int pp_scan_install_meta(pp_c2 *c, pp_envelope *e) {
         return members == 0;                                              /* IS11, IS14: its meta is empty */
     if (e->as == PP_AS_ABSENT) return 0;                                  /* a set names its artifact in as */
     return e->artifact == PP_ART_INSTALL_FLOOR ||
-           !(e->has_layout || e->has_command || e->has_rate || e->has_answer_rate); /* a floor's members on a floor */
+           !(e->has_layout || e->has_command || e->has_rate || e->has_answer_rate || has_purpose); /* floor members */
 }
 
 /* The members of the envelope in canonical order, on bytes pp_c2_check found canonical. */
@@ -1351,6 +1382,65 @@ static int pp_floor_fresh(const uint8_t *image, size_t len, int k, const pp_layo
     return 1;
 }
 
+const char *pp_floor_unable_name(uint8_t reason) {
+    switch (reason) {
+    case PP_FLOOR_UNABLE_INDEPENDENT_STALE: return "independent_field_stale";
+    case PP_FLOOR_UNABLE_RATE_SPENT: return "rate_spent";
+    case PP_FLOOR_UNABLE_SAVE_FAILED: return "save_failed";
+    case PP_FLOOR_UNABLE_ZONE_UNKNOWN: return "zone_reach_unknown";
+    case PP_FLOOR_UNABLE_RUNTIME_MISMATCH: return "runtime_floor_mismatch";
+    case PP_FLOOR_UNABLE_ESCALATION_UNANSWERED: return "escalation_unanswered";
+    default: return "none";
+    }
+}
+
+const char *pp_floor_purpose_name(uint8_t purpose) {
+    switch (purpose) {
+    case PP_PURPOSE_SAFE: return "safe";
+    case PP_PURPOSE_RECOVER: return "recover";
+    default: return "unspecified";
+    }
+}
+
+/* First deciding floor edge whose command equality conjunct holds while an independent field it tests is absent or
+ * stale, or -1 when no such edge matches. */
+static int pp_floor_matched_independent_unable(pp_target kind, const uint8_t *floor_body, const uint8_t *image,
+                                               size_t image_len, const pp_layout *layout, const uint8_t *regs,
+                                               size_t regs_len, const uint32_t *ages, size_t n_ages) {
+    pp_table t;
+    if (layout == NULL || image == NULL || regs == NULL || regs_len < 4 || !pp_table_read(image, image_len, &t))
+        return -1;
+    const pp_layout_field *labelled = NULL;
+    for (size_t idx = 0; idx < layout->n; idx++)
+        if (layout->fields[idx].role == PP_ROLE_COMMAND) labelled = &layout->fields[idx];
+    if (labelled == NULL) return -1;
+    size_t n_regs = (regs_len - 4) / 8;
+    if (labelled->reg >= n_regs) return -1;
+    int32_t reg_type = pp_i32(regs + 4 + 8u * labelled->reg);
+    int32_t reg_val = pp_i32(regs + 4 + 8u * labelled->reg + 4);
+    if (reg_type != 1 && reg_type != 2) return -1;
+    uint16_t first = pp_u16(image + t.nodes_at + 4u * t.start);
+    uint16_t edges = pp_u16(image + t.nodes_at + 4u * t.start + 2);
+    for (uint16_t edge_index = 0; edge_index < edges; edge_index++) {
+        uint16_t rule_cause;
+        if (kind == PP_TGT_CFS && floor_body && pp_cfs_rule(floor_body, edge_index, &rule_cause) == 1) continue;
+        const uint8_t *edge = image + t.edges_at + 6u * ((size_t)first + edge_index);
+        uint16_t conj[PP_FLOOR_WALK];
+        size_t n_conj = 0;
+        if (!pp_floor_conjuncts(&t, pp_u16(edge + 2), pp_u16(edge + 4), layout, conj, &n_conj)) continue;
+        int matched = 0;
+        for (size_t j = 0; j < n_conj; j++) {
+            const uint8_t *atom = image + t.atoms_at + 8u * conj[j];
+            if (pp_u16(atom) == labelled->reg && atom[2] == 0 && atom[3] == 2 && pp_i32(atom + 4) == reg_val) {
+                matched = 1;
+                break;
+            }
+        }
+        if (matched && !pp_floor_fresh(image, image_len, edge_index, layout, ages, n_ages)) return edge_index;
+    }
+    return -1;
+}
+
 /* OP2: an operator's answer, `answer` `allow` or `refuse`, `pep` the PEP id of H1 in 32 lower case hex digits and
  * `receipt` the SHA-256 of the receipt of the escalation it answers (kinds.read_answer). */
 static uint8_t pp_read_answer(const uint8_t *body, size_t len, int *allow, uint8_t pep[16], uint8_t receipt[32]) {
@@ -2112,7 +2202,7 @@ static int pp_emit_about(pp_pep_machine *pep, uint8_t event, uint8_t cause, uint
     pp_le64(r + 136, (uint64_t)(d->trust_reads ? d->trust.trust_seq : 0));
     r[144] = r[145] = 0; /* no Facet body on mesh and cfs (H5) */
     size_t x = 0;
-    if (d->has_install || pep->record_lost) { /* H10: type 3, 27 bytes */
+    if (d->has_install || pep->record_lost) { /* install entry: type 3, 31 bytes */
         uint8_t *entry = r + 148;
         entry[0] = 3;
         entry[1] = PP_INSTALL_ENTRY;
@@ -2127,6 +2217,7 @@ static int pp_emit_about(pp_pep_machine *pep, uint8_t event, uint8_t cause, uint
         for (int k = 0; k < 4; k++) {
             entry[22 + k] = (uint8_t)(d->floor_answers >> (8 * k));
             entry[26 + k] = (uint8_t)(d->floor_overrides >> (8 * k));
+            entry[30 + k] = (uint8_t)(d->floor_unable >> (8 * k));
         }
         x = 3 + PP_INSTALL_ENTRY;
     }
@@ -2187,7 +2278,58 @@ static uint8_t pp_still_valid(const pp_pep_machine *pep, const pp_release *relea
     return PP_CAUSE_NONE;
 }
 
+static void pp_report_ceiling_triggered(pp_pep_machine *pep, uint8_t trigger, uint8_t subject, long long seq,
+                                        const uint8_t witness_body_sha256[32]) {
+    pp_ceiling_event event;
+    memset(&event, 0, sizeof event);
+    event.trigger = trigger;
+    event.subject = subject;
+    event.seq = seq;
+    if (pp_has_record(pep) && pep->d.install.sets[PP_SET_CEILING].held)
+        memcpy(event.ceiling_set_id, pep->d.install.sets[PP_SET_CEILING].set_id, 32);
+    if (witness_body_sha256) memcpy(event.witness_body_sha256, witness_body_sha256, 32);
+    pep->has_ceiling_event = 1;
+    pep->last_ceiling_event = event;
+    if (pep->config.ceiling_triggered) pep->config.ceiling_triggered(pep->config.context, &event);
+}
+
+static void pp_record_floor_unable(pp_pep_machine *pep, int rule) {
+    pp_durable *d = &pep->d;
+    if (d->floor_unable < 0xFFFFFFFFu) d->floor_unable++;
+    pep->floor_unable_flag = 1;
+    if (d->provisioned) (void)pp_persist(pep, PP_PART_COUNTER);
+    int slot = (rule >= 0 && rule < PP_FLOOR_RULES) ? rule : 0;
+    long long current_time = pp_time(pep);
+    if (!pep->floor_unable_seen[slot] || current_time - pep->floor_unable_sent[slot] >= PP_HEARTBEAT_INTERVAL) {
+        pep->floor_unable_seen[slot] = 1;
+        pep->floor_unable_sent[slot] = current_time;
+        (void)pp_emit_about(pep, PP_EV_FLOOR_UNABLE, PP_CAUSE_FLOOR_UNABLE, 0);
+    }
+}
+
+static void pp_expire_escalations(pp_pep_machine *pep) {
+    pp_durable *d = &pep->d;
+    long long current_time = pp_time(pep);
+    int changed = 0;
+    for (size_t k = 0; k < d->n_open; k++) {
+        pp_escalation *one = &d->open[k];
+        if (!one->answered && !one->expired_reported && current_time - one->at >= PP_ANSWER_LIFE) {
+            one->expired_reported = 1;
+            changed = 1;
+            pp_record_floor_unable(pep, one->rule);
+        }
+    }
+    if (changed && d->provisioned) (void)pp_persist(pep, PP_PART_RATES);
+}
+
+static int pp_active_hash(const pp_pep_machine *pep, uint8_t hash[32]);
+
 static void pp_lapse(pp_pep_machine *pep, uint8_t cause) {
+    if (cause == PP_CAUSE_ABOVE_CEILING && pep->d.has_active) {
+        uint8_t active_hash[32];
+        if (pp_active_hash(pep, active_hash))
+            pp_report_ceiling_triggered(pep, PP_CEILING_TRIGGER_LAPSE, PP_SUBJECT_NONE, pep->d.active.seq, active_hash);
+    }
     pep->d.has_active = 0;
     pep->held = 0;
     pp_persist(pep, PP_PART_ACTIVE);
@@ -2298,6 +2440,7 @@ static void pp_begin(pp_pep_machine *pep, long long now) {
     pep->n_out = 0;
     pep->answer.applied = 0;
     pp_check_expiry(pep);
+    pp_expire_escalations(pep);
 }
 
 /* C4: intent, floor (a commit only), then the releases one part at a time in a fixed order, previous, active,
@@ -2993,7 +3136,7 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
     size_t n_legacy = d->n_legacy;
     uint8_t legacy[PP_LEGACY_STREAMS][16];
     memcpy(legacy, d->legacy, sizeof legacy);
-    uint32_t answers = d->floor_answers, overrides = d->floor_overrides;
+    uint32_t answers = d->floor_answers, overrides = d->floor_overrides, unable = d->floor_unable;
     long long rate_start[PP_FLOOR_RULES];
     uint32_t rate_count[PP_FLOOR_RULES];
     memcpy(rate_start, d->rate_start, sizeof rate_start);
@@ -3028,6 +3171,7 @@ uint8_t pp_pep_provision_install(pp_pep_machine *pep, const pp_trust *anchor, co
     memcpy(d->legacy, legacy, sizeof legacy);
     d->floor_answers = answers;
     d->floor_overrides = overrides;
+    d->floor_unable = unable;
     memcpy(d->rate_start, rate_start, sizeof rate_start);
     memcpy(d->rate_count, rate_count, sizeof rate_count);
     d->has_install = has;
@@ -3462,6 +3606,8 @@ static uint8_t pp_apply_set(pp_pep_machine *pep, int kind) {
     uint8_t cause = pp_set_refusal(pep, r, held_sets, set->has_change ? &set->change : NULL, &whole, kind,
                                    pp_ceiling_lost(pep), &larger, 0);
     if (cause) {
+        if (cause == PP_CAUSE_ABOVE_CEILING)
+            pp_report_ceiling_triggered(pep, PP_CEILING_TRIGGER_APPLY, subject, e->seq, e->body_sha256);
         set->has_staged = set->has_change = 0;
         (void)pp_persist_set(pep, kind);
         pp_emit_about(pep, PP_EV_REFUSED, cause, subject);
@@ -3579,6 +3725,9 @@ static uint8_t pp_apply_pair(pp_pep_machine *pep) {
         cause = pp_set_refusal(pep, r, under, floor_set->has_change ? &floor_set->change : NULL,
                                &whole[PP_SET_FLOOR], PP_SET_FLOOR, 0, &larger[PP_SET_FLOOR], 0);
     if (cause) {
+        if (cause == PP_CAUSE_ABOVE_CEILING)
+            pp_report_ceiling_triggered(pep, PP_CEILING_TRIGGER_APPLY, PP_SUBJECT_FLOOR,
+                                        floor_set->staged.envelope.seq, floor_set->staged.envelope.body_sha256);
         for (int i = 0; i < 2; i++) d->sets[order[i]].has_staged = d->sets[order[i]].has_change = 0;
         for (int i = 0; i < 2; i++) (void)pp_persist_set(pep, order[i]);
         for (int i = 0; i < 2; i++) pp_emit_about(pep, PP_EV_REFUSED, cause, (uint8_t)(order[i] + 1));
@@ -3890,6 +4039,8 @@ uint8_t pp_pep_escalated(pp_pep_machine *pep, const uint8_t receipt_sha256[32], 
     memcpy(one->receipt, receipt_sha256, 32);
     memcpy(one->policy_sha256, pep->escalating_policy, 32);
     one->cause = pep->escalating_cause;
+    one->rule = (uint8_t)(pep->escalating_rule >= 0 && pep->escalating_rule < PP_FLOOR_RULES ? pep->escalating_rule : 0);
+    one->expired_reported = 0;
     one->at = pp_time(pep);
     one->request_len = (uint8_t)len;
     memcpy(one->request, request, len);
@@ -3939,7 +4090,13 @@ static uint8_t pp_stage_one(pp_pep_machine *pep, const uint8_t *sealed, size_t s
             cause = PP_CAUSE_SAVE_FAILED;
         }
     }
-    if (cause) { pp_emit_about(pep, PP_EV_REFUSED, cause, subject); return cause; }
+    if (cause) {
+        if (cause == PP_CAUSE_ABOVE_CEILING)
+            pp_report_ceiling_triggered(pep, PP_CEILING_TRIGGER_STAGE, subject, e ? e->seq : 0,
+                                        e ? e->body_sha256 : NULL);
+        pp_emit_about(pep, PP_EV_REFUSED, cause, subject);
+        return cause;
+    }
     if (verdict->unchanged) { /* Q3, R1, IS6; the held set's part is written again, in case its last write failed */
         int k = installing ? pp_set_of(e->artifact) : -1;
         int owed = k >= 0 && pep->unreported[k];
@@ -4125,6 +4282,13 @@ static void pp_commit_now(pp_pep_machine *pep, const char *stream, long long seq
     int drops = 0;
     uint8_t cause = pp_commit_cause(pep, stream, seq, policy, &drops);
     if (cause) {
+        if (cause == PP_CAUSE_ABOVE_CEILING) {
+            size_t table_len = 0;
+            const uint8_t *table = pp_release_table(&pep->d.staged, &table_len);
+            uint8_t hash[32];
+            if (table) pp_sha256(table, table_len, hash);
+            pp_report_ceiling_triggered(pep, PP_CEILING_TRIGGER_COMMIT, PP_SUBJECT_NONE, seq, table ? hash : NULL);
+        }
         if (drops) {
             pep->d.has_staged = 0;
             pp_persist(pep, PP_PART_STAGED);
@@ -4214,6 +4378,14 @@ uint8_t pp_pep_rollback(pp_pep_machine *pep, long long now) {
     int drops = 0;
     uint8_t cause = pp_rollback_cause(pep, &drops);
     if (cause == PP_CAUSE_NOT_STAGED) return PP_CAUSE_NOT_STAGED;
+    if (cause == PP_CAUSE_ABOVE_CEILING && pep->d.has_previous) {
+        size_t kept_len = 0;
+        const uint8_t *kept = pp_release_table(&pep->d.previous, &kept_len);
+        uint8_t hash[32];
+        if (kept) pp_sha256(kept, kept_len, hash);
+        pp_report_ceiling_triggered(pep, PP_CEILING_TRIGGER_ROLLBACK, PP_SUBJECT_NONE, pep->d.previous.seq,
+                                    kept ? hash : NULL);
+    }
     if (drops) {
         pep->d.has_previous = 0; /* CL2, RB2: a kept release above the ceiling is dropped */
         pp_persist(pep, PP_PART_PREVIOUS);
@@ -4376,7 +4548,7 @@ void pp_pep_ask(pp_pep_machine *pep, const uint8_t *regs, size_t regs_len, const
                 pp_decision *out) {
     pp_begin(pep, now);
     memset(out, 0, sizeof *out);
-    out->decided_rule = out->would_rule = -1;
+    out->decided_rule = out->would_rule = out->floor_unable_rule = -1;
     pep->escalating = 0;
     pp_durable *d = &pep->d;
     pp_target kind = pep->config.kind;
@@ -4407,11 +4579,14 @@ void pp_pep_ask(pp_pep_machine *pep, const uint8_t *regs, size_t regs_len, const
     size_t image_len = floor ? floor->body_len : 0;
     const uint8_t *image = !floor ? NULL : kind == PP_TGT_CFS ? pp_cfs_image(floor->body, floor->body_len, &image_len)
                                                              : floor->body;
-    if (k >= 0 && floor_outcome != PP_OUT_REFUSE && image &&
-        pp_floor_fresh(image, image_len, k, pep->config.layout, ages, n_ages)) {
+    int floor_fresh = (k >= 0 && floor_outcome != PP_OUT_REFUSE && image)
+                          ? pp_floor_fresh(image, image_len, k, pep->config.layout, ages, n_ages)
+                          : 0;
+    if (k >= 0 && floor_outcome != PP_OUT_REFUSE && image && floor_fresh) {
         int override = !(table && outcome == PP_OUT_ALLOW); /* AF7 */
         int answers = 1, unsaved = 0;
         const pp_envelope *fe = &floor->envelope;
+        uint8_t rule_purpose = pp_rule_purpose_at(fe->rule_purpose, k);
         if (floor_outcome == PP_OUT_ALLOW && override && fe->has_rate && k < PP_FLOOR_RULES) {
             /* AF8: overrides counted per rule in fixed windows of the PEP's time */
             pp_window(&d->rate_start[k], &d->rate_count[k], fe->rate_window, fe->rate_allows, pp_time(pep));
@@ -4421,14 +4596,18 @@ void pp_pep_ask(pp_pep_machine *pep, const uint8_t *regs, size_t regs_len, const
                 unsaved = pp_persist(pep, PP_PART_RATES) != 0; /* saved before the PEP acts on it */
             }
             if (unsaved) {
-                /* an override whose count is not durable is refused by the floor, and the count stays spent */
+                /* an override whose count is not durable is refused by the floor, and floor voice reports save_failed */
                 floor_outcome = PP_OUT_REFUSE;
                 floor_cause = PP_CAUSE_SAVE_FAILED;
                 out->rule = k;
                 out->window = d->rate_start[k];
                 out->count = d->rate_count[k];
+                out->floor_unable = PP_FLOOR_UNABLE_SAVE_FAILED;
+                out->floor_unable_purpose = rule_purpose;
+                out->floor_unable_rule = k;
+                pp_record_floor_unable(pep, k);
             } else if (spent) {
-                /* past the rate: escalated with dist:floor-rate where the kind escalates, else the release decides */
+                /* past the rate: escalated with dist:floor-rate where the kind escalates, else unable + release decides */
                 if (kind == PP_TGT_CFS) {
                     floor_outcome = PP_OUT_ESCALATE;
                     floor_cause = PP_CAUSE_FLOOR_RATE;
@@ -4438,6 +4617,10 @@ void pp_pep_ask(pp_pep_machine *pep, const uint8_t *regs, size_t regs_len, const
                     out->count = d->rate_count[k];
                 } else {
                     answers = 0;
+                    out->floor_unable = PP_FLOOR_UNABLE_RATE_SPENT;
+                    out->floor_unable_purpose = rule_purpose;
+                    out->floor_unable_rule = k;
+                    pp_record_floor_unable(pep, k);
                 }
             } else {
                 out->counted = 1;
@@ -4465,6 +4648,7 @@ void pp_pep_ask(pp_pep_machine *pep, const uint8_t *regs, size_t regs_len, const
                 pep->escalating = 1;
                 memcpy(pep->escalating_policy, fe->policy_sha256, 32);
                 pep->escalating_cause = floor_cause;
+                pep->escalating_rule = k;
             }
             out->would = table ? outcome : PP_OUT_NONE;
             out->would_cause = table ? cause : 0;
@@ -4476,6 +4660,17 @@ void pp_pep_ask(pp_pep_machine *pep, const uint8_t *regs, size_t regs_len, const
         }
         out->counted = 0;
         out->rate_escalated = 0;
+    } else if (floor && image) {
+        int unable_edge = -1;
+        if (k >= 0 && floor_outcome != PP_OUT_REFUSE && !floor_fresh) unable_edge = k;
+        else unable_edge = pp_floor_matched_independent_unable(kind, floor->body, image, image_len,
+                                                               pep->config.layout, regs, regs_len, ages, n_ages);
+        if (unable_edge >= 0) {
+            out->floor_unable = PP_FLOOR_UNABLE_INDEPENDENT_STALE;
+            out->floor_unable_rule = unable_edge;
+            out->floor_unable_purpose = pp_rule_purpose_at(floor->envelope.rule_purpose, unable_edge);
+            pp_record_floor_unable(pep, unable_edge);
+        }
     }
     out->outcome = outcome;
     out->decided_rule = decided;
@@ -4646,6 +4841,7 @@ static void pp_io_part(pp_io *io, pp_durable *d, int part) {
         pp_io_bytes(io, &d->counter, sizeof d->counter);
         pp_io_u32(io, &d->floor_answers);
         pp_io_u32(io, &d->floor_overrides);
+        pp_io_u32(io, &d->floor_unable);
         break;
     case PP_PART_TRUST:
         pp_io_array(io, t->keys, &t->n_keys, sizeof t->keys[0], PP_MAX_HELD_KEYS);

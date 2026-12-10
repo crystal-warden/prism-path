@@ -4,7 +4,7 @@
 
 It runs in the launcher process, outside the sandbox, on a unix socket the launcher binds into the sandbox. The
 thin hook client inside (`hook_client.py`) sends it one hook input per connection and reads one answer. The
-decision is `commands.hook`, the code the stdin hook runs today (classifier, policy, receipt, observations), with
+decision is `decide.hook`, the code the stdin hook runs today (classifier, policy, receipt, observations), with
 the keys, the policy and the runs directory that stay outside, and the disk facts read on the host against the
 real workspace, which the sandbox mounts at the same path.
 
@@ -29,7 +29,8 @@ import time
 from pathlib import Path
 from typing import Callable, Mapping, Optional
 
-from prismpath.agent import commands
+from prismpath.agent import decide
+from prismpath.onion.home import AgentError, detail as home_detail
 
 MAX_INPUT = 1 << 20
 READ_TIMEOUT_S = 10.0
@@ -46,7 +47,7 @@ class Decider:
         self.read_timeout_s = read_timeout_s
         self.launch: list = []     # the sessions this launch decided calls for, so state survives a new session (`/clear`)
         marks = {"uncovered": tuple(uncovered)} if uncovered else {}     # a run every flag of which the policy covers
-        self._handler = handler or (lambda raw: commands.hook(raw, self.env, nested=nested, launch=self.launch, **marks))
+        self._handler = handler or (lambda raw: decide.hook(raw, self.env, nested=nested, launch=self.launch, **marks))
         self._slots = threading.BoundedSemaphore(max_connections)
         self._decide = threading.Lock()
         self._server: Optional[socket.socket] = None
@@ -96,7 +97,7 @@ class Decider:
             except OSError:
                 return
             if not self._slots.acquire(blocking=False):
-                self._finish(conn, commands.deny_answer("the decider is busy; try again"))
+                self._finish(conn, decide.deny_answer("the decider is busy; try again"))
                 continue
             threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
 
@@ -105,13 +106,13 @@ class Decider:
             try:
                 raw = self._read(conn)
             except Exception as exc:    # noqa: BLE001
-                answer = commands.deny_answer(commands.home_detail(exc))
+                answer = decide.deny_answer(home_detail(exc))
             else:
                 try:
                     with self._decide:
                         answer = self._handler(raw)
                 except BaseException as exc:    # noqa: BLE001 - one bad request never stops the decider
-                    answer = commands.deny_answer(commands.home_detail(exc))
+                    answer = decide.deny_answer(home_detail(exc))
             self._finish(conn, answer)
         finally:
             self._slots.release()
@@ -122,17 +123,17 @@ class Decider:
         while True:
             left = deadline - time.monotonic()
             if left <= 0:
-                raise commands.AgentError("the hook input did not arrive in time")
+                raise AgentError("the hook input did not arrive in time")
             conn.settimeout(left)
             try:
                 chunk = conn.recv(65536)
             except socket.timeout:
-                raise commands.AgentError("the hook input did not arrive in time") from None
+                raise AgentError("the hook input did not arrive in time") from None
             if not chunk:
                 return b"".join(chunks)
             size += len(chunk)
             if size > self.max_input:
-                raise commands.AgentError("the hook input is too large")
+                raise AgentError("the hook input is too large")
             chunks.append(chunk)
 
     def _finish(self, conn: socket.socket, answer: dict) -> None:

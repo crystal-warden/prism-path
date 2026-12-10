@@ -1,5 +1,5 @@
 {
- "_doc": "The enforceable part of the Decision Dictionary (docs/DICTIONARY.md explains each term; this file is what tools/arch_guard.py reads). Three things are enforced: domain nouns that must not appear in core modules, deprecated identifiers that must not be used outside the paths that keep them alive on purpose, and the frozen identifiers that certified artifacts carry and that no rename may touch. A term named here must have a dictionary entry, which the guard checks, so the two files cannot drift apart silently.",
+ "_doc": "The enforceable part of the Decision Dictionary (docs/DICTIONARY.md explains each term; this file is what tools/arch_guard.py reads). Four things are enforced: domain nouns that must not appear in core modules, deprecated identifiers that must not be used outside the paths that keep them alive on purpose, words that must never be bare in an identifier, and the frozen identifiers that certified artifacts carry and that no rename may touch. A term named here must have a dictionary entry, which the guard checks, so the two files cannot drift apart silently.",
  "domains": {
   "tutor": {
    "nouns": [
@@ -56,6 +56,44 @@
    "term": "edge",
    "allowed_paths": [],
    "note": "rule 14: nid was legal only where node meant a device, which it no longer does"
+  }
+ ],
+ "bare_words": [
+  {
+   "word": "point",
+   "terms": [
+    "information point",
+    "enforcement point"
+   ],
+   "qualifiers": [
+    "information",
+    "enforcement",
+    "entry",
+    "resume",
+    "split",
+    "public",
+    "encoded",
+    "uncompressed",
+    "fixed",
+    "cut",
+    "mount",
+    "basis",
+    "safe",
+    "code"
+   ],
+   "allowed_paths": [
+    "prismpath/gateway/agents.py",
+    "prismpath/tests/test_gateway_agents.py",
+    "prismpath/telemetry/",
+    "prismpath/cli/routing.py",
+    "prismpath/tests/test_calibrate.py",
+    "prismpath/kernel/domain.py",
+    "integrations/governed_population/",
+    "adapters/compliance/tests/test_cmmc.py",
+    "prismpath/tests/test_mission_control_authoring.py",
+    "prismpath/tests/test_arch_guard.py"
+   ],
+   "note": "rule 15: an enforcement point decides and an information point only supplies evidence, so the word is always qualified. The qualifiers are the two terms and the other fields' own compounds (an entry point, a fixed point, a code point, a split point of a Merkle tree, a public point of a key). The allowed paths use point in another field's sense: a P-256 point (gateway/agents.py and its test), a point of the spiral layout and of the quantizer's cut points (telemetry), a point of a calibration curve (cli/routing.py and its test), a boundary value of an int field's walk (kernel/domain.py and the population's exhaustive walk), a plan of action item (the CMMC test) and the verb to point at (the authoring test's name), and the guard's own tests, which plant the bare word to show it fails"
   }
  ],
  "certified": {

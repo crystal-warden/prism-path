@@ -5,8 +5,8 @@
 Pinned here: one manifest per starter naming the shipped sources with today's defaults; `agent init --policy
 NAME.policy.md` records a manifest that every load verifies again; the terms a release carries at seal (`policy.points`
 by the image, `policy.cc_protected` by the zone file, the Context Cloud requirements only at their defaults) and the
-dominance check that runs at seal; the zone point built with the terms on every path, the action floor's included; the
-classifier reading the Context Cloud fields off the point; `agent zones set` writing the manifest's zone file and signing
+dominance check that runs at seal; the zone information point built with the terms on every path, the action floor's included; the
+classifier reading the Context Cloud fields off the information point; `agent zones set` writing the manifest's zone file and signing
 it again; and the `agent run` flags the signed policy does not cover, marked on the receipt with `Extras.uncovered`."""
 import hashlib
 import json
@@ -71,6 +71,8 @@ def write_manifest(directory: Path, rules: str = DEFAULT_RULES, seq: int = 1, si
     for key, data in (side or {}).items():
         (directory / f"{key}.dat").write_bytes(data)
         keys[key], keys[f"{key}_sha256"] = f"{key}.dat", SHA(data)
+    if "information_points" in front:     # the manifest key is `policy.points`, a signed format's name that does not move
+        front["points"] = front.pop("information_points")
     keys.update(front)
     lines = "\n".join(f"policy.{key}: {value}" for key, value in keys.items() if value is not None)
     path = directory / "m.policy.md"
@@ -136,23 +138,23 @@ def test_a_starter_manifest_seals_with_its_terms(tmp_path, owner):
 
 
 # ------------------------------------------------------------------------------------------- what a release carries
-def test_the_points_are_carried_by_the_image_and_only_when_they_are_the_ones_it_reads(tmp_path, owner):
-    result = seal.seal_manifest(release(tmp_path / "a", owner, rules=BOOL_RULES, points="cc_graph"), SIGNERS)
+def test_the_information_points_are_carried_by_the_image_and_only_when_they_are_the_ones_it_reads(tmp_path, owner):
+    result = seal.seal_manifest(release(tmp_path / "a", owner, rules=BOOL_RULES, information_points="cc_graph"), SIGNERS)
     assert {one.artifact for one in result.envelopes} == {"policy.core", "egress.hosts"}
     with pytest.raises(Refused) as raised:
-        seal.seal_manifest(release(tmp_path / "b", owner, rules=BOOL_RULES, points="cc_graph | parse"), SIGNERS)
+        seal.seal_manifest(release(tmp_path / "b", owner, rules=BOOL_RULES, information_points="cc_graph | parse"), SIGNERS)
     assert "policy.points" in str(raised.value) and "cc_graph" in str(raised.value)
     with pytest.raises(Refused):
-        seal.seal_manifest(release(tmp_path / "c", owner, points="tests"), SIGNERS)
+        seal.seal_manifest(release(tmp_path / "c", owner, information_points="tests"), SIGNERS)
 
 
-def test_the_agent_kind_builds_a_release_policy_with_the_points_its_image_reads():
+def test_the_agent_kind_builds_a_release_policy_with_the_information_points_its_image_reads():
     image = policy_source.compile_full(BOOL_RULES).image
-    assert manifest_home.implied_points(image) == ("cc_graph",)
+    assert manifest_home.implied_information_points(image) == ("cc_graph",)
     built = dist_kind.policy(image)
     assert "touches_protected" in built.domain.defaults
     starter = policy_source.read_image_bytes((POLICY / "agent_default.core.json").read_bytes())
-    assert manifest_home.implied_points(starter) == () and dist_kind.policy(starter).domain is Policy(starter).domain
+    assert manifest_home.implied_information_points(starter) == () and dist_kind.policy(starter).domain is Policy(starter).domain
 
 
 def test_an_image_read_without_a_manifest_still_holds_the_dominance_check():
@@ -164,7 +166,7 @@ def test_an_image_read_without_a_manifest_still_holds_the_dominance_check():
 
 
 def test_the_dominance_check_runs_at_seal(tmp_path, owner):
-    path = write_manifest(tmp_path / "d", rules=DENY_RULES, sign_with=owner, points="contextcloud")
+    path = write_manifest(tmp_path / "d", rules=DENY_RULES, sign_with=owner, information_points="contextcloud")
     done = manifest_cli.examine(str(path), [owner[1]])
     assert done.release is None and any(f.code == "target-check" and "cc_certainty" in f.message for f in done.findings)
 
@@ -207,14 +209,14 @@ def init(home, policy=None, accept_loosening=None):
 
 
 def test_init_records_a_manifest_and_every_load_verifies_it(home):
-    path = write_manifest(home / "src", rules=CC_RULES, points="contextcloud", cc_engine_agreement="2")
+    path = write_manifest(home / "src", rules=CC_RULES, information_points="contextcloud", cc_engine_agreement="2")
     report = init(home, path)
     agent = commands.config_dir()
     assert report["policy"]["name"] == "manifest" and report["manifest"]["points"] == ["contextcloud"]
     assert not (home / "src" / "m.policy.md.manifest.json").exists()          # the source is not signed, its copy is
     policy, _store = commands.load_checked(agent)
     terms = manifest_home.terms(agent, policy.image)
-    assert (terms.points, terms.engine_agreement, terms.required_certainty) == (("contextcloud",), 2, "likely")
+    assert (terms.information_points, terms.engine_agreement, terms.required_certainty) == (("contextcloud",), 2, "likely")
     assert "cc_certainty" in policy.domain.categories
     copy = Path(terms.path)
     copy.write_text(copy.read_text(encoding="utf-8").replace("cc_engine_agreement: 2", "cc_engine_agreement: 3"),
@@ -317,9 +319,9 @@ def test_zones_set_writes_the_manifests_zone_file_and_signs_it_again(home):
     assert manifest_home.terms(agent, commands.load_checked(agent)[0].image).protected == ("auth.check", "billing")
 
 
-# ------------------------------------------------------------------------------------------- the zone point and the terms
+# ------------------------------------------------------------------------------------------- the zone information point and the terms
 class FakeCloud:
-    """A Context Cloud point that reads `protected` (with the name `keys`) when the requirements are the defaults and
+    """A Context Cloud information point that reads `protected` (with the name `keys`) when the requirements are the defaults and
     `unknown` otherwise, as a likely answer of Context Cloud alone does, and records what it was built with."""
     built = []
 
@@ -357,13 +359,13 @@ def fake_cloud(monkeypatch, tmp_path):
     return FakeCloud
 
 
-def test_every_caller_builds_the_zone_point_with_the_homes_terms(home, fake_cloud, monkeypatch):
+def test_every_caller_builds_the_zone_information_point_with_the_homes_terms(home, fake_cloud, monkeypatch):
     init(home, write_manifest(home / "src", cc_required_certainty="certain", cc_engine_agreement="5",
                               cc_protected="billing"))
     agent = commands.config_dir()
-    point = zones.information_point(agent, commands.load_checked(agent)[0].image, home / "ws")
-    assert (point.required_certainty, point.engine_agreement) == ("certain", 5)
-    assert point.doc["protected"] == ["billing", "keys"]
+    information_point = zones.information_point(agent, commands.load_checked(agent)[0].image, home / "ws")
+    assert (information_point.required_certainty, information_point.engine_agreement) == ("certain", 5)
+    assert information_point.doc["protected"] == ["billing", "keys"]
 
 
 def test_the_floor_reads_a_zone_with_the_releases_requirements_and_cannot_override_its_restrictive_value(
@@ -388,7 +390,7 @@ def test_the_floor_reads_a_zone_with_the_releases_requirements_and_cannot_overri
 
 # ------------------------------------------------------------------------------------------- the classifier and the cc fields
 class Answers:
-    """A zone point whose `facts` answers each path from a table, counting the calls."""
+    """A zone information point whose `facts` answers each path from a table, counting the calls."""
     budget_s, control_paths = 0.1, ()
 
     def __init__(self, table):
@@ -412,18 +414,18 @@ def _write(ws, name):
             "tool_input": {"file_path": str(ws / name), "content": "x"}}
 
 
-def test_the_classifier_reads_the_cc_fields_off_the_point(tmp_path):
-    point = Answers({"a.py": ("none", "none", 0, 0), "b.py": ("protected", "certain", 1, 0)})
+def test_the_classifier_reads_the_cc_fields_off_the_information_point(tmp_path):
+    information_point = Answers({"a.py": ("none", "none", 0, 0), "b.py": ("protected", "certain", 1, 0)})
     policy = Policy(policy_source.compile_full(CC_RULES).image, ("contextcloud",))
-    allowed = claude_code.evaluate(_write(tmp_path, "a.py"), {}, policy, point)
+    allowed = claude_code.evaluate(_write(tmp_path, "a.py"), {}, policy, information_point)
     assert (allowed.reading["cc_certainty"], allowed.reading["cc_engine_agreement"],
             allowed.reading["cc_engine_disagreement"]) == ("none", 0, 0)
     assert allowed.decision.kind == "allow"
-    held = claude_code.evaluate(_write(tmp_path, "b.py"), {}, policy, point)
+    held = claude_code.evaluate(_write(tmp_path, "b.py"), {}, policy, information_point)
     assert (held.reading["zone_reach"], held.reading["cc_certainty"]) == ("protected", "certain")
     assert held.decision.kind != "allow"
     starter = Policy(policy_source.read_image_bytes((POLICY / "agent_default.core.json").read_bytes()))
-    plain = claude_code.evaluate(_write(tmp_path, "a.py"), {}, starter, point)
+    plain = claude_code.evaluate(_write(tmp_path, "a.py"), {}, starter, information_point)
     assert "cc_certainty" not in plain.reading and "cc_engine_agreement" not in plain.reading \
         and "cc_engine_disagreement" not in plain.reading
 
@@ -485,10 +487,10 @@ def test_the_hook_marks_every_receipt_of_an_uncovered_run(home):
 def test_an_image_file_with_its_final_line_feed_reads_as_the_image():
     """A home's image file may hold the final line feed of the shipped file, which `Policy` reads as the image."""
     shipped = (POLICY / "agent_default.core.json").read_bytes()
-    assert shipped.endswith(b"\n") and manifest_home.implied_points(shipped) == ()
+    assert shipped.endswith(b"\n") and manifest_home.implied_information_points(shipped) == ()
     assert manifest_home.policy(shipped).image == Policy(shipped).image
     with_field = policy_source.compile_full(BOOL_RULES).image + b"\n"
-    assert manifest_home.implied_points(with_field) == ("cc_graph",)
+    assert manifest_home.implied_information_points(with_field) == ("cc_graph",)
 
 
 # ------------------------------------------------------------------------------------------- after the review
@@ -593,12 +595,12 @@ def test_paths_that_disagree_read_the_restrictive_value(tmp_path):
         '-> refuse agent:zone-asked: when (tool in ["write_file", "delete_path"] or command_class == "mutating") '
         'and cc_certainty in ["likely", "unknown"]'))
     policy = manifest_home.policy(policy_source.compile_full(rules).image)
-    point = Answers({"lik.py": ("protected", "likely", 0), "cert.py": ("protected", "certain", 0)})
+    information_point = Answers({"lik.py": ("protected", "likely", 0), "cert.py": ("protected", "certain", 0)})
 
     def rm(*names):
         payload = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(tmp_path),
                    "tool_input": {"command": "rm " + " ".join(names)}}
-        return claude_code.evaluate(payload, {}, policy, point).decision.kind
+        return claude_code.evaluate(payload, {}, policy, information_point).decision.kind
     assert (rm("lik.py"), rm("cert.py"), rm("lik.py", "cert.py")) == ("refuse", "escalate", "refuse")
 
 
@@ -654,7 +656,7 @@ def test_verify_and_status_report_the_marked_receipts(home, capsys):
 
 
 def test_the_mcp_proxy_and_the_egress_gate_verify_the_manifest_on_each_decision(home, monkeypatch):
-    """S6 and S7: a copy removed during a run stops the next decision of each, and the MCP proxy reads the zone point."""
+    """S6 and S7: a copy removed during a run stops the next decision of each, and the MCP proxy reads the zone information point."""
     import shutil
     from prismpath.agent import egress_policy, mcp_proxy
     from prismpath.agent.profile import Profile
@@ -677,9 +679,9 @@ def test_the_mcp_proxy_and_the_egress_gate_verify_the_manifest_on_each_decision(
 
 def test_the_floor_names_no_zone_when_another_path_reads_unknown(tmp_path):
     """S8."""
-    point = type("P", (), {"control_paths": (), "reach_names": lambda self, raw, config=None:
+    information_point = type("P", (), {"control_paths": (), "reach_names": lambda self, raw, config=None:
                            ("protected", frozenset({"keys"})) if raw.endswith("prot.py") else ("unknown", frozenset())})()
-    config = classifier.Config.for_workspace(str(tmp_path), zones=point)
+    config = classifier.Config.for_workspace(str(tmp_path), zones=information_point)
     call = {"tool": "run_command", "args": {"argv": ["rm", "prot.py", "unk.py"]}}
     reading = {"tool": "run_command", "command_class": "mutating", "zone_reach": "protected"}
     assert classifier.zone_of(call, reading, config) == ("unknown", "")
@@ -980,8 +982,8 @@ def test_no_producer_gives_a_reading_the_never_produced_rows_exclude(tmp_path):
 
     def path():
         return rng.choice([os.path.join(ws, "a.py"), "a.py", "../q", "/etc/x", os.path.join(ws, "d"), "", "*.py"])
-    point = Any_()
-    config = classifier.Config.for_workspace(ws, zones=point)
+    information_point = Any_()
+    config = classifier.Config.for_workspace(ws, zones=information_point)
     policies = (Policy(policy_source.read_image_bytes((POLICY / "agent_default.core.json").read_bytes())),
                 Policy(policy_source.compile_full(CC_RULES).image, ("contextcloud",)),
                 Policy(policy_source.read_image_bytes((POLICY / "agent_session.core.json").read_bytes())))
@@ -1000,9 +1002,9 @@ def test_no_producer_gives_a_reading_the_never_produced_rows_exclude(tmp_path):
         payload = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": name, "tool_input": tool_input,
                    "cwd": rng.choice([ws, os.path.join(ws, "d")])}
         for policy in policies:
-            for zone_point in (point, None):
+            for zone_information_point in (information_point, None):
                 try:
-                    note("hook", claude_code.evaluate(payload, {}, policy, zone_point).reading)
+                    note("hook", claude_code.evaluate(payload, {}, policy, zone_information_point).reading)
                 except Exception as error:   # noqa: BLE001
                     errors.append(("hook", repr(error)))
         tool = rng.choice(list(classifier.CALL_TOOLS))

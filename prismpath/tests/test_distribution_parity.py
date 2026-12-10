@@ -161,7 +161,7 @@ def test_the_rust_core_evidence_verifier_takes_a_stream_homes_run(tmp_path, monk
     from prismpath.tests.test_distribution_state_integrity_agent import _hook, _release_home
     CORE._oracle()                              # the Rust verifier replays through the Lean oracle, as its own tests do
     rust = CORE._rust_example()
-    home_dir, _point, project = _release_home(tmp_path, monkeypatch)
+    home_dir, _enforcement_point, project = _release_home(tmp_path, monkeypatch)
     _hook(home_dir, tmp_path, project, "s1")
     _hook(home_dir, tmp_path, project, "s1", "SessionEnd")
     run_dir = home_dir / "runs" / "s1"
