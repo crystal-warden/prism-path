@@ -18,8 +18,11 @@ import re
 from pathlib import Path
 
 from prismpath.kernel import causes
+from prismpath.tests._repo import repo_file
 
-REPO = Path(__file__).resolve().parents[2]
+# The scan walks the Python, Rust, Go and C sources of a repo checkout. An installed wheel carries none of the others
+# and no allow list, so the whole module skips there.
+REPO = repo_file("pyproject.toml").parent
 ALLOW_LIST = Path(__file__).resolve().parent / "cause_literal_allow_list.txt"
 
 # The registry, its generator and the generated Rust copy. They are the definition, so they spell every cause.
