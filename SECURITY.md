@@ -53,18 +53,32 @@ vulnerability we want to hear about **at highest priority**:
    posture: the swap gate authenticates *what runs*, and session/operator auth stays the deployer's
    responsibility.
 
+10. **Governed agent bypass.** Under `prismpath agent run` or the agent hook, a sandbox escape, a
+    shell command or file change the policy refuses that still takes effect, or a hook answer that
+    is not the decision of the kernel.
+11. **Gateway and egress bypass.** A request that reaches the resource behind the gateway, the MCP
+    proxy or the egress gate without a decision and a receipt, or one the policy refuses that is
+    forwarded.
+12. **Distribution bypass.** An envelope or release a PEP accepts against its rules: an unsigned or
+    wrongly signed release, a replayed or rolled back sequence, or a widening taken without the
+    owner's statement.
+13. **Receipt forgery.** A receipt, journal, outcome line or Gemara export that verifies after it was
+    forged, rewritten or cut, within what the signature covers.
+
 ## Scope · what does not count
 
-- **Malicious or compromised workers.** Workers (including CLI workers) are arbitrary code you
-  chose to run; the trust boundary is documented in AUTHORING §3 and GETTING_STARTED. The
-  sandbox claim covers the *routing* layer only.
+- **Malicious or compromised workers in the flow engine.** Flow workers (including CLI workers) are arbitrary
+  code you chose to run; the trust boundary is documented in AUTHORING §3 and GETTING_STARTED. The
+  flow engine's sandbox claim covers the *routing* layer only. A worker governed by the agent, gateway or
+  distribution machinery is in scope under items 10 to 13.
 - **Resource exhaustion via authored flows you control** (e.g. `max_steps`-bound loops in your
   own document): that's an authoring lint concern, not a vulnerability.
 - **The git Flow-Ledger *without external anchoring* against an adversary with filesystem
   access**: an unanchored ledger's tamper evidence is explicitly scoped to *accident*. Once
   anchored via OpenTimestamps / RFC-3161 (`ledger_ots.py`, shipped), this exclusion no longer
   applies; see in-scope item 8.
-- Findings requiring a hostile local user on the operator's own machine.
+- Findings in the flow engine requiring a hostile local user on the operator's own machine. The agent's
+  claims are about a misbehaving worker on that machine and are in scope.
 
 ## Hardening notes for deployers
 
