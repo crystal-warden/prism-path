@@ -140,7 +140,8 @@ EXCLUDE_PREFIXES = [
 ]
 EXCLUDE_PREFIXES.append("tools/export_manifest.txt")    # the export's own list of what it ships
 EXCLUDE_SUFFIXES = [".deferrals"]           # empty top-level scratch files
-EXCLUDE_EXACT = {"docs_health_report.md", "interactions.jsonl"}
+EXCLUDE_EXACT = {"docs_health_report.md", "interactions.jsonl",
+                 "tools/format_registry.json"}   # its rows name research paths, so the table stays in the repository
 
 MANIFEST_PATH = "tools/export_manifest.txt"
 OVERLAY_DIR = "tools/mirror"

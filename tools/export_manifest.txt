@@ -949,6 +949,7 @@ prismpath/tests/test_flow_authority_callers.py
 prismpath/tests/test_flow_authority_console.py
 prismpath/tests/test_flow_context.py
 prismpath/tests/test_flow_test.py
+prismpath/tests/test_format_registry.py
 prismpath/tests/test_gates_behavioral_findings.py
 prismpath/tests/test_gates_infra_error.py
 prismpath/tests/test_gateway.py
