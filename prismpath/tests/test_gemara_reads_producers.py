@@ -92,6 +92,6 @@ def test_an_absent_evidence_field_reads_the_way_the_catalog_declares():
     assert absent["cc_engine_disagreement"] == {"read_as": disagreement.restrictive, "declared_absence": disagreement.absence}
 
 
-def test_evidence_fields_of_a_point_the_policy_was_not_built_with_are_not_called_absent():
+def test_evidence_fields_of_an_information_point_the_policy_was_not_built_with_are_not_called_absent():
     payload = _zone_assessment({"zone_reach": "none", "zone_contract": "none"})["evidence"][0]["payload"]
     assert "absent_read_restrictive" not in payload

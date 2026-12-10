@@ -54,8 +54,9 @@ from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from prismpath.agent import fields as classifier_fields
 from prismpath.distribution import floor
+from prismpath.distribution.gemara_information_points import (
+    InformationPointAssessment, absence_message, absent_fields_read_restrictive, evidence_information_point_assessments)
 from prismpath.information import catalog
 from prismpath.information.contextcloud import ContextCloudZones
 from prismpath.information.parsefacts import ParseFacts
@@ -1129,20 +1130,6 @@ def record_from_dict(
 
 # ------------------------------------------------------------------ information point assessments
 
-@dataclass(frozen=True)
-class _InformationPointAssessment:
-    information_point_id: str
-    information_point_title: str
-    entry_id: str
-    requirement_id: str
-    description: str
-    result: str
-    message: str
-    steps: Tuple[str, ...]
-    confidence_level: Optional[str]
-    payload: Dict[str, Any]
-
-
 #: the reading of a call that changes files, as the agent's classifier asks its zone information point about one
 #: (prismpath/agent/classifier.py `zone_reach`); a test holds the two to the same answer
 FILE_CHANGING_TOOLS = ("write_file", "delete_path")
@@ -1159,42 +1146,9 @@ def changes_files(reading: Mapping[str, Any]) -> bool:
     return is_git and reading.get("git_op") in ("local_write", "mutating")
 
 
-def absent_fields_read_restrictive(information_point: Any, reading: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
-    """The fields the decision would have read from `reading` for one information point that the reading lacks, each with
-    the restrictive value the decision reads in its place and the absence rule its declaration gives.
-
-    The authorities are the declarations: `prismpath.agent.fields` for the classifier's fields (the zone point's
-    `classifier_fields`, which the classifier gives on every reading) and `prismpath.information.catalog` for the evidence
-    fields the point adds. A point's evidence fields count only when the reading carries one of them, since a policy
-    reads them only when it was built with the point, and the classifier's fields count whenever the point is reported.
-    No second absence rule is kept here. The value read is the declared restrictive one, and the declared absence text
-    travels with it, so a classifier field that declares absence as refused says so beside the value the floor reads for
-    an older reading (`floor.py` gives `zone_contract` the value `unknown` for a client that predates it)."""
-    own = tuple(getattr(information_point, "classifier_fields", ()))
-    evidence = tuple(name for name in information_point.fields if name not in own)
-    expected = own + (evidence if any(name in reading for name in evidence) else ())
-    classifier_declarations = classifier_fields.declarations()
-    evidence_declarations = catalog.evidence_fields()
-    absent: Dict[str, Dict[str, Any]] = {}
-    for name in expected:
-        if name in reading:
-            continue
-        declaration = classifier_declarations.get(name) or evidence_declarations[name]
-        absent[name] = {"read_as": declaration.restrictive, "declared_absence": declaration.absence}
-    return absent
-
-
-def _absence_message(absent: Mapping[str, Mapping[str, Any]]) -> str:
-    """The sentence an assessment adds when fields were absent and read restrictive."""
-    if not absent:
-        return ""
-    return " Read restrictive because the field was absent: " + ", ".join(
-        f"{name}={detail['read_as']!r}" for name, detail in absent.items()) + "."
-
-
-def _extract_information_point_assessments(rec: DecisionRecord) -> List[_InformationPointAssessment]:
+def _extract_information_point_assessments(rec: DecisionRecord) -> List[InformationPointAssessment]:
     """Build one assessment per zone or information point signal carried in `rec`."""
-    out: List[_InformationPointAssessment] = []
+    out: List[InformationPointAssessment] = []
     reading = rec.reading
 
     # 1. The zone reading, for a call that changes files or a floor receipt that names a zone
@@ -1255,7 +1209,7 @@ def _extract_information_point_assessments(rec: DecisionRecord) -> List[_Informa
             res = "Needs Review"
             msg += f" The change would break a contract statement the owner signed (zone_contract={contract!r})."
         absent = absent_fields_read_restrictive(ContextCloudZones, reading)
-        msg += _absence_message(absent)
+        msg += absence_message(absent)
         confidence = _CC_CERTAINTY_TO_CONFIDENCE.get(certainty) if isinstance(certainty, str) else None
         payload: Dict[str, Any] = dict(zone_fields)
         if absent:
@@ -1264,7 +1218,7 @@ def _extract_information_point_assessments(rec: DecisionRecord) -> List[_Informa
             payload["zone_questions"] = rec.zone_questions
         if rec.engine_disagreements:
             payload["engine_disagreements"] = [dict(d) for d in rec.engine_disagreements]
-        out.append(_InformationPointAssessment(
+        out.append(InformationPointAssessment(
             information_point_id="prismpath-ip-contextcloud",
             information_point_title="PrismPath Context Cloud Zone Information Point",
             entry_id="zone-reach",
@@ -1277,94 +1231,7 @@ def _extract_information_point_assessments(rec: DecisionRecord) -> List[_Informa
             payload=payload,
         ))
 
-    # 2. ProtectedFacts
-    pf_fields = {k: reading[k] for k in PROTECTEDFACTS_FIELDS if k in reading}
-    if pf_fields:
-        if any(v is True for v in pf_fields.values()):
-            res = "Needs Review"
-            msg = f"ProtectedFacts flagged protected symbol impact ({pf_fields})."
-        elif all(v is False for v in pf_fields.values()):
-            res = "Passed"
-            msg = f"ProtectedFacts reported no protected symbol impact ({pf_fields})."
-        else:
-            res = "Unknown"
-            msg = f"ProtectedFacts returned non-boolean value ({pf_fields})."
-        absent = absent_fields_read_restrictive(ProtectedFacts, reading)
-        msg += _absence_message(absent)
-        pf_fields = {**pf_fields, **({"absent_read_restrictive": absent} if absent else {})}
-        out.append(_InformationPointAssessment(
-            information_point_id="prismpath-ip-protectedfacts",
-            information_point_title="PrismPath ProtectedFacts Information Point",
-            entry_id="protected-facts",
-            requirement_id=f"receipt-{rec.index}:protected-facts",
-            description="Evaluate whether the edit touches or adds references to protected symbols.",
-            result=res,
-            message=msg,
-            steps=("prismpath.information.protectedfacts:facts",),
-            confidence_level=None,
-            payload=pf_fields,
-        ))
-
-    # 3. ParseFacts
-    parse_fields = {k: reading[k] for k in PARSEFACTS_FIELDS if k in reading}
-    if parse_fields:
-        bp = parse_fields.get("behaviour_preserving")
-        ek = parse_fields.get("edit_kind")
-        if bp is True:
-            res = "Passed"
-            msg = f"ParseFacts classified the edit as behaviour preserving ({parse_fields})."
-        elif bp is False:
-            res = "Needs Review"
-            msg = f"ParseFacts classified the edit as behaviour changing ({parse_fields})."
-        elif ek in ("comment", "docstring", "type_annotation", "whitespace"):
-            res = "Passed"
-            msg = f"ParseFacts classified edit_kind={ek!r}."
-        elif ek == "code":
-            res = "Needs Review"
-            msg = "ParseFacts classified edit_kind='code'."
-        else:
-            res = "Unknown"
-            msg = f"ParseFacts returned unrecognized fields ({parse_fields})."
-        absent = absent_fields_read_restrictive(ParseFacts, reading)
-        msg += _absence_message(absent)
-        parse_fields = {**parse_fields, **({"absent_read_restrictive": absent} if absent else {})}
-        out.append(_InformationPointAssessment(
-            information_point_id="prismpath-ip-parsefacts",
-            information_point_title="PrismPath ParseFacts Information Point",
-            entry_id="parse-facts",
-            requirement_id=f"receipt-{rec.index}:parse-facts",
-            description="Classify the syntactic edit kind and whether it is behaviour preserving.",
-            result=res,
-            message=msg,
-            steps=("prismpath.information.parsefacts:facts",),
-            confidence_level=None,
-            payload=parse_fields,
-        ))
-
-    # 4. ProjectTests
-    pt_fields = {k: reading[k] for k in PROJECTTESTS_FIELDS if k in reading}
-    if pt_fields:
-        tp = pt_fields.get("tests_pass")
-        if tp == "true":
-            res, msg = "Passed", "ProjectTests reported tests_pass='true'."
-        elif tp == "false":
-            res, msg = "Failed", "ProjectTests reported tests_pass='false'."
-        elif tp == "not_run":
-            res, msg = "Not Run", "ProjectTests reported tests_pass='not_run'."
-        else:
-            res, msg = "Unknown", f"ProjectTests reported unrecognized tests_pass={tp!r}."
-        out.append(_InformationPointAssessment(
-            information_point_id="prismpath-ip-projecttests",
-            information_point_title="PrismPath ProjectTests Information Point",
-            entry_id="project-tests",
-            requirement_id=f"receipt-{rec.index}:project-tests",
-            description="Report whether the project's test suite passed on the proposed change.",
-            result=res,
-            message=msg,
-            steps=("prismpath.information.projecttests:facts",),
-            confidence_level=None,
-            payload=pt_fields,
-        ))
+    out.extend(evidence_information_point_assessments(rec.index, reading))
 
     return out
 
@@ -1562,7 +1429,7 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
 def _choose_disposition(
     rec: DecisionRecord,
     policy_result: str,
-    information_point_assessments: Sequence[_InformationPointAssessment],
+    information_point_assessments: Sequence[InformationPointAssessment],
 ) -> Tuple[str, List[Dict[str, Any]], str]:
     """Choose the honest Gemara `#Disposition`, any `#ArtifactMapping` exceptions, and rationale."""
     all_results = [policy_result] + [p.result for p in information_point_assessments]

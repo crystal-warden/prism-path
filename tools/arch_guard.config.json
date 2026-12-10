@@ -314,6 +314,7 @@
       "distribution/adapters/mesh.py",
       "distribution/export.py",
       "distribution/gemara.py",
+      "distribution/gemara_information_points.py",
       "distribution/http.py",
       "embedder.py",
       "gateway/__init__.py",
@@ -586,6 +587,14 @@
   "adapter_allowed_pairs": [
     [
       "agent",
+      "information"
+    ],
+    [
+      "distribution",
+      "agent"
+    ],
+    [
+      "distribution",
       "information"
     ]
   ],
