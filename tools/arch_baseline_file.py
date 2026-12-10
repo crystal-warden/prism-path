@@ -5,7 +5,7 @@ whole, one sorted line per entry, and how a tree's findings are compared with it
 import json
 import os
 
-BASELINE_SECTIONS = ("import_direction", "private_use", "decides_outside_onion", "decision_flow", "kind_names")
+BASELINE_SECTIONS = ("import_direction", "private_use", "decides_outside_onion", "decision_flow", "kind_names", "model_calls")
 
 
 def read_baseline(path):
@@ -18,7 +18,7 @@ def read_baseline(path):
 
 def write_baseline(path, sections):
     """One line per entry, sorted, so two branches that delete different lines merge by line."""
-    doc = ("The ratchet. One line per offending import pair, per private use and per file that decides outside the onion, per decision flow and per kind name literal. "
+    doc = ("The ratchet. One line per offending import pair, per private use and per file that decides outside the onion, per decision flow, per kind name literal and per model call no guard routes. "
            "A line that is not here fails tools/arch_guard.py, and so does a line here that no longer exists. "
            "The file only loses lines. Delete them with python tools/arch_guard.py --shrink-baseline.")
     lines = ["{", f'  "_doc": {json.dumps(doc)},']

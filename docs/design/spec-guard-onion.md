@@ -123,7 +123,10 @@ keys. The `Policy.source_hash` is the hook for that; signing itself shipped as E
    and a decision flow rule, which follows a decision through the package to the writes and acts it can see.
    The agent's hook, MCP proxy and egress proxy and the gateway decide through `prismpath/onion/governor.py`, and
    [architecture.md](architecture.md) section 6 lists what does not. The signal that flags a model call not routed
-   through a guard is not written and remains open)*
+   through a guard is `tools/arch_model_calls.py`. It lists each post to a chat completions endpoint and each call of a
+   model port's `generate` that sits in a function with no `guarded_exchange` call, and a new one fails
+   `arch_guard`. The existing sites are in the baseline under `model_calls`. The rule reads the function a call sits
+   in and does not follow a model client passed into it)*
 
 ## 6. Claim upgrade gate
 

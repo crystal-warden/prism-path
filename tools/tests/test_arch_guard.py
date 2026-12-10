@@ -745,3 +745,53 @@ def test_the_real_frozen_list_names_what_the_plan_names():
     assert any(spec.endswith("*.core.json") for spec in specs) and any(spec.endswith("*.ppt") for spec in specs)
     listed = git(ROOT, "ls-files", "--", *specs).split()
     assert "prismpath/tests/fixtures/core_evidence/cases.jsonl" in listed
+
+
+# ------------------------------------------------------------------------------------ model calls outside a guard
+POSTS_TO_A_MODEL = 'import requests\n\n\ndef ask(text):\n    return requests.post("http://host/v1/chat/completions", json={"text": text})\n'
+CALLS_THE_PORT = "def run(prompt, generate):\n    return generate(prompt)\n"
+GUARDED = ("from prismpath.safety.guard import guarded_exchange\n\n\n"
+           "def run(guard, prompt, generate):\n    return guarded_exchange(guard, prompt, generate)\n")
+
+
+def model_tree(root: Path, source: str):
+    make_tree(root, {"alpha/model.py": ("adapter", source)})
+    return root
+
+
+def test_a_post_to_a_chat_completions_endpoint_with_no_guard_is_a_numbered_line(tmp_path):
+    model_tree(tmp_path, POSTS_TO_A_MODEL)
+    code, summary, _ = guard(tmp_path)
+    assert code == 1 and summary["baseline_new"]["model_calls"] == ["alpha/model.py :: ask #1"]
+
+
+def test_a_call_of_a_model_ports_generate_with_no_guard_is_a_numbered_line(tmp_path):
+    model_tree(tmp_path, CALLS_THE_PORT)
+    assert guard(tmp_path)[1]["baseline_new"]["model_calls"] == ["alpha/model.py :: run #1"]
+
+
+def test_a_model_call_in_a_function_that_calls_guarded_exchange_is_not_a_finding(tmp_path):
+    model_tree(tmp_path, GUARDED + "\n\ndef adjudicate(guard, prompt, generate):\n"
+                                   "    if guard is not None:\n        return guarded_exchange(guard, prompt, generate)\n"
+                                   "    return generate(prompt)\n")
+    code, summary, out = guard(tmp_path)
+    assert code == 0, out
+    assert summary["baseline_new"]["model_calls"] == []
+
+
+def test_a_guard_in_another_function_does_not_route_a_model_call(tmp_path):
+    model_tree(tmp_path, GUARDED + "\n\ndef bypass(prompt, generate):\n    return generate(prompt)\n")
+    assert guard(tmp_path)[1]["baseline_new"]["model_calls"] == ["alpha/model.py :: bypass #1"]
+
+
+def test_a_call_that_only_shares_the_name_generate_is_not_a_model_call(tmp_path):
+    model_tree(tmp_path, "def keys(private):\n    return private.generate()\n")
+    assert guard(tmp_path)[1]["baseline_new"]["model_calls"] == []
+
+
+def test_a_baselined_model_call_passes_and_a_second_one_is_a_new_line(tmp_path):
+    model_tree(tmp_path, CALLS_THE_PORT)
+    adopt(tmp_path)
+    assert guard(tmp_path)[0] == 0
+    (tmp_path / "prismpath" / "alpha" / "model.py").write_text(CALLS_THE_PORT + "    return generate(prompt)\n")
+    assert guard(tmp_path)[1]["baseline_new"]["model_calls"] == ["alpha/model.py :: run #2"]
