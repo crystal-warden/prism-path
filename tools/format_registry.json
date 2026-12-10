@@ -219,7 +219,7 @@
   {
    "name": "prismpath.dist-active",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_release.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -339,7 +339,7 @@
   {
    "name": "prismpath.dist-counter",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_release.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -353,7 +353,7 @@
   {
    "name": "prismpath.dist-floor",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_release.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -367,7 +367,7 @@
   {
    "name": "prismpath.dist-fresh",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_release.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -427,7 +427,7 @@
   {
    "name": "prismpath.dist-install-pending",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_provision.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -532,7 +532,7 @@
   {
    "name": "prismpath.dist-pending",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_release.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -614,7 +614,7 @@
   {
    "name": "prismpath.dist-setting",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_release.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -628,7 +628,7 @@
   {
    "name": "prismpath.dist-staged",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_release.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],

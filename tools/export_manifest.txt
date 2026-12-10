@@ -315,6 +315,11 @@ prismpath/distribution/kinds.py
 prismpath/distribution/legacy.py
 prismpath/distribution/manifest_cli.py
 prismpath/distribution/pep.py
+prismpath/distribution/pep_commit.py
+prismpath/distribution/pep_decision.py
+prismpath/distribution/pep_provision.py
+prismpath/distribution/pep_release.py
+prismpath/distribution/pep_staging.py
 prismpath/distribution/reconcile.py
 prismpath/distribution/seal.py
 prismpath/distribution/state_record.py
