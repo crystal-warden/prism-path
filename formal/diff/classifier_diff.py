@@ -36,12 +36,20 @@ a float, a string), with a configured list of allowed hosts chosen from the same
 
     python formal/diff/classifier_diff.py --cases 20000 --seed 1     # the full run
     python formal/diff/classifier_diff.py --cases 2000 --seed 7      # a quick run
+    python formal/diff/classifier_diff.py --cases 20000 --seed 1 --generated-only   # what CI runs, see below
+
+This script is the one authority for the generated run (its case count and seed, 20000 and 1 at the checkpoint). The
+recorded inputs, the policy checks and the session check are asserted by prismpath/tests/test_classifier_diff.py and
+prismpath/tests/test_classifier_session_diff.py, so CI runs those tests and this script with `--generated-only` and
+nothing is checked twice. Without the flag the script runs all of it, for a full local run on its own. The run fails
+when the cases it checked are not the number it was asked for.
 
 Exit status 0 when every case agrees and every shipped agent policy's field definitions fit every reading.
 """
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -71,6 +79,7 @@ SESSION_BASES = {"agent_session.core.json": "agent_default.core.json"}
 POLICIES = [image for image in _IMAGES if image.name not in SESSION_BASES]
 SESSION_POLICIES = [(image, image.with_name(SESSION_BASES[image.name])) for image in _IMAGES if image.name in SESSION_BASES]
 EXACT = 2 ** 53 - 1
+CHECKPOINT_CASES = 20000          # the generated run at the checkpoint; the workflow passes the same number
 
 _ORIGINAL = {"zone": classifier.zone_fact, "disk": classifier.disk_facts, "inside": claude_code._inside, "same": claude_code._same_dir,
              "exists": claude_code._exists}
@@ -300,18 +309,23 @@ def run_oracle(cases: List[Case]) -> Dict[str, Dict[str, Any]]:
     return answers
 
 
+def _policy_failure(image: Path) -> Optional[str]:
+    out = subprocess.run([str(ORACLE), "--policy", str(image)], capture_output=True, check=True, text=True)
+    if json.loads(out.stdout) != {"policy": "accepted", "fits": True, "scan_refused": True, "control_refused": True,
+                                "net_refused": True, "zone_asked": True}:
+        return f"{image.name}: {out.stdout.strip()}"
+    return None
+
+
 def check_policies() -> List[str]:
     """Every shipped agent policy's field definitions fit every reading (Theorems.boundary_accepts_every_reading), no
     reading the hazard scan gives is allowed (ScanTheorems.scan_safe_reading) and every change that names a control
     file of the agent is refused (Control.control_refused) and every connect that is not the model's API is refused
-    (Net.net_refused) and no change that reads `zone_reach` protected or unknown is allowed (Zone.zone_not_allowed)."""
-    bad = []
-    for image in POLICIES:
-        out = subprocess.run([str(ORACLE), "--policy", str(image)], capture_output=True, check=True, text=True)
-        if json.loads(out.stdout) != {"policy": "accepted", "fits": True, "scan_refused": True, "control_refused": True,
-                                    "net_refused": True, "zone_asked": True}:
-            bad.append(f"{image.name}: {out.stdout.strip()}")
-    return bad
+    (Net.net_refused) and no change that reads `zone_reach` protected or unknown is allowed (Zone.zone_not_allowed).
+    Each image is its own oracle process and independent of the others, so they run side by side."""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(POLICIES)) as pool:
+        failures = list(pool.map(_policy_failure, POLICIES))
+    return [failure for failure in failures if failure is not None]
 
 
 def check_session(pairs=None) -> List[str]:
@@ -818,18 +832,24 @@ def generated_cases(n: int, seed: int) -> List[Case]:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--cases", type=int, default=20000)
+    parser.add_argument("--cases", type=int, default=CHECKPOINT_CASES)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--no-recorded", action="store_true", help="skip the recorded inputs on the real disk")
+    parser.add_argument("--generated-only", action="store_true",
+                        help="only the generated run; the tests hold the recorded inputs and the policy checks")
     args = parser.parse_args(argv)
     if not ORACLE.exists():
         print(f"the classifier oracle is not built ({ORACLE}); cd formal && lake build", file=sys.stderr)
         return 2
-    bad = check_policies() + check_session()
+    skip_shared = args.generated_only
+    bad = [] if skip_shared else check_policies() + check_session()
     with tempfile.TemporaryDirectory() as tmp:
-        recorded = [] if args.no_recorded else recorded_cases(Path(tmp))
+        recorded = [] if args.no_recorded or skip_shared else recorded_cases(Path(tmp))
         result_recorded = run(recorded) if recorded else None
     result = run(generated_cases(args.cases, args.seed))
+    if result["cases"] != args.cases:           # a run that checked fewer cases than asked must not pass
+        print(f"checked {result['cases']} generated cases, asked for {args.cases}", file=sys.stderr)
+        return 1
     for name, res in (("recorded", result_recorded), ("generated", result)):
         if res is None:
             continue
@@ -838,7 +858,8 @@ def main(argv=None) -> int:
         print(f"  zone_reach of the changing calls: {dict(sorted(res['zones'].items()))}")
         for ident, diff in list(res["disagreements"].items())[:20]:
             print(f"  {ident}: {diff}")
-    print(f"policies: {len(POLICIES)} images and {len(SESSION_POLICIES)} that read the session, {len(bad)} with a definition some reading does not fit or a state that relaxes")
+    if not skip_shared:
+        print(f"policies: {len(POLICIES)} images and {len(SESSION_POLICIES)} that read the session, {len(bad)} with a definition some reading does not fit or a state that relaxes")
     for line in bad:
         print("  " + line)
     total = len(result["disagreements"]) + (len(result_recorded["disagreements"]) if result_recorded else 0)

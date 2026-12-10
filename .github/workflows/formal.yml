@@ -70,9 +70,13 @@ jobs:
           PRISMPATH_REQUIRE_CORE_ORACLE=1 python -m pytest prismpath/tests/test_egress_policy.py prismpath/tests/test_net_from_policy.py -q -rs -m "$PYTEST_MARKER" --deselect prismpath/tests/test_net_from_policy.py::test_the_loaders_own_gate_refuses_a_table_that_is_not_the_one_the_host_verified --deselect prismpath/tests/test_net_from_policy.py::test_the_unverified_bypass_works_only_in_the_dev_loader | tee /tmp/egress.txt
           ! grep -q "SKIPPED" /tmp/egress.txt
       - name: The classifier differential harness (docs/design/spec-verified-classifier.md), CI size and a generated run (20,000 calls at the checkpoint)
+        # The script is the authority for the generated run and the two test files for everything else, so nothing is checked
+        # twice. The session check is the long pole (about seven minutes in one oracle process), so its file runs on its own
+        # worker beside the rest.
         run: |
-          PRISMPATH_REQUIRE_CLASSIFIER_ORACLE=1 python -m pytest prismpath/tests/test_classifier_diff.py -q -m "$PYTEST_MARKER"
-          python formal/diff/classifier_diff.py --cases "$CLASSIFIER_CASES" --seed 1
+          pip install pytest-xdist
+          python formal/diff/classifier_diff.py --cases "$CLASSIFIER_CASES" --seed 1 --generated-only
+          PRISMPATH_REQUIRE_CLASSIFIER_ORACLE=1 python -m pytest prismpath/tests/test_classifier_diff.py prismpath/tests/test_classifier_session_diff.py -q -m "$PYTEST_MARKER" -n 2 --dist loadfile
       - name: The envelope rule's differential harness, the explorer's sequences on the Python PEP held to the Lean model
         run: PRISMPATH_REQUIRE_ENVELOPE_ORACLE=1 python -m pytest prismpath/tests/test_envelope_diff.py -q
       - name: No sorry in the sources
