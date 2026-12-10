@@ -138,6 +138,15 @@
     "tools",
     "integrations"
   ],
+  "rust_scan_roots": [
+    "prismpath-rs",
+    "prismpath-hotswap-rs",
+    "prismpath-telemetry-rs",
+    "prismpath-preflight",
+    "prismpath-reflect-bindings",
+    "prismpath-ebpf",
+    "integrations"
+  ],
   "_scan_note": "scan_roots are the Python trees the deprecated identifier check walks; certified paths in the vocabulary and each entry's allowed_paths are skipped.",
   "_layers_doc": "The layer of every production file under prismpath/ (refactor plan 1.1 to 1.3). A file is in exactly one layer, a file in none fails, and a path listed here that is gone fails. Tests directories are not production. An alias module that only re exports a moved module sits in the layer of the module it names. Rank: kernel 0, ports 1, onion 2, adapter 3, surface 4, tooling 5.",
   "layers": {

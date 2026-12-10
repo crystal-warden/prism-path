@@ -97,7 +97,7 @@ def test_the_real_tree_passes():
 
 
 BARE_VOCABULARY = {**VOCABULARY, "bare_words": [{"word": "point", "terms": ["information point", "enforcement point"],
-                                                 "qualifiers": ["information", "enforcement", "entry"],
+                                                 "qualifiers": ["information", "enforcement", "entry", "partition"],
                                                  "allowed_paths": ["pkg/geometry/"], "note": "rule 15"}]}
 BARE_DICTIONARY = DICTIONARY + "\n**information point**: supplies evidence.\n\n**enforcement point**: decides.\n"
 
@@ -134,6 +134,31 @@ def test_a_bare_point_in_an_allowed_or_certified_path_passes(tmp_path):
     for path in ("pkg/geometry/curve.py", "pkg/certified/curve.py"):
         result, failures = _bare(tmp_path / path.replace("/", "_"), "point = (0, 1)\n", path=path)
         assert failures == 0 and result["bare_words"]["findings"] == [], path
+
+
+def _bare_rust(tmp_path, text, path="rustpkg/src/lib.rs"):
+    root = _tree(tmp_path, extra={path: text}, vocabulary=BARE_VOCABULARY, dictionary=BARE_DICTIONARY)
+    config_path = root / "tools" / "arch_guard.config.json"
+    config = json.loads(config_path.read_text())
+    config["rust_scan_roots"] = ["rustpkg"]
+    config_path.write_text(json.dumps(config))
+    return _run(root)
+
+
+def test_a_bare_point_in_a_rust_identifier_fails(tmp_path):
+    text = ("pub struct Point { pub points: Vec<u8> }\nfn floor_point(point_dir: u8) -> u8 {\n    let point = point_dir;\n    point\n}\n")
+    result, failures = _bare_rust(tmp_path, text)
+    found = {(finding["line"], finding["identifier"]) for finding in result["bare_words"]["findings"]}
+    assert found == {(1, "Point"), (1, "points"), (2, "floor_point"), (2, "point_dir"), (3, "point"), (3, "point_dir"), (4, "point")}
+    assert failures == len(found)
+
+
+def test_a_qualified_point_and_point_in_rust_prose_pass(tmp_path):
+    text = ('pub struct EnforcementPoint { entry_point: u8 }\n// the point of a comment is prose\n/* a point in a block\n   comment */\n'
+            'fn say() -> &\'static str { "a point in a string, even with a \\" quote, is prose" }\n'
+            'fn raw() -> &\'static str { r#"a raw point"# }\nfn split(sorted: &[u8]) -> usize { sorted.partition_point(|each| *each < 3) }\n')
+    result, failures = _bare_rust(tmp_path, text)
+    assert failures == 0 and result["bare_words"]["findings"] == []
 
 
 def test_a_bare_word_whose_term_has_no_entry_is_vocabulary_drift(tmp_path):

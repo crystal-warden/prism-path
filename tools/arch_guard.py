@@ -12,8 +12,8 @@ Nine things fail the build, each with the file, the line and what to do. The fir
     the test that pins the warning) and outside certified paths, which never move;
   * vocabulary drift: a term named in docs/vocabulary.json with no entry in docs/DICTIONARY.md, or a
     domain the dictionary does not name, so the two files cannot part ways silently;
-  * a banned bare word in an identifier (`bare_words` of docs/vocabulary.json): a Python name, attribute, parameter,
-    keyword, function or class one of whose words is the banned word with no qualifier the entry allows just before it,
+  * a banned bare word in an identifier (`bare_words` of docs/vocabulary.json): a Python or Rust name, attribute, parameter,
+    keyword, function, class or type one of whose words is the banned word with no qualifier the entry allows just before it,
     outside the paths that use the word in another field's sense and outside certified paths (Dictionary rule 15
     bans a bare `point`, so `point` and `points` must be `information_point` or `enforcement_point`);
   * a production file that is in no layer, or in two, or a declared one that is gone (S1);
@@ -202,6 +202,49 @@ def scan_bare_words(root, scan_roots, vocabulary):
                 if key not in seen and bare_word_in(name, entry["word"], set(entry.get("qualifiers", []))):
                     seen.add(key)
                     findings.append((relative_path, line_number, entry["word"], name))
+    return sorted(findings)
+
+
+def rust_files(root, rust_roots):
+    """The Rust sources under each root, skipping build output."""
+    for rust_root in rust_roots:
+        for directory, subdirectories, files in os.walk(os.path.join(root, rust_root)):
+            subdirectories[:] = [name for name in subdirectories if name not in ("target", ".git")]
+            for name in files:
+                if name.endswith(".rs"):
+                    yield os.path.relpath(os.path.join(directory, name), root).replace(os.sep, "/")
+
+
+RUST_PROSE = re.compile(r"""//[^\n]*|/\*.*?\*/|b?r(#*)".*?"\1|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\\n])'""", re.S)
+RUST_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def rust_identifiers(text):
+    """(line, name) for every identifier of Rust source text. Comments, string literals and character literals are
+    prose, so they are blanked first with their newlines kept, which keeps the line numbers true."""
+    code = RUST_PROSE.sub(lambda match: re.sub(r"[^\n]", " ", match.group(0)), text)
+    for line_number, line in enumerate(code.split("\n"), 1):
+        for match in RUST_IDENTIFIER.finditer(line):
+            yield line_number, match.group(0)
+
+
+def scan_bare_words_in_rust(root, rust_roots, vocabulary):
+    """[(file, line, word, identifier)] for a Rust identifier that holds a banned bare word, under the same
+    qualifiers and allowed paths as the Python scan."""
+    certified = vocabulary.get("certified", {}).get("paths", [])
+    findings = set()
+    for relative_path in rust_files(root, rust_roots):
+        if path_is_under(relative_path, certified):
+            continue
+        wanted = [entry for entry in vocabulary.get("bare_words", []) if not path_is_under(relative_path, entry.get("allowed_paths", []))]
+        if not wanted:
+            continue
+        with open(os.path.join(root, relative_path), encoding="utf-8") as handle:
+            text = handle.read()
+        for line_number, name in rust_identifiers(text):
+            for entry in wanted:
+                if bare_word_in(name, entry["word"], set(entry.get("qualifiers", []))):
+                    findings.add((relative_path, line_number, entry["word"], name))
     return sorted(findings)
 
 
@@ -1096,7 +1139,9 @@ def run(root, config_path, baseline=None, branch=None):
     bare = [{"file": path, "line": line_number, "word": word, "identifier": identifier,
              "fix": f"qualify the word: {' or '.join(qualified_names(word, vocabulary))}; a file that uses the word in another field's sense is "
                     f"listed under allowed_paths of the word in docs/vocabulary.json with the reason"}
-            for (path, line_number, word, identifier) in scan_bare_words(root, config.get("scan_roots", [config["package_dir"]]), vocabulary)]
+            for (path, line_number, word, identifier) in
+            scan_bare_words(root, config.get("scan_roots", [config["package_dir"]]), vocabulary)
+            + scan_bare_words_in_rust(root, config.get("rust_scan_roots", []), vocabulary)]
     drift = vocabulary_drift(vocabulary, dictionary_path)
 
     core_loc = sum(loc(os.path.join(package_directory, module)) for module in core if os.path.exists(os.path.join(package_directory, module)))
