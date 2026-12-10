@@ -18,7 +18,7 @@
    have written. It stops the zone file, the index path and the program being swapped without a new signature.
 
 The statement is a canonical JSON object with exactly these keys: `format` ("prismpath.cc-index/1"), `schema`
-("contextcloud-sqlite/1": the tables `files` and `symbols` the point reads), `index` (a path under the project, no
+("contextcloud-sqlite/1": the tables `files` and `symbols` the information point reads), `index` (a path under the project, no
 `..`) and `program` (`path` and `package`, absolute, as the zone file records them). This module imports nothing from
 prismpath.
 """
@@ -93,7 +93,7 @@ def matches(statement: IndexStatement, zone_doc: Mapping[str, Any]) -> Optional[
 
 
 def schema_ok(index_path: str) -> bool:
-    """The index has the tables and columns the point reads (nothing is written; the file is opened read only)."""
+    """The index has the tables and columns the information point reads (nothing is written; the file is opened read only)."""
     needs = {"files": {"file", "module", "sha256", "tier"}, "symbols": {"file", "symbol", "symbol_kind", "tier"}}
     try:
         db = sqlite3.connect(Path(os.path.abspath(index_path)).as_uri() + "?mode=ro", uri=True, timeout=0.05)

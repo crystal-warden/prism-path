@@ -322,7 +322,7 @@ def _copy_manifest(source: Path, target_dir: Path) -> Path:
 def record_manifest(home: Path, source: Path, witness=None):
     """`agent init --policy NAME.policy.md`: copy the manifest and its files into a staging directory of the home, sign
     the copy with the home's authority key at `policy.seq`, and check it as `prismpath policy manifest check` checks it
-    (the agent target alone, the target's compile checks with the points it names among them). A seq below the one the
+    (the agent target alone, the target's compile checks with the information points it names among them). A seq below the one the
     home recorded for the stream is refused. Returns (image, terms, staging directory); the caller writes the image and
     the attestation naming the copy, then puts the copy in place (`manifest_home.install`). AgentError, with the
     staging directory removed and the home as it was, when anything does not hold."""
@@ -540,7 +540,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
         else:
             generation = witness.generation if witness is not None else 1
         # The image and an attestation that names the manifest (or none) are written first, then the copy is put in
-        # place, then a copy no longer named is removed: a crash at any point leaves an attestation and a manifest
+        # place, then a copy no longer named is removed: a crash at any information point leaves an attestation and a manifest
         # directory that disagree, which refuses every call (manifest_home.recorded), never other terms.
         if reset_floor:
             _reset_notice(home, floor_problem)
@@ -582,7 +582,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
               "policy": {"name": starter, "image": label, "sha256": sha256_hex(image),
                          "state": policy_state, "warnings": warnings,
                          **({"loosened": loosened} if loosened else {})},
-              **({"manifest": {"path": terms.path, "sha256": terms.manifest_sha256, "points": list(terms.points),
+              **({"manifest": {"path": terms.path, "sha256": terms.manifest_sha256, "points": list(terms.information_points),
                                "loosened": loosened}} if terms is not None else {}),
               "settings": {"path": str(path), "state": settings_state, "diff": diff, "command": hook_command()},
               "sandbox": {"problem": sandbox_problem}}
@@ -736,7 +736,7 @@ def floor_session_of(store, session: str, image: bytes) -> str:
 def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str, str]] = None,
                  policy_image: Optional[bytes] = None, hook_input: Any = None, session: Optional[str] = None):
     """AF1: the action floor's decision on one call in a home that follows a stream, asked before the release, or None
-    when the home holds no floor or the floor is silent. The call is read as the release reads it, with the zone point
+    when the home holds no floor or the floor is silent. The call is read as the release reads it, with the zone information point
     of the policy in force (`policy_image`, or none when no release or fallback decides, which reads `unknown`), and
     `zone_name` beside `zone_reach` (`classifier.zone_of`). `session`, the asking session, is named on the floor's
     receipt with the reading's tool. Returns (decision, reading bytes, the floor's answer)."""
@@ -752,24 +752,27 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
             policy_image = load_distributed(Path(home))[0].image
         except AgentError:
             policy_image = None
-    point = zone_module.information_point(Path(home), policy_image, Path(workspace), env) if policy_image is not None \
+    information_point = zone_module.information_point(Path(home), policy_image, Path(workspace), env) if policy_image is not None \
         else zone_module.unusable("no release or fallback policy decides, so no zone can be read")
-    config = classifier.Config.for_workspace(str(workspace), zones=point, home=home)
+    config = classifier.Config.for_workspace(str(workspace), zones=information_point, home=home)
     if hook_input is not None:
         hc = claude_code.hook_call(hook_input, env)
-        claude_code.bind_edits(point, hook_input, hc)
+        claude_code.bind_edits(information_point, hook_input, hc)
         try:
             call, reading = hc.call, claude_code.hook_reading(hook_input, hc, config)
             reach, name = classifier.zone_of(call, reading, config)
         finally:
-            claude_code.release_edits(point)
+            claude_code.release_edits(information_point)
     else:
         reading = classifier.classify(call, config)
         reach, name = classifier.zone_of(call, reading, config)
     request = {"reading": {**reading, "zone_reach": reach, "zone_name": name}}
-    answered = agent_home.ask_floor(Path(home), request, session=session, tool=request["reading"].get("tool"))
+    answered = agent_home.ask_floor(Path(home), request, session=session, tool=request["reading"].get("tool"),
+                                    report_unable=True)
     if answered is None:
         return None
+    if answered.get("decision") == "unable":
+        return None, b"", answered
     floor = Policy(image)
     raw = floor.reading_bytes(request["reading"])
     decision = floor.decide(raw)
@@ -806,15 +809,31 @@ def _runtime_control_paths(home: Path, workspace: str) -> Tuple[str, ...]:
     return tuple(out)
 
 
+def _annotate_floor_unable(answer: Dict[str, Any], notice: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Append the unable action floor notice to a refusal or escalation text, naming only purpose and reason."""
+    if notice is None or not isinstance(answer, dict):
+        return answer
+    output = answer.get("hookSpecificOutput")
+    if not isinstance(output, dict) or output.get("permissionDecision") not in ("deny", "ask"):
+        return answer
+    reason = notice.get("reason", "unknown")
+    purpose = notice.get("purpose")
+    note = (f" Action floor unable (purpose: {purpose}, reason: {reason})." if purpose
+            else f" Action floor unable (reason: {reason}).")
+    updated = dict(output)
+    updated["permissionDecisionReason"] = str(updated.get("permissionDecisionReason") or "") + note
+    return {**answer, "hookSpecificOutput": updated}
+
+
 def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
-                uncovered: Tuple[str, ...] = ()) -> Optional[Dict[str, Any]]:
-    """AF1: the hook of a home that follows a stream asks its action floor first, in every state. When the floor
-    answers, its decision is the answer, written as a receipt of the floor's own run, and an allowed shell command
-    runs under the profile of the policy in force and the floor together, holding the owner's protected files as the
-    release's own shell commands do (zone_hold.py). None when the floor is silent, and None too, before the floor is
-    asked, for a shell command run while a protected file is a link: the floor only allows or asks and reads no
-    `zone_hold`, so the release decides that call, and its reading asks with cause 175 or the hook refuses it before
-    any receipt."""
+                uncovered: Tuple[str, ...] = ()) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Ask the home action floor first in every state. Returns (hook_answer, unable_notice); when the floor is
+    unable, hook_answer is None so the release still decides and unable_notice names only purpose and reason. When
+    the floor answers, its decision is the answer, written as a receipt of the floor's own run, and an allowed shell
+    command runs under the profile of the policy in force and the floor together, holding the owner's protected files
+    as the release's own shell commands do (zone_hold.py). The answer is None too, before the floor is asked, for a
+    shell command run while a protected file is a link: the floor only allows or asks and reads no `zone_hold`, so
+    the release decides that call, and its reading asks with cause 175 or the hook refuses it before any receipt."""
     from prismpath.agent import claude_code, sandbox_hook, zone_hold, zones as zone_module
     from prismpath.agent import dist_kind as agent_home
     try:
@@ -824,20 +843,22 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
     hold = None
     if data.get("tool_name") == "Bash" and sandbox_hook.supported():
         workspace = claude_code.hook_call(data, env).workspace
-        point = zone_module.information_point(home, in_force, Path(workspace), env) if in_force is not None \
+        zone_information_point = zone_module.information_point(home, in_force, Path(workspace), env) if in_force is not None \
             else zone_module.unusable("no release or fallback policy decides, so no zone can be read")
-        hold = zone_hold.plan(point, workspace)
+        hold = zone_hold.plan(zone_information_point, workspace)
         if hold.linked:
-            return None
+            return None, None
         try:
             zone_hold.check_runnable(hold, ())      # before the floor is asked, so no floor receipt says otherwise
         except sandbox_hook.SandboxRefused as exc:
-            return deny_answer(home_detail(exc), SANDBOX_ERROR)
+            return deny_answer(home_detail(exc), SANDBOX_ERROR), None
     floored = floor_decide(home, None, claude_code.hook_call(data, env).workspace, env=env, policy_image=in_force,
                            session=session, hook_input=data)
     if floored is None:
-        return None
+        return None, None
     decision, raw, answered = floored
+    if decision is None and answered.get("decision") == "unable":
+        return None, answered.get("floor_unable")
     run = floor_run(home, session)
     profile = None
     has_command = isinstance(data.get("tool_input"), dict) and isinstance(data["tool_input"].get("command"), str)
@@ -847,7 +868,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
             profile = sandbox_hook.sandbox_profile_for_call(data, home, in_force or agent_home.floor_image(home), nested,
                                                             floor=agent_home.floor_image(home))
         except sandbox_hook.SandboxRefused as exc:
-            return deny_answer(home_detail(exc), SANDBOX_ERROR)
+            return deny_answer(home_detail(exc), SANDBOX_ERROR), None
     hc = claude_code.hook_call(data, env)
     if answered["cause"] == "dist:floor-rate":
         # past the signed rate (AF8): its receipt is the floor's own, which an operator's answer names (OP2), and the
@@ -858,7 +879,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
                                              control_paths=_runtime_control_paths(home, hc.workspace),
                                              held=hold.held if hold is not None else ()) if profile is not None else None
         return claude_code.fill_receipt(claude_code.hook_answer(decision, updated),
-                                        f"floor receipt {answered['receipt_sha256']}")
+                                        f"floor receipt {answered['receipt_sha256']}"), None
     from prismpath.agent import run as run_module
     from prismpath.onion.governor import Governor, Proposal
     outcome = Governor(None, run).govern(lambda _state: Proposal(raw, decision, run_module.Extras(
@@ -885,7 +906,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
                                              control_paths=_runtime_control_paths(home, hc.workspace),
                                              held=hold.held if hold is not None else ())
         answer = claude_code.hook_answer(decision, updated)
-    return claude_code.fill_receipt(answer, receipt_id(run.session, index))
+    return claude_code.fill_receipt(answer, receipt_id(run.session, index)), None
 
 
 def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
@@ -906,6 +927,8 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
     run passes, and every receipt written is marked with them (`Extras.uncovered`). A receipt with none is unmarked, and
     its journal line is byte for byte what it was before the mark existed."""
     event = None
+    # Set before the try, so an input that fails to parse still reaches the fail closed answer below.
+    floor_unable_notice: Optional[Dict[str, Any]] = None
     try:
         data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
@@ -918,7 +941,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
         if event == "PreToolUse":
             from prismpath.agent import dist_kind as agent_home
             if agent_home.floor_image(home) is not None:
-                floored = _floor_hook(data, env, home, session, nested, uncovered)   # AF1: asked first, in every state
+                floored, floor_unable_notice = _floor_hook(data, env, home, session, nested, uncovered)
                 if floored is not None:
                     return floored
         policy, store = load_checked(home)
@@ -964,12 +987,12 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
         made: Dict[str, Any] = {}
 
         def propose(state) -> Proposal:
-            points = []
+            information_points = []
 
-            def point_for(ws):
-                points.append(zone_module.information_point(home, policy.image, Path(ws), env))
-                return points[-1]
-            result = claude_code.evaluate(data, env, policy, point_for, session=state, home=home,
+            def information_point_for(ws):
+                information_points.append(zone_module.information_point(home, policy.image, Path(ws), env))
+                return information_points[-1]
+            result = claude_code.evaluate(data, env, policy, information_point_for, session=state, home=home,
                                           hold_files=data.get("tool_name") == "Bash" and sandbox_hook.supported())
             profile = None
             has_command = isinstance(data.get("tool_input"), dict) and isinstance(data["tool_input"].get("command"), str)
@@ -983,7 +1006,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             hold = result.hold if profile is not None else None
             if hold is not None:
                 zone_hold.check_runnable(hold, policy.doc["fields"])        # raises SandboxRefused, before any receipt
-            made.update(result=result, profile=profile, points=points, hold=hold)
+            made.update(result=result, profile=profile, information_points=information_points, hold=hold)
             return Proposal(policy.reading_bytes(result.reading), result.decision, run_module.Extras(
                 sandbox_profile=profile.hash() if profile is not None else None,
                 sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
@@ -999,7 +1022,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             return deny_answer(home_detail(exc), SANDBOX_ERROR)
         if outcome.failure is not None:
             raise outcome.error if outcome.error is not None else AgentError(outcome.failure)
-        result, profile, points, index, run = made["result"], made["profile"], made["points"], outcome.receipt, governor.journal
+        result, profile, information_points, index, run = made["result"], made["profile"], made["information_points"], outcome.receipt, governor.journal
         hold = made["hold"]
         answer = result.answer
         from prismpath.agent import dist_kind as agent_home
@@ -1013,7 +1036,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                 observe["run_dir"] = str(run.dir)
             else:
                 observe["socket"] = nested.socket
-            extra_controls = (tuple(getattr(points[-1], "control_paths", ())) if points else ()) + _runtime_control_paths(home, result.workspace)
+            extra_controls = (tuple(getattr(information_points[-1], "control_paths", ())) if information_points else ()) + _runtime_control_paths(home, result.workspace)
             updated = sandbox_hook.sandbox_input(data, result.workspace, profile, observe=observe,
                                                  python=nested.python if nested else None, runner=nested.runner if nested else None,
                                                  backend=nested.backend if nested else "bwrap",
@@ -1022,14 +1045,15 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             if hold.linked and result.decision.cause == zone_hold.LINK_CAUSE:
                 answer = zone_hold.name_linked(answer, hold)
         answer = claude_code.fill_receipt(answer, receipt_id(session, index))
-        return answer
+        return _annotate_floor_unable(answer, floor_unable_notice)
     except BaseException as exc:  # noqa: BLE001 - fail closed on everything, never allow
         if event == "SessionEnd":
             return {"systemMessage": f"PrismPath could not seal this session's run: cause {HOOK_ERROR} "
                                      f"({home_detail(exc)}). `prismpath agent verify` seals it later."}
         if event in OUTCOME_EVENTS:     # the call already ran: there is nothing to deny, and nothing changes
             return {"systemMessage": f"PrismPath could not record this outcome ({home_detail(exc)}). Nothing was changed."}
-        return deny_answer(home_detail(exc))
+        return _annotate_floor_unable(deny_answer(home_detail(exc)),
+                                      floor_unable_notice or getattr(exc, "floor_unable", None))
 
 
 def hook_main() -> int:
@@ -1082,23 +1106,33 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                 if summary["seal"] == "diverged":
                     row["was"] = "sealed over other receipts than the journal's"
                 result = run.verify(home, seal=summary["seal"] != "diverged")
+                checks = (result["disagree"] == 0 and result["root_statement"] == "signed"
+                          and result["witness"]["status"] != "invalid")
+                # a run this call had to seal is signed over what the journal holds now: a record cut before that
+                # shows nothing, so it is reported as sealed now and never counted as verified
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],
                            root_statement=result["root_statement"], observations=result.get("observations", 0),
                            outcomes=result.get("outcomes", 0), bound=result.get("bound", {}),
-                           verified=result["disagree"] == 0 and result["root_statement"] == "signed")
+                           marks=result["marks"], witness=result["witness"], sealed_now=result["sealed_now"],
+                           refused=not checks, verified=checks and result["sealed_now"] is None)
         except (RunError, Exception) as exc:  # noqa: BLE001 - one bad run does not stop the others
-            row.update(verified=False, error=home_detail(exc))
+            row.update(verified=False, refused=True, error=home_detail(exc))
         results.append(row)
+    refused = any(r.get("refused") for r in results)
+    sealed_now = [r["session"] for r in results if r.get("sealed_now")]
     report: Dict[str, Any] = {"config_dir": str(home), "runs": results,
-                              "verified": all(r["verified"] is not False for r in results)}
+                              "verified": all(r["verified"] is not False for r in results),
+                              "sealed_now": sealed_now}
     if stream:          # SI11: the floor's own receipts, chained and sealed by the instance key
         from prismpath.agent import dist_kind as agent_home
         floor = agent_home.floor_receipts(home).verify((home / "instance.pub").read_bytes())
         report["floor_receipts"] = floor
         report["verified"] = report["verified"] and not floor["problems"]
+        refused = refused or bool(floor["problems"])
     if tamper_demo:
         report["tamper_demo"] = _tamper_demo(home, [r for r in results if r["verified"] and r.get("receipts")])
-    ok = report["verified"] and (not tamper_demo or report["tamper_demo"].get("refused") is True)
+    tamper_failed = tamper_demo and report["tamper_demo"].get("refused") is not True
+    code = 1 if refused or tamper_failed else 2 if sealed_now else 0     # 2: nothing refused, but a run was sealed now
     if as_json:
         print(json.dumps(report, indent=2), file=out)
     else:
@@ -1112,16 +1146,22 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
             else:
                 print(f"{row['session']}: {row['receipts']} receipts, {row['replayed']} replayed through the reference "
                       f"kernel, {row['disagree']} disagree, root statement {row['root_statement']} "
-                      f"(was {row['was']}){'' if row['verified'] else ' REFUSED'}"
+                      f"(was {row['was']}){' REFUSED' if row['refused'] else ''}"
+                      + (f"; SEALED NOW, not verified: the run was {row['sealed_now']} and this command signed the "
+                         f"journal as it stands, so a receipt cut before now cannot show" if row.get("sealed_now") else "")
+                      + witness_text(row.get("witness"))
                       + (f"; {row['observations']} sandbox observations bound to their receipts, none of them a decision"
                          if row.get("observations") else "")
                       + (f"; {row['outcomes']} outcome entries chained and bound to their receipts (outside the signed root, none of them a decision)"
                          if row.get("outcomes") else "")
-                      + (f"; allowed host list sha256 {', '.join(row['bound']['hosts_sha256'])} (kept on the journal lines, outside the signed root)"
+                      + (f"; allowed host list sha256 {', '.join(row['bound']['hosts_sha256'])} (kept on the journal lines, "
+                         f"{marks_text(row)})"
                          if row.get("bound", {}).get("hosts_sha256") else "")
                       + (f"; receipts decided in a run the signed policy did not cover, started with "
-                         f"{' and '.join(row['bound']['uncovered'])} (kept on the journal lines, outside the signed root)"
-                         if row.get("bound", {}).get("uncovered") else ""), file=out)
+                         f"{' and '.join(row['bound']['uncovered'])} (kept on the journal lines, {marks_text(row)})"
+                         if row.get("bound", {}).get("uncovered") else "")
+                      + ("; the marks kept beside the receipts are not covered by the signed root (sealed before the "
+                         "journal was bound)" if row.get("marks") == "not covered" else ""), file=out)
         demo = report.get("tamper_demo")
         if demo is not None:
             if demo.get("refused") is True:
@@ -1129,7 +1169,20 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                       f"flipped is refused: {demo['reason']}. The copy was deleted.", file=out)
             else:
                 print(f"tamper demo: {demo.get('reason')}", file=out)
-    return 0 if ok else 1
+    return code
+
+
+def marks_text(row: Dict[str, Any]) -> str:
+    """Where the marks kept beside a receipt stand against the signed root, for a verify line."""
+    return ("under the signed root through the journal hash" if row.get("marks") == "covered"
+            else "outside the signed root")
+
+
+def witness_text(report: Optional[Dict[str, Any]]) -> str:
+    """`; witness <status>` for a verify line when the home pins a witness key, else nothing."""
+    if not report or report.get("status") == "not pinned":
+        return ""
+    return f"; witness {report['status']}" + (f" ({len(report['findings'])} findings)" if report.get("findings") else "")
 
 
 def _tamper_demo(home: Path, verified_rows) -> Dict[str, Any]:
@@ -1151,7 +1204,7 @@ def _tamper_demo(home: Path, verified_rows) -> Dict[str, Any]:
         try:
             core_evidence.verify(copy, sample=None, pin_authority=home / "authority.pub",
                                  pin_instance=home / "instance.pub")
-        except Exception as exc:  # noqa: BLE001 - the refusal is the point of the demo
+        except Exception as exc:  # noqa: BLE001 - the refusal is the information point of the demo
             return {"session": row["session"], "file": "receipts.jsonl", "offset": offset, "refused": True,
                     "reason": home_detail(exc)}
         return {"session": row["session"], "file": "receipts.jsonl", "offset": offset, "refused": False,
@@ -1312,11 +1365,11 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
         elif action == "status":
             result = zones.status(home, image, project)
         else:
-            point = zones.information_point(home, image, project)
-            if not isinstance(point, zones.ContextCloudZones):
+            information_point = zones.information_point(home, image, project)
+            if not isinstance(information_point, zones.ContextCloudZones):
                 raise AgentError(f"there is nothing to warm: {zones.status(home, image, project)['detail']}")
             started = time.monotonic()
-            facts = point.warm()
+            facts = information_point.warm()
             result = {"files": len(facts), "seconds": round(time.monotonic() - started, 2),
                       "by_fact": {k: sum(1 for v in facts.values() if v == k) for k in zones.ANSWERS}}
     except zones.ZoneError as exc:

@@ -757,7 +757,7 @@ def edge_checks(out_dir, pubkeys: Sequence[str], revoked: frozenset = frozenset(
         reasons.append("names:differ-from-flow")
     header = parse_flow_header(flow)
     if header is None:
-        reasons.append("flow:no-source-hash")
+        reasons.append("flow-header:no-source-hash")
     else:
         info["source_image_sha256"], info["destinations_sha256"] = header
         if image is not None and image_sha256(image) != header[0]:

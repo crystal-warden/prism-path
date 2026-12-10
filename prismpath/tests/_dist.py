@@ -117,7 +117,7 @@ def image(threshold: int = 5) -> bytes:
     return ppt_compile.compile_predicate(f"when x >= {threshold}").serialize()
 
 
-BOUND_KEYS = ("BK",)                               # IS3: the install key of a point provisioned with its bounds
+BOUND_KEYS = ("BK",)                               # IS3: the install key of an enforcement point provisioned with its bounds
 _BOUND_TABLES: list = []
 
 
@@ -129,7 +129,7 @@ def bound_tables() -> list:
 
 
 @dataclass
-class Point:
+class EnforcementPoint:
     """A provisioned PEP of `kind` over `state_dir`, with its adapter, its clock and its instance key. A
     release is one `artifact`."""
     state_dir: Path
@@ -153,7 +153,7 @@ class Point:
                                                    # install keys are named
 
     def __post_init__(self):
-        # IS3: a PEP takes no release until it holds an action floor and a ceiling, so a point that names no install
+        # IS3: a PEP takes no release until it holds an action floor and a ceiling, so an enforcement point that names no install
         # keys is provisioned with BOUND_KEYS and the bounds of `bound_sets`
         self.bounded = self.bounds and not self.install_keys
         if self.bounded:
@@ -161,7 +161,7 @@ class Point:
         self.pep = self.open()
 
     def bound_sets(self) -> list:
-        """IS3: the (sealed, body) pairs that give the point a ceiling, and an action floor where it takes one, as
+        """IS3: the (sealed, body) pairs that give the enforcement point a ceiling, and an action floor where it takes one, as
         provisioning brings them. A table kind's ceiling lists every table of BOUND_TABLES."""
         from prismpath.distribution import install
         pairs = self.install_set(install.CEILING, {"policy.list": install.ceiling_body(bound_tables())}, 1)
@@ -170,8 +170,8 @@ class Point:
         return pairs
 
     def handed(self, controller) -> Optional[list]:
-        """IS8, P2 step 5: hand `controller` the bounds the point was provisioned with and give the envelope ids its PEP
-        printed beside the anchor, which `Controller.enroll` takes as `install_envelopes`. None for a point provisioned
+        """IS8, P2 step 5: hand `controller` the bounds the enforcement point was provisioned with and give the envelope ids its PEP
+        printed beside the anchor, which `Controller.enroll` takes as `install_envelopes`. None for an enforcement point provisioned
         with no bounds."""
         if not self.bounded:
             return None
@@ -182,11 +182,11 @@ class Point:
                 controller.put(sealed, body)
             except Refused as refused:
                 if refused.cause != "dist:seq-replay":
-                    raise                              # a statement another point of the stream handed already
+                    raise                              # a statement another enforcement point of the stream handed already
         return [env.envelope_id(env.unseal(sealed)[0]) for sealed, _body in pairs]
 
     def anchor(self, **changes) -> bytes:
-        """The anchor of the point, `/2` with an install part when it names install keys. `changes` overrides the
+        """The anchor of the enforcement point, `/2` with an install part when it names install keys. `changes` overrides the
         install part's members (`keys`, `threshold`, `operators`, `seq`, `domain`) by test key name."""
         from prismpath.distribution import install
         controller_name = self.controller or ("C" if self.install_keys else None)
@@ -205,14 +205,21 @@ class Point:
 
     def install_set(self, install_kind: str, bodies: dict, seq: int = 1, *, signers=None, metas=None,
                     **seal_args) -> list:
-        """The (sealed, body) pairs of an install set of `install_kind` for this point, signed by `signers` (test key
+        """The (sealed, body) pairs of an install set of `install_kind` for this enforcement point, signed by `signers` (test key
         names, by default the first `install_threshold` install keys). A `policy.ppt` gets the image's `meta`."""
-        from prismpath.distribution import install
+        from prismpath.distribution import floor as floors
+        from prismpath.distribution import install, kinds
         names = signers if signers is not None else self.install_keys[:self.install_threshold]
         metas = dict(metas or {})
         if "policy.ppt" in bodies and "policy.ppt" not in metas:
             metas["policy.ppt"] = GEN.image_meta(bodies["policy.ppt"])
-        # the bounds a point is provisioned with are valid at its clock, also a clock set before NOT_BEFORE
+        if (install_kind == install.FLOOR and "purpose" not in seal_args
+                and not any("purpose" in value for value in metas.values())):
+            try:
+                seal_args["purpose"] = floors.default_purposes(self.kind, bodies, "safe")
+            except kinds.Refused:
+                pass
+        # the bounds an enforcement point is provisioned with are valid at its clock, also a clock set before NOT_BEFORE
         seal_args.setdefault("not_before", min(NOT_BEFORE, self.clock()) if getattr(self, "bounding", False) else NOT_BEFORE)
         return install.seal_set(install_kind, bodies, stream=self.stream, seq=seq, target=self.kind,
                                 signers=[GEN.test_key(name) for name in names], metas=metas, **seal_args)
@@ -314,7 +321,7 @@ class Point:
 
 
 @dataclass
-class HostPep(Point):
+class HostPep(EnforcementPoint):
     """A host PEP with its PolicyHost."""
 
     def host(self) -> PolicyHost:
@@ -325,7 +332,7 @@ class HostPep(Point):
 
 
 @dataclass
-class MeshPep(Point):
+class MeshPep(EnforcementPoint):
     """A modelled mesh node."""
     kind: str = "mesh"
 
@@ -334,32 +341,32 @@ class MeshPep(Point):
         return MeshAdapter()
 
 
-def release_with_statement(point: "Point", body: bytes, seq: int, *, widen: bool, replaces: str,
+def release_with_statement(enforcement_point: "Point", body: bytes, seq: int, *, widen: bool, replaces: str,
                            froms=None, **seal_args) -> List[tuple]:
-    """The (sealed, body) pairs a controller stores for one release of `body` on `point`'s kind. With `widen`
+    """The (sealed, body) pairs a controller stores for one release of `body` on `enforcement_point`'s kind. With `widen`
     the release says it widens and its widening statement, from `replaces` (any policy when it replaces
     nothing) unless `froms` is given, comes first (W3, W7). Every envelope shares `replaces` and `widens` (E7)."""
     seal_args.setdefault("widens", widen)
-    release = seal_args.get("release") or env.release_id([(point.artifact, canon.sha256_hex(body))])
-    policy = seal_args.get("policy_sha256") or point.policy_of(body)
+    release = seal_args.get("release") or env.release_id([(enforcement_point.artifact, canon.sha256_hex(body))])
+    policy = seal_args.get("policy_sha256") or enforcement_point.policy_of(body)
     pairs = []
     if widen:
         statement = widening(([replaces] if replaces else []) if froms is None else froms)
         pairs.append((seal("trust.widening", statement, seq=seq, release=release, policy_sha256=policy,
-                           targets=(point.kind,), replaces=replaces, widens=seal_args["widens"],
+                           targets=(enforcement_point.kind,), replaces=replaces, widens=seal_args["widens"],
                            signer=seal_args.get("signer", "A")), statement))
-    pairs.append((point.seal(body, seq=seq, replaces=replaces, **seal_args), body))
+    pairs.append((enforcement_point.seal(body, seq=seq, replaces=replaces, **seal_args), body))
     return pairs
 
 
-def change_of(point: "Point", body: bytes, seq: int, *, replaces: str, signer: str = "A", widens: bool = False,
+def change_of(enforcement_point: "Point", body: bytes, seq: int, *, replaces: str, signer: str = "A", widens: bool = False,
               not_before: int = NOT_BEFORE) -> tuple:
-    """The (sealed, body) of the change statement (W10, W11) for the release of `body` at `seq` on `point`'s kind,
+    """The (sealed, body) of the change statement (W10, W11) for the release of `body` at `seq` on `enforcement_point`'s kind,
     from `replaces`. It shares the release's stream, seq, policy hash, release id, `replaces` and `widens` (E7)."""
     statement = change(replaces)
-    release = env.release_id([(point.artifact, canon.sha256_hex(body))])
-    return seal("trust.change", statement, seq=seq, release=release, policy_sha256=point.policy_of(body),
-                targets=(point.kind,), replaces=replaces, widens=widens, signer=signer,
+    release = env.release_id([(enforcement_point.artifact, canon.sha256_hex(body))])
+    return seal("trust.change", statement, seq=seq, release=release, policy_sha256=enforcement_point.policy_of(body),
+                targets=(enforcement_point.kind,), replaces=replaces, widens=widens, signer=signer,
                 not_before=not_before), statement
 
 
@@ -432,7 +439,7 @@ class ModelAgent(Adapter):
 
 
 @dataclass
-class AgentPep(Point):
+class AgentPep(EnforcementPoint):
     """A PEP of the `agent` row over `ModelAgent`. A release is its `policy.core` and its `egress.hosts`,
     `hosts` unless a call names others."""
     kind: str = "agent"
@@ -447,7 +454,7 @@ class AgentPep(Point):
     def bound_sets(self) -> list:
         """IS3: a ceiling over `bound_fields` that allows any reading and every host of BOUND_HOSTS, and an action
         floor that allows only a listing outside the workspace, so the floor answers no request a test makes. A policy
-        whose fields are not the ceiling's is larger (9.4, CL1), so every release of the point declares them."""
+        whose fields are not the ceiling's is larger (9.4, CL1), so every release of the enforcement point declares them."""
         from prismpath.distribution import install
         ceiling, floor = agent_bounds(self.bound_fields)
         return (self.install_set(install.CEILING, ceiling, 1)
@@ -491,15 +498,15 @@ class AgentPep(Point):
         return refused[0] if refused else acks[-1]
 
 
-def answer(point, receipt, answer="allow", *, signer="O1", pep=None, not_before=None, lifetime=300, policy=None,
+def answer(enforcement_point, receipt, answer="allow", *, signer="O1", pep=None, not_before=None, lifetime=300, policy=None,
            kind=None):
     """A sealed `operator.answer` to the escalation whose receipt hash is `receipt`, and its body."""
     from prismpath.distribution import floor, kinds
-    pep = pep or state_record.pep_id(point.key.public_raw).hex()
-    kind = kind or point.kind
+    pep = pep or state_record.pep_id(enforcement_point.key.public_raw).hex()
+    kind = kind or enforcement_point.kind
     body = floor.answer_body(answer, pep, receipt)
-    start = point.clock.now - 10 if not_before is None else not_before
-    held = point.pep.floor_set()
+    start = enforcement_point.clock.now - 10 if not_before is None else not_before
+    held = enforcement_point.pep.floor_set()
     doc = {"artifact": kinds.ANSWER, "body_sha256": canon.sha256_hex(body), "body_size": len(body),
            "encoding": "canon/2", "expires": start + lifetime, "format": env.FORMAT, "meta": {}, "not_before": start,
            "policy_sha256": policy or (held.policy_sha256 if held else "00" * 32), "release": env.ZERO_HASH,
@@ -509,15 +516,15 @@ def answer(point, receipt, answer="allow", *, signer="O1", pep=None, not_before=
     return env.seal_entries(raw, [(key_id(signer), key.sign(env.signed_message(raw)))]), body
 
 
-def empty_set(point, install_kind: str, seq: int, *, widens: bool = False, replaces: str = "", signers=None) -> list:
-    """IS1: the (sealed, body) of the empty set of `install_kind` for `point`, built by hand, since the writer refuses
+def empty_set(enforcement_point, install_kind: str, seq: int, *, widens: bool = False, replaces: str = "", signers=None) -> list:
+    """IS1: the (sealed, body) of the empty set of `install_kind` for `enforcement_point`, built by hand, since the writer refuses
     the empty set of an action floor or a ceiling, which is never withdrawn (IS6)."""
     from prismpath.distribution import kinds
-    names = signers if signers is not None else point.install_keys[:point.install_threshold]
+    names = signers if signers is not None else enforcement_point.install_keys[:enforcement_point.install_threshold]
     doc = {"artifact": install_kind, "body_sha256": env.EMPTY_SHA256, "body_size": 0, "encoding": "canon/2",
            "expires": 0, "format": env.FORMAT, "meta": {"as": kinds.NONE}, "not_before": NOT_BEFORE,
            "policy_sha256": env.ZERO_HASH, "release": env.install_release_id([(kinds.NONE, env.EMPTY_SHA256)]),
-           "replaces": replaces, "seq": seq, "stream": point.stream, "targets": [point.kind], "widens": widens}
+           "replaces": replaces, "seq": seq, "stream": enforcement_point.stream, "targets": [enforcement_point.kind], "widens": widens}
     raw = canon.canon2_bytes(doc)                     # raw, so a set the writer refuses can be sent
     entries = [(key_id(name), GEN.test_key(name).sign(env.signed_message(raw))) for name in names]
     return [(env.seal_entries(raw, entries), b"")]
@@ -525,19 +532,19 @@ def empty_set(point, install_kind: str, seq: int, *, widens: bool = False, repla
 
 # ------------------------------------------------------------------ the hold cases, on every kind with HOLD
 
-def _read(point: Point, signed: bytes):
-    return state_record.read(signed, point.key.public_raw)
+def _read(enforcement_point: EnforcementPoint, signed: bytes):
+    return state_record.read(signed, enforcement_point.key.public_raw)
 
 
-def case_106_refuse_lapses(make: Callable[..., Point], bodies, decide: Callable) -> None:
+def case_106_refuse_lapses(make: Callable[..., EnforcementPoint], bodies, decide: Callable) -> None:
     """X6, X1: with the setting left alone the release lapses at expiry and every decision is refused."""
-    point = make(expiry_response="refuse")
-    point.commit(bodies[0])
-    assert point.pep.decide(lambda: decide(point.pep))["cause"] is None
-    point.clock.now = EXPIRES
-    record = _read(point, point.pep.tick())
+    enforcement_point = make(expiry_response="refuse")
+    enforcement_point.commit(bodies[0])
+    assert enforcement_point.pep.decide(lambda: decide(enforcement_point.pep))["cause"] is None
+    enforcement_point.clock.now = EXPIRES
+    record = _read(enforcement_point, enforcement_point.pep.tick())
     assert (record.event, record.cause, record.state, record.held) == ("lapsed", "dist:expired", "no-policy", False)
-    lapsed = point.pep.decide(lambda: decide(point.pep))
+    lapsed = enforcement_point.pep.decide(lambda: decide(enforcement_point.pep))
     assert _answer(lapsed) == {"decision": None, "cause": "dist:policy-lapsed", "mark": None}
 
 
@@ -547,73 +554,73 @@ def _answer(decided: dict) -> dict:
     return {key: decided[key] for key in ("decision", "cause", "mark")}
 
 
-def case_107_hold_keeps_deciding_and_marks_everything(make: Callable[..., Point], bodies, decide: Callable) -> None:
+def case_107_hold_keeps_deciding_and_marks_everything(make: Callable[..., EnforcementPoint], bodies, decide: Callable) -> None:
     """X6, X7: under HOLD the expired release keeps deciding, `held` with `dist:held` is reported, bit 5 is in
     every record and the mark on every receipt until a release that passes every rule ends the hold."""
-    point = make(expiry_response="hold")
-    point.commit(bodies[0])
-    before = point.pep.decide(lambda: decide(point.pep))
-    point.clock.now = EXPIRES
-    point.pep.drain()
-    held = point.pep.decide(lambda: decide(point.pep))
+    enforcement_point = make(expiry_response="hold")
+    enforcement_point.commit(bodies[0])
+    before = enforcement_point.pep.decide(lambda: decide(enforcement_point.pep))
+    enforcement_point.clock.now = EXPIRES
+    enforcement_point.pep.drain()
+    held = enforcement_point.pep.decide(lambda: decide(enforcement_point.pep))
     assert _answer(held) == {**_answer(before), "mark": "held"}
-    sent = [_read(point, data) for data in point.pep.drain()]
+    sent = [_read(enforcement_point, data) for data in enforcement_point.pep.drain()]
     assert [(record.event, record.cause) for record in sent] == [("held", "dist:held")] and sent[0].state == "active"
-    for signed in (point.pep.record("beat"), point.stage(bodies[1], 2, not_before=EXPIRES, expires=EXPIRES + 1000),
-                   point.pep.abort(STREAM, 9, "00" * 32)):
-        assert _read(point, signed).held
-    point.pep = point.open()                                                        # a restart is still held
-    assert point.pep.decide(lambda: decide(point.pep))["mark"] == "held"
-    committed = _read(point, point.pep.commit(STREAM, 2, point.policy_of(bodies[1])))
+    for signed in (enforcement_point.pep.record("beat"), enforcement_point.stage(bodies[1], 2, not_before=EXPIRES, expires=EXPIRES + 1000),
+                   enforcement_point.pep.abort(STREAM, 9, "00" * 32)):
+        assert _read(enforcement_point, signed).held
+    enforcement_point.pep = enforcement_point.open()                                                        # a restart is still held
+    assert enforcement_point.pep.decide(lambda: decide(enforcement_point.pep))["mark"] == "held"
+    committed = _read(enforcement_point, enforcement_point.pep.commit(STREAM, 2, enforcement_point.policy_of(bodies[1])))
     assert committed.event == "committed" and not committed.held
-    assert point.pep.decide(lambda: decide(point.pep))["mark"] is None and not _read(point, point.pep.record("beat")).held
+    assert enforcement_point.pep.decide(lambda: decide(enforcement_point.pep))["mark"] is None and not _read(enforcement_point, enforcement_point.pep.record("beat")).held
 
 
-def case_110_a_held_pep_never_widens(make: Callable[..., Point], bodies, decide: Callable) -> None:
+def case_110_a_held_pep_never_widens(make: Callable[..., EnforcementPoint], bodies, decide: Callable) -> None:
     """X9: a held PEP refuses a rollback with `dist:held` and changes nothing, and a release that passes every
     rule ends the hold with `committed` and bit 5 clear."""
-    point = make(expiry_response="hold")
-    point.commit(bodies[0], seq=1, expires=EXPIRES - 100)
-    point.commit(bodies[1], seq=2)
-    point.clock.now = EXPIRES
-    point.pep.tick()
-    record = _read(point, point.pep.rollback())
+    enforcement_point = make(expiry_response="hold")
+    enforcement_point.commit(bodies[0], seq=1, expires=EXPIRES - 100)
+    enforcement_point.commit(bodies[1], seq=2)
+    enforcement_point.clock.now = EXPIRES
+    enforcement_point.pep.tick()
+    record = _read(enforcement_point, enforcement_point.pep.rollback())
     assert (record.cause, record.held, record.active_seq) == ("dist:held", True, 2)
-    point.stage(bodies[0], 3, not_before=EXPIRES, expires=EXPIRES + 1000)
-    committed = _read(point, point.pep.commit(STREAM, 3, point.policy_of(bodies[0])))
+    enforcement_point.stage(bodies[0], 3, not_before=EXPIRES, expires=EXPIRES + 1000)
+    committed = _read(enforcement_point, enforcement_point.pep.commit(STREAM, 3, enforcement_point.policy_of(bodies[0])))
     assert (committed.event, committed.held, committed.active_seq) == ("committed", False, 3)
 
 
-def case_108_a_revocation_ends_a_hold(make: Callable[..., Point], bodies, decide: Callable) -> None:
+def case_108_a_revocation_ends_a_hold(make: Callable[..., EnforcementPoint], bodies, decide: Callable) -> None:
     """X8, R5: a held PEP is sent a revocation of its active release, and one that raises the floor past it, and
     each time goes to `no-policy` with event `lapsed` and `dist:revoked`, the hold ended."""
     for lists in ({"policies": None}, {"floors": {STREAM: 2}}):
-        point = make(expiry_response="hold")
-        point.commit(bodies[0])
-        point.clock.now = EXPIRES
-        point.pep.tick()
-        assert point.pep.held
+        enforcement_point = make(expiry_response="hold")
+        enforcement_point.commit(bodies[0])
+        enforcement_point.clock.now = EXPIRES
+        enforcement_point.pep.tick()
+        assert enforcement_point.pep.held
         if "policies" in lists:
-            lists = {"policies": [point.policy_of(bodies[0])]}
-        point.pep.drain()
-        ack = _read(point, point.revoke(1, **lists))
-        sent = [_read(point, data) for data in point.pep.drain()]
+            lists = {"policies": [enforcement_point.policy_of(bodies[0])]}
+        enforcement_point.pep.drain()
+        ack = _read(enforcement_point, enforcement_point.revoke(1, **lists))
+        sent = [_read(enforcement_point, data) for data in enforcement_point.pep.drain()]
         assert [(record.event, record.cause) for record in sent] == [("lapsed", "dist:revoked"), ("trust-applied", None)]
         assert (ack.state, ack.held, ack.trust_seq) == ("no-policy", False, 1)
-        assert point.pep.decide(lambda: decide(point.pep))["cause"] == "dist:policy-lapsed"
+        assert enforcement_point.pep.decide(lambda: decide(enforcement_point.pep))["cause"] == "dist:policy-lapsed"
 
 
-def case_112_no_message_changes_the_setting(make: Callable[..., Point], bodies, decide: Callable) -> None:
+def case_112_no_message_changes_the_setting(make: Callable[..., EnforcementPoint], bodies, decide: Callable) -> None:
     """X10: a held and a not held PEP each take every message, and each still answers expiry as it was built
     and provisioned. A restart with the other setting is refused."""
     for setting, expected in (("hold", "held"), ("refuse", "lapsed")):
-        point = make(expiry_response=setting)
-        point.commit(bodies[0])
-        pep = point.pep
-        pep.stage(point.seal(bodies[1], seq=2), bodies[1])
-        pep.abort(STREAM, 2, point.policy_of(bodies[1]))
-        pep.stage(point.seal(bodies[1], seq=3), bodies[1])
-        pep.commit(STREAM, 3, point.policy_of(bodies[1]))
+        enforcement_point = make(expiry_response=setting)
+        enforcement_point.commit(bodies[0])
+        pep = enforcement_point.pep
+        pep.stage(enforcement_point.seal(bodies[1], seq=2), bodies[1])
+        pep.abort(STREAM, 2, enforcement_point.policy_of(bodies[1]))
+        pep.stage(enforcement_point.seal(bodies[1], seq=3), bodies[1])
+        pep.commit(STREAM, 3, enforcement_point.policy_of(bodies[1]))
         pep.record("beat")
         pep.take_statement(b"PPEP" + bytes(98))
         pep.needs(["00" * 32])
@@ -621,11 +628,11 @@ def case_112_no_message_changes_the_setting(make: Callable[..., Point], bodies, 
             pep.rollback()
         except PepRefused:
             pass
-        point.clock.now = EXPIRES
-        assert pep.expiry_response == setting and _read(point, pep.tick()).event == expected
-        point.expiry_response = "refuse" if setting == "hold" else "hold"
+        enforcement_point.clock.now = EXPIRES
+        assert pep.expiry_response == setting and _read(enforcement_point, pep.tick()).event == expected
+        enforcement_point.expiry_response = "refuse" if setting == "hold" else "hold"
         try:
-            point.open()
+            enforcement_point.open()
         except PepRefused:
             pass
         else:

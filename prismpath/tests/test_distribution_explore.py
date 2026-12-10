@@ -612,9 +612,9 @@ def test_c_a_disjoint_provisioning_cut_at_any_write_takes_no_ceiling_of_the_old_
     provisioning = upto[len(before):]
     restart = [f"domain {doc['doms'][E._dom_at_event(doc, at)]}", f"restart {C.N}"]
     base = E.run_sequence(tmp_path / "base", "mesh", seed_name, [], probe_end=False)
-    base.point.install_keys = base._keys()
+    base.enforcement_point.install_keys = base._keys()
     wide = {kinds.POLICY_LIST: install.ceiling_body([E.cached_image(n) for n in E.CEIL] + [E.cached_image(E.OVER)])}
-    (sealed, body), = base.point.install_set(E.CEILING, wide, base._next_set_seq(E.CEILING), widens=False,
+    (sealed, body), = base.enforcement_point.install_set(E.CEILING, wide, base._next_set_seq(E.CEILING), widens=False,
                                               replaces="")
     over = [f"stage {op['sealed']} {op['body'] or '-'} {C.N}" if op["op"] == "stage"
             else f"commit {C.S} {op['seq']} {op['policy']} 0 0 {C.N}" for op in E._over_probe_ops("mesh", 40)[:3]]

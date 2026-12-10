@@ -5,7 +5,7 @@
 run(graph, worker): start at graph.start; at each node, hand the worker the node instruction
 and running state; the worker returns an OUTCOME (a string, or a dict with structured fields
 plus 'text'). Routing then chooses the next node by a SPECTRUM:
-  1. DETERMINISTIC edges (`-> target: condition`) are evaluated against the outcome fields (+ a
+  1. DETERMINISTIC edges (`-> node: condition`) are evaluated against the outcome fields (+ a
      `visits` counter) - first match wins. Logic where logic exists.
   2. Otherwise, the SEMANTIC edges are routed by the router (embedding / hybrid / LLM) over
      the outcome text. Intent where logic doesn't.
@@ -63,16 +63,16 @@ def _normalize(outcome) -> Tuple[str, dict]:
 
 
 def first_deterministic(edges, ctx):
-    """The deterministic tier: return (target, condition) of the first `when` edge whose predicate
+    """The deterministic tier: return (the node it leads to, condition) of the first `when` edge whose predicate
     matches - document order, first-true-wins - or (None, None). An unsafe/unparseable predicate
     (which `validate` catches) is treated as non-matching, never a crash. Shared by `run()` and
     `prismpath test` so the two can never disagree on how a node routes."""
-    for target, condition in edges:
+    for edge_node, condition in edges:
         if not predicates.is_deterministic(condition):
             continue
         try:
             if predicates.eval_condition(condition, ctx):
-                return target, condition
+                return edge_node, condition
         except predicates.PredicateError:
             pass
     return None, None
@@ -190,26 +190,26 @@ def run(graph: Graph, worker: Optional[Callable[[str, str, dict], object]] = Non
 
         try:
             outcome = worker(node, node_obj.instruction, state)
-        except Exception as exc:                 # error tier: `-> target: on error [when …]`
+        except Exception as exc:                 # error tier: `-> node: on error [when …]`
             error_counts = state.setdefault("_errors", {})
             error_counts[node] = error_counts.get(node, 0) + 1
             err_ctx = {"error": True, "error_type": type(exc).__name__, "error_message": str(exc),
                        "error_count": error_counts[node], "visits": state["visits"][node]}
-            etarget = None
-            for edge_target, edge_cond in node_obj.edges:
+            error_route = None
+            for edge_node, edge_cond in node_obj.edges:
                 if not predicates.is_error(edge_cond):
                     continue
                 expr = predicates.error_expr(edge_cond)
                 try:
                     if not expr or predicates.eval_condition(expr, err_ctx):
-                        etarget = edge_target
+                        error_route = edge_node
                         break
                 except predicates.PredicateError as guard_err:
                     # the guard itself cannot be evaluated: treated as not satisfied, like the deterministic
                     # tier does, but recorded, so a handler that never fires is visible in the run's state
                     state.setdefault("_guard_errors", []).append(
                         {"node": node, "guard": expr, "error": str(guard_err)})
-            if etarget is None:
+            if error_route is None:
                 raise                          # no handler -> propagate (backward compatible)
             etext = f"[error: {type(exc).__name__}: {exc}]"
             state["transcript"].append({"node": node, "outcome": etext, "error": True})
@@ -218,10 +218,10 @@ def run(graph: Graph, worker: Optional[Callable[[str, str, dict], object]] = Non
             guard_errors = [guard_error for guard_error in state.get("_guard_errors", []) if guard_error["node"] == node]
             if guard_errors:
                 step_info["guard_errors"] = len(guard_errors)
-            res.steps.append(StepLog(node, etext, etarget, step_info))
+            res.steps.append(StepLog(node, etext, error_route, step_info))
             if verbose:
-                print(f"  [{node}] --error--> {etarget}   | {etext[:70]!r}")
-            node = etarget
+                print(f"  [{node}] --error--> {error_route}   | {etext[:70]!r}")
+            node = error_route
             res.path.append(node)
             continue
 
@@ -250,7 +250,7 @@ def run(graph: Graph, worker: Optional[Callable[[str, str, dict], object]] = Non
             res.stopped = "needs_human"
             res.cause = causes.NAMES["route:needs-human"]
             res.pending = {"node": node, "reason": fields.get("reason") or text,
-                           "candidates": [{"target": edge_target, "condition": edge_cond} for edge_target, edge_cond in node_obj.edges]}
+                           "candidates": [{"target": edge_node, "condition": edge_cond} for edge_node, edge_cond in node_obj.edges]}
             checkpoint(node)
             break
 
@@ -259,12 +259,12 @@ def run(graph: Graph, worker: Optional[Callable[[str, str, dict], object]] = Non
         # IMPLIES wait - fanning out is meaningless without suspending for the join - so a worker
         # returning spawn without wait isn't silently dropped (a real authoring footgun otherwise).
         if fields.get("wait") or fields.get("spawn") is not None:
-            events = [(edge_target, edge_cond) for edge_target, edge_cond in node_obj.edges if predicates.is_event(edge_cond)]
+            events = [(edge_node, edge_cond) for edge_node, edge_cond in node_obj.edges if predicates.is_event(edge_cond)]
             res.stopped = "waiting"
             res.pending = {"node": node, "wait": True,
                            "awaiting": [predicates.event_name(edge_cond) for _, edge_cond in events],
                            "timeout_s": fields.get("timeout_s"),
-                           "candidates": [{"target": edge_target, "condition": edge_cond} for edge_target, edge_cond in events]}
+                           "candidates": [{"target": edge_node, "condition": edge_cond} for edge_node, edge_cond in events]}
             # Fan-out / sub-flow composition: the worker may hand the harness a DATA spec of children to
             # spawn (child flow, item list, join policy). The engine stays PURE - it only records the
             # spec in `pending` (so the checkpoint carries it); composer.py, out-of-band, does the actual
@@ -274,14 +274,14 @@ def run(graph: Graph, worker: Optional[Callable[[str, str, dict], object]] = Non
             checkpoint(node)
             break
 
-        sem = [(edge_target, edge_cond) for edge_target, edge_cond in node_obj.edges if predicates.is_semantic(edge_cond)]
+        sem = [(edge_node, edge_cond) for edge_node, edge_cond in node_obj.edges if predicates.is_semantic(edge_cond)]
         ctx = {**fields, "visits": state["visits"][node]}
 
-        target, info = None, {}
+        route, info = None, {}
         dt, dc = first_deterministic(node_obj.edges, ctx)   # deterministic tier (doc order, first-true)
         if dt is not None:
-            target, info = dt, {"used": "deterministic", "cond": dc}
-        if target is None:
+            route, info = dt, {"used": "deterministic", "cond": dc}
+        if route is None:
             if sem:
                 route_decision = router.route(text, sem, node_obj.instruction)
                 # Absolute-confidence floor -> route to a human instead of guessing.
@@ -294,21 +294,21 @@ def run(graph: Graph, worker: Optional[Callable[[str, str, dict], object]] = Non
                         "node": node,
                         "reason": f"router confidence {score:.3f} < human_floor {human_floor}",
                         "would_pick": route_decision.target,
-                        "candidates": [{"target": edge_target, "condition": edge_cond, "score": sims.get(edge_target)}
-                                       for edge_target, edge_cond in sem]}
+                        "candidates": [{"target": edge_node, "condition": edge_cond, "score": sims.get(edge_node)}
+                                       for edge_node, edge_cond in sem]}
                     checkpoint(node)
                     break
-                target, info = route_decision.target, route_decision.info
+                route, info = route_decision.target, route_decision.info
                 if on_decision is not None:    # Sprint-0 routing-decision record (semantic tier)
                     sims = route_decision.info.get("sims", {})
-                    scored = sorted((score_val for score_val in (sims.get(edge_target) for edge_target, _ in sem) if score_val is not None),
+                    scored = sorted((score_val for score_val in (sims.get(edge_node) for edge_node, _ in sem) if score_val is not None),
                                     reverse=True)
                     on_decision({
                         "run_id": run_id, "flow": graph.name, "node": node,
                         "outcome_text": text,
                         "outcome_fields": {key: val for key, val in fields.items() if key != "text"},
-                        "candidates": [{"target": edge_target, "condition": edge_cond, "score": sims.get(edge_target)}
-                                       for edge_target, edge_cond in sem],
+                        "candidates": [{"target": edge_node, "condition": edge_cond, "score": sims.get(edge_node)}
+                                       for edge_node, edge_cond in sem],
                         "top1": scored[0] if scored else None,
                         "top2": scored[1] if len(scored) > 1 else None,
                         "margin": route_decision.info.get("margin", route_decision.info.get("embed_margin")),
@@ -322,10 +322,10 @@ def run(graph: Graph, worker: Optional[Callable[[str, str, dict], object]] = Non
                 checkpoint(node)
                 break
 
-        res.steps.append(StepLog(node, text, target, info))
+        res.steps.append(StepLog(node, text, route, info))
         if verbose:
-            print(f"  [{node}] --{info.get('used','?')}--> {target}   | {text[:70]!r}")
-        node = target
+            print(f"  [{node}] --{info.get('used','?')}--> {route}   | {text[:70]!r}")
+        node = route
         res.path.append(node)
     else:
         res.stopped = "max_steps"

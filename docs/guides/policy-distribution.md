@@ -265,21 +265,139 @@ Decision receipts, zone readings, and cause mappings can also be exported as Ope
 The exporter is read only and never locks, seals, or modifies the run directory or floor log it reads.
 
 ```bash
-prismpath dist export --format gemara --run runs/session1 --out gemara/
-prismpath dist export --format gemara --floor-log floor-receipts.jsonl --kind enforcement
+prismpath dist export --format gemara --run runs/session1 --keys ~/.config/prismpath --out gemara/
+prismpath dist export --format gemara --floor-log floor-receipts.jsonl --keys ~/.config/prismpath --kind enforcement
 prismpath dist export --format gemara --kind mapping
 ```
 
-Each decision receipt becomes an action in a Gemara EnforcementLog. Refusals map to Enforced, owner
-approvals and operator answers map to Tolerated with the exception named, undecidable or unanswered
+The exporter verifies what it exports before it writes anything. `--keys` names the directory that holds the
+reader's own copies of the public keys, `instance.pub` and `authority.pub`, or `instance.pub` and
+`dist/anchor.json` for a home that follows a stream. A run must be sealed, and its sealed files must pass the same
+check `prismpath agent verify` makes, with the root statement signed by the pinned instance key, the policy image
+signed by the pinned authority key, and every receipt replayed through the reference kernel. The journal's receipts
+must be the sealed receipts byte for byte, and every line of the outcomes file must hold its hash chain and fit the
+receipt it names. A floor log must hold its hash chain and carry a seal by the pinned instance key over every line.
+Evidence that fails any check exports nothing, and the command exits 1 and names the check. A rewritten journal is
+never exported as Clear, and a forged outcome line is never exported as an approval.
+
+`--unverified` exports evidence that does not verify or cannot be verified, such as an unsealed run or a bare file
+of receipts given with `--receipts`, which always needs it. Every action and assessment from such evidence then
+opens with the word Unverified, each log's description says how many receipts were not verified, and no policy
+reference says signed.
+
+The verification has limits. It covers what the run's signature covers. Receipts cut from a journal together with
+its seal files leave a run that reads as never sealed, which exports only as unverified. The marks a journal line
+carries beside its receipt, such as the uncovered flags, the grant and the route table digest, are bound to the line
+and not to the signed root, so a writer who strips one and leaves the receipt changes the export without failing a
+check. The outcomes file is chained and bound to the journal but is not under the signed root either, so a cut tail
+of it cannot be told from a file that never had more lines.
+
+Each decision receipt becomes an action in a Gemara EnforcementLog. Refusals map to Enforced, calls that ran after
+an escalation and operator answers map to Tolerated with the exception named, undecidable or unanswered
 escalations map to Undetermined, and allows map to Clear only when every cited assessment passed. Zone and
 information point readings become assessments with evidence in a paired Gemara EvaluationLog, and cause
 codes map to NIST control identifiers from the cause crosswalk in a Gemara MappingDocument.
+
+The EvaluationLog evaluates each call against the PrismPath policy rule that decided it and nothing else. Its
+requirement is that rule of the policy image, and a refusal is the rule holding, so it is Passed and never Failed.
+No NIST control appears in either log. How a cause relates to NIST SP 800-53 is stated once, in the MappingDocument,
+with the crosswalk's note of what each cause does not satisfy. Every pointer from an EnforcementLog action into the
+EvaluationLog names an assessment the EvaluationLog holds, and a test holds that.
+
+The zone assessment says only what a zone information point said. A call that changes no file, such as a read or a listing, has
+no zone assessment, since the zone information point is asked only about writes, deletes and mutating shell commands. A change
+made when no zone was declared reads `zone_reach` `none` without any zone information point having looked, so its assessment is
+Not Applicable and names no Context Cloud step. It stays in the EvaluationLog and is not cited by the action, so it
+does not keep an allowed call from Clear, since Gemara holds a Clear action to cite only Passed assessments. A `none` is
+Passed only when the journal line records how many questions the zone information point put to Context Cloud. A floor receipt
+names the zone its rule matched and carries no `zone_reach`, so the export carries the zone's name and never adds a
+`zone_reach` value. The limit the zone information point has stays in the export too. A local git command that rewrites files,
+such as `git stash pop`, is not a call the zone information point is asked about, so it has no zone assessment.
+
+An escalation is Undetermined when a person may still answer it and no answer is recorded, which is the case at the
+agent's hook. The gateway and the MCP proxy ask no person. Each answers an escalated request by refusing to forward
+it, so an escalation decided there is exported as Enforced with a message that says where it was held. The export
+knows the point from the journal line, where a gateway line carries the digest of its route table and an MCP proxy
+line names the proxy. Those marks sit beside the receipt and outside the signed root, like every other mark.
+
+Every evidence item is carried inline. A receipt's evidence is the receipt itself, and its description gives the
+SHA-256 of the receipt's canonical bytes, which is the leaf the run's signed Merkle root covers. Gemara reads a
+digest as covering the whole file a source names, so the export writes no digest and makes no integrity claim the
+reader could not check against that file.
+
+No record of a person's answer to an escalation exists. What exists is an outcome line saying the call ran, which
+under the launcher is a claim of the agent's own process. So a call that ran after an escalation is exported as
+ran after an escalation, with the approval inferred from the outcome event and not recorded, and its exception
+names the PrismPath Outcome Record. The message says whether the export checked the outcome line against its receipt
+and the chain. A policy reference is titled signed only when the export checked the authority's signature over that
+image, which it does for a verified run. A floor log's seal covers its receipts and not the floor's policy, and the
+export does not check an operator answer's signature, so neither is called signed.
+
+A core receipt records the target a decision took and not the rule that matched, so the export works out the rule
+again from the reading and the image. A test holds that to the reference kernel. For each shipped starter and a seeded
+sample of the agent's reading domain, the rule the export names is the first rule the kernel's own evaluator takes.
+A reading the export cannot attribute gets no rule index and is named by its target instead.
 
 An `Enforced` action on a receipt of the agent's hook means the hook answered deny and Claude Code is trusted to obey
 that answer. No test runs Claude Code to show that a denied call never ran, which is a stated limit. Under
 `prismpath agent run` the sandbox also holds what it confines. A recorded Claude Code run that shows a denied call
 never ran is future work (SPEC.md, what a hook receipt shows).
+
+#### The Policy of a signed release
+
+`--kind policy` emits a Gemara Policy for the release a signed manifest describes, and `all` emits it beside the logs
+when `--manifest` is named.
+
+```bash
+prismpath dist export --format gemara --kind policy --manifest agent-default.policy.md --pub owner/authority.pub
+```
+
+The manifest is checked as `dist seal --manifest` checks it, with its signature under `--pub`, the rules source
+compiling to the image byte for byte and every side file by its hash. The Policy is built only from what that check
+returns. Its id is `prismpath-policy-` and the first 16 hex digits of the image hash, which is the id the logs already
+cite, and its version is the full image hash. Its date and both of its timelines are the release's `not_before` and
+`expires`, since PrismPath evaluates and enforces in one decision. Its title is the manifest's id, stream and sequence,
+and its description is the manifest's `description` line when there is one. Its scope names the targets, the egress
+hosts and the protected names of the zone file and of `policy.cc_protected`. It imports nothing. It declares one Gate
+method for each rule of the image (`rule:N`), for each refusal the kernel gives before any rule (`core-refusal:<cause>`),
+for each rule target (`target:<target>`, what the logs name when a decision cannot be put to a rule) and for
+`undetermined`, so every method a log of a run under that image names resolves to it.
+
+A Policy needs people, and PrismPath holds keys and not people. The owner writes them in a file beside the manifest
+named `<name>.people.json` for the manifest `<name>.policy.md`. It is JSON with these members, and every one is
+required except where it says optional.
+
+| Member | What it holds |
+|---|---|
+| `format` | `prismpath.gemara-people/1` |
+| `author` | The Actor the Policy names as its author, with `id`, `name` and `type`, the type one of `Human`, `Group`, `Software` or `Software Assisted`. `version`, `description`, `uri` and `contact` are optional |
+| `parties` | A list of Actors in the same shape. A `contact` holds a `name` and optionally `affiliation`, `email` and `social` |
+| `roles` | A list of roles, each an `id` and a `title`, with an optional `description` |
+| `assignments` | A list binding each role to parties, each a `role-id` and a list of `party-ids` |
+| `contacts` | The RACI, lists of role ids under `responsible` and `accountable`, and optionally `consulted` and `informed` |
+
+Every role a contact names must be declared, every accountable role must have an assignment, and every assignment
+must name declared roles and parties. The export copies the file as written and never guesses or fills in a person.
+When the file is absent or lacks a member, `--kind policy` exits 1 and names the file and what it needs, and `all`
+writes the logs and says the Policy was skipped and why. The people file is not signed. It says what the owner wrote
+and nothing checks it against the keys that sign the release.
+
+Neither log names an assessment plan. A Gemara assessment plan needs a layer 2 requirement, and PrismPath has no
+control catalog to take one from, so the rule that decided a call is cited once, as the action's enforcement method,
+which the Policy declares. The logs validate without the plan, which the schema makes optional.
+
+The CI Gemara job runs `cue vet -c -d '#Policy'` on a Policy emitted from a test release and a test people file,
+beside the checks of the logs, and the local test does the same when `GEMARA_CUE` and `GEMARA_SCHEMAS` are set. A test
+holds that every method the logs of a run name under a release's image resolves to an enforcement method of that
+release's Policy.
+
+The Policy has limits of its own. A floor receipt and an operator answer cite the floor's policy, which is an install
+set and not a release, so no Policy is emitted for it and those methods resolve to no Policy document. No control
+catalog or guidance catalog exists, so the Policy imports none and names no risks and no retention.
+
+Every document states `gemara-version` 1.1.0, the specification version the pinned Gemara schema commit's own examples
+declare. The repository's VERSION file is its build version and not that. A test reads the examples of the pinned
+schemas and fails when they declare another version, so the two cannot drift apart unseen.
 
 Gemara marks its EnforcementLog schema as experimental upstream, so its field layout may change in future
 Gemara releases. Because core decision receipts do not carry a per decision clock, the exporter uses the

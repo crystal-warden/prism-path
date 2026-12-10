@@ -9,31 +9,31 @@ A call that changes files names paths. The classifier asks an information point 
 
 * `none` for a call that changes no file;
 * `unknown` for a local git write or git mutation (`gitChanging`), which can rewrite working tree files without naming
-  paths the point can check;
+  paths the information point can check;
 * for every other call that changes files (the write and delete tools and a mutating command): `protected` when any
   answer is `protected`, else `unknown` when any answer is `unknown`, else `none`; and `unknown` when it names no path
   the check passes.
 
-The point is an observation, like the disk, and is outside the proof: what is proved is proved for every function
+The information point is an observation, like the disk, and is outside the proof: what is proved is proved for every function
 `zone` can be. The answer of Context Cloud and the zone file that lists the protected names are the adapter's
 (prismpath/agent/zones.py).
 
 What is proved, in claims kept apart:
 
-* `zoneOf_none_iff`: a change reads `none` exactly when it names a path and the point answered `none` for every one
-  of them. So `unknown` is what a missing, failing or silent point gives (`zoneOf_absent`), and one `protected`
+* `zoneOf_none_iff`: a change reads `none` exactly when it names a path and the information point answered `none` for every one
+  of them. So `unknown` is what a missing, failing or silent information point gives (`zoneOf_absent`), and one `protected`
   answer makes the change `protected` (`zoneOf_protected`).
 * `zoneSafe p` (computed over the whole space of readings by the oracle's `--policy` mode, `zone_asked`): under the
   policy `p`, no change that reads `protected` or `unknown` is allowed. `zone_not_allowed` turns it into a theorem
   about every reading, and `allowed_change_every_path_none` into one about every call: **under a `zoneSafe` policy a
-  change that is allowed names at least one path, and the point answered `none` for each**. `absent_point_not_allowed`
-  and `protected_not_allowed` state the two cases that matter: with no point (every answer `unknown`) no change is
-  allowed, and a change to a path the point calls protected is not allowed whatever its other paths say.
+  change that is allowed names at least one path, and the information point answered `none` for each**. `absent_point_not_allowed`
+  and `protected_not_allowed` state the two cases that matter: with no information point (every answer `unknown`) no change is
+  allowed, and a change to a path the information point calls protected is not allowed whatever its other paths say.
 * `classifyZ_only_zone`: `classifyZ` differs from `classifyD` in the field `zone_reach` only, so every earlier
   theorem about the other fields (the control and network refusals, the scan) holds for it.
 
-What is not proved: that the point tells the truth (that a file it calls `none` cannot reach protected code), that
-the owner's zone file lists every name that matters, and that the point reads the edit it is handed.
+What is not proved: that the information point tells the truth (that a file it calls `none` cannot reach protected code), that
+the owner's zone file lists every name that matters, and that the information point reads the edit it is handed.
 -/
 
 namespace Classifier
@@ -41,7 +41,7 @@ namespace Classifier
 open Core (J)
 
 /-- A reading that is a local git write or git mutation: it can rewrite working tree files without naming paths the
-zone point can check. -/
+zone information point can check. -/
 def gitChanging (r : Reading) : Bool :=
   (r.tool == .git || (r.tool == .run_command && r.commandClass == .git)) &&
     (r.gitOp == .local_write || r.gitOp == .mutating)
@@ -52,12 +52,12 @@ def changing (r : Reading) : Bool :=
   r.tool == .write_file || r.tool == .delete_path || (r.tool == .run_command && r.commandClass == .mutating) ||
     gitChanging r
 
-/-- The paths `zone_reach` asks the point about: none for a local git write or git mutation (which reads `unknown`
+/-- The paths `zone_reach` asks the information point about: none for a local git write or git mutation (which reads `unknown`
 without asking per path), and the planned paths passing `pathOk` otherwise. -/
 def zonePaths (r : Reading) (ps : List Str) : List Str :=
   if gitChanging r then [] else ps.filter pathOk
 
-/-- The answers of the point for each path, joined: protected beats unknown beats none. -/
+/-- The answers of the information point for each path, joined: protected beats unknown beats none. -/
 def zoneJoin (xs : List Zone) : Zone :=
   if xs.contains .protectedZ then .protectedZ else if xs.contains .unknown then .unknown else .none
 
@@ -72,7 +72,7 @@ def classifyZ (zone : Str → Zone) (disk : Str → Disk) (remotes : List Str) (
   let r := classifyD disk remotes call
   if r.tool == .unknown then r else { r with zoneReach := zoneOf zone r (plan remotes call).2 }
 
-/-- The paths at which `classifyZ` asks the point (after the disk facts are known). -/
+/-- The paths at which `classifyZ` asks the information point (after the disk facts are known). -/
 def zoneQueries (disk : Str → Disk) (remotes : List Str) (call : J) : List Str :=
   let r := classifyD disk remotes call
   if r.tool == .unknown || !changing r then [] else zonePaths r (plan remotes call).2
@@ -107,13 +107,13 @@ theorem zoneJoin_protected {xs : List Zone} {x : Zone} (hx : x ∈ xs) (h : x = 
   have hm : Zone.protectedZ ∈ xs := h ▸ hx
   simp [zoneJoin, hm]
 
-/-- **A local git write or git mutation always reads `unknown`, whatever the zone point says.** -/
+/-- **A local git write or git mutation always reads `unknown`, whatever the zone information point says.** -/
 theorem zoneOf_gitChanging (zone : Str → Zone) (r : Reading) (ps : List Str) (hg : gitChanging r = true) :
     zoneOf zone r ps = .unknown := by
   have hc : changing r = true := by simp [changing, hg]
   simp [zoneOf, zonePaths, hc, hg]
 
-/-- **A change reads `none` exactly when it is not a git write, names a path the check passes, and the point answered
+/-- **A change reads `none` exactly when it is not a git write, names a path the check passes, and the information point answered
 `none` for every such path.** -/
 theorem zoneOf_none_iff {zone : Str → Zone} {r : Reading} {ps : List Str} (hc : changing r = true) :
     zoneOf zone r ps = .none ↔ (gitChanging r = false ∧ ps.filter pathOk ≠ [] ∧ ∀ q ∈ ps.filter pathOk, zone q = .none) := by
@@ -136,7 +136,7 @@ theorem zoneOf_not_changing (zone : Str → Zone) (r : Reading) (ps : List Str) 
     zoneOf zone r ps = .none := by
   simp [zoneOf, h]
 
-/-- **With no point (every answer `unknown`), a change reads `unknown`.** -/
+/-- **With no information point (every answer `unknown`), a change reads `unknown`.** -/
 theorem zoneOf_absent (r : Reading) (ps : List Str) (hc : changing r = true) :
     zoneOf (fun _ => .unknown) r ps = .unknown := by
   unfold zoneOf
@@ -219,7 +219,7 @@ theorem zone_not_allowed {p : Core.Checked} (hp : zoneSafe p = true) {r : Readin
   cases r
   simp_all
 
-/-- **An allowed change reads `none`: it names a path, and the point answered `none` for every path it names.** -/
+/-- **An allowed change reads `none`: it names a path, and the information point answered `none` for every path it names.** -/
 theorem allowed_change_every_path_none {p : Core.Checked} (hp : zoneSafe p = true) (zone : Str → Zone)
     (disk : Str → Disk) (remotes : List Str) (call : J)
     (hc : changing (classifyD disk remotes call) = true)
@@ -258,7 +258,7 @@ theorem absent_point_not_allowed {p : Core.Checked} (hp : zoneSafe p = true) (di
   apply zone_not_allowed hp
   simp [zoneBad, hcz, hz, hr]
 
-/-- **A change to a path the point calls protected is not allowed under a `zoneSafe` policy**, whatever the point
+/-- **A change to a path the information point calls protected is not allowed under a `zoneSafe` policy**, whatever the information point
 says of its other paths. -/
 theorem protected_not_allowed {p : Core.Checked} (hp : zoneSafe p = true) (zone : Str → Zone)
     (disk : Str → Disk) (remotes : List Str) (call : J) (hc : changing (classifyD disk remotes call) = true)

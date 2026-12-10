@@ -129,10 +129,12 @@ struct ppt_receipt {
 };
 
 #define PPT_CAUSE_NONE 0   /* clean decision; nonzero values come from the registry (append-only) */
-#define PPT_CAUSE_MIGRATION_RESET 66   /* state:migration-reset (docs/design/spec-cause-codes.md): a
-                                        * hot-swap reset-to strategy (or a vanished name under by-name)
-                                        * parked the resident node on the new fail-safe rather than
-                                        * preserving it. Attested by the loader on the swap, not the kernel. */
+/* PPT_CAUSE_MIGRATION_RESET is state:migration-reset (docs/design/spec-cause-codes.md): a hot-swap reset-to
+ * strategy (or a vanished name under by-name) parked the resident node on the new fail-safe rather than
+ * preserving it. Attested by the loader on the swap, not the kernel. The number is generated from the registry. */
+/* BEGIN GENERATED cause defines (prismpath/portable/gen_causes_rs.py, do not edit) */
+#define PPT_CAUSE_MIGRATION_RESET 66
+/* END GENERATED cause defines */
 
 /* A migration receipt reuses the ppt_receipt struct (the anchored format is NEVER changed) and marks
  * itself with this event sentinel: a loader-attested hot-swap, not a packet-driven transition. Its

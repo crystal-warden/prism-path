@@ -186,6 +186,7 @@ def test_the_sandboxed_refusals_are_observations_bound_to_the_receipt_and_the_ru
     assert obs["observed"]["method"] == "stderr-pattern"
     # the observation changed nothing the policy decides: the receipt is the allow it was
     assert run.summary()["receipts"] == 1
+    _cli(arena["home"], "agent", "verify", "--json")                 # seals the open run now
     done = _cli(arena["home"], "agent", "verify", "--json")
     report = json.loads(done.stdout)
     assert done.returncode == 0 and report["verified"] and report["runs"][0]["observations"] == 1
@@ -216,6 +217,7 @@ def test_an_unbound_or_altered_observation_is_refused_by_verify(arena):
     with pytest.raises(RunError):
         run.verify_observations()
     path.write_bytes(good)
+    _cli(arena["home"], "agent", "verify", "--json")                 # seals the open run now
     done = _cli(arena["home"], "agent", "verify", "--json")
     assert done.returncode == 0
     path.write_bytes(good.replace(b"Permission denied", b"Permission granted"))

@@ -649,3 +649,58 @@ def test_an_observation_that_names_another_backend_than_the_receipt_is_refused(t
     Run._check_binding(old, "a" * 64, "b" * 64, {"backend": "bwrap"})
     with pytest.raises(RunError):
         Run._check_binding(old, "a" * 64, "b" * 64, {"backend": "landlock"})
+
+
+@needs_landlock
+@needs_bwrap_here
+def test_both_backends_hold_existing_nested_claude_and_mcp_controls_read_only(tmp_path, monkeypatch):
+    import shutil
+    import tempfile
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    root = Path(tempfile.mkdtemp(prefix="pp-nested-controls-", dir="/var/tmp"))
+    try:
+        ws = root / "ws"
+        (ws / "sub" / ".claude").mkdir(parents=True)
+        (ws / "plain").mkdir(parents=True)
+        settings_before = '{"hooks": {}}\n'
+        mcp_before = '{"mcpServers": {}}\n'
+        (ws / "sub" / ".claude" / "settings.json").write_text(settings_before, encoding="utf-8")
+        (ws / "sub" / ".mcp.json").write_text(mcp_before, encoding="utf-8")
+        (ws / "sub" / "ordinary.txt").write_text("before\n", encoding="utf-8")
+        probe_script = ws / "probe_nested.py"
+        probe_script.write_text(
+            "import json\n"
+            "out = {}\n"
+            "for name, path in [('settings', 'sub/.claude/settings.json'), ('new_in_claude', 'sub/.claude/new.json'), "
+            "('mcp', 'sub/.mcp.json'), ('ordinary', 'sub/ordinary.txt'), ('plain', 'plain/note.txt')]:\n"
+            "    try:\n"
+            "        open(path, 'w').write('changed\\n')\n"
+            "        out[name] = True\n"
+            "    except OSError:\n"
+            "        out[name] = False\n"
+            "print(json.dumps(out))\n",
+            encoding="utf-8",
+        )
+        for backend in ("bwrap", "landlock"):
+            (ws / "sub" / "ordinary.txt").write_text("before\n", encoding="utf-8")
+            (ws / "plain" / "note.txt").unlink(missing_ok=True)
+            if backend == "landlock":
+                done = sandbox_exec.run_landlock("python3 probe_nested.py", ws, Profile(timeout_s=60), stdin=b"")
+            else:
+                done = sandbox_exec.run_backend("bwrap", "python3 probe_nested.py", ws, Profile(timeout_s=60),
+                                                stdin=b"", mount=str(ws))
+            assert done.backend == backend and done.returncode == 0, (backend, done.stderr.decode("utf-8", "replace"))
+            got = json.loads(done.stdout)
+            assert got == {"settings": False, "new_in_claude": False, "mcp": False, "ordinary": True, "plain": True}, (
+                backend, got)
+            assert (ws / "sub" / ".claude" / "settings.json").read_text(encoding="utf-8") == settings_before
+            assert not (ws / "sub" / ".claude" / "new.json").exists()
+            assert (ws / "sub" / ".mcp.json").read_text(encoding="utf-8") == mcp_before
+            assert (ws / "sub" / "ordinary.txt").read_text(encoding="utf-8") == "changed\n"
+            assert (ws / "plain" / "note.txt").read_text(encoding="utf-8") == "changed\n"
+            assert not (ws / "plain" / ".claude").exists()
+            assert not (ws / "plain" / ".mcp.json").exists()
+    finally:
+        shutil.rmtree(root, ignore_errors=True)

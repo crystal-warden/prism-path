@@ -96,7 +96,7 @@ impl FlowVerdict {
 
 /// The authorization check. `flow` is the flow document's bytes, `manifest_text` and `signature` the
 /// two files beside it (`None` when absent), `trusted` the raw 32 byte public keys of the authorities
-/// the reader trusts (a key of any other length trusts nothing), `revoked` the key ids revoked, and
+/// the reader trusts (`Err` when any is not 32 bytes, as Python raises), `revoked` the key ids revoked, and
 /// `floor` the versions already accepted, when the deployment keeps them.
 pub fn verify_flow(
     flow: &[u8],
@@ -105,44 +105,49 @@ pub fn verify_flow(
     trusted: &[Vec<u8>],
     revoked: &[String],
     floor: Option<&VersionFloor>,
-) -> FlowVerdict {
+) -> Result<FlowVerdict, String> {
     let (Some(manifest_text), Some(signature)) = (manifest_text, signature) else {
-        return FlowVerdict::refuse(SIG_MISSING, None);
+        return Ok(FlowVerdict::refuse(SIG_MISSING, None));
     };
     let manifest = match prismpath_rs::durable::read_document(manifest_text) {
         Ok(manifest) => manifest,
-        Err(error) if error.is_not_canonical() => return FlowVerdict::refuse(prismpath_rs::durable::NOT_CANONICAL_CAUSE, None),
-        Err(_) => return FlowVerdict::refuse(MANIFEST_BAD_FORMAT, None),
+        Err(error) if error.is_not_canonical() => return Ok(FlowVerdict::refuse(prismpath_rs::durable::NOT_CANONICAL_CAUSE, None)),
+        Err(_) => return Ok(FlowVerdict::refuse(MANIFEST_BAD_FORMAT, None)),
     };
     let as_object = manifest.is_object().then(|| manifest.clone());
     if !manifest.is_object()
         || manifest.get("format").and_then(Value::as_str) != Some(FLOW_MANIFEST_FORMAT)
         || manifest.get("version").and_then(py_int).is_none()
     {
-        return FlowVerdict::refuse(MANIFEST_BAD_FORMAT, as_object);
+        return Ok(FlowVerdict::refuse(MANIFEST_BAD_FORMAT, as_object));
     }
     let Ok(payload) = signed_bytes(&manifest) else {
-        return FlowVerdict::refuse(MANIFEST_BAD_FORMAT, as_object);
+        return Ok(FlowVerdict::refuse(MANIFEST_BAD_FORMAT, as_object));
     };
+    // Python loads each pinned key file and raises on one that is not 32 raw bytes; a malformed pin is an
+    // error here too, never a key to step over while another pinned key verifies.
+    if let Some(bad) = trusted.iter().find(|public| public.len() != 32) {
+        return Err(format!("a pinned public key is {} bytes, not 32 raw Ed25519 bytes", bad.len()));
+    }
     let signer_id = trusted
         .iter()
         .find(|public| verify_ed25519(public, &payload, signature))
         .map(|public| sha256_hex(public));
-    let Some(signer_id) = signer_id else { return FlowVerdict::refuse(SIG_INVALID, as_object) };
+    let Some(signer_id) = signer_id else { return Ok(FlowVerdict::refuse(SIG_INVALID, as_object)) };
     if revoked.contains(&signer_id) {
-        return FlowVerdict::refuse(SIG_REVOKED_KEY, as_object);
+        return Ok(FlowVerdict::refuse(SIG_REVOKED_KEY, as_object));
     }
     if manifest.get("key_id").and_then(Value::as_str) != Some(signer_id.as_str()) {
-        return FlowVerdict::refuse(MANIFEST_KEY_ID_MISMATCH, as_object);
+        return Ok(FlowVerdict::refuse(MANIFEST_KEY_ID_MISMATCH, as_object));
     }
     let flow_hash = flow_sha256(flow);
     if flow_hash.is_none() || flow_hash.as_deref() != manifest.get("flow_sha256").and_then(Value::as_str) {
-        return FlowVerdict::refuse(FLOW_SHA256_MISMATCH, as_object);
+        return Ok(FlowVerdict::refuse(FLOW_SHA256_MISMATCH, as_object));
     }
     if floor.is_some_and(|floor| !floor.admits(&manifest)) {
-        return FlowVerdict::refuse(FLOW_VERSION_REPLAY, as_object);
+        return Ok(FlowVerdict::refuse(FLOW_VERSION_REPLAY, as_object));
     }
-    FlowVerdict { ok: true, causes: Vec::new(), manifest: as_object }
+    Ok(FlowVerdict { ok: true, causes: Vec::new(), manifest: as_object })
 }
 
 /// The highest version accepted for each flow name, and the flow hash accepted at it

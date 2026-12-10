@@ -40,6 +40,12 @@ from prismpath.onion import keys
 from prismpath import canon
 
 LEGACY_IMAGE = "active.ppt"
+# The audit reason of a start that finds the active image is not the one its record names. It is shaped like a cause
+# and is not one: it explains an audit event and never a decision. It stays as it is because the host trace corpus
+# (prismpath/portable/conformance/host_trace.json) holds it byte for byte. This is its one authority, and the Rust
+# host's copy (prismpath-hotswap-rs/src/host.rs, ACTIVE_IMAGE_DIGEST_MISMATCH) is checked against it by
+# prismpath/tests/test_hotswap_audit_reasons.py.
+ACTIVE_IMAGE_DIGEST_MISMATCH = "image:digest-mismatch"
 IMAGE_FILE = re.compile(r"^active-[0-9a-f]{64}\.ppt$")
 _IMAGE_LEAVINGS = re.compile(r"^active(-[0-9a-f]{64})?\.ppt(\.tmp)?$")
 
@@ -261,7 +267,7 @@ class PolicyHost:
             self.audit.append("policy_host", "active_unreadable", {"to_hash": record.get("sha256"), "reason": f"image:unreadable:{error.errno}", "result": "not_restored"})
             return
         if pp.sha256_hex(image) != record.get("sha256"):
-            self.audit.append("policy_host", "active_unreadable", {"to_hash": record.get("sha256"), "reason": "image:digest-mismatch", "result": "not_restored"})
+            self.audit.append("policy_host", "active_unreadable", {"to_hash": record.get("sha256"), "reason": ACTIVE_IMAGE_DIGEST_MISMATCH, "result": "not_restored"})
             return
         self._active = {**record, "image": image}
         self._active_file = name

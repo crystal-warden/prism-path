@@ -167,28 +167,84 @@ def _named(docs, name: str) -> tuple:
     return tuple(sorted(named)) + (other,)
 
 
-def _walk(old, new, reading_domain, moved=None) -> str:
-    """W1: the first combination of classes of `reading_domain` the policy `new` treats more permissively than `old`
-    makes it larger. With `moved`, (field, classes, to), `new` is also read with `field` as `to` wherever `old` reads
-    one of `classes`, since the set reads those values as `to` (`compare_gateway_policies`)."""
+def policy_witness(active: bytes, staged: bytes) -> Optional[dict]:
+    """Return the first reading where the staged core policy is more permissive than the active one, or None."""
+    if active == staged:
+        return None
+    try:
+        old, new = kinds.kind_policy("agent", active), kinds.kind_policy("agent", staged)
+    except (Refused, ValueError):
+        return {"reason": "unreadable_policy"}
+    if old.doc["fields"] != new.doc["fields"]:
+        return {"reason": "fields_differ"}
+    reading_domain = old.domain
+    if new.domain.name != reading_domain.name:
+        return {"reason": "domain_mismatch"}
+    answer, witness = _walk_witness(old, new, reading_domain)
+    return witness if answer == LARGER else ({"reason": "cannot_decide"} if answer == CANNOT_DECIDE else None)
+
+
+def gateway_policy_witness(active: bytes, staged: bytes, routes: bytes,
+                           staged_routes: Optional[bytes] = None) -> Optional[dict]:
+    """Return the first reading where a gateway policy is more permissive than the ceiling policy, or None."""
+    from prismpath.kernel.decision import Policy, OutsideDomain
+    from prismpath.kernel.domain import ReadingDomain
+    try:
+        table = kinds.read("gateway.routes", routes)
+        moved = frozenset() if staged_routes is None else uncovered_classes(
+            table, kinds.read("gateway.routes", staged_routes))
+    except (Refused, ValueError, KeyError, TypeError):
+        return {"reason": "unreadable_routes"}
+    if active == staged and not moved:
+        return None
+    try:
+        classes = tuple(sorted({name for _base, _prefix, name in table.entries} | {"other", "unknown"}))
+        categories = {**dict(kinds.reading_domain("gateway").categories), "path_class": classes}
+        docs = [canon2.loads(bytes(active)), canon2.loads(bytes(staged))]
+        if any(docs[0]["fields"].get(name) != text for name, text in docs[1]["fields"].items()):
+            return {"reason": "fields_differ"}
+        for name in sorted(set(docs[0]["fields"]) - set(categories)):
+            if str(docs[0]["fields"][name]).split()[:1] == ["category"]:
+                categories[name] = _named(docs, name)
+        reading_domain = ReadingDomain(name="gateway", categories=categories)
+        old, new = Policy(bytes(active), reading_domain), Policy(bytes(staged), reading_domain)
+    except (Refused, ValueError, KeyError, TypeError, OutsideDomain):
+        return {"reason": "unreadable_policy"}
+    answer, witness = _walk_witness(old, new, reading_domain, ("path_class", moved, "other") if moved else None)
+    return witness if answer == LARGER else ({"reason": "cannot_decide"} if answer == CANNOT_DECIDE else None)
+
+
+def _walk_witness(old, new, reading_domain, moved=None):
+    """Walk the finite reading domain and return (verdict, witness) for the first reading treated more permissively."""
     from prismpath.kernel import domain
     from prismpath.kernel.decision import kind_of
     try:
         names, constant, groups = domain.domain_classes([old.doc, new.doc], reading_domain, boundary_ints=True)
     except domain.DomainError:
-        return CANNOT_DECIDE
+        return CANNOT_DECIDE, None
     import itertools
     field, classes, to = moved if moved is not None else (None, frozenset(), None)
     for combo in itertools.product(*groups):
         reading = dict(zip(names, (group[0] for group in combo)), **constant)
-        before, after = RANK[kind_of(old, reading)], RANK[kind_of(new, reading)]
+        before_kind, after_kind = kind_of(old, reading), kind_of(new, reading)
+        before, after = RANK[before_kind], RANK[after_kind]
         if after > before:
-            return LARGER                              # 9.4: on a combination the classifier never gives as well
+            return LARGER, {"reading": dict(reading), "ceiling": before_kind, "proposed": after_kind}
         if field is not None:
             values = combo[names.index(field)] if field in names else [reading[field]]
-            if any(value in classes for value in values) and RANK[kind_of(new, {**reading, field: to})] > before:
-                return LARGER                          # CL1: a path the set's table leaves to `other`
-    return NOT_LARGER
+            if any(value in classes for value in values):
+                moved_reading = {**reading, field: to}
+                moved_kind = kind_of(new, moved_reading)
+                if RANK[moved_kind] > before:
+                    return LARGER, {"reading": moved_reading, "ceiling": before_kind, "proposed": moved_kind}
+    return NOT_LARGER, None
+
+
+def _walk(old, new, reading_domain, moved=None) -> str:
+    """W1: the first combination of classes of `reading_domain` the policy `new` treats more permissively than `old`
+    makes it larger. With `moved`, (field, classes, to), `new` is also read with `field` as `to` wherever `old` reads
+    one of `classes`, since the set reads those values as `to` (`compare_gateway_policies`)."""
+    return _walk_witness(old, new, reading_domain, moved)[0]
 
 
 def compare_ppt(active: bytes, staged: bytes) -> str:

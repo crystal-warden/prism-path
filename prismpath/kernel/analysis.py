@@ -237,17 +237,17 @@ def _sccs(graph) -> List[set]:
             edges = graph.nodes[node_name].edges
             descended = False
             while edge_pos < len(edges):
-                target = edges[edge_pos][0]
+                edge_node = edges[edge_pos][0]
                 edge_pos += 1
-                if target not in graph.nodes:
+                if edge_node not in graph.nodes:
                     continue
-                if target not in index:
+                if edge_node not in index:
                     work[-1] = (node_name, edge_pos)
-                    work.append((target, 0))
+                    work.append((edge_node, 0))
                     descended = True
                     break
-                if onstack.get(target):
-                    low[node_name] = min(low[node_name], index[target])
+                if onstack.get(edge_node):
+                    low[node_name] = min(low[node_name], index[edge_node])
             if descended:
                 continue
             work.pop()
@@ -282,10 +282,10 @@ def _check_structure(graph) -> List[Finding]:
         out.append(Finding("error", "undefined-start", None,
                            f"start node '{graph.start}' is not defined"))
     for name, node_obj in graph.nodes.items():
-        for target, condition in node_obj.edges:
-            if target not in graph.nodes:
+        for edge_node, condition in node_obj.edges:
+            if edge_node not in graph.nodes:
                 out.append(Finding("error", "undefined-target", name,
-                                   f"edge -> '{target}' points at an undefined node"))
+                                   f"edge -> '{edge_node}' points at an undefined node"))
             for problem in predicates.check_predicate(condition):
                 out.append(Finding("error", "unsafe-predicate", name, problem))
     return out
@@ -312,8 +312,8 @@ def _check_stuck(graph) -> List[Finding]:
     for name, node_obj in graph.nodes.items():
         if node_obj.terminal:
             continue
-        det = [(target, condition) for target, condition in node_obj.edges if predicates.is_deterministic(condition)]
-        sem = [(target, condition) for target, condition in node_obj.edges if predicates.is_semantic(condition)]
+        det = [(edge_node, condition) for edge_node, condition in node_obj.edges if predicates.is_deterministic(condition)]
+        sem = [(edge_node, condition) for edge_node, condition in node_obj.edges if predicates.is_semantic(condition)]
         if sem or not det:
             continue  # a semantic edge always routes; a no-edge node is terminal
         if any(_is_always_true(condition) for _, condition in det):
@@ -334,11 +334,11 @@ def _check_shadowing(graph) -> List[Finding]:
     deterministic edge makes every later deterministic edge - and ALL semantic edges - dead."""
     out: List[Finding] = []
     for name, node_obj in graph.nodes.items():
-        det = [(earlier, target, condition) for earlier, (target, condition) in enumerate(node_obj.edges) if predicates.is_deterministic(condition)]
+        det = [(earlier, edge_node, condition) for earlier, (edge_node, condition) in enumerate(node_obj.edges) if predicates.is_deterministic(condition)]
         first_true = next((earlier for (earlier, _target, condition) in det if _is_always_true(condition)), None)
         if first_true is None:
             continue
-        for later, (target, condition) in enumerate(node_obj.edges):
+        for later, (edge_node, condition) in enumerate(node_obj.edges):
             if later == first_true:
                 continue
             # error/event edges route on their OWN tiers (a raise / a delivered event), so a
@@ -349,11 +349,11 @@ def _check_shadowing(graph) -> List[Finding]:
             is_det = predicates.is_deterministic(condition)
             if is_det and later > first_true:
                 out.append(Finding("warning", "shadowed-edge", name,
-                                   f"edge -> '{target}' is unreachable: an earlier catch-all edge "
+                                   f"edge -> '{edge_node}' is unreachable: an earlier catch-all edge "
                                    f"always matches first"))
             elif not is_det:
                 out.append(Finding("warning", "shadowed-edge", name,
-                                   f"semantic edge -> '{target}' is unreachable: a deterministic "
+                                   f"semantic edge -> '{edge_node}' is unreachable: a deterministic "
                                    f"catch-all on this node always matches first"))
     return out
 
@@ -365,14 +365,14 @@ def _check_error_shadowing(graph) -> List[Finding]:
     first-match hazard as a deterministic catch-all, in the error tier."""
     out: List[Finding] = []
     for name, node_obj in graph.nodes.items():
-        err = [(earlier, target, condition) for earlier, (target, condition) in enumerate(node_obj.edges) if predicates.is_error(condition)]
+        err = [(earlier, edge_node, condition) for earlier, (edge_node, condition) in enumerate(node_obj.edges) if predicates.is_error(condition)]
         first_bare = next((earlier for (earlier, _target, condition) in err if not predicates.error_expr(condition)), None)
         if first_bare is None:
             continue
-        for later, target, condition in err:
+        for later, edge_node, condition in err:
             if later > first_bare:
                 out.append(Finding("warning", "shadowed-error-edge", name,
-                                   f"error edge -> '{target}' is unreachable: an earlier unconditional "
+                                   f"error edge -> '{edge_node}' is unreachable: an earlier unconditional "
                                    f"`on error` always matches first - order `on error when …` edges "
                                    f"before the bare `on error` catch-all"))
     return out
@@ -386,16 +386,16 @@ def _check_event_shadowing(graph) -> List[Finding]:
     out: List[Finding] = []
     for name, node_obj in graph.nodes.items():
         seen: Dict[str, str] = {}
-        for target, condition in node_obj.edges:
+        for edge_node, condition in node_obj.edges:
             if not predicates.is_event(condition):
                 continue
             ev = predicates.event_name(condition)
             if ev in seen:
                 out.append(Finding("warning", "shadowed-event-edge", name,
-                                   f"event edge -> '{target}' is unreachable: an earlier edge on this "
+                                   f"event edge -> '{edge_node}' is unreachable: an earlier edge on this "
                                    f"node already awaits '{ev}' (first-match-wins)"))
             else:
-                seen[ev] = target
+                seen[ev] = edge_node
     return out
 
 
@@ -419,10 +419,10 @@ def _check_cycles(graph) -> List[Finding]:
 def _check_dead_and_dup(graph) -> List[Finding]:
     out: List[Finding] = []
     for name, node_obj in graph.nodes.items():
-        for target, condition in node_obj.edges:
+        for edge_node, condition in node_obj.edges:
             if _is_always_false(condition):
                 out.append(Finding("warning", "always-false-edge", name,
-                                   f"edge -> '{target}' has a condition that is always false "
+                                   f"edge -> '{edge_node}' has a condition that is always false "
                                    f"(dead edge): {condition!r}"))
         sem = [condition for _target, condition in node_obj.edges if predicates.is_semantic(condition)]
         seen = set()
@@ -559,11 +559,11 @@ def _check_field_only(graph) -> List[Finding]:
     for name, node in graph.nodes.items():
         if "field_only" not in node.annotations:
             continue
-        for target, condition in node.edges:
+        for edge_node, condition in node.edges:
             if predicates.is_semantic(condition):
                 out.append(Finding("error", "field-only-violation", name,
                                    f"`@field_only` node routes on RAW TEXT via a semantic edge -> "
-                                   f"{target!r} ({condition!r}); field-only nodes may route only on declared "
+                                   f"{edge_node!r} ({condition!r}); field-only nodes may route only on declared "
                                    f"structured fields (`when`/error/event edges)"))
         if contract.declared_emits(node) is None:
             out.append(Finding("error", "field-only-violation", name,
@@ -633,7 +633,7 @@ def _check_spiral_profile(graph) -> List[Finding]:
         return []
     out: List[Finding] = []
     for name, node_obj in graph.nodes.items():
-        det = [(target, condition) for target, condition in node_obj.edges if predicates.is_deterministic(condition)]
+        det = [(edge_node, condition) for edge_node, condition in node_obj.edges if predicates.is_deterministic(condition)]
         if not det:
             continue                                     # terminal or host-tier node: nothing packed
         baselines = [index for index, (_target, condition) in enumerate(det) if _is_always_true(condition)]
@@ -867,10 +867,10 @@ def portability(graph) -> List[Finding]:
         node_obj = graph.nodes.get(name)
         if node_obj is None:
             continue
-        for target, condition in node_obj.edges:
+        for edge_node, condition in node_obj.edges:
             if predicates.is_semantic(condition):
                 out.append(Finding("warning", "not-portable-edge", name,
-                                   f"semantic edge -> {target!r} ({condition!r}) needs the embedding/LLM tier; "
+                                   f"semantic edge -> {edge_node!r} ({condition!r}) needs the embedding/LLM tier; "
                                    f"rewrite as a `when <field …>` predicate (see @emits/@field_only) "
                                    f"to keep the flow in the ML-free portable subset"))
     return out
@@ -931,9 +931,9 @@ def portability_tier(graph, flow_path, files=None) -> dict:
         node_obj = graph.nodes.get(name)
         if node_obj is None:
             continue
-        for target, condition in node_obj.edges:
+        for edge_node, condition in node_obj.edges:
             if predicates.is_semantic(condition):
-                semantic.append((name, target, condition))
+                semantic.append((name, edge_node, condition))
     lm_all, _lm_bad = level_m.flow_level_m(graph)
     if not semantic:
         return {"tier": "P0", "semantic_edges": [], "unlocked": [], "lock": None,

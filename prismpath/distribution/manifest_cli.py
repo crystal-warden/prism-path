@@ -49,10 +49,10 @@ def add_parser(actions) -> None:
 MAX_FILE = 16 * 1024 * 1024        # the most a side file may hold; a larger one is a finding, not a read
 
 
-def _point_findings(image, points):
+def _information_point_findings(image, information_points):
     """What is wrong with the evidence fields of an image, given the information points the manifest names."""
     from prismpath.agent import target
-    return target.evidence_findings(image, points)
+    return target.evidence_findings(image, information_points)
 
 
 def _reader(directory: str):
@@ -162,7 +162,7 @@ def examine(path: str, pubs: List[str], *, revoked: Optional[str] = None, state_
             return Examined(None, [policy_manifest.check_signature_only(signature)], None, None)
         raise Unreadable(error.lines()) from None
     found, release = policy_manifest.verify(manifest, signature, _reader(os.path.dirname(os.path.abspath(path))),
-                                            known_targets=sealable_targets(), now=now, point_findings=_point_findings)
+                                            known_targets=sealable_targets(), now=now, information_point_findings=_information_point_findings)
     return Examined(manifest, found, release, signed)
 
 

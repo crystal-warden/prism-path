@@ -35,7 +35,7 @@ def prove_level_m(req: ProveLevelMReq):
 
 @router.post("/reach")
 def prove_reach(req: ProveReachReq):
-    """Bounded reachability for each target node under an optional assumption. Verdicts are
+    """Bounded reachability for each node asked about under an optional assumption. Verdicts are
     yes | may | no; `results` carries the witness path so the command center can paint it."""
     from prismpath.kernel import model_check
     graph = _graph(req.flow)

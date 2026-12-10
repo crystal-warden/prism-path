@@ -151,6 +151,16 @@ def _packing(value: Any) -> bool:
             and _string(1, 32)(value["profile"]) and is_hex64(value["sidecar_sha256"]))
 
 
+PURPOSES = frozenset({"safe", "recover"})
+
+
+def _purpose(value: Any) -> bool:
+    """Every action floor rule maps to safe or recover."""
+    return (isinstance(value, dict)
+            and all(isinstance(rule_key, str) and bool(rule_key) and word in PURPOSES
+                    for rule_key, word in value.items()))
+
+
 def _rate(value: Any) -> bool:
     """AF8, OP4: `allows` in each `window` of seconds."""
     return (isinstance(value, dict) and set(value) == {"allows", "window"} and is_int(value["allows"], 1, 65535)
@@ -172,6 +182,7 @@ FORMS: Dict[str, Callable[[Any], bool]] = {
     "answer_rate": _rate,
     "command": lambda value: is_int(value, 0, 255),
     "layout": lambda value: is_hex64(value),
+    "purpose": _purpose,
     "pair_seq": lambda value: is_int(value, 1, MAX_SEQ),
     "pair_release": lambda value: is_hex64(value),
     "manifest_sha256": lambda value: is_hex64(value),
@@ -397,7 +408,7 @@ def read_zones(body: bytes) -> dict:
     sorted, without repeats, at most 10,000 names of 1 to 512 characters, none of them a path. Format
     `prismpath.dist-zones/2` also holds `contracts`, the contract the owner signs beside the names: an object with an
     integer `format` and `statements`, a list of 1 to 64 objects each with a `statement` name and its arguments,
-    which the zone point reads (prismpath/information/contracts.py). Format /1 is still read, with no contract.
+    which the zone information point reads (prismpath/information/contracts.py). Format /1 is still read, with no contract.
     `Refused` with `dist:bad-format` otherwise. Where the names are looked up is the home's own setting (section 3)."""
     doc = load_canonical(body, f"{ZONES_FORMAT} body")
     if isinstance(doc, dict) and doc.get("format") == ZONES_FORMAT_2:
@@ -529,7 +540,7 @@ INSTALL_SETS = frozenset({"install.floor", "install.fallback", "install.ceiling"
 INSTALL_CHANGE = "install.change"                   # IS14: an install change statement, signed by the install keys
 INSTALL_ARTIFACTS = INSTALL_SETS | {"install.trust", INSTALL_CHANGE}
 POLICY_LIST, NONE = "policy.list", "none"           # CL1: the list of a ceiling; IS1: the empty set
-FLOOR_META = frozenset({"rate", "answer_rate", "command", "layout"})   # AF8, OP4, AF9, AF10: on an action floor only
+FLOOR_META = frozenset({"rate", "answer_rate", "command", "layout", "purpose"})
 PAIR_META = frozenset({"pair_seq", "pair_release"})  # IS16: on the action floor and the ceiling of a bound pair
 PAIR_SETS = frozenset({"install.floor", "install.ceiling"})
 READ_ALWAYS = frozenset({"as"}) | FLOOR_META | PAIR_META   # IS1: every reader reads these, the E9 scanners too

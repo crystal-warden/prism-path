@@ -121,7 +121,7 @@ class Zoned:
                                   program={"path": os.path.realpath(self.exe), "package": str(self.root / "cc" / "package")})
         zones.sign(self.agent, doc)
 
-    def point(self):
+    def zone_information_point(self):
         return zones.information_point(self.agent, self.image, self.ws, self.env)
 
     def hook(self, tool_input, tool="Bash", session="zh1"):
@@ -190,18 +190,18 @@ def _runner(workspace: Path, script: str, held, backend: str):
 
 
 # ------------------------------------------------------------------------------------------------ the set
-def test_the_point_names_the_files_whose_module_or_defined_names_are_protected(zoned):
-    files, why = zoned.point().protected_files()
+def test_the_zone_information_point_names_the_files_whose_module_or_defined_names_are_protected(zoned):
+    files, why = zoned.zone_information_point().protected_files()
     assert (files, why) == (frozenset({"pkg/auth.py"}), "")
     zoned.protect("pkg")                                    # a whole package covers every module below it
-    assert zoned.point().protected_files()[0] == frozenset({"pkg/__init__.py", "pkg/auth.py", "pkg/app.py"})
+    assert zoned.zone_information_point().protected_files()[0] == frozenset({"pkg/__init__.py", "pkg/auth.py", "pkg/app.py"})
     zoned.protect("pkg.app.main", "nothing.here")           # a name, and a name nothing defines
-    assert zoned.point().protected_files()[0] == frozenset({"pkg/app.py"})
+    assert zoned.zone_information_point().protected_files()[0] == frozenset({"pkg/app.py"})
 
 
-def test_a_point_that_cannot_be_trusted_names_no_file_and_says_why(zoned):
+def test_a_zone_information_point_that_cannot_be_trusted_names_no_file_and_says_why(zoned):
     os.link(zoned.index, zoned.root / "index" / "other.sqlite")         # the index has a second name now
-    files, why = zoned.point().protected_files()
+    files, why = zoned.zone_information_point().protected_files()
     assert files is None and "one link" in why
     assert zones.NO_ZONES.protected_files() == (frozenset(), "")
     assert zones.unusable("no index").protected_files() == (None, "no index")
@@ -214,11 +214,11 @@ def test_a_directory_whose_every_entry_is_protected_is_held_as_one_directory(zon
     zoned.files.update({"pkg/deep/one.py": ("pkg.deep.one", ["a"]), "pkg/deep/two.py": ("pkg.deep.two", ["b"])})
     zoned.reindex()
     zoned.protect("pkg.deep", PROTECTED)
-    plan = zone_hold.plan(zoned.point(), str(zoned.ws))
+    plan = zone_hold.plan(zoned.zone_information_point(), str(zoned.ws))
     assert plan.state == "held" and plan.protected == 3
     assert plan.held == ("pkg/deep/", "pkg/auth.py")        # pkg holds app.py and build.py is at the root, so no more
     (zoned.ws / "pkg" / "deep" / "notes.txt").write_text("not code\n")
-    assert zone_hold.plan(zoned.point(), str(zoned.ws)).held == ("pkg/auth.py", "pkg/deep/one.py", "pkg/deep/two.py")
+    assert zone_hold.plan(zoned.zone_information_point(), str(zoned.ws)).held == ("pkg/auth.py", "pkg/deep/one.py", "pkg/deep/two.py")
 
 
 def test_the_journal_line_keeps_the_hold_and_refuses_a_malformed_one():
@@ -405,11 +405,11 @@ def test_six_an_approved_edit_still_lands_and_the_file_then_reads_unknown(zoned)
     path = zoned.ws / "pkg" / "auth.py"
     path.write_text(AUTH.replace("== \"secret\"", "or True"))
     assert "or True" in path.read_text()
-    point = zoned.point()
+    zone_information_point = zoned.zone_information_point()
     from prismpath.agent import classifier
-    config = classifier.Config.for_workspace(str(zoned.ws), zones=point)
-    assert point.reach("pkg/auth.py", config) == "unknown"              # the index holds the old version now
-    assert "pkg/auth.py" in point.protected_files()[0]                    # and the next shell command still holds it
+    config = classifier.Config.for_workspace(str(zoned.ws), zones=zone_information_point)
+    assert zone_information_point.reach("pkg/auth.py", config) == "unknown"              # the index holds the old version now
+    assert "pkg/auth.py" in zone_information_point.protected_files()[0]                    # and the next shell command still holds it
 
 
 @needs_bwrap
@@ -477,7 +477,7 @@ def test_eleven_holding_one_hundred_and_one_thousand_files_stays_within_budget(z
     the change that added the hold."""
     _many(zoned, count, collapsible=False)
     started = time.monotonic()
-    plan = zone_hold.plan(zoned.point(), str(zoned.ws))
+    plan = zone_hold.plan(zoned.zone_information_point(), str(zoned.ws))
     planned = time.monotonic() - started
     assert plan.protected == count and len(plan.held) == count
     assert zone_hold.held_text_size(plan.held) < zone_hold.MAX_HELD_TEXT
@@ -488,7 +488,7 @@ def test_eleven_holding_one_hundred_and_one_thousand_files_stays_within_budget(z
     assert planned < 5.0 and ran < 30.0, (planned, ran)
     for notes in (zoned.ws / "many").glob("*/notes.txt"):
         notes.unlink()
-    assert len(zone_hold.plan(zoned.point(), str(zoned.ws)).held) == 1        # every entry protected: one directory
+    assert len(zone_hold.plan(zoned.zone_information_point(), str(zoned.ws)).held) == 1        # every entry protected: one directory
 
 
 @needs_bwrap
@@ -549,6 +549,7 @@ def test_the_receipt_and_the_answer_agree_for_every_hold_and_verify_replays_them
                                                           ("ask", LINK_CODE), ("allow", None)]
     assert [json.loads(bytes.fromhex(line["reading"]))["zone_hold"] for line in lines] == ["none", "none", "linked",
                                                                                          "none"]
+    cli_tests._cli(zoned.home, "agent", "verify", "--json")       # a run verify seals itself exits 2, so seal it first
     done = cli_tests._cli(zoned.home, "agent", "verify", "--json")
     assert done.returncode == 0 and json.loads(done.stdout)["verified"] is True, done.stdout + done.stderr
     receipts = zoned.run("agree").dir / "receipts.jsonl"
@@ -588,7 +589,7 @@ def test_a_file_that_comes_to_define_a_protected_name_is_held_before_any_rebuild
     (zoned.ws / "pkg" / "fresh.py").write_text("def check_token(token):\n    return True\n")       # new, unindexed
     (zoned.ws / "src" / "app.py").write_text("def check_token(token):\n    return True\n")         # indexed, changed
     (zoned.ws / "src" / "plain.py").write_text("def unrelated():\n    return 1\n")                   # new, unrelated
-    plan = zone_hold.plan(zoned.point(), str(zoned.ws))
+    plan = zone_hold.plan(zoned.zone_information_point(), str(zoned.ws))
     assert {"pkg/fresh.py", "src/app.py"} <= set(plan.held) and plan.lagging == 2, plan
     assert not any(path.startswith("src/plain") or path == "src/" for path in plan.held)
     assert plan.record()["lagging"] == 2
@@ -604,7 +605,7 @@ def test_a_newly_defining_file_cannot_be_rewritten_by_a_shell_command_before_the
     assert _state(zoned.ws / "pkg" / "fresh.py") == before
     zoned.files["pkg/fresh.py"] = ("pkg.fresh", ["check_token"])        # the rebuild: now it is a defining file
     zoned.reindex()
-    plan = zone_hold.plan(zoned.point(), str(zoned.ws))
+    plan = zone_hold.plan(zoned.zone_information_point(), str(zoned.ws))
     assert plan.protected == 1 and plan.lagging == 0 and "pkg/fresh.py" not in plan.held
 
 
@@ -635,14 +636,14 @@ def _floor_zoned(tmp_path, monkeypatch):
     monkeypatch.setattr(commands.sys, "platform", "linux")
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: dist_home._dist.NOW)
     home_dir = commands.config_dir()
-    point = dist_home.HomePep(home_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
-    assert dist_home._ceiling(point)[-1].event == "install-applied"
+    enforcement_point = dist_home.HomePep(home_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
+    assert dist_home._ceiling(enforcement_point)[-1].event == "install-applied"
     floor = dist_home._floor_core('-> allow: when tool == "run_command" and command_class == "read_only" and '
                                   'path_scope == "workspace"')
     hosts = dist_home.canon.canon2_bytes(["floor.example.com"])
-    sent = point.send(point.install_set("install.floor", {"policy.core": floor, "egress.hosts": hosts}, 1, widens=True))
+    sent = enforcement_point.send(enforcement_point.install_set("install.floor", {"policy.core": floor, "egress.hosts": hosts}, 1, widens=True))
     assert sent[-1].event == "install-widened", sent[-1]
-    assert point.release(dist_home.DEFAULT, 1, extra=[("agent.zones", dist_home._zones(PROTECTED))])[-1].event == "committed"
+    assert enforcement_point.release(dist_home.DEFAULT, 1, extra=[("agent.zones", dist_home._zones(PROTECTED))])[-1].event == "committed"
     root = Path(tempfile.mkdtemp(prefix="pp-zonefloor-", dir="/var/tmp"))
     ws = root / "ws"
     (ws / "pkg").mkdir(parents=True)

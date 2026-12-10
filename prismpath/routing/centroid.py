@@ -97,8 +97,8 @@ def record_condition(rec: dict, graphs: dict) -> Optional[str]:
     graph = graphs.get(rec.get("flow"))
     node = graph.nodes.get(rec.get("node")) if graph else None
     if node is not None:
-        for target, condition in node.edges:
-            if target == label:
+        for edge_node, condition in node.edges:
+            if edge_node == label:
                 return condition
     return None
 
@@ -112,8 +112,8 @@ def decision_items(records: List[dict], graphs: dict):
         node = graph.nodes.get(record.get("node")) if graph else None
         if node is None:
             continue
-        sem = [(target, condition) for target, condition in node.edges if predicates.is_semantic(condition)]
-        targets = [target for target, _ in sem]
+        sem = [(edge_node, condition) for edge_node, condition in node.edges if predicates.is_semantic(condition)]
+        targets = [edge_node for edge_node, _ in sem]
         if len(sem) >= 2 and record.get("label") in targets:
             items.append((record, sem, targets.index(record["label"])))
     return items

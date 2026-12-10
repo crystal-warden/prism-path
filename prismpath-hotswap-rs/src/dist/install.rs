@@ -179,6 +179,7 @@ pub struct InstallMeta {
     pub answer_rate: Option<Rate>,
     pub command: Option<i64>,
     pub layout: Option<Hex64>,
+    pub purpose: Option<BTreeMap<String, String>>,
     /// IS16: the `seq` and the release id of the other set of a bound pair, on an action floor and a ceiling only.
     pub pair: Option<(i64, Hex64)>,
 }
@@ -191,7 +192,7 @@ pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Err
         return Ok(Meta::None); // an install.trust; a set's statement without `as` is refused by the reader
     }
     let mut rest = Vec::new();
-    let (mut as_name, mut rate, mut answer_rate, mut command, mut layout) = (None, None, None, None, None);
+    let (mut as_name, mut rate, mut answer_rate, mut command, mut layout, mut purpose) = (None, None, None, None, None, None);
     let (mut pair_seq, mut pair_release) = (None, None);
     for (name, value) in members {
         match name.as_str() {
@@ -206,6 +207,13 @@ pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Err
                 command = Some(register);
             }
             "layout" if floor => layout = Some(codec::from_doc::<Hex64>(value)?),
+            "purpose" if floor => {
+                let map = codec::from_doc::<BTreeMap<String, String>>(value)?;
+                if map.is_empty() || map.iter().any(|(rule, word)| rule.is_empty() || !matches!(word.as_str(), "safe" | "recover")) {
+                    return Err(de::Error::custom("a floor purpose map names non-empty rules with safe or recover"));
+                }
+                purpose = Some(map);
+            }
             "pair_seq" if paired => {
                 let seq = codec::from_doc::<i64>(value)?;
                 if !(1..=MAX_SEQ).contains(&seq) {
@@ -228,7 +236,7 @@ pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Err
         AsName::Artifact(artifact) => (artifact.row().meta)(Doc::Obj(rest))?,
         AsName::PolicyList | AsName::None => codec::from_doc::<super::NoMeta>(Doc::Obj(rest)).map(|_| Meta::None)?,
     };
-    Ok(Meta::Install(Box::new(InstallMeta { as_name, inner, rate, answer_rate, command, layout, pair })))
+    Ok(Meta::Install(Box::new(InstallMeta { as_name, inner, rate, answer_rate, command, layout, purpose, pair })))
 }
 
 /// The install meta of an envelope of an install set's kind.
@@ -520,6 +528,17 @@ impl InstallSet {
         self.envelopes.values().next().and_then(install_meta).and_then(|meta| meta.answer_rate)
     }
 
+    /// Signed purpose word (`safe` or `recover`) for one action floor rule, if present in the set metadata.
+    pub fn purpose(&self, rule: &str) -> Option<&str> {
+        self.envelopes
+            .values()
+            .next()
+            .and_then(install_meta)
+            .and_then(|meta| meta.purpose.as_ref())
+            .and_then(|map| map.get(rule))
+            .map(String::as_str)
+    }
+
     /// AF9, AF10: the `layout` and the `command` register a table floor is read with.
     fn reading(&self) -> (Option<Hex64>, Option<i64>) {
         let meta = self.envelopes.values().next().and_then(install_meta);
@@ -578,6 +597,7 @@ pub struct Record {
     pub applied: [Option<Hex64>; 3],
     pub answers: u32,
     pub overrides: u32,
+    pub unable: u32,
     pub domain: Hex64,
 }
 
@@ -599,6 +619,8 @@ struct RecordDoc {
     threshold: i64,
     trust_id: MaybeHex64,
     trust_seq: i64,
+    #[serde(default)]
+    unable: u32,
 }
 
 
@@ -633,6 +655,7 @@ impl Record {
             applied: [None, None, None],
             answers: 0,
             overrides: 0,
+            unable: 0,
             domain,
         }
     }
@@ -666,6 +689,7 @@ impl Record {
             threshold: self.threshold,
             trust_id: MaybeHex64(self.trust_id.clone()),
             trust_seq: self.trust_seq,
+            unable: self.unable,
         }
     }
 
@@ -701,6 +725,7 @@ impl Record {
             applied: SetKind::ALL.map(|kind| doc.applied[&at(kind)].clone()),
             answers: doc.answers,
             overrides: doc.overrides,
+            unable: doc.unable,
             domain: doc.domain.clone(),
         };
         let named = SetKind::ALL.map(|kind| doc.sets[&at(kind)].clone());

@@ -720,6 +720,7 @@ prismpath/tests/_dist.py
 prismpath/tests/_explore.py
 prismpath/tests/_repo.py
 prismpath/tests/_sandbox_probes.py
+prismpath/tests/cause_literal_allow_list.txt
 prismpath/tests/distribution_open_cases.json
 prismpath/tests/fixtures/agent_old_starters/default-1b114af.core.json
 prismpath/tests/fixtures/agent_old_starters/default-2b73218.core.json
@@ -823,7 +824,9 @@ prismpath/tests/test_agent_decider.py
 prismpath/tests/test_agent_doctor.py
 prismpath/tests/test_agent_egress.py
 prismpath/tests/test_agent_fields.py
+prismpath/tests/test_agent_forged_outcomes.py
 prismpath/tests/test_agent_git_control_files.py
+prismpath/tests/test_agent_grep_glob_symlink.py
 prismpath/tests/test_agent_home_outside_workspace.py
 prismpath/tests/test_agent_hook_code_outside_workspace.py
 prismpath/tests/test_agent_launcher.py
@@ -838,6 +841,7 @@ prismpath/tests/test_agent_run.py
 prismpath/tests/test_agent_starters.py
 prismpath/tests/test_agent_target.py
 prismpath/tests/test_agent_tool_config_control.py
+prismpath/tests/test_agent_workspace_secret_limit.py
 prismpath/tests/test_analysis.py
 prismpath/tests/test_analysis_spawn.py
 prismpath/tests/test_audit_log.py
@@ -851,6 +855,8 @@ prismpath/tests/test_canon_nonfinite.py
 prismpath/tests/test_canonicalize.py
 prismpath/tests/test_capability_conformance.py
 prismpath/tests/test_cause_crosswalk.py
+prismpath/tests/test_cause_literals.py
+prismpath/tests/test_cause_numbers_in_go_and_ebpf.py
 prismpath/tests/test_cause_receipts.py
 prismpath/tests/test_causes.py
 prismpath/tests/test_causes_rs.py
@@ -967,6 +973,7 @@ prismpath/tests/test_guard_ledger.py
 prismpath/tests/test_guard_semantic.py
 prismpath/tests/test_hermes_swarm.py
 prismpath/tests/test_host_trace_corpus.py
+prismpath/tests/test_hotswap_audit_reasons.py
 prismpath/tests/test_import_layers.py
 prismpath/tests/test_information_facts.py
 prismpath/tests/test_information_port.py
@@ -1040,6 +1047,7 @@ prismpath/tests/test_queue.py
 prismpath/tests/test_queue_event.py
 prismpath/tests/test_reach_conformance.py
 prismpath/tests/test_read_only_runs.py
+prismpath/tests/test_reading_fields.py
 prismpath/tests/test_receipt_vectors.py
 prismpath/tests/test_refactor_golden.py
 prismpath/tests/test_regulatory_mapping.py
@@ -1055,6 +1063,7 @@ prismpath/tests/test_sandbox.py
 prismpath/tests/test_sandbox_adversary.py
 prismpath/tests/test_sandbox_envleak.py
 prismpath/tests/test_sandbox_exec.py
+prismpath/tests/test_sandbox_fd_inheritance.py
 prismpath/tests/test_sandbox_hook.py
 prismpath/tests/test_sandbox_net.py
 prismpath/tests/test_sandbox_port.py
@@ -1069,6 +1078,7 @@ prismpath/tests/test_swarm_exporter.py
 prismpath/tests/test_swarm_runner.py
 prismpath/tests/test_trail.py
 prismpath/tests/test_wait_event.py
+prismpath/tests/test_run_record_sound.py
 prismpath/tests/test_witness.py
 prismpath/tests/test_workflows_parse.py
 prismpath/tests/test_zone_contracts.py
@@ -1101,9 +1111,12 @@ tools/end_to_end.py
 tools/facet_across_policies.py
 tools/facet_model_tools.py
 tools/fixture_sync.py
+tools/gen_reading_fields.py
 tools/provenance.py
 tools/release_eligibility.py
 tools/release_policy.md
+tools/size_baseline.json
+tools/size_ratchet.py
 tools/tests/__init__.py
 tools/tests/test_acceptance_cleanup.py
 tools/tests/test_check_boundary.py
@@ -1112,4 +1125,6 @@ tools/tests/test_facet_model_tools.py
 tools/tests/test_fixture_sync.py
 tools/tests/test_provenance.py
 tools/tests/test_release_eligibility.py
+tools/tests/test_size_ratchet.py
 tools/tree.py
+prismpath/tests/test_test_shards.py

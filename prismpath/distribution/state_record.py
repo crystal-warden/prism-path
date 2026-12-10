@@ -22,14 +22,15 @@ VERSION = 1
 PAYLOAD_TYPE = "application/vnd.prismpath.dist-state"
 INVALID = "fleet:state-invalid"
 EVENTS = ("beat", "staged", "refused", "committed", "aborted", "trust-applied", "lapsed", "rolled-back",
-          "provisioned", "held", "fallback", "install-applied", "install-widened", "answered", "reconciling")
+          "provisioned", "held", "fallback", "install-applied", "install-widened", "answered", "reconciling",
+          "floor-unable")
 STATES = ("no-policy", "active", "locked", "reconciling")
 RECONCILING_ENTRY = 4                              # H10, H14: the extension type of the reconciling entry
 ENTRY_SIZE = 58
 OWED = {"beat": 0, "committed": 3, "lapsed": 6, "rolled-back": 7, "fallback": 10, "install-applied": 11,
         "install-widened": 12}                     # H14: what a transition owes, 0 for none
 STAGED_BIT, DEV_BUILD_BIT, HELD_BIT, FALLBACK_BIT = 0x80, 0x40, 0x20, 0x10
-INSTALL_ENTRY, INSTALL_SIZE = 3, 27                # H10: the install record of a PEP that holds install keys
+INSTALL_ENTRY, INSTALL_SIZE = 3, 31
 SUBJECTS = ("none", "install.floor", "install.fallback", "install.ceiling", "install.trust", "operator.answer")
 MAX_BODY, MAX_EXTENSIONS = 1024, 512
 SIGNATURE_SIZE = 64
@@ -40,35 +41,35 @@ assert _HEAD.size == 144
 
 _ENTRY = struct.Struct("<BB16s16sQ16s")
 assert _ENTRY.size == ENTRY_SIZE
-_INSTALL = struct.Struct("<16sHBII")
+_INSTALL = struct.Struct("<16sHBIII")
 assert _INSTALL.size == INSTALL_SIZE
 
 
 @dataclass(frozen=True)
 class InstallEntry:
-    """H10, type 3: the install id, the low 16 bits of the install trust sequence, the subject of the event (0 none,
-    1 action floor, 2 fallback policy, 3 ceiling, 4 install trust statement, 5 operator answer) and the cumulative
-    counts of floor answers and floor overrides, each stopping at 2^32 - 1."""
+    """Install extension entry carrying the install id, low 16 bits of install trust sequence, event subject,
+    and cumulative counts of floor answers, floor overrides, and floor unable cases, each saturating at 2^32 - 1."""
     install_id: bytes = b"\x00" * 16
     trust_seq: int = 0
     subject: str = "none"
     answers: int = 0
     overrides: int = 0
+    unable: int = 0
 
     def extension(self) -> bytes:
         top = 2 ** 32 - 1
         return struct.pack("<BH", INSTALL_ENTRY, INSTALL_SIZE) + _INSTALL.pack(
             bytes(self.install_id), self.trust_seq & 0xFFFF, SUBJECTS.index(self.subject), min(self.answers, top),
-            min(self.overrides, top))
+            min(self.overrides, top), min(self.unable, top))
 
     @classmethod
     def from_bytes(cls, raw: bytes) -> "InstallEntry":
         if len(raw) != INSTALL_SIZE:
             raise Refused(INVALID, f"an install entry of {len(raw)} bytes")
-        install_id, trust_seq, subject, answers, overrides = _INSTALL.unpack(bytes(raw))
+        install_id, trust_seq, subject, answers, overrides, unable = _INSTALL.unpack(bytes(raw))
         if subject >= len(SUBJECTS):
             raise Refused(INVALID, "an install entry whose subject does not read")
-        return cls(install_id, trust_seq, SUBJECTS[subject], answers, overrides)
+        return cls(install_id, trust_seq, SUBJECTS[subject], answers, overrides, unable)
 
 
 @dataclass(frozen=True)

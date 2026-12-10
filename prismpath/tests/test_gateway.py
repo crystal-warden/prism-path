@@ -319,6 +319,7 @@ def test_every_decision_is_a_receipt_and_the_run_verifies(gw, home, upstream):
     assert len(rows) == 4
     assert len(upstream.seen) == 2
     out = open(os.devnull, "w")
+    assert gcli.verify(home, False, out=out) == 2          # the run was open: verify sealed it now
     assert gcli.verify(home, False, out=out) == 0
     report = []
 

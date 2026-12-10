@@ -3623,6 +3623,27 @@
     "none": "An internal resident-state or enforcement-point lifecycle transition recorded for visibility and fail-closed handling, not an enforcement of an SP 800-53 control."
    }
   },
+  "171": {
+   "name": "dist:floor-unable",
+   "class": "state",
+   "kind": "internal",
+   "owasp_asi": {
+    "ids": [],
+    "none": "A matched action floor rule that could not answer while the decision stayed fail closed. It records a floor availability state for visibility, not a weakness or an attack."
+   },
+   "mitre_atlas": {
+    "ids": [],
+    "none": "A matched action floor rule that could not answer while the decision stayed fail closed. It records a floor availability state for visibility, not a weakness or an attack."
+   },
+   "cwe": {
+    "ids": [],
+    "none": "A matched action floor rule that could not answer while the decision stayed fail closed. It records a floor availability state for visibility, not a weakness or an attack."
+   },
+   "nist_800_53_r5": {
+    "ids": [],
+    "none": "An internal enforcement point state transition recording that an action floor rule matched and could not answer, not an enforcement of an SP 800-53 control."
+   }
+  },
   "173": {
    "name": "dist:bounds-missing",
    "class": "state",

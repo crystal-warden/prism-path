@@ -13,10 +13,10 @@ release has not ended. A copy that does not verify refuses every call, as an att
 What the terms are (`Terms`), and who holds each.
 
   points                 `policy.points`: the information points the image is built with. They must be exactly the
-                         points whose evidence fields the image declares (`implied_points`), so the policy every reader
+                         information points whose evidence fields the image declares (`implied_information_points`), so the policy every reader
                          builds from the image alone (`policy`) is the one the manifest names
-  cc_required_certainty  the Context Cloud point's requirements, which every caller of `zones.information_point` builds
-  cc_engine_agreement    the point with, the hook's point and the action floor's alike
+  cc_required_certainty  the Context Cloud information point's requirements, which every caller of `zones.information_point` builds
+  cc_engine_agreement    the information point with, the hook's point and the action floor's alike
   cc_protected           names protected beside the zone file's; the set in force is the union of every signed list
   zones, egress_hosts    the side files: the zone file's protected names join the union, and the host list is what
                          `agent run` allows beside the model API (`--allow-host` then adds hosts the policy does not cover)
@@ -27,10 +27,10 @@ Every other value key (`timeout_s`, `shell_many`, `toolchain_dirs`, `ro_mounts`,
 `cc_index`, `cc_freshness_s`) is held by no reader of an agent home yet, and `init` refuses it, as the sealing tool
 does, so a signed key never reads as enforced and is not.
 
-A release a home follows carries its terms in its artifacts: the points in `policy.core` itself (`implied_points`), the
+A release a home follows carries its terms in its artifacts: the information points in `policy.core` itself (`implied_information_points`), the
 protected names in `agent.zones`, the hosts in `egress.hosts`. The Context Cloud requirements have no artifact yet, so
 the sealing tool carries them only at the values every agent PEP runs (`likely` and 1), and a release can therefore
-never loosen them. A home that follows a stream runs `DEFAULT` with the points its image implies.
+never loosen them. A home that follows a stream runs `DEFAULT` with the information points its image implies.
 
 A requirement stricter than the default moves `zone_reach` from `protected` to `unknown`, which narrows only a policy
 that decides `unknown` no more permissively than `protected` (`zone_dominance`); `init` refuses one that does not.
@@ -61,7 +61,7 @@ class ManifestHomeError(Exception):
 @dataclass(frozen=True)
 class Terms:
     """The terms an agent home runs under beside its image. The defaults are what a home with no manifest runs."""
-    points: Tuple[str, ...] = ()
+    information_points: Tuple[str, ...] = ()
     required_certainty: str = DEFAULT_CERTAINTY
     engine_agreement: int = DEFAULT_AGREEMENT
     protected: Tuple[str, ...] = ()               # cc_protected and the manifest's zone file's names, sorted
@@ -76,9 +76,9 @@ DEFAULT = Terms()
 
 
 # ---------------------------------------------------------------------------------------------- the image's points
-def implied_points(image: bytes) -> Tuple[str, ...]:
+def implied_information_points(image: bytes) -> Tuple[str, ...]:
     """The information points whose evidence fields `image` declares, sorted. A field that is neither the classifier's
-    nor a point's names no point here; the image's own checks refuse it."""
+    nor an information point's names no information point here; the image's own checks refuse it."""
     from prismpath.agent import fields as agent_fields
     from prismpath.kernel import canon2
     declared = canon2.loads(_bare(image))["fields"]
@@ -88,20 +88,20 @@ def implied_points(image: bytes) -> Tuple[str, ...]:
         return ()                                   # every starter: nothing of the catalog is imported
     from prismpath.information import catalog
     evidence = catalog.evidence_fields()
-    return tuple(sorted({evidence[name].point for name in unknown if name in evidence}))
+    return tuple(sorted({evidence[name].information_point for name in unknown if name in evidence}))
 
 
-def governed(image: bytes, points: Tuple[str, ...]):
+def governed(image: bytes, information_points: Tuple[str, ...]):
     """`agent.policy.Policy(image, points)`, refused (ValueError) when a bound evidence field's weaker value is
     decided more permissively than a stronger value (`target.dominance`), so a reader that builds a release's policy
     from its image alone holds the check the compiler and the sealing tool hold."""
     from prismpath.agent import target
     from prismpath.agent.policy import Policy
     from prismpath.information import catalog
-    loaded = Policy(image, points)
-    if points:
+    loaded = Policy(image, information_points)
+    if information_points:
         bound = {name: one for name, one in catalog.evidence_fields().items()
-                 if name in loaded.doc["fields"] and one.point in points}
+                 if name in loaded.doc["fields"] and one.information_point in information_points}
         found = target.dominance(loaded, bound)
         if found:
             raise ValueError(f"the policy's rules over {found[0][0]} fail closed only as allows: {found[0][1]}")
@@ -109,23 +109,23 @@ def governed(image: bytes, points: Tuple[str, ...]):
 
 
 def policy(image: bytes):
-    """The policy an agent home decides with: the image built with the points it implies (`implied_points`), which is
+    """The policy an agent home decides with: the image built with the information points it implies (`implied_information_points`), which is
     `agent.policy.Policy(image)` for every image that declares no evidence field."""
-    points = implied_points(image)
-    if not points:
+    information_points = implied_information_points(image)
+    if not information_points:
         from prismpath.agent.policy import Policy
         return Policy(image)
-    return governed(image, points)
+    return governed(image, information_points)
 
 
-def zone_dominance(image: bytes, points: Tuple[str, ...] = ()) -> List[str]:
+def zone_dominance(image: bytes, information_points: Tuple[str, ...] = ()) -> List[str]:
     """Why a stricter Context Cloud requirement would widen this policy, or []: a requirement only moves `zone_reach`
     from `protected` to `unknown`, so `unknown` must be decided no more permissively than `protected` at every reading
     (refuse < escalate < allow). Searched as the dominance check searches (`target.counterexample`), with the reference
     decision confirming what it finds; a policy the search cannot read is refused, the cautious answer."""
     from prismpath.agent import target
     from prismpath.agent.policy import Policy
-    loaded = Policy(image, points)
+    loaded = Policy(image, information_points)
     if "zone_reach" not in loaded.doc["fields"]:
         return []
     found = target.counterexample(loaded, "zone_reach", "unknown", "protected",
@@ -158,7 +158,7 @@ def terms_of(manifest, files: Dict[str, bytes], image: bytes) -> Terms:
     protected = set(manifest.get("cc_protected", ()))
     if "zones" in files:
         protected |= set(_zone_names(files["zones"]))
-    return Terms(points=tuple(sorted(manifest.get("points", ()))),
+    return Terms(information_points=tuple(sorted(manifest.get("points", ()))),
                  required_certainty=manifest.get("cc_required_certainty", DEFAULT_CERTAINTY),
                  engine_agreement=manifest.get("cc_engine_agreement", DEFAULT_AGREEMENT),
                  protected=tuple(sorted(protected)),
@@ -169,7 +169,7 @@ def terms_of(manifest, files: Dict[str, bytes], image: bytes) -> Terms:
 
 def refusals(manifest, files: Dict[str, bytes], image: bytes, *, held: Tuple[str, ...]) -> List[str]:
     """Why a manifest's terms cannot be held, given the value keys `held` a reader holds, in key order: a key held by
-    no reader, `policy.points` other than the points the image implies, and a Context Cloud requirement stricter than
+    no reader, `policy.points` other than the information points the image implies, and a Context Cloud requirement stricter than
     the default on a policy it would widen (`zone_dominance`)."""
     from prismpath.kernel import policy_manifest
     found: List[str] = []
@@ -179,7 +179,7 @@ def refusals(manifest, files: Dict[str, bytes], image: bytes, *, held: Tuple[str
     for key in policy_manifest.VALUE_KEYS:
         if key in manifest.values and key not in held:
             found.append(f"policy.{key}: no reader of an agent home holds this yet, so it is not recorded")
-    implied = implied_points(image)
+    implied = implied_information_points(image)
     named = tuple(sorted(manifest.get("points", ())))
     if named != implied:
         found.append(f"policy.points names {', '.join(named) or 'no point'} and the rules read the fields of "
@@ -204,7 +204,7 @@ def loosened(old: Terms, new: Terms) -> List[str]:
     """What `new` allows that `old` does not, by key: a weaker required certainty or fewer engines (a protected answer
     that read `unknown` reads `protected` again, which widens a policy that decides `protected` more permissively), a
     protected name dropped, a host added, a higher process limit or none where there was one, a local model route that
-    is new or another, other points. An empty list when `new` allows nothing more. `init` refuses a non empty list
+    is new or another, other information points. An empty list when `new` allows nothing more. `init` refuses a non empty list
     unless the owner names every key with `--accept-loosening`."""
     found = []
     if RANK.get(new.required_certainty, 1) < RANK.get(old.required_certainty, 1):
@@ -219,7 +219,7 @@ def loosened(old: Terms, new: Terms) -> List[str]:
         found.append("max_processes")             # a higher limit, or none, which is the launcher's 512
     if new.local_model is not None and new.local_model != old.local_model:
         found.append("local_model")
-    if set(new.points) != set(old.points):
+    if set(new.information_points) != set(old.information_points):
         found.append("points")
     return found
 
@@ -398,12 +398,12 @@ def attest(home: Path, image: bytes, manifest_sha256: str, generation: int) -> N
 
 def recorded(home: Path, image: bytes, now: Optional[int] = None) -> Terms:
     """The terms of a home that holds its authority key: `DEFAULT` when its attestation names no manifest, it holds no
-    copy, and its image implies no point; else the recorded copy verified again: it is the manifest the attestation
+    copy, and its image implies no information point; else the recorded copy verified again: it is the manifest the attestation
     names (`onion.home.attested_manifest`), its signature holds under the home's authority key, its seq is not below
     the home's floor for its stream, the image it names is `image`, every side file is its hash and the release is in
     force at `now`. ManifestHomeError otherwise: a copy that is missing, half written, put back from before or not
     named by the attestation never reads as the default terms. An image that reads an evidence field with no manifest
-    is refused too, since only a manifest may bind its point (Q9)."""
+    is refused too, since only a manifest may bind its information point (Q9)."""
     from prismpath.onion import home as onion_home
     witness = read_floor(home)                     # ManifestHomeError when it is there and does not verify
     if witness is not None and not (Path(home) / onion_home.ATTESTATION_FILE).is_file():
@@ -429,7 +429,7 @@ def recorded(home: Path, image: bytes, now: Optional[int] = None) -> Terms:
         if attested:
             raise ManifestHomeError("the home's attestation names a policy manifest and the home holds no copy of it; "
                                     "run `prismpath agent init --policy NAME.policy.md` again")
-        if implied_points(image):
+        if implied_information_points(image):
             raise ManifestHomeError("the recorded policy reads an evidence field and the home recorded no manifest that "
                                     "names its point; record it with `prismpath agent init --policy NAME.policy.md`")
         return DEFAULT
@@ -537,11 +537,11 @@ def unverified_terms(home: Path) -> Optional[Terms]:
 
 
 def terms(home: Path, image: bytes) -> Terms:
-    """The terms the home decides `image` under: a home that follows a stream runs `DEFAULT` with the points its image
+    """The terms the home decides `image` under: a home that follows a stream runs `DEFAULT` with the information points its image
     implies (its release carries the rest in its artifacts), a home that holds its key its recorded manifest's."""
     from prismpath.onion import home as onion_home
     if onion_home.is_distributed(home):
-        return Terms(points=implied_points(image))
+        return Terms(information_points=implied_information_points(image))
     return recorded(home, image)
 
 

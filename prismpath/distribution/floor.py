@@ -34,6 +34,7 @@ Files, beside the install record (IS10), each written whole and in both copies:
 from __future__ import annotations
 
 import functools
+import logging
 import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -43,6 +44,23 @@ from prismpath.distribution import kinds
 from prismpath.distribution.kinds import Refused, is_hex64, is_int
 
 BROAD, RATE, ALLOWED, UNBOUND = "dist:floor-broad", "dist:floor-rate", "dist:floor-allowed", "dist:answer-unbound"
+UNABLE = "dist:floor-unable"
+PURPOSES = kinds.PURPOSES
+UNABLE_INDEPENDENT_STALE = "independent_field_stale"
+UNABLE_RATE_SPENT = "rate_spent"
+UNABLE_SAVE_FAILED = "save_failed"
+UNABLE_ZONE_UNKNOWN = "zone_reach_unknown"
+UNABLE_RUNTIME_MISMATCH = "runtime_floor_mismatch"
+UNABLE_ESCALATION_UNANSWERED = "escalation_unanswered"
+UNABLE_REASONS = frozenset({
+    UNABLE_INDEPENDENT_STALE,
+    UNABLE_RATE_SPENT,
+    UNABLE_SAVE_FAILED,
+    UNABLE_ZONE_UNKNOWN,
+    UNABLE_RUNTIME_MISMATCH,
+    UNABLE_ESCALATION_UNANSWERED,
+})
+_FLOOR_LOGGER = logging.getLogger("prismpath.distribution.floor")
 LAYOUT_FORMAT = "prismpath.dist-layout/1"
 RATES_FORMAT = "prismpath.dist-rates/1"
 RECEIPT_FORMAT = "prismpath.dist-receipt/1"
@@ -448,6 +466,90 @@ def narrow(kind: str, named: str, body: bytes, meta: Mapping[str, Any], layout: 
     return BROAD
 
 
+def floor_rules(kind: str, named: str, body: bytes) -> Tuple[str, ...]:
+    """Canonical rule keys of one action floor artifact, matching the rule keys used for rate counting and receipts."""
+    if named == "egress.hosts":
+        return tuple(f"egress.hosts:{host}" for host in kinds.read("egress.hosts", body))
+    if named == "net.dests" and kind == "xdp":
+        table = kinds.load_canonical(body, "net.dests")
+        if not isinstance(table, dict):
+            return ()
+        return tuple(f"net.dests:{host}" for name, hosts in sorted(table.items())
+                     if name != "format" and isinstance(hosts, dict) for host in sorted(hosts))
+    if named == "policy.core":
+        doc = _core_doc(body)
+        return tuple(f"policy.core:{index}" for index, rule in enumerate(doc["rules"])
+                     if _target(rule) in (ALLOW, ESCALATE))
+    if named == "cfs.table":
+        from integrations.cfs.ground import table
+        doc = _core_doc(table.core_of(body))
+        return tuple(f"cfs.table:{index}" for index, rule in enumerate(doc["rules"])
+                     if _target(rule) in (ALLOW, ESCALATE))
+    if named == "policy.ppt":
+        parsed = read_table(body)
+        return tuple(f"policy.ppt:{index}" for index in range(len(parsed.edges)))
+    return ()
+
+
+def default_purposes(kind: str, bodies: Mapping[str, bytes], word: str = "safe") -> Dict[str, str]:
+    """Map every deciding rule across the floor bodies to one purpose word."""
+    if word not in PURPOSES:
+        raise Refused(kinds.BAD_FORMAT, "a floor rule purpose must be safe or recover")
+    mapping: Dict[str, str] = {}
+    for named, body in sorted(bodies.items()):
+        if named == kinds.NONE:
+            continue
+        for rule_key in floor_rules(kind, named, body):
+            mapping[rule_key] = word
+    return mapping
+
+
+def purpose_problem(kind: str, named: str, body: bytes, meta: Mapping[str, Any]) -> Optional[str]:
+    """Refuse an action floor artifact whose deciding rule has no signed purpose of safe or recover."""
+    rules = floor_rules(kind, named, body)
+    if not rules:
+        return None
+    purposes = meta.get("purpose")
+    if not isinstance(purposes, dict):
+        return BROAD
+    for rule_key in rules:
+        if purposes.get(rule_key) not in PURPOSES:
+            return BROAD
+    return None
+
+
+def rule_purpose(meta: Mapping[str, Any], rule: Optional[str]) -> Optional[str]:
+    """Signed purpose word for one floor rule, or None when absent."""
+    if rule is None:
+        return None
+    purposes = meta.get("purpose")
+    if not isinstance(purposes, dict):
+        return None
+    word = purposes.get(rule)
+    return word if word in PURPOSES else None
+
+
+def requester_notice(reason: str, purpose: Optional[str]) -> Dict[str, Any]:
+    """Requester-visible summary of an unable floor rule, naming only the reason and the rule purpose."""
+    notice: Dict[str, Any] = {"cause": UNABLE, "reason": reason}
+    if purpose in PURPOSES:
+        notice["purpose"] = purpose
+    return notice
+
+
+def log_unable_warning(kind: str, reason: str, purpose: Optional[str]) -> None:
+    """Emit a local warning naming only the kind, purpose, and reason when an action floor rule is unable."""
+    purpose_text = purpose if purpose in PURPOSES else "unspecified"
+    message = f"prismpath action floor unable kind={kind} purpose={purpose_text} reason={reason}"
+    _FLOOR_LOGGER.warning(message)
+    if kind in ("host", "xdp"):
+        try:
+            import syslog
+            syslog.syslog(syslog.LOG_WARNING, message)
+        except Exception:  # noqa: BLE001 - local warning delivery must never block a fail-closed decision
+            pass
+
+
 def needs_answer_rate(kind: str, named: str, body: bytes, meta: Mapping[str, Any]) -> bool:
     """OP4: a floor that can escalate, on a kind with escalation, carries `answer_rate`. It can escalate when its
     policy holds a rule that escalates or when it has a `rate`, past which it escalates an override (AF8)."""
@@ -468,13 +570,15 @@ def needs_answer_rate(kind: str, named: str, body: bytes, meta: Mapping[str, Any
 @dataclass(frozen=True)
 class Answer:
     """What one set answers one request: `allow`, `escalate` or `refuse`, or None when it cannot read it, with the
-    cause, the rule that answered (the count key of AF8), the zone a floor rule overrode (AF1), and whether that rule
-    is one the floor may only allow, a host list's entry or a table's edge (AF2)."""
+    cause, the rule that answered (the count key of AF8), the zone a floor rule overrode (AF1), whether that rule
+    is one the floor may only allow, a host list's entry or a table's edge (AF2), and the unable reason when a
+    matched floor rule could not answer."""
     outcome: Optional[str]
     cause: Optional[str] = None
     rule: Optional[str] = None
     zone: Optional[str] = None
     allow_only: bool = False
+    unable_reason: Optional[str] = None
 
     def document(self, policy_sha256: Optional[str]) -> dict:
         if self.outcome is None:
@@ -483,6 +587,224 @@ class Answer:
 
 
 SILENT = Answer(None)
+
+
+def _decode_registers(regs: bytes) -> List[Tuple[int, int]]:
+    """Decode the 8-byte (type, value) register entries following the 4-byte node header."""
+    import struct
+    body = regs[4:]
+    count = len(body) // 8
+    return [struct.unpack_from("<ii", body, 8 * index) for index in range(count)]
+
+
+def _atom_holds(atom: Tuple[int, int, int, int], registers: Sequence[Tuple[int, int]]) -> bool:
+    """Evaluate one compiled table atom against decoded register pairs."""
+    from prismpath.kernel import ppt_compile as ppt
+    field_index, op_code, atom_type, atom_value = atom
+    reg_type, reg_value = registers[field_index] if field_index < len(registers) else (ppt.TY_NONE, 0)
+    left_num = reg_type in (ppt.TY_BOOL, ppt.TY_INT)
+    right_num = atom_type in (ppt.TY_BOOL, ppt.TY_INT)
+    if op_code in (ppt.OP_EQ, ppt.OP_NE):
+        if (left_num and right_num) or (reg_type == ppt.TY_STR and atom_type == ppt.TY_STR):
+            equal = reg_value == atom_value
+        else:
+            equal = reg_type == ppt.TY_NONE and atom_type == ppt.TY_NONE
+        return equal == (op_code == ppt.OP_EQ)
+    if op_code in (ppt.OP_LT, ppt.OP_LE, ppt.OP_GT, ppt.OP_GE) and left_num and right_num:
+        if op_code == ppt.OP_LT:
+            return reg_value < atom_value
+        if op_code == ppt.OP_LE:
+            return reg_value <= atom_value
+        if op_code == ppt.OP_GT:
+            return reg_value > atom_value
+        return reg_value >= atom_value
+    if op_code == ppt.OP_TRUTHY:
+        return reg_type != ppt.TY_NONE and reg_value != 0
+    return False
+
+
+def _tree_holds(tree: Any, atoms: Sequence[Tuple[int, int, int, int]],
+                registers: Sequence[Tuple[int, int]]) -> bool:
+    """Evaluate a reconstructed edge expression tree against decoded registers."""
+    tag = tree[0]
+    if tag == "atom":
+        return _atom_holds(atoms[tree[1]], registers)
+    if tag == "const":
+        return bool(tree[1])
+    if tag == "not":
+        return not _tree_holds(tree[1], atoms, registers)
+    if tag == "and":
+        return _tree_holds(tree[1], atoms, registers) and _tree_holds(tree[2], atoms, registers)
+    if tag == "or":
+        return _tree_holds(tree[1], atoms, registers) or _tree_holds(tree[2], atoms, registers)
+    return False
+
+
+def _table_edge_has_stale_independent(edge_tree: Any, atoms: Sequence[Tuple[int, int, int, int]],
+                                      by_register: Mapping[int, dict], ages: Mapping[Any, Any],
+                                      registers: Sequence[Tuple[int, int]]) -> bool:
+    """True when an edge tests an independent register whose reading is absent or stale."""
+    from prismpath.kernel import ppt_compile as ppt
+    for atom_index in _tree_atoms(edge_tree):
+        reg_index = atoms[atom_index][0]
+        field_info = by_register.get(reg_index)
+        if field_info is None or field_info["role"] != "independent":
+            continue
+        reg_type = registers[reg_index][0] if reg_index < len(registers) else ppt.TY_NONE
+        age = ages.get(reg_index)
+        if reg_type == ppt.TY_NONE or not isinstance(age, (int, float)) or age < 0 or age > field_info["stale"]:
+            return True
+    return False
+
+
+def _table_unable_edge(table: Table, regs: bytes, layout_doc: dict, ages: Mapping[Any, Any]) -> Optional[int]:
+    """Find the first floor table edge whose command equality and non-independent conjuncts hold while a tested
+    independent register is absent or stale."""
+    from prismpath.kernel import ppt_compile as ppt
+    registers = _decode_registers(regs)
+    by_register = _by(layout_doc, "register")
+    command_register = next(one["register"] for one in layout_doc["fields"] if one["role"] == "command")
+    independent_registers = {one["register"] for one in layout_doc["fields"] if one["role"] == "independent"}
+    for edge_index, (_target_node, edge_tree) in enumerate(table.edges):
+        conjuncts = _tree_conjuncts(edge_tree)
+        command_matched = False
+        other_conjuncts_hold = True
+        for conjunct in conjuncts:
+            tested_regs = {table.atoms[idx][0] for idx in _tree_atoms(conjunct)}
+            if conjunct[0] == "atom":
+                atom = table.atoms[conjunct[1]]
+                if atom[0] == command_register and atom[1] == ppt.OP_EQ and atom[2] == ppt.TY_INT:
+                    if _atom_holds(atom, registers):
+                        command_matched = True
+                        continue
+                    other_conjuncts_hold = False
+                    break
+            if tested_regs & independent_registers:
+                continue
+            if not _tree_holds(conjunct, table.atoms, registers):
+                other_conjuncts_hold = False
+                break
+        if command_matched and other_conjuncts_hold and _table_edge_has_stale_independent(
+                edge_tree, table.atoms, by_register, ages, registers):
+            return edge_index
+    return None
+
+
+def _core_unable_rule(kind: str, image: bytes, reading: Mapping[str, Any], name: str, *,
+                      layout: Optional[dict] = None, stale: frozenset = frozenset()) -> Optional[Tuple[str, str]]:
+    """Find the first deciding core floor rule whose action-field equality matched while unable because of a stale
+    independent field or an unknown zone reach."""
+    try:
+        doc = _core_doc(image)
+    except Refused:
+        return None
+    if kind == "cfs":
+        if not stale or layout is None:
+            return None
+        action_field = next(one["name"] for one in layout["fields"] if one["role"] == "command")
+        reason = UNABLE_INDEPENDENT_STALE
+        ignored_fields = set(stale)
+    elif kind == "agent":
+        if reading.get("zone_reach", "unknown") != "unknown":
+            return None
+        action_field = "tool"
+        reason = UNABLE_ZONE_UNKNOWN
+        ignored_fields = {"zone_reach", "zone_name"}
+    else:
+        return None
+    for index, rule in enumerate(doc["rules"]):
+        if _target(rule) not in (ALLOW, ESCALATE):
+            continue
+        when = rule.get("when")
+        conjuncts = _conjuncts(when)
+        equal = dict(one for one in (_equality(conjunct) for conjunct in conjuncts) if one is not None)
+        if action_field not in equal or action_field not in reading:
+            continue
+        expected_action = equal[action_field]
+        actual_action = reading[action_field]
+        if not (actual_action == expected_action and type(actual_action) is type(expected_action)):
+            continue
+        if kind == "cfs" and not (set(_fields(when)) & ignored_fields):
+            continue
+        non_ignored_hold = True
+        for conjunct in conjuncts:
+            if set(_fields(conjunct)) & ignored_fields:
+                continue
+            held = _hold(conjunct, reading)
+            if held is not True:
+                non_ignored_hold = False
+                break
+        if non_ignored_hold:
+            return f"{name}:{index}", reason
+    return None
+
+
+def matched_action_rule(kind: str, bodies: Mapping[str, bytes], request: Mapping[str, Any], *,
+                        layout: Optional[bytes] = None) -> Optional[str]:
+    """Return the first deciding floor rule whose action-field equality matches the request, or None."""
+    from prismpath.kernel import ppt_compile as ppt
+    if kind in ("host", "mesh"):
+        image = bodies.get("policy.ppt")
+        regs = request.get("regs")
+        if image is None or not isinstance(regs, (bytes, bytearray)) or layout is None:
+            return None
+        try:
+            layout_doc = read_layout(layout)
+            table = read_table(bytes(image))
+        except Refused:
+            return None
+        command_register = next(one["register"] for one in layout_doc["fields"] if one["role"] == "command")
+        registers = _decode_registers(bytes(regs))
+        for edge_index, (_target_node, edge_tree) in enumerate(table.edges):
+            for conjunct in _tree_conjuncts(edge_tree):
+                if conjunct[0] == "atom":
+                    atom = table.atoms[conjunct[1]]
+                    if atom[0] == command_register and atom[1] == ppt.OP_EQ and atom[2] == ppt.TY_INT:
+                        if _atom_holds(atom, registers):
+                            return f"policy.ppt:{edge_index}"
+        return None
+    if kind == "agent" and "host" in request:
+        hosts = bodies.get("egress.hosts")
+        host = request.get("host")
+        if hosts is not None and isinstance(host, str) and host in kinds.read("egress.hosts", bytes(hosts)):
+            return f"egress.hosts:{host}"
+        return None
+    reading = dict(request.get("reading") or {})
+    if kind == "gateway":
+        routes = bodies.get("gateway.routes")
+        path = request.get("path")
+        if routes is None or not isinstance(path, str):
+            return None
+        path_class = kinds.read("gateway.routes", bytes(routes)).classify(path)
+        if path_class in ("other", "unknown"):
+            return None
+        reading["path_class"] = path_class
+        image, name, action_field = bodies.get("policy.core"), "policy.core", "path_class"
+    elif kind == "cfs":
+        from integrations.cfs.ground import table
+        data = bodies.get("cfs.table")
+        if data is None or layout is None:
+            return None
+        layout_doc = read_layout(layout)
+        image, name = table.core_of(bytes(data)), "cfs.table"
+        action_field = next(one["name"] for one in layout_doc["fields"] if one["role"] == "command")
+    else:
+        image, name, action_field = bodies.get("policy.core"), "policy.core", ACTION.get(kind)
+    if image is None or action_field is None or action_field not in reading:
+        return None
+    try:
+        doc = _core_doc(bytes(image))
+    except Refused:
+        return None
+    actual = reading[action_field]
+    for index, rule in enumerate(doc["rules"]):
+        if _target(rule) not in (ALLOW, ESCALATE):
+            continue
+        equal = dict(one for one in (_equality(conjunct) for conjunct in _conjuncts(rule.get("when")))
+                     if one is not None)
+        if action_field in equal and actual == equal[action_field] and type(actual) is type(equal[action_field]):
+            return f"{name}:{index}"
+    return None
 
 
 @functools.lru_cache(maxsize=64)
@@ -598,16 +920,23 @@ def ask(kind: str, bodies: Mapping[str, bytes], request: Mapping[str, Any], *, f
         if image is None or not isinstance(regs, (bytes, bytearray)):
             return SILENT
         answer, edge = _table_answer(bytes(image), bytes(regs))
-        if floor and edge is not None and read is not None:
+        if floor and read is not None:
             table = read_table(bytes(image))
             ages = request.get("ages") or {}
             by_register = _by(read, "register")
-            for index in _tree_atoms(table.edges[edge][1]):
-                one = by_register.get(table.atoms[index][0])
-                if one is not None and one["role"] == "independent":
-                    age = ages.get(one["register"])
-                    if not isinstance(age, (int, float)) or age < 0 or age > one["stale"]:
-                        return SILENT
+            if edge is not None:
+                for index in _tree_atoms(table.edges[edge][1]):
+                    one = by_register.get(table.atoms[index][0])
+                    if one is not None and one["role"] == "independent":
+                        age = ages.get(one["register"])
+                        if not isinstance(age, (int, float)) or age < 0 or age > one["stale"]:
+                            return Answer(None, UNABLE, f"policy.ppt:{edge}", allow_only=True,
+                                          unable_reason=UNABLE_INDEPENDENT_STALE)
+            else:
+                unable_edge = _table_unable_edge(table, bytes(regs), read, ages)
+                if unable_edge is not None:
+                    return Answer(None, UNABLE, f"policy.ppt:{unable_edge}", allow_only=True,
+                                  unable_reason=UNABLE_INDEPENDENT_STALE)
         return answer
     if kind == "agent" and "host" in request:
         hosts = bodies.get("egress.hosts")
@@ -654,19 +983,27 @@ def ask(kind: str, bodies: Mapping[str, bytes], request: Mapping[str, Any], *, f
             if name in declared:
                 reading[name] = AGENT_LATER_FIELDS[name]
     answer, rule = _ask_core(bytes(image), reading, name)
-    if not floor or answer.outcome not in (ALLOW, ESCALATE):
+    if not floor:
+        return answer
+    if answer.outcome not in (ALLOW, ESCALATE):
+        unable_match = _core_unable_rule(
+            kind, bytes(image), reading, name, layout=read,
+            stale=frozenset(stale) if kind == "cfs" else frozenset())
+        if unable_match is not None:
+            rule_key, reason = unable_match
+            return Answer(None, UNABLE, rule_key, unable_reason=reason)
         return answer
     if rule is None:
         return SILENT                                  # the floor answers only by a rule it can name (AF8)
     tested = set(_fields(rule.get("when")))
     if kind == "cfs" and tested & stale:
-        return SILENT                                  # AF10
+        return Answer(None, UNABLE, answer.rule, unable_reason=UNABLE_INDEPENDENT_STALE)
     if kind == "agent":
         equal = dict(one for one in (_equality(conjunct) for conjunct in _conjuncts(rule.get("when"))) if one is not None)
         reach = reading.get("zone_reach", "unknown")     # an absent reading is not one that reaches nothing
         zone = None
         if reach == "unknown":
-            return SILENT
+            return Answer(None, UNABLE, answer.rule, unable_reason=UNABLE_ZONE_UNKNOWN)
         if reach == "protected":
             zone = equal.get("zone_name")
             if equal.get("zone_reach") != "protected" or not isinstance(zone, str) or not zone \
@@ -787,11 +1124,29 @@ class Book:
         self.save()
         return start, count + 1
 
-    def escalated(self, receipt_sha256: str, policy_sha256: str, now: int) -> None:
-        """OP3: an escalation by the action floor opens, the oldest of nine dropped."""
-        self.open = [one for one in self.open if not one["answered"]][-(MAX_OPEN - 1):] + [
-            {"answered": False, "at": now, "policy_sha256": policy_sha256, "receipt": receipt_sha256}]
+    def escalated(self, receipt_sha256: str, policy_sha256: str, now: int, *,
+                  rule: Optional[str] = None) -> None:
+        """Record an open floor escalation, dropping the oldest beyond the bound."""
+        entry = {"answered": False, "at": now, "policy_sha256": policy_sha256, "receipt": receipt_sha256}
+        if rule is not None:
+            entry["rule"] = rule
+        self.open = [one for one in self.open if not one["answered"]][-(MAX_OPEN - 1):] + [entry]
         self.save()
+
+    def expire_unanswered(self, now: int) -> List[dict]:
+        """Close open escalations older than the answer lifetime and return those newly closed."""
+        expired: List[dict] = []
+        for one in self.open:
+            if not one["answered"] and now - one["at"] > ANSWER_LIFE:
+                one["answered"] = True
+                one["expired"] = True
+                expired.append(dict(one))
+        if expired:
+            try:
+                self.save()
+            except OSError:
+                pass
+        return expired
 
     def find(self, receipt_sha256: str, policy_sha256: Optional[str], now: int) -> Optional[dict]:
         """OP2: the open escalation `receipt_sha256` names, made under the floor of `policy_sha256` the PEP still holds,
@@ -809,4 +1164,8 @@ class Book:
 
 
 __all__ = ["read_layout", "layout_body", "narrow", "narrow_core", "narrow_table", "needs_answer_rate", "ask",
-           "Answer", "SILENT", "read_answer", "answer_body", "receipt", "Book", "BROAD", "RATE", "ALLOWED", "UNBOUND"]
+           "Answer", "SILENT", "read_answer", "answer_body", "receipt", "Book", "BROAD", "RATE", "ALLOWED",
+           "UNBOUND", "UNABLE", "PURPOSES", "UNABLE_REASONS", "UNABLE_INDEPENDENT_STALE", "UNABLE_RATE_SPENT",
+           "UNABLE_SAVE_FAILED", "UNABLE_ZONE_UNKNOWN", "UNABLE_RUNTIME_MISMATCH", "UNABLE_ESCALATION_UNANSWERED",
+           "floor_rules", "default_purposes", "purpose_problem", "rule_purpose", "requester_notice",
+           "log_unable_warning", "matched_action_rule"]

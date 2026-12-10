@@ -4,7 +4,7 @@
 
 A control path is a file or directory whose content the agent harness reads as instructions or hooks, or that holds a
 fact the policy relies on: the zone index (`.contextcloud/` by default, named by the signed zone file, zones.py), which
-`discover` takes as `extra` and the hook reads off the zone information point's `control_paths`. The fixed ones are `.claude/`, `.mcp.json`, every CLAUDE.md, CLAUDE.local.md and AGENTS.md, `.git` when it is a file
+`discover` takes as `extra` and the hook reads off the zone information point's `control_paths`. The fixed ones are `.claude/`, `.mcp.json`, CLAUDE.md, CLAUDE.local.md and AGENTS.md at any depth (placeholders are created only at the workspace root, never for missing nested ones), `.git` when it is a file
 (a gitdir pointer), `.gitmodules`, the git control files and trees under `.git/`, `.git/worktrees/*/` and
 `.git/modules/*/` (`config`, `config.worktree`, `commondir`, `gitdir`, `objects/info/alternates`,
 `objects/info/http-alternates`, `shallow`, `hooks/`, `info/`, `branches/`, `remotes/`, `refs/replace/`), and workspace
@@ -404,7 +404,7 @@ def discover(workspace: Path, extra: Sequence[str] = ()) -> Found:
     bound_dirs = set(found.binds)
     for hit in classifier.walk_names(str(workspace)):
         path = Path(hit)
-        if path.parent != workspace and str(path.parent) not in bound_dirs:
+        if path.parent != workspace and not any(str(parent) in bound_dirs for parent in path.parents):
             bind(path)
     found.binds = list(dict.fromkeys(found.binds))
     gitdirs: List[Path] = []

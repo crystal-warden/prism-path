@@ -217,6 +217,7 @@ def workspace_rules(workspace: str, holes: Iterable[str]) -> List[Rule]:
     renamed. Everything below a directory with no hole is unrestricted. Links are skipped, so a link is never a way to
     a path that has no rule. A control file that does not exist yet can never be created, because its directory
     cannot take new entries."""
+    workspace = os.path.normpath(workspace)
     holes = {os.path.normpath(h) for h in holes}
     if not holes:
         return [Rule(workspace, ~0)]
@@ -350,7 +351,7 @@ def landlock_refusal(profile: Profile, workspace: Path) -> str:
 
 def _holes(workspace: Path, extra: Sequence[str] = ()) -> List[str]:
     """The paths below the workspace that must stay read only and that no read only mount protects: the control paths
-    (existing ones, and the root ones that are missing, which a script must not create) and `.toolchain`."""
+    (existing ones at any depth, and the root ones that are missing, which a script must not create) and `.toolchain`."""
     holes = [path for path in controls.discover(workspace, extra).binds
              if not (os.path.lexists(path) and controls.on_read_only_mount(path))]
     toolchain = Path(workspace) / ".toolchain"

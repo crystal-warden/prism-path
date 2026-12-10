@@ -49,12 +49,14 @@ from dataclasses import replace
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from prismpath.distribution import envelope as env
+from prismpath.distribution import floor as floors
 from prismpath.distribution import install, kinds, state_record, table_compare, widening
 from prismpath.distribution.kinds import Refused
 from prismpath.distribution.trust import read_anchor
 from prismpath.distribution.verify import InstallView, PepView, verify
 
-WIDENED, FALLBACK_FINDING = install.WIDENED, "dist:fallback"
+WIDENED, FALLBACK_FINDING, FLOOR_UNABLE = install.WIDENED, "dist:fallback", floors.UNABLE
+FLOOR_UNABLE_STILL_INTERVALS = 3
 PARTIAL_SET, HELD_SET, OFFERED_SET = "partial", "held", "offered"
 # F4: what a set does to the scope a PEP allows, as the controller computes it, the words a rollout uses (W9)
 WIDENING, CHANGE_NOT_LARGER = "widening", "change, not larger"
@@ -258,6 +260,11 @@ class InstallDesk:
                              reads_meta=True)
             if not verdict.ok:
                 raise Refused(verdict.cause, f"for the {anchor['target']} stream {anchor['stream']}")
+            if envelope.artifact == install.FLOOR and verdict.envelope.meta.get("as") != kinds.NONE:
+                purpose_cause = floors.purpose_problem(
+                    anchor["target"], verdict.envelope.meta["as"], bytes(body), verdict.envelope.meta)
+                if purpose_cause is not None:
+                    raise Refused(purpose_cause, "every action floor rule requires a signed purpose")
             if verdict.unchanged:
                 raise Refused("dist:trust-replay" if kind == install.TRUST else "dist:seq-replay", "already stored")
             checked += 1
@@ -835,10 +842,19 @@ class InstallDesk:
         if entry is None:
             return False
         member.last["install"] = {"install_id": bytes(entry.install_id).hex(), "trust_low": entry.trust_seq,
-                                  "subject": entry.subject, "answers": entry.answers, "overrides": entry.overrides}
+                                  "subject": entry.subject, "answers": entry.answers, "overrides": entry.overrides,
+                                  "unable": entry.unable}
         if record.event == "answered":
             member.answered.append({"counter": record.counter, "time": record.time, "cause": record.cause})
             del member.answered[:-16]
+        now = self.clock()
+        if record.event == "floor-unable" or entry.unable > member.floor_unable_count:
+            member.floor_unable_count = max(member.floor_unable_count, entry.unable)
+            member.floor_unable_moved_at = now
+            self._file(member, FLOOR_UNABLE, f"action floor unable count {member.floor_unable_count}")
+        elif FLOOR_UNABLE in member.findings and member.floor_unable_moved_at is not None:
+            if now - member.floor_unable_moved_at >= FLOOR_UNABLE_STILL_INTERVALS * self.interval:
+                self._clear(member, FLOOR_UNABLE)
         about = entry.subject not in ("none",)
         if member.install is not None and bytes(entry.install_id) == install_id_of(member.install):
             member.install_previous = None
@@ -848,7 +864,8 @@ class InstallDesk:
             self._file(member, WIDENED, f"applied a set that widens, install id {bytes(entry.install_id).hex()}")
             self._match_widened(member)
         self._pace_progress(member, record)                         # CL7
-        return about and record.event in ("refused", "staged", "install-applied", "install-widened", "answered")
+        return record.event == "floor-unable" or (
+            about and record.event in ("refused", "staged", "install-applied", "install-widened", "answered"))
 
     def _install_refused(self, member, subject: str, cause: str) -> None:
         previous, current = member.install_previous, member.install
@@ -919,6 +936,7 @@ class InstallDesk:
                 "previous": install_id_of(member.install_previous).hex() if member.install_previous else None,
                 "reported": reported.get("install_id"), "trust_seq": reported.get("trust_low"),
                 "floor_answers": reported.get("answers", 0), "floor_overrides": reported.get("overrides", 0),
+                "floor_unable": reported.get("unable", 0),
                 "answered": list(member.answered)}
 
 

@@ -10,9 +10,12 @@ a run directory, one per session id under a root the caller names (`RunStore`). 
     where `receipt` is exactly the `prismpath.core-receipt/1` that `evidence.EpisodeRun.record` writes. A line may
     carry extras beside them: `sandbox` (the profile hash and backend of an allowed shell call), `tool_use_id` (the
     id Claude Code gave the call), `grant` (the grant a gateway request presented), `routes_sha256` (the digest of
-    the gateway's route table) and `hosts_sha256` (the digest of the egress proxy's allowed host list). The journal check binds the
-    extras to their line (`Extras.valid` and the line's own canon/2 bytes), and the sealed root does not: it covers
-    only the receipts, so an extra is evidence of the journal and not of the signed root;
+    the gateway's route table), `hosts_sha256` (the digest of the egress proxy's allowed host list) and `enforcement_point` (the MCP
+    proxy, which holds an escalated call, names itself). The journal check binds the extras to their line
+    (`Extras.valid` and the line's own canon/2 bytes). The sealed root covers only the receipts, and the manifest
+    `run.json`, which the root statement binds by hash, names the journal's own hash (`journal_sha256`), so a seal puts
+    every extra under the signature and a journal that was changed after it fails verify. A run sealed before that
+    member existed has no such binding and says so;
   * `lock`: the lock file every operation takes exclusively (`fcntl.flock`);
   * `journal.prefix`: the validated-prefix record that keeps an append's cost independent of the run's length;
   * after a seal, the files `core_evidence.verify` reads, in the layout of `prismpath.ledgers.evidence`:
@@ -97,6 +100,8 @@ PREFIX = "journal.prefix"
 IMAGE = "image.bin"
 OBSERVATIONS = "observations.jsonl"
 OUTCOMES = "outcomes.jsonl"
+JOURNAL_MEMBER = "journal_sha256"      # the one member `run.json` gains at the seal: the journal's hash
+WITNESS_PIN = "witness.pub"            # the witness's raw public key a home pins, beside its instance key
 OUTCOME_FORMAT = "prismpath.outcome/1"
 MAX_UNBOUND_OUTCOMES = 256
 MAX_TOOL_NAME = 128
@@ -118,6 +123,9 @@ _HEX64 = re.compile(r"[0-9a-f]{64}")
 # Digests of a launcher or server argument that is not part of the signed policy: the gateway's route table
 # (`routes_sha256`) and the egress proxy's allowed host list (`hosts_sha256`).
 BOUND_DIGESTS = ("routes_sha256", "hosts_sha256")
+# The enforcement points that hold an escalated request with no person to ask and name themselves on a journal line
+# (`Extras.enforcement_point`). The gateway is told apart by its route table digest, which only it records.
+HOLDING_ENFORCEMENT_POINTS = ("mcp-proxy",)
 # The `prismpath agent run` flags that change what a run allows by a value no signature names (`Extras.uncovered`).
 UNCOVERED_FLAGS = ("--allow-host", "--local-model", "--max-processes", "--ro")
 _GRANT_ID = re.compile(r"[0-9a-f]{32}(?:[0-9a-f]{32})?")     # an older grant's id, or a grant envelope's id
@@ -270,8 +278,8 @@ class Extras:
     run was started with, so a receipt decided in a run the policy does not fully describe says so on its line.
     `engine_disagreements` records each Context Cloud second engine that disagreed with the answer and the edges it
     disagreed on, so the disagreement is kept on the decision's journal line. `zone_unknown` records why the zone
-    point read `zone_reach` `unknown`: each reason from the point's closed list with the question (function name and
-    direction) that caused it. `zone_questions` records, for a call the zone point read `none` for, how many questions
+    information point read `zone_reach` `unknown`: each reason from that information point's closed list with the question (function name and
+    direction) that caused it. `zone_questions` records, for a call the zone information point read `none` for, how many questions
     it put to Context Cloud, so an audit can tell a `none` that asked forty things from one that asked two.
     `zone_hold` records, for a shell command the hook rewrote while a zone is declared, what the per call sandbox
     held of the owner's protected files (prismpath/agent/zone_hold.py): how many the zone protects, how many more were
@@ -279,9 +287,11 @@ class Extras:
     path does not cover, or that the set was not known and why.
     `zone_contracts` records, for a zone file that holds a contract, each statement's state on that call (`holds`,
     `broken`, `unchecked`, `unbound` or `unknown`), whether an answer used it, whether the change breaks it, and the
-    witness or reason (`what`). `broker` records, for a gateway request under a policy that reads `agent`, the agent,
-    the route class and the secrets bound there by name, and whether they were attached (`broker_record`); a secret's
-    value is never on the line."""
+    witness or reason (`what`). `enforcement_point` names the enforcement point that decided the line when it is one that holds an
+    escalated request and never forwards it (`HOLDING_ENFORCEMENT_POINTS`, the MCP proxy), so an export can say the request was
+    held. `broker` records, for a gateway request under a policy that reads `agent`, the agent, the route class and the
+    secrets bound there by name, and whether they were attached (`broker_record`); a secret's value is never on the
+    line. Like every extra they are outside the sealed root."""
     sandbox_profile: Optional[str] = None
     sandbox_backend: Optional[str] = None
     tool_use_id: Optional[str] = None
@@ -293,12 +303,13 @@ class Extras:
     zone_unknown: Optional[tuple] = None
     zone_questions: Optional[int] = None
     zone_contracts: Optional[tuple] = None
+    enforcement_point: Optional[str] = None
     broker: Optional[Dict[str, Any]] = None
     zone_hold: Optional[Dict[str, Any]] = None
 
     #: the keys a journal line may hold beside `i`, `reading` and `receipt`
     KEYS = ("sandbox", "tool_use_id", "grant", *BOUND_DIGESTS, "uncovered", "engine_disagreements", "zone_unknown",
-            "zone_questions", "zone_contracts", "broker", "zone_hold")
+            "zone_questions", "zone_contracts", "enforcement_point", "broker", "zone_hold")
 
     def apply(self, entry: Dict[str, Any]) -> None:
         """Add the given extras to the journal line `entry`."""
@@ -328,6 +339,8 @@ class Extras:
         if self.zone_contracts:
             entry["zone_contracts"] = [{k: item[k] for k in ("statement", "state", "used", "breaks", "what")}
                                        for item in self.zone_contracts]
+        if self.enforcement_point is not None:
+            entry["enforcement_point"] = self.enforcement_point
         if self.broker is not None:
             entry["broker"] = dict(self.broker)
         if self.zone_hold is not None:
@@ -365,6 +378,8 @@ class Extras:
         if "zone_questions" in entry and (isinstance(questions, bool) or not isinstance(questions, int) or questions < 0):
             return False
         if "zone_contracts" in entry and not _valid_zone_contracts(entry["zone_contracts"]):
+            return False
+        if "enforcement_point" in entry and entry["enforcement_point"] not in HOLDING_ENFORCEMENT_POINTS:
             return False
         if "broker" in entry and not _valid_broker(entry["broker"]):
             return False
@@ -495,6 +510,111 @@ def _write_durable(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
+def journal_line(line: bytes, n: int, session: str, image_sha256: str) -> Dict[str, Any]:
+    """Journal line `n` parsed and checked, or RunCorrupt: its canonical canon/2 spelling, its index, a receipt of
+    `session` for its own reading under the image `image_sha256`, and well formed extras (`Extras.valid`). The one
+    check of a line that `Run` and a read only reader (the Gemara exporter) both apply."""
+    try:
+        entry = canon2.loads(line)
+        reading = bytes.fromhex(entry["reading"])
+        receipt = entry["receipt"]
+        ok = (canon2.dumps(entry) == line and entry["i"] == n and receipt["idx"] == n
+              and receipt["case"] == session and receipt["reading"] == n
+              and receipt["reading_sha256"] == core_evidence.sha256_hex(reading)
+              and receipt["image_sha256"] == image_sha256
+              and Extras.valid(entry))
+    except Exception:
+        ok = False
+    if not ok:
+        raise RunCorrupt(f"session {session}: journal line {n} is damaged")
+    return entry
+
+
+def read_journal(directory: Path, session: str) -> List[Dict[str, Any]]:
+    """Every line of the journal of the run in `directory`, each checked by `journal_line`, read only: no lock is
+    taken and nothing is written, so a line its writer never finished is RunCorrupt here rather than cut off. A run
+    with no journal has no lines."""
+    directory = Path(directory)
+    path = directory / JOURNAL
+    if not path.exists():
+        return []
+    image_sha = core_evidence.sha256_hex((directory / IMAGE).read_bytes())
+    data = path.read_bytes()
+    if data and not data.endswith(b"\n"):
+        raise RunCorrupt(f"session {session}: the journal ends in a line that was not finished")
+    return [journal_line(line, n, session, image_sha) for n, line in enumerate(data.split(b"\n")[:-1])]
+
+
+def journal_receipt_bytes(entries: List[Dict[str, Any]]) -> bytes:
+    """The bytes `receipts.jsonl` holds when it is sealed over exactly these journal lines."""
+    return b"".join(canon2.dumps(e["receipt"]) + b"\n" for e in entries)
+
+
+def outcome_lines(data: bytes, session: str) -> List[Dict[str, Any]]:
+    """The lines of an outcomes file's bytes, each checked for its own hash, its place in the chain, its format and
+    its shape, or RunCorrupt. (Whether each is bound to the journal is `check_outcomes`.)"""
+    if data and not data.endswith(b"\n"):
+        raise RunCorrupt(f"session {session}: the outcomes file ends in a line that was not finished")
+    out: List[Dict[str, Any]] = []
+    prev = ""
+    for n, line in enumerate(data.split(b"\n")[:-1]):
+        try:
+            entry = canon2.loads(line)
+            body = {k: v for k, v in entry.items() if k != "sha256"}
+            keys = set(entry)
+            bound = entry["outcome"] != "unbound"
+            required = _BOUND_KEYS if bound else _UNBOUND_KEYS
+            ok = (canon2.dumps(entry) == line and entry["format"] == OUTCOME_FORMAT and entry["i"] == n
+                  and entry["prev"] == prev and entry["sha256"] == core_evidence.sha256_hex(canon2.dumps(body))
+                  and required <= keys <= required | _OPTIONAL_OUTCOME_KEYS
+                  and entry["source"] in OUTCOME_SOURCES and entry["outcome"] in OUTCOME_CLASSES + ("unbound",)
+                  and isinstance(entry["tool"], str) and len(entry["tool"]) <= MAX_TOOL_NAME
+                  and ("tool_use_id" not in entry or valid_tool_use_id(entry["tool_use_id"]))
+                  and (bound or entry["reason"] in UNBOUND_REASONS))
+        except Exception:
+            ok = False
+        if not ok:
+            raise RunCorrupt(f"session {session}: outcome {n} is damaged")
+        prev = entry["sha256"]
+        out.append(entry)
+    return out
+
+
+def check_outcomes(lines: List[Dict[str, Any]], entries: List[Dict[str, Any]], session: str) -> int:
+    """Check outcome lines (`outcome_lines`) against the journal lines `entries` and return how many there are, or
+    RunCorrupt. What `Run.verify_outcomes` checks, as a function of the two files' contents."""
+    if not lines:
+        return 0
+    seen = set()
+    unbound = 0
+    for line in lines:
+        where = f"session {session}: outcome {line['i']}"
+        if line["outcome"] == "unbound":
+            unbound += 1
+            if unbound > MAX_UNBOUND_OUTCOMES:
+                raise RunCorrupt(f"{where} is past the cap on unbound events")
+            continue
+        n = line["receipt"]
+        if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n < len(entries):
+            raise RunCorrupt(f"{where} names receipt {n}, which does not exist")
+        journal, receipt = entries[n], entries[n]["receipt"]
+        if line["receipt_sha256"] != core_evidence.sha256_hex(canon2.dumps(receipt)):
+            raise RunCorrupt(f"{where} is not about the receipt it names")
+        kind = receipt_kind(receipt)
+        if kind == "refuse" or line["decision"] != kind:
+            raise RunCorrupt(f"{where} does not match the decision of the receipt it names")
+        if line.get("tool_use_id") != journal.get("tool_use_id"):
+            raise RunCorrupt(f"{where} carries a tool_use_id that is not the receipt's")
+        if (line["source"] == "session-end") != (line["outcome"] in NO_OUTCOME.values()):
+            raise RunCorrupt(f"{where} has an outcome that does not fit its source")
+        if line["source"] == "session-end" and line["outcome"] != NO_OUTCOME[kind]:
+            raise RunCorrupt(f"{where} has a no outcome line that does not fit the decision")
+        if (line["source"], n) in seen:
+            raise RunCorrupt(f"{where} is a second {line['source']} outcome for receipt {n}")
+        seen.add((line["source"], n))
+    return len(lines)
+
+
 class Run:
     """One session's run directory."""
 
@@ -609,19 +729,7 @@ class Run:
         lines = data.split(b"\n")[:-1]
         for k, line in enumerate(lines):
             n = count + k
-            try:
-                entry = canon2.loads(line)
-                reading = bytes.fromhex(entry["reading"])
-                receipt = entry["receipt"]
-                ok = (canon2.dumps(entry) == line and entry["i"] == n and receipt["idx"] == n
-                      and receipt["case"] == self.session and receipt["reading"] == n
-                      and receipt["reading_sha256"] == core_evidence.sha256_hex(reading)
-                      and receipt["image_sha256"] == image_sha
-                      and Extras.valid(entry))
-            except Exception:
-                ok = False
-            if not ok:
-                raise RunCorrupt(f"session {self.session}: journal line {n} is damaged")
+            entry = journal_line(line, n, self.session, image_sha)
             entries.append(entry)
             if state is not None:
                 try:
@@ -857,32 +965,7 @@ class Run:
         path = self.dir / OUTCOMES
         if not path.exists():
             return []
-        data = path.read_bytes()
-        if data and not data.endswith(b"\n"):
-            raise RunCorrupt(f"session {self.session}: the outcomes file ends in a line that was not finished")
-        out: List[Dict[str, Any]] = []
-        prev = ""
-        for n, line in enumerate(data.split(b"\n")[:-1]):
-            try:
-                entry = canon2.loads(line)
-                body = {k: v for k, v in entry.items() if k != "sha256"}
-                keys = set(entry)
-                bound = entry["outcome"] != "unbound"
-                required = _BOUND_KEYS if bound else _UNBOUND_KEYS
-                ok = (canon2.dumps(entry) == line and entry["format"] == OUTCOME_FORMAT and entry["i"] == n
-                      and entry["prev"] == prev and entry["sha256"] == core_evidence.sha256_hex(canon2.dumps(body))
-                      and required <= keys <= required | _OPTIONAL_OUTCOME_KEYS
-                      and entry["source"] in OUTCOME_SOURCES and entry["outcome"] in OUTCOME_CLASSES + ("unbound",)
-                      and isinstance(entry["tool"], str) and len(entry["tool"]) <= MAX_TOOL_NAME
-                      and ("tool_use_id" not in entry or valid_tool_use_id(entry["tool_use_id"]))
-                      and (bound or entry["reason"] in UNBOUND_REASONS))
-            except Exception:
-                ok = False
-            if not ok:
-                raise RunCorrupt(f"session {self.session}: outcome {n} is damaged")
-            prev = entry["sha256"]
-            out.append(entry)
-        return out
+        return outcome_lines(path.read_bytes(), self.session)
 
     def _add_outcome(self, lines: List[Dict[str, Any]], fields: Dict[str, Any]) -> Dict[str, Any]:
         """Append one outcome line after `lines` (the lines already there). Call with the lock held."""
@@ -1026,35 +1109,7 @@ class Run:
             lines = self._outcome_lines()
             if not lines:
                 return 0
-            entries = self._entries()
-            seen = set()
-            unbound = 0
-            for line in lines:
-                where = f"session {self.session}: outcome {line['i']}"
-                if line["outcome"] == "unbound":
-                    unbound += 1
-                    if unbound > MAX_UNBOUND_OUTCOMES:
-                        raise RunCorrupt(f"{where} is past the cap on unbound events")
-                    continue
-                n = line["receipt"]
-                if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n < len(entries):
-                    raise RunCorrupt(f"{where} names receipt {n}, which does not exist")
-                journal, receipt = entries[n], entries[n]["receipt"]
-                if line["receipt_sha256"] != core_evidence.sha256_hex(canon2.dumps(receipt)):
-                    raise RunCorrupt(f"{where} is not about the receipt it names")
-                kind = receipt_kind(receipt)
-                if kind == "refuse" or line["decision"] != kind:
-                    raise RunCorrupt(f"{where} does not match the decision of the receipt it names")
-                if line.get("tool_use_id") != journal.get("tool_use_id"):
-                    raise RunCorrupt(f"{where} carries a tool_use_id that is not the receipt's")
-                if (line["source"] == "session-end") != (line["outcome"] in NO_OUTCOME.values()):
-                    raise RunCorrupt(f"{where} has an outcome that does not fit its source")
-                if line["source"] == "session-end" and line["outcome"] != NO_OUTCOME[kind]:
-                    raise RunCorrupt(f"{where} has a no outcome line that does not fit the decision")
-                if (line["source"], n) in seen:
-                    raise RunCorrupt(f"{where} is a second {line['source']} outcome for receipt {n}")
-                seen.add((line["source"], n))
-            return len(lines)
+            return check_outcomes(lines, self._entries(), self.session)
 
     # ------------------------------------------------------------------ seal
     def bound_digests(self) -> Dict[str, List[str]]:
@@ -1093,8 +1148,13 @@ class Run:
         with _locked(self.dir / LOCK):
             return not self._sealed_matches(self._entries())
 
+    def _journal_sha256(self) -> str:
+        """The hash of the journal as the seal sees it, the extras beside each receipt included. Call with the lock held
+        and after `_entries`, which has cut a torn tail."""
+        return core_evidence.sha256_hex((self.dir / JOURNAL).read_bytes())
+
     def _receipt_bytes(self, entries) -> bytes:
-        return b"".join(canon2.dumps(e["receipt"]) + b"\n" for e in entries)
+        return journal_receipt_bytes(entries)
 
     def _sealed_matches(self, entries) -> bool:
         files = [self.dir / name for name in core_evidence.files_of(self.dir)]
@@ -1134,7 +1194,8 @@ class Run:
             manifest = {"format": core_evidence.RUN_FORMAT, "decider": decider, "cases": 1, "receipts": len(leaves),
                         "excluded": [], "cases_sha256": core_evidence.sha256_hex(out["cases.jsonl"]),
                         "images_sha256": core_evidence.sha256_hex(out["images.jsonl"]),
-                        "authority_key_id": authority_id, "instance_key_id": instance.key_id}
+                        "authority_key_id": authority_id, "instance_key_id": instance.key_id,
+                        JOURNAL_MEMBER: self._journal_sha256()}
             manifest_bytes = canon2.dumps(manifest)
             out["run.json"] = manifest_bytes + b"\n"
             out["receipts.jsonl"] = receipts
@@ -1176,7 +1237,8 @@ class Run:
         manifest = {"format": core_evidence.RUN_FORMAT, "decider": decider, "cases": 1, "receipts": len(leaves),
                     "excluded": [], "cases_sha256": core_evidence.sha256_hex(out["cases.jsonl"]),
                     "images_sha256": core_evidence.sha256_hex(out["images.jsonl"]),
-                    "authority_key_id": core_evidence.sha256_hex(anchor), "instance_key_id": instance.key_id}
+                    "authority_key_id": core_evidence.sha256_hex(anchor), "instance_key_id": instance.key_id,
+                    JOURNAL_MEMBER: self._journal_sha256()}
         manifest_bytes = canon2.dumps(manifest)
         out["run.json"] = manifest_bytes + b"\n"
         out["receipts.jsonl"] = receipts
@@ -1195,7 +1257,10 @@ class Run:
     def verify(self, keys: Path, oracle=None, replay=None, seal: bool = True) -> Dict[str, Any]:
         """Seal if the run is open or stale (recovery), then verify it with `core_evidence.verify`: every
         receipt replayed, both keys pinned. With `seal=False` the run is verified as it stands."""
+        sealed_now = None
         if seal:
+            state = self.summary()["seal"]
+            sealed_now = state if state != "sealed" else None     # what it was before this call signed the journal
             self.seal(keys)
         stream = (Path(keys) / "dist" / "anchor.json").is_file() and not (Path(keys) / "authority.pub").exists()
         with _locked(self.dir / LOCK):
@@ -1205,8 +1270,42 @@ class Run:
                    else {"pin_authority": Path(keys) / "authority.pub"}))
         result["observations"] = self.verify_observations()      # raises RunCorrupt on a damaged or unbound one
         result["outcomes"] = self.verify_outcomes()               # the same for the outcomes file
-        result["bound"] = self.bound_digests()                    # the route table and host list digests, outside the root
+        result["bound"] = self.bound_digests()                    # the route table and host list digests, kept on the journal
+        result["sealed_now"] = sealed_now                         # None, or the state this call found and signed over
+        result["marks"] = self._check_journal_bound()             # "covered" or "not covered"; RunCorrupt on a changed journal
+        result["witness"] = self._witness_report(Path(keys))
         return result
+
+    def _check_journal_bound(self) -> str:
+        """Whether the marks kept beside the receipts are under the signed root. A manifest that names the journal's
+        hash (`journal_sha256`) binds every extra on every journal line, so a journal that is not those bytes is
+        refused. A manifest sealed before the member existed binds nothing of the journal, and the result says so."""
+        with _locked(self.dir / LOCK):
+            self._entries()                  # a torn tail is cut first, as it was before the seal
+            manifest = canon2.loads((self.dir / "run.json").read_bytes().rstrip(b"\n"))
+            if JOURNAL_MEMBER not in manifest:
+                return "not covered"
+            path = self.dir / JOURNAL
+            if core_evidence.sha256_hex(path.read_bytes() if path.exists() else b"") != manifest[JOURNAL_MEMBER]:
+                raise RunCorrupt(f"session {self.session}: the journal is not the one the seal covered, so a mark kept "
+                                 f"beside a receipt was changed, or receipts came after the seal")
+            return "covered"
+
+    def _witness_report(self, keys: Path) -> Dict[str, Any]:
+        """The outside witness's standing for this run's root statement, `witness.verify` read over the cosigned roots
+        file beside the roots when the home pins a witness key (`witness.pub`, the raw public key). No key pinned says
+        so, and nothing is read."""
+        from prismpath.ledgers import witness
+        pin = keys / WITNESS_PIN
+        if not pin.is_file():
+            return {"status": "not pinned"}
+        public = pin.read_bytes()
+        if len(public) != 32:
+            return {"status": witness.INVALID, "findings": [{"finding": "witness_key_not_32_bytes"}]}
+        roots = self.dir / "receipts.roots.jsonl"
+        statements = [canon2.loads(line) for line in roots.read_bytes().split(b"\n") if line]
+        cosignatures, findings = witness.read(witness.witness_path_for(str(roots)))
+        return witness.verify(statements, cosignatures, [public], findings)
 
 
 def _sealed_floor(home: Path, image: bytes):

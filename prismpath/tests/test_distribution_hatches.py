@@ -94,8 +94,8 @@ def test_case_098_a_dev_build_lets_every_hatch_through_and_says_so(tmp_path, mon
 
     assert core_evidence.verify(produced / "run", sample=5)["root_statement"] == "signed-unpinned"
 
-    point = _dist.HostPep(tmp_path / "pep")
-    assert state_record.read(point.pep.record("beat"), point.key.public_raw).dev_build
+    enforcement_point = _dist.HostPep(tmp_path / "pep")
+    assert state_record.read(enforcement_point.pep.record("beat"), enforcement_point.key.public_raw).dev_build
 
 
 @pytest.mark.skipif(shutil.which("make") is None or not (EBPF / "loader-dev").exists(),

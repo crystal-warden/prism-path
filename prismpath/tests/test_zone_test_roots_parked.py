@@ -78,14 +78,14 @@ def _build(tmp_path, case, home, image):  # noqa: F811
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_each_review_case_of_the_test_roots_allow_reads_unknown_and_is_not_allowed(tmp_path, home, image, name):  # noqa: F811
     case = CASES[name]
-    project, point = _build(tmp_path, case, home, image)
+    project, information_point = _build(tmp_path, case, home, image)
     text = (project / case["rel"]).read_text()
     assert text.count(case["old"]) == 1, (name, FINDINGS[case["finding"]])
     hook = {**HOOK_INPUT, "cwd": str(project), "tool_name": "Edit",
             "tool_input": {"file_path": str(project / case["rel"]), "old_string": case["old"],
                            "new_string": case["new"]}}
     result = claude_code.evaluate(hook, {"CLAUDE_PROJECT_DIR": str(project)}, Policy.load(starter_path("default")),
-                                  point)
+                                  information_point)
     # the stand in reports the statement held and bound, as the reviewed check did: it is still not an allow
     assert {e["statement"]: e["state"] for e in result.zone_contracts} == {"test_roots": "holds"}, \
         (name, result.zone_contracts)

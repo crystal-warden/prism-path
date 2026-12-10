@@ -17,7 +17,7 @@ parser.py ──▶ Graph ──▶ engine.run(graph, agent, router) ──▶ R
                                      └─ embedder.py (bge), llm_local.py (LLM fallback)
 ```
 
-- **`parser.py`**: `## heading` → node; `-> target: condition` → edge; YAML front matter (`name`,
+- **`parser.py`**: `## heading` → node; `-> node: condition` → edge; YAML front matter (`name`,
   `start`); terminal detection (a node with no outgoing edges).
 - **`predicates.py`**: evaluates `when <expr>` over the agent's structured outcome. **No calls,
   attribute access, or subscripts** are permitted in an expression, so a `when` clause can never
@@ -164,7 +164,7 @@ surfaces depend on these names. (These are not the six ports a domain adapter im
 |---|---|---|---|
 | `Signer`, `ChainSigner` | `ports/keys.py` | What holds a private Ed25519 key and signs with it, named by its public half | `onion/keys.py` (a key file, a key from a seed) and the signer daemon in `ledgers/signer_daemon.py` |
 | `StateStore` | `ports/store.py` | Where an enforcement point keeps whole documents and blobs so they survive a restart. A write is atomic and synced | `onion/dir_store.py`, `onion/memory_store.py` |
-| `ReceiptJournal`, `ReceiptStore`, `SessionFold` | `ports/receipts.py` | Where a decision's receipt is written before the point acts, and the counts a kind keeps over its own journal lines | `Run` and `RunStore` in `ledgers/run_store.py`. The agent's fold is `agent/session_state.py` |
+| `ReceiptJournal`, `ReceiptStore`, `SessionFold` | `ports/receipts.py` | Where a decision's receipt is written before the enforcement point acts, and the counts a kind keeps over its own journal lines | `Run` and `RunStore` in `ledgers/run_store.py`. The agent's fold is `agent/session_state.py` |
 | `TargetKind`, `Adapter` | `ports/target.py` | The row a kind registers with the kind registry, and the runtime interface the one PEP machine drives | `agent/dist_kind.py` and `gateway/dist_kind.py` each register a `TargetKind` and hold the kind's `Adapter`. `distribution/adapters/host.py` and `mesh.py` are `Adapter` classes, and their rows and the `xdp` row are fixed in `distribution/kinds.py`. `kinds_builtin.py` imports the agent and gateway kinds. Outside the package, the cFS kind registers from `integrations/cfs/dist_kind.py` and the XDP edge's adapter is in `prismpath-ebpf/net_dist.py`. A kind with no row cannot be built, so the registry fails closed |
 | `Sandbox` | `ports/sandbox.py` | Runs one shell command so that a profile and not the command sets what it can reach. A backend confines it or raises `SandboxUnavailable` | `BwrapSandbox` in `agent/sandbox_exec.py` and `LandlockSandbox` in `agent/landlock.py`. Both are Linux backends. On macOS and Windows the hook decides a shell command and nothing confines it. The code node sandbox in `workers/sandbox.py` is not on this port |
 | `InformationPoint` | `ports/information.py` | Evidence about a change from a source the policy does not trust to decide. It supplies reading fields, never a verdict, and reads each field at its restrictive value when it cannot answer | `ContextCloudZones` in `information/contextcloud.py`, and `ParseFacts`, `ProjectTests` and `ProtectedFacts` beside it. `information/catalog.py` lists the four. The fixed points `NO_ZONES` and `UNKNOWN_ZONES` are in `agent/zones.py` |

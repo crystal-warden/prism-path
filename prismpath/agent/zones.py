@@ -20,11 +20,11 @@ signed with the policy's authority key and bound to the sha256 of the recorded p
 (or editing the file) makes it unusable until the owner signs it again. A file that does not verify reads `unknown`,
 never `none`.
 
-The index is a control path, and the point does not trust one the agent could have written. The agent can write the
+The index is a control path, and the information point does not trust one the agent could have written. The agent can write the
 workspace, so an index in it (`.contextcloud/` by default) could be edited to claim that protected code reaches nothing.
 The directory of the zone document's `index` is therefore a control path like `.claude/` (`control_paths_of`, a
-function of the verified document alone, so every point built from it names the same paths, an unusable one too): the
-hook refuses a write, delete or mutating command onto it with the control-write cause (classifier.py takes the point's
+function of the verified document alone, so every information point built from it names the same paths, an unusable one too): the
+hook refuses a write, delete or mutating command onto it with the control-write cause (classifier.py takes the information point's
 `control_paths` as control paths), and both per call sandbox backends hold it read only (controls.discover `extra`,
 passed to the runner as `--control-path`, and bound by the launcher, which creates a missing one empty as it does
 `.claude/`, so a script cannot make it). A directory is named with a trailing slash. Context Cloud's own indexing runs
@@ -35,7 +35,7 @@ The index holds facts the policy relies on, so its content must begin after prot
 set` signs the zone file, then deletes the index and rebuilds it with `contextcloud index`, or refuses when Context
 Cloud is absent and an index exists.
 
-The point answers `unknown` for every path, and says why (`why`), when the agent could have written the index, or the
+The information point answers `unknown` for every path, and says why (`why`), when the agent could have written the index, or the
 `contextcloud` program that reads it. The agent writes only the workspace: the hook refuses a write outside it
 (`path_scope`) and the per call sandbox mounts the rest of the host read only, which also keeps the recorded policy and
 the zone file out of its reach. That holds only where this host has the per call sandbox (Linux,
@@ -66,14 +66,14 @@ write any file or directory below it, or when it is inside the project (`package
 counts as able to write.
 
 A path is `protected` when the file defines a protected name (or sits under a protected module), or the change to it
-reaches the protected set with certainty `certain` or `likely` (or only `certain`, when the point is built with that
+reaches the protected set with certainty `certain` or `likely` (or only `certain`, when the information point is built with that
 required certainty, a `likely` answer then reading `unknown`). A change reaches the protected set when it can alter
 what that code does through calls (spec-policy-distribution.md, AF1). Data flow, a value protected code is handed or
 reads, is outside the reading. It is read from the edit itself by an allowlist (information/editreach.py, `RULES`),
 so a node or name of a kind with no rule reads `unknown`. Each function a changed line falls in is asked whether it
 reaches the protected set and whether the protected set reaches it, and so is each function the code read may name or
 whose attribute it stores. A path is `unknown` when the file is not a Python file of the index, the index holds a
-different version of it (a stale index), the hook handed the point no text for it (`bind_edits`, and only a Write, Edit
+different version of it (a stale index), the hook handed the information point no text for it (`bind_edits`, and only a Write, Edit
 or MultiEdit hands one), a lookup fails or times out, Context Cloud says `unknown`, a forward `no` has an unresolved
 call in its reach, any engine disagrees, the change touches code outside every function or a function code runs
 without naming it, it adds a call through a value, by a computed name or of an attribute no function names, it gives an
@@ -124,7 +124,7 @@ class _Fixed:
     control_paths: Tuple[str, ...] = ()
 
     def __init__(self, answer: str, why: str):
-        """`cc_certainty` is `none` and `cc_engine_disagreement` is 0 exactly when the answer is `none` (a point with
+        """`cc_certainty` is `none` and `cc_engine_disagreement` is 0 exactly when the answer is `none` (an information point with
         no zone to reach), and `unknown` / 63 for every other fixed answer, since a fixed point has no Context Cloud
         answer to report."""
         self.answer, self.why = answer, why
@@ -163,18 +163,18 @@ UNKNOWN_ZONES = _Fixed("unknown", "no information point")
 
 
 def fixed(answer: str) -> "_Fixed":
-    """A point that answers `answer` for every path (for tests and the recorded inputs)."""
+    """An information point that answers `answer` for every path (for tests and the recorded inputs)."""
     if answer not in ANSWERS:
         raise ZoneError(f"{answer!r} is not one of {ANSWERS}")
     return _Fixed(answer, "a fixed answer")
 
 
 def unusable(why: str, control_paths: Sequence[str] = ()) -> "_Fixed":
-    """The point of a declared zone file that cannot be used: it says `unknown` for every path. `control_paths` are
-    those of the verified zone document, if there was one, which stay control paths whether the point works or not."""
-    point = _Fixed("unknown", why)
-    point.control_paths = tuple(control_paths)
-    return point
+    """The information point of a declared zone file that cannot be used: it says `unknown` for every path. `control_paths` are
+    those of the verified zone document, if there was one, which stay control paths whether the information point works or not."""
+    information_point = _Fixed("unknown", why)
+    information_point.control_paths = tuple(control_paths)
+    return information_point
 
 
 # ------------------------------------------------------------------------------------------------ the zone file
@@ -395,7 +395,7 @@ def rebuild_index_after_signing(home: Path, doc: Dict[str, Any], sign_now, env: 
     does (or that was written while it was not a control path) is unauthenticated, so it is deleted with its -wal and
     -shm and rebuilt by `contextcloud index`. Raises ZoneError, before anything is recorded or deleted, when an index
     exists and Context Cloud is absent, and after the zone file is recorded when the rebuild fails (the index is then
-    missing, which the point reads as `unknown`)."""
+    missing, which the information point reads as `unknown`)."""
     index = Path(doc["index"])
     names = [str(index) + suffix for suffix in ("", "-wal", "-shm")]
     existing = [n for n in names if os.path.lexists(n)]
@@ -423,10 +423,10 @@ def rebuild_index_after_signing(home: Path, doc: Dict[str, Any], sign_now, env: 
 
 def information_point(home: Path, policy_image: bytes, workspace: Path, env: Optional[Mapping[str, str]] = None,
                       terms=None):
-    """The point the hook gives the classifier: no zone file is NO_ZONES; a zone file that does not verify, or
-    without Context Cloud or its index, is a point that says `unknown`; otherwise the Context Cloud adapter.
+    """The information point the hook gives the classifier: no zone file is NO_ZONES; a zone file that does not verify, or
+    without Context Cloud or its index, is an information point that says `unknown`; otherwise the Context Cloud adapter.
 
-    The point is built with the terms the home runs `policy_image` under (`manifest_home.terms`, or `terms` when the
+    The information point is built with the terms the home runs `policy_image` under (`manifest_home.terms`, or `terms` when the
     caller holds them): the Context Cloud requirements, and the protected names a manifest adds, which join the zone
     file's (the union of every signed list). Every caller builds it here, the hook and the action floor alike, so no
     path reads a zone with requirements other than the release's. Terms that do not verify, or names a manifest
@@ -475,7 +475,7 @@ def profile_writes_host(home: Path, policy_image: bytes) -> bool:
 
 # ------------------------------------------------------------------------------------------------ the adapter
 class ContextCloudZones(contextcloud.ContextCloudZones):
-    """The Context Cloud point of the agent kind: the point of information/contextcloud.py, given the two things the
+    """The Context Cloud information point of the agent kind: the information point of information/contextcloud.py, given the two things the
     agent kind knows and the information package may not import, how a model's path names a host file
     (`classifier.host_path`) and whether no per call sandbox confines the agent (`_agent_unconfined`)."""
 
@@ -491,22 +491,22 @@ class ContextCloudZones(contextcloud.ContextCloudZones):
 
 def status(home: Path, policy_image: bytes, workspace: Path, env: Optional[Mapping[str, str]] = None) -> Dict[str, Any]:
     """What the hook will do about zones for this workspace, for `prismpath agent zones status`."""
-    point = information_point(home, policy_image, workspace, env)
-    if point is NO_ZONES:
+    zone_information_point = information_point(home, policy_image, workspace, env)
+    if zone_information_point is NO_ZONES:
         return {"declared": False, "point": "none", "detail": "no zone file: nothing is protected"}
-    if isinstance(point, _Fixed):
-        return {"declared": True, "point": "unknown", "detail": point.why}
-    out = {"declared": True, "point": "contextcloud", "protected": point.protected, "index": str(point.index),
-           "executable": point.exe, "control_paths": list(point.control_paths),
-           "checked": {"program": point.doc.get("program"), "index": str(point.index), "confined": point._confined()}}
-    if point.why:
-        out.update(point="unknown", detail=point.why)
-    elif point.contract:
+    if isinstance(zone_information_point, _Fixed):
+        return {"declared": True, "point": "unknown", "detail": zone_information_point.why}
+    out = {"declared": True, "point": "contextcloud", "protected": zone_information_point.protected, "index": str(zone_information_point.index),
+           "executable": zone_information_point.exe, "control_paths": list(zone_information_point.control_paths),
+           "checked": {"program": zone_information_point.doc.get("program"), "index": str(zone_information_point.index), "confined": zone_information_point._confined()}}
+    if zone_information_point.why:
+        out.update({"point": "unknown", "detail": zone_information_point.why})
+    elif zone_information_point.contract:
         # each statement of the signed contract as it stands now: one that held when the owner signed it and is broken
         # or unbound now means the coverage it gave is lost until the code or the contract changes
         import time
         try:
-            states = point.statement_states(point._facts(), time.monotonic(), 60.0)
+            states = zone_information_point.statement_states(zone_information_point._facts(), time.monotonic(), 60.0)
         except Exception:   # noqa: BLE001 - an index that cannot be read says nothing
             states = None
         out["contracts"] = states if states is not None else "unknown: Context Cloud's check could not be had"

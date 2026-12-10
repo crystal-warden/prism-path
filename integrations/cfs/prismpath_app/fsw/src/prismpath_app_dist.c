@@ -526,6 +526,16 @@ static void ReadPart(PP_AppDist_t *D, int Part, const uint8_t *Bytes, size_t Len
     (void)D;
 }
 
+static void CeilingTriggered(void *Ctx, const pp_ceiling_event *Event)
+{
+    PP_AppDist_t *D = (PP_AppDist_t *)Ctx;
+    if (D != NULL && Event != NULL)
+    {
+        D->Step.HasCeilingEvent  = 1;
+        D->Step.LastCeilingEvent = *Event;
+    }
+}
+
 int PP_AppDist_Start(PP_AppDist_t *D, const PP_AppDistConfig_t *Cfg, int Record, int Copy, uint32_t NowMs,
                      long long Now)
 {
@@ -570,8 +580,9 @@ int PP_AppDist_Start(PP_AppDist_t *D, const PP_AppDistConfig_t *Cfg, int Record,
     D->Config.persist     = Persist;
     D->Config.runtime     = Runtime;
     D->Config.context     = D;
-    D->Config.table_check = TableCheck;
-    D->Config.applied     = Applied;
+    D->Config.table_check       = TableCheck;
+    D->Config.applied           = Applied;
+    D->Config.ceiling_triggered = CeilingTriggered;
 
     /* the durable state from its stores: the record's parts, the release files, each install part from its first
      * copy that reads */
@@ -1146,8 +1157,9 @@ void PP_AppDist_Propose(PP_AppDist_t *D, const PP_RunIo_t *Io, const uint8_t *Pa
     memset(&asked, 0, sizeof(asked));
     Out->Kind  = PP_KIND_REFUSE;
     Out->Cause = PP_NO_IMAGE_CAUSE;
-    Out->Rule  = -1;
-    Out->Field = -1;
+    Out->Rule            = -1;
+    Out->Field           = -1;
+    Out->FloorUnableRule = -1;
     if (!D->Started)
     {
         return;
@@ -1185,8 +1197,11 @@ void PP_AppDist_Propose(PP_AppDist_t *D, const PP_RunIo_t *Io, const uint8_t *Pa
     {
         pp_pep_ask(&D->Pep, regs, n, ages, Now, &asked);
         Collect(D);
-        Out->Basis = asked.basis;
-        Out->Held  = asked.held_mark;
+        Out->Basis              = asked.basis;
+        Out->Held               = asked.held_mark;
+        Out->FloorUnable        = asked.floor_unable;
+        Out->FloorUnablePurpose = asked.floor_unable_purpose;
+        Out->FloorUnableRule    = asked.floor_unable_rule;
         if (asked.basis == PP_BASIS_RELEASE)
         {
             PP_Kernel_Decide(Payload, PayloadLen, &verdict);

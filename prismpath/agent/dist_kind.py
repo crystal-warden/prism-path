@@ -102,6 +102,10 @@ class AgentHomeAdapter(Adapter):
         spool, for the counts of the next state record."""
         return take_floor_counts(self.home)
 
+    def floor_unable_events(self) -> list:
+        """Unable floor events spooled by the home deciders since the last state record."""
+        return take_floor_unable(self.home)
+
     def withdraw_to(self, fallback, cause: str) -> None:
         """FB1: every sandboxed session of the release that fell ends, as at a lapse, and every reader of the home then
         finds the fallback set (`pep.read_committed_release`)."""
@@ -260,9 +264,11 @@ def _reaped(pid: int) -> bool:
 
 # ------------------------------------------------------------------ AF1: the action floor, asked first
 
-FLOOR_SPOOL = "floor-answers.jsonl"               # under dist/install/: one line per floor answer, for H10's counts
-FLOOR_LOCK = "floor.lock"
-FLOOR_RECEIPTS = "floor-receipts.jsonl"           # the receipt of every floor answer, basis `floor` and `would`
+FLOOR_SPOOL = onion_home.FLOOR_SPOOL               # under dist/install/: one line per floor answer, for H10's counts
+FLOOR_UNABLE_SPOOL = onion_home.FLOOR_UNABLE_SPOOL # under dist/install/: one line per unable matched floor rule
+FLOOR_LOCK = onion_home.FLOOR_LOCK
+FLOOR_RECEIPTS = onion_home.FLOOR_RECEIPTS         # the receipt of every floor answer, basis `floor` and `would`
+FloorSaveError = onion_home.FloorSaveError
 
 
 def _install_dir(home) -> str:
@@ -295,101 +301,21 @@ def floor_image(home) -> Optional[bytes]:
 
 
 def ask_floor(home, request: Mapping[str, Any], *, kind: str = "agent", now: Optional[int] = None,
-              session: Optional[str] = None, tool: Optional[str] = None) -> Optional[dict]:
-    """AF1, AF2, AF7, AF8: what the action floor of a distributed home answers `request`, asked by the hook, the egress
-    proxy and the MCP proxy before the release, in every state, through the PEP's committed state as the PEP machine
-    asks it (`Pep._floor_answer`). None when the home holds no floor or the floor is silent, and then the caller
-    decides as it would with no floor. When it answers, the release in force, or the fallback set when that decides,
-    is asked too and its answer is `would`; an override, a floor answer whose `would` is not an allow, past the signed
-    `rate` of its rule is escalated with `dist:floor-rate`, or leaves the floor silent on a rule that may only allow.
-    The count is durable before the caller acts, under the home's floor lock, and the answer is spooled for the PEP's
-    counts of H10. An escalation opens one an operator may answer (OP3). The receipt also names the asking `session`
-    and the reading's `tool` class when the caller gives them, so a receipt says which call it answered. Returns the
-    decision, its cause, the basis `floor`, the floor's policy hash, `would`, the zone it overrode, whether it is an
-    override, and the receipt."""
-    if not is_distributed(home):
-        return None
-    from prismpath.distribution import floor as floors
-    from prismpath.distribution.pep import read_committed_release
-    held, installed = held_floor(home, kind)
-    if held is None:
-        return None
-    ceiling = installed.ceiling
-    names = tuple(kinds.read_zones(ceiling.bodies["agent.zones"])["protected"]) \
-        if ceiling is not None and "agent.zones" in ceiling.bodies else ()
-    answer = floors.ask(kind, held.bodies, request, floor=True, ceiling_names=names)
-    if answer.outcome not in (floors.ALLOW, floors.ESCALATE):
-        return None
-    now = int(onion_home.clock() if now is None else now)
-    try:
-        release = read_committed_release(str(home), kind, now)
-        would, would_policy = floors.ask(kind, release.bodies, request), release.policy_sha256
-    except Refused:
-        would, would_policy = floors.SILENT, None
-    override = would.outcome != floors.ALLOW
-    meta = next(iter(held.envelopes.values())).meta if held.envelopes else {}
-    import fcntl
-    os.makedirs(_install_dir(home), exist_ok=True)
-    with open(os.path.join(_install_dir(home), FLOOR_LOCK), "a+b") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        book = floors.Book.load((os.path.join(installed.dir, "rates.json"), os.path.join(installed.copy, "rates.json")))
-        outcome, cause, counted = answer.outcome, answer.cause, None
-        if outcome == floors.ALLOW and override and meta.get("rate") is not None:
-            counted = book.count(answer.rule, meta["rate"], now)     # in memory until the receipt is durable
-            if counted is None:
-                if answer.allow_only or kind not in floors.ESCALATING:
-                    return None                                       # AF8: past the rate the release decides
-                outcome, cause = floors.ESCALATE, floors.RATE
-        if outcome == floors.ALLOW:
-            cause = floors.ALLOWED                                     # RC3
-        from prismpath.kernel import canon2
-        doc = {"basis": "floor", "cause": cause, "outcome": outcome, "policy_sha256": held.policy_sha256,
-               "would": would.document(would_policy), "zone": answer.zone, "time": now, "session": session,
-               "tool": tool, "rule": answer.rule, "host": request.get("host")}     # SI11 item 6: the host it names
-        if counted is not None:
-            doc.update(window=counted[0], count=counted[1])
-        # SI11: the receipt is chained and durable first; only then is the rate spent and the answer spooled. A spend
-        # that does not take after it refuses the call, and a second line names the first void
-        log = floor_receipts(home)
-        data, digest = log.append(doc, floors.receipt)
-        try:
-            if counted is not None:
-                book.save()
-            if outcome == floors.ESCALATE:
-                book.escalated(digest, held.policy_sha256, now)        # OP3
-            with open(os.path.join(_install_dir(home), FLOOR_SPOOL), "ab") as handle:
-                handle.write(canon2.dumps({"override": override}) + b"\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-        except OSError:
-            log.append({"basis": "floor", "outcome": "refuse", "void": digest, "time": now, "session": session},
-                       floors.receipt)
-            raise
-    return {"decision": outcome, "cause": cause, "basis": "floor", "policy_sha256": held.policy_sha256,
-            "would": would.document(would_policy), "zone": answer.zone, "override": override, "receipt": data,
-            "receipt_sha256": digest, **({"rule": answer.rule, "window": counted[0], "count": counted[1]}
-                                         if counted is not None else {})}
+              session: Optional[str] = None, tool: Optional[str] = None,
+              report_unable: bool = False) -> Optional[dict]:
+    """Ask the action floor of a distributed home before the release in every state."""
+    return onion_home.ask_home_floor(home, request, kind=kind, now=now, session=session, tool=tool,
+                                     report_unable=report_unable)
 
 
 def take_floor_counts(home) -> Tuple[int, int]:
     """(answers, overrides) spooled by the home's deciders, and the spool emptied, as `take_readings` takes its."""
-    from prismpath.kernel import canon2
-    path = os.path.join(_install_dir(home), FLOOR_SPOOL)
-    taking = path + ".taking"
-    try:
-        os.replace(path, taking)
-        lines = Path(taking).read_bytes().splitlines()
-        os.unlink(taking)
-    except OSError:
-        return 0, 0
-    answers = overrides = 0
-    for line in lines:
-        try:
-            answers += 1
-            overrides += 1 if canon2.loads(line).get("override") else 0
-        except Exception:  # noqa: BLE001 - a torn line still counts as an answer, and as an override, the safer side
-            overrides += 1
-    return answers, overrides
+    return onion_home.take_floor_counts(home)
+
+
+def take_floor_unable(home) -> list:
+    """Unable floor events spooled by the home deciders, oldest first, emptied atomically."""
+    return onion_home.take_floor_unable(home)
 
 
 def floor_hosts(home) -> Tuple[str, ...]:
@@ -511,22 +437,22 @@ def domain_document() -> dict:
     return {"kind": "agent", "categories": {name: list(values) for name, values in profile.KNOWN_CATEGORIES.items()}}
 
 
-def compile_checks(image: bytes, values, points=()) -> list:
+def compile_checks(image: bytes, values, information_points=()) -> list:
     """`prismpath policy compile --target agent`: the listed values of the source, then the image's own checks, with
-    the information points named by `--point`."""
+    the information points the manifest names in `policy.points`."""
     from prismpath.agent import target
-    return target.check_listed(values) + target.check(image, points)
+    return target.check_listed(values) + target.check(image, information_points)
 
 
 # ------------------------------------------------------------------ sealed from a policy manifest
 
 # The side files of a manifest an agent release is made from, and the artifact each one's bytes are (SPEC.md section 10).
 MANIFEST_INPUTS = {"egress_hosts": "egress.hosts", "zones": "agent.zones"}
-def _carried_points(release, written) -> Optional[str]:
-    """`policy.points` is carried by the `policy.core` itself when it names exactly the points the image's evidence
+def _carried_information_points(release, written) -> Optional[str]:
+    """`policy.points` is carried by the `policy.core` itself when it names exactly the information points the image's evidence
     fields read: every agent PEP builds the policy with those (`manifest_home.policy`)."""
     from prismpath.agent import manifest_home
-    implied = manifest_home.implied_points(bytes(release.image))
+    implied = manifest_home.implied_information_points(bytes(release.image))
     if tuple(sorted(written)) != implied:
         return (f"names {', '.join(sorted(written)) or 'no point'} and the rules read the fields of "
                 f"{', '.join(implied) or 'no point'}; an agent PEP builds the policy with the points its image reads, so "
@@ -548,11 +474,11 @@ def _carried_protected(release, written) -> Optional[str]:
 
 # The value keys an agent release carries. `policy.points` and `policy.cc_protected` are carried by the `policy.core` and
 # the `agent.zones` of the release. The Context Cloud requirements have no artifact, so they are carried only at the
-# values every agent PEP builds its point with, and no release can loosen them. No artifact holds
+# values every agent PEP builds its information point with, and no release can loosen them. No artifact holds
 # `policy.max_processes`, `policy.timeout_s`, `policy.shell_many`, `policy.toolchain_dirs`, `policy.ro_mounts`,
 # `policy.allowed_remotes` or `policy.local_model`, and the launcher of a home that follows a stream runs values of its
 # own, so a signed value would read as enforced and not be: the sealing tool refuses each.
-MANIFEST_VALUES: Dict[str, Any] = {"points": _carried_points, "cc_protected": _carried_protected,
+MANIFEST_VALUES: Dict[str, Any] = {"points": _carried_information_points, "cc_protected": _carried_protected,
                                    "cc_required_certainty": "likely", "cc_engine_agreement": 1}
 NO_HOSTS = canon.canon2_bytes([])                  # `egress.hosts` when the manifest names none: no host is reached
 

@@ -21,6 +21,7 @@ import pytest
 from prismpath.agent import classifier, policy as agent_policy, zones
 from prismpath.distribution import floor, gemara
 from prismpath.kernel import canon2, causes
+from prismpath.ledgers import core_evidence, root_statement
 from prismpath.ledgers.floor_log import FloorLog
 from prismpath.ledgers.run_store import Extras, Run
 
@@ -60,8 +61,8 @@ def _build_real_run(
     pol = agent_policy.Policy(image)
     runs_root = tmp_path / "runs"
     run = Run.open(runs_root, session, image)
-    for call, zone_point, tool_use_id, hook_event in calls:
-        cfg = classifier.Config.for_workspace(workspace, zones=zone_point)
+    for call, zone_information_point, tool_use_id, hook_event in calls:
+        cfg = classifier.Config.for_workspace(workspace, zones=zone_information_point)
         reading = classifier.classify(call, cfg)
         raw_reading = pol.reading_bytes(reading)
         decision = pol.decide(raw_reading)
@@ -78,8 +79,14 @@ def _build_real_run(
     return run.dir
 
 
-def _build_real_floor_log(tmp_path: Path) -> Path:
-    """Create a real FloorLog with a floor override, an escalation, and signed operator answers."""
+def _keys_of(tmp_path: Path, session: str) -> Path:
+    """The keys directory `_build_real_run` sealed the run of `session` with, which the export pins."""
+    return tmp_path / f"keys-{session}"
+
+
+def _build_real_floor_log(tmp_path: Path, keys: Optional[Path] = None) -> Path:
+    """Create a real FloorLog with a floor override, an escalation, and signed operator answers, sealed with the
+    instance key under `keys` (created when absent)."""
     path = tmp_path / "floor-receipts.jsonl"
     log = FloorLog(str(path))
     floor_policy = "11" * 32
@@ -144,6 +151,10 @@ def _build_real_floor_log(tmp_path: Path) -> Path:
         },
         floor.receipt,
     )
+    if keys is not None:
+        pytest.importorskip("cryptography")
+        core_evidence.ensure_keys(keys)
+        log.seal(root_statement.InstanceKey.load(str(keys / "instance.key")))
     return path
 
 
@@ -164,7 +175,7 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
         seal=True,
     )
 
-    bundle = gemara.export_run(run_dir)
+    bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "four"))
     enf = bundle["enforcement_log"]
     evl = bundle["evaluation_log"]
     mapping = bundle["mapping_document"]
@@ -182,13 +193,12 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
     assert "agent:outside-workspace" in refused_act["method"]["remarks"]
     assert refused_act["start"] == SEAL_TIME_RFC3339
     assert "end" not in refused_act
-    ref_reqs = {f["requirement"]["entry-id"] for f in refused_act["justification"]["assessments"]}
-    assert {"ac-3", "ac-6"} <= ref_reqs
-    assert all(
-        f["result"] == "Failed"
-        for f in refused_act["justification"]["assessments"]
-        if f["requirement"]["reference-id"] == "nist-800-53-r5"
-    )
+    # evaluated against its policy rule only: no NIST entry, and the refusal is the rule holding, never Failed
+    ref_findings = refused_act["justification"]["assessments"]
+    assert all(f["requirement"]["reference-id"] != "nist-800-53-r5" for f in ref_findings)
+    policy_finding = [f for f in ref_findings if f["requirement"]["reference-id"].startswith("prismpath-policy-")]
+    assert [f["requirement"]["entry-id"] for f in policy_finding] == [f"receipt-0:{refused_act['method']['entry-id']}"]
+    assert policy_finding[0]["result"] == "Passed"
 
     # 2. Allowed call with passed assessments -> Clear
     assert allowed_act["disposition"] == "Clear"
@@ -199,7 +209,7 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
     assert approved_act["disposition"] == "Tolerated"
     assert approved_act["justification"]["exceptions"]
     exc = approved_act["justification"]["exceptions"][0]
-    assert exc["reference-id"] == "prismpath-owner-approval"
+    assert exc["reference-id"] == "prismpath-outcome-record"
     assert "toolu_01Approved" in exc["remarks"]
     assert "agent:zone-asked" in exc["remarks"]
 
@@ -214,23 +224,21 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
 
     # EvaluationLog carries zone assessments with inline reading and referenced receipt evidence
     assert evl["metadata"]["type"] == "EvaluationLog"
-    assert evl["result"] == "Failed"
+    assert evl["result"] != "Failed"
     zone_evals = [e for e in evl["evaluations"] if e["control"]["reference-id"] == "prismpath-ip-contextcloud"]
     assert len(zone_evals) == 1
     zone_results = [a["result"] for a in zone_evals[0]["assessment-logs"]]
-    assert zone_results == ["Passed", "Passed", "Needs Review", "Unknown"]
+    # the read changes nothing and has none, and the write under no declared zone is Not Applicable
+    assert zone_results == ["Not Applicable", "Needs Review", "Unknown"]
     # Unknown assessment omits start when no per-receipt clock exists
-    assert "start" not in zone_evals[0]["assessment-logs"][3]
-    # Evidence items honor payload-vs-digest separation
+    assert "start" not in zone_evals[0]["assessment-logs"][2]
+    # Evidence is inline and makes no digest claim
     for assessment in zone_evals[0]["assessment-logs"]:
         for ev_item in assessment["evidence"]:
-            if "payload" in ev_item:
-                assert "digest" not in ev_item.get("source", {})
-                assert "size" not in ev_item.get("source", {})
-                assert "download-url" not in ev_item.get("source", {})
-            else:
-                assert ev_item["source"]["digest"].startswith("sha256:")
-                assert len(ev_item["source"]["digest"]) == 7 + 64
+            assert "payload" in ev_item
+            assert "digest" not in ev_item.get("source", {})
+            assert "size" not in ev_item.get("source", {})
+            assert "download-url" not in ev_item.get("source", {})
 
     # MappingDocument carries cause 111 and 132 -> NIST SP 800-53 controls
     assert mapping is not None
@@ -348,8 +356,8 @@ def test_information_point_fields_map_to_evaluation_assessments():
 
 
 def test_floor_log_and_operator_answers_map_with_exceptions(tmp_path: Path):
-    floor_path = _build_real_floor_log(tmp_path)
-    bundle = gemara.export_floor_log(floor_path)
+    floor_path = _build_real_floor_log(tmp_path, tmp_path / "floor-keys")
+    bundle = gemara.export_floor_log(floor_path, keys=tmp_path / "floor-keys")
     actions = bundle["enforcement_log"]["actions"]
     assert [a["disposition"] for a in actions] == ["Tolerated", "Undetermined", "Tolerated", "Enforced"]
     assert actions[0]["justification"]["exceptions"][0]["reference-id"] == "prismpath-action-floor"
@@ -384,13 +392,18 @@ def test_unsealed_run_refuses_to_invent_timestamp_unless_explicitly_given(tmp_pa
         [({"tool": "read_file", "args": {"path": ws_file}}, zones.NO_ZONES, None, None)],
         seal=False,
     )
+    keys = tmp_path / "keys-unsealed"
+    core_evidence.ensure_keys(keys)
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="not sealed"):
+        gemara.export_run(run_dir, keys=keys)
     with pytest.raises(gemara.MissingTimestampError):
-        gemara.export_run(run_dir)
+        gemara.export_run(run_dir, unverified=True)
 
-    bundle = gemara.export_run(run_dir, fallback_timestamp="2026-12-06T12:00:00Z")
+    bundle = gemara.export_run(run_dir, unverified=True, fallback_timestamp="2026-12-06T12:00:00Z")
     act = bundle["enforcement_log"]["actions"][0]
     assert act["start"] == "2026-12-06T12:00:00Z"
     assert "caller-supplied" in act["message"]
+    assert act["message"].startswith("Unverified")
 
 
 def test_export_run_is_strictly_read_only(tmp_path: Path):
@@ -407,7 +420,7 @@ def test_export_run_is_strictly_read_only(tmp_path: Path):
         child.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
     run_dir.chmod(stat.S_IRUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP)
     try:
-        bundle = gemara.export_run(run_dir)
+        bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "readonly"))
         assert bundle["enforcement_log"]["disposition"] == "Clear"
     finally:
         run_dir.chmod(stat.S_IRWXU)
@@ -434,7 +447,8 @@ def test_dist_export_cli_emits_gemara_documents_read_only(tmp_path: Path, capsys
     parser = cli.build_parser()
 
     # 1. Single kind to stdout
-    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--kind", "enforcement"])
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--kind", "enforcement",
+                              "--keys", str(_keys_of(tmp_path, "cli"))])
     assert args.func(args) == 0
     enf = json.loads(capsys.readouterr().out)
     assert enf["metadata"]["type"] == "EnforcementLog"
@@ -442,7 +456,8 @@ def test_dist_export_cli_emits_gemara_documents_read_only(tmp_path: Path, capsys
 
     # 2. All kinds to --out directory
     out_dir = tmp_path / "gemara-out"
-    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--out", str(out_dir)])
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--out", str(out_dir),
+                              "--keys", str(_keys_of(tmp_path, "cli"))])
     assert args.func(args) == 0
     summary = json.loads(capsys.readouterr().out)
     assert len(summary["written"]) == 3
@@ -463,6 +478,619 @@ def test_dist_export_cli_emits_gemara_documents_read_only(tmp_path: Path, capsys
     assert "at least one source" in capsys.readouterr().err
 
 
+# ------------------------------------------------------------------ the export verifies before it exports
+
+def _probe_run(tmp_path: Path) -> Path:
+    """The run of the independent review's export probe: a refusal, an allowed read, a protected write that ran, an
+    unknown zone with no outcome at the session's end, and a protected write that was asked and has no outcome."""
+    ws = tmp_path / "ws-probe"
+    return _build_real_run(tmp_path, "probe", [
+        ({"tool": "write_file", "args": {"path": str(tmp_path / "outside.txt"), "content": "x"}}, zones.NO_ZONES, None, None),
+        ({"tool": "read_file", "args": {"path": str(ws / "ok.py")}}, zones.NO_ZONES, None, None),
+        ({"tool": "write_file", "args": {"path": str(ws / "pay.py"), "content": "x"}}, zones.fixed("protected"), "toolu_03Yes", "PostToolUse"),
+        ({"tool": "write_file", "args": {"path": str(ws / "unk.py"), "content": "x"}}, zones.UNKNOWN_ZONES, "toolu_04Unk", "session-end"),
+        ({"tool": "write_file", "args": {"path": str(ws / "ask.py"), "content": "x"}}, zones.fixed("protected"), "toolu_05Ask", None),
+    ], seal=True)
+
+
+def _copy_run(run_dir: Path, to: Path) -> Path:
+    import shutil
+    shutil.copytree(run_dir, to)
+    return to
+
+
+def _all_values(doc: Any, key: str) -> List[Any]:
+    """Every value of `key` anywhere in a JSON document."""
+    found: List[Any] = []
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            if k == key:
+                found.append(v)
+            found.extend(_all_values(v, key))
+    elif isinstance(doc, list):
+        for item in doc:
+            found.extend(_all_values(item, key))
+    return found
+
+
+def _probe_bundle(tmp_path: Path) -> Dict[str, Any]:
+    """The review's export probe: its five calls and a sealed floor log with two operator answers, verified."""
+    run_dir = _probe_run(tmp_path)
+    keys = _keys_of(tmp_path, "probe")
+    return gemara.export_run(run_dir, keys=keys, floor_log=_build_real_floor_log(tmp_path, keys))
+
+
+def test_every_cross_reference_between_the_exported_logs_resolves(tmp_path: Path):
+    bundle = _probe_bundle(tmp_path)
+    enf, evl = bundle["enforcement_log"], bundle["evaluation_log"]
+    for doc in (enf, evl):
+        refs = {ref["id"] for ref in doc["metadata"]["mapping-references"]}
+        for ref_id in _all_values(doc, "reference-id"):
+            assert ref_id in refs, f"{doc['metadata']['type']} names {ref_id}, which it does not declare"
+    eval_entries = {
+        (evaluation["control"]["reference-id"], assessment["requirement"]["reference-id"],
+         assessment["requirement"]["entry-id"])
+        for evaluation in evl["evaluations"] for assessment in evaluation["assessment-logs"]
+    }
+    requirement_ids = {entry for _c, _r, entry in eval_entries}
+    for action in enf["actions"]:
+        for finding in action["justification"]["assessments"]:
+            log = finding["log"]
+            assert log["reference-id"] == evl["metadata"]["id"]
+            assert log["entry-id"] in requirement_ids, f"{log['entry-id']} names no assessment of the EvaluationLog"
+            assert finding["requirement"]["entry-id"] == log["entry-id"]
+    # no invented NIST entry and no NIST reference in either log; the crosswalk stays in the MappingDocument
+    for doc in (enf, evl):
+        assert "nist-800-53-r5" not in json.dumps(doc)
+    assert bundle["mapping_document"]["target-reference"]["reference-id"] == "nist-800-53-r5"
+
+
+def test_no_log_names_an_assessment_plan_and_the_method_stays_on_the_action(tmp_path: Path):
+    bundle = _probe_bundle(tmp_path)
+    for doc in (bundle["enforcement_log"], bundle["evaluation_log"]):
+        assert _all_values(doc, "plan") == []
+    for action in bundle["enforcement_log"]["actions"]:
+        assert action["method"]["entry-id"]
+
+
+def test_a_refusal_is_never_a_failed_control(tmp_path: Path):
+    bundle = _probe_bundle(tmp_path)
+    actions = bundle["enforcement_log"]["actions"]
+    refused = [n for n, a in enumerate(actions) if a["disposition"] == "Enforced"]
+    assert refused
+    for n in refused:
+        assert all(f["result"] != "Failed" for f in actions[n]["justification"]["assessments"])
+    assert bundle["evaluation_log"]["result"] != "Failed"
+
+
+def _zone_findings(action: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [f for f in action["justification"]["assessments"]
+            if f["requirement"]["reference-id"] == "prismpath-ip-contextcloud"]
+
+
+def test_a_call_that_changes_nothing_has_no_zone_assessment(tmp_path: Path):
+    ws = tmp_path / "ws-reads"
+    run_dir = _build_real_run(tmp_path, "reads", [
+        ({"tool": "read_file", "args": {"path": str(ws / "a.py")}}, zones.NO_ZONES, None, None),
+        ({"tool": "read_file", "args": {"path": str(ws / "auth.py")}}, zones.fixed("protected"), None, None),
+        ({"tool": "list_dir", "args": {"path": str(ws)}}, zones.fixed("protected"), None, None),
+    ], seal=True)
+    bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "reads"))
+    for action in bundle["enforcement_log"]["actions"]:
+        assert _zone_findings(action) == []
+        assert action["disposition"] == "Clear"
+    assert not [e for e in bundle["evaluation_log"]["evaluations"]
+                if e["control"]["reference-id"] == "prismpath-ip-contextcloud"]
+
+
+def test_a_change_with_no_zone_declared_is_not_applicable_and_names_no_context_cloud_step(tmp_path: Path):
+    ws = tmp_path / "ws-nozone"
+    run_dir = _build_real_run(tmp_path, "nozone", [
+        ({"tool": "write_file", "args": {"path": str(ws / "a.py"), "content": "x"}}, zones.NO_ZONES, None, None),
+    ], seal=True)
+    bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "nozone"))
+    action = bundle["enforcement_log"]["actions"][0]
+    # Gemara holds a Clear action to cite only Passed assessments, so the one that did not apply is not cited
+    assert _zone_findings(action) == []
+    assert action["disposition"] == "Clear"
+    zone_eval = [e for e in bundle["evaluation_log"]["evaluations"]
+                 if e["control"]["reference-id"] == "prismpath-ip-contextcloud"][0]
+    assert [a["result"] for a in zone_eval["assessment-logs"]] == ["Not Applicable"]
+    for assessment in zone_eval["assessment-logs"]:
+        assert not any("contextcloud" in step for step in assessment["steps"])
+        assert "start" not in assessment
+
+
+def test_a_change_a_zone_information_point_counted_questions_for_is_passed():
+    rec = {
+        "receipt": {"format": "prismpath.core-receipt/1", "idx": 0, "case": "asked", "reading": 0,
+                    "image_sha256": "a" * 64, "reading_sha256": "b" * 64, "decider": "python",
+                    "decision": "route", "target": "allow"},
+        "reading": {"tool": "write_file", "path_scope": "workspace", "zone_reach": "none"},
+        "zone_questions": 4,
+        "time": 1765000400,
+    }
+    bundle = gemara.export_records([rec], target_id="asked")
+    finding = _zone_findings(bundle["enforcement_log"]["actions"][0])
+    assert [f["result"] for f in finding] == ["Passed"]
+    zone_eval = [e for e in bundle["evaluation_log"]["evaluations"]
+                 if e["control"]["reference-id"] == "prismpath-ip-contextcloud"][0]
+    assert "prismpath.information.contextcloud:zone_reach" in zone_eval["assessment-logs"][0]["steps"]
+    assert zone_eval["assessment-logs"][0]["evidence"][0]["payload"]["zone_questions"] == 4
+
+
+def test_a_floor_receipt_never_gains_a_zone_reach_it_does_not_carry(tmp_path: Path):
+    keys = tmp_path / "floor-keys"
+    bundle = gemara.export_floor_log(_build_real_floor_log(tmp_path, keys), keys=keys)
+    for evaluation in bundle["evaluation_log"]["evaluations"]:
+        for assessment in evaluation["assessment-logs"]:
+            for item in assessment["evidence"]:
+                assert "zone_reach" not in item.get("payload", {})
+            assert "zone_reach='protected'" not in assessment["message"]
+    first = _zone_findings(bundle["enforcement_log"]["actions"][0])
+    assert [f["result"] for f in first] == ["Needs Review"]
+
+
+def test_the_exporters_file_change_test_is_the_classifiers(tmp_path: Path):
+    # the classifier asks its zone information point about a call exactly when the exporter says the call changes files
+    ws = tmp_path / "ws-corpus"
+    ws.mkdir()
+    cfg = classifier.Config.for_workspace(ws, zones=zones.fixed("protected"))
+    calls = [
+        {"tool": "read_file", "args": {"path": str(ws / "a.py")}},
+        {"tool": "list_dir", "args": {"path": str(ws)}},
+        {"tool": "write_file", "args": {"path": str(ws / "a.py"), "content": "x"}},
+        {"tool": "delete_path", "args": {"path": str(ws / "a.py")}},
+        {"tool": "run_command", "args": {"argv": ["rm", "a.py"]}},
+        {"tool": "run_command", "args": {"argv": ["sed", "-i", "s/a/b/", "a.py"]}},
+        {"tool": "run_command", "args": {"argv": ["ls", "-la"]}},
+        {"tool": "run_command", "args": {"argv": ["cat", "a.py"]}},
+        {"tool": "git", "args": {"subcommand": "status"}},
+        {"tool": "git", "args": {"subcommand": "stash", "args": ["pop"]}},
+        {"tool": "git", "args": {"subcommand": "apply", "args": ["fix.patch"]}},
+        {"tool": "run_command", "args": {"argv": ["git", "stash", "pop"]}},
+    ]
+    asked = 0
+    for call in calls:
+        reading = classifier.classify(call, cfg)
+        assert reading["tool"] != "unknown", call
+        assert (reading["zone_reach"] != "none") == gemara.changes_files(reading), (call, reading)
+        asked += gemara.changes_files(reading)
+    assert asked >= 4
+
+
+def _escalation_run(tmp_path: Path, session: str, extras: Extras) -> Path:
+    """A sealed run of one protected write the policy escalates, its journal line carrying `extras`."""
+    ws = tmp_path / f"ws-{session}"
+    ws.mkdir()
+    image = _default_policy_image()
+    pol = agent_policy.Policy(image)
+    run = Run.open(tmp_path / "runs", session, image)
+    cfg = classifier.Config.for_workspace(ws, zones=zones.fixed("protected"))
+    raw = pol.reading_bytes(classifier.classify({"tool": "write_file", "args": {"path": str(ws / "a.py"), "content": "x"}}, cfg))
+    decision = pol.decide(raw)
+    assert decision.verdict["target"].startswith("escalate_")
+    run.append(raw, decision.verdict, extras=extras)
+    run.seal(_keys_of(tmp_path, session), time_us=SEAL_TIME_US)
+    return run.dir
+
+
+def test_an_escalation_held_at_the_gateway_or_the_mcp_proxy_exports_as_enforced(tmp_path: Path):
+    gateway = _escalation_run(tmp_path, "gw", Extras(routes_sha256="ab" * 32))
+    action = gemara.export_run(gateway, keys=_keys_of(tmp_path, "gw"))["enforcement_log"]["actions"][0]
+    assert action["disposition"] == "Enforced"
+    assert "held at the PrismPath gateway" in action["message"]
+    assert action["steps"][0] == "prismpath.gateway.proxy:Gateway.decide"
+    proxy = _escalation_run(tmp_path, "mcp", Extras(enforcement_point="mcp-proxy"))
+    action = gemara.export_run(proxy, keys=_keys_of(tmp_path, "mcp"))["enforcement_log"]["actions"][0]
+    assert action["disposition"] == "Enforced"
+    assert "held at the PrismPath MCP proxy" in action["message"]
+    # the hook's escalation, where a person may still answer, stays Undetermined with no outcome
+    hook = _escalation_run(tmp_path, "hook", Extras(tool_use_id="toolu_01Hook"))
+    action = gemara.export_run(hook, keys=_keys_of(tmp_path, "hook"))["enforcement_log"]["actions"][0]
+    assert action["disposition"] == "Undetermined"
+
+
+def test_a_journal_line_names_only_an_enforcement_point_that_holds_escalations():
+    line = {"i": 0, "reading": "", "receipt": {}}
+    assert Extras.valid({**line, "enforcement_point": "mcp-proxy"})
+    for other in ("hook", "gateway", "", 1, None):
+        assert not Extras.valid({**line, "enforcement_point": other})
+    # the gateway's broker record and the proxy's point mark are both extras a line may carry
+    broker = {"agent": "deployer", "attached": True, "bound": [{"header": "authorization", "role": "deploy",
+                                                                "secret": "admin_token"}],
+              "check": "ok", "route_class": "admin", "key": "0" * 64, "attestation": "none"}
+    assert Extras.valid({**line, "enforcement_point": "mcp-proxy", "broker": broker})
+    assert not Extras.valid({**line, "enforcement_point": "hook", "broker": broker})
+    assert not Extras.valid({**line, "enforcement_point": "mcp-proxy", "broker": {**broker, "value": "x"}})
+
+
+def test_evidence_carries_the_receipt_inline_and_no_digest_it_cannot_back(tmp_path: Path):
+    import hashlib
+    bundle = _probe_bundle(tmp_path)
+    sealed = (tmp_path / "runs" / "probe" / "receipts.jsonl").read_bytes().split(b"\n")[:-1]
+    receipt_items = {}
+    for evaluation in bundle["evaluation_log"]["evaluations"]:
+        for assessment in evaluation["assessment-logs"]:
+            for item in assessment["evidence"]:
+                assert "payload" in item
+                assert not {"digest", "size", "download-url"} & set(item.get("source", {}))
+                if item["id"].startswith("ev-receipt-"):
+                    receipt_items[item["id"]] = item
+    assert len(receipt_items) == len(bundle["enforcement_log"]["actions"])
+    for n, line in enumerate(sealed):
+        item = receipt_items[f"ev-receipt-{n}"]
+        assert canon2.dumps(item["payload"]) == line
+        assert hashlib.sha256(line).hexdigest() in item["description"]
+
+
+def test_an_approval_is_worded_as_inferred_and_nothing_unchecked_says_signed(tmp_path: Path):
+    run_dir = _probe_run(tmp_path)
+    keys = _keys_of(tmp_path, "probe")
+    floor_log = _build_real_floor_log(tmp_path, keys)
+    for bundle, checked in ((gemara.export_run(run_dir, keys=keys, floor_log=floor_log), True),
+                            (gemara.export_run(run_dir, unverified=True, floor_log=floor_log), False)):
+        actions = bundle["enforcement_log"]["actions"]
+        ran = actions[2]
+        assert ran["disposition"] == "Tolerated"
+        text = ran["message"] + json.dumps(ran["justification"]["exceptions"])
+        assert "Owner approved" not in text
+        assert "approval inferred from the outcome event and not recorded" in text
+        assert ("the export checked the outcome line" in text) == checked
+        assert ("the export did not verify the outcome line" in text) == (not checked)
+        refs = {ref["id"]: ref for ref in bundle["enforcement_log"]["metadata"]["mapping-references"]}
+        assert "prismpath-owner-approval" not in refs
+        assert refs["prismpath-outcome-record"]["title"] == "PrismPath Agent Side Outcome Record"
+        # the floor's own policy and the operator's answer are never checked for a signature, so neither says signed
+        assert "Signed" not in refs["prismpath-operator-answer"]["title"]
+        assert refs["prismpath-policy-" + "11" * 8]["title"] == "PrismPath Policy Image"
+        run_policy = [ref for rid, ref in refs.items() if rid.startswith("prismpath-policy-") and rid != "prismpath-policy-" + "11" * 8]
+        assert [ref["title"] for ref in run_policy] == (["PrismPath Signed Policy Image"] if checked else ["PrismPath Policy Image"])
+        for action in actions:
+            assert "Signed operator" not in action["message"]
+
+
+def test_the_exporters_rule_index_is_the_first_rule_the_reference_kernel_matches():
+    # For each shipped starter, a seeded sample of the agent's reading domain (the value classes of every field the
+    # rules read, as the profile walks them, readings the classifier never gives included, since the kernel decides
+    # them all), each reading decided by the reference: the rule the exporter names is the edge
+    # `engine.first_deterministic` takes, in the order the kernel holds the rules.
+    import random
+    from prismpath.agent import profile
+    from prismpath.kernel import engine
+    rng = random.Random(20261209)
+    for name in agent_policy.STARTERS:
+        pol = agent_policy.Policy.load(agent_policy.starter_path(name))
+        edges = pol.graph.nodes[pol.graph.start].edges
+        assert [target for target, _cond in edges] == [rule["target"] for rule in pol.doc["rules"]]
+        names, constant, groups = profile.domain_classes([pol.doc])
+        routed, seen = 0, set()
+        for _ in range(1500):
+            combo = [rng.choice(group) for group in groups]
+            reading = dict(zip(names, (rng.choice(members) for members in combo)), **constant)
+            verdict = pol.decide(pol.reading_bytes(reading)).verdict
+            if verdict.get("verdict") != "route":
+                continue
+            target, condition = engine.first_deterministic(edges, reading)
+            assert target == verdict["target"]
+            kernel_index = edges.index((target, condition))
+            record = gemara.record_from_dict(
+                {"receipt": {"format": "prismpath.core-receipt/1", "decision": "route", "target": target},
+                 "reading": reading}, policy_doc=pol.doc)
+            assert record.policy_rule_index == kernel_index, (name, reading)
+            routed += 1
+            seen.add(kernel_index)
+        assert routed > 1000 and len(seen) > 5, (name, routed, seen)
+
+
+def test_a_rewritten_journal_exports_nothing_and_never_as_clear(tmp_path: Path):
+    run_dir = _probe_run(tmp_path)
+    keys = _keys_of(tmp_path, "probe")
+    assert gemara.export_run(run_dir, keys=keys)["enforcement_log"]["actions"][0]["disposition"] == "Enforced"
+    rewritten = _copy_run(run_dir, tmp_path / "rewritten-journal")
+    lines = (rewritten / "journal.jsonl").read_bytes().split(b"\n")
+    first, second = canon2.loads(lines[0]), canon2.loads(lines[1])
+    first["receipt"], first["reading"] = second["receipt"], second["reading"]
+    lines[0] = canon2.dumps(first)
+    (rewritten / "journal.jsonl").write_bytes(b"\n".join(lines))
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="does not verify.*nothing was exported"):
+        gemara.export_run(rewritten, keys=keys)
+    # asked for explicitly, the export says on every entry that it was not verified, and never calls the policy signed
+    bundle = gemara.export_run(rewritten, unverified=True)
+    for action in bundle["enforcement_log"]["actions"]:
+        assert action["message"].startswith("Unverified")
+    for evaluation in bundle["evaluation_log"]["evaluations"]:
+        for assessment in evaluation["assessment-logs"]:
+            assert assessment["message"].startswith("Unverified")
+    for doc in (bundle["enforcement_log"], bundle["evaluation_log"]):
+        assert "Not verified" in doc["metadata"]["description"]
+        assert not any("Signed" in ref["title"] for ref in doc["metadata"]["mapping-references"]
+                       if ref["id"].startswith("prismpath-policy-"))
+
+
+def test_a_forged_outcome_line_exports_nothing_and_never_as_an_owner_approval(tmp_path: Path):
+    run_dir = _probe_run(tmp_path)
+    keys = _keys_of(tmp_path, "probe")
+    assert gemara.export_run(run_dir, keys=keys)["enforcement_log"]["actions"][4]["disposition"] == "Undetermined"
+    forged = _copy_run(run_dir, tmp_path / "forged-outcome")
+    with open(forged / "outcomes.jsonl", "ab") as handle:
+        handle.write(canon2.dumps({"format": "prismpath.outcome/1", "outcome": "ran", "receipt": 4, "source": "hook",
+                                   "sha256": "00" * 32}) + b"\n")
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="outcome .* is damaged"):
+        gemara.export_run(forged, keys=keys)
+
+
+def test_a_journal_whose_receipts_are_not_the_sealed_ones_exports_nothing(tmp_path: Path):
+    # the refusal on line 0 is rewritten into an allow of the same reading, a line the journal's own check accepts
+    run_dir = _probe_run(tmp_path)
+    rewritten = _copy_run(run_dir, tmp_path / "rerouted")
+    lines = (rewritten / "journal.jsonl").read_bytes().split(b"\n")
+    first = canon2.loads(lines[0])
+    receipt = {k: v for k, v in first["receipt"].items() if k not in ("cause", "cause_code", "field", "reason")}
+    receipt.update(decision="route", target="allow")
+    first["receipt"] = receipt
+    lines[0] = canon2.dumps(first)
+    (rewritten / "journal.jsonl").write_bytes(b"\n".join(lines))
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="journal's receipts are not the sealed receipts"):
+        gemara.export_run(rewritten, keys=_keys_of(tmp_path, "probe"))
+
+
+def test_a_dropped_journal_line_exports_nothing(tmp_path: Path):
+    run_dir = _probe_run(tmp_path)
+    dropped = _copy_run(run_dir, tmp_path / "dropped-line")
+    lines = (dropped / "journal.jsonl").read_bytes().split(b"\n")
+    (dropped / "journal.jsonl").write_bytes(b"\n".join(lines[1:]))
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="does not verify"):
+        gemara.export_run(dropped, keys=_keys_of(tmp_path, "probe"))
+
+
+def test_a_run_whose_seal_files_were_deleted_exports_nothing(tmp_path: Path):
+    run_dir = _probe_run(tmp_path)
+    unsealed = _copy_run(run_dir, tmp_path / "unsealed-copy")
+    for name in core_evidence.FILES:
+        (unsealed / name).unlink()
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="not sealed"):
+        gemara.export_run(unsealed, keys=_keys_of(tmp_path, "probe"))
+
+
+def test_an_export_with_no_pinned_keys_exports_nothing(tmp_path: Path):
+    run_dir = _probe_run(tmp_path)
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="without pinned keys"):
+        gemara.export_run(run_dir)
+    other = tmp_path / "other-keys"
+    core_evidence.ensure_keys(other)
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="pinned"):
+        gemara.export_run(run_dir, keys=other)
+
+
+def test_a_verified_run_says_so_and_its_policy_reference_says_signed(tmp_path: Path):
+    run_dir = _probe_run(tmp_path)
+    bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "probe"))
+    for doc in (bundle["enforcement_log"], bundle["evaluation_log"]):
+        assert "Every receipt was verified before export" in doc["metadata"]["description"]
+        policy_refs = [ref for ref in doc["metadata"]["mapping-references"] if ref["id"].startswith("prismpath-policy-")]
+        assert policy_refs and all(ref["title"] == "PrismPath Signed Policy Image" for ref in policy_refs)
+    assert not any(a["message"].startswith("Unverified") for a in bundle["enforcement_log"]["actions"])
+
+
+def test_a_floor_log_that_does_not_verify_exports_nothing(tmp_path: Path):
+    keys = tmp_path / "floor-keys"
+    unsealed = _build_real_floor_log(tmp_path)
+    core_evidence.ensure_keys(keys)
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="no seal"):
+        gemara.export_floor_log(unsealed, keys=keys)
+    sealed = _build_real_floor_log(tmp_path / "second", keys)
+    assert gemara.export_floor_log(sealed, keys=keys)["enforcement_log"]["actions"]
+    # a line after the seal, a copy of the first, which also breaks the chain
+    first_line = sealed.read_bytes().split(b"\n")[0]
+    with open(sealed, "ab") as handle:
+        handle.write(first_line + b"\n")
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="does not verify"):
+        gemara.export_floor_log(sealed, keys=keys)
+    bundle = gemara.export_floor_log(sealed, unverified=True)
+    for action in bundle["enforcement_log"]["actions"]:
+        assert action["message"].startswith("Unverified")
+    assert not any("Signed" in ref["title"] for ref in bundle["enforcement_log"]["metadata"]["mapping-references"]
+                   if ref["id"].startswith("prismpath-policy-"))
+
+
+def test_the_export_cli_refuses_evidence_it_cannot_verify(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    from prismpath import cli
+
+    run_dir = _probe_run(tmp_path)
+    parser = cli.build_parser()
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--kind", "enforcement"])
+    assert args.func(args) == 1
+    assert "nothing was exported" in capsys.readouterr().err
+    receipts = tmp_path / "bare.jsonl"
+    receipts.write_bytes((run_dir / "receipts.jsonl").read_bytes())
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--receipts", str(receipts),
+                              "--timestamp", SEAL_TIME_RFC3339])
+    assert args.func(args) == 1
+    assert "bare receipt file" in capsys.readouterr().err
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--receipts", str(receipts),
+                              "--timestamp", SEAL_TIME_RFC3339, "--unverified", "--kind", "enforcement"])
+    assert args.func(args) == 0
+    enf = json.loads(capsys.readouterr().out)
+    assert all(a["message"].startswith("Unverified") for a in enf["actions"])
+
+
+# ------------------------------------------------------------------ the Policy of a signed release
+
+PEOPLE = {
+    "format": "prismpath.gemara-people/1",
+    "author": {"id": "owner", "name": "Example Owner", "type": "Human"},
+    "parties": [
+        {"id": "owner", "name": "Example Owner", "type": "Human",
+         "contact": {"name": "Example Owner", "email": "owner@example.com"}},
+        {"id": "on-call", "name": "Example on call rota", "type": "Group"},
+    ],
+    "roles": [
+        {"id": "authority", "title": "Release authority", "description": "Signs the policy manifest"},
+        {"id": "operator", "title": "Operator", "description": "Answers an escalation"},
+    ],
+    "assignments": [
+        {"role-id": "authority", "party-ids": ["owner"]},
+        {"role-id": "operator", "party-ids": ["owner", "on-call"]},
+    ],
+    "contacts": {"responsible": ["operator"], "accountable": ["authority"], "informed": ["operator"]},
+}
+
+
+def signed_release(tmp_path: Path, people: Optional[Dict[str, Any]] = PEOPLE) -> Tuple[Path, str]:
+    """A signed manifest of the agent default starter with an egress host list and a zone file, the people file
+    beside it when `people` is given, and the authority public key it is checked against."""
+    from prismpath.tests.test_manifest_seal import HOSTS, Owner, zones as zone_file
+    owner = Owner(tmp_path / "owner")
+    manifest = owner.write(1, side={"egress_hosts": HOSTS, "zones": zone_file("billing.charge", "auth.check")},
+                           not_before="2026-12-01T00:00:00Z", valid_days=None, expires="2027-03-01T00:00:00Z")
+    if people is not None:
+        gemara.people_path_for(manifest).write_text(json.dumps(people), encoding="utf-8")
+    return manifest, owner.pub
+
+
+def policy_of(manifest: Path, pub: str) -> Dict[str, Any]:
+    """The Policy of a signed manifest, checked as the export command checks it (`manifest_cli.examine`)."""
+    from prismpath.distribution import manifest_cli
+    done = manifest_cli.examine(str(manifest), [pub])
+    if done.release is None:
+        raise gemara.GemaraExportError(f"{manifest} does not hold as a signed release: {done.findings}")
+    return gemara.export_policy(done.release, manifest)
+
+
+def test_a_policy_is_exported_from_a_signed_release_and_its_people_file(tmp_path: Path):
+    import hashlib
+    manifest, pub = signed_release(tmp_path)
+    policy = policy_of(manifest, pub)
+    image = _default_policy_image()
+    image_sha = hashlib.sha256(image).hexdigest()
+    meta = policy["metadata"]
+    assert meta["type"] == "Policy" and meta["gemara-version"] == gemara.GEMARA_VERSION
+    assert meta["id"] == f"prismpath-policy-{image_sha[:16]}" and meta["version"] == image_sha
+    assert meta["date"] == "2026-12-01T00:00:00Z"
+    assert policy["implementation-plan"]["enforcement-timeline"]["end"] == "2027-03-01T00:00:00Z"
+    assert policy["title"] == "demo-1 (agent/demo, sequence 1)"
+    # the people are the file's, copied and never defaulted
+    assert meta["author"] == PEOPLE["author"]
+    assert policy["contacts"] == PEOPLE["contacts"]
+    assert policy["stakeholders"] == {k: PEOPLE[k] for k in ("parties", "roles", "assignments")}
+    assert policy["scope"]["in"]["technologies"] == ["PrismPath agent enforcement point", "egress host api.example.com"]
+    assert policy["scope"]["in"]["sensitivity"] == ["protected code auth.check", "protected code billing.charge"]
+    rules = canon2.loads(image)["rules"]
+    methods = [m["id"] for m in policy["adherence"]["enforcement-methods"]]
+    assert methods[:len(rules)] == [f"rule:{n}" for n in range(len(rules))]
+    assert all(f"core-refusal:{cause}" in methods for cause in gemara.KERNEL_REFUSALS)
+    assert all(m["type"] == "Gate" and m["mode"] == "Automated" for m in policy["adherence"]["enforcement-methods"])
+    # the logs of a run under the same image cite the Policy by its own id
+    run_dir = _probe_run(tmp_path)
+    bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "probe"))
+    assert meta["id"] in {ref["id"] for ref in bundle["enforcement_log"]["metadata"]["mapping-references"]}
+
+
+def test_every_method_a_probe_runs_logs_name_under_the_release_resolves_to_the_policy(tmp_path: Path):
+    manifest, pub = signed_release(tmp_path)
+    policy = policy_of(manifest, pub)
+    declared = {m["id"] for m in policy["adherence"]["enforcement-methods"]}
+    bundle = _probe_bundle(tmp_path)
+    floor_ids = {"prismpath-policy-" + "11" * 8}
+    named = 0
+    for action in bundle["enforcement_log"]["actions"]:
+        method = action["method"]
+        if method["reference-id"] in floor_ids:
+            continue            # the floor's own policy is an install set, which no Policy describes
+        assert method["reference-id"] == policy["metadata"]["id"]
+        assert method["entry-id"] in declared, method
+        named += 1
+    assert named == 5
+    # and a receipt the export cannot attribute, or one the kernel refused before any rule, resolves as well
+    for receipt in ({"decision": "route", "target": "allow"},
+                    {"decision": "refuse", "cause": "route:contract-violation", "cause_code": 37}):
+        record = gemara.record_from_dict({"receipt": {"format": "prismpath.core-receipt/1",
+                                                      "image_sha256": policy["metadata"]["version"], **receipt},
+                                          "reading": {}, "time": 1765000500})
+        action = gemara.export_records([record], target_id="odd")["enforcement_log"]["actions"][0]
+        assert action["method"]["reference-id"] == policy["metadata"]["id"]
+        assert action["method"]["entry-id"] in declared, action["method"]
+
+
+def test_a_manifest_that_does_not_hold_exports_no_policy(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    from prismpath import cli
+    manifest, pub = signed_release(tmp_path)
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace("A release.", "A changed release."),
+                        encoding="utf-8")
+    args = cli.build_parser().parse_args(["dist", "export", "--format", "gemara", "--kind", "policy", "--manifest",
+                                          str(manifest), "--pub", pub])
+    assert args.func(args) == 1
+    assert "does not hold as a signed release, so no Policy is exported" in capsys.readouterr().err
+    with pytest.raises(gemara.GemaraExportError, match="does not hold as a signed release"):
+        gemara.export_policy(None, manifest)
+
+
+def test_a_policy_without_its_people_file_is_refused_and_all_skips_it(tmp_path: Path,
+                                                                       capsys: pytest.CaptureFixture[str]):
+    from prismpath import cli
+    manifest, pub = signed_release(tmp_path, people=None)
+    people = gemara.people_path_for(manifest)
+    with pytest.raises(gemara.PeopleFileError) as raised:
+        policy_of(manifest, pub)
+    assert str(people) in str(raised.value) and "author" in str(raised.value)
+    parser = cli.build_parser()
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--kind", "policy", "--manifest", str(manifest),
+                              "--pub", pub])
+    assert args.func(args) == 1
+    err = capsys.readouterr().err
+    assert f"no people file at {people}" in err and "accountable" in err
+    run_dir = _probe_run(tmp_path)
+    out_dir = tmp_path / "all-out"
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--run", str(run_dir), "--keys",
+                              str(_keys_of(tmp_path, "probe")), "--manifest", str(manifest), "--pub", pub,
+                              "--out", str(out_dir)])
+    assert args.func(args) == 0
+    captured = capsys.readouterr()
+    summary = json.loads(captured.out)
+    assert sorted(Path(one).name for one in summary["written"]) == [
+        "cause-mapping.json", "enforcement-log.json", "evaluation-log.json"]
+    assert f"no people file at {people}" in summary["skipped"]["policy"]
+    assert "the Policy was skipped" in captured.err
+    # with the file, the same command writes the Policy too
+    people.write_text(json.dumps(PEOPLE), encoding="utf-8")
+    args = parser.parse_args(["dist", "export", "--format", "gemara", "--kind", "policy", "--manifest", str(manifest),
+                              "--pub", pub])
+    assert args.func(args) == 0
+    assert json.loads(capsys.readouterr().out)["metadata"]["type"] == "Policy"
+
+
+@pytest.mark.parametrize("change, said", [
+    (lambda d: d.pop("author"), "no author"),
+    (lambda d: d["contacts"].pop("accountable"), "no accountable role"),
+    (lambda d: d["contacts"].update(informed=["auditor"]), "role 'auditor', which no role declares"),
+    (lambda d: d["assignments"].pop(0), "the accountable role 'authority' has no assignment"),
+    (lambda d: d["parties"][1].update(type="Team"), "not one of Human, Group, Software, Software Assisted"),
+    (lambda d: d["assignments"][1]["party-ids"].append("nobody"), "party 'nobody', which no party declares"),
+    (lambda d: d.update(format="other"), "is not prismpath.gemara-people/1"),
+])
+def test_a_people_file_that_lacks_what_a_policy_needs_is_refused_by_name(tmp_path: Path, change, said):
+    doc = json.loads(json.dumps(PEOPLE))
+    change(doc)
+    manifest, pub = signed_release(tmp_path, people=doc)
+    with pytest.raises(gemara.PeopleFileError, match="does not hold what a Policy needs") as raised:
+        policy_of(manifest, pub)
+    assert said in str(raised.value)
+
+
+def test_the_kernel_refusals_the_policy_declares_are_the_kernels():
+    import ast
+    import inspect
+    from prismpath.kernel import core_reference
+    tree = ast.parse(inspect.getsource(core_reference))
+    given = {node.args[0].value for node in ast.walk(tree)
+             if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "refuse"
+             and node.args and isinstance(node.args[0], ast.Constant)}
+    given |= {core_reference.reading_cause("not-canonical"), core_reference.reading_cause("other")}
+    assert given == set(gemara.KERNEL_REFUSALS)
+    assert all(causes.code(cause) for cause in gemara.KERNEL_REFUSALS)
+
+
 # ------------------------------------------------------------------ cue vet validation test
 
 def _cue_vet(cue_bin: str, schemas_dir: str, definition: str, path: Path) -> subprocess.CompletedProcess:
@@ -475,7 +1103,8 @@ def _cue_vet(cue_bin: str, schemas_dir: str, definition: str, path: Path) -> sub
     )
 
 
-def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
+def _gemara_tools() -> Tuple[str, str]:
+    """(the cue binary, the pinned Gemara schema checkout), or a skip, or a failure when PRISMPATH_REQUIRE_GEMARA is set."""
     cue_bin = os.environ.get("GEMARA_CUE")
     schemas_dir = os.environ.get("GEMARA_SCHEMAS")
     missing = None
@@ -489,6 +1118,26 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         if os.environ.get("PRISMPATH_REQUIRE_GEMARA"):
             pytest.fail(f"PRISMPATH_REQUIRE_GEMARA is set and {missing}")
         pytest.skip(missing)
+    return str(cue_bin), str(schemas_dir)
+
+
+def test_the_stated_gemara_version_is_the_one_the_pinned_schemas_examples_declare():
+    # The schema repository's VERSION file is its build version. The specification version an artifact declares is
+    # what its own examples write, so the exporter's GEMARA_VERSION is held to those, and a pinned commit that moves
+    # them fails here rather than drifting silently.
+    import re as regex
+    _cue_bin, schemas_dir = _gemara_tools()
+    declared = {}
+    for path in sorted((Path(schemas_dir) / "examples").rglob("*")):
+        if path.suffix in (".yaml", ".yml", ".json"):
+            for found in regex.findall(r'"?gemara-version"?\s*:\s*"([^"]+)"', path.read_text(encoding="utf-8")):
+                declared.setdefault(found, []).append(path.name)
+    assert declared, "the pinned schemas hold no example that declares a gemara-version"
+    assert set(declared) == {gemara.GEMARA_VERSION}, declared
+
+
+def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
+    cue_bin, schemas_dir = _gemara_tools()
 
     out_dir = tmp_path / "vet"
     out_dir.mkdir()
@@ -506,7 +1155,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         [({"tool": "write_file", "args": {"path": str(tmp_path / "escape.txt"), "content": "x"}}, zones.NO_ZONES, None, None)],
         seal=True,
     )
-    b_ref = gemara.export_run(refused_run)
+    b_ref = gemara.export_run(refused_run, keys=_keys_of(tmp_path, "vet-refused"))
     assert b_ref["enforcement_log"]["disposition"] == "Enforced"
     _vet_doc("refused-enforcement.json", "#EnforcementLog", b_ref["enforcement_log"])
     _vet_doc("refused-evaluation.json", "#EvaluationLog", b_ref["evaluation_log"])
@@ -519,7 +1168,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         [({"tool": "read_file", "args": {"path": str(tmp_path / "ws-vet-allowed" / "readme.md")}}, zones.NO_ZONES, None, None)],
         seal=True,
     )
-    b_allow = gemara.export_run(allowed_run)
+    b_allow = gemara.export_run(allowed_run, keys=_keys_of(tmp_path, "vet-allowed"))
     assert b_allow["enforcement_log"]["disposition"] == "Clear"
     _vet_doc("allowed-enforcement.json", "#EnforcementLog", b_allow["enforcement_log"])
     _vet_doc("allowed-evaluation.json", "#EvaluationLog", b_allow["evaluation_log"])
@@ -536,7 +1185,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         )],
         seal=True,
     )
-    b_app = gemara.export_run(approved_run)
+    b_app = gemara.export_run(approved_run, keys=_keys_of(tmp_path, "vet-approved"))
     assert b_app["enforcement_log"]["disposition"] == "Tolerated"
     _vet_doc("approved-enforcement.json", "#EnforcementLog", b_app["enforcement_log"])
     _vet_doc("approved-evaluation.json", "#EvaluationLog", b_app["evaluation_log"])
@@ -554,7 +1203,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         )],
         seal=True,
     )
-    b_unk = gemara.export_run(unknown_run)
+    b_unk = gemara.export_run(unknown_run, keys=_keys_of(tmp_path, "vet-unknown"))
     assert b_unk["enforcement_log"]["disposition"] == "Undetermined"
     _vet_doc("unknown-enforcement.json", "#EnforcementLog", b_unk["enforcement_log"])
     _vet_doc("unknown-evaluation.json", "#EvaluationLog", b_unk["evaluation_log"])
@@ -572,10 +1221,35 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
         ],
         seal=True,
     )
-    floor_path = _build_real_floor_log(tmp_path)
-    b_comb = gemara.export_run(combined_run, floor_log=floor_path)
+    floor_path = _build_real_floor_log(tmp_path, _keys_of(tmp_path, "vet-combined"))
+    b_comb = gemara.export_run(combined_run, keys=_keys_of(tmp_path, "vet-combined"), floor_log=floor_path)
     _vet_doc("combined-enforcement.json", "#EnforcementLog", b_comb["enforcement_log"])
     _vet_doc("combined-evaluation.json", "#EvaluationLog", b_comb["evaluation_log"])
     _vet_doc("combined-mapping.json", "#MappingDocument", b_comb["mapping_document"])
 
     _vet_doc("full-crosswalk-mapping.json", "#MappingDocument", gemara.export_cause_mapping())
+
+    # 6. A change with no zone declared (Clear, with a Not Applicable zone assessment), an escalation held at the
+    # gateway and one held at the MCP proxy (Enforced), and an unverified export
+    nozone_run = _build_real_run(
+        tmp_path,
+        "vet-nozone",
+        [({"tool": "write_file", "args": {"path": str(tmp_path / "ws-vet-nozone" / "a.py"), "content": "x"}}, zones.NO_ZONES, None, None)],
+        seal=True,
+    )
+    b_nozone = gemara.export_run(nozone_run, keys=_keys_of(tmp_path, "vet-nozone"))
+    assert b_nozone["enforcement_log"]["disposition"] == "Clear"
+    _vet_doc("nozone-enforcement.json", "#EnforcementLog", b_nozone["enforcement_log"])
+    _vet_doc("nozone-evaluation.json", "#EvaluationLog", b_nozone["evaluation_log"])
+    for session, extras in (("vet-gw", Extras(routes_sha256="ab" * 32)), ("vet-mcp", Extras(enforcement_point="mcp-proxy"))):
+        held = gemara.export_run(_escalation_run(tmp_path, session, extras), keys=_keys_of(tmp_path, session))
+        assert held["enforcement_log"]["disposition"] == "Enforced"
+        _vet_doc(f"{session}-enforcement.json", "#EnforcementLog", held["enforcement_log"])
+        _vet_doc(f"{session}-evaluation.json", "#EvaluationLog", held["evaluation_log"])
+    b_unverified = gemara.export_run(combined_run, unverified=True, floor_log=floor_path)
+    _vet_doc("unverified-enforcement.json", "#EnforcementLog", b_unverified["enforcement_log"])
+    _vet_doc("unverified-evaluation.json", "#EvaluationLog", b_unverified["evaluation_log"])
+
+    # 7. The Policy of a signed release with a test people file
+    manifest, pub = signed_release(tmp_path / "vet-policy")
+    _vet_doc("release-policy.json", "#Policy", policy_of(manifest, pub))

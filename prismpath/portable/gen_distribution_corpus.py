@@ -870,6 +870,267 @@ def build_kind_domain(spec: Dict[int, dict]) -> List[dict]:
     return out
 
 
+def _floor_voice_layout() -> bytes:
+    """Layout used by the floor voice corpus cases: command reg 0, parameter reg 1, independent reg 2 (stale 5s)."""
+    from prismpath.distribution import floor as floors
+    return floors.layout_body([
+        {"name": "cmd", "register": 0, "role": "command", "min": 0, "max": 255, "stale": 0},
+        {"name": "p", "register": 1, "role": "parameter", "min": 0, "max": 100, "stale": 0},
+        {"name": "w", "register": 2, "role": "independent", "min": 0, "max": 1, "stale": 5},
+        {"name": "q", "register": 3, "role": "proposer", "min": 0, "max": 1, "stale": 0},
+    ])
+
+
+def _floor_voice_table(*conditions: str) -> bytes:
+    """Compile a narrow single-decision-node table over cmd, p, w, q."""
+    table_image = ppt_compile.TableImage(max_steps=1)
+    for index, name in enumerate(("cmd", "p", "w", "q")):
+        table_image.fields[name] = index
+    table_image.nodes = [
+        ("p", [(1, cond, table_image.compile_condition("when " + cond)) for cond in conditions]),
+        ("t", []),
+    ]
+    table_image.start = 0
+    return table_image.serialize()
+
+
+def _floor_voice_regs(cmd: int, param: int, world: int, proposer: int) -> bytes:
+    import struct
+    return struct.pack("<I", 0) + b"".join(struct.pack("<ii", 2, val) for val in (cmd, param, world, proposer))
+
+
+def _floor_voice_anchor(kind: str, layout: bytes) -> bytes:
+    """Trust anchor for a floor voice corpus entry, using the kind domain and layout."""
+    import tempfile
+    from prismpath.distribution import install
+    from prismpath.distribution import trust as trust_module
+    with tempfile.TemporaryDirectory() as state_dir:
+        adapter = _commit_adapter(kind, state_dir, _instance_key())
+        adapter.floor_layout = layout
+        domain = install.domain_sha256(adapter)
+    part = install.anchor_part([public_raw(test_key(name)) for name in ("N1", "N2")], threshold=2, operators=[],
+                               seq=0, domain=domain)
+    return trust_module.anchor_bytes([public_raw(test_key("A"))], target=kind, stream=STREAM,
+                                     controller=public_raw(test_key("C")), install=part)
+
+
+def replay_floor_voice(entry: dict) -> dict:
+    """Replay one floor voice corpus entry on the Python PEP machine and return its deterministic outcome."""
+    import tempfile
+    from prismpath.distribution import controller as controllers
+    from prismpath.distribution import floor as floors
+    from prismpath.distribution import install
+    from prismpath.distribution import state_record
+    from prismpath.distribution.pep import Pep
+    from prismpath.ledgers.audit_log import AuditLog
+
+    if entry["case"] == 314:
+        layout = bytes.fromhex(entry["layout"])
+        floor_body = bytes.fromhex(entry["floor_body"])
+        sealer_cause = None
+        try:
+            install.seal_set(install.FLOOR, {"policy.ppt": floor_body}, stream=STREAM, seq=1, target="host",
+                             signers=[test_key("N1"), test_key("N2")], widens=True, not_before=NOT_BEFORE,
+                             layout=layout, metas={"policy.ppt": {**image_meta(floor_body), "command": 0}},
+                             purpose={})
+        except dist_kinds.Refused as refused:
+            sealer_cause = refused.cause
+        controller_cause = None
+        with tempfile.TemporaryDirectory() as ctrl_dir:
+            ctrl = controllers.Controller(ctrl_dir, _instance_key(), clock=lambda: entry["now"])
+            ctrl.add_anchor(bytes.fromhex(entry["anchor"]), qualification=dict(QUALIFICATION), layout=layout)
+            for step in entry["steps"]:
+                try:
+                    ctrl.put(bytes.fromhex(step["sealed"]), bytes.fromhex(step["body"]))
+                except dist_kinds.Refused as refused:
+                    controller_cause = refused.cause
+        return {"sealer_cause": sealer_cause, "controller_cause": controller_cause}
+
+    key = _instance_key()
+    layout = bytes.fromhex(entry["layout"])
+    clock_now = [entry["now"]]
+    with tempfile.TemporaryDirectory() as state_dir:
+        adapter = _commit_adapter(entry["kind"], state_dir, key)
+        adapter.floor_layout = layout
+        pep = Pep(state_dir, adapter, key, lambda: clock_now[0])
+        pep.confirm(pep.provision(bytes.fromhex(entry["anchor"])))
+        pep.drain()
+        last_basis = None
+        last_unable = None
+        unable_events = 0
+        lapse_event = None
+        lapse_cause = None
+        witness_in_state_record = False
+        all_records = []
+        for step in entry["steps"]:
+            clock_now[0] = step.get("at", clock_now[0])
+            op = step["op"]
+            if op == "stage":
+                pep.stage(bytes.fromhex(step["sealed"]), bytes.fromhex(step["body"]))
+            elif op == "commit":
+                pep.commit(STREAM, step["seq"], step["policy_sha256"])
+            elif op == "ask":
+                ages = {int(reg): val for reg, val in step["ages"].items()}
+                req = {"regs": bytes.fromhex(step["regs"]), "ages": ages}
+                decision = pep.decide(lambda: "release", request=req)
+                last_basis = decision.get("basis")
+                last_unable = decision.get("floor_unable")
+            elif op == "beat":
+                pep.record("beat")
+            for raw_rec in pep.drain():
+                parsed = state_record.read(raw_rec, key.public_raw)
+                all_records.append((raw_rec, parsed))
+                if parsed.event == "floor-unable":
+                    unable_events += 1
+                if parsed.event == "lapsed":
+                    lapse_event = parsed.event
+                    lapse_cause = parsed.cause
+        audit_events = AuditLog(str(Path(state_dir) / "dist" / "audit.log")).events
+        triggers = [ev for ev in audit_events if ev["action"] == "ceiling-triggered"]
+        witness_hash = None
+        if triggers:
+            witness = triggers[-1]["data"].get("witness") or {}
+            witness_hash = witness.get("body_sha256")
+            if witness_hash:
+                witness_in_state_record = any(witness_hash.encode() in raw_rec for raw_rec, _ in all_records)
+        final_beat = state_record.read(pep.record("beat"), key.public_raw)
+        unable_count = final_beat.install.unable if final_beat.install is not None else 0
+        return {
+            "last_basis": last_basis,
+            "floor_unable_cause": last_unable.get("cause") if last_unable else None,
+            "floor_unable_reason": last_unable.get("reason") if last_unable else None,
+            "floor_unable_purpose": last_unable.get("purpose") if last_unable else None,
+            "unable_events": unable_events,
+            "unable_count": unable_count,
+            "lapse_event": lapse_event,
+            "lapse_cause": lapse_cause,
+            "ceiling_triggered": bool(triggers),
+            "witness_body_sha256": witness_hash,
+            "witness_in_state_record": witness_in_state_record,
+        }
+
+
+def build_floor_voice(spec: Dict[int, dict]) -> List[dict]:
+    """Conformance cases 311 to 315 for floor voice, rule purpose, and ceiling trigger ledger across Python, Rust,
+    and C."""
+    from prismpath.distribution import install
+    layout = _floor_voice_layout()
+    release_body = image()
+    indep_floor = _floor_voice_table("cmd == 3 and p >= 2 and p <= 5 and w == 1")
+    simple_floor = _floor_voice_table("cmd == 3 and p >= 2 and p <= 5")
+    install_signers = [test_key("N1"), test_key("N2")]
+    out = []
+
+    def seal_release(kind: str, body: bytes, seq: int) -> List[dict]:
+        release_id = release_of(body)
+        common = {"targets": [kind], "seq": seq, "release": release_id, "replaces": "", "widens": True}
+        statement = canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-widening/1",
+                                        "from": []})
+        statement_doc = {**envelope_doc(body, **common), "artifact": "trust.widening",
+                         "body_sha256": canon.sha256_hex(statement), "body_size": len(statement), "expires": 0,
+                         "meta": {}}
+        return [{"op": "stage", "sealed": env.seal(canon2.dumps(statement_doc), [test_key("A")]).hex(),
+                 "body": statement.hex()},
+                {"op": "stage", "sealed": env.seal(canon2.dumps(envelope_doc(body, **common)), [test_key("A")]).hex(),
+                 "body": body.hex()},
+                {"op": "commit", "seq": seq, "policy_sha256": canon.sha256_hex(body)}]
+
+    def seal_ceiling(kind: str, tables: List[bytes], seq: int, *, replaces: str = "") -> dict:
+        [(sealed, body)] = install.seal_set(install.CEILING, {"policy.list": install.ceiling_body(tables)},
+                                            stream=STREAM, seq=seq, target=kind, signers=install_signers,
+                                            replaces=replaces, widens=False, not_before=NOT_BEFORE)
+        return {"op": "stage", "sealed": sealed.hex(), "body": body.hex()}
+
+    def seal_floor(kind: str, body: bytes, seq: int, *, rate=None, purpose=None, check=True) -> dict:
+        [(sealed, payload)] = install.seal_set(
+            install.FLOOR, {"policy.ppt": body}, stream=STREAM, seq=seq, target=kind, signers=install_signers,
+            widens=True, not_before=NOT_BEFORE, rate=rate, layout=layout, purpose=purpose, check=check,
+            metas={"policy.ppt": {**image_meta(body), "command": 0}})
+        return {"op": "stage", "sealed": sealed.hex(), "body": payload.hex()}
+
+    req_hex = _floor_voice_regs(3, 4, 1, 0).hex()
+
+    # Case 311: matched floor rule with stale independent field on host (P, R).
+    host_anchor = _floor_voice_anchor("host", layout)
+    steps_311 = [
+        seal_ceiling("host", [release_body, indep_floor], 1),
+        seal_floor("host", indep_floor, 1, purpose={"policy.ppt:0": "safe"}),
+        *seal_release("host", release_body, 1),
+        {"op": "ask", "at": NOW, "regs": req_hex, "ages": {"2": 31}},
+    ]
+    entry_311 = {"case": 311, "name": "311_stale_independent_field", "runs_on": spec[311]["runs_on"],
+                 "kind": "host", "now": NOW, "layout": layout.hex(), "anchor": host_anchor.hex(),
+                 "steps": steps_311}
+    entry_311["expect"] = replay_floor_voice(entry_311)
+    assert entry_311["expect"]["floor_unable_cause"] == "dist:floor-unable"
+    assert entry_311["expect"]["unable_events"] == 1 and entry_311["expect"]["unable_count"] == 1
+    out.append(entry_311)
+
+    # Case 312: ten unable requests for one rule in one interval -> 1 event 15, count 10, then next interval -> 2, 11.
+    steps_312 = [
+        seal_ceiling("host", [release_body, indep_floor], 1),
+        seal_floor("host", indep_floor, 1, purpose={"policy.ppt:0": "safe"}),
+        *seal_release("host", release_body, 1),
+        *[{"op": "ask", "at": NOW, "regs": req_hex, "ages": {"2": 31}} for _ in range(10)],
+        {"op": "ask", "at": NOW + 30, "regs": req_hex, "ages": {}},
+    ]
+    entry_312 = {"case": 312, "name": "312_ten_unable_in_one_interval", "runs_on": spec[312]["runs_on"],
+                 "kind": "host", "now": NOW, "layout": layout.hex(), "anchor": host_anchor.hex(),
+                 "steps": steps_312}
+    entry_312["expect"] = replay_floor_voice(entry_312)
+    assert entry_312["expect"]["unable_events"] == 2 and entry_312["expect"]["unable_count"] == 11
+    out.append(entry_312)
+
+    # Case 313: mesh floor with spent rate (P, C).
+    mesh_anchor = _floor_voice_anchor("mesh", layout)
+    steps_313 = [
+        seal_ceiling("mesh", [release_body, simple_floor], 1),
+        seal_floor("mesh", simple_floor, 1, rate={"allows": 1, "window": 600}, purpose={"policy.ppt:0": "safe"}),
+        *seal_release("mesh", release_body, 1),
+        {"op": "ask", "at": NOW, "regs": req_hex, "ages": {"2": 1}},
+        {"op": "ask", "at": NOW, "regs": req_hex, "ages": {"2": 1}},
+    ]
+    entry_313 = {"case": 313, "name": "313_mesh_floor_rate_spent", "runs_on": spec[313]["runs_on"],
+                 "kind": "mesh", "now": NOW, "layout": layout.hex(), "anchor": mesh_anchor.hex(),
+                 "steps": steps_313}
+    entry_313["expect"] = replay_floor_voice(entry_313)
+    assert entry_313["expect"]["floor_unable_reason"] == "rate_spent"
+    assert entry_313["expect"]["unable_events"] == 1 and entry_313["expect"]["unable_count"] == 1
+    out.append(entry_313)
+
+    # Case 314: floor rule without purpose refused by sealer and controller with dist:floor-broad (P).
+    ceiling_314 = seal_ceiling("host", [release_body, simple_floor], 1)
+    unpurposed_314 = seal_floor("host", simple_floor, 1, purpose=None, check=False)
+    entry_314 = {"case": 314, "name": "314_floor_rule_without_purpose", "runs_on": spec[314]["runs_on"],
+                 "kind": "host", "now": NOW, "layout": layout.hex(), "anchor": host_anchor.hex(),
+                 "floor_body": simple_floor.hex(), "steps": [ceiling_314, unpurposed_314]}
+    entry_314["expect"] = replay_floor_voice(entry_314)
+    assert entry_314["expect"] == {"sealer_cause": "dist:floor-broad", "controller_cause": "dist:floor-broad"}
+    out.append(entry_314)
+
+    # Case 315: ceiling lapses release -> dist:above-ceiling, ceiling-triggered with witness, no state record witness.
+    for kind, runs_on, anchor_bytes in (("host", ["P", "R"], host_anchor), ("mesh", ["P", "C"], mesh_anchor)):
+        first_ceiling_hash = canon.sha256_hex(install.ceiling_body([release_body, simple_floor]))
+        steps_315 = [
+            seal_ceiling(kind, [release_body, simple_floor], 1),
+            seal_floor(kind, simple_floor, 1, purpose={"policy.ppt:0": "safe"}),
+            *seal_release(kind, release_body, 1),
+            seal_ceiling(kind, [simple_floor], 2, replaces=first_ceiling_hash),
+        ]
+        suffix = "" if kind == "host" else f"_on_{kind}"
+        entry_315 = {"case": 315, "name": f"315_ceiling_lapses_release{suffix}", "runs_on": runs_on,
+                     "kind": kind, "now": NOW, "layout": layout.hex(), "anchor": anchor_bytes.hex(),
+                     "steps": steps_315}
+        entry_315["expect"] = replay_floor_voice(entry_315)
+        assert entry_315["expect"]["lapse_cause"] == "dist:above-ceiling"
+        assert entry_315["expect"]["ceiling_triggered"] is True
+        assert entry_315["expect"]["witness_body_sha256"] == canon.sha256_hex(release_body)
+        assert entry_315["expect"]["witness_in_state_record"] is False
+        out.append(entry_315)
+
+    return out
+
+
 def build() -> dict:
     spec = spec_cases()
     cases = build_cases("host", spec) + build_cases("mesh", spec)
@@ -887,7 +1148,8 @@ def build() -> dict:
                     "runs_on replays it and must report exactly the expected cause, unchanged flag, time floor "
                     "and envelope id. Keys come from fixed seeds (gen_distribution_corpus.test_key).",
             "cases": cases + build_kind_domain(spec), "release_ids": release_ids, "frames": build_frames(spec, cases),
-            "widening": build_widening(spec), "commits": build_commits(spec)}
+            "widening": build_widening(spec), "commits": build_commits(spec),
+            "floor_voice": build_floor_voice(spec)}
 
 
 def main() -> int:

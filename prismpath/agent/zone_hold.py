@@ -2,8 +2,8 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """The owner's protected files, held read only for every shell command the hook rewrites.
 
-The zone point names the files that define protected code (`protected_files`, the test the point makes before any
-lookup). The hook hands them to the per call runner (sandbox_hook.py, `--zone-hold`), and the runner holds each one
+The zone information point names the files that define protected code (`protected_files`, the test it makes before
+any lookup). The hook hands them to the per call runner (sandbox_hook.py, `--zone-hold`), and the runner holds each one
 the way it holds a control path (controls.discover `extra`). Under bubblewrap each file is bound read only and every
 directory between the workspace and it is bound onto itself (controls.pin_dirs), so a script can neither write,
 rename, remove nor replace the file, and cannot rename a directory above it aside to put a new file in its place.
@@ -22,9 +22,9 @@ own path; a linked one cannot be.
 A directory whose every entry is a protected file, or a directory of the same kind, is held as one directory. That
 costs one mount where it would cost one per file, and it also refuses a new file beside them.
 
-The set is unknown when the point cannot name it: a zone file that cannot be used, or an index that cannot be
-trusted or read. Then nothing new is held, the hook's reading answers `unknown` as it did before, and the journal
-line of the call says why (`HoldPlan.record`).
+The set is unknown when the zone information point cannot name it: a zone file that cannot be used, or an index
+that cannot be trusted or read. Then nothing new is held, the hook's reading answers `unknown` as it did before, and
+the journal line of the call says why (`HoldPlan.record`).
 
 When a command fails and its standard error shows a write refused, the runner adds a line that names the held files
 (`failure_note`), so the agent and the person see a hold and not a bare permission error, and the observation bound
@@ -42,7 +42,9 @@ import stat
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-LINK_CAUSE = "agent:zone-link-asked"
+from prismpath.kernel import causes
+
+LINK_CAUSE = causes.ZONE_LINK_ASKED
 # What the held paths may add to the rewritten command. The command reaches a shell as one argument, which Linux
 # caps at 128 KiB (MAX_ARG_STRLEN), and Claude Code wraps it further, so a larger set is refused rather than cut.
 MAX_HELD_TEXT = 64 * 1024
@@ -58,10 +60,10 @@ REFUSED_WRITE_TEXTS = ("Read-only file system", "Device or resource busy", "Perm
 @dataclass(frozen=True)
 class HoldPlan:
     """What one shell command holds. `state` is `none` (no zone is declared, nothing to hold), `held` (the set is
-    known) or `unknown` (the point cannot name it, `why`). `held` are workspace relative paths, a directory with a
-    trailing slash. `linked` are protected files a hold by path does not cover, each with its reason. `protected`
-    is how many files the index says define protected code, and `lagging` how many more files are held because the
-    index may not describe them as they are now and they could define a protected name."""
+    known) or `unknown` (the zone information point cannot name it, `why`). `held` are workspace relative
+    paths, a directory with a trailing slash. `linked` are protected files a hold by path does not cover, each with its
+    reason. `protected` is how many files the index says define protected code, and `lagging` how many more files
+    are held because the index may not describe them as they are now and they could define a protected name."""
     state: str
     held: Tuple[str, ...] = ()
     linked: Tuple[Tuple[str, str], ...] = ()
@@ -86,24 +88,25 @@ class HoldPlan:
 NOT_DECLARED = HoldPlan("none")
 
 
-def plan(point: Any, workspace: str) -> HoldPlan:
-    """The hold for one shell command in `workspace`, from the zone point the hook read the call with (None when no
-    point was built, which is not known)."""
+def plan(zone_information_point: Any, workspace: str) -> HoldPlan:
+    """The hold for one shell command in `workspace`, from the zone information point the hook read the call with
+    (None when no zone information point was built, which is not known)."""
     from prismpath.agent import zones
-    if point is zones.NO_ZONES:
+    if zone_information_point is zones.NO_ZONES:
         return NOT_DECLARED
-    reader = getattr(point, "protected_files", None)
+    reader = getattr(zone_information_point, "protected_files", None)
     if reader is None:
-        return HoldPlan("unknown", why="no zone point could name the protected files for this call")
+        return HoldPlan("unknown", why="no zone information point could name the protected files for this call")
     try:
         files, why = reader()
-    except Exception as exc:    # noqa: BLE001 - a point that fails names nothing, which holds nothing new
-        return HoldPlan("unknown", why=f"the zone point failed to name its protected files ({type(exc).__name__})")
+    except Exception as exc:    # noqa: BLE001 - a failing zone information point names nothing, so holds nothing new
+        return HoldPlan("unknown",
+                        why=f"the zone information point failed to name its protected files ({type(exc).__name__})")
     if files is None:
         return HoldPlan("unknown", why=why)
-    lagging = _lagging(point)
+    lagging = _lagging(zone_information_point)
     if lagging is None:
-        return HoldPlan("unknown", why="the zone point could not tell which files the index lags behind")
+        return HoldPlan("unknown", why="the zone information point could not tell which files the index lags behind")
     root = os.path.realpath(workspace)
     present: Set[str] = set()
     linked: List[Tuple[str, str]] = []
@@ -120,15 +123,16 @@ def plan(point: Any, workspace: str) -> HoldPlan:
                     lagging=len(lagging - files))
 
 
-def _lagging(point: Any) -> Optional[frozenset]:
-    """The files the point's index may not describe as they are now and that could define a protected name, an empty
-    set for a point that has no index to lag (a fixed answer names no file at all), None when it cannot tell."""
-    reader = getattr(point, "lagging_files", None)
+def _lagging(zone_information_point: Any) -> Optional[frozenset]:
+    """The files the zone information point's index may not describe as they are now and that could define a
+    protected name, an empty set for a zone information point that has no index to lag (a fixed answer names no file
+    at all), None when it cannot tell."""
+    reader = getattr(zone_information_point, "lagging_files", None)
     if reader is None:
         return frozenset()
     try:
         files, _why = reader()
-    except Exception:   # noqa: BLE001 - a point that fails cannot say which files lag, which holds nothing it can trust
+    except Exception:   # noqa: BLE001 - a failing zone information point cannot say which files lag
         return None
     return files
 

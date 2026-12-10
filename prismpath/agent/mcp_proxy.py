@@ -19,8 +19,9 @@ A client message with no `method` that answers a server request (`result` or `er
 relayed. A decided request:
 
   1. is read into the classifier's call shape (mcp_map.py: a `tools/call` by its `name` and `arguments`, a
-     resource request of a `file:` URI as a read of its path, anything else and a tool it does not know as
-     `unknown`), classified against the workspace, and decided by the core against the policy;
+     resource request of a `file:` URI as a read of its path unless the decoded path still holds a percent sign,
+     anything else and a tool it does not know as `unknown`), classified against the workspace, and decided by the
+     core against the policy. The resource mapping is held by tests and not by the Lean classifier model;
   2. the decision is appended as a receipt to the proxy session's run (run.RunStore), durably, before
      anything else happens to the call;
   3. allow: the request's own bytes go to the child and the child's answer comes back as it is.
@@ -233,26 +234,27 @@ class Governor:
                 return Outcome("refuse", failure=f"the home's policy no longer verifies ({exc})")
         try:
             from prismpath.agent import zones as zone_module
-            # the zone point the hook reads, with the manifest's protected names and Context Cloud requirements
-            point = zone_module.information_point(self.home, self.policy.image, self.workspace)
-            config = classifier.Config.for_workspace(self.workspace, zones=point, home=self.home)
+            # the zone information point the hook reads, with the manifest's protected names and Context Cloud requirements
+            information_point = zone_module.information_point(self.home, self.policy.image, self.workspace)
+            config = classifier.Config.for_workspace(self.workspace, zones=information_point, home=self.home)
             call = mcp_map.request_call(method, params, self.server_cwd)
             reading = classifier.classify(call, config)
             disagreements = classifier.clean_engine_disagreements(
-                point.stats.get("engine_disagreements") if isinstance(getattr(point, "stats", None), dict) else None)
+                information_point.stats.get("engine_disagreements") if isinstance(getattr(information_point, "stats", None), dict) else None)
             from prismpath.agent import claude_code
-            unknown = claude_code.zone_unknown(point, reading)
-            questions = claude_code.zone_questions(point, reading)
-            contracts = claude_code.zone_contracts(point, reading)
+            unknown = claude_code.zone_unknown(information_point, reading)
+            questions = claude_code.zone_questions(information_point, reading)
+            contracts = claude_code.zone_contracts(information_point, reading)
         except Exception as exc:   # noqa: BLE001
             return Outcome("refuse", failure=f"the call could not be decided ({type(exc).__name__}: {exc})")
         from prismpath.agent import dist_kind as agent_home, run as run_module
         # the governor decides and writes the receipt before anything is forwarded; a receipt that is not durable is a
         # refusal. A home that follows a stream is told the reading for its heartbeat, after the decision.
+        # every line names the proxy, which holds an escalated call and never forwards it, so an export can say so
         return onion_governor.Governor(self.policy, self.run).decide(
             reading, extras=run_module.Extras(engine_disagreements=disagreements or None, zone_unknown=unknown or None,
-                                              zone_questions=questions, zone_contracts=contracts or None)
-            if disagreements or unknown or questions is not None or contracts else None,
+                                              zone_questions=questions, zone_contracts=contracts or None,
+                                              enforcement_point="mcp-proxy"),
             decided=lambda _decision: agent_home.note(self.home, reading), subject="call")
 
     def text(self, outcome: Outcome) -> str:
