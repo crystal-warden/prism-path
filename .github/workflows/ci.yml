@@ -167,6 +167,8 @@ jobs:
         run: python tools/arith_lint.py --strict
       - name: Architecture guard (core purity, declared paths, deprecated identifiers, vocabulary drift)
         run: python tools/arch_guard.py
+      - name: Size ratchet (no module over 1000 lines or function over 120 lines grows, none new crosses)
+        run: python tools/size_ratchet.py
 
   # The package as a user receives it: the wheel and the sdist are built, each installed into a clean
   # environment away from the checkout, and the supported workflows run from there. A repository test
@@ -174,6 +176,12 @@ jobs:
   # conformance corpus; this job is where that shows.
   installed_package:
     runs-on: ubuntu-latest
+    # The shipped suite is split across three runners by test file (PRISMPATH_TEST_SHARD in prismpath/tests/conftest.py),
+    # each file on exactly one runner. The smoke workflows and the sdist rebuild run once, on the first shard.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -190,6 +198,7 @@ jobs:
           python -m venv /tmp/wheel-venv
           /tmp/wheel-venv/bin/pip install "$(ls dist/*.whl)[signing,control-plane,test]" httpx
       - name: Installed workflows, run from outside the checkout
+        if: matrix.shard == 0
         run: |
           cd /tmp && rm -rf smoke && mkdir smoke && cd smoke
           VENV_BIN=/tmp/wheel-venv/bin
@@ -203,9 +212,12 @@ jobs:
           $VENV_BIN/python -m prismpath.telemetry.preflight incident_severity.md sample.ndjson --json preflight.json > /dev/null
           $VENV_BIN/python -c 'import json; assert json.load(open("preflight.json"))["events"] == 2'
           $VENV_BIN/python -c 'from prismpath.mission_control import app; import importlib.resources as resources; assert (resources.files("prismpath.mission_control") / "static" / "index.html").is_file(); assert (resources.files("prismpath.mission_control") / "static" / "vendor" / "cytoscape.min.js").is_file()'
-      - name: Shipped test suite against the installed package
+      - name: Shipped test suite against the installed package, one shard of three
+        env:
+          PRISMPATH_TEST_SHARD: ${{ matrix.shard }}/3
         run: cd /tmp && /tmp/wheel-venv/bin/python -m pytest --pyargs prismpath.tests prismpath.telemetry.tests -q -rs -n auto --dist loadfile -p no:cacheprovider -m "not cross_language and ($PYTEST_MARKER)"
       - name: The sdist rebuilds and installs
+        if: matrix.shard == 0
         run: |
           rm -rf /tmp/sdist-work && mkdir /tmp/sdist-work && tar -xzf dist/*.tar.gz -C /tmp/sdist-work
           cd /tmp/sdist-work/prismpath-* && python -m build --outdir /tmp/dist-from-sdist . > /dev/null
@@ -564,9 +576,13 @@ jobs:
           python-version: "3.12"
       - name: Install (editable kernel pkg + sim/build toolchain)
         run: |
-          pip install -e . cocotb==1.9.2 pytest cryptography
+          pip install -e . cocotb==1.9.2 pytest pytest-xdist cryptography pyyaml
           sudo apt-get update
-          sudo apt-get install -y verilator clang llvm libbpf-dev
+          sudo apt-get install -y verilator clang llvm libbpf-dev bubblewrap socat
+          # The governed harness and population tests start bubblewrap themselves, with a network namespace of its own.
+          # Ubuntu 24.04's AppArmor setting gives an unprivileged user namespace no capabilities, so bwrap cannot bring
+          # up its loopback there. This lifts that runner setting for this job only. PrismPath's own sandbox is unchanged.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: C target — certify against the frozen corpus (declared subset)
         run: make -C prismpath-hw cert
       - name: C target, defined flows route as the engine does on lowered thresholds and absence
@@ -595,6 +611,13 @@ jobs:
           cd integrations/cpp && python gen_fixture.py && ./build/ppt_replay ../../prismpath-hw/demo/flows/hyst_band.ppt hyst_fixture.bin
       - name: cFS app (integrations/cfs) and F Prime guard (integrations/fprime), the policy, drift, kernel and receipt checks; the end to end runs skip without a staged cFS or an F Prime build
         run: python -m pytest integrations/cfs integrations/fprime -q
+      - name: Governed harness, intent, net and population integrations, so their copied rules, images and expected decisions cannot drift from the starters unseen
+        run: python -m pytest integrations/governed_harness integrations/governed_intent integrations/governed_net integrations/governed_population -q --ignore=integrations/governed_harness/tests/test_policy.py
+      # The policy test walks its field space in slices. `--dist load` hands the slices to the workers one at a time,
+      # where `--dist loadfile` would keep every slice of the file on one worker. The tests that start bubblewrap or
+      # bind ports stay in the serial step above.
+      - name: Governed harness policy, every reading of the field space in parallel slices
+        run: python -m pytest integrations/governed_harness/tests/test_policy.py -q -n auto --dist load
       - name: Evidence integrity — every artifact manifest in the tree still matches (snapshot manifests reported)
         run: python tools/evidence_check.py
       - name: eBPF — build every program and tool (xdp, net, decode plane, selector, a6 rewrite, host tools) + host-side interp cross-check (the frozen declared subset, 147/147 vs the reference, no kernel needed)

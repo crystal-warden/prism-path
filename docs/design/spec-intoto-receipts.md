@@ -222,7 +222,7 @@ not the signature's key id, because this reader checks none of those. The envelo
 
 ## 6. Domain separation
 
-Each hash and signature in an export has its own domain, so no value can be presented as another.
+Each signature in an export has its own domain, and each Merkle leaf and node has its RFC 6962 prefix, so a signature or a tree hash cannot be presented as another. Subject digests are plain SHA-256 of the bytes they name.
 
 | what | domain |
 |---|---|

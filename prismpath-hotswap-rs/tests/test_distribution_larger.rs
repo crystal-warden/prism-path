@@ -63,31 +63,31 @@ fn statements(kind: ArtifactKind, spec: &Value, seq: i64, widens: bool, replaces
 fn replay(row: &Value) -> Value {
     let name = row["name"].as_str().unwrap();
     let (kind, set_kind) = if row["set"] == "ceiling" { (CEILING, SetKind::Ceiling) } else { (FLOOR, SetKind::Floor) };
-    let mut point = Installer::new(&format!("larger_{name}"), 2);
+    let mut enforcement_point = Installer::new(&format!("larger_{name}"), 2);
     let before = row["before"].as_str().unwrap();
     let (mut held, mut seq) = (None, 1);
     if before != "none" {
-        let first = point.send(&statements(kind, &row["held"], 1, kind == FLOOR, None));
+        let first = enforcement_point.send(&statements(kind, &row["held"], 1, kind == FLOOR, None));
         assert!(["install-applied", "install-widened"].contains(&first.event), "{name}: {:?}", first.cause);
-        held = point.pep.installed.record.as_ref().and_then(|record| record.held(set_kind)).map(|set| set.policy_sha256().clone());
+        held = enforcement_point.pep.installed.record.as_ref().and_then(|record| record.held(set_kind)).map(|set| set.policy_sha256().clone());
         seq = 2;
     }
     if before == "lost" {
         for dir in ["install/blobs", "install-copy/blobs"] {
-            for entry in std::fs::read_dir(point.dist().join(dir)).unwrap() {
+            for entry in std::fs::read_dir(enforcement_point.dist().join(dir)).unwrap() {
                 std::fs::write(entry.unwrap().path(), b"unreadable").unwrap();
             }
         }
-        point.reopen();
-        point.pep.drain();
-        assert!(point.pep.installed.held(set_kind).is_none(), "{name}");
+        enforcement_point.reopen();
+        enforcement_point.pep.drain();
+        assert!(enforcement_point.pep.installed.held(set_kind).is_none(), "{name}");
     }
     let replaces = match row["replaces"].as_str().unwrap() {
         "held" => held,
         "" => None,
         _ => Some(h(b"a set this PEP never held")),
     };
-    let record = point.send(&statements(kind, &row["new"], seq, row["widens"].as_bool().unwrap(), replaces));
+    let record = enforcement_point.send(&statements(kind, &row["new"], seq, row["widens"].as_bool().unwrap(), replaces));
     json!({"event": record.event, "cause": record.cause})
 }
 

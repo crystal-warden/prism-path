@@ -438,6 +438,7 @@ def test_each_attempt_by_a_shell_child_hook_alone_outer_only_and_nested(results,
     # bubblewrap's missing network reads as unreachable; Landlock's refused connect is an access error, as its refused paths are
     refused_connect = "network-unreachable" if backends == {"bwrap"} else "access-denied"
     assert "process-limit" in kinds and "path-absent" in kinds and refused_connect in kinds, (backends, kinds)
+    cli_tests._cli(arena["home"], "agent", "verify", "--json")       # seals the open run now
     done = cli_tests._cli(arena["home"], "agent", "verify", "--json")
     assert done.returncode == 0 and json.loads(done.stdout)["verified"] is True, done.stdout
 

@@ -25,7 +25,7 @@ from prismpath.agent import dist_kind as _agent_kind  # noqa: F401 - the agent k
 #                                                       table's core image is checked and compared under (Q4)
 from prismpath.distribution import kinds
 from prismpath.distribution.adapters import Adapter
-from prismpath.ports.target import TargetKind
+from prismpath.ports.target import ActionFloorForm, TargetKind
 
 BODY_SIZE = table.OFF["ImageSig"]
 _HEAD = struct.Struct("<IHHHHIHH")               # LayoutHash ImageLen RuleCount ContractCause NoMatchCause Version CoreLen FlowJsonLen
@@ -45,10 +45,10 @@ def check_cfs_table(envelope, body: bytes, _pep) -> Optional[str]:
     return None
 
 
-def compile_checks(image: bytes, values, points=()) -> list:
+def compile_checks(image: bytes, values, information_points=()) -> list:
     """`prismpath policy compile --target cfs`: the table generator's own checks on the image (integrations/cfs/target.py)."""
     from integrations.cfs import target
-    return target.compile_checks(image, values, points)
+    return target.compile_checks(image, values, information_points)
 
 
 def compare_cfs_tables(active: bytes, staged: bytes) -> str:
@@ -68,7 +68,16 @@ def compare_cfs_tables(active: bytes, staged: bytes) -> str:
 
 TARGET = kinds.Target(needs=frozenset({"cfs.table"}), decides=False, expiry_hold=True, body_bound=BODY_SIZE,
                       checks={"cfs.table": check_cfs_table}, reads_meta=False)
-KIND = TargetKind(name="cfs", row=TARGET, compile_checks=compile_checks)
+
+
+def table_image(body: bytes) -> bytes:
+    """The compiled table image inside a `cfs.table` body: `ImageLen` bytes from `Image`."""
+    return bytes(body[table.OFF["Image"]:table.OFF["Image"] + table.u16(body, "ImageLen")])
+
+
+FLOOR_FORM = ActionFloorForm(escalates=True, layout_required=True, layout_command=True, core_artifact="cfs.table",
+                             core_of=table.core_of, table_image=table_image)
+KIND = TargetKind(name="cfs", row=TARGET, compile_checks=compile_checks, floor=FLOOR_FORM)
 kinds.register(KIND)
 
 

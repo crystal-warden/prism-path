@@ -42,7 +42,7 @@ from typing import List, Optional
 
 from prismpath import canon
 from prismpath.distribution import envelope as env
-from prismpath.distribution import kinds, state_record
+from prismpath.distribution import kinds, reconcile, state_record
 from prismpath.distribution.kinds import Refused
 from prismpath.distribution.seal import (NOT_CONFIRMED, build_sealed, change_sealed, check_scope, policy_meta,
                                          read_set_dir, replaced, scope_mark, seal_release, table_comparison,
@@ -167,12 +167,7 @@ def add_parser(subparsers) -> None:
                            'the rest once the canary reports it applied with no unexpected lapse (CL7)')
     inst.add_argument('--canary', default='canary', metavar='GROUP',
                       help='with --staged, the controller group offered the ceiling first (default canary)')
-    inst.add_argument('--rate', default=None, metavar='ALLOWS/WINDOW', help="a floor's signed rate of overrides (AF8)")
-    inst.add_argument('--answer-rate', default=None, metavar='ALLOWS/WINDOW',
-                      help="a floor's signed rate of operator allows (OP4)")
-    inst.add_argument('--layout', default=None, metavar='FILE', help="a table floor's layout document (AF10)")
-    inst.add_argument('--command', dest='command_register', type=int, default=None,
-                      help="a table floor's command register (AF9)")
+    reconcile.add_floor_install_arguments(inst)
     inst.add_argument('--out', required=True, metavar='DIR', help='where each <as>.sealed and <as>.body is written')
     inst.set_defaults(func=install_cmd)
 
@@ -265,13 +260,10 @@ def add_parser(subparsers) -> None:
     exp.add_argument('--crosswalk', default=None, metavar='FILE',
                      help='path to cause-crosswalk.json (default docs/standards/cause-crosswalk.json when present)')
     exp.add_argument('--kind', choices=('all', 'enforcement', 'evaluation', 'mapping', 'policy', 'audit'), default='all',
-                     help='which Gemara document to emit: all (default), enforcement, evaluation, mapping, policy, or '
-                          'audit (one AuditLog of a run that verified, with the people read from the file beside '
-                          '--manifest)')
+                     help='which Gemara document to emit: all (default), enforcement, evaluation, mapping, policy, audit')
     exp.add_argument('--manifest', default=None, metavar='FILE',
                      help='a signed policy manifest (<name>.policy.md), checked as `dist seal --manifest` checks it, '
-                          'whose release the Policy describes; its people, and the AuditLog\'s, are read from '
-                          '<name>.people.json beside it')
+                          'whose release the Policy describes; its people (and the AuditLog\'s) are in <name>.people.json')
     exp.add_argument('--pub', action='append', default=[], metavar='PUB',
                      help='with --manifest, a trusted authority public key that may have signed it (repeatable)')
     exp.add_argument('--timestamp', default=None, metavar='RFC3339',
@@ -966,7 +958,7 @@ def install_cmd(args) -> int:
         if kind != install.CEILING and real and not install.inside(args.target, ceiling, real,
                                                                   whole=kind != install.FLOOR):
             return _fail(install.ABOVE_CEILING, "the set is above the held ceiling (CL3)")
-        rates = {name: _rate(getattr(args, name)) for name in ("rate", "answer_rate")}
+        rates, floor_options, reconcile_seconds = reconcile.parse_floor_install_options(args, kind, install.FLOOR, _rate)
         layout = _read(args.layout) if args.layout else None
         if kind == install.FLOOR and layout is not None:
             floor.read_layout(layout)                 # AF10: a staleness bound of 0 is refused here
@@ -979,13 +971,13 @@ def install_cmd(args) -> int:
         if partner is not None:
             for name in bodies:                       # IS16: every statement names the other set of the pair
                 metas.setdefault(name, {}).update(pair_seq=partner.seq, pair_release=partner.release)
-        larger = install.set_larger(args.target, kind, follows, bodies, _rated(kind, rates))
+        larger = install.set_larger(args.target, kind, follows, bodies, _rated(kind, floor_options))
         if larger is None:                          # H13: a cfs table, by the core image inside it
             larger = widening.compare_release(dict(follows.bodies), real) != widening.NOT_LARGER
         comparison = _install_comparison(args.target, kind, follows, bodies, metas)
         change = (larger and not args.widens and comparison is not None and comparison.answer == widening.NOT_LARGER
                   and not install.set_larger(args.target, kind, follows, bodies,
-                                             _as_sealed(kind, rates, metas, layout), change=True))
+                                             _as_sealed(kind, floor_options, metas, layout), change=True))
         if comparison is not None:
             print(json.dumps({"comparison": comparison.document()}, indent=2, sort_keys=True), file=sys.stderr)
         if change and not _confirmed(args, comparison, follows.policy_sha256, keys="the install keys"):
@@ -1001,11 +993,25 @@ def install_cmd(args) -> int:
             if not _said_yes(args, "sign this ceiling with the install keys? [y/N] "):
                 print(CEILING_NOT_CONFIRMED, file=sys.stderr)
                 return 1
+        purpose_map = None
+        if kind == install.FLOOR and args.purpose:
+            purpose_map = {}
+            for item in args.purpose:
+                if "=" in item:
+                    rule_key, _, word = item.partition("=")
+                    if word not in floor.PURPOSES or not rule_key:
+                        return _fail(kinds.BAD_FORMAT, "purpose must be RULE=safe or RULE=recover")
+                    purpose_map[rule_key] = word
+                elif item in floor.PURPOSES:
+                    purpose_map.update(floor.default_purposes(args.target, bodies, item))
+                else:
+                    return _fail(kinds.BAD_FORMAT, "purpose must be safe or recover")
         pairs = install.seal_set(kind, bodies, stream=args.stream, seq=args.seq, target=args.target,
                                  signers=_authority(args.key),
                                  replaces=follows.policy_sha256 if follows and not follows.empty else "",
                                  widens=bool(args.widens), metas=metas,
-                                 not_before=args.not_before or int(time.time()), layout=layout, **rates)
+                                 not_before=args.not_before or int(time.time()), layout=layout,
+                                 purpose=purpose_map, reconcile=reconcile_seconds, **rates)
         statement = install.seal_change(pairs[0][0], _authority(args.key)) if change else None
     except Refused as refused:
         return _fail(refused.cause, str(refused))
@@ -1178,9 +1184,9 @@ def fleet_cmd(args) -> int:
     with controller.locked():
         ingest(controller)
         if getattr(args, "export", None):
-            from prismpath.distribution import export
+            from prismpath.exports import records
             controller.tick()
-            for doc in export.export(controller, args.export):
+            for doc in records.export(controller, args.export):
                 print(json.dumps(doc, sort_keys=True))
             return 0
         _print(controller.fleet())
@@ -1190,7 +1196,7 @@ def fleet_cmd(args) -> int:
 def export_cmd(args) -> int:
     """Read only export of PrismPath decision receipts and readings, and of a signed release's Policy, as OpenSSF Gemara
     JSON documents."""
-    from prismpath.distribution import gemara
+    from prismpath.exports import gemara, gemara_audit, gemara_sources
     has_source = bool(args.run or args.floor_log or args.receipts)
 
     def emit(named: list, skipped: dict) -> int:
@@ -1199,7 +1205,7 @@ def export_cmd(args) -> int:
             written = []
             for filename, doc in named:
                 target = os.path.join(args.out, filename)
-                _write(target, gemara.document_bytes(doc))
+                _write(target, gemara_audit.document_bytes(doc))
                 written.append(target)
             _print({"written": written, **({"skipped": skipped} if skipped else {})})
         elif len(named) == 1 and args.kind != "all":
@@ -1233,20 +1239,6 @@ def export_cmd(args) -> int:
         except gemara.GemaraExportError as error:
             return None, str(error)
 
-    def audit_or_reason(run_records, bundle, report):
-        """(the AuditLog, None), or (None, why it was not made)."""
-        if args.unverified:
-            return None, gemara.NO_UNVERIFIED_AUDIT
-        if not args.run:
-            return None, "an AuditLog is of one run, and no --run was named"
-        if not args.manifest:
-            return None, "no --manifest was named, so there is no people file to read"
-        try:
-            people = gemara.read_people(gemara.people_path_for(args.manifest))
-            return gemara.export_audit(args.run, run_records, bundle, report, people), None
-        except gemara.GemaraExportError as error:
-            return None, str(error)
-
     if args.kind == "policy":
         doc, why = policy_or_reason()
         if doc is None:
@@ -1264,48 +1256,16 @@ def export_cmd(args) -> int:
                   file=sys.stderr)
             return 2
 
-        bundle = None
-        run_records: list = []
-        report: dict = {}
-        if has_source:
-            records = []
-            target_id = None
-            if args.receipts and not args.unverified:
-                raise gemara.UnverifiedEvidenceError(
-                    f"{args.receipts} is a bare receipt file, which nothing can verify; nothing was exported. Export a "
-                    "sealed run or a floor log instead, or ask for an unverified export with --unverified")
-            if args.run:
-                target_id, run_records = gemara.load_run_records(
-                    args.run, keys=args.keys, unverified=args.unverified, fallback_timestamp=args.timestamp,
-                    report=report)
-                records.extend(run_records)
-            if args.floor_log:
-                floor_records = gemara.load_floor_log(
-                    args.floor_log, keys=args.keys, unverified=args.unverified, fallback_timestamp=args.timestamp,
-                    start_index=len(records),
-                )
-                records.extend(floor_records)
-                if target_id is None and floor_records:
-                    target_id = floor_records[0].case_id
-            if args.receipts:
-                raw_records = gemara.load_receipt_jsonl(
-                    args.receipts, fallback_timestamp=args.timestamp, start_index=len(records)
-                )
-                records.extend(raw_records)
-                if target_id is None and raw_records:
-                    target_id = raw_records[0].case_id
-            bundle = gemara.export_records(
-                records,
-                target_id=target_id or "prismpath",
-                crosswalk_path=args.crosswalk,
-                fallback_timestamp=args.timestamp,
-            )
+        bundle, run_records = gemara_sources.export_sources(
+            args.run, args.floor_log, args.receipts, keys=args.keys, unverified=args.unverified,
+            timestamp=args.timestamp, crosswalk=args.crosswalk) if has_source else (None, [])
     except gemara.GemaraExportError as error:
         print(f"prismpath dist export: {error}", file=sys.stderr)
         return 1
 
     if args.kind == "audit":
-        doc, why = audit_or_reason(run_records, bundle, report) if bundle is not None else (None, "no run")
+        doc, why = gemara_audit.audit_or_reason(
+            args.run, args.manifest, args.keys, args.unverified, run_records, bundle)
         if doc is None:
             print(f"prismpath dist export: {why}", file=sys.stderr)
             return 1
@@ -1336,7 +1296,8 @@ def export_cmd(args) -> int:
         skipped["policy"] = why
         print(f"prismpath dist export: the Policy was skipped: {why}", file=sys.stderr)
     if bundle is not None and args.run:
-        audit, why = audit_or_reason(run_records, bundle, report)
+        audit, why = gemara_audit.audit_or_reason(
+            args.run, args.manifest, args.keys, args.unverified, run_records, bundle)
         if audit is not None:
             named.append(("audit-log.json", audit))
         else:
@@ -1427,10 +1388,12 @@ def warn_bounds(pep, out=None) -> Optional[str]:
 
 def _status(pep) -> dict:
     record = state_record.read(pep.record("beat"), pep.instance_key.public_raw)
+    deadline, defaulted = pep.reconcile_deadline()
     return {"state": record.state, "stream": pep.stream, "active_seq": record.active_seq,
             "active_policy": pep.active.policy_sha256 if pep.active else None, "floor": record.floor,
             "staged_seq": record.staged_seq if record.staged else None, "trust_seq": record.trust_seq,
             "held": record.held, "pep_id": record.pep_id.hex(), "refusal": pep.refusal(),
+            "reconcile": deadline, "reconcile_defaulted": defaulted,
             "install": pep.install_status()}
 
 

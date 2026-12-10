@@ -19,7 +19,7 @@ Format (human-authored, git-diffable):
     Summarize and finish.
 
 Each `## heading` is a node; the prose under it is the node's instruction. Lines of the form
-`-> target: condition` are outgoing edges (natural-language conditions). A node with no edges
+`-> node: condition` are outgoing edges (natural-language conditions). A node with no edges
 is terminal.
 """
 from __future__ import annotations
@@ -95,7 +95,7 @@ def _parse_anno_args(argstr: str) -> dict:
 class Node:
     name: str
     instruction: str = ""
-    edges: List[Tuple[str, str]] = field(default_factory=list)  # (target, condition)
+    edges: List[Tuple[str, str]] = field(default_factory=list)  # (the node the edge leads to, condition)
     annotations: Dict[str, dict] = field(default_factory=dict)  # {name: {arg: value}}
 
     @property
@@ -206,6 +206,6 @@ def reachable(graph) -> set:
         if cur in seen or cur not in graph.nodes:
             continue
         seen.add(cur)
-        for target, _cond in graph.nodes[cur].edges:
-            stack.append(target)
+        for edge_node, _cond in graph.nodes[cur].edges:
+            stack.append(edge_node)
     return seen

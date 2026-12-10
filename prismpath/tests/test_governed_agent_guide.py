@@ -83,6 +83,8 @@ def test_the_guide_runs_as_written(sandbox):
     assert (home / ".config" / "prismpath" / "agent" / "authority.key").is_file()
 
     # the remaining blocks in one shell, so the guide's shell function is there for the calls that follow it
+    # the session is still open, so the first verify seals it, says so and exits 2 (sealed now), which is not a failure here
+    blocks["verify"] = f"( {blocks['verify']} ) || [ $? -eq 2 ]"
     script = "set -e\n" + "\n".join(f'echo "@@{name}"\n{blocks[name]}' for name in ("try", "status", "verify", "tamper"))
     done = subprocess.run(["bash", "-c", script], cwd=project, env=env, capture_output=True, timeout=300, text=True)
     assert done.returncode == 0, done.stdout + done.stderr
@@ -101,6 +103,7 @@ def test_the_guide_runs_as_written(sandbox):
     assert "run guide: 4 receipts, open" in parts["status"]
 
     assert "guide: 4 receipts, 4 replayed through the reference kernel, 0 disagree, root statement signed" in parts["verify"]
+    assert "SEALED NOW, not verified" in parts["verify"]
     assert "tamper demo: a copy of guide with byte" in parts["tamper"] and "is refused" in parts["tamper"]
     assert "The copy was deleted." in parts["tamper"]
     assert not list(Path(sandbox["env"]["TMPDIR"]).glob("prismpath-tamper-*"))

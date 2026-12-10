@@ -87,7 +87,7 @@ def table(bodies, artifact: str) -> Optional[bytes]:
 
 def abstract(ctx: "Recorder") -> dict:
     """The model's state of the live PEP of `ctx`, with what the model does not hold (`meta`) beside it."""
-    pep, names, artifact = ctx.pep, ctx.names, ctx.point.artifact
+    pep, names, artifact = ctx.pep, ctx.names, ctx.enforcement_point.artifact
     inst = pep.installed
     rec = inst.record
     floors = inst.floors()
@@ -236,7 +236,7 @@ class Recorder(X.Explorer):
             return f"change {KIND_NAME[kinds.read_install_change(bytes(body))['set']]} {seq}"
         if artifact == "trust.widening":
             return f"release {seq} -"
-        if artifact == self.point.artifact:
+        if artifact == self.enforcement_point.artifact:
             return f"release {seq} {self.names.of_body(bytes(body))}"
         return None
 

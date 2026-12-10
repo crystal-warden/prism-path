@@ -17,7 +17,7 @@ PrismPath turns a **human's intent into a supervised, gated build run by a local
 It has two layers:
 
 - **The flow kernel**: *one markdown file is the workflow.* Each `## heading` is a node (its prose
-  is the instruction handed to an agent); `-> target: condition` lines are the edges. No `StateGraph`,
+  is the instruction handed to an agent); `-> node: condition` lines are the edges. No `StateGraph`,
   no routing functions in code: a PM, analyst, or domain expert can author and read a flow.
 - **The orchestration layer on top**: a spec driven **sprint** loop that drives the swarm: a critic picks
   the next step, an executor edits the real tree, and **deterministic gates decide when it's

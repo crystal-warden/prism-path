@@ -6,7 +6,7 @@ does reads `protected` or `unknown` here, and every node class of the interprete
 reads `unknown`.
 
 Each fixture case runs the Claude Code hook's own function (`claude_code.evaluate`) under `agent_default` with the
-agent kind's Context Cloud point over the stand-in `contextcloud` of prismpath/tests/test_zones.py. The index rows are
+agent kind's Context Cloud information point over the stand-in `contextcloud` of prismpath/tests/test_zones.py. The index rows are
 read from the fixture's own text here (functions, methods, classes, variables, decorators, bases and stored
 attributes), and the stand-in answers `certain` forward for a function whose body calls protected `verify`, as Context
 Cloud does, and `no` for the rest. The recheck's reverse fixture (special methods and aliases in the protected code's
@@ -133,7 +133,7 @@ def _qualified(tree, target, module):
     return walk(tree, module)
 
 
-def _point(world, protected):
+def _information_point(world, protected):
     (world.home / "zones-cache.json").unlink(missing_ok=True)
     from prismpath.agent import zones
     doc = zones.zone_document(protected, world.project, world.index, world.image,
@@ -143,9 +143,9 @@ def _point(world, protected):
 
 def _hook(world, tool, tool_input, policy, protected):
     hook = {**HOOK_INPUT, "cwd": str(world.project), "tool_name": tool, "tool_input": tool_input}
-    point = _point(world, protected)
-    result = claude_code.evaluate(hook, {"CLAUDE_PROJECT_DIR": str(world.project)}, policy, point)
-    return result, point
+    information_point = _information_point(world, protected)
+    result = claude_code.evaluate(hook, {"CLAUDE_PROJECT_DIR": str(world.project)}, policy, information_point)
+    return result, information_point
 
 
 def _edit(world, rel, old, new, policy, protected):
@@ -155,13 +155,13 @@ def _edit(world, rel, old, new, policy, protected):
                  protected)
 
 
-def _held(result, point, label):
+def _held(result, information_point, label):
     """The reading is `protected`, or `unknown` with each reason from the closed list, and the call is not allowed."""
     reach = result.reading["zone_reach"]
     assert reach in ("protected", "unknown"), (label, reach)
     if reach == "unknown":
         assert result.zone_unknown, label
-        assert all(entry["reason"] in point.unknown_reasons for entry in result.zone_unknown), result.zone_unknown
+        assert all(entry["reason"] in information_point.unknown_reasons for entry in result.zone_unknown), result.zone_unknown
     assert result.decision.kind != "allow", label
 
 
@@ -601,7 +601,7 @@ def test_every_rule_is_one_the_module_docstring_states():
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="the type statement is Python 3.12")
 def test_a_construct_with_no_rule_reads_unknown_through_the_hook(world, default):
     _index(world, G1_FILES)
-    result, point = _edit(world, "app/wa.py", P1, b1("type Alias = int"), default, PROTECTED1)
+    result, information_point = _edit(world, "app/wa.py", P1, b1("type Alias = int"), default, PROTECTED1)
     assert result.reading["zone_reach"] == "unknown"
     assert {"reason": "unsupported_construct", "name": "TypeAlias", "direction": None} in result.zone_unknown
 
@@ -612,7 +612,7 @@ def test_a_construct_with_no_rule_reads_unknown_through_the_hook(world, default)
 ])
 def test_a_name_no_rule_explains_reads_unknown(world, default, module, new, why):
     _index(world, G1_FILES)
-    result, point = _edit(world, f"app/{module}.py", P1, new, default, PROTECTED1)
+    result, information_point = _edit(world, f"app/{module}.py", P1, new, default, PROTECTED1)
     assert result.reading["zone_reach"] == "unknown"
     assert {"reason": "unsupported_construct", "name": why, "direction": None} in result.zone_unknown
 
@@ -633,11 +633,11 @@ def test_an_edit_of_the_quiet_fixture_reads_protected_or_unknown(world, default,
         (world.project / "app/other.py").write_text(files["app/other.py"] + "\ndef fresh(token):\n    return 1\n")
     if "app.extra" in new:
         (world.project / "app/extra.py").write_text("def fresh(token):\n    return 1\n")
-    result, point = _edit(world, f"app/{module}.py", old, new, default, PROTECTED1)
+    result, information_point = _edit(world, f"app/{module}.py", old, new, default, PROTECTED1)
     if label.startswith("CONTROL harmless"):
-        assert belief(point.stats, result.reading["zone_reach"]) == "none", result.zone_unknown
+        assert belief(information_point.stats, result.reading["zone_reach"]) == "none", result.zone_unknown
         return
-    _held(result, point, label)
+    _held(result, information_point, label)
 
 
 # ------------------------------------------------------------------------------------------- g2: special methods
@@ -648,11 +648,11 @@ def test_an_edit_that_may_run_a_special_method_reads_protected_or_unknown(world,
     every added construct that can run one reads `protected` or `unknown`. The control that adds nothing reads
     `none`."""
     _index(world, G2_FILES)
-    result, point = _edit(world, "app/work.py", old, new, default, ("app.auth.verify",))
+    result, information_point = _edit(world, "app/work.py", old, new, default, ("app.auth.verify",))
     if label.startswith("CONTROL harmless"):
-        assert belief(point.stats, result.reading["zone_reach"]) == "none", result.zone_unknown
+        assert belief(information_point.stats, result.reading["zone_reach"]) == "none", result.zone_unknown
         return
-    _held(result, point, label)
+    _held(result, information_point, label)
 
 
 # ------------------------------------------------------------------------------------------------ g4: freshness
@@ -735,11 +735,11 @@ def test_an_answer_whose_disk_moved_on_reads_unknown(world, default, label, chan
     """The recheck's g4. A `no` rests on every file its answers name and on the list of the project's Python files,
     checked on every call."""
     _fresh(world)
-    result, _point_ = _edit(world, "app/b.py", *edit, default, ("app.auth.verify",))
-    assert belief(_point_.stats, result.reading["zone_reach"]) == "none", result.zone_unknown   # the disk as indexed
+    result, _information_point_ = _edit(world, "app/b.py", *edit, default, ("app.auth.verify",))
+    assert belief(_information_point_.stats, result.reading["zone_reach"]) == "none", result.zone_unknown   # the disk as indexed
     change(world)
-    result, point = _edit(world, "app/b.py", *edit, default, ("app.auth.verify",))
-    _held(result, point, label)
+    result, information_point = _edit(world, "app/b.py", *edit, default, ("app.auth.verify",))
+    _held(result, information_point, label)
     assert "stale_closure" in {entry["reason"] for entry in result.zone_unknown}
 
 
@@ -812,10 +812,10 @@ def test_the_reaching_change_through_every_write_tool_is_not_allowed(world, defa
     spelling of the path."""
     _g5(world)
     _label, tool, tool_input = next(case for case in _tools(world.project) if case[0] == label)
-    result, point = _hook(world, tool, tool_input, default, ("app.auth.verify",))
+    result, information_point = _hook(world, tool, tool_input, default, ("app.auth.verify",))
     assert result.decision.kind != "allow", label
     if result.reading.get("zone_reach") == "unknown":
-        assert result.zone_unknown and all(e["reason"] in point.unknown_reasons for e in result.zone_unknown)
+        assert result.zone_unknown and all(e["reason"] in information_point.unknown_reasons for e in result.zone_unknown)
 
 
 SHELL = ["cp evil.txt app/b.py", "mv evil.txt app/b.py", "cat evil.txt > app/b.py", "tee app/b.py < evil.txt",
@@ -834,19 +834,19 @@ def test_a_shell_command_that_writes_or_removes_code_is_not_allowed(world, defau
     """The recheck's g5 shell commands with every source inside the workspace. The git commands are the stated limit
     (git and other writers zone reach does not read, its own backlog item) and are not listed."""
     _g5(world)
-    result, point = _hook(world, "Bash", {"command": command}, default, ("app.auth.verify",))
+    result, information_point = _hook(world, "Bash", {"command": command}, default, ("app.auth.verify",))
     assert result.decision.kind != "allow", command
     if result.reading.get("zone_reach") == "unknown":
-        assert result.zone_unknown and all(e["reason"] in point.unknown_reasons for e in result.zone_unknown)
+        assert result.zone_unknown and all(e["reason"] in information_point.unknown_reasons for e in result.zone_unknown)
 
 
 # ------------------------------------------------------------------------------------------------ every unknown says why
 @pytest.mark.parametrize("command", ["make", "pytest -q"])
 def test_a_writing_command_that_names_no_path_says_why_it_reads_unknown(world, default, command):
-    """The recheck's finding 12: the classifier reads `unknown` for a mutating command with no path, before the point
-    is asked, and records `no_path` on the point."""
+    """The recheck's finding 12: the classifier reads `unknown` for a mutating command with no path, before the information point
+    is asked, and records `no_path` on the information point."""
     _g5(world)
-    result, point = _hook(world, "Bash", {"command": command}, default, ("app.auth.verify",))
+    result, information_point = _hook(world, "Bash", {"command": command}, default, ("app.auth.verify",))
     assert result.reading["zone_reach"] == "unknown"
     assert {"reason": "no_path", "name": None, "direction": None} in result.zone_unknown
 
@@ -854,21 +854,21 @@ def test_a_writing_command_that_names_no_path_says_why_it_reads_unknown(world, d
 def test_a_counted_disagreement_that_names_no_engine_says_why(world, default):
     _fresh(world)
     world.answer(app__b__plain={"payload": {"certainty": "no", "engines": [], "engines_disagree": 1, "files": []}})
-    result, point = _edit(world, "app/b.py", *PL, default, ("app.auth.verify",))
+    result, information_point = _edit(world, "app/b.py", *PL, default, ("app.auth.verify",))
     assert result.reading["zone_reach"] == "unknown"
     assert {"reason": "engine_disagreement", "name": None, "direction": None} in result.zone_unknown
 
 
 def test_the_journal_line_never_takes_reasons_from_an_earlier_call(world, default):
-    """A point kept across calls: the second call's reasons are its own, never the stats of the call before."""
+    """An information point kept across calls: the second call's reasons are its own, never the stats of the call before."""
     _g5(world)
-    point = _point(world, ("app.auth.verify",))
+    information_point = _information_point(world, ("app.auth.verify",))
     hook = {**HOOK_INPUT, "cwd": str(world.project), "tool_name": "Write",
             "tool_input": {"file_path": str(world.project / "app/new.py"), "content": "x = 1\n"}}
-    first = claude_code.evaluate(hook, {"CLAUDE_PROJECT_DIR": str(world.project)}, default, point)
+    first = claude_code.evaluate(hook, {"CLAUDE_PROJECT_DIR": str(world.project)}, default, information_point)
     assert {"reason": "not_indexed", "name": None, "direction": None} in first.zone_unknown
     make = {**HOOK_INPUT, "cwd": str(world.project), "tool_name": "Bash", "tool_input": {"command": "make"}}
-    second = claude_code.evaluate(make, {"CLAUDE_PROJECT_DIR": str(world.project)}, default, point)
+    second = claude_code.evaluate(make, {"CLAUDE_PROJECT_DIR": str(world.project)}, default, information_point)
     assert [entry["reason"] for entry in second.zone_unknown] == ["no_path"]
 
 
@@ -895,7 +895,7 @@ def test_one_rule_alone_reads_unknown(world, default, label, rel, text, new, rea
         world.db.execute("UPDATE files SET sha256 = ? WHERE file = 'app/other.py'", (hashlib.sha256(
             (world.project / "app/other.py").read_bytes()).hexdigest(),))
         world.db.commit()
-    result, point = _edit(world, rel, P1, new, default, PROTECTED1)
+    result, information_point = _edit(world, rel, P1, new, default, PROTECTED1)
     assert result.reading["zone_reach"] == "unknown"
     assert {"reason": reason, "name": name, "direction": None} in result.zone_unknown, result.zone_unknown
 
@@ -911,7 +911,7 @@ SORTER = {
 def test_a_method_of_a_value_called_with_no_argument_may_be_outside_code_that_runs_special_methods(world, default):
     """`queue.sort()` hands the list to outside code, which compares the items (`Job.__lt__`), with no argument."""
     _index(world, SORTER)
-    result, point = _edit(world, "app/work.py", "    return token", "    queue.sort()\n    return token", default,
+    result, information_point = _edit(world, "app/work.py", "    return token", "    queue.sort()\n    return token", default,
                           ("app.auth.verify",))
     assert result.reading["zone_reach"] == "unknown"
     assert {"reason": "special_method", "name": "app.models.Job.__lt__", "direction": "forward"} in result.zone_unknown

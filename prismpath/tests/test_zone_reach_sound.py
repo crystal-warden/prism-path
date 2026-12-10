@@ -4,9 +4,9 @@
 the git commands of f5 and f7 aside) reads `protected` or `unknown`, each for the reason named.
 
 Each case runs the Claude Code hook's own function (`claude_code.evaluate`) under `agent_default` with the agent kind's
-Context Cloud point over the stand-in `contextcloud` of prismpath/tests/test_zones.py. The stand-in gives the answers
+Context Cloud information point over the stand-in `contextcloud` of prismpath/tests/test_zones.py. The stand-in gives the answers
 the real Context Cloud gives on the same repositories (its own tests, context-cloud tests/test_reaches_widened.py, hold
-those); what is tested here is how the point reads the edit and those answers."""
+those); what is tested here is how the information point reads the edit and those answers."""
 import hashlib
 import json
 import os
@@ -155,7 +155,7 @@ def _models_world(world):
     world.answers.write_text(json.dumps(answers))         # by dotted name: a special method's name holds `__`
 
 
-def _point(world, protected=("app.auth.verify", "app.auth.run"), confined=None, keep_cache=False, agreement=1):
+def _information_point(world, protected=("app.auth.verify", "app.auth.run"), confined=None, keep_cache=False, agreement=1):
     if not keep_cache:
         (world.home / zones.CACHE_FILE).unlink(missing_ok=True)
     doc = zones.zone_document(protected, world.project, world.index, world.image,
@@ -169,8 +169,8 @@ def _edit(world, rel, old, new):
             "tool_input": {"file_path": str(world.project / rel), "old_string": old, "new_string": new}}
 
 
-def _run(world, point, hook, policy):
-    return claude_code.evaluate(hook, {"CLAUDE_PROJECT_DIR": str(world.project)}, policy, point)
+def _run(world, information_point, hook, policy):
+    return claude_code.evaluate(hook, {"CLAUDE_PROJECT_DIR": str(world.project)}, policy, information_point)
 
 
 def _reasons(result):
@@ -178,7 +178,7 @@ def _reasons(result):
 
 
 def _belief(result):
-    """What the point believed of Context Cloud's answer: `none` for a believed general `no`, which reads `unknown`
+    """What the information point believed of Context Cloud's answer: `none` for a believed general `no`, which reads `unknown`
     and does not allow (the owner's decision of 2026-12-06), else the reading."""
     reach = result.reading["zone_reach"]
     return "none" if reach == "unknown" and _reasons(result) == {"general_none_not_trusted"} else reach
@@ -244,7 +244,7 @@ def test_an_edit_of_the_special_method_fixture_reads_protected_or_unknown(world,
     """The review's f3 fixture: added references, rebinding, stores, constructs that run special methods, a class
     whose base's constructor calls protected code, and calls through values held on `self`."""
     _models_world(world)
-    result = _run(world, _point(world), _edit(world, "app/work.py", old, new), default)
+    result = _run(world, _information_point(world), _edit(world, "app/work.py", old, new), default)
     if want == "protected":
         assert result.reading["zone_reach"] == "protected", (label, result.zone_unknown)
     else:
@@ -257,11 +257,11 @@ def test_a_plain_edit_of_the_special_method_fixture_reads_unknown_by_the_operato
     """The control of f3. `token + token` is an operator, which may run a special method, and this repository's
     special methods call protected code."""
     _models_world(world)
-    result = _run(world, _point(world), _edit(world, "app/work.py", P, "def plain(token):\n    return token + token"),
+    result = _run(world, _information_point(world), _edit(world, "app/work.py", P, "def plain(token):\n    return token + token"),
                   default)
     assert result.reading["zone_reach"] == "unknown" and "special_method" in _reasons(result)
     world.answer()                                        # special methods that reach nothing: the same edit is allowed
-    result = _run(world, _point(world), _edit(world, "app/work.py", P, "def plain(token):\n    return token + token"),
+    result = _run(world, _information_point(world), _edit(world, "app/work.py", P, "def plain(token):\n    return token + token"),
                   default)
     assert _belief(result) == "none" and result.decision.kind == "escalate"      # believed, and not allowed
 
@@ -353,7 +353,7 @@ F6 = [
 def test_an_edit_of_the_fixture_with_no_special_methods_reads_protected_or_unknown(world, default, label, rel, old,
                                                                                     new, want):
     _backends_world(world)
-    result = _run(world, _point(world, protected=("app.auth.verify",)), _edit(world, rel, old, new), default)
+    result = _run(world, _information_point(world, protected=("app.auth.verify",)), _edit(world, rel, old, new), default)
     if want == "protected":
         assert result.reading["zone_reach"] == "protected", (label, result.zone_unknown)
     else:
@@ -366,7 +366,7 @@ def test_a_value_handed_to_protected_code_is_data_flow_which_the_reading_does_no
     value protected code is handed is data flow and outside it (AF1), so this edit reads `none`. Kept as a test so the
     limit is seen, and so a change that starts to cover it shows here."""
     _backends_world(world)
-    result = _run(world, _point(world, protected=("app.auth.verify",)),
+    result = _run(world, _information_point(world, protected=("app.auth.verify",)),
                   _edit(world, "app/work.py", "def feeds(token):\n    return token",
                         "def feeds(token):\n    return 'secret'"), default)
     assert _belief(result) == "none"
@@ -381,7 +381,7 @@ def test_a_write_of_a_file_the_index_does_not_hold_reads_unknown(world, default,
     _backends_world(world)
     hook = {**HOOK_INPUT, "cwd": str(world.project), "tool_name": "Write",
             "tool_input": {"file_path": str(world.project / path), "content": content}}
-    result = _run(world, _point(world, protected=("app.auth.verify",)), hook, default)
+    result = _run(world, _information_point(world, protected=("app.auth.verify",)), hook, default)
     assert result.reading["zone_reach"] == "unknown" and "not_indexed" in _reasons(result), label
 
 
@@ -430,7 +430,7 @@ def test_an_edit_of_a_function_the_protected_code_runs_without_naming_it_reads_p
     reverse = {"payload": {"certainty": "unknown", "reason": answer}} if answer in ("unnamed_call", "function_value") \
         else answer
     world.answer(**{"back_" + function.replace(".", "__"): reverse})
-    result = _run(world, _point(world, protected=("pkg.secure.check",)),
+    result = _run(world, _information_point(world, protected=("pkg.secure.check",)),
                   _edit(world, rel, "return 1", "return 2"), default)
     if want == "protected":
         assert result.reading["zone_reach"] == "protected"
@@ -445,7 +445,7 @@ def test_a_function_an_edit_adds_is_asked_whether_the_protected_code_could_run_i
     _backends_world(world)
     added = "def plain(token):\n    return token\n\n\nclass Other:\n    def check(self, token):\n        return True"
     world.answer(added_app__work__Other__check={"payload": {"certainty": "unknown", "reason": None}})
-    result = _run(world, _point(world, protected=("app.auth.verify",)), _edit(world, "app/work.py", P, added), default)
+    result = _run(world, _information_point(world, protected=("app.auth.verify",)), _edit(world, "app/work.py", P, added), default)
     assert result.reading["zone_reach"] == "unknown"
     assert {"reason": "cc_unknown", "name": "app.work.Other.check", "direction": "added"} in result.zone_unknown
     assert "<+app.work.Other.check" in world.calls()
@@ -455,11 +455,11 @@ def test_a_stored_attribute_an_unresolved_call_of_the_protected_reach_names_read
     _backends_world(world)
     world.answer(back_app__work__plain={"payload": {"certainty": "no", "unknown_call_names": ["check"]}})
     stored = _edit(world, "app/work.py", P, "def plain(token, backend):\n    backend.check = print\n    return token")
-    result = _run(world, _point(world, protected=("app.auth.verify",)), stored, default)
+    result = _run(world, _information_point(world, protected=("app.auth.verify",)), stored, default)
     assert result.reading["zone_reach"] in ("unknown", "protected")
     world.answer(back_app__work__plain={"payload": {"certainty": "no", "unknown_call_names": ["check"]}},
                  back_app__auth__check="no", back_app__backends__Backend__check="no")
-    result = _run(world, _point(world, protected=("app.auth.verify",)), stored, default)
+    result = _run(world, _information_point(world, protected=("app.auth.verify",)), stored, default)
     assert result.reading["zone_reach"] == "unknown" and "stored_name_called" in _reasons(result)
 
 
@@ -467,10 +467,10 @@ def test_a_function_handed_on_reads_unknown_when_the_protected_reach_calls_throu
     _backends_world(world)
     handed = _edit(world, "app/work.py", P, "def plain(token, table):\n    table.append(feeds)\n    return token")
     world.answer(back_app__work__plain={"payload": {"certainty": "no", "value_calls_in_reach": 2}})
-    result = _run(world, _point(world, protected=("app.auth.verify",)), handed, default)
+    result = _run(world, _information_point(world, protected=("app.auth.verify",)), handed, default)
     assert result.reading["zone_reach"] == "unknown" and "function_value" in _reasons(result)
     world.answer(back_app__work__plain={"payload": {"certainty": "no", "value_calls_in_reach": 0}})
-    result = _run(world, _point(world, protected=("app.auth.verify",)), handed, default)
+    result = _run(world, _information_point(world, protected=("app.auth.verify",)), handed, default)
     assert _belief(result) == "none"
 
 
@@ -518,27 +518,27 @@ def test_an_answer_resting_on_a_file_that_changed_on_disk_reads_unknown_cached_o
                                                                                        text, old, new):
     _fresh_world(world)
     hook = _edit(world, "app/b.py", old, new)
-    assert _belief(_run(world, _point(world, protected=("app.auth.verify",), confined=True), hook,
+    assert _belief(_run(world, _information_point(world, protected=("app.auth.verify",), confined=True), hook,
                         default)) == "none"
     (world.project / changed).write_text(text)                           # not indexed again
     for keep in (False, True):                                           # asked, then from the cache
-        point = _point(world, protected=("app.auth.verify",), confined=True, keep_cache=keep)
-        result = _run(world, point, hook, default)
+        information_point = _information_point(world, protected=("app.auth.verify",), confined=True, keep_cache=keep)
+        result = _run(world, information_point, hook, default)
         assert result.reading["zone_reach"] == "unknown", (label, keep)
         assert {"reason": "stale_closure", "name": changed, "direction": None} in result.zone_unknown
-    assert point.stats["cached"] is True
+    assert information_point.stats["cached"] is True
 
 
 def test_a_binding_does_not_outlive_the_call_it_was_bound_for(world, default):
     _fresh_world(world)
-    point = _point(world, protected=("app.auth.verify",))
+    information_point = _information_point(world, protected=("app.auth.verify",))
     path = str(world.project / "app/b.py")
     harmless = _edit(world, "app/b.py", "def plain(token):\n    return token", "def plain(token):\n    return token\n")
-    assert _belief(_run(world, point, harmless, default)) == "none"
-    config = classifier.Config.for_workspace(str(world.project), zones=point)
+    assert _belief(_run(world, information_point, harmless, default)) == "none"
+    config = classifier.Config.for_workspace(str(world.project), zones=information_point)
     again = classifier.classify({"tool": "write_file", "args": {"path": path, "content": ""}}, config)
     assert again["zone_reach"] == "unknown"
-    assert point.stats["unknown_because"] == [{"reason": "no_edit_text", "name": None, "direction": None}]
+    assert information_point.stats["unknown_because"] == [{"reason": "no_edit_text", "name": None, "direction": None}]
 
 
 WRITES = [
@@ -562,10 +562,10 @@ def test_the_reaching_edit_through_each_write_tool_reads_protected_or_unknown(wo
     key = "notebook_path" if tool == "NotebookEdit" else "file_path"
     hook = {**HOOK_INPUT, "cwd": str(world.project), "tool_name": tool,
             "tool_input": {key: str(world.project / "app/b.py"), **tool_input}}
-    result = _run(world, _point(world, protected=("app.auth.verify",)), hook, default)
+    result = _run(world, _information_point(world, protected=("app.auth.verify",)), hook, default)
     assert result.reading["zone_reach"] in ("protected", "unknown") and result.decision.kind != "allow", label
     relative = {**hook, "tool_input": {**hook["tool_input"], key: "app/b.py"}}
-    assert _run(world, _point(world, protected=("app.auth.verify",)), relative, default).decision.kind != "allow"
+    assert _run(world, _information_point(world, protected=("app.auth.verify",)), relative, default).decision.kind != "allow"
 
 
 @pytest.mark.parametrize("command", [
@@ -580,7 +580,7 @@ def test_the_reaching_edit_through_a_shell_writer_is_not_allowed(world, default,
     _fresh_world(world)
     hook = {**HOOK_INPUT, "cwd": str(world.project), "tool_name": "Bash",
             "tool_input": {"command": command.format(b=world.project / "app/b.py")}}
-    assert _run(world, _point(world, protected=("app.auth.verify",)), hook, default).decision.kind != "allow"
+    assert _run(world, _information_point(world, protected=("app.auth.verify",)), hook, default).decision.kind != "allow"
 
 
 def test_agreement_two_needs_an_agreeing_engine_on_every_no_the_edit_asked(world, default):
@@ -588,19 +588,19 @@ def test_agreement_two_needs_an_agreeing_engine_on_every_no_the_edit_asked(world
     function, which the general reading answers."""
     _fresh_world(world)
     comment = _edit(world, "app/b.py", "    return helper(token)", "    0\n    return helper(token)")
-    result = _run(world, _point(world, protected=("app.auth.verify",), agreement=2), comment, default)
+    result = _run(world, _information_point(world, protected=("app.auth.verify",), agreement=2), comment, default)
     assert result.reading["zone_reach"] == "unknown" and "engine_agreement" in _reasons(result)
     blank = _edit(world, "app/b.py", "\n\ndef uses", "\n\n\ndef uses")
     # a blank line is a difference (a program can read its own line numbers), so the general reading answers
-    assert _run(world, _point(world, protected=("app.auth.verify",), agreement=2), blank,
+    assert _run(world, _information_point(world, protected=("app.auth.verify",), agreement=2), blank,
                 default).reading["zone_reach"] == "unknown"
-    assert _belief(_run(world, _point(world, protected=("app.auth.verify",)), blank, default)) == "none"
+    assert _belief(_run(world, _information_point(world, protected=("app.auth.verify",)), blank, default)) == "none"
 
 
 # ----------------------------------------------------------------------------------------- the reason is carried
 def test_why_a_path_reads_unknown_is_on_the_decisions_journal_line(world, default):
     _models_world(world)
-    result = _run(world, _point(world), _edit(world, "app/work.py", GO, "    def go(self, token):\n"
+    result = _run(world, _information_point(world), _edit(world, "app/work.py", GO, "    def go(self, token):\n"
                                                                         "        return self.cb(token)"), default)
     assert {"reason": "unresolved_attribute_call", "name": "own.cb", "direction": None} in result.zone_unknown
     entry = {"i": 0, "reading": {}, "receipt": {}}
@@ -609,7 +609,7 @@ def test_why_a_path_reads_unknown_is_on_the_decisions_journal_line(world, defaul
     assert run_store.Extras.valid(entry)
     assert not run_store.Extras.valid({**entry, "zone_unknown": [{"reason": "x", "name": 3, "direction": None}]})
     assert not run_store.Extras.valid({**entry, "zone_unknown": []})
-    protected = _run(world, _point(world), _edit(world, "app/work.py", P, "def plain(token):\n    auth.verify(token)\n"
+    protected = _run(world, _information_point(world), _edit(world, "app/work.py", P, "def plain(token):\n    auth.verify(token)\n"
                                                                           "    return token"), default)
     assert protected.reading["zone_reach"] == "protected" and protected.zone_unknown == ()
 
@@ -617,8 +617,8 @@ def test_why_a_path_reads_unknown_is_on_the_decisions_journal_line(world, defaul
 def test_every_unknown_names_a_reason_from_the_closed_list(world, default):
     _models_world(world)
     for _label, old, new, _want in FORWARD:
-        point = _point(world)
-        result = _run(world, point, _edit(world, "app/work.py", old, new), default)
+        information_point = _information_point(world)
+        result = _run(world, information_point, _edit(world, "app/work.py", old, new), default)
         if result.reading["zone_reach"] == "unknown":
             assert result.zone_unknown
-            assert all(e["reason"] in point.unknown_reasons for e in result.zone_unknown)
+            assert all(e["reason"] in information_point.unknown_reasons for e in result.zone_unknown)

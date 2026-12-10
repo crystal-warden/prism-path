@@ -3,7 +3,7 @@
 """Signed policy packs — the Authorized + Envelope-bounded half of the secure hot-swap.
 
 A pack is the byte-identical `.ppt` image plus a detached, signed manifest
-(`docs/design/spec-secure-hotswap.md` §3.1). From 0.3.0 the writer, `seal_pack`, emits only a distribution
+(`docs/design/spec-secure-hotswap.md` §3.1). The writer, `seal_pack`, emits only a distribution
 envelope (L1 of `docs/design/spec-policy-distribution.md`): `<ppt>.sealed`, a `policy.ppt` envelope for the
 `host` kind whose `meta` carries what the manifest carried. `verify_pack` reads it, and still reads the older
 `ppt-pack/1` manifest beside an image that has no `.sealed` (L3); the manifest it returns says which by its

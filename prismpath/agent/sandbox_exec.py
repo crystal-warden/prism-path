@@ -49,7 +49,7 @@ from typing import List, Optional, Sequence, Tuple
 if __name__ == "__main__":      # run by path under `python -I`, which puts nothing on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from prismpath.agent import controls, landlock                           # noqa: E402
+from prismpath.agent import controls, landlock, zone_hold                # noqa: E402
 from prismpath.agent.landlock import LandlockSandbox, landlock_refusal, run_landlock     # noqa: E402,F401 - the Landlock backend, named here as before
 from prismpath.agent.profile import Profile, ProfileError      # noqa: E402
 from prismpath.onion.bwrap import BwrapLine, empty_env          # noqa: E402
@@ -75,12 +75,15 @@ class Mounts:
     """What the sandbox mounts beside the profile's own read only paths. `extra_ro_binds` are (source, destination)
     pairs bound read only after the workspace, so they sit on top of it. The workspace is mounted at `mount`.
     `control_binds` are host paths below the workspace (its control paths, controls.py) bound read only over the
-    writable workspace, at the same place below `mount`. `extra_args` are bwrap arguments placed after the workspace
-    and proxy mounts and before `extra_ro_binds` (the launcher's private home and its staged files)."""
+    writable workspace, at the same place below `mount`. `control_dirs` are host directories below the workspace
+    (controls.py `pin_dirs`, parents first) each bound onto itself read write before the control binds, so that as
+    mount points they cannot be renamed, moved or removed from inside. `extra_args` are bwrap arguments placed after the
+    workspace and proxy mounts and before `extra_ro_binds` (the launcher's private home and its staged files)."""
     extra_ro_binds: Sequence[Tuple[str, str]] = ()
     mount: str = MOUNT
     control_binds: Sequence[str] = ()
     extra_args: Sequence[str] = ()
+    control_dirs: Sequence[str] = ()
 
 
 def bwrap_argv(workspace: Path, profile: Profile, command: Sequence[str], mounts: Mounts = Mounts(),
@@ -127,6 +130,10 @@ def bwrap_argv(workspace: Path, profile: Profile, command: Sequence[str], mounts
     toolchain = workspace / ".toolchain"
     if toolchain.is_dir() and not toolchain.is_symlink():
         line.ro_bind(str(toolchain), mount + "/.toolchain")
+    for source in mounts.control_dirs:
+        rel = os.path.relpath(source, workspace)
+        if rel not in (".", "..") and not rel.startswith("../") and os.path.isdir(source) and not os.path.islink(source):
+            line.bind(source, mount + "/" + rel)
     for source in control_binds:
         rel = os.path.relpath(source, workspace)
         if rel != ".." and not rel.startswith("../") and os.path.lexists(source):
@@ -160,7 +167,7 @@ def with_relay(command: Sequence[str], model_port: int = 0) -> List[str]:
 
 def run_sandboxed(command: Sequence[str], workspace: Path, profile: Optional[Profile] = None,
                   stdin: Optional[bytes] = None, mount: str = MOUNT, cwd: str = "",
-                  proxy_socket: str = "", control_binds: Sequence[str] = ()) -> SandboxResult:
+                  proxy_socket: str = "", control_binds: Sequence[str] = (), control_dirs: Sequence[str] = ()) -> SandboxResult:
     """Run `command` (an argv list) in the sandbox and return what it did. A command that fails is a
     result. A sandbox that cannot start is `SandboxUnavailable`."""
     profile = profile or Profile()
@@ -169,7 +176,7 @@ def run_sandboxed(command: Sequence[str], workspace: Path, profile: Optional[Pro
     inner = limited(command, profile.max_processes)
     if profile.net != "none":
         inner = limited(with_relay(command), profile.max_processes)
-    argv = bwrap_argv(workspace, profile, inner, Mounts(mount=mount, control_binds=control_binds), cwd=cwd, proxy_socket=proxy_socket)
+    argv = bwrap_argv(workspace, profile, inner, Mounts(mount=mount, control_binds=control_binds, control_dirs=control_dirs), cwd=cwd, proxy_socket=proxy_socket)
     return _run(argv, profile.timeout_s, stdin)
 
 
@@ -244,7 +251,8 @@ class BwrapSandbox:
 
     def run(self, command: str, workspace: Path, profile: Profile, *, stdin: Optional[bytes] = None, cwd: str = "",
             control_paths: Sequence[str] = ()) -> SandboxResult:
-        """Run one shell command string with the workspace's control paths (and `control_paths`) bound read only."""
+        """Run one shell command string with the workspace's control paths (and `control_paths`) bound read only and
+        the directories that hold them held as mount points."""
         made = controls.Controls()
         try:
             try:
@@ -252,7 +260,7 @@ class BwrapSandbox:
             except OSError as exc:
                 raise SandboxUnavailable(f"the workspace's control paths cannot be protected ({exc}), so the command was not run") from exc
             return run_sandboxed([SHELL, "-c", command], workspace, profile, stdin=stdin, mount=self.mount, cwd=cwd,
-                                 proxy_socket=self.proxy_socket, control_binds=found.binds)
+                                 proxy_socket=self.proxy_socket, control_binds=found.binds, control_dirs=found.pins)
         finally:
             made.remove_created()
 
@@ -307,6 +315,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="bwrap, landlock, or auto (bubblewrap, then Landlock where bubblewrap cannot start)")
     parser.add_argument("--control-path", action="append", default=[],
                         help="a further path below the workspace held read only, as the hook names it (the zone index)")
+    parser.add_argument("--zone-hold", action="append", default=[],
+                        help="a workspace relative file (or directory, slash ended) the owner's zone protects, held read only")
     parser.add_argument("--observe-socket", default=None, help="the decider's unix socket, for a runner inside the agent sandbox")
     for flag in ("run", "session", "receipt", "image", "profile"):    # observe.py: bind what the command shows to its receipt
         parser.add_argument(f"--observe-{flag}", default=None)
@@ -322,15 +332,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         rel = os.path.relpath(os.path.realpath(os.path.join(workspace, args.cwd)), workspace)
         if rel == ".." or rel.startswith("../"):
             raise ValueError("the working directory is outside the workspace")
+        held = zone_hold.control_paths(workspace, args.zone_hold)
         done = run_backend(args.backend, args.command, Path(workspace), profile, stdin=b"", mount=workspace,
                            cwd="" if rel == "." else rel, proxy_socket=args.proxy_socket,
-                           control_paths=args.control_path)
+                           control_paths=[*args.control_path, *held])
     except (SandboxUnavailable, ValueError, KeyError, TypeError, ProfileError) as exc:
         sys.stderr.write(f"PrismPath did not run this command: the sandbox could not be set up ({exc})\n")
         return 126
     sys.stdout.buffer.write(done.stdout)
     sys.stdout.buffer.flush()
     sys.stderr.buffer.write(done.stderr)
+    note = zone_hold.failure_note(args.zone_hold, done.stderr, done.returncode)
+    if note:        # a hold refused the command, and the agent, the person and the observation are told which file
+        sys.stderr.buffer.write(note)
+        done = dataclasses.replace(done, stderr=done.stderr + note)
+    sys.stderr.flush()
     _observe(args, done)
     if done.timed_out:
         sys.stderr.write(f"PrismPath stopped this command after {profile.timeout_s} seconds\n")

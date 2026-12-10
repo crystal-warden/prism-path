@@ -23,10 +23,11 @@ from prismpath.hotswap import policy_pack
 class HostAdapter(Adapter):
     kind = "host"
 
-    def __init__(self, host):
+    def __init__(self, host, *, restart_runtime=None):
         self.host = host
         self.home = host.state_dir
         self.qualification = host.envelope
+        self.restart_runtime = restart_runtime
 
     def check(self, artifact: str, body: bytes, staged: Mapping[str, Tuple[Any, bytes]]) -> Optional[str]:
         packing = staged["policy.ppt"][0].meta.get("packing") if "policy.ppt" in staged else None
@@ -38,10 +39,10 @@ class HostAdapter(Adapter):
                 return "spiral:sidecar-hash-mismatch"
         return None
 
-    def activate(self, release) -> None:
+    def _install_on(self, host, release) -> None:
         image = release.bodies["policy.ppt"]
         sha256 = canon.sha256_hex(image)
-        current = self.host.active()
+        current = host.active()
         if current.get("active") == sha256 and current.get("version") == release.seq:
             return                                             # a restart that finds the host already there
         envelope = release.envelopes["policy.ppt"]
@@ -55,7 +56,27 @@ class HostAdapter(Adapter):
                         "envelope_id": envelope.envelope_id}
         if "policy.spiral" in release.bodies:
             distribution["spiral_sha256"] = canon.sha256_hex(release.bodies["policy.spiral"])
-        self.host.install_verified(image, {**record, "distribution": distribution}, {"distribution": distribution})
+        host.install_verified(image, {**record, "distribution": distribution}, {"distribution": distribution})
+
+    def activate(self, release) -> None:
+        self._install_on(self.host, release)
 
     def deactivate(self, cause: str) -> None:
         self.host.withdraw(cause)
+
+    def reset(self, fallback, cause: str, *, floor=None) -> None:
+        """Replace the host runtime with a fresh instance holding only the action floor and fallback table."""
+        if self.restart_runtime is not None:
+            replaced = self.restart_runtime(self.host, floor, fallback, cause)
+            if replaced is not None:
+                self.host = replaced
+            return
+        from prismpath.hotswap.policy_host import PolicyHost
+        fresh = PolicyHost(
+            self.host.state_dir, list(self.host.pubkey_paths), dict(self.host.envelope),
+            audit_path=self.host.audit.path, revoked=self.host.revoked,
+            instance_key=self.host.audit.instance_key)
+        fresh.withdraw(cause)
+        if fallback is not None:
+            self._install_on(fresh, fallback)
+        self.host = fresh

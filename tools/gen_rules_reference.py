@@ -28,9 +28,9 @@ def _cell(text):
 def fields_block():
     from prismpath.agent import fields
     lines = ["| field | kind | values | what it reads |", "|---|---|---|---|"]
-    for name, kind, meaning in fields.FIELDS:
-        values = ", ".join(f"`{value}`" for value in fields.values(name)) or ("true or false" if kind == "bool" else "a whole number")
-        lines.append(f"| `{name}` | {kind} | {values} | {_cell(meaning)} |")
+    for field in fields.FIELDS:
+        values = ", ".join(f"`{value}`" for value in fields.values(field.name)) or ("true or false" if field.kind == "bool" else "a whole number")
+        lines.append(f"| `{field.name}` | {field.kind} | {values} | {_cell(field.meaning)} |")
     return "\n".join(lines)
 
 

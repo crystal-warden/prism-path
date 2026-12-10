@@ -113,7 +113,7 @@ typedef struct
     uint16 Spare16;
     /** A state record of policy distribution (H1), signed by the instance key: the latest the app made, or a beat at
      *  this housekeeping request. Bit 5 of its status byte is set while the app is held past its release's expiry. */
-    uint8  StateRecord[244];
+    uint8  StateRecord[248];
 } PRISMPATH_APP_HkTlm_Payload_t;
 
 typedef struct

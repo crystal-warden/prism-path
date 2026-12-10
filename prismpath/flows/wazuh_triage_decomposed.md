@@ -52,8 +52,8 @@ and details for high-confidence malicious signatures: mimikatz / sekurlsa, ntds.
 ntdsutil / dcsync / drsuapi, LSASS memory dump (comsvcs/procdump), cleared security log
 (wevtutil cl / event 1102), encoded or obfuscated PowerShell (-encodedcommand, FromBase64,
 DownloadString, IEX), rubeus / kerberoast / pass-the-hash, SAM/hash dump, known C2 tooling
-(Cobalt Strike, Meterpreter, PsExesvc). A hit is an immediate containment — the model never
-gets a chance to reason it away. Measured: fires on 12.5% of malicious, 0 benign false
+(Cobalt Strike, Meterpreter, PsExesvc). A hit routes straight to containment on a deterministic edge. The worker bound to this node must compute
+`signature_hit` from the patterns without a model, and this repository ships no such worker. Measured: fires on 12.5% of malicious, 0 benign false
 positives.
 -> stage_containment: when signature_hit
 -> route: when always

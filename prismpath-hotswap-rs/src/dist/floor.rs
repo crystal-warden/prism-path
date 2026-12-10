@@ -387,35 +387,101 @@ pub struct Request {
 }
 
 /// What one set answers one request: `allow` or `refuse`, or None when it cannot read it (silent), with the cause
-/// and the rule that answered, the count key of AF8.
+/// and the rule that answered, plus `unable_reason` when a matched action floor rule cannot answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {
     pub outcome: Option<&'static str>,
     pub cause: Option<&'static str>,
     pub rule: Option<String>,
+    pub unable_reason: Option<&'static str>,
 }
 
 pub const ALLOW: &str = "allow";
 pub const REFUSE: &str = "refuse";
 pub const NO_EDGE: &str = "route:no-matching-edge";
+pub const UNABLE_INDEPENDENT_STALE: &str = "independent_field_stale";
+pub const UNABLE_RATE_SPENT: &str = "rate_spent";
+pub const UNABLE_SAVE_FAILED: &str = "save_failed";
+pub const UNABLE_RUNTIME_MISMATCH: &str = "runtime_floor_mismatch";
 
 impl Answer {
-    pub const SILENT: Answer = Answer { outcome: None, cause: None, rule: None };
+    pub const SILENT: Answer = Answer { outcome: None, cause: None, rule: None, unable_reason: None };
 
     pub fn allows(&self) -> bool {
         self.outcome == Some(ALLOW)
     }
 }
 
+/// First edge whose command-register equality test holds and that references an absent or stale independent field.
+fn matched_independent_unable(table: &Table, layout: &Layout, request: &Request) -> Option<usize> {
+    let command_register = layout.fields.iter().find(|one| one.role == "command")?.register as usize;
+    let regs = registers(&request.regs);
+    for (edge_index, (_target, tree)) in table.edges.iter().enumerate() {
+        let command_matches = tree.conjuncts().into_iter().any(|conjunct| {
+            let Tree::Atom(atom_index) = conjunct else { return false };
+            table.atoms.get(*atom_index).is_some_and(|atom| {
+                atom.0 == command_register && atom.1 == OP_EQ && atom.2 == TY_INT && holds(*atom, &regs)
+            })
+        });
+        if !command_matches {
+            continue;
+        }
+        let independent_missing_or_stale = tree.atoms().into_iter().any(|atom_index| {
+            let Some(atom) = table.atoms.get(atom_index) else { return false };
+            let Some(field) = layout.fields.iter().find(|one| one.register as usize == atom.0) else { return false };
+            field.role == "independent" && request.ages.get(&atom.0).is_none_or(|age| *age < 0 || *age > field.stale)
+        });
+        if independent_missing_or_stale {
+            return Some(edge_index);
+        }
+    }
+    None
+}
+
+/// First floor edge whose command-register equality test holds for this request, or None.
+pub fn matched_action_rule(image: &[u8], request: &Request, built: Option<&[u8]>) -> Option<String> {
+    let layout = built.and_then(|body| read_layout(body).ok())?;
+    let table = read_table(image)?;
+    let command_register = layout.fields.iter().find(|one| one.role == "command")?.register as usize;
+    let regs = registers(&request.regs);
+    for (edge_index, (_target, tree)) in table.edges.iter().enumerate() {
+        let command_matches = tree.conjuncts().into_iter().any(|conjunct| {
+            let Tree::Atom(atom_index) = conjunct else { return false };
+            table.atoms.get(*atom_index).is_some_and(|atom| {
+                atom.0 == command_register && atom.1 == OP_EQ && atom.2 == TY_INT && holds(*atom, &regs)
+            })
+        });
+        if command_matches {
+            return Some(format!("policy.ppt:{edge_index}"));
+        }
+    }
+    None
+}
+
 /// The answer of the table `image` to `request`: an allow by the first edge of the start node that holds, a refusal
 /// with `route:no-matching-edge` when none does, silent when it does not read. With `floor` the table is an action
-/// floor read under the layout `built`: a rule that tests an independent register whose value is absent or older
-/// than its staleness bound is silent (AF10).
+/// floor read under the layout `built`: a matched rule that tests an independent register whose value is absent or
+/// older than its staleness bound returns silent with `unable_reason` set.
 pub fn ask(image: &[u8], request: &Request, floor: bool, built: Option<&[u8]>) -> Answer {
     let Some(start) = offsets(image).map(|at| at.start) else { return Answer::SILENT };
     let edge = match evaluate(image, &request.regs, start) {
         Err(EvalError) => return Answer::SILENT,
-        Ok(None) => return Answer { outcome: Some(REFUSE), cause: Some(NO_EDGE), rule: None },
+        Ok(None) => {
+            if floor {
+                let layout = built.and_then(|body| read_layout(body).ok());
+                if let (Some(layout), Some(table)) = (layout, read_table(image)) {
+                    if let Some(edge_index) = matched_independent_unable(&table, &layout, request) {
+                        return Answer {
+                            outcome: None,
+                            cause: None,
+                            rule: Some(format!("policy.ppt:{edge_index}")),
+                            unable_reason: Some(UNABLE_INDEPENDENT_STALE),
+                        };
+                    }
+                }
+            }
+            return Answer { outcome: Some(REFUSE), cause: Some(NO_EDGE), rule: None, unable_reason: None };
+        }
         Ok(Some((edge, _target))) => edge,
     };
     if floor {
@@ -425,11 +491,16 @@ pub fn ask(image: &[u8], request: &Request, floor: bool, built: Option<&[u8]>) -
             let Some(atom) = table.atoms.get(index) else { return Answer::SILENT };
             let Some(one) = layout.fields.iter().find(|one| one.register as usize == atom.0) else { continue };
             if one.role == "independent" && request.ages.get(&atom.0).is_none_or(|age| *age < 0 || *age > one.stale) {
-                return Answer::SILENT;
+                return Answer {
+                    outcome: None,
+                    cause: None,
+                    rule: Some(format!("policy.ppt:{edge}")),
+                    unable_reason: Some(UNABLE_INDEPENDENT_STALE),
+                };
             }
         }
     }
-    Answer { outcome: Some(ALLOW), cause: None, rule: Some(format!("policy.ppt:{edge}")) }
+    Answer { outcome: Some(ALLOW), cause: None, rule: Some(format!("policy.ppt:{edge}")), unable_reason: None }
 }
 
 // ------------------------------------------------------------------ AF8: the rate counts
@@ -480,6 +551,15 @@ impl Book {
         self.save()?;
         Ok(Some((start, count + 1)))
     }
+}
+
+/// Validate the signed `purpose` map on an action floor statement.
+pub fn parse_purpose_meta(value: prismpath_rs::canon2::Doc) -> Result<BTreeMap<String, String>, prismpath_rs::canon2::codec::Error> {
+    let map = prismpath_rs::canon2::codec::from_doc::<BTreeMap<String, String>>(value)?;
+    if map.is_empty() || map.iter().any(|(rule, word)| rule.is_empty() || !matches!(word.as_str(), "safe" | "recover")) {
+        return Err(serde::de::Error::custom("a floor purpose map names non-empty rules with safe or recover"));
+    }
+    Ok(map)
 }
 
 #[cfg(test)]

@@ -104,7 +104,7 @@ version. An implementation holds them in one table so that a new kind is one row
 |---|---|---|---|
 | `host` | The software tier of `prismpath/hotswap/policy_host.py` | `policy.ppt`, and `policy.spiral` when the `policy.ppt` envelope's `meta` has `packing` | No |
 | `agent` | One agent home. The hook, the decider, the sandbox profile, the egress proxy and the MCP proxy all read it (`prismpath/agent/commands.py`, `load_checked`) | `policy.core`, `egress.hosts`, and `agent.zones` when the owner declares zones | Yes |
-| `gateway` | One gateway home (`prismpath/gateway/proxy.py`) | `policy.core`, `gateway.routes`, and `identity.bundle` and `identity.map` when the policy reads `workload` (ID3) | Yes for the policy. A changed route table is always a widening, and the identity kinds compare by ID7 |
+| `gateway` | One gateway home (`prismpath/gateway/proxy.py`) | `policy.core`, `gateway.routes`, `identity.bundle` and `identity.map` when the policy reads `workload` (ID3), and `identity.enrollment` and `identity.binding` when it reads `agent` (section 13.3) | Yes for the policy. A changed route table is always a widening, the workload kinds compare by ID7 and the agent kinds by section 13.3 |
 | `xdp` | The host preloader in front of the XDP loader (`prismpath-ebpf/net_swap.py`) | `policy.core`, `net.dests`, `net.edge` | Yes |
 | `mesh` | One ESP32 node (`prismpath-hw/mesh/main/ppt_mesh.c`) | `policy.ppt` | No |
 | `cfs` | The cFS app (`integrations/cfs/prismpath_app`) | `cfs.table` | No |
@@ -119,10 +119,12 @@ home holds one release, so they cannot hold different versions of one policy.
 | `policy.spiral` | The spiral sidecar bytes (`<name>.ppt.spiral`) | none | Its SHA-256 is the `sidecar_sha256` in the staged `policy.ppt` envelope's `meta.packing`. A missing one is `spiral:sidecar-missing` at commit and a wrong one `spiral:sidecar-hash-mismatch` |
 | `sandbox.profile` | A sandbox profile in canon/2 bytes (`Profile.canonical`) | `compiler` | The PEP compiles the profile from the staged `policy.core` and the bytes must be equal. Optional for `agent`, and checked when present |
 | `egress.hosts` | A canon/2 array of lower case host names, sorted, without repeats. It may be empty | when present `manifest_sha256` and `rules_sha256` (E11) | Each name is one the egress proxy can read |
-| `agent.zones` | A canon/2 object with `encoding`, `format` `prismpath.dist-zones/1` and `protected`, the owner's protected names, sorted, without repeats, at most 10,000 names of at most 512 characters | when present `manifest_sha256` and `rules_sha256` (E11) | Each name is one the zone point can read. The body names no path. Where the project and its index are is the home's own setting, and the index is one of the home's control paths. A release with no `agent.zones` declares no zone, and the release id (E10) signs that absence |
+| `agent.zones` | A canon/2 object with `encoding`, `format` `prismpath.dist-zones/1` and `protected`, the owner's protected names, sorted, without repeats, at most 10,000 names of at most 512 characters | when present `manifest_sha256` and `rules_sha256` (E11) | Each name is one the zone information point can read. The body names no path. Where the project and its index are is the home's own setting, and the index is one of the home's control paths. A release with no `agent.zones` declares no zone, and the release id (E10) signs that absence |
 | `gateway.routes` | A route table document in canon/2 bytes | when present `manifest_sha256` and `rules_sha256` (E11) | `Routes.from_doc` accepts it |
 | `identity.bundle` | A trust bundle, each trust domain's X.509 CA certificates (section 13.1) | when present `manifest_sha256` and `rules_sha256` (E11) | ID1 |
 | `identity.map` | An identity map, SPIFFE ID patterns to classes (section 13.1) | when present `manifest_sha256` and `rules_sha256` (E11) | ID2 |
+| `identity.enrollment` | An agent enrollment, agents' public keys and the revoked key ids (section 13.3) | none | Section 13.3, the enrollment |
+| `identity.binding` | An agent binding, agents to roles and roles to secrets per route class (section 13.3) | none | Section 13.3, the binding |
 | `net.dests` | A `prismpath.net_dests/1` destination table in canonical form | none | The table is one the edge can use |
 | `net.edge` | The edge `.ppt` image | `flow_sha256`, `names_sha256`, `qualification` | The table recompiled from the staged `policy.core` and `net.dests` is byte for byte the body |
 | `cfs.table` | The `PP_PolicyTable_t` bytes before `ImageSig` | none | The kernel check, and the SHA-256 of the core image inside the table is `policy_sha256` |
@@ -371,7 +373,7 @@ committed at that `seq`. The floor is durable before the release is active (C4).
 the floor, which implies the committed release id. It changes nothing and the PEP reports its state. Any other envelope at the floor is
 `dist:seq-replay`.
 
-**Q4.** Nothing lowers a floor. A `trust.revocation` may raise one (R4).
+**Q4.** Nothing a controller, a relay or an envelope sends lowers a floor. Only a provisioning the operator confirms starts it again from its starting value (P3). A `trust.revocation` may raise one (R4).
 
 **Q5.** A PEP whose floor cannot be read is locked. It admits no release, decides nothing beyond what
 section 21 installs (AF1, FB1) and reports
@@ -624,7 +626,8 @@ order is refuse, then escalate, then allow, and a release is larger when any rea
 domain moves up that order, or when the two policies do not have the same fields. For `egress.hosts` and
 for the address set of `net.dests`, larger means not a subset. For `gateway.routes` any change is larger,
 because a path that loses its route reads as another class. For `identity.bundle` and `identity.map` a
-change that only removes entries is not larger, and any other change is (ID7). For `agent.zones`, larger means a protected
+change that only removes entries is not larger, and any other change is (ID7). For `identity.enrollment` and
+`identity.binding` a change that only takes keys, roles or secrets away or revokes more is not larger (section 13.3). For `agent.zones`, larger means a protected
 name is gone, and a release that drops the artifact drops every name. A `policy.ppt` image has no order.
 The table format gives its nodes no meaning (the substrate does), so nothing in the image says which
 outcome is the more permissive one, and any change of the image is larger. That is the rule a PEP holds a
@@ -641,7 +644,7 @@ whose rule names a value outside its domain is refused when it is loaded and whe
 with `policy:out-of-domain`. The domain V11 checks is the one the PEP's own kind decides in, the policy its
 kind builds from the image. On `agent` it is the classifier's values with those of the information points
 whose evidence fields the image declares, so an image that declares `cc_certainty` is checked against the
-values the Context Cloud point gives. On `gateway` it is the classes its reading gives, and a policy whose
+values the Context Cloud information point gives. On `gateway` it is the classes its reading gives, and a policy whose
 fields are not the gateway reading's is out of the domain too, since it decides no request. A kind with no
 reading of its own in this version, `xdp`, is checked against the `agent` domain. The walk of W1 reads an
 `agent` image in the same domain, so two images that read evidence fields are compared over every value of
@@ -1248,6 +1251,117 @@ request never read `valid`. The policy in those theorems is any function from a 
 they hold for the core's evaluator. `prismpath/tests/test_grant_narrowing.py` checks that the shipped
 gateway policy is grant monotone over every reading it can be given.
 
+### 13.3 Agent identity and attached secrets
+
+A gateway may read one more thing about the sender of a request, the agent whose own key signed it, and may attach a
+secret the owner binds to that agent's roles, so the agent uses the secret without ever holding it. This is the first
+step of the owner's design for hardware bound secrets. The key is a software key for now, and the design keeps room
+for a key held in the Secure Enclave and an attestation of it.
+
+**The key.** An agent's key is ECDSA P-256 with SHA-256, the curve the Secure Enclave of Apple silicon signs with. It
+is one interface (`prismpath/gateway/agents.py`, `AgentKey`) that signs, gives its 65 byte uncompressed public point
+and has a slot for an attestation. The only implementation is a software key in a PEM file of mode 0600. Its
+attestation slot is empty, it is never read as hardware held, and its enrollment says `attestation` `none`. An
+enrollment that claims any other attestation is `dist:bad-format`, since no attestation is checked yet. A key's id
+is the SHA-256 hex of its point.
+
+**The enrollment.** `identity.enrollment` is an artifact kind whose body is a canon/2 object with `agents`,
+`encoding`, `format` `prismpath.dist-agent-enrollment/1` and `revoked`.
+
+```json
+{"agents":[{"attestation":"none","expires":1767225600,"key":"BH4...","name":"deployer"}],"encoding":"canon/2","format":"prismpath.dist-agent-enrollment/1","revoked":[]}
+```
+
+Each entry enrolls one key, the canonical standard base64 of a point on P-256, for the agent `name`, until the unix
+time `expires`. A name is lower case letters, digits and `_`, starts with a letter, and is not `none`, `invalid`,
+`other` or `unknown`. An agent may have more than one key. The entries are sorted by name and then key, at most
+1,000, and no key is listed twice. `revoked` is the sorted ids of the keys the owner revoked, at most 10,000, and no
+enrolled key is among them. Anything else is `dist:bad-format`.
+
+**The binding.** `identity.binding` is an artifact kind whose body is a canon/2 object with `agents`, `encoding`,
+`format` `prismpath.dist-agent-binding/1`, `roles` and `secrets`.
+
+```json
+{"agents":{"deployer":["deploy"]},"encoding":"canon/2","format":"prismpath.dist-agent-binding/1","roles":{"deploy":[{"route":"admin","secret":"admin_token"}]},"secrets":{"admin_token":"authorization"}}
+```
+
+`agents` gives each agent name its sorted roles, `roles` gives each role the sorted (route class, secret) rows it
+binds, and `secrets` gives each secret name the lower case header it is attached in. A route class is one of the
+route table's, never `other` or `unknown`. A header is never one the gateway reads or passes on for another purpose,
+nor any `x-prismpath-` header. No agent is given two secrets in one header on one route class. Anything else is
+`dist:bad-format`. Roles come from this signed binding alone. The gateway asks for an agent's roles through one
+interface (`RoleSource`), so an outside identity provider could be a second source later. None is built.
+
+**The release.** A `gateway` release carries `identity.enrollment` and `identity.binding` when its policy has the
+field `agent`, and carries neither when it does not. Every agent the binding names is enrolled and every route class
+it names is one the release's route table gives. A release that breaks this is `dist:incomplete` at commit (C2), as
+ID3 holds the workload kinds. A gateway's policy has the seven fields of the HTTP reading, with or without
+`workload`, and with or without `agent`. Only a home that follows a stream decides a policy that reads `agent`,
+since the enrollment and the binding are the owner's signed artifacts. A home that holds its own policy refuses it.
+
+**The widening rule.** A changed `identity.enrollment` is larger unless every key it enrolls is one the active
+enrollment enrolls for the same agent with an `expires` no later, and every key the active one revokes it revokes too.
+A changed `identity.binding` is larger unless every agent holds only roles it held, every role binds only rows it
+bound, and every secret it keeps goes in the header it went in. So a release that revokes a key or takes a role away
+commits without a widening statement, and one that enrolls a revoked key again, adds a key or gives a secret where
+none was given needs one (W3). The sequence floor refuses an older release's envelopes sent again, so the binding is
+never rolled back to an older one except by the owner's signed release.
+
+**The request signature.** The agent signs each request it sends through the gateway. The header
+`X-PrismPath-Agent-Signature` holds one value, modelled on HTTP message signatures (RFC 9421) and kept narrow.
+
+```
+keyid="<64 hex>";created=<unix seconds>;nonce="<16 to 64 of A-Z a-z 0-9 _ ->";alg="ecdsa-p256-sha256";sig=:<base64 of r||s>:
+```
+
+The signature is over the signature base of RFC 9421 section 2.5 with the components `@method`, `@request-target`
+and `content-digest`, the last the SHA-256 of the body the gateway holds (RFC 9530), and the parameters in the order
+above. It is the 64 byte r||s form of RFC 9421 section 3.3.4. There is no bearer token. The gateway never passes the
+header to the service.
+
+**The agent field.** The reading has the field `agent` when the policy has it. It is `none` when the request has no
+signature header. It is `invalid` when the header is sent more than once or does not read, the key is not enrolled,
+is revoked or is past its `expires`, `created` is more than 30 seconds from the gateway's clock or before the gateway
+started, the signature does not verify, or the gateway already took the key's nonce inside the window. It is the
+agent's name otherwise. The gateway remembers each nonce it takes until its signature's window is over, across
+releases, and holds at most 65,536 at once. Past that a signature reads `invalid`. A signature made before the gateway
+started reads `invalid`, since a nonce from before then may have been taken by the gateway that ran before it. A
+request the gateway cannot read at all reads `invalid` here too.
+
+**The store.** The secrets are in the gateway's own home, `secrets.json`, a regular file that is not a link, owned
+by the user the gateway runs as, of mode 0600 or narrower, in a home only that user can write. Its body is
+`{"format": "prismpath.gateway-secrets/1", "secrets": {NAME: VALUE}}`, each value one printable ASCII header value.
+The gateway reads it when it starts and again on SIGHUP, never per request. A store that does not read holds
+nothing.
+
+**Attaching.** When the policy allows a request, the gateway takes the secrets the agent's roles bind on the request's
+route class. When the binding gives some role a secret on that route class and the agent's roles give it none, or the
+store cannot be read or does not hold the secret, the gateway refuses the request after its receipt, with cause 131,
+and sends nothing to the service. Otherwise it attaches each secret in its header. Before anything is forwarded it
+drops the client's copy of every header the binding names, whether the request was allowed or refused and whether or
+not `--forward-header` names it. A request the policy refuses never reads the store. An answer that carries an
+attached secret back is not passed to the client, which gets a 502, so the agent never holds the secret.
+
+**Receipts.** Every receipt of a policy that reads `agent` keeps a broker record on its journal line beside the
+reading, outside the sealed root as `grant` is. It names the agent, why its signature read so, the key's id and
+attestation when the key is enrolled, the route class, each role, secret name and header bound there, whether the
+secrets were attached, and when they were not on an allowed request, why (`not-bound`, `store-unreadable`,
+`secret-absent`). A refused request says `policy`. The record never holds a secret's value. The Gemara export carries
+each record as evidence and in the enforcement log's message, and an allowed request the gateway refused for its
+secret is `Enforced`.
+
+**Fail closed.** An enrollment or a binding that does not read means the release does not commit, and one that
+stops reading on disk means the gateway decides nothing (131, no receipt). A store that does not read means no secret
+is attached and every request on a route class that needs one is refused.
+
+**Limits.** A software key is not hardware held. Anything that reads the agent's key file can sign as the agent until
+the key is revoked, and hardware identity is the next step. A secret attached at the gateway protects only the
+services reached through the gateway. That the gateway is the only route to its service is a deployment assumption
+the operator arranges (SPEC.md, the gateway's route). A service that answers the secret in some form the gateway does
+not recognize, encoded or split, hands it to the client. Sealed delivery, a secret encrypted to an agent that must
+hold it, is not built. The two kinds are on the closed list of E8 in the Python implementation only, so the Rust and C
+PEPs refuse their envelopes with `dist:bad-format`.
+
 ## 14. First key provisioning
 
 The first authority key cannot arrive over the transport, because nothing yet says whom to believe.
@@ -1672,7 +1786,7 @@ attestation (agent and gateway homes, and `ImageSig` in the cFS table), `prismpa
 (destination tables), `prismpath.grant/1` (grants), `prismpath.zones.attestation/1` (the agent home's zone
 file), `prismpath.cfs-table/1` (`TableSig`) and the mesh's `PPTM1` message. Each has its own revocation or none.
 
-**L1.** From package version 0.3.0 every writer emits only distribution envelopes. The bodies are the same
+**L1.** Every writer emits only distribution envelopes. The bodies are the same
 bytes as before, so an image, a table or a core image keeps its hash.
 
 **L2.** A PEP that has committed any distribution envelope on a stream refuses the older forms for that
@@ -1681,8 +1795,8 @@ forms are never a way around a floor, an expiry or a revocation. The PEP keeps t
 anchor part, apart from the trust store, so no provisioning clears it (P3), whether or not the PEP ever
 held an install statement.
 
-**L3.** A reader accepts the older forms on a PEP that L2 does not cover through the 0.3 series, and
-writes a `legacy_form` audit event each time. From 0.4.0 the older forms are refused everywhere with
+**L3.** A reader accepts the older forms on a PEP that L2 does not cover, and
+writes a `legacy_form` audit event each time. In a later release the older forms are refused everywhere with
 `dist:legacy-refused`.
 
 **L4.** The flow manifest (`prismpath-flow-manifest/1`), the qualification envelope, the crypto registry
@@ -1697,7 +1811,7 @@ release in force.
 These rows are appended to `prismpath/kernel/causes.py` after 134, the highest code on main when this was
 written. If another change lands first the numbers move up together and the names do not change. Section
 21 appended 161 to 168 after 160, `policy:out-of-domain`, which section 9.4 registers and CL4 uses. The
-owner's decision of 2026-12-04 appended 173 after the 172 section 9.5 reserves (IS3).
+owner's decision of 2026-12-04 appended 173 after 172, which section 9.5 registers (IS3).
 
 | Code | Name | Class | Meaning |
 |---|---|---|---|
@@ -1927,7 +2041,7 @@ the bound pair the owner decided the same day (IS16).
 | 97 | Each hatch of D1 in a production build | `dist:hatch-refused` and the check runs | D1, D2 | P R C |
 | 98 | Each hatch in a dev build | it works, the audit event says `dev_build`, and the state record carries the bit | D2, D3 | P |
 | 99 | With the marker written in the checkout, a wheel built straight from it, the sdist and the export tree, and `git ls-files` | none holds the marker, and it is ignored and not tracked | D2, D4 | P |
-| 100 | A writer at 0.3.0 asked for each older form | it writes a distribution envelope | L1 | P |
+| 100 | A writer asked for each older form | it writes a distribution envelope | L1 | P |
 | 101 | A PEP that committed an envelope is given a valid `ppt-pack/1` pack with a higher version | `dist:legacy-refused` | L2 | P R |
 | 102 | A PEP with no envelope yet is given each older form | accepted with a `legacy_form` audit event | L3 | P |
 | 103 | A flow manifest, a qualification envelope and a root statement | verified as before | L4 | P |
@@ -2039,7 +2153,7 @@ the bound pair the owner decided the same day (IS16).
 | 226 | A `cfs` PEP whose second copy of its install record is in a Critical Data Store area loses the file that holds the first, and a `host` PEP with one file system loses both copies on it | the `cfs` PEP uses the second copy and holds its sets, and the `host` PEP holds no set, reports `dist:install-lost`, keeps deciding under its release, and takes no install statement by message and no release until it is provisioned | IS10 | P R C |
 | 227 | A PEP with an install threshold of 1, a floor of section 6 at 7, a time floor a day ahead of its clock and an action floor at `seq` 2 is given an install provisioning with an action floor at 3, then the same again, then one with a floor at 2. It is then offered a release at `seq` 6, and a `locked` PEP is given an install provisioning | the floor at 3 is applied with event `install-applied` and the floor of section 6, the trust sequence and the time floor are unchanged, then unchanged, then `dist:seq-replay`, the release is `dist:seq-replay`, and the `locked` PEP takes the floor and stays `locked` | IS13, IS6, P3 | P R C |
 | 228 | A `host` PEP with a release and an action floor decides two requests by its release and one by its floor and sends a record, then lapses to its fallback policy, decides a request and sends a record. A controller is then given a record with bit 4 set and a body that is not empty | the first body has two frames under the release's preamble, the second has length 0, and the third is `fleet:policy-mismatch` at step 4 | H5, H6, H11 | P |
-| 229 | An `agent` PEP is sent a floor whose rule tests `zone_name` as not equal to `keys`, and one whose rule names a zone name the zone point cannot read. A release whose rule allows `write_file` where `zone_name` is `keys` is then offered over one that allows it where `zone_name` is `ledger`, with `widens` false | `policy:out-of-domain` twice, then `dist:widening-unsigned`, since the walk finds `keys` allowed where it was not | AF1, W1, W6 | P |
+| 229 | An `agent` PEP is sent a floor whose rule tests `zone_name` as not equal to `keys`, and one whose rule names a zone name the zone information point cannot read. A release whose rule allows `write_file` where `zone_name` is `keys` is then offered over one that allows it where `zone_name` is `ledger`, with `widens` false | `policy:out-of-domain` twice, then `dist:widening-unsigned`, since the walk finds `keys` allowed where it was not | AF1, W1, W6 | P |
 | 230 | A PEP is given a `/1` anchor that holds an `install` member, a `/2` anchor whose `domain` is not the hash of the domain the PEP was built with, and a good `/2` anchor, and is then sent a release signed by one of its install keys | refused at provisioning twice, then provisioned with the install keys in the install record and none in the trust store, and the release is `dist:unknown-key` | P4, CL4, K3, K4 | P R C |
 | 231 | A `cfs` PEP with an install threshold of 1 is sent a well signed answer, and one with a threshold of 2 is sent an answer whose `pep` is another PEP's id. Two `cfs` PEPs then write receipts of the same bytes for one escalation each, and an answer for the first is sent to both | `dist:target-mismatch`, `dist:answer-unbound`, then applied on the first and `dist:answer-unbound` on the second | OP1, OP2 | P C |
 | 232 | A `cfs` PEP whose floor has an `answer_rate` of 2 in 600 seconds gets three good `allow` answers for three open escalations and a restart after the second, then a `refuse`. An `agent` PEP is sent a floor that can escalate and has no `answer_rate` | applied twice, each with a record with event `answered` and subject 5 that the fleet view shows, the restart changes nothing, the third is `dist:floor-rate` and its escalation stays open, the `refuse` is applied, and `dist:bad-format` | OP4, H1, AF8 | P C |
@@ -2133,9 +2247,9 @@ the bound pair the owner decided the same day (IS16).
 | 320 | A restart midway, and a high epoch statement | the deadline does not move | C14 | P R |
 | 321 | A commit in `contained` with and without a widening from empty | refused, then `committed` | C16 | P R |
 | 322 | A `host` and a `mesh` PEP provisioned at install trust sequence 2 with an install part hold a fallback policy or an action floor, a release and floor counts, and restart built with the domain they were provisioned with, then with another. They are then given an anchor of the new domain at install trust sequence 1, an anchor with no install part, an anchor of the new domain at 2, sent the set they held at its old `seq` and one at a new `seq`, restarted, and restarted built with the old domain again. A PEP holding a ceiling list and a release goes through the same change, and the first is sent the old ceiling at a new `seq` with `widens` false and true. A PEP whose ceiling is lost goes through two domain changes, and one whose ceiling's blobs are lost through one. A provisioning with a statement staged in the old domain is cut before and after the new record is written. A reader of an `agent` PEP's state in another process, the hook, the egress proxy, the sandbox and the floor of an agent home, and the edge of an `xdp` PEP read their install record before and after the kind is built with another domain | nothing refused, then `refused` with `dist:install-lost`, an install id of zeros, install trust sequence 0 and the counts kept, no install set held, the release still deciding and a release `dist:install-lost`. Then `dist:trust-replay`, refused, provisioned with the counts kept, the old set `dist:seq-replay`, the new one `install-widened`, a start with nothing refused, then `dist:install-lost` again. The held ceiling is lost and a release `dist:install-lost` until the old ceiling comes back, `dist:widening-unsigned` with `widens` false and `install-widened` with it true. The lost ceiling stays lost through every change and start, every start reports it with `refused`, `dist:install-lost` and the ceiling's subject even when only its mark says so (SI7), and a release outside it is `dist:install-lost` and never commits until a ceiling at a new `seq` comes. The cut provisioning holds no old set and stages no old statement. Every reader reads the set before and none after, and the agent home's read is refused by its release with no floor receipt | P4, CL4, IS10, IS6, IS12, K4, H10, SI7 | P R C |
-| 323 | An `agent` PEP is sent a `policy.core` that declares the Context Cloud fields and reads `cc_certainty` at a value its point gives, and one that reads a value the point never gives. A `gateway` PEP is sent a `policy.core` whose rule names a method class its reading never gives, one that adds a field `tool` its reading does not have, and one that adds `zone_name` | staged, then `policy:out-of-domain` four times, each checked in the domain its own kind builds the policy in | 9.4, V11 | P |
+| 323 | An `agent` PEP is sent a `policy.core` that declares the Context Cloud fields and reads `cc_certainty` at a value its information point gives, and one that reads a value the information point never gives. A `gateway` PEP is sent a `policy.core` whose rule names a method class its reading never gives, one that adds a field `tool` its reading does not have, and one that adds `zone_name` | staged, then `policy:out-of-domain` four times, each checked in the domain its own kind builds the policy in | 9.4, V11 | P |
 | 324 | The sealing tool is given a release `policy.core` that adds a field the held `agent` ceiling does not define and one with its grammar, a ceiling with a category an `agent` PEP is not built with, a fallback policy under the held ceiling that adds a field and one that does not, and with `--manifest` and `--ceiling` manifests whose rules are tighter than the ceiling, add a field and allow more, and under a ceiling whose `agent.zones` protects a name a manifest with no zone file and one whose zone file protects it. A controller that holds an `agent` ceiling, and one that holds none, is handed the release that adds a field and the one with the ceiling's grammar | `policy:out-of-domain` with nothing written, then sealed, `policy:out-of-domain` twice with nothing written, then sealed, then sealed, `policy:out-of-domain` and `dist:above-ceiling` with nothing written, then `dist:above-ceiling`, since the whole release is held as the PEP commits it, and sealed. The controller with the ceiling refuses the first with `policy:out-of-domain` and stores the second, and the one with none stores the first | CL4, CL2 | P |
-| 325 | A signed policy manifest whose rules declare the Context Cloud fields and read `cc_certainty` is sealed for `agent` and sent to an agent home that follows its stream. An `agent` PEP holding a ceiling that states those fields, and one holding a ceiling that does not, is sent the image. Two images that read `cc_certainty`, one tighter and one looser than a third, are compared with it, sent to an `agent` PEP under a ceiling that is the third, and sent with `widens` false to one whose active release is the third | sealed, the home commits the release and decides under a policy built with the Context Cloud point, the first PEP applies the ceiling and stages the image, and the second refuses it with `policy:out-of-domain`. The tighter image is not larger, staged under the ceiling and staged with `widens` false, and the looser one is larger, `dist:above-ceiling` and `dist:widening-unsigned` | 9.4, V11, CL4, W1, CL1 | P |
+| 325 | A signed policy manifest whose rules declare the Context Cloud fields and read `cc_certainty` is sealed for `agent` and sent to an agent home that follows its stream. An `agent` PEP holding a ceiling that states those fields, and one holding a ceiling that does not, is sent the image. Two images that read `cc_certainty`, one tighter and one looser than a third, are compared with it, sent to an `agent` PEP under a ceiling that is the third, and sent with `widens` false to one whose active release is the third | sealed, the home commits the release and decides under a policy built with the Context Cloud information point, the first PEP applies the ceiling and stages the image, and the second refuses it with `policy:out-of-domain`. The tighter image is not larger, staged under the ceiling and staged with `widens` false, and the looser one is larger, `dist:above-ceiling` and `dist:widening-unsigned` | 9.4, V11, CL4, W1, CL1 | P |
 | 326 | A `host` and a `mesh` PEP that hold a ceiling and a release lose both copies of their install record and their marks file (in C the install part and the anchor part on both media), then start | `refused` `dist:install-lost`, frozen, no release commits, and never a start as a PEP that held no install part | SI3, IS10, P1 | P R C |
 | 327 | A `host` and a `mesh` PEP whose ceiling was lost by a domain change lose their marks file, before and after a provisioning, then start and are sent a release outside the old ceiling | the ceiling stays lost and the release is `dist:install-lost` | SI3, IS10, P4 | P R C |
 | 328 | A `host` and a `mesh` PEP are given an older copy of their install part, and in C of the install part alone, taken while a wider ceiling was held, then the whole older state on every medium with its witness | `refused` `dist:install-lost` and frozen for the install part, the release outside the ceiling never commits. The whole older copy is taken, the limit SI1 names | SI1, SI3 | P R C |
@@ -2579,7 +2693,7 @@ Data flow is not read. Outside code that keeps a value it was handed and calls i
 `atexit` or signal callback, a weak reference's finalizer) is followed only as far as the function value rule sees.
 Outside code that imports project code on its own is not read. A function held under a field whose name is a method
 of a builtin type is taken to be that method. A module of the stated pure list that the project replaces or patches is
-still taken as pure. Git and the other writers that do not hand the point the new text are not read. Under
+still taken as pure. Git and the other writers that do not hand the information point the new text are not read. Under
 `policy.cc_engine_agreement` of N a `no` needs N engines that agree across its reach. An engine that names another
 target at a call site of a `no` answer's reach, or several targets of which some are not Context Cloud's, adds each
 such target inside the project as one more possible edge. A target that is a method makes the answer `unknown`,
@@ -2589,7 +2703,7 @@ Cloud walks on from them at `unknown` with the same rules and checks the call si
 nothing is added. A function outside that final reach reads `no` and one inside it reads `unknown`, so a `no`
 covers only the union of the targets inside the project that the engines name at Context Cloud's own call
 sites. An engine target outside the project, and an edge an engine records at a call site Context Cloud does not
-have, are not part of that union. The point takes a `no` as Context Cloud's answer only from version 8 of these
+have, are not part of that union. The information point takes a `no` as Context Cloud's answer only from version 8 of these
 rules (`widening_rules`), so a `no` from an older Context Cloud reads `unknown`, and it asks again
 for one it cached from older rules. Such a disagreement is kept on the journal line and in `cc_engine_disagreement`,
 and an engine counts as agreeing only when it names Context Cloud's target at every call site of the widened reach. Each `unknown` names its reason on the decision's journal line,
@@ -2613,7 +2727,7 @@ later), that a module has one name (a `src` layout, a script's directory, `PYTHO
 its allowlist reads no file, and how the program is started, which no code shows. So an edit confined to the test
 roots of a held `test_roots` reads as any other edit does, and a statement that narrows a Context Cloud walk changes
 only evidence, since a general `none` does not allow an edit. An edit that would break a statement that holds reads `zone_contract`
-`breaks`, and its own reach questions are asked without that statement. An edit the point cannot read for that
+`breaks`, and its own reach questions are asked without that statement. An edit the information point cannot read for that
 purpose (no text, a text that does not parse, a path that is not a Python file) reads `unknown`, and so does every
 change when Context Cloud's check of the statements cannot be had. Every starter asks about both with cause 174
 `agent:zone-contract-asked`, a break before the zone question. Each answer names the statements it used on the
@@ -2622,7 +2736,7 @@ profile is named and versioned, binds to the installed framework's source hash, 
 precondition holds. No profile is built yet. For section 9.4 and cause 160 the domain of
 `zone_name` is the empty name and every name an `agent.zones` can hold. A rule tests it only for equality
 with one name, and a rule that tests it in any other way, or names a value that is not a name the zone
-point can read, is refused with `policy:out-of-domain`. The walk of 9.4 needs no list of every name,
+information point can read, is refused with `policy:out-of-domain`. The walk of 9.4 needs no list of every name,
 because a rule only tests equality. It takes the empty name, each name that either compared set tests,
 and one name that neither tests, which stands for every other name. A floor rule answers a call whose `zone_reach` is
 `protected` only when it tests `zone_reach` for equality with `protected` and `zone_name` for equality
@@ -3102,8 +3216,8 @@ core keeps the same members in its anchor part, which is on both media already. 
 | `owed` | the install kinds whose event is owed, each with `install-applied` or `install-widened` (SI8) |
 | `sig` | an Ed25519 signature by the instance key over the DSSE encoding (S1) of the document without `sig`, with the payload type `application/vnd.prismpath.dist-witness` |
 
-Nothing lowers a floor, a provisioning neither. A floor is the B-0026 sequence floor. It is kept outside the
-install record, so the clear of IS9 and a lost record never reach it, and it has no exception. A rollback to an older
+Nothing a controller, a relay or an envelope sends lowers a floor. Only a provisioning the operator confirms starts it again from its starting value (P3). A floor is the B-0026 sequence floor. It is kept outside the
+install record, so the clear of IS9 and a lost record never reach it. A rollback to an older
 set is a new statement at a higher `seq`.
 
 **SI3.** A start. A copy of the witness counts when it reads, names this PEP's instance key and its signature
@@ -3126,7 +3240,9 @@ file. So a write that does not take leaves a record the witness names, and a sta
 became. The second witness write that does not take leaves `prior` named until the next write. A start that takes the
 record the witness names as `record` while `prior` is named writes every copy that differs with that record and
 then the witness with `prior` empty, so a later loss of the first copy never brings back the record a write
-replaced. The first copy is the commit point of a write. A write names as `prior` the record a start takes from the
+replaced. The first copy is the commit point of a write. From it on the PEP holds the new record in memory, as SF2
+says, so a second copy that does not take fails the call and leaves the PEP as the next start finds it, a
+provisioning whose key set shares no key included. A write names as `prior` the record a start takes from the
 store, never one the witness names that no copy holds, so a write cut before its first copy, tried again, never leaves
 a witness that names no copy.
 
@@ -3164,8 +3280,10 @@ leaves `no-policy`, never `active` with the runtime withdrawn.
 **SI8.** The owed event in Python and Rust. The apply of an install set writes its owed event into the witness with
 the record (SI4). The event is made at the end of the apply, and the witness is then written with it cleared. A
 witness whose `owed` names a kind while its `record` is the record held makes that event at the next start, or at the
-resend of a statement of that kind, before anything else. A provisioning whose record drops the set drops the owed
-event. So no set is in force without its event in any of the three, which is what SF4 gives the C core.
+resend of a statement of that kind, before anything else. A write of the record carries the events owed for the
+record the PEP holds, never those of a witness that names a record a write that failed left behind, so a set whose
+apply did not take owes no event at the resend of the set held before it. A provisioning whose record drops the set
+drops the owed event. So no set is in force without its event in any of the three, which is what SF4 gives the C core.
 
 **SI9.** A record whose counter write does not take is not sent (H3). In Python and Rust the call fails as SF2 says.
 The C core makes no record of that call and keeps the counter it raised in memory, so a record it sends later never

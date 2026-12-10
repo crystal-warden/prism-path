@@ -239,6 +239,7 @@ def test_a_refused_connect_has_a_receipt_that_verify_accepts_and_rules_counts_un
         allowed.close()
     echo.server.close()
     home = world["home"]
+    _cli(home, "agent", "verify", "--json")                     # seals the open run now
     verify = _cli(home, "agent", "verify", "--json")
     assert verify.returncode == 0, verify.stderr
     report = json.loads(verify.stdout)

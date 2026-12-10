@@ -203,6 +203,8 @@ typedef struct
     PP_AppCommand_t AnswerCommand;
     int     RunError;              /**< the run's files could not be begun, or an install statement the core applied
                                         could not be written to install.jsonl, so the run will not verify (RC4) */
+    int              HasCeilingEvent; /**< ceiling refusal or lapse recorded in this step */
+    pp_ceiling_event LastCeilingEvent;
 } PP_AppStep_t;
 
 /** One decision of a proposal. */
@@ -222,6 +224,9 @@ typedef struct
     int      RecordError;  /**< the decision could not be receipted, so an allow is not carried out */
     int      Escalated;    /**< OP3: an escalation of the action floor is open, under EscalationReceipt */
     uint8_t  EscalationReceipt[32]; /**< the SHA-256 of the escalation's document (PP_Run_EscalationBytes) */
+    uint8_t  FloorUnable;        /**< PP_FLOOR_UNABLE_* when a matched action floor rule could not answer */
+    uint8_t  FloorUnablePurpose; /**< PP_PURPOSE_* of the unable floor rule */
+    int      FloorUnableRule;    /**< matched floor rule index when FloorUnable is nonzero, else -1 */
 } PP_AppDecision_t;
 
 /** The app's enforcement point. One per app, in static storage. */

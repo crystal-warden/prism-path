@@ -73,7 +73,7 @@ def _source(extra: str, rules: str) -> str:
     return BASE_FIELDS.format(extra=extra) + SAFE_RULES + rules
 
 
-def _examine(directory: Path, owner_keys, rules: str, points: str):
+def _examine(directory: Path, owner_keys, rules: str, information_points: str):
     directory.mkdir(parents=True, exist_ok=True)
     compiled = policy_source.compile_full(rules, "r.rules.md")
     (directory / "r.rules.md").write_text(rules, encoding="utf-8")
@@ -89,7 +89,7 @@ def _examine(directory: Path, owner_keys, rules: str, points: str):
         "image_sha256": _sha(compiled.image),
         "widens": "yes",
         "valid_days": "30",
-        "points": points,
+        "points": information_points,
     }
     lines = "\n".join(f"policy.{k}: {v}" for k, v in keys.items())
     path = directory / "m.policy.md"
@@ -285,7 +285,7 @@ def test_dominance_walk_over_integer_fields_stays_fast_on_full_starter_rules():
         'and cc_certainty == "none" and cc_engine_agreement >= 2 and cc_engine_disagreement <= 1',
     )
     loaded = agent_policy.Policy(policy_source.compile_full(rules).image, ("contextcloud",))
-    bound = {n: e for n, e in catalog.evidence_fields().items() if n in loaded.doc["fields"] and e.point == "contextcloud"}
+    bound = {n: e for n, e in catalog.evidence_fields().items() if n in loaded.doc["fields"] and e.information_point == "contextcloud"}
     started = time.monotonic()
     assert target.dominance(loaded, bound) == []
     assert time.monotonic() - started < 1.0

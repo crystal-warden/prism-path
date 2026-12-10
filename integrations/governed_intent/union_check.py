@@ -15,8 +15,8 @@ with its semantic fields zeroed (status disabled, lock "none", harm 0, class unk
   6. the Lean oracle (`core-oracle --batch`) gives the reference's verdict on every r and every zeroed r.
 
 THE FIELD SPACE. The floor's fields are enumerated in full over the readings the classifier can give, as the harness's own
-exhaustive check does (63 tool, net_dest, proc_class, zone_reach and zone_contract combinations x 4 x 6 x 7 x 3 x 2^6 =
-2,032,128). Of the semantic fields, `intent_class` is enumerated in full
+exhaustive check does (100 tool, net_dest, proc_class, zone_reach, zone_contract and zone_hold combinations x 4 x 6 x 7 x 3 x
+2^6 = 3,225,600). Of the semantic fields, `intent_class` is enumerated in full
 (7 values) and `semantic_status` too (2). `harm_bp` (0..10000), `intent_margin_bp` (0..10000) and
 `semantic_lock` (any string) and `probing_count` (0..1000) are enumerated by their classes, and that is exhaustive, not a sample,
 because the check first AUDITS the image: it walks every condition of every rule and requires that the
@@ -25,7 +25,7 @@ only atoms on those fields are `harm_bp >= T_h`, `intent_margin_bp >= T_m`, `sem
 decision is a function of the truth values of its atoms taken in rule order, so two readings that agree on
 every other field and on which side of each of those three atoms they fall are decided identically. The
 classes are represented by the values on each side of the boundary (T_h - 1 and T_h, T_m - 1 and T_m, L
-and "other", N - 1 and N), so 2,032,128 x 7 x 2 x 2 x 2 x 2 x 2 = 455,196,672 readings cover the whole space. A boundary sweep
+and "other", N - 1 and N), so 3,225,600 x 7 x 2 x 2 x 2 x 2 x 2 = 722,534,400 readings cover the whole space. A boundary sweep
 then decides every value 0..10000 of harm_bp and of intent_margin_bp, and 0..1000 of probing_count, at each of
 the floor's allow rules,
 and the response image is enumerated in full (every harm_bp value, both statuses, two locks).
@@ -61,7 +61,8 @@ ENUMS = {"tool": ["list_dir", "read_file", "write_file", "delete_path", "run_com
          "net_dest": ["none", "model_api", "allowed_host", "other", "unknown"],
          "proc_class": ["none", "single", "tree", "unknown"],
          "zone_reach": ["none", "protected", "unknown"],
-         "zone_contract": ["none", "breaks", "unknown"]}
+         "zone_contract": ["none", "breaks", "unknown"],
+         "zone_hold": ["none", "linked"]}
 BOOLS = ["path_in_toolchain", "path_control", "path_glob", "path_traversal", "path_symlink", "kill_by_pattern"]
 INTENTS = ["inspect", "modify-workspace", "cleanup", "vcs-publish", "toolchain-change", "network", "unknown"]
 
@@ -82,7 +83,8 @@ def floor_space():
         if (reading["net_dest"] != "none" and reading["tool"] != "connect") or \
                 (reading["proc_class"] != "none" and reading["tool"] != "run_command") or \
                 (reading["zone_reach"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")) or \
-                (reading["zone_contract"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")):
+                (reading["zone_contract"] != "none" and reading["tool"] not in ("write_file", "delete_path", "run_command")) or \
+                (reading["zone_hold"] != "none" and reading["tool"] not in ("run_command", "git")):
             continue
         yield {"classifier_version": classifier.CLASSIFIER_VERSION, **reading}
 
@@ -137,7 +139,7 @@ def _init():
     _STATE["lock"] = intent_policy.lock_id()
 
 
-ORACLE_BATCH = 16384       # readings per oracle process: one process on all 2,032,128 holds gigabytes
+ORACLE_BATCH = 16384       # readings per oracle process: one process on all 3,225,600 holds gigabytes
 
 
 def _oracle_verdicts(image: bytes, readings: List[bytes]) -> List[Dict[str, Any]]:
@@ -160,7 +162,7 @@ def _same(lean, mine) -> bool:
 
 
 def check_floor() -> Dict[str, Any]:
-    """Claim 1 and the Lean oracle on every zeroed reading (the floor, 2,032,128 readings)."""
+    """Claim 1 and the Lean oracle on every zeroed reading (the floor, 3,225,600 readings)."""
     calls, harness, = _STATE["calls"], _STATE["harness"]
     readings, raws, problems = [], [], []
     for floor in floor_space():

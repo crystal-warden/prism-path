@@ -151,8 +151,9 @@ def test_the_order_of_the_rules_is_part_of_the_image():
     swapped = ps.compile_source("\n".join(lines))
     assert swapped != ps.compile_source(source)
     rules = canon2.loads(swapped)["rules"]
-    # rules 11 to 13 are the contract question on a break, the zone question and the contract question on unknown
-    assert [rule["target"] for rule in rules[14:16]] == ["escalate_113", "allow"]
+    # rule 11 is the link question, and 12 to 14 the contract question on a break, the zone question and the contract
+    # question on unknown
+    assert [rule["target"] for rule in rules[15:17]] == ["escalate_113", "allow"]
 
 
 # ----------------------------------------------------------------- the source format

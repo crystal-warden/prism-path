@@ -59,6 +59,23 @@ def test_every_commit_case_replays_to_its_recorded_result(entry):
     assert GEN.replay_commits(entry) == entry["expect"]
 
 
+@pytest.mark.parametrize("entry", CORPUS["floor_voice"], ids=[entry["name"] for entry in CORPUS["floor_voice"]])
+def test_every_floor_voice_case_replays_to_its_recorded_result(entry):
+    """Floor voice, rule purpose, and ceiling trigger conformance cases replayed on Python."""
+    assert "P" in entry["runs_on"] and entry["kind"] in ("host", "mesh")
+    assert GEN.replay_floor_voice(entry) == entry["expect"]
+
+
+@pytest.mark.parametrize("entry", CORPUS["reconcile_deadline"], ids=[entry["name"] for entry in CORPUS["reconcile_deadline"]])
+def test_every_reconcile_deadline_case_replays_to_its_recorded_result(entry):
+    """Reconcile deadline conformance cases replayed on Python with controller finding verification."""
+    from prismpath.kernel import causes
+    assert "P" in entry["runs_on"] and entry["kind"] == "host"
+    assert GEN.replay_reconcile_deadline(entry) == entry["expect"]
+    with_ctrl = GEN.replay_reconcile_deadline(entry, with_controller=True)
+    assert causes.name(causes.DIST_RECONCILE_TIMEOUT) in with_ctrl["controller_findings"]
+
+
 def test_the_committed_corpus_is_what_the_reference_writes_and_it_is_byte_stable():
     repo_file("docs", "design", "spec-policy-distribution.md")       # the generator reads each case's row
     first, second = GEN.build(), GEN.build()

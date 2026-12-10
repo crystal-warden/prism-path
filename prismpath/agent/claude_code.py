@@ -17,7 +17,7 @@ The mapping:
 
   Read                          read_file     the file path
   Write, Edit, MultiEdit,       write_file    the file path (the content is never classified; the text a Write,
-  NotebookEdit                                Edit or MultiEdit gives the file is handed to the zone point,
+  NotebookEdit                                Edit or MultiEdit gives the file is handed to the zone information point,
                                               `bind_edits`, which reads what the edit changes and adds)
   Glob                          list_dir      the base directory joined to the pattern, as one glob path fact
   Grep, LS                      list_dir      the searched or listed path (a Grep regex is not a path)
@@ -520,9 +520,9 @@ def edited_text(current: str, tool_name: Any, tool_input: Mapping[str, Any]) -> 
 
 
 def edit_texts(hook_input: Any, hc: HookCall) -> Dict[str, Optional[str]]:
-    """{path: the text the call gives it} for the zone point (`bind_edits`), by the path as the call names it: a
+    """{path: the text the call gives it} for the zone information point (`bind_edits`), by the path as the call names it: a
     Write, Edit or MultiEdit read into `write_file` gives its file's new text, or None when that cannot be applied to
-    the file on disk. Every other call gives nothing, and a path with no text reads `unknown` at the point."""
+    the file on disk. Every other call gives nothing, and a path with no text reads `unknown` at the information point."""
     if hc.call.get("tool") != "write_file" or not isinstance(hook_input, dict):
         return {}
     raw = hc.call.get("args", {}).get("path")
@@ -538,16 +538,16 @@ def edit_texts(hook_input: Any, hc: HookCall) -> Dict[str, Optional[str]]:
         return {raw: None}
 
 
-def bind_edits(point: Any, hook_input: Any, hc: HookCall) -> None:
-    """Hand the zone point the text the call gives each file, when the point reads edits."""
-    if point is not None and callable(getattr(point, "bind_edits", None)):
-        point.bind_edits(edit_texts(hook_input, hc))
+def bind_edits(information_point: Any, hook_input: Any, hc: HookCall) -> None:
+    """Hand the zone information point the text the call gives each file, when the information point reads edits."""
+    if information_point is not None and callable(getattr(information_point, "bind_edits", None)):
+        information_point.bind_edits(edit_texts(hook_input, hc))
 
 
-def release_edits(point: Any) -> None:
-    """The call is decided: the point forgets the text it was handed, so a later call that hands none reads `unknown`."""
-    if point is not None and callable(getattr(point, "release_edits", None)):
-        point.release_edits()
+def release_edits(information_point: Any) -> None:
+    """The call is decided: the information point forgets the text it was handed, so a later call that hands none reads `unknown`."""
+    if information_point is not None and callable(getattr(information_point, "release_edits", None)):
+        information_point.release_edits()
 
 
 def load_default_policy() -> Policy:
@@ -565,32 +565,33 @@ class HookResult:
     zone_unknown: Tuple[Dict[str, Any], ...] = ()
     zone_questions: Optional[int] = None
     zone_contracts: Tuple[Dict[str, Any], ...] = ()
+    hold: Any = None        # what a shell command the hook rewrites holds of the owner's protected files (zone_hold.py)
 
 
-def zone_questions(point: Any, reading: Mapping[str, Any]) -> Optional[int]:
-    """How many questions the zone point put to Context Cloud for the call, when `zone_reach` reads `none`; None
+def zone_questions(information_point: Any, reading: Mapping[str, Any]) -> Optional[int]:
+    """How many questions the zone information point put to Context Cloud for the call, when `zone_reach` reads `none`; None
     otherwise."""
-    if reading.get("zone_reach") != "none" or point is None:
+    if reading.get("zone_reach") != "none" or information_point is None:
         return None
-    count = getattr(point, "questions", None)
+    count = getattr(information_point, "questions", None)
     return count if isinstance(count, int) and not isinstance(count, bool) and count >= 0 else None
 
 
-def zone_unknown(point: Any, reading: Mapping[str, Any]) -> Tuple[Dict[str, Any], ...]:
-    """Why the zone point read `unknown` for the call (each reason with the question that caused it), when
+def zone_unknown(information_point: Any, reading: Mapping[str, Any]) -> Tuple[Dict[str, Any], ...]:
+    """Why the zone information point read `unknown` for the call (each reason with the question that caused it), when
     `zone_reach` reads `unknown`; empty otherwise."""
-    if reading.get("zone_reach") != "unknown" or point is None:
+    if reading.get("zone_reach") != "unknown" or information_point is None:
         return ()
-    return classifier.clean_zone_unknown(getattr(point, "unknown_log", None), getattr(point, "unknown_reasons", ()))
+    return classifier.clean_zone_unknown(getattr(information_point, "unknown_log", None), getattr(information_point, "unknown_reasons", ()))
 
 
-def zone_contracts(point: Any, reading: Mapping[str, Any]) -> Tuple[Dict[str, Any], ...]:
-    """Each contract statement of the zone point as the call read it (`contract_log`: its state, whether an answer
+def zone_contracts(information_point: Any, reading: Mapping[str, Any]) -> Tuple[Dict[str, Any], ...]:
+    """Each contract statement of the zone information point as the call read it (`contract_log`: its state, whether an answer
     used it, whether the change breaks it, and the witness or reason), for a call that changes files under a zone file
     that holds a contract; empty otherwise."""
-    if point is None or reading.get("tool") == "unknown":
+    if information_point is None or reading.get("tool") == "unknown":
         return ()
-    log = getattr(point, "contract_log", None)
+    log = getattr(information_point, "contract_log", None)
     if not isinstance(log, list):
         return ()
     return classifier.clean_zone_contracts(log)
@@ -598,43 +599,51 @@ def zone_contracts(point: Any, reading: Mapping[str, Any]) -> Tuple[Dict[str, An
 
 def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: Optional[Policy] = None,
              zones: Any = None, session: Optional[Mapping[str, str]] = None,
-             home: Optional[Any] = None) -> HookResult:
+             home: Optional[Any] = None, hold_files: bool = False) -> HookResult:
     """Classify one hook input, decide it under `policy` (agent_default when None) and write the hook answer.
     `zones` is the zone information point (prismpath/agent/zones.py), or a function of the workspace that gives it;
     None declares no zone, so nothing is protected. `session` is the session's state (`session_state.read`), which a
     policy that defines the session fields reads as part of the reading; a policy that does not define them never sees
     it, and one that does and is given none reads the most restrictive state. `home` is the PrismPath home directory
-    (defaults to `config_dir(env)`), whose paths are always control paths and never inside the workspace."""
+    (defaults to `config_dir(env)`), whose paths are always control paths and never inside the workspace.
+    `hold_files` is set where a Bash call is rewritten into the per call sandbox: the hold on the owner's protected
+    files is then planned before the decision (zone_hold.py), and the reading's `zone_hold` reads `linked` when a
+    protected file is a link the sandbox cannot hold, so the policy decides on it and the receipt records that."""
     from prismpath.onion import home as onion_home
     policy = policy or load_default_policy()
     hc = hook_call(hook_input, env)
-    point = zones(hc.workspace) if callable(zones) else zones
+    information_point = zones(hc.workspace) if callable(zones) else zones
     home_dir = Path(home) if home is not None else onion_home.config_dir(env)
-    config = classifier.Config.for_workspace(hc.workspace, home=home_dir) if point is None \
-        else classifier.Config.for_workspace(hc.workspace, zones=point, home=home_dir)
-    bind_edits(point, hook_input, hc)
+    config = classifier.Config.for_workspace(hc.workspace, home=home_dir) if information_point is None \
+        else classifier.Config.for_workspace(hc.workspace, zones=information_point, home=home_dir)
+    bind_edits(information_point, hook_input, hc)
     try:
         reading = hook_reading(hook_input, hc, config)
         disagreements: Tuple[Dict[str, Any], ...] = ()
         if reading.get("tool") != "unknown" and any(name in policy.doc["fields"] for name in classifier.CC_FIELDS):
-            # a policy that reads the Context Cloud fields reads them off the zone point, with `zone_reach` from the
+            # a policy that reads the Context Cloud fields reads them off the zone information point, with `zone_reach` from the
             # same answer for each path (classifier.zone_evidence); a policy that does not declares no such field, and
             # its reading is what it was
             cc_readings, disagreements = classifier.zone_evidence_details(hc.call, reading, config)
             reading = {**reading, **cc_readings}
-        elif point is not None and isinstance(getattr(point, "stats", None), dict):
-            disagreements = classifier.clean_engine_disagreements(point.stats.get("engine_disagreements"))
-        unknown = zone_unknown(point, reading)
-        questions = zone_questions(point, reading)
-        contracts = zone_contracts(point, reading)
+        elif information_point is not None and isinstance(getattr(information_point, "stats", None), dict):
+            disagreements = classifier.clean_engine_disagreements(information_point.stats.get("engine_disagreements"))
+        unknown = zone_unknown(information_point, reading)
+        questions = zone_questions(information_point, reading)
+        contracts = zone_contracts(information_point, reading)
     finally:
-        release_edits(point)
+        release_edits(information_point)
+    hold = None
+    if hold_files and isinstance(hook_input, dict) and hook_input.get("tool_name") == "Bash":
+        from prismpath.agent import zone_hold
+        hold = zone_hold.plan(information_point, hc.workspace)
+        reading = {**reading, "zone_hold": "linked" if hold.linked else "none"}
     if policy.stateful:
         reading = {**reading, **({name: session[name] for name in session_state.FIELDS} if session is not None
                                  else session_state.RESTRICTIVE)}
     decision = policy.decide(policy.reading_bytes(reading))
     return HookResult(decision, reading, hc.call, hc.workspace, hook_answer(decision), disagreements, unknown,
-                      questions, contracts)
+                      questions, contracts, hold)
 
 
 _KIND_TO_PERMISSION = {"allow": "allow", "refuse": "deny", "escalate": "ask"}

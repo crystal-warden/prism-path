@@ -135,4 +135,5 @@ def test_three_workers_one_request_one_decision(path, home):
         assert {k.lower(): v for k, v in headers.items()}["x-prismpath-receipt"] in ("0", "1", "2"), name
     assert len(up.seen) == (3 if path.startswith("/api") else 0)
     assert len({s["headers"].get("User-Agent") for s in up.seen}) == len(up.seen)    # the upstream saw three different clients
+    assert gcli.verify(home, False, out=open(os.devnull, "w")) == 2     # the run was open: verify sealed it now
     assert gcli.verify(home, False, out=open(os.devnull, "w")) == 0

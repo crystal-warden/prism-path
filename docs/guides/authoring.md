@@ -40,7 +40,7 @@ Summarize and finish.
   defaults to the first node. There are no comments here, so text after a `#` is part of the value.
 - **Node** = `## Heading`. Name is normalized (`Write Code` → `write_code`). Body until the next
   heading (minus edge lines) is the instruction, the prose handed to the worker.
-- **Edge** = a line `-> target: condition`. `target` must be a defined node.
+- **Edge** = a line `-> node: condition`. The node it leads to must be defined.
 - **Terminal node** = a node with zero edges, like `done`. Reaching one stops the run (`stopped="terminal"`).
 
 ---

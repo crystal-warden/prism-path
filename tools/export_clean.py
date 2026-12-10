@@ -127,6 +127,7 @@ EXCLUDE_PREFIXES = [
     "prismpath/tests/test_evidence_check_manifest.py", "prismpath/tests/test_mdflow_interop.py",
     "prismpath/tests/test_net_swap.py", "prismpath/telemetry/tests/test_bench_codecs.py",
     "prismpath/tests/test_core_diff.py", "prismpath/tests/test_core_evidence.py", "prismpath/tests/test_classifier_diff.py",
+    "prismpath/tests/test_classifier_session_diff.py",
     "prismpath/tests/test_envelope_diff.py",
     "prismpath/tests/test_ebpf_", "prismpath/tests/test_arch_guard.py",
     "prismpath/tests/test_field_definitions_tables.py", "prismpath/tests/test_mission_control_guide.py",
@@ -140,7 +141,8 @@ EXCLUDE_PREFIXES = [
 ]
 EXCLUDE_PREFIXES.append("tools/export_manifest.txt")    # the export's own list of what it ships
 EXCLUDE_SUFFIXES = [".deferrals"]           # empty top-level scratch files
-EXCLUDE_EXACT = {"docs_health_report.md", "interactions.jsonl"}
+EXCLUDE_EXACT = {"docs_health_report.md", "interactions.jsonl",
+                 "tools/format_registry.json"}   # its rows name research paths, so the table stays in the repository
 
 MANIFEST_PATH = "tools/export_manifest.txt"
 OVERLAY_DIR = "tools/mirror"

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""Tests for the read only OpenSSF Gemara exporter (prismpath/distribution/gemara.py).
+"""Tests for the read only OpenSSF Gemara exporter (prismpath/exports/gemara.py).
 
 Unit tests run in CI with no external `cue` binary. The schema validation test runs
 `cue vet -c` against the cloned Gemara schemas when both GEMARA_CUE and GEMARA_SCHEMAS
@@ -19,7 +19,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import pytest
 
 from prismpath.agent import classifier, policy as agent_policy, zones
-from prismpath.distribution import floor, gemara
+from prismpath.distribution import floor
+from prismpath.exports import gemara, gemara_audit
 from prismpath.kernel import canon2, causes
 from prismpath.ledgers import core_evidence, root_statement
 from prismpath.ledgers.floor_log import FloorLog
@@ -61,8 +62,8 @@ def _build_real_run(
     pol = agent_policy.Policy(image)
     runs_root = tmp_path / "runs"
     run = Run.open(runs_root, session, image)
-    for call, zone_point, tool_use_id, hook_event in calls:
-        cfg = classifier.Config.for_workspace(workspace, zones=zone_point)
+    for call, zone_information_point, tool_use_id, hook_event in calls:
+        cfg = classifier.Config.for_workspace(workspace, zones=zone_information_point)
         reading = classifier.classify(call, cfg)
         raw_reading = pol.reading_bytes(reading)
         decision = pol.decide(raw_reading)
@@ -193,12 +194,12 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
     assert "agent:outside-workspace" in refused_act["method"]["remarks"]
     assert refused_act["start"] == SEAL_TIME_RFC3339
     assert "end" not in refused_act
-    # evaluated against its policy rule only: no NIST entry, and the refusal is the rule holding, never Failed
+    # evaluated against its policy rule only: no NIST entry, and the refused call reads Failed
     ref_findings = refused_act["justification"]["assessments"]
     assert all(f["requirement"]["reference-id"] != "nist-800-53-r5" for f in ref_findings)
     policy_finding = [f for f in ref_findings if f["requirement"]["reference-id"].startswith("prismpath-policy-")]
     assert [f["requirement"]["entry-id"] for f in policy_finding] == [f"receipt-0:{refused_act['method']['entry-id']}"]
-    assert policy_finding[0]["result"] == "Passed"
+    assert policy_finding[0]["result"] == "Failed"
 
     # 2. Allowed call with passed assessments -> Clear
     assert allowed_act["disposition"] == "Clear"
@@ -224,7 +225,7 @@ def test_four_core_scenarios_map_honestly_to_enforcement_and_evaluation_logs(tmp
 
     # EvaluationLog carries zone assessments with inline reading and referenced receipt evidence
     assert evl["metadata"]["type"] == "EvaluationLog"
-    assert evl["result"] != "Failed"
+    assert evl["result"] == "Failed"      # the refused call of the set reads Failed
     zone_evals = [e for e in evl["evaluations"] if e["control"]["reference-id"] == "prismpath-ip-contextcloud"]
     assert len(zone_evals) == 1
     zone_results = [a["result"] for a in zone_evals[0]["assessment-logs"]]
@@ -553,14 +554,17 @@ def test_no_log_names_an_assessment_plan_and_the_method_stays_on_the_action(tmp_
         assert action["method"]["entry-id"]
 
 
-def test_a_refusal_is_never_a_failed_control(tmp_path: Path):
+def test_a_refusal_reads_failed_and_the_enforced_action_cites_that_finding(tmp_path: Path):
     bundle = _probe_bundle(tmp_path)
     actions = bundle["enforcement_log"]["actions"]
-    refused = [n for n, a in enumerate(actions) if a["disposition"] == "Enforced"]
+    refused = [n for n, a in enumerate(actions) if a["disposition"] == "Enforced"
+               and a["method"]["entry-id"].startswith("rule:")]
     assert refused
     for n in refused:
-        assert all(f["result"] != "Failed" for f in actions[n]["justification"]["assessments"])
-    assert bundle["evaluation_log"]["result"] != "Failed"
+        policy_findings = [f for f in actions[n]["justification"]["assessments"]
+                           if f["requirement"]["reference-id"].startswith("prismpath-policy-")]
+        assert [f["result"] for f in policy_findings] == ["Failed"]
+    assert bundle["evaluation_log"]["result"] == "Failed"
 
 
 def _zone_findings(action: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -601,7 +605,7 @@ def test_a_change_with_no_zone_declared_is_not_applicable_and_names_no_context_c
         assert "start" not in assessment
 
 
-def test_a_change_a_zone_point_counted_questions_for_is_passed():
+def test_a_change_a_zone_information_point_counted_questions_for_is_passed():
     rec = {
         "receipt": {"format": "prismpath.core-receipt/1", "idx": 0, "case": "asked", "reading": 0,
                     "image_sha256": "a" * 64, "reading_sha256": "b" * 64, "decider": "python",
@@ -615,7 +619,7 @@ def test_a_change_a_zone_point_counted_questions_for_is_passed():
     assert [f["result"] for f in finding] == ["Passed"]
     zone_eval = [e for e in bundle["evaluation_log"]["evaluations"]
                  if e["control"]["reference-id"] == "prismpath-ip-contextcloud"][0]
-    assert "prismpath.information.contextcloud:zone_reach" in zone_eval["assessment-logs"][0]["steps"]
+    assert "prismpath.information.contextcloud:ContextCloudZones.reach" in zone_eval["assessment-logs"][0]["steps"]
     assert zone_eval["assessment-logs"][0]["evidence"][0]["payload"]["zone_questions"] == 4
 
 
@@ -632,7 +636,7 @@ def test_a_floor_receipt_never_gains_a_zone_reach_it_does_not_carry(tmp_path: Pa
 
 
 def test_the_exporters_file_change_test_is_the_classifiers(tmp_path: Path):
-    # the classifier asks its zone point about a call exactly when the exporter says the call changes files
+    # the classifier asks its zone information point about a call exactly when the exporter says the call changes files
     ws = tmp_path / "ws-corpus"
     ws.mkdir()
     cfg = classifier.Config.for_workspace(ws, zones=zones.fixed("protected"))
@@ -681,7 +685,7 @@ def test_an_escalation_held_at_the_gateway_or_the_mcp_proxy_exports_as_enforced(
     assert action["disposition"] == "Enforced"
     assert "held at the PrismPath gateway" in action["message"]
     assert action["steps"][0] == "prismpath.gateway.proxy:Gateway.decide"
-    proxy = _escalation_run(tmp_path, "mcp", Extras(point="mcp-proxy"))
+    proxy = _escalation_run(tmp_path, "mcp", Extras(enforcement_point="mcp-proxy"))
     action = gemara.export_run(proxy, keys=_keys_of(tmp_path, "mcp"))["enforcement_log"]["actions"][0]
     assert action["disposition"] == "Enforced"
     assert "held at the PrismPath MCP proxy" in action["message"]
@@ -691,11 +695,18 @@ def test_an_escalation_held_at_the_gateway_or_the_mcp_proxy_exports_as_enforced(
     assert action["disposition"] == "Undetermined"
 
 
-def test_a_journal_line_names_only_a_point_that_holds_escalations():
+def test_a_journal_line_names_only_an_enforcement_point_that_holds_escalations():
     line = {"i": 0, "reading": "", "receipt": {}}
-    assert Extras.valid({**line, "point": "mcp-proxy"})
+    assert Extras.valid({**line, "enforcement_point": "mcp-proxy"})
     for other in ("hook", "gateway", "", 1, None):
-        assert not Extras.valid({**line, "point": other})
+        assert not Extras.valid({**line, "enforcement_point": other})
+    # the gateway's broker record and the proxy's point mark are both extras a line may carry
+    broker = {"agent": "deployer", "attached": True, "bound": [{"header": "authorization", "role": "deploy",
+                                                                "secret": "admin_token"}],
+              "check": "ok", "route_class": "admin", "key": "0" * 64, "attestation": "none"}
+    assert Extras.valid({**line, "enforcement_point": "mcp-proxy", "broker": broker})
+    assert not Extras.valid({**line, "enforcement_point": "hook", "broker": broker})
+    assert not Extras.valid({**line, "enforcement_point": "mcp-proxy", "broker": {**broker, "value": "x"}})
 
 
 def test_evidence_carries_the_receipt_inline_and_no_digest_it_cannot_back(tmp_path: Path):
@@ -733,7 +744,7 @@ def test_an_approval_is_worded_as_inferred_and_nothing_unchecked_says_signed(tmp
         assert ("the export did not verify the outcome line" in text) == (not checked)
         refs = {ref["id"]: ref for ref in bundle["enforcement_log"]["metadata"]["mapping-references"]}
         assert "prismpath-owner-approval" not in refs
-        assert refs["prismpath-outcome-record"]["title"] == "PrismPath Outcome Record"
+        assert refs["prismpath-outcome-record"]["title"] == "PrismPath Agent Side Outcome Record"
         # the floor's own policy and the operator's answer are never checked for a signature, so neither says signed
         assert "Signed" not in refs["prismpath-operator-answer"]["title"]
         assert refs["prismpath-policy-" + "11" * 8]["title"] == "PrismPath Policy Image"
@@ -799,6 +810,72 @@ def test_a_rewritten_journal_exports_nothing_and_never_as_clear(tmp_path: Path):
         assert "Not verified" in doc["metadata"]["description"]
         assert not any("Signed" in ref["title"] for ref in doc["metadata"]["mapping-references"]
                        if ref["id"].startswith("prismpath-policy-"))
+
+
+def test_a_mark_changed_in_the_journal_after_the_seal_exports_nothing(tmp_path: Path):
+    # A hook escalation reads Undetermined. Adding the proxy mark would read it as held and refused (Enforced), a
+    # change the receipts do not show, so only the signed journal hash can catch it.
+    run_dir = _escalation_run(tmp_path, "t-hook", Extras(tool_use_id="toolu_01Hook"))
+    keys = _keys_of(tmp_path, "t-hook")
+    assert gemara.export_run(run_dir, keys=keys)["enforcement_log"]["actions"][0]["disposition"] == "Undetermined"
+    lines = (run_dir / "journal.jsonl").read_bytes().split(b"\n")
+    entry = canon2.loads(lines[0])
+    entry["enforcement_point"] = "mcp-proxy"
+    lines[0] = canon2.dumps(entry)
+    (run_dir / "journal.jsonl").write_bytes(b"\n".join(lines))
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="journal is not the one the seal covered"):
+        gemara.export_run(run_dir, keys=keys)
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="journal is not the one the seal covered"):
+        gemara.verify_run(run_dir, keys)
+
+
+def test_a_mark_stripped_from_the_journal_after_the_seal_exports_nothing(tmp_path: Path):
+    run_dir = _escalation_run(tmp_path, "t-unc", Extras(tool_use_id="toolu_01Hook", uncovered=("--allow-host",)))
+    lines = (run_dir / "journal.jsonl").read_bytes().split(b"\n")
+    entry = canon2.loads(lines[0])
+    entry.pop("uncovered")
+    lines[0] = canon2.dumps(entry)
+    (run_dir / "journal.jsonl").write_bytes(b"\n".join(lines))
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="journal is not the one the seal covered"):
+        gemara.export_run(run_dir, keys=_keys_of(tmp_path, "t-unc"))
+
+
+def _step_strings_in_source(module) -> List[str]:
+    """Every string constant in `module`'s source shaped like a code reference, `package.module:Name.attribute`."""
+    import ast
+    import re
+    tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+    shape = re.compile(r"^prismpath(\.[a-z_][a-z0-9_]*)+:[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
+    return [node.value for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and shape.match(node.value)]
+
+
+def _resolve_by_import(reference: str) -> object:
+    import importlib
+    module_name, _, attribute_path = reference.partition(":")
+    target = importlib.import_module(module_name)
+    for part in attribute_path.split("."):
+        target = getattr(target, part)
+    return target
+
+
+def test_every_step_the_exporter_can_emit_resolves_to_code_by_import(tmp_path: Path):
+    from prismpath.exports import gemara_information_points
+    # the literals in the exporting modules, and the steps a real export of every kind of receipt carries
+    references = (set(_step_strings_in_source(gemara)) | set(_step_strings_in_source(gemara_information_points))
+                  | set(_step_strings_in_source(gemara_audit)))
+    bundle = _probe_bundle(tmp_path)
+    for log in (bundle["enforcement_log"], bundle["evaluation_log"]):
+        for steps in _all_values(log, "steps"):
+            references.update(steps)
+    assert len(references) >= 10, sorted(references)
+    unresolved = []
+    for reference in sorted(references):
+        try:
+            _resolve_by_import(reference)
+        except (ImportError, AttributeError):
+            unresolved.append(reference)
+    assert not unresolved, f"step strings that name no code: {unresolved}"
 
 
 def test_a_forged_outcome_line_exports_nothing_and_never_as_an_owner_approval(tmp_path: Path):
@@ -978,6 +1055,23 @@ def test_a_policy_is_exported_from_a_signed_release_and_its_people_file(tmp_path
     run_dir = _probe_run(tmp_path)
     bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "probe"))
     assert meta["id"] in {ref["id"] for ref in bundle["enforcement_log"]["metadata"]["mapping-references"]}
+
+
+def test_the_policy_declares_the_kernel_decision_as_its_evaluation_method(tmp_path: Path):
+    manifest, pub = signed_release(tmp_path)
+    methods = policy_of(manifest, pub)["adherence"]["evaluation-methods"]
+    assert [(m["id"], m["type"], m["mode"]) for m in methods] == [("kernel-decision", "Behavioral", "Automated")]
+
+
+def test_each_log_says_verification_claims_no_completeness_and_the_evaluation_log_says_what_a_requirement_id_is(
+        tmp_path: Path):
+    bundle = _probe_bundle(tmp_path)
+    for log in (bundle["enforcement_log"], bundle["evaluation_log"]):
+        assert "covers the receipts present and claims no completeness" in log["metadata"]["description"]
+    assert "not an entry of any control catalog" in bundle["evaluation_log"]["metadata"]["description"]
+    assert "applicability holds the receipt format" in bundle["evaluation_log"]["metadata"]["description"]
+    unverified = gemara.export_run(_probe_run(tmp_path), unverified=True)
+    assert "claims no completeness" in unverified["enforcement_log"]["metadata"]["description"]
 
 
 def test_every_method_a_probe_runs_logs_name_under_the_release_resolves_to_the_policy(tmp_path: Path):
@@ -1234,7 +1328,7 @@ def test_exported_gemara_documents_validate_with_cue_vet(tmp_path: Path):
     assert b_nozone["enforcement_log"]["disposition"] == "Clear"
     _vet_doc("nozone-enforcement.json", "#EnforcementLog", b_nozone["enforcement_log"])
     _vet_doc("nozone-evaluation.json", "#EvaluationLog", b_nozone["evaluation_log"])
-    for session, extras in (("vet-gw", Extras(routes_sha256="ab" * 32)), ("vet-mcp", Extras(point="mcp-proxy"))):
+    for session, extras in (("vet-gw", Extras(routes_sha256="ab" * 32)), ("vet-mcp", Extras(enforcement_point="mcp-proxy"))):
         held = gemara.export_run(_escalation_run(tmp_path, session, extras), keys=_keys_of(tmp_path, session))
         assert held["enforcement_log"]["disposition"] == "Enforced"
         _vet_doc(f"{session}-enforcement.json", "#EnforcementLog", held["enforcement_log"])
@@ -1270,7 +1364,7 @@ def _audit_people(tmp_path: Path, people: Optional[Dict[str, Any]] = AUDIT_PEOPL
 def _audit_bundle(tmp_path: Path) -> Tuple[Dict[str, Any], Path]:
     """The review's probe run exported with its AuditLog: (the bundle, the run directory)."""
     run_dir = _probe_run(tmp_path)
-    bundle = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "probe"), people_path=_audit_people(tmp_path))
+    bundle = gemara_audit.export_run(run_dir, keys=_keys_of(tmp_path, "probe"), people_path=_audit_people(tmp_path))
     return bundle, run_dir
 
 
@@ -1278,8 +1372,8 @@ def audit_log_bytes(work: Path) -> bytes:
     """The AuditLog of the probe run under `work`, as the export writes it, for the CI job to `cue vet`."""
     (work / "home").mkdir(exist_ok=True)
     run_dir = _probe_run(work)
-    bundle = gemara.export_run(run_dir, keys=_keys_of(work, "probe"), people_path=_audit_people(work))
-    return gemara.document_bytes(bundle["audit_log"])
+    bundle = gemara_audit.export_run(run_dir, keys=_keys_of(work, "probe"), people_path=_audit_people(work))
+    return gemara_audit.document_bytes(bundle["audit_log"])
 
 
 def _witness_the_run(tmp_path: Path, run_dir: Path) -> None:
@@ -1298,7 +1392,7 @@ def test_an_audit_log_from_a_verified_probe_run_validates_with_cue_vet(tmp_path:
     cue_bin, schemas_dir = _gemara_tools()
     bundle, _run = _audit_bundle(tmp_path)
     target = tmp_path / "audit-log.json"
-    target.write_bytes(gemara.document_bytes(bundle["audit_log"]))
+    target.write_bytes(gemara_audit.document_bytes(bundle["audit_log"]))
     proc = _cue_vet(cue_bin, schemas_dir, "#AuditLog", target)
     assert proc.returncode == 0, f"cue vet -d #AuditLog failed:\n{proc.stderr}\n{proc.stdout}"
     assert bundle["audit_log"]["metadata"]["type"] == "AuditLog"
@@ -1334,8 +1428,8 @@ def test_every_entry_an_audit_log_cites_resolves_to_an_entry_in_the_logs(tmp_pat
     methods = {(one["method"]["reference-id"], one["method"]["entry-id"]) for one in enforcement["actions"]}
     declared = {ref["id"] for ref in audit["metadata"]["mapping-references"]}
     whole = {
-        "EvaluationLog": gemara.document_bytes(evaluation),
-        "EnforcementLog": gemara.document_bytes(enforcement),
+        "EvaluationLog": gemara_audit.document_bytes(evaluation),
+        "EnforcementLog": gemara_audit.document_bytes(enforcement),
         "prismpath.core-receipt/1": (run_dir / "receipts.jsonl").read_bytes(),
         "prismpath.core-run-root/2": (run_dir / "receipts.roots.jsonl").read_bytes(),
     }
@@ -1386,19 +1480,17 @@ def test_an_unverified_run_produces_no_audit_log(tmp_path: Path, capsys: pytest.
     from prismpath import cli
     run_dir = _probe_run(tmp_path)
     people = _audit_people(tmp_path)
-    with pytest.raises(gemara.UnverifiedEvidenceError, match="no AuditLog"):
-        gemara.export_run(run_dir, unverified=True, people_path=people)
     # nor from records that were exported unverified, even when the exporter is handed them directly
     _target, records = gemara.load_run_records(run_dir, unverified=True)
     unverified_bundle = gemara.export_records(records, target_id="probe")
     with pytest.raises(gemara.UnverifiedEvidenceError, match="no AuditLog"):
-        gemara.export_audit(run_dir, records, unverified_bundle, {"root_statement": "signed", "witness": "unwitnessed"},
+        gemara_audit.export_audit(run_dir, records, unverified_bundle, {"root_statement": "signed", "witness": "unwitnessed"},
                             gemara.read_people(people))
     # or from verified records whose run says its root statement was not checked under a pinned key
     _target, verified = gemara.load_run_records(run_dir, keys=_keys_of(tmp_path, "probe"))
     verified_bundle = gemara.export_records(verified, target_id="probe")
     with pytest.raises(gemara.UnverifiedEvidenceError, match="no AuditLog"):
-        gemara.export_audit(run_dir, verified, verified_bundle, {"root_statement": "signed-unpinned"},
+        gemara_audit.export_audit(run_dir, verified, verified_bundle, {"root_statement": "signed-unpinned"},
                             gemara.read_people(people))
     manifest = people.with_name("m1.policy.md")
     parser = cli.build_parser()
@@ -1426,7 +1518,7 @@ def test_an_absent_people_file_skips_the_audit_log_with_the_policy_message(tmp_p
     manifest, pub = signed_release(tmp_path / "bare", people=None)
     people = gemara.people_path_for(manifest)
     with pytest.raises(gemara.PeopleFileError) as raised:
-        gemara.export_run(run_dir, keys=keys, people_path=people)
+        gemara_audit.export_run(run_dir, keys=keys, people_path=people)
     assert f"no people file at {people}" in str(raised.value)
     parser = cli.build_parser()
     out = tmp_path / "bare-out"
@@ -1446,7 +1538,7 @@ def test_an_absent_people_file_skips_the_audit_log_with_the_policy_message(tmp_p
     # a people file with no auditor role is refused by name as well
     no_auditor = _audit_people(tmp_path / "other", people=PEOPLE)
     with pytest.raises(gemara.PeopleFileError, match="auditor"):
-        gemara.export_run(run_dir, keys=keys, people_path=no_auditor)
+        gemara_audit.export_run(run_dir, keys=keys, people_path=no_auditor)
 
 
 def test_the_author_and_raci_are_the_people_files_and_prismpath_is_never_the_auditor(tmp_path: Path):
@@ -1466,7 +1558,7 @@ def test_the_author_and_raci_are_the_people_files_and_prismpath_is_never_the_aud
     (tmp_path / "again").mkdir()
     run_dir = _probe_run(tmp_path / "again")
     with pytest.raises(gemara.PeopleFileError, match="never its own auditor"):
-        gemara.export_run(run_dir, keys=_keys_of(tmp_path / "again", "probe"),
+        gemara_audit.export_run(run_dir, keys=_keys_of(tmp_path / "again", "probe"),
                           people_path=_audit_people(tmp_path / "again", people=itself))
 
 
@@ -1483,10 +1575,10 @@ def test_the_completeness_sentence_follows_the_witness_status(tmp_path: Path):
     seen = "a cut after the witness saw the root would show"
     plain, run_dir = _audit_bundle(tmp_path)
     assert cut in plain["audit_log"]["summary"] and seen not in plain["audit_log"]["summary"]
-    assert gemara.verify_run(run_dir, _keys_of(tmp_path, "probe"))["witness"] == "unwitnessed"
+    assert gemara_audit.check_run(run_dir, _keys_of(tmp_path, "probe"))["witness"] == "unwitnessed"
     _witness_the_run(tmp_path, run_dir)
-    assert gemara.verify_run(run_dir, _keys_of(tmp_path, "probe"))["witness"] == "witnessed"
-    witnessed = gemara.export_run(run_dir, keys=_keys_of(tmp_path, "probe"), people_path=_audit_people(tmp_path))
+    assert gemara_audit.check_run(run_dir, _keys_of(tmp_path, "probe"))["witness"] == "witnessed"
+    witnessed = gemara_audit.export_run(run_dir, keys=_keys_of(tmp_path, "probe"), people_path=_audit_people(tmp_path))
     assert seen in witnessed["audit_log"]["summary"] and cut not in witnessed["audit_log"]["summary"]
     # a cosignature the run's own statements do not hold means the run does not verify, and nothing is exported
     witness_file = run_dir / "receipts.roots.witness.jsonl"
@@ -1495,7 +1587,7 @@ def test_the_completeness_sentence_follows_the_witness_status(tmp_path: Path):
     doc["statement_sha256"] = "ab" * 32
     witness_file.write_bytes(canon2.dumps(doc) + b"\n")
     with pytest.raises(gemara.UnverifiedEvidenceError, match="witness"):
-        gemara.export_run(run_dir, keys=_keys_of(tmp_path, "probe"), people_path=_audit_people(tmp_path))
+        gemara_audit.export_run(run_dir, keys=_keys_of(tmp_path, "probe"), people_path=_audit_people(tmp_path))
 
 
 def test_the_export_command_writes_an_audit_log_that_cites_the_files_it_writes(tmp_path: Path,

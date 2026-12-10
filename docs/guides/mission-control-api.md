@@ -71,7 +71,7 @@ and a test fails when they differ from the app. **Both** means the route is moun
 | POST | `/api/v1/inspect/validate` | both | Does the flow compile? The fast, model free check: static analysis plus the cross flow `@spawn` composition checks, exactly what `prismpath validate` runs |
 | GET | `/api/v1/prove/audit` | both | The console verifies its own append-only audit log (tamper-evidence, self-checked), and says whether the log is signed: `valid` is the Merkle check, `signing` the root statements beside it |
 | POST | `/api/v1/prove/level-m` | both | Does the flow's deterministic tier compile to a hardware match-action table (SPEC §7, Level M)? Returns membership plus the offending edges when it does not |
-| POST | `/api/v1/prove/reach` | both | Bounded reachability for each target node under an optional assumption |
+| POST | `/api/v1/prove/reach` | both | Bounded reachability for each node asked about under an optional assumption |
 
 ### Operating (the operator)
 

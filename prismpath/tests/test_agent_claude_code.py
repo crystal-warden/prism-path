@@ -92,8 +92,8 @@ ZONE_FIXTURES = json.loads((Path(__file__).parent / "fixtures" / "claude_code_zo
 
 @pytest.mark.parametrize("case", FIXTURES + ZONE_FIXTURES, ids=[c["id"] for c in FIXTURES + ZONE_FIXTURES])
 def test_hook_answer(case, world, policy):
-    point = zones.fixed(case["zone"]) if "zone" in case else None        # a recorded zone answer for the case
-    result = claude_code.evaluate(_hook_input(case, world), _env(case, world), policy, point)
+    information_point = zones.fixed(case["zone"]) if "zone" in case else None        # a recorded zone answer for the case
+    result = claude_code.evaluate(_hook_input(case, world), _env(case, world), policy, information_point)
     out = result.answer["hookSpecificOutput"]
     expect = case["expect"]
     assert out["permissionDecision"] == expect["answer"], (result.call, result.reading, result.decision)

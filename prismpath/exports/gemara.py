@@ -2,7 +2,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Read only exporter from PrismPath evidence to OpenSSF Gemara documents.
 
-Maps PrismPath decision receipts and zone or information point readings onto
+Maps PrismPath decision receipts and zone or information point readings onto three
 OpenSSF Gemara artifact types (schema version 1.1.0):
 
   * `#EnforcementLog` (marked experimental upstream in Gemara): one action per
@@ -14,22 +14,16 @@ OpenSSF Gemara artifact types (schema version 1.1.0):
     for every zone or information point reading and policy evaluation carried in
     the receipts, with inline reading evidence and referenced canonical receipt
     digests.
-  * `#Policy` (experimental upstream): one per signed release, built from the verified manifest, its image and its
-    side files, with the people read from an owner written file beside the manifest. Its id is the policy
-    reference id the logs cite, and it declares one enforcement method for every method id a log of a receipt
-    decided under that image can name.
-  * `#AuditLog` (experimental upstream): one per run that verified, never from an unverified export. The criterion is
-    the signed policy image, one result is made for each rule that decided, and each cites the two logs' entries and
-    the run's receipts and root statement by the digest of the whole file. Its people are the people file's, with the
-    party who runs the export in the `auditor` role, and it states that retention is not stated and what the record
-    cannot show about completeness.
+  * `#Policy` (experimental upstream): built from one signed release's verified manifest, its image and its side
+    files, with the people read from an owner written file beside the manifest. Its id names the rules image and not
+    the release, so releases that share an image share it, and the manifest hash is the release's identity. It
+    declares one enforcement method for every method id a log of a receipt decided under that image can name.
   * `#MappingDocument` (experimental upstream): cause code to NIST SP 800-53 Rev 5
     control mappings from `docs/standards/cause-crosswalk.json`, preserving
     `supports` versus `no-match` and the crosswalk's `does_not_satisfy` remarks.
 
-Read only contract. Every file read by this module is opened in read only mode.
-It never acquires a write lock, never seals or truncates a journal, never writes
-a prefix shortcut, and never modifies a run directory or floor log.
+Read only contract. Every file read by this module is opened in read only mode. It never acquires a write lock,
+never seals or truncates a journal, never writes a prefix shortcut, and never modifies a run directory or floor log.
 
 Verification contract. A run or a floor log is verified before anything is exported (`verify_run`,
 `verify_floor_log`): the sealed run under pinned keys with every receipt replayed, the journal's receipts equal to
@@ -37,7 +31,7 @@ the sealed ones, the outcome chain bound to the journal, and a floor log's chain
 instance key. Evidence that fails exports nothing. Only an explicit unverified export skips the checks, and then
 every entry opens with the word Unverified and no policy reference says signed.
 
-What `Enforced` means. A receipt records the point's answer, not its effect. On a receipt of the agent's hook,
+What `Enforced` means. A receipt records the information point's answer, not its effect. On a receipt of the agent's hook,
 `Enforced` means the hook answered deny and Claude Code is trusted to obey it, a stated limit no test closes;
 under `prismpath agent run` the sandbox also holds what it confines (SPEC.md, what a hook receipt shows).
 
@@ -59,28 +53,40 @@ from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
+from prismpath.distribution import floor
+from prismpath.exports import gemara_journal_binding, gemara_statements
+from prismpath.exports.gemara_information_points import (
+    InformationPointAssessment, absence_message, absent_fields_read_restrictive, evidence_information_point_assessments)
+from prismpath.information import catalog
+from prismpath.information.contextcloud import ContextCloudZones
+from prismpath.information.parsefacts import ParseFacts
+from prismpath.information.projecttests import ProjectTests
+from prismpath.information.protectedfacts import ProtectedFacts
 from prismpath.kernel import canon2, causes, decision as kernel_decision
+from prismpath.ledgers import core_evidence, journal_reader, run_store
 
 GEMARA_VERSION = "1.1.0"
 POLICY_TYPE = "Policy"
 ENFORCEMENT_LOG_TYPE = "EnforcementLog"
 EVALUATION_LOG_TYPE = "EvaluationLog"
 MAPPING_DOCUMENT_TYPE = "MappingDocument"
-AUDIT_LOG_TYPE = "AuditLog"
 
 AUTHOR_ID = "prismpath"
 AUTHOR_NAME = "PrismPath"
 AUTHOR_TYPE = "Software"
 
-CORE_RECEIPT_FORMAT = "prismpath.core-receipt/1"
-DIST_RECEIPT_FORMAT = "prismpath.dist-receipt/1"
-OUTCOME_FORMAT = "prismpath.outcome/1"
-ROOT_FORMAT = "prismpath.core-run-root/2"
+# The receipt and outcome formats are named by the modules that write them (`core_evidence.RECEIPT_FORMAT`,
+# `floor.RECEIPT_FORMAT`, `run_store.OUTCOME_FORMAT`), and this module reads those names.
 
-CONTEXTCLOUD_FIELDS = ("zone_reach", "cc_certainty", "cc_engine_agreement", "cc_engine_disagreement")
-PROTECTEDFACTS_FIELDS = ("touches_protected", "adds_protected_reference")
-PARSEFACTS_FIELDS = ("edit_kind", "behaviour_preserving")
-PROJECTTESTS_FIELDS = ("tests_pass",)
+# The fields each information point supplies, read from the point's own declaration (prismpath/information/catalog.py)
+# so a field a point gains is seen here without a second list to change. The zone point's fields include the two the
+# classifier also declares (`zone_reach`, `zone_contract`), which a test holds to prismpath/agent/fields.py.
+INFORMATION_POINT_FIELDS: Mapping[str, Tuple[str, ...]] = {
+    name: tuple(cls.fields) for name, cls in catalog.INFORMATION_POINTS.items()}
+CONTEXTCLOUD_FIELDS = INFORMATION_POINT_FIELDS[ContextCloudZones.name]
+PROTECTEDFACTS_FIELDS = INFORMATION_POINT_FIELDS[ProtectedFacts.name]
+PARSEFACTS_FIELDS = INFORMATION_POINT_FIELDS[ParseFacts.name]
+PROJECTTESTS_FIELDS = INFORMATION_POINT_FIELDS[ProjectTests.name]
 
 _RFC3339 = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$"
@@ -146,7 +152,7 @@ class DecisionRecord:
     # check included the authority's signature over the policy image the receipt names
     verified: bool = False
     image_attested: bool = False
-    # how many questions a zone point put to Context Cloud for the call, as the journal line records it; None when
+    # how many questions a zone information point put to Context Cloud for the call, as the journal line records it; None when
     # no point that counts its questions was asked
     zone_questions: Optional[int] = None
     # the enforcement point that held the request when the journal line names one that never forwards an escalation:
@@ -154,6 +160,8 @@ class DecisionRecord:
     held_at: Optional[str] = None
     # the receipt itself, as it was read, which the EvaluationLog carries inline as evidence
     receipt_doc: Optional[Dict[str, Any]] = None
+    # the journal line's `broker` extra: the agent, route class and secrets by name, never a secret's value
+    broker: Optional[Dict[str, Any]] = None
 
 
 def _prismpath_version() -> Optional[str]:
@@ -549,7 +557,7 @@ def _read_outcomes_ro(run_dir: Path) -> Dict[int, Dict[str, Any]]:
             doc = canon2.loads(line)
         except Exception:
             continue
-        if not isinstance(doc, dict) or doc.get("format") != OUTCOME_FORMAT:
+        if not isinstance(doc, dict) or doc.get("format") != run_store.OUTCOME_FORMAT:
             continue
         if doc.get("outcome") == "unbound":
             continue
@@ -609,7 +617,7 @@ def _normalize_core_receipt(
     uncovered = tuple(str(x) for x in uncovered_raw) if isinstance(uncovered_raw, list) else ()
     return DecisionRecord(
         index=index,
-        receipt_format=str(receipt.get("format", CORE_RECEIPT_FORMAT)),
+        receipt_format=str(receipt.get("format", core_evidence.RECEIPT_FORMAT)),
         case_id=str(receipt.get("case", "run")),
         decider=str(receipt.get("decider", "python")),
         basis=basis,
@@ -646,21 +654,22 @@ def _normalize_core_receipt(
         image_attested=image_attested,
         zone_questions=(ex["zone_questions"] if isinstance(ex.get("zone_questions"), int)
                         and not isinstance(ex.get("zone_questions"), bool) else None),
-        held_at=_holding_point(ex),
+        held_at=_holding_enforcement_point(ex),
         receipt_doc=dict(receipt),
+        broker=dict(ex["broker"]) if isinstance(ex.get("broker"), Mapping) else None,
     )
 
 
-HOLDING_POINT_NAMES = {"gateway": "the PrismPath gateway", "mcp-proxy": "the PrismPath MCP proxy"}
+HOLDING_ENFORCEMENT_POINT_NAMES = {"gateway": "the PrismPath gateway", "mcp-proxy": "the PrismPath MCP proxy"}
 
 
-def _holding_point(extras: Mapping[str, Any]) -> Optional[str]:
-    """The point that decided a journal line when it is one that holds an escalated request and never forwards it:
-    the gateway, whose lines carry its route table digest, or a point that names itself on the line."""
+def _holding_enforcement_point(extras: Mapping[str, Any]) -> Optional[str]:
+    """The enforcement point that decided a journal line when it is one that holds an escalated request and never forwards it:
+    the gateway, whose lines carry its route table digest, or an enforcement point that names itself on the line."""
     if isinstance(extras.get("routes_sha256"), str):
         return "gateway"
-    point = extras.get("point")
-    return point if point in HOLDING_POINT_NAMES and point != "gateway" else None
+    named = extras.get("enforcement_point")
+    return named if named in HOLDING_ENFORCEMENT_POINT_NAMES and named != "gateway" else None
 
 
 def _normalize_dist_receipt(
@@ -710,7 +719,7 @@ def _normalize_dist_receipt(
 
     return DecisionRecord(
         index=index,
-        receipt_format=str(receipt.get("format", DIST_RECEIPT_FORMAT)),
+        receipt_format=str(receipt.get("format", floor.RECEIPT_FORMAT)),
         case_id=str(receipt.get("session") or receipt.get("case") or f"dist-{basis}"),
         decider=basis if basis != "none" else "pep",
         basis=basis,
@@ -766,37 +775,15 @@ def _pins(keys: Union[str, Path]) -> Dict[str, Path]:
     raise UnverifiedEvidenceError(f"no pinned authority key at {authority} and no trust anchor at {anchor}")
 
 
-WITNESS_PIN = "witness.pub"
-
-
-def _witness_status(directory: Path, keys: Union[str, Path]) -> str:
-    """`witnessed` when the reader pinned a witness key (`witness.pub` beside the other pinned keys) and a cosignature
-    under it covers the last root statement of the run, and `unwitnessed` otherwise. A cosignature that is malformed,
-    does not verify or names a statement the run does not hold means the run does not verify."""
-    from prismpath.ledgers import witness
-    pin = Path(keys) / WITNESS_PIN
-    if not pin.is_file():
-        return witness.UNWITNESSED
-    roots = directory / "receipts.roots.jsonl"
-    statements = [canon2.loads(line) for line in _read_lines_ro(roots)]
-    cosignatures, findings = witness.read(witness.witness_path_for(str(roots)))
-    report = witness.verify(statements, cosignatures, [pin.read_bytes()], findings)
-    if report["status"] == witness.INVALID:
-        raise UnverifiedEvidenceError(
-            "the witness's cosignatures do not hold: " + "; ".join(str(f.get("finding")) for f in report["findings"]))
-    return report["status"]
-
-
 def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, Any]:
     """Check a run directory the way `prismpath agent verify` does, read only, and return what was checked.
 
     The sealed files are checked by `core_evidence.verify` under the keys pinned in `keys`, with every receipt replayed
-    through the reference kernel. The journal, when the run has one, must check line by line and its receipts must be
-    the sealed receipts byte for byte. The outcomes file, when there is one, must hold its hash chain and each bound
-    line must name a journal receipt it fits (`run_store.check_outcomes`). The result says whether the run's root
-    statement is `witnessed` under a witness key the reader pinned (`witness.pub`) or `unwitnessed`. Any failure raises
-    `UnverifiedEvidenceError` naming it. Nothing is locked, sealed or written."""
-    from prismpath.ledgers import core_evidence, run_store
+    through the reference kernel. The journal, when the run has one, must check line by line, its receipts must be the
+    sealed receipts byte for byte, and its hash must be the one the signed manifest names, which binds every mark. The
+    outcomes file, when there is one, must hold its hash chain and each bound line must name a journal receipt it fits
+    (`run_store.check_outcomes`). Any failure raises `UnverifiedEvidenceError` naming it. Nothing is locked, sealed or
+    written."""
     directory = Path(run_dir)
     if not directory.is_dir():
         raise GemaraExportError(f"run directory does not exist: {directory}")
@@ -806,10 +793,10 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
         raise UnverifiedEvidenceError(f"the run is not sealed (it has no {', '.join(missing)})")
     try:
         summary = core_evidence.verify(directory, sample=None, **pins)
-        witness_status = _witness_status(directory, keys)
         cases = core_evidence.read_cases(directory / "cases.jsonl")
         sealed = (directory / "receipts.jsonl").read_bytes()
         entries: List[Dict[str, Any]] = []
+        outcomes = 0
         if (directory / run_store.JOURNAL).exists():
             if len(cases) != 1:
                 raise UnverifiedEvidenceError("a run with a journal seals one case, and this one seals another count")
@@ -817,15 +804,13 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
             entries = run_store.read_journal(directory, session)
             if run_store.journal_receipt_bytes(entries) != sealed:
                 raise UnverifiedEvidenceError("the journal's receipts are not the sealed receipts")
+            gemara_journal_binding.journal_is_covered(directory)
             outcomes_path = directory / run_store.OUTCOMES
-            outcomes = 0
             if outcomes_path.exists():
                 outcomes = run_store.check_outcomes(
                     run_store.outcome_lines(outcomes_path.read_bytes(), session), entries, session)
         elif (directory / run_store.OUTCOMES).exists():
             raise UnverifiedEvidenceError("the run has outcome lines and no journal to bind them to")
-        else:
-            outcomes = 0
     except UnverifiedEvidenceError as error:
         raise UnverifiedEvidenceError(f"{directory} does not verify: {error}") from None
     except core_evidence.Bad as error:
@@ -835,8 +820,7 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise UnverifiedEvidenceError(f"{directory} does not verify: {type(error).__name__}: {error}") from None
     return {"receipts": summary["receipts"], "replayed": summary.get("replayed"), "disagree": summary.get("disagree"),
-            "root_statement": summary["root_statement"], "journal": len(entries), "outcomes": outcomes,
-            "witness": witness_status}
+            "root_statement": summary["root_statement"], "journal": len(entries), "outcomes": outcomes}
 
 
 def verify_floor_log(path: Union[str, Path], keys: Union[str, Path]) -> Dict[str, Any]:
@@ -871,13 +855,12 @@ def load_run_records(
     keys: Optional[Union[str, Path]] = None,
     unverified: bool = False,
     fallback_timestamp: Optional[str] = None,
-    report: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, List[DecisionRecord]]:
     """Read every decision receipt from a PrismPath run directory without touching disk.
 
     The run is verified first (`verify_run`) under the keys pinned in `keys`, and a run that does not verify, or a
     call that names no keys, raises `UnverifiedEvidenceError` and exports nothing. Only `unverified=True` skips the
-    check, and then every record is marked unverified. `report`, when given, is filled with what the check returned."""
+    check, and then every record is marked unverified."""
     directory = Path(run_dir)
     if not directory.is_dir():
         raise GemaraExportError(f"run directory does not exist: {directory}")
@@ -886,11 +869,9 @@ def load_run_records(
         if keys is None:
             raise UnverifiedEvidenceError(_not_verified_hint(f"{directory} cannot be verified without pinned keys"))
         try:
-            checked = verify_run(directory, keys)
+            verify_run(directory, keys)
         except UnverifiedEvidenceError as error:
             raise UnverifiedEvidenceError(_not_verified_hint(str(error))) from None
-        if report is not None:
-            report.update(checked)
         verified = True
 
     root_time_us = _read_root_time_us(directory)
@@ -917,16 +898,12 @@ def load_run_records(
                 policy_doc = None
         outcomes = _read_outcomes_ro(directory)
         records: List[DecisionRecord] = []
-        for idx, line in enumerate(_read_lines_ro(journal_path)):
-            try:
-                entry = canon2.loads(line)
-            except Exception as exc:
-                raise GemaraExportError(f"journal.jsonl line {idx} does not read ({exc})") from None
-            if not isinstance(entry, dict) or not isinstance(entry.get("receipt"), dict):
-                raise GemaraExportError(f"journal.jsonl line {idx} has no receipt")
-            reading_hex = entry.get("reading")
-            reading = _decode_reading_bytes(bytes.fromhex(reading_hex)) if isinstance(reading_hex, str) else {}
-            receipt = entry["receipt"]
+        try:
+            parsed = journal_reader.parse_lines(_read_lines_ro(journal_path))
+        except journal_reader.JournalLineUnreadable as exc:
+            raise GemaraExportError(f"journal.jsonl {exc}") from None
+        for idx, (entry, receipt, reading_raw) in enumerate(parsed):
+            reading = _decode_reading_bytes(reading_raw) if reading_raw is not None else {}
             line_idx = entry.get("i", idx)
             records.append(_normalize_core_receipt(
                 len(records),
@@ -1011,11 +988,9 @@ def load_receipt_jsonl(
     name = file_path.name
     for idx, line in enumerate(_read_lines_ro(file_path)):
         try:
-            doc = canon2.loads(line)
-        except Exception as exc:
-            raise GemaraExportError(f"{file_path} line {idx} does not read ({exc})") from None
-        if not isinstance(doc, dict):
-            raise GemaraExportError(f"{file_path} line {idx} is not an object")
+            doc = journal_reader.parse_document(line)
+        except journal_reader.JournalLineUnreadable as exc:
+            raise GemaraExportError(f"{file_path} line {idx} {exc}") from None
         coord = f"{name}#{idx}"
         if "receipt" in doc and isinstance(doc["receipt"], dict):
             reading_raw = doc.get("reading")
@@ -1038,7 +1013,7 @@ def load_receipt_jsonl(
                 timestamp_source=ts_src,
                 verified=verified,
             ))
-        elif doc.get("format") == CORE_RECEIPT_FORMAT:
+        elif doc.get("format") == core_evidence.RECEIPT_FORMAT:
             ts = _validate_rfc3339(fallback_timestamp) if fallback_timestamp else None
             ts_src = "caller.timestamp" if ts else None
             records.append(_normalize_core_receipt(
@@ -1051,7 +1026,7 @@ def load_receipt_jsonl(
                 timestamp_source=ts_src,
                 verified=verified,
             ))
-        elif doc.get("format") == DIST_RECEIPT_FORMAT or "basis" in doc or "outcome" in doc:
+        elif doc.get("format") == floor.RECEIPT_FORMAT or "basis" in doc or "outcome" in doc:
             records.append(_normalize_dist_receipt(
                 start_index + len(records),
                 doc,
@@ -1098,6 +1073,10 @@ def record_from_dict(
     if isinstance(item, DecisionRecord):
         return item
     if "receipt" in item and isinstance(item["receipt"], Mapping):
+        try:
+            journal_reader.check_family(item)
+        except journal_reader.JournalLineUnreadable as exc:
+            raise GemaraExportError(f"the receipt document {exc}") from None
         reading_raw = item.get("reading")
         if isinstance(reading_raw, str):
             reading = _decode_reading_bytes(bytes.fromhex(reading_raw))
@@ -1126,7 +1105,7 @@ def record_from_dict(
             timestamp=ts,
             timestamp_source=ts_src,
         )
-    if item.get("format") == CORE_RECEIPT_FORMAT:
+    if item.get("format") == core_evidence.RECEIPT_FORMAT:
         ts = _validate_rfc3339(fallback_timestamp) if fallback_timestamp else None
         ts_src = "caller.timestamp" if ts else None
         return _normalize_core_receipt(
@@ -1149,34 +1128,25 @@ def record_from_dict(
 
 # ------------------------------------------------------------------ information point assessments
 
-@dataclass(frozen=True)
-class _PointAssessment:
-    point_id: str
-    point_title: str
-    entry_id: str
-    requirement_id: str
-    description: str
-    result: str
-    message: str
-    steps: Tuple[str, ...]
-    confidence_level: Optional[str]
-    payload: Dict[str, Any]
-
-
-#: the reading of a call that changes files, as the agent's classifier asks its zone point about one
+#: the reading of a call that changes files, as the agent's classifier asks its zone information point about one
 #: (prismpath/agent/classifier.py `zone_reach`); a test holds the two to the same answer
 FILE_CHANGING_TOOLS = ("write_file", "delete_path")
 
 
 def changes_files(reading: Mapping[str, Any]) -> bool:
-    """Whether a reading is of a call that changes files: a write or a delete, or a mutating shell command."""
+    """Whether a reading is of a call that changes files: a write or a delete, a mutating shell command, or a git call
+    that writes the working tree. The authority is the classifier (`_git_changing` and the zone question it asks), and
+    `test_the_exporters_file_change_test_is_the_classifiers` holds this copy to it."""
     tool = reading.get("tool")
-    return tool in FILE_CHANGING_TOOLS or (tool == "run_command" and reading.get("command_class") == "mutating")
+    if tool in FILE_CHANGING_TOOLS or (tool == "run_command" and reading.get("command_class") == "mutating"):
+        return True
+    is_git = tool == "git" or (tool == "run_command" and reading.get("command_class") == "git")
+    return is_git and reading.get("git_op") in ("local_write", "mutating")
 
 
-def _extract_point_assessments(rec: DecisionRecord) -> List[_PointAssessment]:
+def _extract_information_point_assessments(rec: DecisionRecord) -> List[InformationPointAssessment]:
     """Build one assessment per zone or information point signal carried in `rec`."""
-    out: List[_PointAssessment] = []
+    out: List[InformationPointAssessment] = []
     reading = rec.reading
 
     # 1. The zone reading, for a call that changes files or a floor receipt that names a zone
@@ -1199,7 +1169,7 @@ def _extract_point_assessments(rec: DecisionRecord) -> List[_PointAssessment]:
         if rec.zone is not None:
             steps.append("prismpath.distribution.floor:ask")
         if asked:
-            steps.append("prismpath.information.contextcloud:zone_reach")
+            steps.append("prismpath.information.contextcloud:ContextCloudZones.reach")
         if reach == "unknown" or certainty == "unknown":
             res = "Unknown"
             msg = (
@@ -1221,26 +1191,34 @@ def _extract_point_assessments(rec: DecisionRecord) -> List[_PointAssessment]:
                    "of its own.")
         elif reach == "none" and rec.zone_questions is not None:
             res = "Passed"
-            msg = (f"The zone point asked Context Cloud {rec.zone_questions} question(s) and reported "
+            msg = (f"The zone information point asked Context Cloud {rec.zone_questions} question(s) and reported "
                    "zone_reach='none' (no protected zone reached).")
         elif reach == "none":
             res = "Not Applicable"
-            msg = ("No zone was declared, or no zone point that records its questions was asked, so zone_reach='none' "
+            msg = ("No zone was declared, or no zone information point that records its questions was asked, so zone_reach='none' "
                    "says only that nothing is protected; no zone was evaluated.")
         else:
             res = "Unknown"
             msg = f"Zone information point reported unrecognized zone_reach={reach!r}."
         if not steps:
             steps.append("prismpath.agent.classifier:zone_reach")
+        contract = zone_fields.get("zone_contract")
+        if contract == "breaks" and res in ("Passed", "Not Applicable"):
+            res = "Needs Review"
+            msg += f" The change would break a contract statement the owner signed (zone_contract={contract!r})."
+        absent = absent_fields_read_restrictive(ContextCloudZones, reading)
+        msg += absence_message(absent)
         confidence = _CC_CERTAINTY_TO_CONFIDENCE.get(certainty) if isinstance(certainty, str) else None
         payload: Dict[str, Any] = dict(zone_fields)
+        if absent:
+            payload["absent_read_restrictive"] = absent
         if rec.zone_questions is not None:
             payload["zone_questions"] = rec.zone_questions
         if rec.engine_disagreements:
             payload["engine_disagreements"] = [dict(d) for d in rec.engine_disagreements]
-        out.append(_PointAssessment(
-            point_id="prismpath-ip-contextcloud",
-            point_title="PrismPath Context Cloud Zone Information Point",
+        out.append(InformationPointAssessment(
+            information_point_id="prismpath-ip-contextcloud",
+            information_point_title="PrismPath Context Cloud Zone Information Point",
             entry_id="zone-reach",
             requirement_id=f"receipt-{rec.index}:zone-reach",
             description="Evaluate whether the proposed change reaches code in the owner's protected zones.",
@@ -1251,88 +1229,7 @@ def _extract_point_assessments(rec: DecisionRecord) -> List[_PointAssessment]:
             payload=payload,
         ))
 
-    # 2. ProtectedFacts
-    pf_fields = {k: reading[k] for k in PROTECTEDFACTS_FIELDS if k in reading}
-    if pf_fields:
-        if any(v is True for v in pf_fields.values()):
-            res = "Needs Review"
-            msg = f"ProtectedFacts flagged protected symbol impact ({pf_fields})."
-        elif all(v is False for v in pf_fields.values()):
-            res = "Passed"
-            msg = f"ProtectedFacts reported no protected symbol impact ({pf_fields})."
-        else:
-            res = "Unknown"
-            msg = f"ProtectedFacts returned non-boolean value ({pf_fields})."
-        out.append(_PointAssessment(
-            point_id="prismpath-ip-protectedfacts",
-            point_title="PrismPath ProtectedFacts Information Point",
-            entry_id="protected-facts",
-            requirement_id=f"receipt-{rec.index}:protected-facts",
-            description="Evaluate whether the edit touches or adds references to protected symbols.",
-            result=res,
-            message=msg,
-            steps=("prismpath.information.protectedfacts:facts",),
-            confidence_level=None,
-            payload=pf_fields,
-        ))
-
-    # 3. ParseFacts
-    parse_fields = {k: reading[k] for k in PARSEFACTS_FIELDS if k in reading}
-    if parse_fields:
-        bp = parse_fields.get("behaviour_preserving")
-        ek = parse_fields.get("edit_kind")
-        if bp is True:
-            res = "Passed"
-            msg = f"ParseFacts classified the edit as behaviour preserving ({parse_fields})."
-        elif bp is False:
-            res = "Needs Review"
-            msg = f"ParseFacts classified the edit as behaviour changing ({parse_fields})."
-        elif ek in ("comment", "docstring", "type_annotation", "whitespace"):
-            res = "Passed"
-            msg = f"ParseFacts classified edit_kind={ek!r}."
-        elif ek == "code":
-            res = "Needs Review"
-            msg = "ParseFacts classified edit_kind='code'."
-        else:
-            res = "Unknown"
-            msg = f"ParseFacts returned unrecognized fields ({parse_fields})."
-        out.append(_PointAssessment(
-            point_id="prismpath-ip-parsefacts",
-            point_title="PrismPath ParseFacts Information Point",
-            entry_id="parse-facts",
-            requirement_id=f"receipt-{rec.index}:parse-facts",
-            description="Classify the syntactic edit kind and whether it is behaviour preserving.",
-            result=res,
-            message=msg,
-            steps=("prismpath.information.parsefacts:facts",),
-            confidence_level=None,
-            payload=parse_fields,
-        ))
-
-    # 4. ProjectTests
-    pt_fields = {k: reading[k] for k in PROJECTTESTS_FIELDS if k in reading}
-    if pt_fields:
-        tp = pt_fields.get("tests_pass")
-        if tp == "true":
-            res, msg = "Passed", "ProjectTests reported tests_pass='true'."
-        elif tp == "false":
-            res, msg = "Failed", "ProjectTests reported tests_pass='false'."
-        elif tp == "not_run":
-            res, msg = "Not Run", "ProjectTests reported tests_pass='not_run'."
-        else:
-            res, msg = "Unknown", f"ProjectTests reported unrecognized tests_pass={tp!r}."
-        out.append(_PointAssessment(
-            point_id="prismpath-ip-projecttests",
-            point_title="PrismPath ProjectTests Information Point",
-            entry_id="project-tests",
-            requirement_id=f"receipt-{rec.index}:project-tests",
-            description="Report whether the project's test suite passed on the proposed change.",
-            result=res,
-            message=msg,
-            steps=("prismpath.information.projecttests:facts",),
-            confidence_level=None,
-            payload=pt_fields,
-        ))
+    out.extend(evidence_information_point_assessments(rec.index, reading))
 
     return out
 
@@ -1390,12 +1287,12 @@ def _action_steps_for(rec: DecisionRecord) -> List[str]:
     held = {"gateway": ["prismpath.gateway.proxy:Gateway.decide"],
             "mcp-proxy": ["prismpath.agent.mcp_proxy:Governor.decide"]}.get(rec.held_at or "", [])
     if rec.basis == "operator":
-        return ["prismpath.distribution.pep:_apply_answer"]
+        return ["prismpath.distribution.pep:Pep._apply_answer"]
     if rec.basis == "floor":
         return ["prismpath.distribution.floor:ask"]
     if rec.decider == "python":
         return held + ["prismpath.kernel.core_reference:python_reading"]
-    return held + [f"prismpath.decider:{rec.decider}"]
+    return held + ["prismpath.ledgers.core_evidence:produce"]  # another decider has no code here, only its record
 
 
 def _method_for(rec: DecisionRecord, policy_ref_id: str) -> Dict[str, Any]:
@@ -1432,6 +1329,17 @@ def _method_for(rec: DecisionRecord, policy_ref_id: str) -> Dict[str, Any]:
     return method
 
 
+def _broker_summary(broker: Mapping[str, Any]) -> str:
+    """One line of a broker record: the agent, its attestation, the route class, each secret by name with its role,
+    and whether it was attached or why not. Never a value, which the record does not hold."""
+    bound = broker.get("bound") if isinstance(broker.get("bound"), list) else []
+    secrets = ", ".join(f"{one.get('secret')} for role {one.get('role')}" for one in bound if isinstance(one, Mapping))
+    outcome = "attached" if broker.get("attached") else f"not attached ({broker.get('refused') or 'none bound'})"
+    return (f"agent={broker.get('agent')} (check {broker.get('check')}, attestation "
+            f"{broker.get('attestation', 'none')}), route_class={broker.get('route_class')}, "
+            f"secrets=[{secrets}], {outcome}")
+
+
 def _reading_summary(reading: Mapping[str, Any]) -> str:
     if not reading:
         return "no decoded reading fields"
@@ -1442,8 +1350,8 @@ def _reading_summary(reading: Mapping[str, Any]) -> str:
 def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
     """Return `(gemara_result, message)` for the policy decision itself.
 
-    The assessment is of the call against the PrismPath policy rule that decided it, so a refusal is the rule
-    holding and is Passed. Failed is never written for a refusal: the session that asked was governed correctly."""
+    The assessment is of the call against the PrismPath policy rule that decided it, so a refused call is Failed, the
+    finding the Enforced action answers as the EnforcementLog schema words it. The refusal is the rule holding."""
     rule_desc = (
         f"rule {rec.policy_rule_index} (when {_format_when(rec.policy_rule.get('when'))} -> {rec.target})"
         if rec.policy_rule_index is not None and rec.policy_rule is not None
@@ -1465,7 +1373,7 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
             )
         if rec.decision_kind == "refuse":
             return (
-                "Passed",
+                "Failed",
                 f"Operator answer {rec.operator_answer_id or 'unnamed'} refused escalated receipt "
                 f"{rec.answered_receipt_sha256 or 'unnamed'} ({reading_desc}).",
             )
@@ -1484,7 +1392,7 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
         if rec.decision_kind == "escalate":
             return ("Needs Review", f"Action floor escalated via {rule_desc} ({cause_desc}; {reading_desc}).")
         if rec.decision_kind == "refuse":
-            return ("Passed", f"Action floor refused via {rule_desc} ({cause_desc}; {reading_desc}); the refusal is "
+            return ("Failed", f"Action floor refused via {rule_desc} ({cause_desc}; {reading_desc}); the refusal is "
                               "the rule holding.")
         return ("Unknown", f"Action floor outcome could not be determined ({reading_desc}).")
 
@@ -1494,7 +1402,7 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
             extra += f", field={rec.field}"
         if rec.reason:
             extra += f", reason={rec.reason}"
-        return ("Passed", f"Policy refused via {rule_desc} with {cause_desc}{extra}; the refusal is the rule holding, "
+        return ("Failed", f"Policy refused via {rule_desc} with {cause_desc}{extra}; the refusal is the rule holding, "
                           f"and the EnforcementLog records it as Enforced; reading: {reading_desc}.")
 
     if rec.decision_kind == "escalate":
@@ -1519,10 +1427,10 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
 def _choose_disposition(
     rec: DecisionRecord,
     policy_result: str,
-    point_assessments: Sequence[_PointAssessment],
+    information_point_assessments: Sequence[InformationPointAssessment],
 ) -> Tuple[str, List[Dict[str, Any]], str]:
     """Choose the honest Gemara `#Disposition`, any `#ArtifactMapping` exceptions, and rationale."""
-    all_results = [policy_result] + [p.result for p in point_assessments]
+    all_results = [policy_result] + [p.result for p in information_point_assessments]
     exceptions: List[Dict[str, Any]] = []
 
     if rec.basis == "operator":
@@ -1545,6 +1453,15 @@ def _choose_disposition(
             + (f", cause code {rec.cause_code}" if rec.cause_code is not None else ""),
         )
 
+    withheld = rec.broker.get("refused") if isinstance(rec.broker, Mapping) else None
+    if rec.decision_kind == "allow" and withheld is not None:
+        return (
+            "Enforced",
+            [],
+            f"Allowed by policy and refused at the gateway ({withheld}): the request needed a secret it was not "
+            f"given, so it was not sent to the service",
+        )
+
     if rec.basis == "floor" and rec.decision_kind == "allow":
         would_outcome = rec.would.get("outcome") if isinstance(rec.would, Mapping) else None
         if would_outcome is not None and would_outcome != "allow":
@@ -1560,7 +1477,7 @@ def _choose_disposition(
         return (
             "Enforced",
             [],
-            f"Escalation ({rec.cause}) was held at {HOLDING_POINT_NAMES[rec.held_at]}, which asks no person and answers "
+            f"Escalation ({rec.cause}) was held at {HOLDING_ENFORCEMENT_POINT_NAMES[rec.held_at]}, which asks no person and answers "
             "an escalated request by refusing to forward it, so the request never reached the resource.",
         )
 
@@ -1572,7 +1489,8 @@ def _choose_disposition(
                 if rec.verified else "the export did not verify the outcome line"
             )
             remarks = (
-                f"Ran after an escalation, approval inferred from the outcome event and not recorded (receipt "
+                f"Ran after an escalation, outcome reported by the agent side and not verified as owner approval, "
+                f"approval inferred from the outcome event and not recorded (receipt "
                 f"{rec.index}, cause={rec.cause}, outcome={outcome['outcome']}, "
                 f"source={outcome.get('source', 'unknown')}"
                 + (f", tool_use_id={rec.tool_use_id}" if rec.tool_use_id else "")
@@ -1599,7 +1517,7 @@ def _choose_disposition(
             return "Clear", [], "Policy allowed the call and every cited assessment passed."
         non_passed = [
             f"policy={policy_result}" if policy_result != "Passed" else None,
-            *[f"{p.entry_id}={p.result}" for p in point_assessments if p.result not in ("Passed", "Not Applicable")],
+            *[f"{p.entry_id}={p.result}" for p in information_point_assessments if p.result not in ("Passed", "Not Applicable")],
         ]
         non_passed_str = ", ".join(x for x in non_passed if x)
         if any(r in ("Unknown", "Not Run") for r in all_results):
@@ -1715,10 +1633,10 @@ def export_records(
     if unverified_count:
         verification_note = (
             f" Not verified: {unverified_count} of {len(normalized)} receipt(s) were exported without verification, "
-            "and every entry from them opens with the word Unverified."
+            "and every entry from them opens with the word Unverified." + gemara_statements.NO_COMPLETENESS
         )
     else:
-        verification_note = " Every receipt was verified before export."
+        verification_note = gemara_statements.VERIFIED_NOTE
 
     for rec in normalized:
         policy_ref_id, policy_ref = _policy_ref_for(rec, attested)
@@ -1762,7 +1680,26 @@ def export_records(
                 },
             })
 
-        point_assessments = _extract_point_assessments(rec)
+        if rec.broker is not None:
+            base_broker = _register_evidence({
+                "id": f"ev-broker-{rec.index}",
+                "type": "prismpath.broker",
+                "collected-at": action_start,
+                "description": (
+                    f"The agent, route class and secrets by name for receipt {rec.index}: "
+                    + _broker_summary(rec.broker)
+                ),
+                "payload": dict(rec.broker),
+                "source": {
+                    "reference-id": source_ref_id,
+                    "coordinate": rec.source_coordinate,
+                    "media-type": "application/json",
+                },
+            })
+        else:
+            base_broker = None
+
+        information_point_assessments = _extract_information_point_assessments(rec)
         policy_result, policy_message = _policy_assessment_result(rec)
         policy_message = _marked(rec, policy_message)
 
@@ -1780,7 +1717,8 @@ def export_records(
         # rule that decided the call is cited once, as the action's enforcement method, and never as a plan.
 
         action_findings: List[Dict[str, Any]] = []
-        base_evidence = [receipt_ev] + ([reading_ev] if reading_ev is not None else [])
+        base_evidence = [receipt_ev] + ([reading_ev] if reading_ev is not None else []) \
+            + ([base_broker] if base_broker is not None else [])
 
         req_entry_id = f"receipt-{rec.index}:{method['entry-id']}"
         assess_log = {
@@ -1817,20 +1755,20 @@ def export_records(
         })
 
         # Add every zone or information point reading assessment for this receipt.
-        for pt in point_assessments:
+        for pt in information_point_assessments:
             ip_ref = {
-                "id": pt.point_id,
-                "title": pt.point_title,
+                "id": pt.information_point_id,
+                "title": pt.information_point_title,
                 "version": rec.receipt_format,
             }
-            eval_refs[pt.point_id] = ip_ref
-            enf_refs[pt.point_id] = ip_ref
+            eval_refs[pt.information_point_id] = ip_ref
+            enf_refs[pt.information_point_id] = ip_ref
 
             pt_ev = _register_evidence({
                 "id": f"ev-{pt.entry_id}-{rec.index}",
                 "type": f"prismpath.information.{pt.entry_id}",
                 "collected-at": action_start,
-                "description": f"{pt.point_title} reading carried in receipt {rec.index}",
+                "description": f"{pt.information_point_title} reading carried in receipt {rec.index}",
                 "payload": dict(pt.payload),
                 "source": {
                     "reference-id": source_ref_id,
@@ -1840,7 +1778,7 @@ def export_records(
             })
             pt_assess: Dict[str, Any] = {
                 "requirement": {
-                    "reference-id": pt.point_id,
+                    "reference-id": pt.information_point_id,
                     "entry-id": pt.requirement_id,
                 },
                     "description": pt.description,
@@ -1855,14 +1793,14 @@ def export_records(
             if pt.result not in ("Not Run", "Unknown", "Not Applicable") or rec.timestamp_source in ("receipt.time", "receipt.time_us"):
                 pt_assess["start"] = action_start
 
-            _add_assessment(pt.point_id, pt.entry_id, pt.point_title, None, pt_assess)
+            _add_assessment(pt.information_point_id, pt.entry_id, pt.information_point_title, None, pt_assess)
             if pt.result == "Not Applicable":
                 # an assessment that did not apply is in the EvaluationLog and does not justify the action
                 continue
             action_findings.append({
                 "result": pt.result,
                 "requirement": {
-                    "reference-id": pt.point_id,
+                    "reference-id": pt.information_point_id,
                     "entry-id": pt.requirement_id,
                 },
                     "log": {
@@ -1871,7 +1809,7 @@ def export_records(
                 },
             })
 
-        disposition, exceptions, disp_note = _choose_disposition(rec, policy_result, point_assessments)
+        disposition, exceptions, disp_note = _choose_disposition(rec, policy_result, information_point_assessments)
         for exc in exceptions:
             ref_id = exc["reference-id"]
             if ref_id not in enf_refs:
@@ -1890,7 +1828,9 @@ def export_records(
         action_obj: Dict[str, Any] = {
             "disposition": disposition,
             "method": method,
-            "message": _marked(rec, f"Receipt {rec.index}: {disp_note} ({_reading_summary(rec.reading)}){ts_note}"),
+            "message": _marked(rec, f"Receipt {rec.index}: {disp_note} ({_reading_summary(rec.reading)})"
+                               + (f" [broker: {_broker_summary(rec.broker)}]" if rec.broker is not None else "")
+                               + ts_note),
             "start": action_start,
             "steps": _action_steps_for(rec),
             "justification": justification,
@@ -1925,7 +1865,7 @@ def export_records(
         "gemara-version": GEMARA_VERSION,
         "description": (
             f"Gemara EvaluationLog exported read only from PrismPath evidence for {target_id} "
-            f"({len(normalized)} receipt(s))." + verification_note
+            f"({len(normalized)} receipt(s))." + verification_note + gemara_statements.EVALUATION_LOG_TERMS
         ),
         "author": _author(),
         "mapping-references": [eval_refs[k] for k in sorted(eval_refs)],
@@ -1983,9 +1923,10 @@ def export_records(
 def _exception_reference(ref_id: str) -> Dict[str, Any]:
     descriptions = {
         "prismpath-outcome-record": (
-            "PrismPath Outcome Record",
-            "Outcome line in outcomes.jsonl bound to an escalated receipt. It records that the call ran or failed. "
-            "A person's approval is inferred from it and is not recorded anywhere",
+            "PrismPath Agent Side Outcome Record",
+            "Outcome line in outcomes.jsonl bound to an escalated receipt, reported by the agent side outside the "
+            "signed root. It records that the call ran or failed. It is not verified as owner approval, and a "
+            "person's approval is inferred from it and is not recorded anywhere",
         ),
         "prismpath-operator-answer": (
             "PrismPath Operator Answer",
@@ -2017,20 +1958,13 @@ def export_run(
     floor_log: Optional[Union[str, Path]] = None,
     crosswalk_path: Optional[Union[str, Path]] = None,
     fallback_timestamp: Optional[str] = None,
-    people_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """Read only export of a PrismPath run directory (and optional floor log) to Gemara JSON documents.
 
     Both are verified first under the keys pinned in `keys`, and evidence that does not verify exports nothing
-    (`UnverifiedEvidenceError`). `unverified=True` skips the checks and marks every entry unverified. With
-    `people_path`, the people file of the release, the bundle also holds the run's `audit_log` (`export_audit`),
-    which an unverified export never has."""
-    if people_path is not None and unverified:
-        raise UnverifiedEvidenceError(NO_UNVERIFIED_AUDIT)
-    report: Dict[str, Any] = {}
+    (`UnverifiedEvidenceError`). `unverified=True` skips the checks and marks every entry unverified."""
     target_id, records = load_run_records(
-        run_dir, keys=keys, unverified=unverified, fallback_timestamp=fallback_timestamp, report=report)
-    run_records = list(records)
+        run_dir, keys=keys, unverified=unverified, fallback_timestamp=fallback_timestamp)
     if floor_log is not None:
         extra = load_floor_log(
             floor_log,
@@ -2040,15 +1974,12 @@ def export_run(
             start_index=len(records),
         )
         records.extend(extra)
-    bundle = export_records(
+    return export_records(
         records,
         target_id=target_id,
         crosswalk_path=crosswalk_path,
         fallback_timestamp=fallback_timestamp,
     )
-    if people_path is not None:
-        bundle["audit_log"] = export_audit(run_dir, run_records, bundle, report, read_people(people_path))
-    return bundle
 
 
 def export_floor_log(
@@ -2082,8 +2013,7 @@ _EMAIL = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 # The refusals the reference kernel gives before any rule of the image (prismpath/kernel/core_reference.py): a
 # reading that does not read, one that is not an object, one outside the fields' contract, and one no rule matches.
 # A test holds this list to the kernel's source.
-KERNEL_REFUSALS = ("reading:not-canonical", "reading:unreadable", "reading:not-object", "route:contract-violation",
-                   "route:no-matching-edge")
+KERNEL_REFUSALS = tuple(causes.name(code) for code in (102, 99, 100, 37, 32))
 
 
 class PeopleFileError(GemaraExportError):
@@ -2313,214 +2243,5 @@ def export_policy(
             "evaluation-timeline": {"start": not_before, "end": expires, "notes": window_notes},
             "enforcement-timeline": {"start": not_before, "end": expires, "notes": window_notes},
         },
-        "adherence": {"enforcement-methods": _policy_methods(policy_doc)},
-    }
-
-
-# ------------------------------------------------------------------ AuditLog, one per verified run
-
-NO_UNVERIFIED_AUDIT = ("no AuditLog is made from evidence that was not verified; name the pinned keys with --keys and "
-                       "leave out --unverified")
-AUDITOR_ROLE = "auditor"
-_DISPOSITION_PHRASES = {
-    "Enforced": "refused or held, so the rule held",
-    "Clear": "allowed, with every cited assessment passed",
-    "Tolerated": "tolerated, which the EnforcementLog explains for each action, such as an escalation that ran with "
-                 "an approval inferred from its outcome line",
-    "Undetermined": "not settled, such as an escalation with no recorded outcome",
-}
-COMPLETENESS_WITNESSED = (
-    "The record holds only what reached a receipt. A witness the reader pinned cosigned this run's root statement, so "
-    "a cut after the witness saw the root would show.")
-COMPLETENESS_UNWITNESSED = (
-    "The record holds only what reached a receipt. No witness the reader pinned cosigned this run's root statement, "
-    "so a cut together with its seal files is not detectable from this record.")
-RETENTION_NOT_STATED = ("Retention is not stated, because no Policy carries a retention obligation yet, so no "
-                        "evidence item names one.")
-
-
-def document_bytes(doc: Mapping[str, Any]) -> bytes:
-    """The bytes the export writes for one Gemara document: indented JSON with sorted keys and a closing newline. An
-    AuditLog cites a log by the digest of these bytes."""
-    return (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8")
-
-
-def _audit_people(people: Mapping[str, Any]) -> Dict[str, Any]:
-    """The owner and stakeholders of an AuditLog from the people file: the party who runs the export is the one the
-    file assigns the `auditor` role, and the RACI is the file's own."""
-    assigned = [item for item in people["assignments"] if item["role-id"] == AUDITOR_ROLE]
-    if not assigned:
-        raise PeopleFileError(
-            f"the people file names no {AUDITOR_ROLE!r} role assigned to a party; an AuditLog names who audited, which "
-            f"PrismPath does not know, so the owner declares a role with id {AUDITOR_ROLE} and assigns it to the "
-            "person who runs the export")
-    auditors = {party for item in assigned for party in item["party-ids"]}
-    if AUTHOR_ID in auditors or people["author"]["id"] == AUTHOR_ID:
-        raise PeopleFileError(f"PrismPath is never its own auditor: the author and the {AUDITOR_ROLE} named in the "
-                              "people file are people the owner names, not PrismPath")
-    contacts = people["contacts"]
-    owner: Dict[str, Any] = {"responsible": [AUDITOR_ROLE], "accountable": list(contacts["accountable"])}
-    for key in ("consulted", "informed"):
-        if key in contacts:
-            owner[key] = list(contacts[key])
-    return {"owner": owner, "stakeholders": {"parties": people["parties"], "roles": people["roles"],
-                                             "assignments": people["assignments"]}}
-
-
-def _audit_summary(records: Sequence[DecisionRecord], groups: Mapping[str, List[int]], dispositions: Sequence[str],
-                   image_sha: str, checked: Mapping[str, Any]) -> str:
-    counts = {name: sum(1 for one in dispositions if one == name) for name in _DISPOSITION_PHRASES}
-    witnessed = checked.get("witness") == "witnessed"
-    return (
-        f"{len(records)} call(s) were decided under the signed policy image {image_sha} and recorded as receipts. The "
-        f"run verified under the pinned keys: its root statement is signed, and {checked.get('replayed')} receipt(s) "
-        f"were decided again through the reference kernel with {checked.get('disagree')} differing. {len(groups)} "
-        f"rule(s) decided: {counts['Enforced']} call(s) were refused or held, {counts['Clear']} were allowed, "
-        f"{counts['Tolerated']} were tolerated and {counts['Undetermined']} were not settled. A refusal is a "
-        "Strength, a tolerated call or an allowed one is an Observation, and a call with no recorded outcome is a "
-        "Finding. " + RETENTION_NOT_STATED + " "
-        + (COMPLETENESS_WITNESSED if witnessed else COMPLETENESS_UNWITNESSED)
-    )
-
-
-def export_audit(
-    run_dir: Union[str, Path],
-    records: Sequence[DecisionRecord],
-    bundle: Mapping[str, Any],
-    checked: Mapping[str, Any],
-    people: Mapping[str, Any],
-) -> Dict[str, Any]:
-    """The Gemara `#AuditLog` of one run that verified.
-
-    `records` are the run's own records (`load_run_records`), each verified; `bundle` is the export of those records
-    (`export_records`, with a floor log's records after them when the export holds them); `checked` is what the
-    verification returned (`verify_run`, through `load_run_records(report=...)`); `people` is the checked people file
-    (`read_people`). A record that was not verified, or a run whose root statement is not signed, raises
-    `UnverifiedEvidenceError` and nothing is made.
-
-    The criterion is the signed policy image, by the reference id the Policy uses and with no url. One result is made
-    for each rule that decided in the run, typed by its calls' dispositions (a refusal is a Strength, an allowed or
-    tolerated call an Observation, a call not settled a Finding), and it cites the two logs' entries for the rule and
-    the run's receipts and root statement, each by the digest of the whole file."""
-    directory = Path(run_dir)
-    if not records or not all(rec.verified and rec.image_attested for rec in records) \
-            or checked.get("root_statement") != "signed":
-        raise UnverifiedEvidenceError(NO_UNVERIFIED_AUDIT)
-    parties = _audit_people(people)
-    evaluation, enforcement = bundle["evaluation_log"], bundle["enforcement_log"]
-    actions = enforcement["actions"][:len(records)]
-    images = {rec.image_sha256 for rec in records}
-    if len(images) != 1 or None in images:
-        raise GemaraExportError("a run is decided under one policy image, and this one names " +
-                                (f"{len(images)}" if None not in images else "none"))
-    image_sha = next(iter(images))
-    policy_ref_id, policy_ref = _policy_ref_for(records[0], {image_sha})
-    target = dict(evaluation["target"])
-    when = records[0].timestamp
-    if when is None:
-        raise MissingTimestampError("a verified run is sealed, and this one carries no seal time")
-
-    groups: Dict[str, List[int]] = {}
-    for index, action in enumerate(actions):
-        groups.setdefault(action["method"]["entry-id"], []).append(index)
-    dispositions = [action["disposition"] for action in actions]
-
-    files = {}
-    for key, name in (("receipts", "receipts.jsonl"), ("roots", "receipts.roots.jsonl")):
-        raw = (directory / name).read_bytes()
-        files[key] = (name, "sha256:" + _sha256_hex(raw), len(raw))
-    logs = {}
-    for key, doc in (("evaluation", evaluation), ("enforcement", enforcement)):
-        raw = document_bytes(doc)
-        logs[key] = ("sha256:" + _sha256_hex(raw), len(raw))
-    safe = _safe_id(target["id"])
-    receipts_ref_id, roots_ref_id = f"prismpath-run-receipts-{safe}", f"prismpath-run-root-{safe}"
-    references = {
-        policy_ref_id: policy_ref,
-        evaluation["metadata"]["id"]: {
-            "id": evaluation["metadata"]["id"], "title": f"PrismPath Gemara EvaluationLog ({target['id']})",
-            "version": evaluation["metadata"].get("date", GEMARA_VERSION)},
-        enforcement["metadata"]["id"]: {
-            "id": enforcement["metadata"]["id"], "title": f"PrismPath Gemara EnforcementLog ({target['id']})",
-            "version": enforcement["metadata"].get("date", GEMARA_VERSION)},
-        receipts_ref_id: {
-            "id": receipts_ref_id, "title": f"PrismPath sealed receipts ({target['id']})", "version": CORE_RECEIPT_FORMAT,
-            "description": "The run's receipts.jsonl, as the verified run holds it"},
-        roots_ref_id: {
-            "id": roots_ref_id, "title": f"PrismPath signed root statement ({target['id']})", "version": ROOT_FORMAT,
-            "description": "The run's receipts.roots.jsonl, the root statement the instance key signed"},
-    }
-
-    def item(ident: str, kind: str, ref_id: str, description: str, coordinate: str, digest: str, size: int,
-             entry: Optional[str] = None) -> Dict[str, Any]:
-        source: Dict[str, Any] = {"reference-id": ref_id, "coordinate": coordinate, "digest": digest, "size": size,
-                                  "media-type": "application/json" if coordinate.endswith(".json")
-                                  else "application/x-ndjson"}
-        if entry is not None:
-            source["entry-id"] = entry
-        return {"id": ident, "type": kind, "collected-at": when, "description": description, "source": source}
-
-    results: List[Dict[str, Any]] = []
-    for entry, indexes in groups.items():
-        kinds_here = [dispositions[i] for i in indexes]
-        result_type = ("Finding" if "Undetermined" in kinds_here
-                       else "Observation" if set(kinds_here) & {"Clear", "Tolerated"} else "Strength")
-        said = []
-        for name in _DISPOSITION_PHRASES:
-            here = [i for i in indexes if dispositions[i] == name]
-            if here:
-                said.append(f"receipt {', '.join(str(i) for i in here)}: {_DISPOSITION_PHRASES[name]}")
-        count = len(indexes)
-        slug = _safe_id(entry)
-        results.append({
-            "id": f"result-{slug}",
-            "title": f"{entry} decided {count} call(s)",
-            "type": result_type,
-            "description": f"{entry} of the signed policy image decided {count} call(s) in this run. " + "; ".join(said)
-                           + ".",
-            "criteria-reference": {
-                "reference-id": policy_ref_id,
-                "entries": [{"reference-id": entry, "remarks": f"Method {entry} of the signed policy image"}],
-            },
-            "evidence": [
-                item(f"ev-evaluation-log-{slug}", EVALUATION_LOG_TYPE, evaluation["metadata"]["id"],
-                     f"The whole EvaluationLog; entry {entry} selects the control {entry} and its assessments",
-                     "evaluation-log.json", *logs["evaluation"], entry=entry),
-                item(f"ev-enforcement-log-{slug}", ENFORCEMENT_LOG_TYPE, enforcement["metadata"]["id"],
-                     f"The whole EnforcementLog; entry {entry} selects the actions whose method is {entry}",
-                     "enforcement-log.json", *logs["enforcement"], entry=entry),
-                item("ev-receipts", CORE_RECEIPT_FORMAT, receipts_ref_id,
-                     "The whole receipts.jsonl of the verified run, one receipt per line", files["receipts"][0],
-                     *files["receipts"][1:]),
-                item("ev-root-statement", ROOT_FORMAT, roots_ref_id,
-                     "The whole receipts.roots.jsonl, the signed root statement over the receipts' Merkle tree",
-                     files["roots"][0], *files["roots"][1:]),
-            ],
-        })
-
-    witnessed = checked.get("witness") == "witnessed"
-    metadata: Dict[str, Any] = {
-        "id": f"prismpath-audit-{safe}",
-        "type": AUDIT_LOG_TYPE,
-        "gemara-version": GEMARA_VERSION,
-        "date": when,
-        "description": (
-            f"Gemara AuditLog of the verified PrismPath run {target['id']} ({len(records)} receipt(s)), derived read "
-            "only from the run and the logs exported from it. The author, owner and stakeholders are the people file's. "
-            "The date is the run's seal time. "
-            + ("A witness the reader pinned cosigned the run's root statement." if witnessed
-               else "No witness the reader pinned cosigned the run's root statement.")),
-        "author": dict(people["author"]),
-        "mapping-references": [references[k] for k in sorted(references)],
-    }
-    return {
-        "metadata": metadata,
-        "target": target,
-        "owner": parties["owner"],
-        "stakeholders": parties["stakeholders"],
-        "summary": _audit_summary(records, groups, dispositions, image_sha, checked),
-        "criteria": [{"reference-id": policy_ref_id,
-                      "remarks": f"The signed policy image {image_sha}, whose authority signature the export checked "
-                                 "under the pinned key"}],
-        "results": results,
+        "adherence": gemara_statements.adherence(_policy_methods(policy_doc)),
     }

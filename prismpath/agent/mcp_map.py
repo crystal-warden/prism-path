@@ -31,8 +31,9 @@ is what decides: the filesystem server's `read_file` with `head` or `tail` does 
 
 Other requests the proxy decides (`request_call`). `resources/read`, `resources/subscribe` and
 `resources/unsubscribe` of a `file:` URI with no host (or `localhost`), no query and no fragment read the path it
-names, percent decoded, as `read_file`. Any other URI, and `prompts/get`, `completion/complete` and
-`sampling/createMessage`, whose effect is the server's own, are the `unknown` call.
+names, percent decoded, as `read_file`, unless the decoded path still holds a percent sign. Any other URI, and
+`prompts/get`, `completion/complete` and `sampling/createMessage`, whose effect is the server's own, are the `unknown`
+call. The resource mapping is held by tests and not by the Lean classifier model.
 """
 from __future__ import annotations
 
@@ -131,7 +132,7 @@ def resource_path(uri: Any) -> Optional[str]:
     if "?" in uri or "#" in uri:
         return None
     path = unquote(parts.path, errors="strict")
-    if not path.startswith("/"):
+    if "%" in path or not path.startswith("/"):
         return None
     return _spell(path)
 

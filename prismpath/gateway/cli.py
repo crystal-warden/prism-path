@@ -23,6 +23,10 @@ and no authority key, and takes no release until it holds a ceiling and an actio
 policy and route table are the release its PEP committed, so `serve` refuses `--routes`
 there, `init` refuses to record a policy in it, a grant for it is issued where the authority key is (`grant
 --stream`), and a grant is revoked through the signed revocation list (`prismpath dist revoke`), not `revoke`.
+
+Such a home alone decides a policy that reads `agent` (spec-policy-distribution.md, section 13.3): its release
+carries the owner signed `identity.enrollment` and `identity.binding`, and the secrets the binding names are in
+`<home>/secrets.json`, mode 0600, read at `serve` and again on SIGHUP.
 """
 from __future__ import annotations
 
@@ -134,7 +138,7 @@ def init(home: Path, policy: Optional[str], out=None) -> int:
     checked = onion_home.policy_of("gateway", image)
     if not reading.fields_ok(checked.fields):
         raise onion_home.AgentError(f"{path} defines the fields {checked.fields}, not the gateway reading's "
-                                  f"{sorted(reading.FIELDS)}, with or without {reading.WORKLOAD}")
+                                  f"{sorted(reading.FIELDS)}, with or without {' and '.join(reading.OPTIONAL)}")
     onion_home.make_dir(home)
     keys = {role: onion_home.ensure_key(home, role) for role in onion_home.KEY_ROLES}
     for name, data in ((onion_home.POLICY_FILE, image), (onion_home.ATTESTATION_FILE,
@@ -191,6 +195,8 @@ def serve(args) -> int:
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
+    if hasattr(signal, "SIGHUP"):                  # read the secret store again (spec-policy-distribution.md, 13.3)
+        signal.signal(signal.SIGHUP, lambda *_: _reload(gateway))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     stop.wait()
@@ -198,6 +204,12 @@ def serve(args) -> int:
     server.server_close()
     gateway.seal()
     return 0
+
+
+def _reload(gateway) -> None:
+    failure = gateway.reload_secrets()
+    sys.stderr.write(f"prismpath gateway: {failure}\n" if failure else "prismpath gateway: the secret store was read\n")
+    sys.stderr.flush()
 
 
 def verify(home: Path, as_json: bool, out=None) -> int:
@@ -219,14 +231,20 @@ def verify(home: Path, as_json: bool, out=None) -> int:
                 row.update(receipts=0, verified=True)
             else:
                 result = run.verify(home, seal=summary["seal"] != "diverged")
+                checks = (result["disagree"] == 0 and result["root_statement"] == "signed"
+                          and result["witness"]["status"] != "invalid")
+                # a run this call had to seal is signed over what the journal holds now, so it is never counted as
+                # verified: a record cut before that shows nothing
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],
                            root_statement=result["root_statement"],
-                           routes_sha256=result["bound"]["routes_sha256"],
-                           verified=result["disagree"] == 0 and result["root_statement"] == "signed")
+                           routes_sha256=result["bound"]["routes_sha256"], marks=result["marks"],
+                           witness=result["witness"], sealed_now=result["sealed_now"], refused=not checks,
+                           verified=checks and result["sealed_now"] is None)
         except Exception as exc:   # noqa: BLE001 - one bad run does not stop the others
-            row.update(verified=False, error=onion_home.detail(exc))
+            row.update(verified=False, refused=True, error=onion_home.detail(exc))
         rows.append(row)
     ok = all(r["verified"] for r in rows)
+    code = 1 if any(r.get("refused") for r in rows) else 0 if ok else 2     # 2: nothing refused, a run was sealed now
     if as_json:
         print(json.dumps({"home": str(home), "runs": rows, "verified": ok}, indent=2), file=out)
     else:
@@ -237,10 +255,15 @@ def verify(home: Path, as_json: bool, out=None) -> int:
                 print(f"{r['session']}: no receipts yet", file=out)
             else:
                 print(f"{r['session']}: {r['receipts']} receipts, {r['replayed']} replayed through the reference kernel, "
-                      f"{r['disagree']} disagree, root statement {r['root_statement']}{'' if r['verified'] else ' REFUSED'}; "
-                      f"route table sha256 {', '.join(r['routes_sha256']) or 'not recorded'} (kept on the journal lines, "
-                      f"outside the signed root)", file=out)
-    return 0 if ok else 1
+                      f"{r['disagree']} disagree, root statement {r['root_statement']}{' REFUSED' if r['refused'] else ''}"
+                      + (f"; SEALED NOW, not verified: the run was {r['sealed_now']} and this command signed the "
+                         f"journal as it stands, so a receipt cut before now cannot show" if r.get("sealed_now") else "")
+                      + (f"; witness {r['witness']['status']}" if r["witness"]["status"] != "not pinned" else "")
+                      + f"; route table sha256 {', '.join(r['routes_sha256']) or 'not recorded'} (kept on the journal "
+                      f"lines, " + ("under the signed root through the journal hash" if r["marks"] == "covered"
+                                    else "outside the signed root, the run was sealed before the journal was bound")
+                      + ")", file=out)
+    return code
 
 
 def rules(home: Path, as_json: bool, out=None) -> int:

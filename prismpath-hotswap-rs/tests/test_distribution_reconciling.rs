@@ -29,8 +29,10 @@ use std::sync::Arc;
 struct Switches {
     fail_activate: Rc<Cell<bool>>,
     fail_withdraw: Rc<Cell<bool>>,
+    fail_reset: Rc<Cell<bool>>,
     activations: Rc<Cell<usize>>,
     withdrawals: Rc<Cell<usize>>,
+    resets: Rc<Cell<usize>>,
 }
 
 impl Switches {
@@ -94,6 +96,19 @@ impl Adapter for Flaky {
             return Err(PepError::Refused("the runtime did not withdraw".into()));
         }
         self.host.withdraw_to(fallback, cause)
+    }
+
+    fn reset(
+        &self,
+        fallback: Option<&Release>,
+        cause: &str,
+        floor: Option<&prismpath_hotswap_rs::dist::install::InstallSet>,
+    ) -> Result<(), PepError> {
+        self.switches.resets.set(self.switches.resets.get() + 1);
+        if self.switches.fail_reset.get() {
+            return Err(PepError::Refused("the runtime reset failed".into()));
+        }
+        self.host.reset(fallback, cause, floor)
     }
 }
 
@@ -400,7 +415,8 @@ fn a_held_and_a_running_release_fall_when_freshness_lapses() {
     let mut rig = Rig::anchored("fresh_held", &anchor2_of(&["A"], "C", 3600));
     rig.commit_at(&old(), 1);
     fresh(&mut rig);
-    rig.stage(&ppt(&new(), &at(2)), &new());
+    rig.stage(&ppt(&new(), &Args { expires: NOW + 7200, ..at(2) }), &new());
+    rig.now.set(NOW + 3890);
     rig.switches.set(true, false);
     assert_eq!(read(&rig.pep.commit(STREAM, 2, &h(&new()), 0).unwrap()).state, "reconciling");
     rig.switches.set(false, false);
@@ -410,7 +426,8 @@ fn a_held_and_a_running_release_fall_when_freshness_lapses() {
     let mut rig = Rig::anchored("fresh_held_lapse", &anchor2_of(&["A"], "C", 3600));
     rig.commit_at(&old(), 1);
     fresh(&mut rig);
-    rig.stage(&ppt(&new(), &at(2)), &new());
+    rig.stage(&ppt(&new(), &Args { expires: NOW + 7200, ..at(2) }), &new());
+    rig.now.set(NOW + 3890);
     rig.switches.set(true, false);
     rig.pep.commit(STREAM, 2, &h(&new()), 0).unwrap();
     rig.switches.set(false, false);
@@ -424,7 +441,8 @@ fn a_held_and_a_running_release_fall_when_freshness_lapses() {
     let mut rig = Rig::anchored("fresh_running", &anchor2_of(&["A"], "C", 3600));
     rig.commit_at(&old(), 1);
     fresh(&mut rig);
-    rig.stage(&ppt(&new(), &at(2)), &new());
+    rig.stage(&ppt(&new(), &Args { expires: NOW + 7200, ..at(2) }), &new());
+    rig.now.set(NOW + 3890);
     rig.switches.set(true, true);
     rig.pep.commit(STREAM, 2, &h(&new()), 0).unwrap();
     rig.now.set(NOW + 3901);
@@ -501,6 +519,10 @@ fn case_246_a_held_release_that_falls_while_withdrawn_is_never_installed() {
         }
         rig.commit_at(&old(), 1);
         rig.stage(&ppt(&new(), &at(2)), &new());
+        if matches!(cause, "dist:expired" | "fallback") {
+            // Enter reconciling 10 seconds before EXPIRES so expiry happens inside the 300 second reconcile deadline.
+            rig.now.set(EXPIRES - 10);
+        }
         rig.switches.set(true, false);
         rig.pep.commit(STREAM, 2, &h(&new()), 0).unwrap();
         rig.pep.drain();
@@ -615,6 +637,8 @@ fn case_247_a_running_release_that_will_not_withdraw_is_named_and_held_to_the_te
     rig.commit_at(&old(), 1);
     let later = Args { expires: EXPIRES + 86400, ..at(2) };
     rig.stage(&ppt(&new(), &later), &new());
+    // Enter reconciling 10 seconds before OLD expires so OLD expires inside the 300 second reconcile deadline.
+    rig.now.set(EXPIRES - 10);
     rig.switches.set(true, true);
     let entered = read(&rig.pep.commit(STREAM, 2, &h(&new()), 0).unwrap());
     let named = entry(&entered).unwrap();
@@ -1075,4 +1099,198 @@ fn case_306_a_power_loss_between_a_narrower_ceiling_and_its_lapse_still_lapses_t
             assert_eq!(rig.switches.tries().0, activations, "never installed");
         }
     }
+}
+
+fn floor_with_reconcile(seq: i64, reconcile: Option<i64>, widens: bool, replaces: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let table = installs::bound_floor_table();
+    let args = installs::SetArgs {
+        seq,
+        widens,
+        replaces: if replaces.is_empty() { None } else { Some(prismpath_hotswap_rs::dist::Hex64::try_from(replaces).unwrap()) },
+        purpose: Some(json!({"policy.ppt:0": "safe"})),
+        reconcile,
+        ..installs::SetArgs::default()
+    };
+    installs::floor_set(&table, &args)
+}
+
+#[test]
+fn unset_reconcile_deadline_defaults_to_300_on_heartbeat_and_status() {
+    let mut rig = Rig::new("reconcile_default");
+    assert_eq!(rig.pep.reconcile_deadline(), (300, true));
+    let status = rig.pep.install_status();
+    assert_eq!((status.reconcile, status.reconcile_defaulted), (300, true));
+    let beat = read(&rig.pep.record("beat", None).unwrap());
+    let deadline_ext = state_record::reconcile_deadline_entry(&beat).unwrap().expect("deadline extension");
+    assert_eq!((deadline_ext.seconds, deadline_ext.defaulted), (300, true));
+}
+
+#[test]
+fn set_reconcile_deadline_honoured_longer_refused_without_widening_shorter_applies_at_once() {
+    let mut rig = Rig::installing("reconcile_widening");
+    rig.ceil(&[&old(), &new()], 1);
+    let held_policy = rig.pep.installed.held(prismpath_hotswap_rs::dist::install::SetKind::Floor).unwrap().doc.policy_sha256.as_str().to_string();
+
+    // Shortening from default 300 to 120 applies at once without widening.
+    let shorter = rig.send(&floor_with_reconcile(2, Some(120), false, &held_policy));
+    assert_eq!(shorter.event, "install-applied");
+    assert_eq!(rig.pep.reconcile_deadline(), (120, false));
+    let beat = read(&rig.pep.record("beat", None).unwrap());
+    let ext = state_record::reconcile_deadline_entry(&beat).unwrap().expect("deadline extension");
+    assert_eq!((ext.seconds, ext.defaulted), (120, false));
+
+    // Lengthening from 120 to 240 without widening is refused.
+    let refused = rig.send(&floor_with_reconcile(3, Some(240), false, &held_policy));
+    assert_eq!((refused.event, refused.cause.as_deref()), ("refused", Some("dist:widening-unsigned")));
+    assert_eq!(rig.pep.reconcile_deadline(), (120, false));
+
+    // Removing the short deadline back to default 300 without widening is also refused.
+    let removed_refused = rig.send(&floor_with_reconcile(4, None, false, &held_policy));
+    assert_eq!((removed_refused.event, removed_refused.cause.as_deref()), ("refused", Some("dist:widening-unsigned")));
+    assert_eq!(rig.pep.reconcile_deadline(), (120, false));
+
+    // Lengthening with widening succeeds.
+    let widened = rig.send(&floor_with_reconcile(5, Some(240), true, &held_policy));
+    assert_eq!(widened.event, "install-widened");
+    assert_eq!(rig.pep.reconcile_deadline(), (240, false));
+}
+
+#[test]
+fn reconcile_deadline_survives_restart_and_ignores_high_epoch() {
+    let mut rig = Rig::installing("reconcile_restart");
+    rig.ceil(&[&old(), &new()], 1);
+    let held_policy = rig.pep.installed.held(prismpath_hotswap_rs::dist::install::SetKind::Floor).unwrap().doc.policy_sha256.as_str().to_string();
+    assert_eq!(rig.send(&floor_with_reconcile(2, Some(120), false, &held_policy)).event, "install-applied");
+    rig.commit_at(&old(), 1);
+    rig.stage(&ppt(&new(), &at(2)), &new());
+    rig.switches.set(true, true);
+    assert_eq!(read(&rig.pep.commit(STREAM, 2, &h(&new()), 0).unwrap()).event, "reconciling");
+
+    // Restart midway and take a high controller epoch statement.
+    rig.now.set(NOW + 60);
+    rig.reopen();
+    assert_eq!(rig.pep.state(), "reconciling");
+    let statement = signed_by("C", Said { epoch: 999_999, ..Said::default() });
+    assert!(rig.pep.take_statement(&statement).unwrap());
+
+    // One second before deadline: still reconciling.
+    rig.now.set(NOW + 119);
+    assert!(rig.pep.tick().unwrap().is_none());
+    assert_eq!(rig.pep.state(), "reconciling");
+
+    // At the exact deadline: lapses with reconcile timeout and enters contained (status 4).
+    rig.now.set(NOW + 120);
+    let outcome = read(&rig.pep.tick().unwrap().expect("deadline record"));
+    assert_eq!((outcome.event, outcome.cause.as_deref(), outcome.state), ("lapsed", Some("dist:reconcile-timeout"), "contained"));
+    assert_eq!(outcome.status().unwrap() & 0x0F, 4);
+}
+
+#[test]
+fn failed_reset_retries_with_unable_notices_naming_running_release_then_enters_contained() {
+    let mut rig = Rig::installing("reconcile_reset_retry");
+    rig.ceil(&[&old(), &new()], 1);
+    let held_policy = rig.pep.installed.held(prismpath_hotswap_rs::dist::install::SetKind::Floor).unwrap().doc.policy_sha256.as_str().to_string();
+    assert_eq!(rig.send(&floor_with_reconcile(2, Some(60), false, &held_policy)).event, "install-applied");
+    rig.commit_at(&old(), 1);
+    rig.stage(&ppt(&new(), &at(2)), &new());
+    rig.switches.set(true, true);
+    rig.switches.fail_reset.set(true);
+    assert_eq!(read(&rig.pep.commit(STREAM, 2, &h(&new()), 0).unwrap()).event, "reconciling");
+
+    // First tick at deadline: reset fails -> floor-unable notice, status 3, running release 1 still named, fail closed.
+    rig.now.set(NOW + 60);
+    let first = read(&rig.pep.tick().unwrap().expect("first unable notice"));
+    assert_eq!((first.event, first.cause.as_deref(), first.state), ("floor-unable", Some("dist:floor-unable"), "reconciling"));
+    let running_first = entry(&first).unwrap();
+    assert_eq!(running(&running_first), Some((prefix(&old()), 1)));
+    let decided = rig.pep.decide(|| "never").unwrap();
+    assert_eq!((decided.decision, decided.cause), (None, Some("dist:reconciling")));
+
+    // Second tick: reset fails again -> second unable notice naming running release 1.
+    rig.now.set(NOW + 120);
+    let second = read(&rig.pep.tick().unwrap().expect("second unable notice"));
+    assert_eq!((second.event, second.cause.as_deref(), second.state), ("floor-unable", Some("dist:floor-unable"), "reconciling"));
+    assert_eq!(state_record::install_entry(&second).unwrap().unwrap().unable, 2);
+
+    // Third tick: reset succeeds -> contained status 4, audit events carry runtime errors.
+    rig.switches.fail_reset.set(false);
+    rig.now.set(NOW + 180);
+    let contained = read(&rig.pep.tick().unwrap().expect("contained record"));
+    assert_eq!((contained.event, contained.cause.as_deref(), contained.state), ("lapsed", Some("dist:reconcile-timeout"), "contained"));
+    assert_eq!(contained.status().unwrap() & 0x0F, 4);
+    assert!(entry(&contained).is_none());
+
+    let events = rig.pep.audit.events();
+    let timeout_ev = events.iter().find(|ev| ev["action"] == "reconcile-timeout").expect("reconcile-timeout audit");
+    let contained_ev = events.iter().find(|ev| ev["action"] == "contained").expect("contained audit");
+    let timeout_errors = timeout_ev["data"]["errors"].as_array().unwrap();
+    let contained_errors = contained_ev["data"]["errors"].as_array().unwrap();
+    assert!(!timeout_errors.is_empty());
+    assert!(contained_errors.iter().any(|item| item.as_str().unwrap_or("").contains("reset failed")));
+}
+
+#[test]
+fn contained_decides_by_fallback_survives_restart_and_leaves_only_by_widened_commit_or_provisioning() {
+    let mut rig = Rig::installing("reconcile_contained_exits");
+    rig.ceil(&[&old(), &new(), &newer()], 1);
+    let held_policy = rig.pep.installed.held(prismpath_hotswap_rs::dist::install::SetKind::Floor).unwrap().doc.policy_sha256.as_str().to_string();
+    assert_eq!(rig.send(&floor_with_reconcile(2, Some(30), false, &held_policy)).event, "install-applied");
+    assert_eq!(rig.send(&installs::fallback_set(&newer(), &installs::seq(1))).event, "install-widened");
+    rig.commit_at(&old(), 1);
+    rig.commit_at(&new(), 2);
+
+    rig.switches.set(true, true);
+    assert_eq!(read(&rig.pep.lapse("dist:expired").unwrap()).event, "reconciling");
+    rig.now.set(NOW + 30);
+    let entered = read(&rig.pep.tick().unwrap().expect("contained fallback record"));
+    assert_eq!((entered.event, entered.cause.as_deref(), entered.state), ("fallback", Some("dist:reconcile-timeout"), "contained"));
+    assert!(entered.fallback);
+    // a dev hatches build also sets DEV_BUILD_BIT on every status, which this test does not judge
+    assert_eq!(entered.status().unwrap() & !state_record::DEV_BUILD_BIT, 4 | state_record::FALLBACK_BIT);
+
+    // Decides under fallback policy and survives restart.
+    let decided = rig.pep.decide(|| "fallback-ok").unwrap();
+    assert_eq!((decided.decision, decided.basis), (Some("fallback-ok"), Some("fallback")));
+    rig.switches.set(false, false);
+    rig.reopen();
+    assert_eq!(rig.pep.state(), "contained");
+    let after_restart = rig.pep.decide(|| "fallback-restarted").unwrap();
+    assert_eq!((after_restart.decision, after_restart.basis), (Some("fallback-restarted"), Some("fallback")));
+
+    // Rollback is refused while contained.
+    let rolled = read(&rig.pep.rollback().unwrap());
+    assert_eq!((rolled.event, rolled.cause.as_deref(), rig.pep.state()), ("refused", Some("dist:reconcile-timeout"), "contained"));
+
+    // Commit without widening from empty is refused.
+    let unwidened_args = Args { widens: false, replaces: Some(h(&new())), ..at(3) };
+    let refused_stage = read(&rig.pep.stage(&ppt(&old(), &unwidened_args), &old()).unwrap());
+    assert_eq!((refused_stage.event, refused_stage.cause.as_deref()), ("refused", Some("dist:widening-unsigned")));
+    assert_eq!(rig.pep.state(), "contained");
+
+    // Commit with non-empty `from` widening statement is refused.
+    let w_args = Args { widens: true, ..at(4) };
+    let sealed_release = ppt(&old(), &w_args);
+    let (sealed_statement, statement_body) = statement_of(&sealed_release, &[h(&new())]);
+    rig.pep.stage(&sealed_statement, &statement_body).unwrap();
+    let refused_from = read(&rig.pep.stage(&sealed_release, &old()).unwrap());
+    assert_eq!((refused_from.event, refused_from.cause.as_deref()), ("refused", Some("dist:widening-unsigned")));
+    assert_eq!(rig.pep.state(), "contained");
+
+    // Way 1 out: commit widened from empty succeeds and leaves contained.
+    rig.stage_covered(&old(), 5);
+    let committed = read(&rig.pep.commit(STREAM, 5, &h(&old()), 0).unwrap());
+    assert_eq!((committed.event, committed.state), ("committed", "active"));
+    assert_eq!(rig.pep.state(), "active");
+
+    // Way 2 out: provisioning leaves contained.
+    rig.switches.set(true, true);
+    rig.pep.lapse("dist:expired").unwrap();
+    rig.now.set(NOW + 60);
+    assert_eq!(read(&rig.pep.tick().unwrap().expect("contained again")).state, "contained");
+    rig.switches.set(false, false);
+    let anchor = installs::anchor2(&installs::INSTALL_KEYS, 2, &[], 0);
+    let fp = rig.pep.provision(&anchor).unwrap();
+    let provisioned = read(&rig.pep.confirm(&fp).unwrap());
+    assert_eq!((provisioned.event, provisioned.state), ("provisioned", "no-policy"));
+    assert_eq!(rig.pep.state(), "no-policy");
 }

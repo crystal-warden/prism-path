@@ -213,8 +213,9 @@ static void print_decision(const pp_decision *d) {
     print_hex16(d->has_policy ? d->policy_sha256 : NULL);
     printf(" %u %u ", d->would, d->would_cause);
     print_hex16(d->has_would_policy ? d->would_policy : NULL);
-    printf(" %d %d %d %lld %u %d %d %d\n", d->override, d->counted, d->rule, d->window, d->count, d->rate_escalated,
-           d->decided_rule, d->would_rule);
+    printf(" %d %d %d %lld %u %d %d %d %u %u %d\n", d->override, d->counted, d->rule, d->window, d->count,
+           d->rate_escalated, d->decided_rule, d->would_rule, d->floor_unable, d->floor_unable_purpose,
+           d->floor_unable_rule);
 }
 
 /* One machine script, read from stdin up to its "done". Beyond the steps above:
@@ -404,6 +405,20 @@ static int machine(const char *args, pp_trust *anchor) {
             pp_decision d;
             pp_pep_ask(&pep, regs, n, given, now, &d);
             print_decision(&d);
+        } else if (strcmp(word, "outbox") == 0) {
+            print_records(&pep);
+        } else if (strcmp(word, "floor_flag") == 0) {
+            printf("floor_flag %d %u\n", pep.floor_unable_flag, pep.d.floor_unable);
+        } else if (strcmp(word, "ceiling_event") == 0) {
+            if (!pep.has_ceiling_event) printf("ceiling_event 0\n");
+            else {
+                printf("ceiling_event 1 %u %u %lld ", pep.last_ceiling_event.trigger, pep.last_ceiling_event.subject,
+                       pep.last_ceiling_event.seq);
+                for (int k = 0; k < 32; k++) printf("%02x", pep.last_ceiling_event.ceiling_set_id[k]);
+                printf(" ");
+                for (int k = 0; k < 32; k++) printf("%02x", pep.last_ceiling_event.witness_body_sha256[k]);
+                printf("\n");
+            }
         } else if (strcmp(word, "escalated") == 0) {
             static uint8_t request[PP_REQUEST_MAX + 1];
             uint8_t receipt[32];
