@@ -52,9 +52,9 @@ def _fault(pep, step, monkeypatch):
                                 if str(path).endswith(suffix) and "/dist/" not in str(path) else real_write(path, data))
 
 
-def _one_policy(point, expect_seq):
+def _one_policy(enforcement_point, expect_seq):
     """The restarted PEP and its host hold one release, the expected one, and nothing else is active."""
-    pep = point.open()
+    pep = enforcement_point.open()
     old, new = _dist.image(5), _dist.image(7)
     assert pep.state() == "active" and pep.active.seq == expect_seq
     body = {1: old, 2: new}[expect_seq]
@@ -70,20 +70,20 @@ def test_case_051_a_commit_killed_at_each_step_leaves_one_policy(tmp_path, monke
     """case_051: C4. Killed before the active record flips, the old release is active after a restart and the
     commit can be made again. Killed after, the new release is active, and the host's own record follows
     the PEP's, whatever step of its own install died."""
-    point = _dist.HostPep(tmp_path, store=MemoryStore() if store == "memory" else None)
+    enforcement_point = _dist.HostPep(tmp_path, store=MemoryStore() if store == "memory" else None)
     old, new = _dist.image(5), _dist.image(7)
-    point.commit(old, seq=1)
-    point.stage(new, 2)
-    _fault(point.pep, step, monkeypatch)
+    enforcement_point.commit(old, seq=1)
+    enforcement_point.stage(new, 2)
+    _fault(enforcement_point.pep, step, monkeypatch)
     with pytest.raises(Died):
-        point.pep.commit(_dist.STREAM, 2, canon.sha256_hex(new))
+        enforcement_point.pep.commit(_dist.STREAM, 2, canon.sha256_hex(new))
     monkeypatch.undo()
-    pep = _one_policy(point, 1 if step in BEFORE_FLIP else 2)
+    pep = _one_policy(enforcement_point, 1 if step in BEFORE_FLIP else 2)
     if step in BEFORE_FLIP:
         assert pep.staged is not None and pep.staged.seq == 2
-        record = state_record.read(pep.commit(_dist.STREAM, 2, canon.sha256_hex(new)), point.key.public_raw)
+        record = state_record.read(pep.commit(_dist.STREAM, 2, canon.sha256_hex(new)), enforcement_point.key.public_raw)
         assert record.event == "committed" and record.active_seq == 2
-        point.pep = pep
-        _one_policy(point, 2)
+        enforcement_point.pep = pep
+        _one_policy(enforcement_point, 2)
     events = [event["action"] for event in pep.audit.events]
     assert events.count("commit_incomplete") == (1 if step in BEFORE_FLIP - {"intent"} else 0)   # the intent was written

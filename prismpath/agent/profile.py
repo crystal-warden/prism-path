@@ -84,17 +84,18 @@ AGENT_DOMAIN = ReadingDomain(
         "proc_class": ("none", "single", "tree", "unknown"),
         "zone_reach": ("none", "protected", "unknown"),
         "zone_contract": ("none", "breaks", "unknown"),
+        "zone_hold": ("none", "linked"),
         "session_protected_changes": ("none", "some"),
         "session_shell_runs": ("none", "few", "many"),
     },
     # What the classifier never produces: a `net_dest` other than none only for a `connect`, a `proc_class` other than
-    # none only for a `run_command`, a `zone_reach` or `zone_contract` other than none only for a file tool or a
-    # `run_command`. A group of values is skipped only when it holds no empty value and its gate group holds none of
+    # none only for a `run_command`, a `zone_reach` or `zone_contract` other than none only for a file tool, a
+    # `run_command` or `git`. A group of values is skipped only when it holds no empty value and its gate group holds none of
     # the gate values, so a policy whose rules cannot tell the gate values apart is still walked whole. Without this
     # the four fields multiply the walk by their classes.
     unproduced=(("net_dest", "none", "tool", ("connect",)), ("proc_class", "none", "tool", ("run_command",)),
-                ("zone_reach", "none", "tool", ("write_file", "delete_path", "run_command")),
-                ("zone_contract", "none", "tool", ("write_file", "delete_path", "run_command"))),
+                ("zone_reach", "none", "tool", ("write_file", "delete_path", "run_command", "git")),
+                ("zone_contract", "none", "tool", ("write_file", "delete_path", "run_command", "git"))),
     name_field="zone_name",
     name_max=512,
     defaults={"session_protected_changes": "some", "session_shell_runs": "many"},
@@ -102,12 +103,12 @@ AGENT_DOMAIN = ReadingDomain(
 KNOWN_CATEGORIES = AGENT_DOMAIN.categories
 
 
-def agent_domain(points=()) -> ReadingDomain:
+def agent_domain(information_points=()) -> ReadingDomain:
     """The agent's reading domain with the evidence fields of the information points named: the classifier's fields,
-    and the fields each point declares (`prismpath.information.catalog`), a category with its values and every one with
-    its restrictive value as the default a reading that lacks it is given. With no point it is `AGENT_DOMAIN` itself.
-    ValueError for a name that is no point."""
-    names = tuple(points)
+    and the fields each information point declares (`prismpath.information.catalog`), a category with its values and every one with
+    its restrictive value as the default a reading that lacks it is given. With no information point it is `AGENT_DOMAIN` itself.
+    ValueError for a name that is no information point."""
+    names = tuple(information_points)
     if not names:
         return AGENT_DOMAIN
     from dataclasses import replace
@@ -195,13 +196,13 @@ _names_read = _kernel_domain.names_read
 
 
 def zone_name_ok(name: Any) -> bool:
-    """A value the zone point can read as one `agent.zones` name: 1 to 512 characters and no path."""
+    """A value the zone information point can read as one `agent.zones` name: 1 to 512 characters and no path."""
     return _kernel_domain.name_ok(name, AGENT_DOMAIN)
 
 
 def zone_name_problem(when) -> bool:
     """AF1 (spec-policy-distribution.md, 21.2): a rule tests `zone_name` other than for equality with one name the
-    zone point can read, as a conjunct of the whole rule. Such a rule is `policy:out-of-domain`."""
+    zone information point can read, as a conjunct of the whole rule. Such a rule is `policy:out-of-domain`."""
     return _kernel_domain.name_problem(when, AGENT_DOMAIN)
 
 
@@ -223,9 +224,9 @@ def reading_outside_domain(fields, reading) -> Optional[str]:
     return _kernel_domain.reading_outside_domain(fields, reading, AGENT_DOMAIN)
 
 
-def outside_domain(doc, points=()) -> Optional[str]:
-    """`kernel.domain.outside_domain` over the agent's domain, with the evidence fields of the points named."""
-    return _kernel_domain.outside_domain(doc, agent_domain(points))
+def outside_domain(doc, information_points=()) -> Optional[str]:
+    """`kernel.domain.outside_domain` over the agent's domain, with the evidence fields of the information points named."""
+    return _kernel_domain.outside_domain(doc, agent_domain(information_points))
 
 
 

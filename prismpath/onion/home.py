@@ -484,6 +484,181 @@ clock = _time.time                                 # the home's clock, Unix seco
 
 SPOOL = "recent.jsonl"
 SPOOL_KEEP = 64                                    # H5: a record carries at most the last 64 decisions
+FLOOR_SPOOL = "floor-answers.jsonl"
+FLOOR_UNABLE_SPOOL = "floor-unable.jsonl"
+FLOOR_LOCK = "floor.lock"
+FLOOR_RECEIPTS = "floor-receipts.jsonl"
+
+
+class FloorSaveError(OSError):
+    """Raised when saving floor rate or spool state fails, carrying the requester unable notice."""
+
+    def __init__(self, cause_error: OSError, floor_unable: Optional[Dict[str, Any]] = None):
+        super().__init__(cause_error.errno, cause_error.strerror)
+        self.floor_unable = floor_unable
+
+
+def _install_dir(home) -> str:
+    return os.path.join(str(home), "dist", "install")
+
+
+def floor_receipts(home):
+    """Action floor receipts of the home, chained and sealed by the evidence layer."""
+    from prismpath.ledgers.floor_log import FloorLog
+    return FloorLog(os.path.join(_install_dir(home), FLOOR_RECEIPTS))
+
+
+def held_floor(home, kind: str = "agent"):
+    """Action floor held by the home PEP and its install state, or (None, installed) when absent or unbound."""
+    from prismpath.distribution import install
+    installed = install.load_installed(os.path.join(str(home), "dist"), kind)
+    if installed.record is None or installed.record_lost or not installed.ceiling_bound:
+        return None, installed
+    return installed.held(install.FLOOR), installed
+
+
+def record_floor_unable(home, kind: str, rule: Optional[str], reason: str, purpose: Optional[str],
+                        now: int) -> Dict[str, Any]:
+    """Log an unable matched action floor rule locally and spool it for the PEP state record."""
+    from prismpath.distribution import floor as floors
+    from prismpath.kernel import canon2
+    floors.log_unable_warning(kind, reason, purpose)
+    entry = {"rule": rule or "", "reason": reason, "purpose": purpose, "time": now}
+    try:
+        os.makedirs(_install_dir(home), exist_ok=True)
+        with open(os.path.join(_install_dir(home), FLOOR_UNABLE_SPOOL), "ab") as handle:
+            handle.write(canon2.dumps(entry) + b"\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError:
+        pass
+    return floors.requester_notice(reason, purpose)
+
+
+def take_floor_counts(home) -> Tuple[int, int]:
+    """Return (answers, overrides) spooled by the home deciders and empty the spool."""
+    from prismpath.kernel import canon2
+    path = os.path.join(_install_dir(home), FLOOR_SPOOL)
+    taking = path + ".taking"
+    try:
+        os.replace(path, taking)
+        lines = Path(taking).read_bytes().splitlines()
+        os.unlink(taking)
+    except OSError:
+        return 0, 0
+    answers = overrides = 0
+    for line in lines:
+        try:
+            answers += 1
+            overrides += 1 if canon2.loads(line).get("override") else 0
+        except Exception:  # noqa: BLE001 - a torn line still counts as an answer and override, the safer side
+            overrides += 1
+    return answers, overrides
+
+
+def take_floor_unable(home) -> list:
+    """Return unable floor events spooled by the home deciders, oldest first, and empty the spool."""
+    from prismpath.kernel import canon2
+    path = os.path.join(_install_dir(home), FLOOR_UNABLE_SPOOL)
+    taking = path + ".taking"
+    try:
+        os.replace(path, taking)
+        lines = Path(taking).read_bytes().splitlines()
+        os.unlink(taking)
+    except OSError:
+        return []
+    events = []
+    for line in lines:
+        try:
+            entry = canon2.loads(line)
+            if isinstance(entry, dict):
+                events.append(entry)
+        except Exception:  # noqa: BLE001 - a torn spool line still counts as an unable event
+            events.append({"rule": "", "reason": "save_failed", "purpose": None})
+    return events
+
+
+def ask_home_floor(home, request: Mapping[str, Any], *, kind: str = "agent", now: Optional[int] = None,
+                   session: Optional[str] = None, tool: Optional[str] = None,
+                   report_unable: bool = False) -> Optional[dict]:
+    """Ask the distributed home action floor before the release in every state."""
+    if not is_distributed(home):
+        return None
+    from prismpath.distribution import floor as floors, kinds as dist_kinds
+    from prismpath.distribution.kinds import Refused
+    from prismpath.distribution.pep import read_committed_release
+    from prismpath.kernel import canon2, causes
+    held, installed = held_floor(home, kind)
+    if held is None:
+        return None
+    ceiling = installed.ceiling
+    names = tuple(dist_kinds.read_zones(ceiling.bodies["agent.zones"])["protected"]) \
+        if ceiling is not None and "agent.zones" in ceiling.bodies else ()
+    meta = next(iter(held.envelopes.values())).meta if held.envelopes else {}
+    now = int(clock() if now is None else now)
+    answer = floors.ask(kind, held.bodies, request, floor=True, ceiling_names=names)
+    if answer.outcome not in (floors.ALLOW, floors.ESCALATE):
+        if answer.unable_reason is not None:
+            purpose = floors.rule_purpose(meta, answer.rule)
+            notice = record_floor_unable(home, kind, answer.rule, answer.unable_reason, purpose, now)
+            if report_unable:
+                return {"decision": "unable", "cause": floors.UNABLE, "code": causes.code(floors.UNABLE),
+                        "floor_unable": notice}
+        return None
+    try:
+        release = read_committed_release(str(home), kind, now)
+        would, would_policy = floors.ask(kind, release.bodies, request), release.policy_sha256
+    except Refused:
+        would, would_policy = floors.SILENT, None
+    override = would.outcome != floors.ALLOW
+    purpose = floors.rule_purpose(meta, answer.rule)
+    import fcntl
+    os.makedirs(_install_dir(home), exist_ok=True)
+    with open(os.path.join(_install_dir(home), FLOOR_LOCK), "a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        book = floors.Book.load((os.path.join(installed.dir, "rates.json"), os.path.join(installed.copy, "rates.json")))
+        outcome, cause, counted = answer.outcome, answer.cause, None
+        if outcome == floors.ALLOW and override and meta.get("rate") is not None:
+            counted = book.count(answer.rule, meta["rate"], now)
+            if counted is None:
+                if answer.allow_only or not dist_kinds.floor_form(kind).escalates:
+                    notice = record_floor_unable(home, kind, answer.rule, floors.UNABLE_RATE_SPENT, purpose, now)
+                    if report_unable:
+                        return {"decision": "unable", "cause": floors.UNABLE, "code": causes.code(floors.UNABLE),
+                                "floor_unable": notice}
+                    return None
+                outcome, cause = floors.ESCALATE, floors.RATE
+        if outcome == floors.ALLOW:
+            cause = floors.ALLOWED
+        doc = {"basis": "floor", "cause": cause, "outcome": outcome, "policy_sha256": held.policy_sha256,
+               "would": would.document(would_policy), "zone": answer.zone, "time": now, "session": session,
+               "tool": tool, "rule": answer.rule, "host": request.get("host")}
+        if purpose is not None:
+            doc["purpose"] = purpose
+        if counted is not None:
+            doc.update(window=counted[0], count=counted[1])
+        log = floor_receipts(home)
+        data, digest = log.append(doc, floors.receipt)
+        try:
+            if counted is not None:
+                book.save()
+            if outcome == floors.ESCALATE:
+                book.escalated(digest, held.policy_sha256, now, rule=answer.rule)
+            with open(os.path.join(_install_dir(home), FLOOR_SPOOL), "ab") as handle:
+                handle.write(canon2.dumps({"override": override}) + b"\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+        except OSError as error:
+            notice = record_floor_unable(home, kind, answer.rule, floors.UNABLE_SAVE_FAILED, purpose, now)
+            log.append({"basis": "floor", "outcome": "refuse", "void": digest, "time": now, "session": session},
+                       floors.receipt)
+            raise FloorSaveError(error, notice) from error
+    return {"decision": outcome, "cause": cause, "basis": "floor", "policy_sha256": held.policy_sha256,
+            "would": would.document(would_policy), "zone": answer.zone, "override": override, "receipt": data,
+            "receipt_sha256": digest,
+            **({"purpose": purpose} if purpose is not None else {}),
+            **({"rule": answer.rule, "window": counted[0], "count": counted[1]}
+               if counted is not None else {})}
 
 
 def note(home, reading: Mapping[str, Any]) -> None:

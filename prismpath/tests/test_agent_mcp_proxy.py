@@ -156,6 +156,25 @@ def test_an_escalated_call_never_reaches_the_server(client):
     assert client.calls() == []
 
 
+def test_an_escalation_the_proxy_held_names_the_proxy_and_exports_as_enforced(tmp_path):
+    from prismpath.exports import gemara
+    from prismpath.kernel import canon2
+    home = make_home(tmp_path / "agenthome")
+    c = Client(tmp_path, home=home, keys=home)
+    try:
+        c.call("p", "git", {"subcommand": "push", "args": ["origin", "main"]})
+        assert c.close() == 0
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+    run_dir = c.run().dir
+    line = canon2.loads((run_dir / "journal.jsonl").read_bytes().split(b"\n")[0])
+    assert line["enforcement_point"] == "mcp-proxy"
+    action = gemara.export_run(run_dir, keys=home)["enforcement_log"]["actions"][0]
+    assert action["disposition"] == "Enforced"
+    assert "held at the PrismPath MCP proxy" in action["message"]
+
+
 def test_a_proxy_answer_carries_result_type_in_the_2026_era(client):
     meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}
     answer = client.call(1, "read_file", {"path": "/etc/passwd"}, meta=meta)
@@ -465,3 +484,58 @@ def test_the_mapping(params, call):
 def test_a_classifier_name_with_another_schema_reads_as_unknown(tmp_path):
     call = mcp_map.classifier_call({"name": "read_file", "arguments": {"path": "a", "head": 2}}, str(tmp_path))
     assert classifier.classify(call, classifier.Config.for_workspace(tmp_path))["tool"] == "unknown"
+
+
+def test_a_resource_uri_whose_decoded_path_still_holds_a_percent_sign_is_refused(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    double_encoded = (
+        f"file://{ws}/%252e%252e/secret",
+        f"file://{ws}/a%252fb",
+        f"file://{ws}/100%25.txt",
+        f"file://{ws}/raw%percent.txt",
+    )
+    for uri in double_encoded:
+        assert mcp_map.resource_path(uri) is None, uri
+        assert mcp_map.request_call("resources/read", {"uri": uri}, str(ws)) == {"tool": "unknown", "args": {}}, uri
+    assert mcp_map.resource_path(f"file://{ws}/hello%20world.txt") == f"{ws}/hello world.txt"
+
+    strict_client = Client(tmp_path / "strict_run", policy=RULES)
+    try:
+        for ident, uri in enumerate((
+            f"file://{strict_client.workspace}/%252e%252e/secret",
+            f"file://{strict_client.workspace}/a%252fb",
+        ), 1):
+            strict_client.send({"jsonrpc": "2.0", "id": ident, "method": "resources/read", "params": {"uri": uri}})
+            answer = strict_client.recv()
+            assert answer["error"]["code"] == mcp_proxy.REFUSED, answer
+            assert "agent:unclassifiable (104)" in answer["error"]["message"], answer
+        strict_client.send({"jsonrpc": "2.0", "id": 3, "method": "resources/subscribe",
+                            "params": {"uri": f"file://{strict_client.workspace}/%252e%252e/secret"}})
+        sub_answer = strict_client.recv()
+        assert sub_answer["error"]["code"] == mcp_proxy.REFUSED
+        assert "agent:unclassifiable (104)" in sub_answer["error"]["message"]
+        strict_client.send({"jsonrpc": "2.0", "id": 4, "method": "resources/read",
+                            "params": {"uri": f"file://{strict_client.workspace}/hello%20world.txt"}})
+        allowed = strict_client.recv()
+        assert allowed["error"]["code"] == -32601     # reached the fake server, which has no resources
+    finally:
+        strict_client.close()
+    reached = [json.loads(line) for line in (strict_client.log / "received.bin").read_bytes().splitlines()]
+    assert [m["id"] for m in reached] == [4]
+    assert strict_client.run().snapshot()[0] == 4
+
+    default_policy = policymod.starter_path("default")
+    default_client = Client(tmp_path / "default_run", policy=default_policy)
+    try:
+        default_client.send({"jsonrpc": "2.0", "id": 1, "method": "resources/read",
+                             "params": {"uri": f"file://{default_client.workspace}/%252e%252e/secret"}})
+        held = default_client.recv()
+        assert held["error"]["code"] == mcp_proxy.REFUSED
+        assert "agent:unreadable-asked (124)" in held["error"]["message"]
+    finally:
+        default_client.close()
+    assert not (default_client.log / "received.bin").exists()

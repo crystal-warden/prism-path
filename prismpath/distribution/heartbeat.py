@@ -34,7 +34,7 @@ def facet(image: bytes):
         from prismpath.distribution import kinds
         from prismpath.kernel.decision import Policy
         from prismpath.telemetry.spiral_groups import GroupedFacet
-        policy = Policy(bytes(image), kinds.reading_domain("agent"))       # the agent kind's domain for every kind (Q4)
+        policy = Policy(bytes(image), kinds.reading_domain())       # the fallback kind's domain for every kind (Q4)
         codec = _FACETS[key] = GroupedFacet(policy.graph, policy.flow)
     return codec
 

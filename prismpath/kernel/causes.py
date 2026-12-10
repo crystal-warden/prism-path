@@ -12,6 +12,9 @@ The registry is APPEND ONLY: codes are never renumbered or reused, names never c
 shipped (the frozen-value test pins every pair). Bands group codes by cause class for human
 legibility; the class, not the band arithmetic, is the semantic axis. This module is pure
 data + lookups — no behavior anywhere else changes by importing it.
+
+A branch takes its cause number at merge: it appends the next free number after main's last one when it lands, and a test
+fails a branch that holds a number main registered under another name.
 """
 from __future__ import annotations
 
@@ -216,13 +219,25 @@ REGISTRY: Tuple[Tuple[int, str, str, str], ...] = (
     (168, "dist:answer-unbound",         "authority", "an operator's signed answer that names no open escalation of this enforcement point, or one already answered"),
     (169, "dist:reconciling",            "state",     "a decision the action floor and the fallback policy leave, a commit or a rollback asked of an enforcement point whose runtime may not run what it holds, after the runtime step of a commit, a rollback, a lapse, an install set or a start failed; marked in every state record while it lasts and filed by the controller"),
     (170, "dist:save-failed",            "state",     "a step refused because a write the enforcement point makes before it acts did not take, which is an action floor override or an operator's answer allow whose count or answered mark did not save, the override not allowed and the escalation left open, and in the C core also an install set, a staged install statement or install change statement, an install trust statement, a revocation, a rotation, a controller statement, a time floor, a commit, a rollback or an abort; a C enforcement point locked by such a write answers it until a restart"),
+    (171, "dist:floor-unable",           "state",     "a matched action floor rule that could not answer because an independent field was absent or stale, its rate was spent with no escalation, its save failed, zone_reach was unknown, the runtime did not hold the action floor, or its escalation closed unanswered, and the controller finding for it"),
+    (172, "dist:reconcile-timeout",      "state",     "a reconciling enforcement point passed its reconcile deadline, lapsed its held release and ran its kind's reset into contained, and the controller finding while status 4 lasts"),
     (173, "dist:bounds-missing",         "state",     "a release refused at staging, at commit or at a rollback because the enforcement point does not hold both an installed action floor and an installed ceiling, or only a ceiling where its layout labels no command field, a fallback policy refused because it holds no ceiling, and the cause its heartbeat carries until it has held both; a policy cannot be checked as inside its bounds without both"),
     (174, "agent:zone-contract-asked",   "routing",   "an agent call that would change a file and would break a contract statement the owner signed in the zone file beside the protected names and Context Cloud found to hold (zone_contract breaks), or whose effect on one the zone information point cannot read (zone_contract unknown), with none of the earlier refusals holding, under every starter policy; escalated and not run"),
+    # -- the owner's protected files held read only for every shell command (prismpath/agent/zone_hold.py): a protected
+    # file that is a symbolic link, goes through a linked directory or has another hard link cannot be held by its path,
+    # so a shell command run while one is there waits for the person instead of running without that hold.
+    (175, "agent:zone-link-asked",       "routing",   "an agent shell command run while a file the owner's zone protects is a symbolic link, goes through a linked directory or has another hard link, so the per call sandbox cannot hold it read only by its path; escalated and not run, and run with the other protected files held if the person approves"),
 )
+
+DIST_RECONCILE_TIMEOUT = 172
 
 CODES: Dict[int, Tuple[str, str, str]] = {cause_code: (canonical_name, class_name, description)
                                           for cause_code, canonical_name, class_name, description in REGISTRY}
 NAMES: Dict[str, int] = {canonical_name: cause_code for cause_code, canonical_name, _k, _d in REGISTRY}
+
+# The name a shell command run while a protected file is a link carries, for a reader that compares the cause of a
+# decision by name (prismpath/agent/zone_hold.py) and so need not spell it.
+ZONE_LINK_ASKED = CODES[175][0]
 
 # The engine's stop vocabulary (engine.py `stopped`), mapped onto the registry. 'terminal'
 # and 'waiting' are clean outcomes and deliberately have no cause code.
@@ -256,9 +271,26 @@ def cause_class(code_or_name) -> Optional[str]:
 
 def registry_sha256() -> str:
     """A stable hash over (code, name, class) triples — the frozen-value anchor the tests pin.
-    Descriptions may be edited for clarity; codes, names, and classes may not."""
+    Codes, names, and classes may not change. Descriptions are not in this hash, because a description may be
+    reworded without moving the registry. They have their own hash, `descriptions_sha256`, so that a change in what a
+    cause means is a visible step that the crosswalk review follows."""
     blob = "\n".join(f"{cause_code}|{canonical_name}|{class_name}"
                      for cause_code, canonical_name, class_name, _d in REGISTRY).encode()
+    return hashlib.sha256(blob).hexdigest()
+
+
+def description_sha256(cause_code: int) -> Optional[str]:
+    """The hash of one cause's description, or None for a code that is not registered."""
+    entry = CODES.get(cause_code)
+    return hashlib.sha256(entry[2].encode()).hexdigest() if entry else None
+
+
+def descriptions_sha256() -> str:
+    """A stable hash over every (code, description) pair, the second anchor beside `registry_sha256`. It moves when
+    any description is edited, and tests/test_cause_description_pin.py then asks for a dated crosswalk review of each
+    cause whose description changed. The authority for what a cause means is the description in REGISTRY."""
+    blob = "\n".join(f"{cause_code}|{description}"
+                     for cause_code, _name, _class, description in REGISTRY).encode()
     return hashlib.sha256(blob).hexdigest()
 
 # The old private names stay importable. Patching one of them does not reach this module's own readers.

@@ -203,6 +203,7 @@ class EdgeAdapter(Adapter):
         self.dir.mkdir(parents=True, exist_ok=True)
         self.audit = net_swap.audit_log(str(self.dir), instance_key)
         self.running: Optional[str] = None
+        self.last_reset_mode: Optional[str] = None
 
     def check(self, artifact: str, body: bytes, staged: Mapping[str, Tuple[Any, bytes]]) -> Optional[str]:
         if artifact == "net.edge":
@@ -220,6 +221,67 @@ class EdgeAdapter(Adapter):
         floor = self._floor()
         self._load(edge_table(None, floor, self.sources), "refuse", {"cause": cause}, floor=floor is not None)
         self.running = None
+
+    def pin_floor(self, floor_set=None) -> Optional[bytes]:
+        """Compile and pin the floor edge program so a reconcile reset can attach it without rebuilding."""
+        addresses = floor_addresses(floor_set.bodies, self.sources) if floor_set is not None and floor_set.bodies else self._floor()
+        if addresses is None:
+            return None
+        table = edge_table(None, addresses, self.sources)
+        canon.atomic_write_bytes(str(self.dir / "floor-pinned.ppt"), table)
+        (self.dir / "floor-pinned.names").write_text("\n".join(nf.FLOOR_NODE_NAMES) + "\n", encoding="utf-8")
+        return table
+
+    def _pinned_floor_table(self, floor_set=None) -> Optional[bytes]:
+        pinned_path = self.dir / "floor-pinned.ppt"
+        if pinned_path.exists():
+            return pinned_path.read_bytes()
+        return self.pin_floor(floor_set)
+
+    def reset(self, fallback, cause: str, *, floor=None) -> None:
+        """Attach the pinned floor program, or a drop all program if that fails, and never detach."""
+        counts = self._counts()
+        seen = self._kernel_count() if counts["floor"] else None
+        owed = counts["owed"] + (0 if seen is None else self._grown(counts["seen"], seen))
+        floor_table = self._pinned_floor_table(floor)
+        if floor_table is not None:
+            floor_names = self.dir / "floor-pinned.names"
+            if not floor_names.exists():
+                floor_names.write_text("\n".join(nf.FLOOR_NODE_NAMES) + "\n", encoding="utf-8")
+            result = net_swap.run_loader(
+                floor_table, "netattach", self.iface, path=str(self.dir / "floor-pinned.ppt"),
+                audit=self.audit, action="reset-floor", loader=self.loader, run=self.run,
+                names_path=str(floor_names), record={"cause": cause, "mode": "floor"})
+            if result["ok"]:
+                sha256 = hashlib.sha256(floor_table).hexdigest()
+                (self.dir / "edge.names").write_text("\n".join(nf.FLOOR_NODE_NAMES) + "\n", encoding="utf-8")
+                self._save_counts({"floor": True, "seen": 0, "owed": owed})
+                canon.atomic_write_bytes(
+                    str(self.dir / "loaded.json"),
+                    json.dumps({"iface": self.iface, "sha256": sha256}, sort_keys=True).encode())
+                self.running = None
+                self.last_reset_mode = "floor"
+                return
+            self._note_floor_load_unable()
+        drop_all_table = closed_table(self.sources)
+        drop_names = self.dir / "drop-all.names"
+        drop_names.write_text("\n".join(nf.NODE_NAMES) + "\n", encoding="utf-8")
+        result = net_swap.run_loader(
+            drop_all_table, "netattach", self.iface, path=str(self.dir / "drop-all.ppt"),
+            audit=self.audit, action="reset-drop-all", loader=self.loader, run=self.run,
+            names_path=str(drop_names), record={"cause": cause, "mode": "drop-all"})
+        if not result["ok"]:
+            if seen is not None:
+                self._save_counts({"floor": counts["floor"], "seen": seen, "owed": owed})
+            raise LoaderFailed(f"the loader refused the reset drop-all program: {result.get('loader_output', '')}")
+        sha256 = hashlib.sha256(drop_all_table).hexdigest()
+        (self.dir / "edge.names").write_text("\n".join(nf.NODE_NAMES) + "\n", encoding="utf-8")
+        self._save_counts({"floor": False, "seen": 0, "owed": owed})
+        canon.atomic_write_bytes(
+            str(self.dir / "loaded.json"),
+            json.dumps({"iface": self.iface, "sha256": sha256}, sort_keys=True).encode())
+        self.running = None
+        self.last_reset_mode = "drop-all"
 
     def _floor(self) -> Optional[Tuple[int, ...]]:
         """The addresses of the action floor the PEP holds, or None when it holds none (AF1)."""
@@ -272,6 +334,28 @@ class EdgeAdapter(Adapter):
                 return int(parts[1])
         return 0                                       # netstats prints only the nodes that counted
 
+    def floor_unable_events(self) -> list:
+        """Unable floor events recorded when the edge loader could not install the held floor."""
+        pending = list(getattr(self, "_unable_events", []))
+        self._unable_events = []
+        return pending
+
+    def _note_floor_load_unable(self) -> None:
+        """Log to journald and queue an unable floor count when the edge loader refuses a table carrying a floor."""
+        from prismpath.distribution import floor as floors, install
+        held = held_floor(self.home, self.install_copy, domain=install.domain_sha256(self))
+        meta = next(iter(held.envelopes.values())).meta if held is not None and held.envelopes else {}
+        rule_keys = (floors.floor_rules("xdp", "policy.core", held.bodies["policy.core"])
+                     if held is not None and "policy.core" in held.bodies else ())
+        first_rule = rule_keys[0] if rule_keys else "floor"
+        purpose = floors.rule_purpose(meta, first_rule)
+        floors.log_unable_warning("xdp", floors.UNABLE_RUNTIME_MISMATCH, purpose)
+        pending = getattr(self, "_unable_events", None)
+        if pending is None:
+            pending = []
+            self._unable_events = pending
+        pending.append((first_rule, floors.UNABLE_RUNTIME_MISMATCH, purpose))
+
     def loaded(self) -> Optional[dict]:
         """What the kernel holds by this edge's last load: {iface, sha256}, or None before the first."""
         try:
@@ -300,6 +384,8 @@ class EdgeAdapter(Adapter):
                 names.write_text(before)               # the names of the table the kernel kept, for netstats
             if seen is not None:                       # the kernel kept its table and its histogram
                 self._save_counts({"floor": counts["floor"], "seen": seen, "owed": owed})
+            if floor:
+                self._note_floor_load_unable()
             raise LoaderFailed(f"the loader refused the {action} table: {result.get('loader_output', '')}")
         self._save_counts({"floor": floor, "seen": 0, "owed": owed})     # the load zeroed the histogram
         canon.atomic_write_bytes(str(self.dir / "loaded.json"),

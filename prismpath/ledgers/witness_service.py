@@ -55,6 +55,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from prismpath import canon
+from prismpath.kernel import canon2
+from prismpath.ledgers import core_evidence
 from prismpath.ledgers import root_statement as rs
 from prismpath.ledgers import witness
 from prismpath.onion import keys
@@ -321,9 +323,85 @@ def ask_head(url: str, signer_key_id: str, fmt: str, log: str, run: Optional[str
     return out["cosignature"]
 
 
+def read_pin_file(path: Optional[str], error=WitnessError) -> Optional[bytes]:
+    """The reader's own copy of the witness key, raw 32 bytes, or None when no path was given. Raises `error`."""
+    if path is None:
+        return None
+    raw = Path(path).read_bytes()
+    if len(raw) != 32:
+        raise error(f"{path} is not a raw 32 byte witness public key (the witness home's witness.pub)")
+    return raw
+
+
+def verify_suffix(report: Optional[Dict[str, Any]]) -> str:
+    """The witness's part of a verify line: its status, how many findings and the cause, or nothing when none is pinned."""
+    if not report or report.get("status") == "not pinned":
+        return ""
+    count = f" ({len(report['findings'])} findings)" if report.get("findings") else ""
+    return f"; witness {report['status']}{count}" + (f" ({report['cause']})" if report.get("cause") else "")
+
+
 def _pinned(home: Path) -> Optional[bytes]:
     pin = Path(home) / PIN
     return pin.read_bytes() if pin.is_file() else None
+
+
+def report_for_run(run_dir: Path, name: str, keys: Path, witness_pin: Optional[bytes] = None,
+                   ask_witness: Optional[str] = None) -> Dict[str, Any]:
+    """The outside witness's standing for this run, and `ok`, whether it lets the run verify.
+
+    The pin is the reader's own witness key when one is given, else the home's (`witness.pub`, the raw public key).
+    With none, and no witness named (`witness.url`), the result says not pinned and is ok. A witness named with no
+    key pinned is not ok. With a pin, `witness.verify_run` reads the cosigned roots file beside the roots: a
+    cosignature of an earlier root of this run counts only when that root is the Merkle root of the first that
+    many receipts here. Only `witnessed` is ok. A run with no cosigned roots file, or with no cosignature of its
+    root, is unwitnessed and not ok, with the cause its last seal recorded when there is one, because a writer who
+    cuts receipts can delete that file too. `ask_witness` also asks the witness for the last root it cosigned for
+    this run, and a record shorter than that root or not extending it is not ok and says which."""
+    public = witness_pin
+    if public is None and (keys / PIN).is_file():
+        public = (keys / PIN).read_bytes()
+    if public is None:
+        if (keys / URL).is_file() or ask_witness:
+            return {"status": witness.INVALID, "ok": False, "findings": [],
+                    "cause": "a witness is named but no witness key is pinned (witness.pub), so nothing it "
+                             "cosigned can be checked"}
+        return {"status": "not pinned", "ok": True}
+    if len(public) != 32:
+        return {"status": witness.INVALID, "ok": False, "findings": [{"finding": "witness_key_not_32_bytes"}],
+                "cause": "the pinned witness key is not a raw 32 byte public key"}
+    roots = run_dir / "receipts.roots.jsonl"
+    statement = canon2.loads(roots.read_bytes().rstrip(b"\n"))
+    leaves = [core_evidence.sha256_hex(line) for line in (run_dir / "receipts.jsonl").read_bytes().split(b"\n")[:-1]]
+    path = Path(witness.witness_path_for(str(roots)))
+    cosignatures, findings = witness.read(str(path))
+    report = witness.verify_run(statement, leaves, name, cosignatures, [public], findings)
+    if report["status"] == witness.UNWITNESSED:
+        attempt = read_attempt(run_dir, witness.subject_of(statement)[1])
+        recorded = (attempt or {}).get("cause")
+        if recorded:
+            report["cause"] = recorded + (" (and the run has no cosigned roots file)" if not path.exists() else "")
+        elif not path.exists():
+            report["cause"] = ("the run has no cosigned roots file though a witness is pinned, so a cut and a "
+                               "new seal cannot be ruled out")
+        else:
+            report["cause"] = "no cosignature of this root though a witness is pinned, and no seal recorded why"
+    elif report["status"] == witness.INVALID:
+        report["cause"] = "a cosignature contradicts the record: " + ", ".join(
+            sorted({finding["finding"] for finding in report["findings"]}))
+    report["ok"] = report["status"] == witness.WITNESSED
+    if ask_witness:
+        try:
+            held = ask_head(ask_witness, statement["key_id"], statement["format"], statement["log"],
+                             name)
+            problem = witness.check_against_head(held, statement, leaves, name, public)
+        except Unreachable as error:
+            problem = f"asked the witness and got no answer: {error}"
+        report["asked"] = {"url": ask_witness, "agrees": problem is None, "cause": problem}
+        if problem:
+            report["ok"] = False
+            report["cause"] = problem
+    return report
 
 
 def last_cosigned_leaves(cosignatures: List[dict], public: bytes, run: str, statement_key_id: str) -> int:

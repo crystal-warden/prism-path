@@ -23,6 +23,10 @@ and no authority key, and takes no release until it holds a ceiling and an actio
 policy and route table are the release its PEP committed, so `serve` refuses `--routes`
 there, `init` refuses to record a policy in it, a grant for it is issued where the authority key is (`grant
 --stream`), and a grant is revoked through the signed revocation list (`prismpath dist revoke`), not `revoke`.
+
+Such a home alone decides a policy that reads `agent` (spec-policy-distribution.md, section 13.3): its release
+carries the owner signed `identity.enrollment` and `identity.binding`, and the secrets the binding names are in
+`<home>/secrets.json`, mode 0600, read at `serve` and again on SIGHUP.
 """
 from __future__ import annotations
 
@@ -140,7 +144,7 @@ def init(home: Path, policy: Optional[str], out=None) -> int:
     checked = onion_home.policy_of("gateway", image)
     if not reading.fields_ok(checked.fields):
         raise onion_home.AgentError(f"{path} defines the fields {checked.fields}, not the gateway reading's "
-                                  f"{sorted(reading.FIELDS)}, with or without {reading.WORKLOAD}")
+                                  f"{sorted(reading.FIELDS)}, with or without {' and '.join(reading.OPTIONAL)}")
     onion_home.make_dir(home)
     keys = {role: onion_home.ensure_key(home, role) for role in onion_home.KEY_ROLES}
     for name, data in ((onion_home.POLICY_FILE, image), (onion_home.ATTESTATION_FILE,
@@ -197,6 +201,8 @@ def serve(args) -> int:
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
+    if hasattr(signal, "SIGHUP"):                  # read the secret store again (spec-policy-distribution.md, 13.3)
+        signal.signal(signal.SIGHUP, lambda *_: _reload(gateway))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     stop.wait()
@@ -204,6 +210,12 @@ def serve(args) -> int:
     server.server_close()
     gateway.seal()
     return 0
+
+
+def _reload(gateway) -> None:
+    failure = gateway.reload_secrets()
+    sys.stderr.write(f"prismpath gateway: {failure}\n" if failure else "prismpath gateway: the secret store was read\n")
+    sys.stderr.flush()
 
 
 def verify(home: Path, as_json: bool, out=None, witness_pub: Optional[str] = None,
@@ -217,11 +229,8 @@ def verify(home: Path, as_json: bool, out=None, witness_pub: Optional[str] = Non
                 raise onion_home.AgentError(f"no instance key at {path}")
     else:
         onion_home.require_keys(home)
-    pin = None
-    if witness_pub is not None:
-        pin = Path(witness_pub).read_bytes()
-        if len(pin) != 32:
-            raise onion_home.AgentError(f"{witness_pub} is not a raw 32 byte witness public key")
+    from prismpath.ledgers import witness_service
+    pin = witness_service.read_pin_file(witness_pub, onion_home.AgentError)
     rows = []
     for run in RunStore(home / onion_home.RUNS_DIR).runs():
         row: Dict[str, Any] = {"session": run.session}

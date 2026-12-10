@@ -41,7 +41,7 @@ def _policy(*rules: str) -> bytes:
                           + "".join(rule + "\n" for rule in rules))
 
 
-SMALL = ("tool", "path_scope")                                       # IS3: the fields of the bounds of a point here
+SMALL = ("tool", "path_scope")                                       # IS3: the fields of the bounds of an enforcement point here
 NARROW = _policy()                                                   # a write is refused, no rule routes it
 ASKS = _policy('-> escalate agent:change-asked: when tool == "write_file" and path_scope == "workspace"')
 WIDER = _policy('-> allow: when tool == "write_file" and path_scope == "workspace"')
@@ -49,8 +49,8 @@ OTHER_FIELDS = compile_source("---\nname: small\nstart: core_decision\nfield.too
                               '-> allow: when tool == "read_file"\n')
 
 
-def _read(point, signed):
-    return state_record.read(signed, point.key.public_raw)
+def _read(enforcement_point, signed):
+    return state_record.read(signed, enforcement_point.key.public_raw)
 
 
 def _hosts(*names) -> bytes:
@@ -164,9 +164,9 @@ def test_case_135_a_widening_statement_holds_at_most_64_hashes(tmp_path):
     """case_135: W4. On a host PEP a statement from 64 hashes is staged and one from 65 is dist:too-large."""
     hashes = [H(bytes([n])) for n in range(65)]
     for count, event, cause in ((64, "staged", None), (65, "refused", "dist:too-large")):
-        point = _dist.HostPep(tmp_path / f"host{count}")
+        enforcement_point = _dist.HostPep(tmp_path / f"host{count}")
         statement = _dist.widening(hashes[:count])
-        record = _read(point, point.pep.stage(seal("trust.widening", statement, widens=True,
+        record = _read(enforcement_point, enforcement_point.pep.stage(seal("trust.widening", statement, widens=True,
                                                    release=_dist.env.release_id([("policy.ppt", H(OLD))]),
                                                    policy_sha256=H(OLD)), statement))
         assert (record.event, record.cause) == (event, cause)
@@ -213,24 +213,24 @@ def test_case_062_a_statement_covers_when_from_holds_the_active_hash_or_is_empty
     """case_062: W4, W5, on a host and on a mesh node."""
     for make in (_dist.HostPep, _dist.MeshPep):
         for seq, froms, cause in ((2, [H(OLD)], None), (3, [], None), (4, [H(NEWER)], "dist:widening-unsigned")):
-            point = make(tmp_path / f"{make.__name__}{seq}")
-            point.commit(OLD)
+            enforcement_point = make(tmp_path / f"{make.__name__}{seq}")
+            enforcement_point.commit(OLD)
             args = {"replaces": H(OLD), "widens": True}
-            point.widen(NEW, seq, froms, **args)
-            record = _read(point, point.pep.stage(point.seal(NEW, seq=seq, **args), NEW))
+            enforcement_point.widen(NEW, seq, froms, **args)
+            record = _read(enforcement_point, enforcement_point.pep.stage(enforcement_point.seal(NEW, seq=seq, **args), NEW))
             assert record.cause == cause, (make.__name__, froms)
             if cause is None:
-                assert _read(point, point.pep.commit(STREAM, seq, H(NEW))).event == "committed"
+                assert _read(enforcement_point, enforcement_point.pep.commit(STREAM, seq, H(NEW))).event == "committed"
 
 
 def test_case_063_a_first_install_needs_a_statement(tmp_path):
     """case_063: W2, W3. Going from no policy to any policy is larger."""
     for make in (_dist.HostPep, _dist.MeshPep):
-        point = make(tmp_path / make.__name__)
-        assert _read(point, point.pep.stage(point.seal(OLD), OLD)).cause == "dist:widening-unsigned"
-        point.widen(OLD, 1, widens=True)
-        assert _read(point, point.pep.stage(point.seal(OLD, widens=True), OLD)).event == "staged"
-        assert _read(point, point.pep.commit(STREAM, 1, H(OLD))).event == "committed"
+        enforcement_point = make(tmp_path / make.__name__)
+        assert _read(enforcement_point, enforcement_point.pep.stage(enforcement_point.seal(OLD), OLD)).cause == "dist:widening-unsigned"
+        enforcement_point.widen(OLD, 1, widens=True)
+        assert _read(enforcement_point, enforcement_point.pep.stage(enforcement_point.seal(OLD, widens=True), OLD)).event == "staged"
+        assert _read(enforcement_point, enforcement_point.pep.commit(STREAM, 1, H(OLD))).event == "committed"
 
 
 def test_a_statement_is_checked_again_at_commit_against_what_is_active_then(host):
@@ -248,23 +248,23 @@ def test_case_109_a_held_node_keeps_every_rule(tmp_path):
     """case_109: X8. A mesh node on hold past expiry is sent a release below its floor, an expired one and a
     larger one without a statement, refused with dist:seq-replay, dist:expired and dist:widening-unsigned, and
     when its floor is then lost it locks with dist:floor-lost."""
-    point = _dist.MeshPep(tmp_path / "node", expiry_response="hold")
-    point.commit(OLD, seq=2, expires=_dist.NOW + 100)
-    point.clock.now = _dist.NOW + 100
-    point.pep.tick()
-    assert point.pep.held
+    enforcement_point = _dist.MeshPep(tmp_path / "node", expiry_response="hold")
+    enforcement_point.commit(OLD, seq=2, expires=_dist.NOW + 100)
+    enforcement_point.clock.now = _dist.NOW + 100
+    enforcement_point.pep.tick()
+    assert enforcement_point.pep.held
     later = {"not_before": _dist.NOW + 100, "expires": _dist.NOW + 1000}
-    assert _read(point, point.pep.stage(point.seal(NEW, seq=1, **later), NEW)).cause == "dist:seq-replay"
-    expired = point.seal(NEW, seq=3, expires=_dist.NOW + 50)
-    assert _read(point, point.pep.stage(expired, NEW)).cause == "dist:expired"
-    larger = point.seal(NEW, seq=3, replaces=H(NEWER), **later)
-    assert _read(point, point.pep.stage(larger, NEW)).cause == "dist:widening-unsigned"
-    assert point.pep.held and point.pep.active.seq == 2
+    assert _read(enforcement_point, enforcement_point.pep.stage(enforcement_point.seal(NEW, seq=1, **later), NEW)).cause == "dist:seq-replay"
+    expired = enforcement_point.seal(NEW, seq=3, expires=_dist.NOW + 50)
+    assert _read(enforcement_point, enforcement_point.pep.stage(expired, NEW)).cause == "dist:expired"
+    larger = enforcement_point.seal(NEW, seq=3, replaces=H(NEWER), **later)
+    assert _read(enforcement_point, enforcement_point.pep.stage(larger, NEW)).cause == "dist:widening-unsigned"
+    assert enforcement_point.pep.held and enforcement_point.pep.active.seq == 2
     import os
-    os.remove(point.pep.store.path("floor.json"))
-    pep = point.open()
+    os.remove(enforcement_point.pep.store.path("floor.json"))
+    pep = enforcement_point.open()
     assert pep.state() == "locked" and pep.refusal() == "dist:floor-lost"
-    assert _read(point, pep.stage(point.seal(NEW, seq=4, replaces=H(OLD), **later), NEW)).cause == "dist:floor-lost"
+    assert _read(enforcement_point, pep.stage(enforcement_point.seal(NEW, seq=4, replaces=H(OLD), **later), NEW)).cause == "dist:floor-lost"
 
 
 def test_a_rollback_to_the_same_release_is_never_a_widening(host):
@@ -283,12 +283,12 @@ def agent(tmp_path):
     return _dist.AgentPep(tmp_path / "agent", bound_fields=SMALL)
 
 
-def _release(point, body, seq, *, widens=False, froms=None, hosts=None):
+def _release(enforcement_point, body, seq, *, widens=False, froms=None, hosts=None):
     """Stage and commit `body` at `seq`, with a widening statement of `froms` when it is given."""
     if froms is not None:
-        point.widen(body, seq, froms, widens=widens, hosts=hosts)
-    point.stage(body, seq, widens=widens, hosts=hosts)
-    assert _read(point, point.pep.commit(STREAM, seq, H(body))).event == "committed"
+        enforcement_point.widen(body, seq, froms, widens=widens, hosts=hosts)
+    enforcement_point.stage(body, seq, widens=widens, hosts=hosts)
+    assert _read(enforcement_point, enforcement_point.pep.commit(STREAM, seq, H(body))).event == "committed"
 
 
 def test_case_056_a_policy_that_allows_one_more_reading_with_widens_false_is_refused(agent):
@@ -376,27 +376,27 @@ def test_the_agent_row_needs_its_host_list_and_reads_a_declared_zone_file(agent)
 SPIRAL = b"a spiral sidecar the transport withheld"
 
 
-def _with_spiral(point, body, seq, **args):
+def _with_spiral(enforcement_point, body, seq, **args):
     """Stage a `policy.ppt` release of `body` at `seq` whose signed release id also names a `policy.spiral` that
     is never staged, with the widening statement it needs, the table declaring no packing."""
     release = _dist.env.release_id([("policy.ppt", H(body)), ("policy.spiral", H(SPIRAL))])
     args = {"release": release, "widens": True, **args}
-    point.widen(body, seq, [], **args)
-    return _read(point, point.pep.stage(point.seal(body, seq=seq, **args), body))
+    enforcement_point.widen(body, seq, [], **args)
+    return _read(enforcement_point, enforcement_point.pep.stage(enforcement_point.seal(body, seq=seq, **args), body))
 
 
-def _agent_release(point, body, seq, hosts, zones, *, replaces, withheld=()):
+def _agent_release(enforcement_point, body, seq, hosts, zones, *, replaces, withheld=()):
     """Stage an agent release of `body`, `hosts` and `zones`, with its widening statement, leaving out the
     envelopes of `withheld`. Returns the last stage-ack."""
     arts = {"policy.core": body, "egress.hosts": hosts, "agent.zones": zones}
     release = _dist.env.release_id([(name, H(data)) for name, data in arts.items()])
     common = dict(seq=seq, release=release, policy_sha256=H(body), targets=("agent",), widens=True, replaces=replaces)
     statement = _dist.widening([])
-    ack = point.pep.stage(seal("trust.widening", statement, **common), statement)
+    ack = enforcement_point.pep.stage(seal("trust.widening", statement, **common), statement)
     for name, data in arts.items():
         if name not in withheld:
-            ack = point.pep.stage(seal(name, data, **common), data)
-    return _read(point, ack)
+            ack = enforcement_point.pep.stage(seal(name, data, **common), data)
+    return _read(enforcement_point, ack)
 
 
 def test_case_137_a_first_install_without_an_artifact_its_release_id_names_is_incomplete(tmp_path):
@@ -404,10 +404,10 @@ def test_case_137_a_first_install_without_an_artifact_its_release_id_names_is_in
     `policy.spiral`, the same on a mesh node, and an agent release whose `agent.zones` envelope is withheld each
     stage what they carry and are refused at commit, with nothing active."""
     for make in (_dist.HostPep, _dist.MeshPep):
-        point = make(tmp_path / make.__name__)
-        assert _with_spiral(point, OLD, 1).event == "staged"
-        assert _read(point, point.pep.commit(STREAM, 1, H(OLD))).cause == "dist:incomplete", make.__name__
-        assert point.pep.active is None
+        enforcement_point = make(tmp_path / make.__name__)
+        assert _with_spiral(enforcement_point, OLD, 1).event == "staged"
+        assert _read(enforcement_point, enforcement_point.pep.commit(STREAM, 1, H(OLD))).cause == "dist:incomplete", make.__name__
+        assert enforcement_point.pep.active is None
     agent = _dist.AgentPep(tmp_path / "agent", bound_fields=SMALL)
     assert _agent_release(agent, NARROW, 1, _dist.HOSTS, _zones("billing"), replaces="",
                           withheld=("agent.zones",)).event == "staged"
@@ -421,11 +421,11 @@ def test_case_138_an_update_without_an_artifact_its_release_id_names_is_incomple
     `agent.zones` envelope withheld, are refused at commit and the old release stays active. The same agent
     update with every envelope commits."""
     for make in (_dist.HostPep, _dist.MeshPep):
-        point = make(tmp_path / make.__name__)
-        point.commit(OLD)
-        assert _with_spiral(point, NEW, 2, replaces=H(OLD)).event == "staged"
-        assert _read(point, point.pep.commit(STREAM, 2, H(NEW))).cause == "dist:incomplete", make.__name__
-        assert point.pep.active.seq == 1
+        enforcement_point = make(tmp_path / make.__name__)
+        enforcement_point.commit(OLD)
+        assert _with_spiral(enforcement_point, NEW, 2, replaces=H(OLD)).event == "staged"
+        assert _read(enforcement_point, enforcement_point.pep.commit(STREAM, 2, H(NEW))).cause == "dist:incomplete", make.__name__
+        assert enforcement_point.pep.active.seq == 1
     zones, more = _zones("billing", "payroll"), _hosts("api.example.com", "b.example.com")
     agent = _dist.AgentPep(tmp_path / "agent", bound_fields=SMALL)
     _agent_release(agent, NARROW, 1, _dist.HOSTS, zones, replaces="")
@@ -444,12 +444,12 @@ def test_case_139_a_first_install_that_says_it_does_not_widen_is_refused_even_wi
     first install with `widens` false is dist:widening-unsigned at staging, with a statement whose `from` is empty
     staged first, and nothing goes active."""
     for make in (_dist.HostPep, _dist.MeshPep):
-        point = make(tmp_path / make.__name__)
-        assert _read(point, point.widen(OLD, 1, [], widens=False)).event == "staged"
-        record = _read(point, point.pep.stage(point.seal(OLD, widens=False), OLD))
+        enforcement_point = make(tmp_path / make.__name__)
+        assert _read(enforcement_point, enforcement_point.widen(OLD, 1, [], widens=False)).event == "staged"
+        record = _read(enforcement_point, enforcement_point.pep.stage(enforcement_point.seal(OLD, widens=False), OLD))
         assert record.cause == "dist:widening-unsigned", make.__name__
-        assert _read(point, point.pep.commit(STREAM, 1, H(OLD))).cause == "dist:incomplete"
-        assert point.pep.active is None
+        assert _read(enforcement_point, enforcement_point.pep.commit(STREAM, 1, H(OLD))).cause == "dist:incomplete"
+        assert enforcement_point.pep.active is None
 
 
 def test_case_140_a_rollback_to_a_renewal_that_says_it_does_not_widen_is_refused_on_a_host_and_a_mesh_node(tmp_path):
@@ -457,16 +457,16 @@ def test_case_140_a_rollback_to_a_renewal_that_says_it_does_not_widen_is_refused
     `from` is empty. From table B a rollback to it is another table, so larger, and its signer said it does not
     widen: dist:widening-unsigned, and B stays active."""
     for make in (_dist.HostPep, _dist.MeshPep):
-        point = make(tmp_path / make.__name__)
-        point.commit(OLD, 1)
-        point.widen(OLD, 2, [], replaces=H(OLD), widens=False)
-        assert _read(point, point.pep.stage(point.seal(OLD, seq=2, widens=False), OLD)).event == "staged"
-        assert _read(point, point.pep.commit(STREAM, 2, H(OLD))).event == "committed"
-        point.commit(NEW, 3)
-        assert point.pep.previous.seq == 2 and not point.pep.previous.widens
-        assert "trust.widening" in point.pep.previous.bodies
-        assert _read(point, point.pep.rollback()).cause == "dist:widening-unsigned", make.__name__
-        assert point.pep.active.seq == 3 and point.pep.active.bodies["policy.ppt"] == NEW
+        enforcement_point = make(tmp_path / make.__name__)
+        enforcement_point.commit(OLD, 1)
+        enforcement_point.widen(OLD, 2, [], replaces=H(OLD), widens=False)
+        assert _read(enforcement_point, enforcement_point.pep.stage(enforcement_point.seal(OLD, seq=2, widens=False), OLD)).event == "staged"
+        assert _read(enforcement_point, enforcement_point.pep.commit(STREAM, 2, H(OLD))).event == "committed"
+        enforcement_point.commit(NEW, 3)
+        assert enforcement_point.pep.previous.seq == 2 and not enforcement_point.pep.previous.widens
+        assert "trust.widening" in enforcement_point.pep.previous.bodies
+        assert _read(enforcement_point, enforcement_point.pep.rollback()).cause == "dist:widening-unsigned", make.__name__
+        assert enforcement_point.pep.active.seq == 3 and enforcement_point.pep.active.bodies["policy.ppt"] == NEW
 
 
 # ------------------------------------------------------------------ 9.4: the reading domain
@@ -540,14 +540,14 @@ def test_case_143_a_renewal_whose_active_release_lapsed_before_its_commit_needs_
     rule again against what is active then, nothing, so it goes from no policy to one and is
     dist:widening-unsigned, nothing goes active, and the renewal stays staged."""
     for make in (_dist.HostPep, _dist.MeshPep):
-        point = make(tmp_path / make.__name__)
-        point.commit(OLD, 1, expires=_dist.NOW + 100)
-        record = _read(point, point.pep.stage(point.seal(OLD, seq=2, widens=False), OLD))
+        enforcement_point = make(tmp_path / make.__name__)
+        enforcement_point.commit(OLD, 1, expires=_dist.NOW + 100)
+        record = _read(enforcement_point, enforcement_point.pep.stage(enforcement_point.seal(OLD, seq=2, widens=False), OLD))
         assert record.event == "staged", make.__name__
-        point.clock.now = _dist.NOW + 100
-        assert _read(point, point.pep.tick()).event == "lapsed"
-        assert _read(point, point.pep.commit(STREAM, 2, H(OLD))).cause == "dist:widening-unsigned", make.__name__
-        assert point.pep.active is None and point.pep.staged.seq == 2
+        enforcement_point.clock.now = _dist.NOW + 100
+        assert _read(enforcement_point, enforcement_point.pep.tick()).event == "lapsed"
+        assert _read(enforcement_point, enforcement_point.pep.commit(STREAM, 2, H(OLD))).cause == "dist:widening-unsigned", make.__name__
+        assert enforcement_point.pep.active is None and enforcement_point.pep.staged.seq == 2
 
 
 # ------------------------------------------------------------------ W10, W11: the change statement
@@ -557,15 +557,15 @@ def test_case_294_a_table_carried_by_a_change_statement_commits_without_a_wideni
     active hash is refused alone, and staged and committed after a change statement from that hash. The PEP compares
     nothing new: the change statement stands in place of the widening statement."""
     for make in (_dist.HostPep, _dist.MeshPep):
-        point = make(tmp_path / make.__name__)
-        point.commit(OLD)
-        release = point.seal(NEW, seq=2, replaces=H(OLD))
-        assert _read(point, point.pep.stage(release, NEW)).cause == "dist:widening-unsigned"
-        sealed, body = _dist.change_of(point, NEW, 2, replaces=H(OLD))
-        assert _read(point, point.pep.stage(sealed, body)).event == "staged"
-        assert _read(point, point.pep.stage(release, NEW)).event == "staged"
-        assert _read(point, point.pep.commit(STREAM, 2, H(NEW))).event == "committed"
-        assert point.pep.active.seq == 2
+        enforcement_point = make(tmp_path / make.__name__)
+        enforcement_point.commit(OLD)
+        release = enforcement_point.seal(NEW, seq=2, replaces=H(OLD))
+        assert _read(enforcement_point, enforcement_point.pep.stage(release, NEW)).cause == "dist:widening-unsigned"
+        sealed, body = _dist.change_of(enforcement_point, NEW, 2, replaces=H(OLD))
+        assert _read(enforcement_point, enforcement_point.pep.stage(sealed, body)).event == "staged"
+        assert _read(enforcement_point, enforcement_point.pep.stage(release, NEW)).event == "staged"
+        assert _read(enforcement_point, enforcement_point.pep.commit(STREAM, 2, H(NEW))).event == "committed"
+        assert enforcement_point.pep.active.seq == 2
 
 
 def test_case_295_a_change_statement_never_stands_for_a_widening(tmp_path, agent):
@@ -579,15 +579,15 @@ def test_case_295_a_change_statement_never_stands_for_a_widening(tmp_path, agent
         sealed, body = _dist.change_of(first, OLD, 1, replaces=other)
         assert _read(first, first.pep.stage(sealed, body)).cause == "dist:widening-unsigned"
         assert first.pep.active is None and first.pep.staged is None
-        point = make(tmp_path / make.__name__)
-        point.commit(OLD)
+        enforcement_point = make(tmp_path / make.__name__)
+        enforcement_point.commit(OLD)
         for args, cause in (({"replaces": H(OLD), "widens": True}, "dist:bad-format"),
                             ({"replaces": other}, "dist:widening-unsigned")):
-            sealed, body = _dist.change_of(point, NEW, 2, **args)
-            assert _read(point, point.pep.stage(sealed, body)).cause == cause, (make.__name__, args)
-        point.widen(NEW, 2, [H(OLD)], replaces=H(OLD))
-        sealed, body = _dist.change_of(point, NEW, 2, replaces=H(OLD))
-        assert _read(point, point.pep.stage(sealed, body)).cause == "dist:bad-format"
-        assert point.pep.active.seq == 1
+            sealed, body = _dist.change_of(enforcement_point, NEW, 2, **args)
+            assert _read(enforcement_point, enforcement_point.pep.stage(sealed, body)).cause == cause, (make.__name__, args)
+        enforcement_point.widen(NEW, 2, [H(OLD)], replaces=H(OLD))
+        sealed, body = _dist.change_of(enforcement_point, NEW, 2, replaces=H(OLD))
+        assert _read(enforcement_point, enforcement_point.pep.stage(sealed, body)).cause == "dist:bad-format"
+        assert enforcement_point.pep.active.seq == 1
     sealed, body = _dist.change_of(agent, NARROW, 1, replaces=H(NARROW))
     assert _read(agent, agent.pep.stage(sealed, body)).cause == "dist:target-mismatch"

@@ -1,7 +1,7 @@
 {
  "version": 1,
  "comment": "FROZEN. The cause registry of prismpath.kernel.causes: every row, its hash, the engine stop mapping and the lookups a consumer must answer. prismpath-rs/src/causes.rs is generated from the same registry and prismpath-rs/tests/test_causes.rs replays this file. Appending a row regenerates it.",
- "registry_sha256": "f17b30d9f5b967884f2d84e33320188dbe45a960dd170bbf8d1e4aaf73ba9501",
+ "registry_sha256": "eb29b6da1aca8a5689dc7f5d831c363cd4dbd6e0a8add2af26096ac86dae9c15",
  "registry": [
   {
    "code": 1,
@@ -820,6 +820,18 @@
    "description": "a step refused because a write the enforcement point makes before it acts did not take, which is an action floor override or an operator's answer allow whose count or answered mark did not save, the override not allowed and the escalation left open, and in the C core also an install set, a staged install statement or install change statement, an install trust statement, a revocation, a rotation, a controller statement, a time floor, a commit, a rollback or an abort; a C enforcement point locked by such a write answers it until a restart"
   },
   {
+   "code": 171,
+   "name": "dist:floor-unable",
+   "class": "state",
+   "description": "a matched action floor rule that could not answer because an independent field was absent or stale, its rate was spent with no escalation, its save failed, zone_reach was unknown, the runtime did not hold the action floor, or its escalation closed unanswered, and the controller finding for it"
+  },
+  {
+   "code": 172,
+   "name": "dist:reconcile-timeout",
+   "class": "state",
+   "description": "a reconciling enforcement point passed its reconcile deadline, lapsed its held release and ran its kind's reset into contained, and the controller finding while status 4 lasts"
+  },
+  {
    "code": 173,
    "name": "dist:bounds-missing",
    "class": "state",
@@ -830,6 +842,12 @@
    "name": "agent:zone-contract-asked",
    "class": "routing",
    "description": "an agent call that would change a file and would break a contract statement the owner signed in the zone file beside the protected names and Context Cloud found to hold (zone_contract breaks), or whose effect on one the zone information point cannot read (zone_contract unknown), with none of the earlier refusals holding, under every starter policy; escalated and not run"
+  },
+  {
+   "code": 175,
+   "name": "agent:zone-link-asked",
+   "class": "routing",
+   "description": "an agent shell command run while a file the owner's zone protects is a symbolic link, goes through a linked directory or has another hard link, so the per call sandbox cannot hold it read only by its path; escalated and not run, and run with the other protected files held if the person approves"
   }
  ],
  "engine_stop_to_cause": {

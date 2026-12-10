@@ -426,8 +426,8 @@ def test_a_table_the_loaders_parser_refuses_is_an_error_not_a_decision(evaluator
 # ----------------------------------------------------------------------------------- the signed table
 def older_sign_destinations(path, priv_path, pub_path, version=1):
     """The older signed form of a destination table, a `prismpath.net_dests_pack/1` manifest and signature beside it,
-    as writers before 0.3.0 made it. Nothing in the tree writes this form any more (L1), and the readers take it
-    through the 0.3 series (L3)."""
+    as writers before distribution envelopes made it. Nothing in the tree writes this form any more (L1), and the readers take it
+    (L3)."""
     from datetime import datetime, timezone
     from prismpath import canon
     from prismpath.hotswap import policy_pack as pp
@@ -445,7 +445,7 @@ def older_sign_destinations(path, priv_path, pub_path, version=1):
 
 def older_sign(out_dir, priv_path, pub_path, envelope_id, version, envelope_dir=None):
     """The older signed form of an edge, a `ppt-pack/1` manifest beside `edge.ppt` with the flow's hash and field
-    dictionary, and its qualification envelope, as `sign` wrote them before 0.3.0 (L1). The older gate reads them (L3)."""
+    dictionary, and its qualification envelope, as `sign` wrote them before distribution envelopes (L1). The older gate reads them (L3)."""
     from prismpath.hotswap import policy_pack as pp
     out = Path(out_dir)
     flow = (out / "edge.flow.md").read_text(encoding="utf-8")

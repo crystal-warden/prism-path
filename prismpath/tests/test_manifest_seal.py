@@ -371,16 +371,16 @@ def test_mixed_targets_that_replace_different_policies_are_refused(owner, tmp_pa
 def test_an_agent_pep_stages_and_commits_a_release_sealed_from_a_manifest(owner, tmp_path):
     release = owner.release(side={"egress_hosts": HOSTS})
     result = seal.seal_manifest(release, SIGNERS)
-    # IS3, 9.4: the point's bounds declare the release's own fields, as every release under a ceiling must
-    point = _dist.AgentPep(tmp_path / "pep", clock=_dist.Clock(release.created + 60), stream=STREAM,
+    # IS3, 9.4: the enforcement point's bounds declare the release's own fields, as every release under a ceiling must
+    enforcement_point = _dist.AgentPep(tmp_path / "pep", clock=_dist.Clock(release.created + 60), stream=STREAM,
                            bound_fields=_dist.fields_of(release.image))
     core = by_artifact(result)["policy.core"]
     statement, body = seal.widening_sealed(core.sealed, [], SIGNERS)
-    acks = [point.pep.stage(statement, body)] + [point.pep.stage(one.sealed, one.body) for one in result.envelopes]
-    assert all(_dist.state_record.read(ack, point.key.public_raw).cause in (None, "") for ack in acks)
-    point.pep.commit(STREAM, 1, SHA(release.image))
-    assert point.pep.active.policy_sha256 == SHA(release.image)
-    assert point.pep.active.bodies["egress.hosts"] == HOSTS
+    acks = [enforcement_point.pep.stage(statement, body)] + [enforcement_point.pep.stage(one.sealed, one.body) for one in result.envelopes]
+    assert all(_dist.state_record.read(ack, enforcement_point.key.public_raw).cause in (None, "") for ack in acks)
+    enforcement_point.pep.commit(STREAM, 1, SHA(release.image))
+    assert enforcement_point.pep.active.policy_sha256 == SHA(release.image)
+    assert enforcement_point.pep.active.bodies["egress.hosts"] == HOSTS
 
 
 def test_an_envelope_with_a_manifest_member_of_the_wrong_form_does_not_read(owner):

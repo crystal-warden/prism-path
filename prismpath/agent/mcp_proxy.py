@@ -19,8 +19,9 @@ A client message with no `method` that answers a server request (`result` or `er
 relayed. A decided request:
 
   1. is read into the classifier's call shape (mcp_map.py: a `tools/call` by its `name` and `arguments`, a
-     resource request of a `file:` URI as a read of its path, anything else and a tool it does not know as
-     `unknown`), classified against the workspace, and decided by the core against the policy;
+     resource request of a `file:` URI as a read of its path unless the decoded path still holds a percent sign,
+     anything else and a tool it does not know as `unknown`), classified against the workspace, and decided by the
+     core against the policy. The resource mapping is held by tests and not by the Lean classifier model;
   2. the decision is appended as a receipt to the proxy session's run (run.RunStore), durably, before
      anything else happens to the call;
   3. allow: the request's own bytes go to the child and the child's answer comes back as it is.
@@ -66,7 +67,7 @@ classifier's toolchain directories (classifier.Config.for_workspace); the child 
 working directory, which is where a filesystem server's relative path points.
 
 Policy. The proxy decides under the policy `prismpath agent init` recorded, checked as the hook checks it
-(`commands.load_checked`: both key pairs, key separation, the attestation under the authority key). With none, or
+(`decide.load_checked`: both key pairs, key separation, the attestation under the authority key). With none, or
 one that does not verify, every call is refused. `--policy` may name an image only when it is byte for byte the
 recorded, attested one; any other image is refused, never loaded unattested. `--home` names the agent directory
 (default the platform's `prismpath/agent`). Runs are kept under `--runs` (default the recorded `runs` directory),
@@ -162,12 +163,12 @@ class Governor:
         self.policy = self.run = self.config = self.follow = None
         store = None
         try:
-            from prismpath.agent import commands
+            from prismpath.agent import decide
             from prismpath.agent import dist_kind as agent_home
             self.config = classifier.Config.for_workspace(workspace, home=home)
-            self.policy, store = commands.load_checked(home)
+            self.policy, store = decide.load_checked(home)
             if agent_home.is_distributed(home):
-                self.follow = commands.Committed(home)        # every call follows the committed release
+                self.follow = decide.Committed(home)        # every call follows the committed release
             if policy_path is not None and policymod.Policy.load(policy_path).image != self.policy.image:
                 raise ValueError(f"{policy_path} is not the recorded, attested policy")
         except Exception as exc:   # noqa: BLE001 - a policy that does not load or verify refuses every call
@@ -183,10 +184,10 @@ class Governor:
         """AF1: the action floor of a home that follows a stream is asked first, in every state, also when no release
         loads. When it answers, nothing else decides and the decision is a receipt of the floor's own run, except an
         escalation past the floor's signed rate, whose one receipt is the floor's own (`FloorOutcome`)."""
-        from prismpath.agent import commands
+        from prismpath.agent import decide
         try:
             call = mcp_map.request_call(method, params, self.server_cwd)
-            floored = commands.floor_decide(self.home, call, self.workspace, session=self.session,
+            floored = decide.floor_decide(self.home, call, self.workspace, session=self.session,
                                             policy_image=self.policy.image if self.policy is not None else None)
         except Exception as error:   # noqa: BLE001 - SI11: a floor that cannot be asked refuses the call, never silent
             return onion_governor.refused(f"the action floor could not be asked or receipted: {error}", error)
@@ -200,13 +201,13 @@ class Governor:
                                 floor_receipt=answered["receipt_sha256"])
         # never forward a call whose receipt is not durable: a floor run that does not open or append is a refusal
         opened = []
-        outcome = onion_governor.Governor(None, lambda: opened.append(commands.floor_run(self.home, self.session,
+        outcome = onion_governor.Governor(None, lambda: opened.append(decide.floor_run(self.home, self.session,
                                                                                          self.runs)) or opened[-1]).govern(
             lambda _state: onion_governor.Proposal(raw, decision))
         if outcome.failure is not None:
             return outcome
         return FloorOutcome(**{one.name: getattr(outcome, one.name) for one in fields(Outcome)},
-                            run=opened[-1].session if opened else commands.floor_session(self.session))
+                            run=opened[-1].session if opened else decide.floor_session(self.session))
 
     def decide(self, params: Any, method: str = "tools/call") -> Outcome:
         floored = self._floor(params, method)
@@ -215,10 +216,10 @@ class Governor:
         if self.failure:
             return Outcome("refuse", failure=self.failure)
         if self.follow is not None:
-            from prismpath.agent import commands
+            from prismpath.onion.home import AgentError
             try:
                 committed = self.follow.current()[0]
-            except commands.AgentError as exc:
+            except AgentError as exc:
                 return Outcome("refuse", failure=f"the home's release no longer decides ({exc})")
             if committed.image != self.policy.image:
                 return Outcome("refuse", failure="the home committed another policy since this run began, and one "
@@ -233,26 +234,27 @@ class Governor:
                 return Outcome("refuse", failure=f"the home's policy no longer verifies ({exc})")
         try:
             from prismpath.agent import zones as zone_module
-            # the zone point the hook reads, with the manifest's protected names and Context Cloud requirements
-            point = zone_module.information_point(self.home, self.policy.image, self.workspace)
-            config = classifier.Config.for_workspace(self.workspace, zones=point, home=self.home)
+            # the zone information point the hook reads, with the manifest's protected names and Context Cloud requirements
+            information_point = zone_module.information_point(self.home, self.policy.image, self.workspace)
+            config = classifier.Config.for_workspace(self.workspace, zones=information_point, home=self.home)
             call = mcp_map.request_call(method, params, self.server_cwd)
             reading = classifier.classify(call, config)
             disagreements = classifier.clean_engine_disagreements(
-                point.stats.get("engine_disagreements") if isinstance(getattr(point, "stats", None), dict) else None)
+                information_point.stats.get("engine_disagreements") if isinstance(getattr(information_point, "stats", None), dict) else None)
             from prismpath.agent import claude_code
-            unknown = claude_code.zone_unknown(point, reading)
-            questions = claude_code.zone_questions(point, reading)
-            contracts = claude_code.zone_contracts(point, reading)
+            unknown = claude_code.zone_unknown(information_point, reading)
+            questions = claude_code.zone_questions(information_point, reading)
+            contracts = claude_code.zone_contracts(information_point, reading)
         except Exception as exc:   # noqa: BLE001
             return Outcome("refuse", failure=f"the call could not be decided ({type(exc).__name__}: {exc})")
         from prismpath.agent import dist_kind as agent_home, run as run_module
         # the governor decides and writes the receipt before anything is forwarded; a receipt that is not durable is a
         # refusal. A home that follows a stream is told the reading for its heartbeat, after the decision.
+        # every line names the proxy, which holds an escalated call and never forwards it, so an export can say so
         return onion_governor.Governor(self.policy, self.run).decide(
             reading, extras=run_module.Extras(engine_disagreements=disagreements or None, zone_unknown=unknown or None,
-                                              zone_questions=questions, zone_contracts=contracts or None)
-            if disagreements or unknown or questions is not None or contracts else None,
+                                              zone_questions=questions, zone_contracts=contracts or None,
+                                              enforcement_point="mcp-proxy"),
             decided=lambda _decision: agent_home.note(self.home, reading), subject="call")
 
     def text(self, outcome: Outcome) -> str:
@@ -441,8 +443,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     session = args.session or f"mcp-{time.strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}"
     if not args.session:
         sys.stderr.write(f"prismpath mcp proxy: session {session}\n")
-    from prismpath.agent import commands
-    governor = Governor(args.home or commands.config_dir(), args.runs, session, args.workspace or Path.cwd(),
+    from prismpath.onion.home import config_dir
+    governor = Governor(args.home or config_dir(), args.runs, session, args.workspace or Path.cwd(),
                         os.getcwd(), args.policy)
     if governor.failure:
         sys.stderr.write(f"prismpath mcp proxy: everything but the handshake will be refused: {governor.failure}\n")

@@ -198,7 +198,7 @@ def resume(checkpoint_path, agent, router=None, choose: Optional[str] = None,
         dnode = decision.get("node", cp.get("pending_node"))
         if dnode not in graph.nodes:
             raise CheckpointError(f"pending node {dnode!r} is not in the flow")
-        valid = [edge_target for edge_target, _ in graph.nodes[dnode].edges]
+        valid = [edge_node for edge_node, _ in graph.nodes[dnode].edges]
         if choose not in valid:
             raise CheckpointError(
                 f"--choose {choose!r} is not an edge target of node {dnode!r}; valid: {valid}")
@@ -213,9 +213,9 @@ def resume(checkpoint_path, agent, router=None, choose: Optional[str] = None,
         wnode = (cp.get("pending_decision") or {}).get("node") or cp.get("pending_node")
         if wnode not in graph.nodes:
             raise CheckpointError(f"pending node {wnode!r} is not in the flow")
-        target = next((edge_target for edge_target, condition in graph.nodes[wnode].edges
+        edge_node = next((edge_node for edge_node, condition in graph.nodes[wnode].edges
                        if predicates.is_event(condition) and predicates.event_name(condition) == event), None)
-        if target is None:
+        if edge_node is None:
             avail = [predicates.event_name(condition) for _, condition in graph.nodes[wnode].edges
                      if predicates.is_event(condition)]
             raise CheckpointError(f"no edge for event {event!r} on {wnode!r}; awaiting: {avail}")
@@ -223,8 +223,8 @@ def resume(checkpoint_path, agent, router=None, choose: Optional[str] = None,
         if recorded_event.get("event") == event and recorded_event.get("decided_by"):
             delivered["decided_by"] = recorded_event["decided_by"]
         state.setdefault("transcript", []).append(delivered)
-        seed_steps = _prior_steps(cp) + [StepLog(wnode, f"[event: {event}]", target, {"used": "event"})]
-        return run(graph, agent, router=router, start=target, state=state,
+        seed_steps = _prior_steps(cp) + [StepLog(wnode, f"[event: {event}]", edge_node, {"used": "event"})]
+        return run(graph, agent, router=router, start=edge_node, state=state,
                    human_floor=human_floor, type_gate=tg, max_steps=max_steps, on_step=on_step,
                    _seed_path=cp.get("path", []), _seed_steps=seed_steps)
 

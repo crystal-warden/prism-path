@@ -329,6 +329,11 @@ fn fsync_parent(path: &str) -> Result<(), HostError> {
 
 const LEGACY_IMAGE: &str = "active.ppt";
 
+/// The audit reason of a start that finds the active image is not the one its record names, an audit reason and not a
+/// cause. The authority is `ACTIVE_IMAGE_DIGEST_MISMATCH` in prismpath/hotswap/policy_host.py, and
+/// prismpath/tests/test_hotswap_audit_reasons.py checks this copy against it.
+pub const ACTIVE_IMAGE_DIGEST_MISMATCH: &str = "image:digest-mismatch";
+
 /// The content addressed image a record names: `active-<sha256>.ppt`.
 pub fn image_file_name(sha256: &str) -> String {
     format!("active-{sha256}.ppt")
@@ -955,7 +960,7 @@ impl PolicyHost {
         if Some(&Value::String(sha256_hex(&image))) != record.get("sha256") {
             return self.unreadable(vec![
                 ("to_hash", to_hash),
-                ("reason", json!("image:digest-mismatch")),
+                ("reason", json!(ACTIVE_IMAGE_DIGEST_MISMATCH)),
                 ("result", json!("not_restored")),
             ]);
         }

@@ -30,19 +30,28 @@ declares:
   proc_class          none | single | tree | unknown            (what a run_command needs of the process table)
   zone_reach          none | protected | unknown                (a call that changes files, against the owner's zones)
   zone_contract       none | breaks | unknown                   (a call that changes files, against the zone's contract)
+  zone_hold           none | linked                             (a shell command, against the hold on protected files)
 
 `zone_reach` is read off an information point (`Config.zones`, prismpath/agent/zones.py), an observation like the
 disk's and outside the proof. A call that changes files (the write and delete tools and a mutating command) asks the
 point about each path it names that the syntactic check passes (`zone_fact`), and reads `protected` when any answers
 protected, else `unknown` when any answers anything but none, else `none`. A changing call with no such path, or with no
-information point (`Config.zones` is None), reads `unknown`; a call that changes no file reads `none`. It is never
-`none` unless a point answered `none` for every path it was asked about.
+information point (`Config.zones` is None), reads `unknown`. A git call whose `git_op` is `local_write` or `mutating`
+can rewrite working tree files without naming paths the information point can check, so whenever a zone information point is set (or `Config.zones`
+is None) it reads `unknown` with reason `git_writes_unnamed_paths` without asking per path, and reads `none` when no zone
+is declared (`zones.NO_ZONES`). A call that changes no file (including read-only git, `local_read`) reads `none`. It is
+never `none` unless no zone is declared or an information point answered `none` for every path it was asked about.
 
-`zone_contract` is read off the same point for the same paths (`zone_contract_fact`, the point's `contract_of`): `breaks`
+`zone_contract` is read off the same information point for the same paths (`zone_contract_fact`, the information point's `contract_of`): `breaks`
 when the change would break a contract statement that holds (a statement the owner signed in the zone file beside the
-protected names, which Context Cloud checks, information/contracts.py), `unknown` when the point cannot read the change
-for it, else `none`. A point with no contract, and a call with no point or no path it asks about, read `none`, since no
+protected names, which Context Cloud checks, information/contracts.py), `unknown` when the information point cannot read the change
+for it, else `none`. An information point with no contract, and a call with no information point or no path it asks about, read `none`, since no
 statement holds that the change could break; `zone_reach` reads `unknown` for the last two all the same.
+
+`zone_hold` is not read here. The classifier gives every reading `none`, and the hook sets `linked` for a shell
+command it would rewrite while a file the owner's zone protects is a link the per call sandbox cannot hold by its
+path (prismpath/agent/zone_hold.py, claude_code.evaluate). The value is part of the reading, so the receipt records
+the decision taken on it and a replay decides it again from the same bytes.
 
 A `connect` is a connection the sandboxed agent asks the egress proxy to open. Its call is
 `{"tool": "connect", "args": {"host": str, "port": int}}` (the port a true `int`, not a bool), and nothing in the
@@ -94,7 +103,8 @@ GLOB_CHARS = set("*?[]{}")
 # (`destroy_paths`) is a control change, but writing into it is decided by the file written.
 # Every path inside a git repository directory ($GIT_DIR: `.git`, `.git/worktrees/<id>`, `.git/modules/<name>`)
 # that changes which repository, common directory, config, object store, remotes, hooks or ancestry git uses
-# (man gitrepository-layout, man git-config). Ordinary git work (objects, refs, index, HEAD, logs) stays outside.
+# (man gitrepository-layout, man git-config). Ordinary git work (objects, refs, index, HEAD, logs) stays outside
+# shell and sandbox controls; direct file tools cannot write any path inside a git directory.
 GIT_CONTROL_TREES = (
     "hooks",                        # hook scripts executed automatically by git commands
     "info",                         # repository behaviour files (attributes, exclude, grafts, sparse-checkout, refs)
@@ -132,7 +142,8 @@ CONTROL_ANCESTORS = (
     ".git",                         # holds repository config, hooks, commondir and other git control paths
     *(f".git/{name}" for name in GIT_CONTROL_ANCESTORS),
 )
-CONTROL_NAMES = ("claude.md", "claude.local.md", "agents.md")   # at any depth, compared folded
+CONTROL_NAMES = (".mcp.json", "claude.md", "claude.local.md", "agents.md")   # at any depth, compared folded
+CONTROL_DIR_NAMES = (".claude",)   # path component at any depth, compared folded
 # Tool configuration files read by the owner's local tools (package managers, editors, debuggers, shells and
 # runtimes) that make those tools run a program or change where they fetch code from. Matched at any depth in the
 # workspace, case-folded, like CONTROL_NAMES; project source and build files (Makefile, package.json,
@@ -176,6 +187,7 @@ TOOL_PLACEHOLDER_SKIP = frozenset({"rust-toolchain", "rust-toolchain.toml"})
 # cannot hand-edit an installed package or binary, while shell package-manager installs stay allowed.
 DEPENDENCY_TREES = ("node_modules", ".venv", "venv", "site-packages", "target")
 _ALL_CONTROL_NAMES = frozenset(CONTROL_NAMES) | frozenset(TOOL_CONTROL_NAMES)
+_CONTROL_DIR_NAMES = frozenset(CONTROL_DIR_NAMES)
 _TOOL_CONTROL_FILES_SET = frozenset(TOOL_CONTROL_FILES)
 _TOOL_CONTROL_FILE_PARTS = tuple(entry.split("/") for entry in TOOL_CONTROL_FILES)
 WALK_LIMIT = 20000                            # entries examined below a directory for a control file
@@ -311,7 +323,7 @@ class Config:
         home_dir = Path(os.path.expanduser("~"))
         dirs = [workspace / ".toolchain", Path("/usr"), Path("/opt"), Path("/etc"), home_dir / ".cargo",
                 home_dir / ".rustup", home_dir / ".elan", home_dir / ".local", home_dir / ".npm", home_dir / ".pyenv"]
-        if isinstance(zones, str) and zones == "none":     # no zone declared: the default point says nothing is protected
+        if isinstance(zones, str) and zones == "none":     # no zone declared: the default information point says nothing is protected
             from prismpath.agent import zones as zone_module
             zones = zone_module.NO_ZONES
         return cls(workspace, tuple(dirs), tuple(allowed_remotes), tuple(allowed_hosts), zones,
@@ -323,7 +335,8 @@ def base_reading() -> Dict[str, Any]:
     return {"classifier_version": CLASSIFIER_VERSION, "tool": "unknown", "path_scope": "none",
             "path_in_toolchain": False, "path_control": False, "path_glob": False, "path_traversal": False, "path_symlink": False,
             "command_class": "none", "kill_by_pattern": False, "git_op": "none", "remote_class": "none",
-            "net_dest": "none", "proc_class": "none", "zone_reach": "none", "zone_contract": "none"}
+            "net_dest": "none", "proc_class": "none", "zone_reach": "none", "zone_contract": "none",
+            "zone_hold": "none"}
 
 
 def unknown_reading() -> Dict[str, Any]:
@@ -382,6 +395,7 @@ class DiskFacts:
     control: bool = False      # resolves (or normalizes) onto one of the agent's control files
     holder: bool = False       # resolves (or normalizes) onto the workspace root or a directory that holds one
     dependency: bool = False   # resolves (or normalizes) onto a file inside a workspace dependency tree
+    git_dir: bool = False      # resolves (or normalizes) onto a path inside a git directory
 
 
 def path_facts(raw: Any, config: Config) -> PathFacts:
@@ -416,9 +430,10 @@ def disk_facts(raw: str, config: Config) -> DiskFacts:
     inside = _under(resolved, config.workspace) and _under(normal, config.workspace)
     control, holder = _control_facts(resolved, normal, config)
     dependency = _in_dependency_tree(resolved, normal, config)
+    git_dir = _in_git_dir(resolved, normal, config)
     if inside and _in_home(resolved, normal, config):
         inside = False
-    return DiskFacts(inside, toolchain, symlink, control, holder, dependency)
+    return DiskFacts(inside, toolchain, symlink, control, holder, dependency, git_dir)
 
 
 def hook_programs(config: Config) -> List[str]:
@@ -448,9 +463,9 @@ def fold(path: str) -> str:
 
 
 def walk_names(top: str) -> List[str]:
-    """Every file or directory below `top` whose name is in CONTROL_NAMES or TOOL_CONTROL_NAMES, or whose
-    parent and name match TOOL_CONTROL_FILES, examining at most WALK_LIMIT entries and not entering WALK_SKIP
-    directories met on the way. Past the limit it stops."""
+    """Every file or directory below `top` whose name is in CONTROL_NAMES, CONTROL_DIR_NAMES or TOOL_CONTROL_NAMES,
+    or whose parent and name match TOOL_CONTROL_FILES, examining at most WALK_LIMIT entries and not entering WALK_SKIP
+    or CONTROL_DIR_NAMES directories met on the way. Past the limit it stops."""
     found: List[str] = []
     seen = 0
     try:
@@ -458,10 +473,23 @@ def walk_names(top: str) -> List[str]:
             dirs[:] = [d for d in dirs if d not in WALK_SKIP]
             parent_folded = fold(os.path.basename(here))
             check_pair = parent_folded in TOOL_CONTROL_DIRS
-            for name in dirs + files:
+            next_dirs: List[str] = []
+            for name in dirs:
                 seen += 1
                 name_folded = fold(name)
+                if name_folded in _CONTROL_DIR_NAMES:
+                    found.append(os.path.join(here, name))
+                    continue
                 if name_folded in _ALL_CONTROL_NAMES or (
+                    check_pair and f"{parent_folded}/{name_folded}" in _TOOL_CONTROL_FILES_SET
+                ):
+                    found.append(os.path.join(here, name))
+                next_dirs.append(name)
+            dirs[:] = next_dirs
+            for name in files:
+                seen += 1
+                name_folded = fold(name)
+                if name_folded in _ALL_CONTROL_NAMES or name_folded in _CONTROL_DIR_NAMES or (
                     check_pair and f"{parent_folded}/{name_folded}" in _TOOL_CONTROL_FILES_SET
                 ):
                     found.append(os.path.join(here, name))
@@ -474,7 +502,7 @@ def walk_names(top: str) -> List[str]:
 
 def zone_control_paths(config: Config) -> List[str]:
     """The control paths the zone information point names (the directory of the zone index, zones.py
-    `control_paths`), absolute; none for a point that names none."""
+    `control_paths`), absolute; none for an information point that names none."""
     try:
         return [os.path.normpath(str(p)) for p in getattr(config.zones, "control_paths", ())]
     except TypeError:
@@ -669,6 +697,20 @@ def _in_dependency_tree(resolved: str, normal: str, config: Config) -> bool:
     return False
 
 
+def _in_git_dir(resolved: str, normal: str, config: Config) -> bool:
+    """True when `resolved` or `normal` names a path inside a git directory (the repository's `.git/`,
+    including linked worktree and submodule git directories under `.git/worktrees/` and `.git/modules/`,
+    or any nested `.git/` directory under the workspace)."""
+    ws = fold(str(config.workspace)).rstrip("/") + "/"
+    for path in (fold(resolved), fold(normal)):
+        if not path.startswith(ws):
+            continue
+        parts = path[len(ws):].split("/")
+        if len(parts) >= 2 and any(part == ".git" for part in parts[:-1]):
+            return True
+    return False
+
+
 def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] = ()):
     """(control test, holder test) on a path: the path-name part of what is control, and of what holds control.
     `extra` are the zone index paths, which are control paths wherever they are, with what is below them."""
@@ -692,7 +734,8 @@ def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] 
             return folded in hooks
         if not parts:
             return False
-        if parts[-1] in _ALL_CONTROL_NAMES or _matches_tool_control_file(parts):
+        if (parts[-1] in _ALL_CONTROL_NAMES or any(part in _CONTROL_DIR_NAMES for part in parts)
+                or _matches_tool_control_file(parts)):
             return True
         for tree in CONTROL_TREES:
             head = tree.split("/")
@@ -735,10 +778,14 @@ def _control_inodes(config: Config, programs: List[str]) -> set:
     for sub, _is_wt in git_sub_dirs(config.workspace / ".git"):
         files.extend(str(sub / name) for name in GIT_CONTROL_FILES)
         trees.extend(str(sub / tree) for tree in GIT_CONTROL_TREES)
+    for hit in walk_names(str(config.workspace)):
+        if os.path.isdir(hit):
+            trees.append(hit)
+        else:
+            files.append(hit)
     for tree in trees:
         for here, _dirs, names in os.walk(tree):
             files.extend(os.path.join(here, name) for name in names)
-    files.extend(walk_names(str(config.workspace)))
     for venv_dir in (".venv", "venv"):
         for name in ("pyvenv.cfg", "pip.conf", "pip.ini"):
             files.append(str(config.workspace / venv_dir / name))
@@ -754,11 +801,11 @@ def _control_inodes(config: Config, programs: List[str]) -> set:
 
 def _control_facts(resolved: str, normal: str, config: Config) -> Tuple[bool, bool]:
     """(control, holder) of a path, compared case insensitively, reading the disk at the moment of the call.
-    control: a control file or tree (`.claude/`, `.mcp.json`, `.git` as a file, `.gitmodules`, git control files and
-    trees under `.git/`, `.git/worktrees/*/` and `.git/modules/*/`), a CLAUDE.md, CLAUDE.local.md or AGENTS.md at any
-    depth, the program an installed PrismPath hook runs, or a hard link to a control file. holder: the workspace root,
-    `.git` and its control-holding subdirectories, a directory that holds a hook program, or a directory with a
-    CLAUDE.md, CLAUDE.local.md or AGENTS.md below it."""
+    control: a control file or tree (`.claude/` or `.mcp.json` at any depth, `.git` as a file, `.gitmodules`, git
+    control files and trees under `.git/`, `.git/worktrees/*/` and `.git/modules/*/`), a CLAUDE.md, CLAUDE.local.md
+    or AGENTS.md at any depth, the program an installed PrismPath hook runs, or a hard link to a control file. holder:
+    the workspace root, `.git` and its control-holding subdirectories, a directory that holds a hook program, or a
+    directory with a control file or `.claude/` directory below it."""
     programs = hook_programs(config)
     control, holder = _control_tests(config.workspace, programs, tuple(_extra_control_paths(config)))
     is_control = control(resolved) or control(normal)
@@ -1019,18 +1066,18 @@ def path_ok(raw: Any) -> bool:
 
 def zone_fact(raw: str, config: Config) -> str:
     """What the zone information point says about one path: `none`, `protected` or `unknown`. The only function of the
-    classifier that asks the point (the differential harness replaces it, as it does `disk_facts`); no point, an
+    classifier that asks the information point (the differential harness replaces it, as it does `disk_facts`); no information point, an
     answer outside the three, or an error is `unknown`."""
-    point = config.zones
-    if point is None:
+    information_point = config.zones
+    if information_point is None:
         return "unknown"
     try:
-        answer = point.reach(raw, config)
-    except Exception:   # noqa: BLE001 - a point that fails says nothing, which is unknown
-        _note(point, "cc_failed")
+        answer = information_point.reach(raw, config)
+    except Exception:   # noqa: BLE001 - an information point that fails says nothing, which is unknown
+        _note(information_point, "cc_failed")
         return "unknown"
     if answer not in ("none", "protected", "unknown"):
-        _note(point, "cc_failed")
+        _note(information_point, "cc_failed")
         return "unknown"
     return answer
 
@@ -1040,22 +1087,22 @@ _CONTRACT_RANK = {"none": 0, "unknown": 1, "breaks": 2}
 
 
 def zone_contract_fact(raw: str, config: Config) -> str:
-    """What the zone information point says of one path against the contract: `none`, `breaks` or `unknown`. A point
+    """What the zone information point says of one path against the contract: `none`, `breaks` or `unknown`. An information point
     that has no contract reading (`contract_of`) holds no statement, so `none`; an answer outside the three or an error
     is `unknown`."""
-    point = config.zones
-    reader = getattr(point, "contract_of", None) if point is not None else None
+    information_point = config.zones
+    reader = getattr(information_point, "contract_of", None) if information_point is not None else None
     if not callable(reader):
         return "none"
     try:
         answer = reader(raw)
-    except Exception:   # noqa: BLE001 - a point that fails says nothing, which is unknown
+    except Exception:   # noqa: BLE001 - an information point that fails says nothing, which is unknown
         return "unknown"
     return answer if answer in ZONE_CONTRACT else "unknown"
 
 
 def zone_contract(call: Any, reading: Dict[str, Any], config: Config) -> str:
-    """`zone_contract` of a call that was read, after `zone_reach` asked the point about its paths: `breaks` when any
+    """`zone_contract` of a call that was read, after `zone_reach` asked the information point about its paths: `breaks` when any
     path breaks a statement, else `unknown` when any reads so, else `none` (see the module docstring)."""
     tool, args = reading["tool"], call.get("args", {})
     if tool in ("write_file", "delete_path"):
@@ -1068,9 +1115,9 @@ def zone_contract(call: Any, reading: Dict[str, Any], config: Config) -> str:
     return max(answers, key=lambda a: _CONTRACT_RANK[a], default="none")
 
 
-def _note(point: Any, reason: str) -> None:
-    """Tell a point that records why it reads `unknown` (`note_unknown`) the reason the classifier read it so."""
-    note = getattr(point, "note_unknown", None)
+def _note(information_point: Any, reason: str) -> None:
+    """Tell an information point that records why it reads `unknown` (`note_unknown`) the reason the classifier read it so."""
+    note = getattr(information_point, "note_unknown", None)
     if callable(note):
         try:
             note(reason)
@@ -1078,8 +1125,28 @@ def _note(point: Any, reason: str) -> None:
             pass
 
 
+def _git_changing(reading: Dict[str, Any]) -> bool:
+    """True when the reading is a git call (`tool` git or `run_command` with `command_class` git) whose `git_op` is
+    `local_write` or `mutating`, which can rewrite working tree files without naming paths the zone information point can check."""
+    tool = reading.get("tool")
+    is_git = tool == "git" or (tool == "run_command" and reading.get("command_class") == "git")
+    return is_git and reading.get("git_op") in ("local_write", "mutating")
+
+
+def _no_zones(config: Config) -> bool:
+    """True when the workspace declared no zone (`zones.NO_ZONES`)."""
+    from prismpath.agent import zones as zone_module
+    return config.zones is zone_module.NO_ZONES
+
+
 def zone_reach(call: Any, reading: Dict[str, Any], config: Config) -> str:
     """`zone_reach` of a call that was read (see the module docstring)."""
+    if _git_changing(reading):
+        if _no_zones(config):
+            return "none"
+        if config.zones is not None:
+            _note(config.zones, "git_writes_unnamed_paths")
+        return "unknown"
     tool, args = reading["tool"], call.get("args", {})
     if tool in ("write_file", "delete_path"):
         raws = [args.get("path", ".")]
@@ -1096,7 +1163,7 @@ def zone_reach(call: Any, reading: Dict[str, Any], config: Config) -> str:
     return "protected" if "protected" in answers else ("unknown" if "unknown" in answers else "none")
 
 
-CC_FIELDS = ("cc_certainty", "cc_engine_agreement", "cc_engine_disagreement")  # the Context Cloud point's evidence fields
+CC_FIELDS = ("cc_certainty", "cc_engine_agreement", "cc_engine_disagreement")  # the Context Cloud information point's evidence fields
 _CC_RANK = {"none": 0, "likely": 1, "certain": 2}       # the closed list of answers besides `unknown`
 _CC_MAX_ENGINES = 63
 _DISAGREEMENT_EDGE_KEYS = ("caller", "call", "file", "line", "col", "target")
@@ -1149,7 +1216,7 @@ ZONE_CONTRACT_STATES = ("holds", "broken", "unchecked", "unbound", "unknown")
 
 
 def clean_zone_contracts(raw: Any) -> Tuple[Dict[str, Any], ...]:
-    """A zone point's `contract_log`, checked and in a fixed order: each entry `{"statement", "state", "used", "breaks",
+    """A zone information point's `contract_log`, checked and in a fixed order: each entry `{"statement", "state", "used", "breaks",
     "what"}`, the state one of `ZONE_CONTRACT_STATES`, `used` and `breaks` booleans, `what` a text or None. Anything
     else is left out."""
     if not isinstance(raw, (list, tuple)):
@@ -1175,8 +1242,8 @@ ZONE_UNKNOWN_DIRECTIONS = ("forward", "reverse", "added")
 
 
 def clean_zone_unknown(raw: Any, reasons: Any) -> Tuple[Dict[str, Any], ...]:
-    """Why a zone point read `unknown` (its `unknown_log`, or `stats["unknown_because"]`), checked and in a fixed order:
-    each entry `{"reason", "name", "direction"}`, the reason one of `reasons` (the point's closed list), the name a
+    """Why a zone information point read `unknown` (its `unknown_log`, or `stats["unknown_because"]`), checked and in a fixed order:
+    each entry `{"reason", "name", "direction"}`, the reason one of `reasons` (the information point's closed list), the name a
     string or None, the direction `forward`, `reverse`, `added` or None. Anything else is left out."""
     if not isinstance(raw, (list, tuple)) or not isinstance(reasons, (list, tuple)):
         return ()
@@ -1198,11 +1265,18 @@ def clean_zone_unknown(raw: Any, reasons: Any) -> Tuple[Dict[str, Any], ...]:
 
 def zone_evidence_details(call: Any, reading: Dict[str, Any], config: Config) -> Tuple[Dict[str, Any], Tuple[Dict[str, Any], ...]]:
     """(`zone_evidence`, `engine_disagreements`) for a call that was read. Every path `zone_reach` asks about is
-    asked once through `point.facts`, so the four fields and any disagreeing engine records come from one answer
+    asked once through `information_point.facts`, so the four fields and any disagreeing engine records come from one answer
     per path."""
     tool, args = reading["tool"], call.get("args", {}) if isinstance(call, dict) else {}
     unknown = {"zone_reach": "unknown", "zone_contract": "unknown", "cc_certainty": "unknown",
                "cc_engine_agreement": 0, "cc_engine_disagreement": _CC_MAX_ENGINES}
+    if _git_changing(reading):
+        if _no_zones(config):
+            return {"zone_reach": "none", "zone_contract": "none", "cc_certainty": "none", "cc_engine_agreement": 0,
+                    "cc_engine_disagreement": 0}, ()
+        if config.zones is not None:
+            _note(config.zones, "git_writes_unnamed_paths")
+        return unknown, ()
     args = args if isinstance(args, dict) else {}
     if tool in ("write_file", "delete_path"):
         raws = [args.get("path", ".")]
@@ -1214,20 +1288,20 @@ def zone_evidence_details(call: Any, reading: Dict[str, Any], config: Config) ->
         return {"zone_reach": "none", "zone_contract": "none", "cc_certainty": "none", "cc_engine_agreement": 0,
                 "cc_engine_disagreement": 0}, ()
     queried = [raw for raw in raws if path_ok(raw)]
-    point = config.zones
-    if not queried or point is None or not hasattr(point, "facts"):
+    information_point = config.zones
+    if not queried or information_point is None or not hasattr(information_point, "facts"):
         return unknown, ()
     from prismpath.ports.information import Change
     reaches, contracts, certainties, agreements, disagreements = [], [], [], [], []
     raw_details: List[Dict[str, Any]] = []
     for raw in queried:
         try:
-            evidence = point.facts(Change(raw, config), getattr(point, "budget_s", 0.1))
+            evidence = information_point.facts(Change(raw, config), getattr(information_point, "budget_s", 0.1))
             readings = evidence.readings
             reach, certainty, agreement, disagreement = (
                 readings.get("zone_reach"), readings.get("cc_certainty"),
                 readings.get("cc_engine_agreement"), readings.get("cc_engine_disagreement"))
-        except Exception:   # noqa: BLE001 - a point that fails says nothing
+        except Exception:   # noqa: BLE001 - an information point that fails says nothing
             return unknown, clean_engine_disagreements(raw_details)
         contract = readings.get("zone_contract", "none")
         if isinstance(evidence.stats, dict) and evidence.stats.get("engine_disagreements"):
@@ -1257,11 +1331,11 @@ def zone_evidence_details(call: Any, reading: Dict[str, Any], config: Config) ->
 
 def zone_evidence(call: Any, reading: Dict[str, Any], config: Config) -> Dict[str, Any]:
     """`zone_reach`, `cc_certainty`, `cc_engine_agreement` and `cc_engine_disagreement` of a call that was read, for a
-    policy that reads the Context Cloud fields: every path `zone_reach` asks about is asked once, through the point's
+    policy that reads the Context Cloud fields: every path `zone_reach` asks about is asked once, through the information point's
     `facts`, so the four come from one answer per path and never from two calls that could disagree. Over several
     paths `zone_reach` combines as `zone_reach` does, and the other three are the paths' common answer, or their
     restrictive values (`unknown`, 0, 63) when the paths disagree. A call that changes no file reads `none`, `none`,
-    0 and 0; one whose paths cannot be asked, a point with no `facts`, an answer outside the closed lists, or an error
+    0 and 0; one whose paths cannot be asked, an information point with no `facts`, an answer outside the closed lists, or an error
     read `unknown`, `unknown`, 0 and 63."""
     return zone_evidence_details(call, reading, config)[0]
 
@@ -1269,7 +1343,7 @@ def zone_evidence(call: Any, reading: Dict[str, Any], config: Config) -> Dict[st
 def zone_of(call: Any, reading: Dict[str, Any], config: Config) -> Tuple[str, str]:
     """(`zone_reach`, `zone_name`) of a call for the action floor (spec-policy-distribution.md, AF1): `zone_name` is
     the one protected name the call reaches, empty when it reaches none. A call that reaches more than one name, or
-    whose point cannot say which, has no name, and one that reaches more than one reads `zone_reach` `unknown`, so no
+    whose information point cannot say which, has no name, and one that reaches more than one reads `zone_reach` `unknown`, so no
     floor rule overrides it. The release's own reading keeps `zone_reach` as `zone_reach` gives it. A reading with no
     `zone_reach` reads `unknown`, never `none`."""
     reach = reading.get("zone_reach", "unknown")
@@ -1283,18 +1357,18 @@ def zone_of(call: Any, reading: Dict[str, Any], config: Config) -> Tuple[str, st
     else:
         return reach, ""
     names: set = set()
-    point = config.zones
+    information_point = config.zones
     for raw in (one for one in raws if path_ok(one)):
         try:
-            fact, reached = point.reach_names(raw, config) if hasattr(point, "reach_names") else (zone_fact(raw, config),
+            fact, reached = information_point.reach_names(raw, config) if hasattr(information_point, "reach_names") else (zone_fact(raw, config),
                                                                                                     frozenset())
-        except Exception:   # noqa: BLE001 - a point that fails says nothing
+        except Exception:   # noqa: BLE001 - an information point that fails says nothing
             return "unknown", ""
         if fact == "unknown":
             return "unknown", ""                  # a path whose reach is not known could reach a zone no rule names
         if fact == "protected":
             if not reached:
-                return reach, ""                  # protected, and the point cannot say by which name
+                return reach, ""                  # protected, and the information point cannot say by which name
             names |= set(reached)
     if len(names) > 1:
         return "unknown", ""
@@ -1313,9 +1387,10 @@ def _classify(call: Any, config: Config) -> Dict[str, Any]:
                 reading["path_control"] = True
         if reading["tool"] == "write_file":
             raw = call.get("args", {}).get("path")
-            if isinstance(raw, str) and raw and "\x00" not in raw and len(raw) <= MAX_PATH \
-                    and disk_facts(raw, config).dependency:
-                reading["path_control"] = True
+            if isinstance(raw, str) and raw and "\x00" not in raw and len(raw) <= MAX_PATH:
+                facts = disk_facts(raw, config)
+                if facts.dependency or facts.git_dir:
+                    reading["path_control"] = True
     return reading
 
 

@@ -185,10 +185,10 @@ def release(gw, policy: bytes, seq: int, extra=None, *, widens=True, froms=(), s
 def gw(tmp_path, monkeypatch):
     """A gateway PEP that committed the workload policy with the bundle and the map at seq 1."""
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
-    point = GatewayHome(tmp_path / "gateway", bound_ceiling=CEILING)
-    records = release(point, WORKLOAD_POLICY, 1, {"identity.bundle": BUNDLE, "identity.map": MAP})
+    enforcement_point = GatewayHome(tmp_path / "gateway", bound_ceiling=CEILING)
+    records = release(enforcement_point, WORKLOAD_POLICY, 1, {"identity.bundle": BUNDLE, "identity.map": MAP})
     assert records[-1].event == "committed", records
-    return point
+    return enforcement_point
 
 
 # ------------------------------------------------------------------ the two kinds (ID1, ID2, ID8)

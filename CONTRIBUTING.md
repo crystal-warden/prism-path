@@ -81,7 +81,7 @@ Each of these is a self-contained afternoon. Claim one by opening an issue with 
    the guard can never fire under default configuration (warn, since `max_steps` is settable).
 9. **`duplicate-fixture-row`**: same (node, fields) asserted twice in a `.tests.md` file,
    possibly with different expectations (lives in `prismpath/kernel/flow_test.py`).
-10. **`fixture-expect-not-an-edge`**: a `.tests.md` row whose `expect` is not an edge target
+10. **`fixture-expect-not-an-edge`**: a `.tests.md` row whose `expect` is not a node an edge leads to
     of its node: fails confusingly at run time, should fail clearly at parse time.
 
 ## Other welcome shapes

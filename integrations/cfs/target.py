@@ -86,9 +86,9 @@ def check(image: bytes) -> List[Tuple[Where, str]]:
     return found
 
 
-def compile_checks(image: bytes, values, points=()) -> list:
+def compile_checks(image: bytes, values, information_points=()) -> list:
     """`prismpath policy compile --target cfs`: the image's own checks. A category's list cannot arise, since the app
     reads no category, and the app reads no information point."""
-    if points:
-        return [(None, "the cFS app reads no information point, so --point does not apply to it")]
+    if information_points:
+        return [(None, "the cFS app reads no information point, so `policy.points` does not apply to it")]
     return check(image)

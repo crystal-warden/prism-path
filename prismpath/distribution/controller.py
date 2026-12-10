@@ -47,7 +47,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from prismpath import canon
 from prismpath.distribution import envelope as env
-from prismpath.distribution import frames, heartbeat, install, kinds, state_record, statement as statements, table_compare, widening
+from prismpath.distribution import frames, heartbeat, install, kinds, reconcile, state_record, statement as statements, table_compare, widening
 from prismpath.distribution import controller_install
 from prismpath.distribution.controller_install import FALLBACK_FINDING, WIDENED, InstallDesk
 from prismpath.distribution.kinds import Refused
@@ -67,9 +67,9 @@ MESH_STAGE_WINDOW = 0.5
 COMMIT_WINDOW = 120.0
 MESH_COMMIT_SLACK = 2.0                            # F3: on the mesh the commit window is the delay plus 2 seconds
 SILENT_AFTER = 3                                   # H7: intervals with no accepted record
-STATE_INVALID, STATE_REPLAY, POLICY_MISMATCH, SILENT, HELD, RECONCILING = (
+STATE_INVALID, STATE_REPLAY, POLICY_MISMATCH, SILENT, HELD, RECONCILING, FLOOR_UNABLE = (
     "fleet:state-invalid", "fleet:state-replay", "fleet:policy-mismatch", "fleet:silent", "dist:held",
-    "dist:reconciling")
+    "dist:reconciling", "dist:floor-unable")
 MAX_UNKNOWN = 64                                   # the senders of records from no enrolled PEP that are kept
 MAX_RECORD = (144 + 2 + state_record.MAX_BODY + 2 + state_record.MAX_EXTENSIONS
               + state_record.SIGNATURE_SIZE)       # the longest record that reads, so longer bytes are not kept
@@ -205,6 +205,8 @@ class Member:
                                                                   # record of each event, which every export carries
     evidence: Dict[str, str] = field(default_factory=dict)        # an open finding's code -> the signed bytes, in
                                                                   # hex, of the record it was filed on
+    floor_unable_count: int = 0
+    floor_unable_moved_at: Optional[float] = None
 
     def document(self) -> dict:
         return {"pep": self.pep, "public": self.public, "kind": self.kind, "stream": self.stream, "group": self.group,
@@ -212,7 +214,8 @@ class Member:
                 "findings": dict(self.findings), "reconciling_since": self.reconciling_since,
                 "install": self.install, "install_previous": self.install_previous,
                 "install_refused": list(self.install_refused), "install_enrolled": self.install_enrolled,
-                "answered": list(self.answered), "records": dict(self.records), "evidence": dict(self.evidence)}
+                "answered": list(self.answered), "records": dict(self.records), "evidence": dict(self.evidence),
+                "floor_unable_count": self.floor_unable_count, "floor_unable_moved_at": self.floor_unable_moved_at}
 
     @classmethod
     def from_document(cls, doc: dict) -> "Member":
@@ -222,7 +225,9 @@ class Member:
                    install=doc.get("install"), install_previous=doc.get("install_previous"),
                    install_refused=list(doc.get("install_refused", [])), install_enrolled=doc.get("install_enrolled"),
                    answered=list(doc.get("answered", [])), records=dict(doc.get("records", {})),
-                   evidence=dict(doc.get("evidence", {})))
+                   evidence=dict(doc.get("evidence", {})),
+                   floor_unable_count=doc.get("floor_unable_count", 0),
+                   floor_unable_moved_at=doc.get("floor_unable_moved_at"))
 
 
 # F4: what a rollout does to the scope a PEP allows, as the controller computes it. A widening is a release that
@@ -379,8 +384,8 @@ class Controller(InstallDesk):
         qualification envelope its PEPs admit images under (V11), and a table kind whose anchor has install keys
         may name the layout document its action floors are checked against (AF10)."""
         anchor = read_anchor(raw)
-        if anchor.target == "host" and qualification is None:
-            raise ValueError("a host stream needs the qualification envelope its PEPs hold")
+        if kinds.registered(anchor.target).needs_qualification and qualification is None:
+            raise ValueError(f"a {anchor.target} stream needs the qualification envelope its PEPs hold")
         with open(os.path.join(self.dir, "anchors", anchor.fingerprint), "wb") as handle:
             handle.write(bytes(raw))
         self.anchors[anchor.fingerprint] = {"target": anchor.target, "stream": anchor.stream,
@@ -727,14 +732,14 @@ class Controller(InstallDesk):
         if self.stage_window is not None:
             return self.stage_window
         kinds_of = {self.members[pep].kind for pep in rollout.members if pep in self.members}
-        return MESH_STAGE_WINDOW if kinds_of == {"mesh"} else STAGE_WINDOW
+        return MESH_STAGE_WINDOW if kinds.all_slow_link(kinds_of) else STAGE_WINDOW
 
     def _commit_window(self, rollout: Rollout) -> float:
         """F3: 120 seconds, and on the mesh the commit's delay plus 2 seconds, unless the controller sets one."""
         if self.commit_window is not None:
             return self.commit_window
         kinds_of = {self.members[pep].kind for pep in rollout.members if pep in self.members}
-        return rollout.delay_ms / 1000.0 + MESH_COMMIT_SLACK if kinds_of == {"mesh"} else COMMIT_WINDOW
+        return rollout.delay_ms / 1000.0 + MESH_COMMIT_SLACK if kinds.all_slow_link(kinds_of) else COMMIT_WINDOW
 
     def _send_commit(self, rollout: Rollout, pep: str) -> None:
         rollout.members[pep] = "committing"
@@ -956,7 +961,8 @@ class Controller(InstallDesk):
                        "release": _hex(record.active_release), "seq": record.active_seq, "floor": record.floor,
                        "staged_release": _hex(record.staged_release), "staged_seq": record.staged_seq,
                        "trust_seq": record.trust_seq, "held": record.held, "dev_build": record.dev_build,
-                       "unverified": unverified, "no_controller_key": self._no_controller_key(member, record)}
+                       "unverified": unverified, "no_controller_key": self._no_controller_key(member, record),
+                       **reconcile.deadline_fields(record)}
         member.records[record.event] = data.hex()
         self._log("ack", pep=pep, event=record.event, cause=record.cause, counter=record.counter, seq=record.active_seq,
                   **({"unverified": True} if unverified else {}))
@@ -998,37 +1004,11 @@ class Controller(InstallDesk):
         return first
 
     def _reconciling(self, member: Member, record: state_record.StateRecord) -> None:
-        """H14: a record with the reconciling entry is filed `dist:reconciling` at once when the entry names a
-        running release, when the floor the runtime holds is not the held one (the action floor of the install record
-        the controller expects of the PEP, or of the one before while a set is offered, none when it expects none),
-        or when the PEP is locked, and in any case once its records have carried the entry for three intervals. The finding stays open until a record without the entry, and the running
-        release is shown beside the reported one while the entry is sent."""
-        entry = record.reconciling
-        if entry is None:
-            member.reconciling_since = None
-            member.last["running"] = None
-            self._clear(member, RECONCILING)
-            return
-        now = self.clock()
-        if member.reconciling_since is None:
-            member.reconciling_since = now
-        running = entry.running_release != bytes(16)
-        member.last["running"] = {"policy": _hex(entry.running_policy), "release": _hex(entry.running_release),
-                                  "seq": entry.running_seq, "floor": _hex(entry.floor), "owed": entry.owed,
-                                  "cause": entry.cause}
-        held = {bytes(16)} if member.install is None else set()
-        for comps in (member.install, member.install_previous):
-            floor = comps["sets"].get(install.FLOOR) if comps else None
-            if comps:
-                held.add(bytes.fromhex(floor[0])[:16] if floor else bytes(16))
-        other_floor = bytes(entry.floor) not in held
-        if running or other_floor or record.state == "locked":
-            reason = ("the runtime may still run another release" if running else
-                      "the runtime holds another action floor" if other_floor else
-                      "a locked PEP whose runtime has not withdrawn")
-            self._file(member, RECONCILING, reason)
-        elif now - member.reconciling_since >= SILENT_AFTER * self.interval:
-            self._file(member, RECONCILING, f"reconciling for {SILENT_AFTER} intervals")
+        """Update controller reconciling and post-deadline containment findings for a member."""
+        reconcile.update_reconciling_findings(
+            member, record, now=self.clock(), interval=self.interval, silent_after=SILENT_AFTER,
+            file_finding=self._file, clear_finding=self._clear, reconciling_cause=RECONCILING,
+            hex_fn=_hex, floor_kind=install.FLOOR)
 
     def _image(self, policy_prefix: str) -> Optional[bytes]:
         """The stored `policy.core` image whose policy hash starts with `policy_prefix`, or None."""
@@ -1078,7 +1058,8 @@ class Controller(InstallDesk):
             elif (state == "committing" and record.state == "active" and record.active_release == release
                   and record.active_seq == rollout.seq):                 # H14: never from a reconciling record
                 rollout.members[member.pep] = "committed"
-                for cause in [code for code in member.findings if not code.startswith("fleet:") and code != HELD]:
+                for cause in [code for code in member.findings
+                              if not code.startswith("fleet:") and code not in (HELD, FLOOR_UNABLE)]:
                     self._clear(member, cause)
             elif state == "aborting" and not (record.staged and record.staged_release == release):
                 rollout.members[member.pep] = "aborted"
@@ -1142,8 +1123,7 @@ class Controller(InstallDesk):
                                         for code, detail in sorted(member.findings.items())]}},
                          "expected": {"policy": member.expected[0], "release": member.expected[1],
                                       "seq": member.expected[2]},
-                         "reported": {key: last.get(key) for key in ("policy", "release", "seq", "floor", "trust_seq",
-                                                                     "state", "event", "counter", "epoch")},
+                         "reported": {key: last.get(key) for key in reconcile.REPORTED_KEYS},
                          "unverified": bool(last.get("unverified")),                   # H6: not shown fresh
                          "no_controller_key": bool(last.get("no_controller_key")),
                          "running": last.get("running"),                             # H14

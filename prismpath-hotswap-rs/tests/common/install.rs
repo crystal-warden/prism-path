@@ -162,6 +162,8 @@ pub struct SetArgs {
     pub rate: Option<(i64, i64)>,
     pub command: Option<i64>,
     pub layout: Option<Hex64>,
+    pub purpose: Option<Value>,
+    pub reconcile: Option<i64>,
     pub not_before: i64,
     pub policy: Option<Hex64>,
     pub release: Option<Hex64>,
@@ -182,6 +184,8 @@ impl Default for SetArgs {
             rate: None,
             command: None,
             layout: None,
+            purpose: None,
+            reconcile: None,
             not_before: NOT_BEFORE,
             policy: None,
             release: None,
@@ -219,6 +223,12 @@ pub fn statement_envelope(kind: ArtifactKind, name: AsName, body: &[u8], args: &
     }
     if let Some((allows, window)) = args.rate {
         meta["rate"] = json!({"allows": allows, "window": window});
+    }
+    if let Some(purpose) = &args.purpose {
+        meta["purpose"] = purpose.clone();
+    }
+    if let Some(reconcile) = args.reconcile {
+        meta["reconcile"] = json!(reconcile);
     }
     EnvelopeDoc {
         artifact: kind,
@@ -385,12 +395,12 @@ pub fn anchor2_checked(authorities: &[&str], controller: &str, part: Option<Part
 
 // ------------------------------------------------------------------ the bounds of a host built with the layout (IS3)
 
-/// The action floor a bounded point built with the layout holds: command 9, which no test asks.
+/// The action floor a bounded enforcement point built with the layout holds: command 9, which no test asks.
 pub fn bound_floor_table() -> Vec<u8> {
     floor_of(9)
 }
 
-/// IS3: what a bounded point on `stream` built with the layout is provisioned with, signed by BK at install sequence
+/// IS3: what a bounded enforcement point on `stream` built with the layout is provisioned with, signed by BK at install sequence
 /// 1: a ceiling listing every table of `bound_tables` and the floor's, then the action floor `bound_floor_table`.
 pub fn bound_layout_sets_on(stream: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut tables = bound_tables();

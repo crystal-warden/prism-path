@@ -3,7 +3,7 @@
 """The Context Cloud information point: whether a change reaches the owner's protected code, asked of Context Cloud.
 
 A change reaches the protected code when it can alter what that code does through calls (spec-policy-distribution.md,
-AF1); a value protected code is handed or reads is data flow, outside the reading. The point reads the edit itself
+AF1); a value protected code is handed or reads is data flow, outside the reading. The information point reads the edit itself
 (editreach.py): the functions its changed lines fall in are asked both ways, whether they reach the protected set
 (`contextcloud reaches`) and whether the protected set reaches them (`reaches --reverse`), a function the edit adds is
 asked whether the protected reach could run a function of its name (`reaches --reverse --added`), and every function
@@ -19,7 +19,7 @@ identical (`identical_source`, which decodes the source as Python does and asks 
 read its own line numbers and text). The second way, an edit confined to the test roots of a held test_roots statement
 (`_held_test_roots`), is parked and gives nothing, so no contract statement allows an edit. A `no` rests on every
 indexed file, since the walk reads facts of the whole project. It needs each `no` to carry the digest of every indexed file's path and sha256
-that the point's own index gives (`index_digest`), and every indexed file to be, on the disk, the version the index
+that the information point's own index gives (`index_digest`), and every indexed file to be, on the disk, the version the index
 holds, checked on every call and never cached.
 
 The zone document may hold a contract, statements about the program the owner signs beside the protected names
@@ -29,7 +29,7 @@ break (`_contracts_for`), so a statement that fails in any way leaves the questi
 point supplies `zone_contract` (`breaks`, `unknown` or `none`) beside `zone_reach`, and `contract_log` names each
 statement's state, use and witness for the journal line.
 
-The point supplies `zone_reach` and, as fields of its own, `cc_certainty`, `cc_engine_agreement` and
+The information point supplies `zone_reach` and, as fields of its own, `cc_certainty`, `cc_engine_agreement` and
 `cc_engine_disagreement`: Context Cloud's answer before the policy's requirements are applied, how many other engines
 agree with it, and how many disagree. `policy.cc_required_certainty` and `policy.cc_engine_agreement` narrow
 `zone_reach` only (`ContextCloudZones._reading`). Context Cloud takes another engine's different target at a call site
@@ -40,10 +40,10 @@ point takes a `no` as Context Cloud's answer only from `MIN_WIDENING_RULES` or l
 requirement of N engines holds a `no` to N as it holds the other answers, and an engine whose disagreement was absorbed
 never counts as agreeing.
 
-The point is evidence and never authority. It reads `unknown` for every path, and says why, when the index or the
+The information point is evidence and never authority. It reads `unknown` for every path, and says why, when the index or the
 program that reads it could have been written by the agent (`_distrust`). This module imports no other prismpath
 package. What it needs from the agent kind is handed to it: `host_path` (how a model's path names a host file) and
-`unconfined` (whether no per call sandbox confines the agent). A point built without them reads `unknown`.
+`unconfined` (whether no per call sandbox confines the agent). An information point built without them reads `unknown`.
 The trust checks on the index and the program are described in the docstring of prismpath/agent/zones.py.
 """
 from __future__ import annotations
@@ -62,18 +62,25 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from prismpath.information import contracts as contract_rules
-from prismpath.information import editreach
+from prismpath.information import editreach, indexstatement
 from prismpath.ports.information import Change, Evidence
 
 CACHE_FILE = "zones-cache.json"
+# the protected file sets read so far, by index, zone document and index version (`protected_files`); a decider lives for
+# a whole run and builds a point per call, so the set is read once per version of the index and not once per call
+_PROTECTED_FILES: Dict[Tuple[str, str, str], Tuple[FrozenSet[str], FrozenSet[str]]] = {}
+_PROTECTED_FILES_KEPT = 8
+# the dependency trees a lagging file is not looked for in (`lagging_files`), and how much of a file is read to test it
+LAG_SKIPPED = frozenset(("__pycache__", "node_modules", "venv", "site-packages", "target"))
+LAG_READ_LIMIT = 4 * 1024 * 1024
 _UNBOUND = object()              # no text was bound for the path
 DEFAULT_BUDGET_S = 0.1          # what one path may spend asking Context Cloud before it reads unknown
 WORKERS = min(16, os.cpu_count() or 4)     # lookups run side by side: each one is a process start
 ZONE_REACH = ("none", "protected", "unknown")
-# Whether a change would break a contract statement that holds (contracts.py): `breaks`, `unknown` when the point
+# Whether a change would break a contract statement that holds (contracts.py): `breaks`, `unknown` when the information point
 # cannot read the change for it (no text, a file that does not parse, a path it cannot read, or the statements' state
 # could not be read), else `none` (and `none` whenever the zone document holds no statement that holds).
 ZONE_CONTRACT = ("none", "breaks", "unknown")
@@ -84,10 +91,10 @@ CC_CERTAINTY = ("none", "likely", "certain", "unknown")
 # itself is the one engine a requirement counts first, so a requirement of N (1 to 64) is met by N - 1 of these.
 CC_ENGINE_AGREEMENT = tuple(range(64))
 # How many engines OTHER than Context Cloud disagree with that answer: 0 to 63. Its restrictive value is 63, so a
-# failed point never reads as fewer disagreements than it might have.
+# failed information point never reads as fewer disagreements than it might have.
 CC_ENGINE_DISAGREEMENT = tuple(range(64))
 MAX_ENGINES = 63
-# The oldest version of Context Cloud's reach rules (`widening_rules` in `reaches --json`) whose `no` the point
+# The oldest version of Context Cloud's reach rules (`widening_rules` in `reaches --json`) whose `no` the information point
 # believes, absorbed or plain, fresh or cached. A `no` below it reads `unknown`. Version 1 walked an engine's method
 # target alone and no target of a `candidates` answer, version 2 missed an override bound by assignment, and version 3
 # missed a method name bound in a way that leaves no trace in the index (a computed `setattr`, an import or an
@@ -102,7 +109,7 @@ MAX_ENGINES = 63
 # spells as a value, and reads the builtins module and `sys.modules` under any name as dynamic code. Version 6 still
 # rested on lists of words and named only some of the files a `no` rests on (the review of version 6). Version 7 reads
 # node kinds, reflection and the pure list by allowlists, and every `no` rests on every indexed file, which it names
-# with one digest over them (`index_digest`), which the point checks against its index and every file against the disk.
+# with one digest over them (`index_digest`), which the information point checks against its index and every file against the disk.
 # Version 7 missed a special name an import spells, a lambda or a generator expression held as data, a method call on a
 # mutable value of an allowed outside module, a module an allowed module imports, `match` keywords in the reflection
 # rule, startup files and a module that shadows the standard library (the review of version 7). Version 8 reads them.
@@ -125,15 +132,16 @@ class _Answer(NamedTuple):
 _UNKNOWN = _Answer("unknown", 0, MAX_ENGINES, (), False, 0, {"reason": "cc_failed"})
 _TIMED_OUT = _Answer("unknown", 0, MAX_ENGINES, (), False, 0, {"reason": "timeout"})
 FORWARD, REVERSE, ADDED = "forward", "reverse", "added"
-# Why a path reads `unknown`: every `unknown` the point gives carries one or more of these, with the question (name and
+# Why a path reads `unknown`: every `unknown` the information point gives carries one or more of these, with the question (name and
 # direction) that caused it when one did, in `stats["unknown_because"]` and on the decision's journal line.
 UNKNOWN_REASONS = (
     "untrusted_index",            # the index, or the program that reads it, could have been written by the agent
+    "unknown_index_schema",       # an unknown schema version, or a table or column the index lacks (`indexstatement`)
     "bad_requirement",            # the policy's Context Cloud requirement is not a value the grammar allows
-    "no_host_path",               # the point was built without the function that names a host path
+    "no_host_path",               # the information point was built without the function that names a host path
     "not_indexed",                # not a Python file the index holds, not on the disk, or outside the project
     "stale_file",                 # the file on the disk is not the version the index holds
-    "no_edit_text",               # the text the change gives the file was not handed to the point
+    "no_edit_text",               # the text the change gives the file was not handed to the information point
     "unparsable",                 # the file does not parse before or after the change
     "index_unreadable",           # the index's tables could not be read
     "outside_function",           # a changed line of code lies outside every function
@@ -160,19 +168,21 @@ UNKNOWN_REASONS = (
     "engine_agreement",           # fewer engines agree than the policy asks
     "required_certainty",         # an answer weaker than the policy's required certainty
     "timeout",                    # Context Cloud did not answer within the budget
-    "cc_failed",                  # Context Cloud failed, or said something the point cannot read or that is too old
+    "cc_failed",                  # Context Cloud failed, or said something the information point cannot read or that is too old
     "stale_closure",              # a file an answer rests on is not, on the disk, the version the index holds, or a
                                   # Python file of the project's packages is not in the index
     "unsupported_construct",      # the edit holds a node or a name of a kind the reader has no rule for
     "module_import",              # an import of project code, whose top level code may run for the first time
     "module_value",               # the change hands a project module to code that may look up any function of it
-    "no_path",                    # the call writes, and names no path the point could be asked about
+    "no_path",                    # the call writes, and names no path the information point could be asked about
     "outside_call",               # the change gives an argument to outside code not known to run only implicitly run
                                   # functions of what it is handed (`editreach.pure`)
     "general_none_not_trusted",   # Context Cloud's general reading said `no`, which does not allow an edit (the owner's
                                   # decision of 2026-12-06); only an identical source or a held test_roots statement does
     "source_identity_unreadable", # `identical_source` cannot compare: the source encoding is not UTF-8, does not
                                   # decode, or the edit changes its line
+    "git_writes_unnamed_paths",   # a local git write or mutation can rewrite working tree files without naming paths
+                                  # the zone information point can check
 )
 METACLASS_HOOKS = ("__call__", "__instancecheck__", "__subclasscheck__", "__prepare__", "__new__", "__class_getitem__",
                    "__mro_entries__")
@@ -352,6 +362,37 @@ def _covered(name: str, protected: Sequence[str]) -> bool:
     return any(name == p or name.startswith(p + ".") for p in protected)
 
 
+def _inside(files: Iterable[Any]) -> set:
+    """The normalized relative paths of `files` that stay below the project."""
+    inside = set()
+    for file in files:
+        if not isinstance(file, str) or not file or os.path.isabs(file):
+            continue
+        normal = os.path.normpath(file)
+        if normal not in (".", "..") and not normal.startswith("../"):
+            inside.add(normal)
+    return inside
+
+
+def could_define(path: str, rel: str, parts: frozenset, last_names: frozenset) -> bool:
+    """Whether the Python file at `path` (`rel` below the project) could define a protected name: a part of its path,
+    without `.py` and `__init__`, is a part of a protected name (it could be or lie inside a protected module), or its
+    text holds the last part of a protected name as a word (a def, a class or an assignment of that name). A file too
+    large or unreadable to test is taken to define one, so the test holds too much rather than too little."""
+    pieces = rel[:-3].split(os.sep) if rel.endswith(".py") else rel.split(os.sep)
+    if any(piece in parts for piece in pieces if piece != "__init__"):
+        return True
+    try:
+        with open(path, "rb") as handle:
+            text = handle.read(LAG_READ_LIMIT + 1)
+    except OSError:
+        return True
+    if len(text) > LAG_READ_LIMIT:
+        return True
+    words = set(re.findall(rb"[A-Za-z_][A-Za-z0-9_]*", text))
+    return any(name.encode("utf-8", "replace") in words for name in last_names)
+
+
 def _covering(name: str, protected: Sequence[str]) -> frozenset:
     """The protected names that cover `name`."""
     return frozenset(p for p in protected if name == p or name.startswith(p + "."))
@@ -412,7 +453,7 @@ def _answer_info(data: Mapping[str, Any], direction: str, certainty: str) -> Opt
 
 
 def _absorbed(answer: "_Answer") -> bool:
-    """A `no` Context Cloud widened at every disagreement in its reach, by rules the point believes."""
+    """A `no` Context Cloud widened at every disagreement in its reach, by rules the information point believes."""
     rules = answer.info.get("absorbed") if isinstance(answer.info, Mapping) else None
     return answer.certainty == "none" and answer.disagree > 0 and not isinstance(rules, bool) \
         and isinstance(rules, int) and rules >= MIN_WIDENING_RULES
@@ -500,7 +541,7 @@ def _clean_states(raw: Any, contract: Optional[Mapping[str, Any]]) -> Optional[D
 
 
 def _contracts_used(data: Mapping[str, Any], contract: str) -> Optional[Tuple[str, ...]]:
-    """The statements a `reaches --json` answer says its walk used (`contracts`), when the point handed it `contract`;
+    """The statements a `reaches --json` answer says its walk used (`contracts`), when the information point handed it `contract`;
     () when it handed none. None when a contract was handed and the answer does not name each statement's use, or
     names one it was not handed."""
     if not contract:
@@ -687,6 +728,12 @@ class ContextCloudZones:
               "cc_engine_agreement": CC_ENGINE_AGREEMENT, "cc_engine_disagreement": CC_ENGINE_DISAGREEMENT}
     restrictive = {"zone_reach": "unknown", "zone_contract": "unknown", "cc_certainty": "unknown",
                    "cc_engine_agreement": 0, "cc_engine_disagreement": MAX_ENGINES}
+    # what each evidence field means and the classifier version it entered the reading at (prismpath.information.catalog);
+    # zone_reach and zone_contract are declared with the classifier's fields (prismpath/agent/fields.py)
+    meanings = {"cc_certainty": "Context Cloud's own answer about the change before the policy's requirements are applied",
+                "cc_engine_agreement": "how many engines other than Context Cloud agree with its answer",
+                "cc_engine_disagreement": "how many engines disagree with Context Cloud's answer"}
+    entered = {"cc_certainty": 3, "cc_engine_agreement": 3, "cc_engine_disagreement": 3}
     # fields the agent's classifier already has; the catalog lists the others
     classifier_fields = ("zone_reach", "zone_contract")
     unknown_reasons = UNKNOWN_REASONS       # why a path reads `unknown` (`stats["unknown_because"]`, `unknown_log`)
@@ -696,7 +743,7 @@ class ContextCloudZones:
                  host_path: Optional[Callable[[str, Any], str]] = None, required_certainty: Any = "likely",
                  engine_agreement: Any = 1):
         """`required_certainty` (`policy.cc_required_certainty`) is the weakest answer of Context Cloud that
-        `zone_reach` reads `protected` for: `likely` (the default, and what the point always did) reads a `certain`
+        `zone_reach` reads `protected` for: `likely` (the default, and what the information point always did) reads a `certain`
         and a `likely` answer `protected`, `certain` only a `certain` one. `engine_agreement`
         (`policy.cc_engine_agreement`) is how many engines must agree before `zone_reach` reads `protected`: 1 (the
         default) asks nothing beyond Context Cloud's own answer, N asks for `cc_engine_agreement` (the engines other than
@@ -844,6 +891,102 @@ class ContextCloudZones:
             except OSError:
                 parts.append("-")
         return "|".join(parts)
+
+    def protected_files(self) -> Tuple[Optional[FrozenSet[str]], str]:
+        """(the project relative paths of the files that define protected code, why they are not known). A file is in
+        the set by the test `_file` makes before any lookup: its module, or a function or method the index says it
+        defines, is covered by a protected name. The set is read once per version of the index (`_index_signature`)
+        and of the zone document. It is (None, the reason) when the index or its program cannot be trusted (`why`) or
+        the index cannot be read, so a caller holds nothing it cannot ground. A path the index names outside the
+        project is left out, since nothing below the project can hold it."""
+        tables, why = self._index_tables()
+        return (tables[0], "") if tables is not None else (None, why)
+
+    def lagging_files(self) -> Tuple[Optional[FrozenSet[str]], str]:
+        """(the project relative paths of the Python files the index may not describe as they are now and that could
+        define a protected name, why they are not known). The index names the files that define protected code as they
+        were when it was built, so a file that came to define a protected name since would slip through
+        `protected_files`. A file lags when the index does not hold it, or when its status changed (its ctime, which a
+        program cannot set back) at or after the index was last written. A lagging file could define a protected name
+        when a part of its path is a part of a protected name, or when its text holds the last part of one as a word
+        (`could_define`), a cheap test that holds too much rather than too little. Directories whose names begin with a
+        dot and the dependency trees (`LAG_SKIPPED`) are not walked. Read on every call, since the disk changes between
+        calls."""
+        tables, why = self._index_tables()
+        if tables is None:
+            return None, why
+        indexed, index_time = tables[1], self._index_time()
+        parts = frozenset(part for name in self.protected for part in name.split(".") if part)
+        last_names = frozenset(name.rsplit(".", 1)[-1] for name in self.protected)
+        found = set()
+        for here, directories, files in os.walk(self.project):
+            directories[:] = [name for name in directories if not name.startswith(".") and name not in LAG_SKIPPED]
+            for name in files:
+                if not name.endswith(".py"):
+                    continue
+                path = os.path.join(here, name)
+                rel = os.path.relpath(path, self.project)
+                try:
+                    status = os.lstat(path)
+                except OSError:
+                    continue
+                if rel in indexed and status.st_ctime_ns < index_time:
+                    continue
+                if could_define(path, rel, parts, last_names):
+                    found.add(rel)
+        return frozenset(found), ""
+
+    def _index_time(self) -> int:
+        """When the index was last written: the latest modification time of the index and its -wal."""
+        times = []
+        for suffix in ("", "-wal"):
+            try:
+                times.append(os.stat(str(self.index) + suffix).st_mtime_ns)
+            except OSError:
+                continue
+        return max(times) if times else 0
+
+    def _index_tables(self) -> Tuple[Optional[Tuple[FrozenSet[str], FrozenSet[str]]], str]:
+        """((the files that define protected code, every file the index holds), why they are not known), read once per
+        version of the index and zone document."""
+        if self.why:
+            return None, self.why
+        signature = self._index_signature()
+        if signature.startswith("-"):
+            return None, f"no Context Cloud index at {self.index}"
+        key = (str(self.index), self.zones_sha, signature)
+        if key in _PROTECTED_FILES:
+            return _PROTECTED_FILES[key], ""
+        try:
+            tables = self._read_index_tables()
+        except sqlite3.Error as exc:
+            return None, f"the index at {self.index} cannot be read ({type(exc).__name__})"
+        if len(_PROTECTED_FILES) >= _PROTECTED_FILES_KEPT:
+            _PROTECTED_FILES.clear()
+        _PROTECTED_FILES[key] = tables
+        return tables, ""
+
+    def _read_index_tables(self) -> Tuple[FrozenSet[str], FrozenSet[str]]:
+        """The files `protected_files` names and every file the index holds, read from the index, each below the
+        project. Raises sqlite3.Error when it cannot be read."""
+        last_error: Optional[Exception] = None
+        for immutable in (False, True):     # as `_index_rows`: a write protected index is read as immutable
+            try:
+                db = self._connect(immutable)
+                try:
+                    modules = list(db.execute("SELECT file, module FROM files WHERE tier = 'saved'"))
+                    defined = list(db.execute("SELECT file, symbol FROM symbols WHERE tier = 'saved' AND symbol_kind IN"
+                                              " ('function', 'method')"))
+                finally:
+                    db.close()
+                break
+            except sqlite3.Error as exc:
+                last_error = exc
+        else:
+            raise last_error if last_error else sqlite3.Error("the index cannot be read")
+        covered = {file for file, module in modules if isinstance(module, str) and _covered(module, self.protected)}
+        covered |= {file for file, name in defined if isinstance(name, str) and _covered(name, self.protected)}
+        return frozenset(_inside(covered)), frozenset(_inside(file for file, _module in modules))
 
     # --- the cache (a fact per file version, index version and zone file)
     def _cache_path(self) -> Path:
@@ -1175,7 +1318,7 @@ class ContextCloudZones:
 
     def _ask_contracts(self, timeout: float) -> Optional[Dict[str, Any]]:
         """Context Cloud's check of every statement of the zone document's contract on the index
-        (`contextcloud contracts --json`), or None when it did not answer or said something the point cannot read."""
+        (`contextcloud contracts --json`), or None when it did not answer or said something the information point cannot read."""
         command = [*program_argv(self.real_exe), "contracts", "--json", "--no-color", "--index", str(self.index),
                    "--contract", "-"]
         try:
@@ -1307,8 +1450,8 @@ class ContextCloudZones:
             log.append(entry)
 
     def note_unknown(self, reason: str) -> None:
-        """Record why the call reads `unknown` when the classifier reads it so without asking the point (`no_path`), or
-        the point failed (`cc_failed`)."""
+        """Record why the call reads `unknown` when the classifier reads it so without asking the information point (`no_path`,
+        `git_writes_unnamed_paths`), or the information point failed (`cc_failed`)."""
         self._because(reason)
 
     # --- one path
@@ -1324,12 +1467,12 @@ class ContextCloudZones:
         return self._engine_agreement
 
     def _reading(self, certainty: str) -> str:
-        """`zone_reach` for Context Cloud's answer `certainty` (none, likely, certain or unknown) under the point's
+        """`zone_reach` for Context Cloud's answer `certainty` (none, likely, certain or unknown) under the information point's
         requirements: an engine disagreement that no widened `no` absorbed forces `unknown` whatever the answer, `none`
         with the engine agreement asked stays `none`, an answer of the required rank or above that has the engine agreement asked reads
         `protected`, and every other answer reads `unknown`. A requirement of N engines is met by Context Cloud's own
         answer and N - 1 others (`1 + _engines() >= N`), so 1 asks nothing more, and for `none` the others must agree
-        across every answer the change asked for. A point with a bad requirement reads `unknown` for every answer."""
+        across every answer the change asked for. An information point with a bad requirement reads `unknown` for every answer."""
         if self.requirement_why:
             return "unknown"
         if self._last_forcing > 0:
@@ -1372,7 +1515,7 @@ class ContextCloudZones:
         absorbed, by walking the other engine's target as one more possible edge until nothing was added. Its
         disagreement is kept in `stats["engine_disagreements"]` and `stats["absorbed_disagreements"]` and the `none`
         stands. Beside a `likely` or `certain` answer every disagreement counts, absorbed or not.
-        `unknown` and no names whenever the point distrusts its index or program, has a bad requirement, has no
+        `unknown` and no names whenever the information point distrusts its index or program, has a bad requirement, has no
         `host_path`, or the path is not a Python file of the index; the restrictive value on every error. Every
         `unknown` says why in `stats["unknown_because"]` (`UNKNOWN_REASONS`).
         It also reads `zone_contract` for the path (`contract_of`) and merges its statements into `contract_log`. No
@@ -1434,14 +1577,13 @@ class ContextCloudZones:
         self._general_none = False
         self._named_way = False
         self.stats = {"functions": 0, "cached": False, "seconds": 0.0}
-        if self.requirement_why or self.why or self._host_path is None:
-            self._contract_fact = "unknown"             # a point that cannot answer reads its restrictive values
-            if self.why:
-                self.stats["untrusted_index"] = self.why
-                self._because("untrusted_index")
-            if self.requirement_why:
-                self.stats["bad_requirement"] = self.requirement_why
-                self._because("bad_requirement")
+        self.schema_why = indexstatement.schema_problem(str(self.index)) if not self.why else ""
+        if self.requirement_why or self.why or self.schema_why or self._host_path is None:
+            self._contract_fact = "unknown"             # an information point that cannot answer reads its restrictive values
+            for reason, text in {"untrusted_index": self.why, "bad_requirement": self.requirement_why, "unknown_index_schema": self.schema_why}.items():
+                if text:
+                    self.stats[reason] = text
+                    self._because(reason)
             if self._host_path is None:
                 self._because("no_host_path")
             return "unknown", True, frozenset()
@@ -1492,7 +1634,7 @@ class ContextCloudZones:
         """`reach`, and the protected names of the zone document the path reaches (spec-policy-distribution.md, AF1),
         for `zone_name`. A file that defines protected code names the names that cover it. A file found protected only
         by a lookup of its functions names none, since Context Cloud answers for the protected set as a whole. A path
-        whose answer does not meet the point's requirements reads `unknown` and names none."""
+        whose answer does not meet the information point's requirements reads `unknown` and names none."""
         certainty, _complete, names = self.certainty_names(raw, config, budget_s)
         fact = self._read(certainty)
         if fact != "protected":
@@ -1502,7 +1644,7 @@ class ContextCloudZones:
 
     def facts(self, change: Change, budget_s: float) -> Evidence:
         """The port's one question: `reach_names` of the change's path, as Evidence. The names are the protected
-        names the path reaches; `why` is why the point reads `unknown` when it distrusts its index or program.
+        names the path reaches; `why` is why the information point reads `unknown` when it distrusts its index or program.
         `cc_certainty` is Context Cloud's answer whatever the requirements, except that an incomplete `likely` or a
         definite answer with a disagreeing engine no widened `no` absorbed reads `unknown`; `cc_engine_agreement` is
         what `_engines` says, and `cc_engine_disagreement` is the maximum count of disagreeing engines over the file's answers."""
@@ -1523,12 +1665,12 @@ class ContextCloudZones:
             if isinstance(disagreement, bool) or not isinstance(disagreement, int) \
                     or disagreement not in CC_ENGINE_DISAGREEMENT:
                 raise ValueError("a disagreement outside the closed list")
-        except Exception as exc:   # noqa: BLE001 - a point that fails says nothing, which is its restrictive value
+        except Exception as exc:   # noqa: BLE001 - an information point that fails says nothing, which is its restrictive value
             return Evidence(dict(self.restrictive), frozenset(), f"the point failed ({type(exc).__name__})",
                             {"unknown_because": [{"reason": "cc_failed", "name": None, "direction": None}]})
         finally:
             self._edits = bound
-        why = self.requirement_why or self.why or ("no function that names the host path was supplied" if self._host_path is None else "")
+        why = self.requirement_why or self.why or self.schema_why or ("no function that names the host path was supplied" if self._host_path is None else "")
         contract = self.contract_facts.get(str(change.raw_path), "unknown")
         if contract not in ZONE_CONTRACT:
             contract = "unknown"
@@ -1904,7 +2046,7 @@ class ContextCloudZones:
         return ""
 
     def _whole_index(self, answers: Sequence[_Answer], facts: SimpleNamespace) -> str:
-        """'' when every `no` among `answers` rests on the index the point holds (its `index_digest` is the digest of
+        """'' when every `no` among `answers` rests on the index the information point holds (its `index_digest` is the digest of
         every indexed file's path and sha256) and every indexed file is, on the disk, the version the index holds;
         else what is not. A `no` rests on facts of the whole project, so a change to any file may change it. Read on
         every call, never from the cache."""

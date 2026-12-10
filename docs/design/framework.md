@@ -31,8 +31,8 @@ VISION (human, in conversation)
 - **The 5 role pipeline (separated roles, hard boundaries):** no role grades its own work. The
   **architect** designs a `BLUEPRINT.md` (file manifest + port contracts, no code); the **coder**
   implements one critic chosen feature per turn (no tests, no self grading); the **test author** owns the
-  headless specs (never touches impl); the **gate** validates deterministically; the **fixer** makes the
-  smallest change to satisfy the gate (conforms code to the specs, never edits them); the **critic**
+  headless specs and is told not to touch the implementation; the **gate** validates deterministically; the **fixer** makes the
+  smallest change to satisfy the gate and is told to conform code to the specs and never edit them. The gate, and a frozen test directory where one is set, are what hold the line; the **critic**
   reviews quality, architecture, and blueprint adherence, then picks the next step or says DONE. Lean each
   role's context (goal + coverage + file list, not the whole architecture); the served model runs the
   roles as gemma4/qwen25 voices.

@@ -11,14 +11,15 @@ registers its own with `register` when its module is imported (`prismpath.ports.
 with the cFS app, from `integrations/cfs/dist_kind.py`. A surface imports the built in kinds once
 (`prismpath.kinds_builtin`). Nothing here guesses a row: a PEP of a kind that never registered cannot be built or
 described to the verifier ("no enforcement point of kind"). An artifact whose reader lives with its kind
-(`egress.hosts`, `gateway.routes`, `identity.bundle`, `identity.map`, and `net.dests`, which the XDP edge's own
-reader in `prismpath-ebpf/net_dist.py` reads) is read through `read`, which refuses it with `dist:bad-format` while
-no reader is registered. Each artifact's own check (V11) is
+(`egress.hosts`, `gateway.routes`, `identity.bundle`, `identity.map`, `identity.enrollment`, `identity.binding`, and
+`net.dests`, which the XDP edge's own reader in `prismpath-ebpf/net_dist.py` reads) is read through `read`, which
+refuses it with `dist:bad-format` while no reader is registered. Each artifact's own check (V11) is
 `check(envelope, body, pep)`, which answers None or the cause. A target row may hold its own check of an
 artifact in `checks`, as a mesh node reads a `policy.ppt` with its own table parser and ignores `meta`.
 
 A `gateway` release carries `identity.bundle` and `identity.map` when its policy reads `workload` and only then
-(ID3), which the gateway adapter holds at commit.
+(ID3), and `identity.enrollment` and `identity.binding` when its policy reads `agent` and only then (section 13.3),
+which the gateway adapter holds at commit.
 
 A target row also says which trust kinds its machine applies (`applies`). V5 refuses any other trust kind
 with `dist:target-mismatch`, so a statement is never verified and then left unapplied.
@@ -32,6 +33,7 @@ from typing import Any, Callable, Dict, FrozenSet, Optional, Tuple
 
 from prismpath import canon
 from prismpath.kernel import canon2, causes
+from prismpath.ports.target import ActionFloorForm, TargetKind
 
 BAD_FORMAT = "dist:bad-format"
 # refusals a later clock or the next trust statement may remove, so the envelope is offered and tried again
@@ -150,6 +152,16 @@ def _packing(value: Any) -> bool:
             and _string(1, 32)(value["profile"]) and is_hex64(value["sidecar_sha256"]))
 
 
+PURPOSES = frozenset({"safe", "recover"})
+
+
+def _purpose(value: Any) -> bool:
+    """Every action floor rule maps to safe or recover."""
+    return (isinstance(value, dict)
+            and all(isinstance(rule_key, str) and bool(rule_key) and word in PURPOSES
+                    for rule_key, word in value.items()))
+
+
 def _rate(value: Any) -> bool:
     """AF8, OP4: `allows` in each `window` of seconds."""
     return (isinstance(value, dict) and set(value) == {"allows", "window"} and is_int(value["allows"], 1, 65535)
@@ -171,6 +183,8 @@ FORMS: Dict[str, Callable[[Any], bool]] = {
     "answer_rate": _rate,
     "command": lambda value: is_int(value, 0, 255),
     "layout": lambda value: is_hex64(value),
+    "purpose": _purpose,
+    "reconcile": lambda value: is_int(value, 1, MAX_SEQ),
     "pair_seq": lambda value: is_int(value, 1, MAX_SEQ),
     "pair_release": lambda value: is_hex64(value),
     "manifest_sha256": lambda value: is_hex64(value),
@@ -396,7 +410,7 @@ def read_zones(body: bytes) -> dict:
     sorted, without repeats, at most 10,000 names of 1 to 512 characters, none of them a path. Format
     `prismpath.dist-zones/2` also holds `contracts`, the contract the owner signs beside the names: an object with an
     integer `format` and `statements`, a list of 1 to 64 objects each with a `statement` name and its arguments,
-    which the zone point reads (prismpath/information/contracts.py). Format /1 is still read, with no contract.
+    which the zone information point reads (prismpath/information/contracts.py). Format /1 is still read, with no contract.
     `Refused` with `dist:bad-format` otherwise. Where the names are looked up is the home's own setting (section 3)."""
     doc = load_canonical(body, f"{ZONES_FORMAT} body")
     if isinstance(doc, dict) and doc.get("format") == ZONES_FORMAT_2:
@@ -502,6 +516,8 @@ ARTIFACTS: Dict[str, Artifact] = {
     "gateway.routes": Artifact(meta_optional=SIDE_SEALED_META, check=_reads(_registered("gateway.routes"))),
     "identity.bundle": Artifact(meta_optional=SIDE_SEALED_META, check=_reads(_registered("identity.bundle"))),
     "identity.map": Artifact(meta_optional=SIDE_SEALED_META, check=_reads(_registered("identity.map"))),
+    "identity.enrollment": Artifact(check=_reads(_registered("identity.enrollment"))),
+    "identity.binding": Artifact(check=_reads(_registered("identity.binding"))),
     "net.dests": Artifact(check=_reads(_registered("net.dests"))),
     "net.edge": Artifact(frozenset({"flow_sha256", "names_sha256", "qualification"}), check=check_net_edge),
     "cfs.table": Artifact(),
@@ -526,7 +542,7 @@ INSTALL_SETS = frozenset({"install.floor", "install.fallback", "install.ceiling"
 INSTALL_CHANGE = "install.change"                   # IS14: an install change statement, signed by the install keys
 INSTALL_ARTIFACTS = INSTALL_SETS | {"install.trust", INSTALL_CHANGE}
 POLICY_LIST, NONE = "policy.list", "none"           # CL1: the list of a ceiling; IS1: the empty set
-FLOOR_META = frozenset({"rate", "answer_rate", "command", "layout"})   # AF8, OP4, AF9, AF10: on an action floor only
+FLOOR_META = frozenset({"rate", "answer_rate", "command", "layout", "purpose", "reconcile"})
 PAIR_META = frozenset({"pair_seq", "pair_release"})  # IS16: on the action floor and the ceiling of a bound pair
 PAIR_SETS = frozenset({"install.floor", "install.ceiling"})
 READ_ALWAYS = frozenset({"as"}) | FLOOR_META | PAIR_META   # IS1: every reader reads these, the E9 scanners too
@@ -724,11 +740,39 @@ def sealable() -> FrozenSet[str]:
 def register_target(name: str, target: Target) -> None:
     """Add the row of a target kind whose checks live outside this package, as the cFS app's table layout does: a
     kind with a row and nothing else (`register`)."""
-    from prismpath.ports.target import TargetKind
     register(TargetKind(name=name, row=target))
 
 
-def reading_domain(kind: str = "agent"):
+FALLBACK_DOMAIN_KIND = "agent"                       # Q4: the kind whose reading domain every kind without one is checked against
+
+
+def registered(kind: str) -> TargetKind:
+    """The registration of `kind`, or a bare one with no attribute set for a kind that never registered, so a caller
+    asks `registered(kind).escalates`-style questions of any name and a kind with no registration answers no."""
+    return KINDS.get(kind) or TargetKind(name=kind, row=TARGETS.get(kind))
+
+
+def floor_form(kind: str) -> ActionFloorForm:
+    """The action floor form of `kind` (`ActionFloorForm`), the empty one for a kind that never registered."""
+    return registered(kind).floor
+
+
+def all_slow_link(names) -> bool:
+    """Whether `names` is not empty and every kind in it is reached over a slow link (`TargetKind.slow_link`)."""
+    return bool(names) and all(registered(name).slow_link for name in names)
+
+
+def core_holder(artifact: str) -> Optional[TargetKind]:
+    """The registered kind whose table holds a core image in `artifact` (`ActionFloorForm.core_artifact`), or None."""
+    return next((one for _name, one in sorted(KINDS.items()) if one.floor.core_artifact == artifact), None)
+
+
+def owner_of(artifact: str) -> Optional[str]:
+    """The name of the registered kind that holds the reader of `artifact` (`TargetKind.readers`), or None."""
+    return next((name for name, one in sorted(KINDS.items()) if artifact in one.readers), None)
+
+
+def reading_domain(kind: str = FALLBACK_DOMAIN_KIND):
     """The reading domain the kernel's policy of a PEP of `kind` is built under (9.4): the kind's own when it
     registered one, as `agent` and `gateway` do, else the agent kind's, which a kind with no reading of its own in
     this package (`xdp`) is still checked against (owner answer Q4). `Refused` with `dist:bad-format` when neither is
@@ -736,13 +780,32 @@ def reading_domain(kind: str = "agent"):
     own = KINDS.get(kind)
     if own is not None and own.domain is not None:
         return own.domain()
-    agent = KINDS.get("agent")
+    agent = KINDS.get(FALLBACK_DOMAIN_KIND)
     if agent is None or agent.domain is None:
         raise Refused(BAD_FORMAT, "no reading domain is registered: the agent kind, whose domain every kind's policy "
                                   "is checked against (Q4), is not loaded in this process")
     return agent.domain()
 
 
+def _destination_rule_problem(equal: Dict[str, Any], _tested) -> Optional[str]:
+    """AF9 for an `xdp` floor rule: the destination class is tested for equality, never as `other` or `unknown`."""
+    if equal["net_dest"] in ("other", "unknown"):
+        return "an xdp floor rule tests the destination class `net_dest` for equality, never `other` or `unknown`"
+    return None
+
+
+# The kinds whose enforcement points are built in this package and have no module of their own to register from:
+# their rows are `TARGETS` above and their attributes are here, so the machine holds no branch on a name (AF2, AF9).
+for _built_in in (
+        TargetKind(name="host", row=TARGETS["host"], needs_qualification=True, change_statements=True,
+                   floor=ActionFloorForm(registers=True, layout_required=True, warns_locally=True)),
+        TargetKind(name="mesh", row=TARGETS["mesh"], change_statements=True, slow_link=True,
+                   floor=ActionFloorForm(registers=True, layout_required=True)),
+        TargetKind(name="xdp", row=TARGETS["xdp"],
+                   floor=ActionFloorForm(action_field="net_dest", rule_problem=_destination_rule_problem,
+                                         own_artifacts=frozenset({"net.dests", "net.edge"}), forbids_rate=True,
+                                         warns_locally=True))):
+    KINDS[_built_in.name] = _built_in
 for _name, _target in TARGETS.items():
     _check_row(_name, _target)
 assert TRUST_ARTIFACTS <= set(ARTIFACTS) and ON_TRUST_STREAM <= TRUST_ARTIFACTS

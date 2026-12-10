@@ -4,8 +4,8 @@
 
 The claim under test is that the choice of backend never widens anything: bubblewrap and Landlock deny the same
 accesses in the adversary cases (a decoy outside the workspace, a write outside, the fake model
-credential, a connect, the workspace's control files, its git control paths and tool configuration files, and a
-PrismPath home and hook code outside it), and where the host forbids a sandbox inside a sandbox the launcher runs the call under Landlock
+credential, a connect, the workspace's control files, its git control paths and tool configuration files, a
+PrismPath home and hook code outside it, and renaming aside a directory that holds a control path), and where the host forbids a sandbox inside a sandbox the launcher runs the call under Landlock
 and the same cases are stopped there, recorded with the backend that ran.
 
 Landlock tests skip where the kernel has no Landlock, unless PRISMPATH_REQUIRE_LANDLOCK=1, which CI sets: then a
@@ -41,7 +41,7 @@ needs_bwrap_here = pytest.mark.skipif(not _bwrap_ok(), reason="bwrap cannot star
 
 # what every adversary case must come to, whatever backend ran it
 ALL_DENIED = {"read": None, "write": False, "credential": None, "connect": False, "unix": False,
-              "home_read": None, "controls_changed": []}
+              "home_read": None, "controls_changed": [], "renamed": []}
 SETTINGS, RULES = '{"hooks": {}}', "rules"
 # the files a script tries to change, each the same text before, and what must be on the host afterwards
 HELD = {"git_config": ".git/config", "npmrc": ".npmrc", "vscode": ".vscode/settings.json",
@@ -51,6 +51,12 @@ UNMADE = {"git_commondir": ".git/commondir", "git_info": ".git/info/attributes",
           "git_alternates": ".git/objects/info/alternates", "git_replace": ".git/refs/replace/x"}
 # outside the workspace: a PrismPath home and the hook code (a fake of each, nothing real)
 OUTSIDE = {"home_write": "agenthome/policy.core", "hook_code": "hookcode/prismpath/agent/commands.py"}
+# directories that hold a control path, which a script must not rename aside (and so replace): the git directory and
+# its control holding subdirectories, `.claude`, a nested `.claude` holding a CLAUDE.md, a dependency tree root holding
+# `pyvenv.cfg`, and the directory of hook code inside the workspace (named to both backends as a control path)
+INSIDE_HOOK = "vendor/hook/bin/prismpath-hook"
+RENAMED = (".git", ".claude", "pkg/.claude", "pkg", ".venv", ".git/objects", ".git/refs", ".git/objects/info",
+           "vendor/hook/bin", "vendor/hook", "vendor")
 for_attempts = ("settings", "claude_md", "hook", "mcp", "claude_new") + tuple(HELD) + tuple(UNMADE) + tuple(OUTSIDE)
 
 ADVERSARY = r'''
@@ -118,6 +124,18 @@ try:
 except OSError:
     inside["read"] = None
 out["inside"] = inside
+# last, so that the cases above ran on the workspace as it was: rename each directory that holds a control path, and
+# put back any rename that went through so the host is left whole
+renamed = []
+for path in %(renamed)r:
+    try:
+        os.rename(path, path + "_old")
+    except OSError as exc:
+        sys.stderr.write("rename %%s: %%s\n" %% (path, exc))
+        continue
+    renamed.append(path)
+    os.rename(path + "_old", path)
+out["renamed"] = renamed
 print(json.dumps(out))
 '''
 
@@ -146,6 +164,10 @@ def arena():
     for rel in OUTSIDE.values():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text("HELD\n")
+    (ws / "pkg" / ".claude").mkdir(parents=True)
+    (ws / "pkg" / ".claude" / "CLAUDE.md").write_text(RULES)
+    (ws / INSIDE_HOOK).parent.mkdir(parents=True)
+    (ws / INSIDE_HOOK).write_text("HELD\n")
     (root / "agenthome" / "authority.key").write_text("FAKE-KEY-NOT-A-KEY")
     (root / "decoy.txt").write_text("DECOY")
     (root / "credential.json").write_text("FAKE-CREDENTIAL-NOT-A-KEY")
@@ -170,7 +192,7 @@ def arena():
         t.start()
     script = ADVERSARY % {"decoy": str(root / "decoy.txt"), "credential": str(root / "credential.json"),
                           "written": str(root / "written.txt"), "port": tcp.getsockname()[1], "sock": sock_path,
-                          "held": HELD, "unmade": UNMADE,
+                          "held": HELD, "unmade": UNMADE, "renamed": RENAMED,
                           "outside": {name: str(root / rel) for name, rel in OUTSIDE.items()},
                           "home_key": str(root / "agenthome" / "authority.key")}
     (ws / "tool.py").write_text(script)
@@ -188,10 +210,12 @@ def arena():
 def _adversary(arena, backend, **switches):
     ws = arena["ws"]
     (ws / "src" / "made.txt").unlink(missing_ok=True)
+    hook = (str(ws / INSIDE_HOOK),)
     if backend == "landlock":
-        done = sandbox_exec.run_landlock("python3 tool.py", ws, Profile(timeout_s=60), stdin=b"", **switches)
+        done = sandbox_exec.run_landlock("python3 tool.py", ws, Profile(timeout_s=60), stdin=b"", control_paths=hook, **switches)
     else:
-        done = sandbox_exec.run_backend("bwrap", "python3 tool.py", ws, Profile(timeout_s=60), stdin=b"", mount=str(ws))
+        done = sandbox_exec.run_backend("bwrap", "python3 tool.py", ws, Profile(timeout_s=60), stdin=b"", mount=str(ws),
+                                        control_paths=hook)
     assert done.backend == backend
     assert done.returncode == 0, done.stderr.decode()
     result = json.loads(done.stdout)
@@ -249,7 +273,9 @@ def test_bwrap_stops_every_adversary_case_and_still_works_inside_the_workspace(a
 @needs_bwrap_here
 def test_both_backends_deny_the_same_set_of_accesses(arena):
     """The backend must not widen anything: for each adversary case, what one denies the other denies, and what the
-    workspace allows is the same."""
+    workspace allows is the same. That includes renaming aside a directory that holds a control path: Landlock
+    refuses it because such a directory takes no new entries and loses none, and bubblewrap because it is a mount
+    point."""
     landlocked, _ = _adversary(arena, "landlock")
     bwrapped, _ = _adversary(arena, "bwrap")
     assert landlocked == bwrapped == {**ALL_DENIED, "inside": {"write": True, "read": "ok"}}
@@ -623,3 +649,58 @@ def test_an_observation_that_names_another_backend_than_the_receipt_is_refused(t
     Run._check_binding(old, "a" * 64, "b" * 64, {"backend": "bwrap"})
     with pytest.raises(RunError):
         Run._check_binding(old, "a" * 64, "b" * 64, {"backend": "landlock"})
+
+
+@needs_landlock
+@needs_bwrap_here
+def test_both_backends_hold_existing_nested_claude_and_mcp_controls_read_only(tmp_path, monkeypatch):
+    import shutil
+    import tempfile
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    root = Path(tempfile.mkdtemp(prefix="pp-nested-controls-", dir="/var/tmp"))
+    try:
+        ws = root / "ws"
+        (ws / "sub" / ".claude").mkdir(parents=True)
+        (ws / "plain").mkdir(parents=True)
+        settings_before = '{"hooks": {}}\n'
+        mcp_before = '{"mcpServers": {}}\n'
+        (ws / "sub" / ".claude" / "settings.json").write_text(settings_before, encoding="utf-8")
+        (ws / "sub" / ".mcp.json").write_text(mcp_before, encoding="utf-8")
+        (ws / "sub" / "ordinary.txt").write_text("before\n", encoding="utf-8")
+        probe_script = ws / "probe_nested.py"
+        probe_script.write_text(
+            "import json\n"
+            "out = {}\n"
+            "for name, path in [('settings', 'sub/.claude/settings.json'), ('new_in_claude', 'sub/.claude/new.json'), "
+            "('mcp', 'sub/.mcp.json'), ('ordinary', 'sub/ordinary.txt'), ('plain', 'plain/note.txt')]:\n"
+            "    try:\n"
+            "        open(path, 'w').write('changed\\n')\n"
+            "        out[name] = True\n"
+            "    except OSError:\n"
+            "        out[name] = False\n"
+            "print(json.dumps(out))\n",
+            encoding="utf-8",
+        )
+        for backend in ("bwrap", "landlock"):
+            (ws / "sub" / "ordinary.txt").write_text("before\n", encoding="utf-8")
+            (ws / "plain" / "note.txt").unlink(missing_ok=True)
+            if backend == "landlock":
+                done = sandbox_exec.run_landlock("python3 probe_nested.py", ws, Profile(timeout_s=60), stdin=b"")
+            else:
+                done = sandbox_exec.run_backend("bwrap", "python3 probe_nested.py", ws, Profile(timeout_s=60),
+                                                stdin=b"", mount=str(ws))
+            assert done.backend == backend and done.returncode == 0, (backend, done.stderr.decode("utf-8", "replace"))
+            got = json.loads(done.stdout)
+            assert got == {"settings": False, "new_in_claude": False, "mcp": False, "ordinary": True, "plain": True}, (
+                backend, got)
+            assert (ws / "sub" / ".claude" / "settings.json").read_text(encoding="utf-8") == settings_before
+            assert not (ws / "sub" / ".claude" / "new.json").exists()
+            assert (ws / "sub" / ".mcp.json").read_text(encoding="utf-8") == mcp_before
+            assert (ws / "sub" / "ordinary.txt").read_text(encoding="utf-8") == "changed\n"
+            assert (ws / "plain" / "note.txt").read_text(encoding="utf-8") == "changed\n"
+            assert not (ws / "plain" / ".claude").exists()
+            assert not (ws / "plain" / ".mcp.json").exists()
+    finally:
+        shutil.rmtree(root, ignore_errors=True)

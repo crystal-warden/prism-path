@@ -6,7 +6,7 @@ production is a diff of that document that you can read.
 
 ## 1. What you write
 
-A flow: a Markdown file where each `## heading` is a step and each `-> target: condition` an edge. The
+A flow: a Markdown file where each `## heading` is a step and each `-> node: condition` an edge. The
 prose under a heading is the instruction a worker follows; the edges are the decisions. Deterministic
 edges (`when <expression>`, `else`) decide first and in document order; a plain language edge hands the
 decision to an embedding router and, on doubt, to a person. The authoring reference is

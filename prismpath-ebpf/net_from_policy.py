@@ -58,7 +58,7 @@ The writers emit only distribution envelopes (L1 of docs/design/spec-policy-dist
 `policy.core`, `net.dests` and `net.edge` envelopes an `xdp` enforcement point (`net_dist.py`) commits, each a
 `<artifact>.sealed` beside its `<artifact>.body` in `<edge dir>/release/`, the pairs a controller's inbox takes. The
 readers still take the older forms, the `prismpath.net_dests_pack/1` manifest beside a table and the `ppt-pack/1`
-manifest beside `edge.ppt`, which `verify` and `attach` check through the 0.3 series (L3).
+manifest beside `edge.ppt`, which `verify` and `attach` check (L3).
 
 The signed table. The compile writes the table, the names sidecar, the flow it was compiled from and a summary. The
 flow names the SHA-256 of the source image and of the destination table and the governed sources, and `policy_pack`
@@ -334,7 +334,7 @@ def verify_destinations(path, pubkeys: Sequence[str], revoked: frozenset = froze
     signed, is it a table the edge can use. An unsigned, wrongly signed or edited table gives reasons and no table.
 
     The table is signed by its `net.dests` envelope, `<path>.sealed` (L1). A table with none is read in the older
-    form, a `prismpath.net_dests_pack/1` manifest and signature beside it, through the 0.3 series (L3)."""
+    form, a `prismpath.net_dests_pack/1` manifest and signature beside it (L3)."""
     _Priv, _Pub, _ser, InvalidSignature = pp._ed25519()
     if Path(path).is_file() and Path(str(path) + SEALED).is_file():
         return _verify_sealed(path, Path(path).read_bytes(), pubkeys, revoked)
@@ -757,7 +757,7 @@ def edge_checks(out_dir, pubkeys: Sequence[str], revoked: frozenset = frozenset(
         reasons.append("names:differ-from-flow")
     header = parse_flow_header(flow)
     if header is None:
-        reasons.append("flow:no-source-hash")
+        reasons.append("flow-header:no-source-hash")
     else:
         info["source_image_sha256"], info["destinations_sha256"] = header
         if image is not None and image_sha256(image) != header[0]:

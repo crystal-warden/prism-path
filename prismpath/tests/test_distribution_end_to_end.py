@@ -42,29 +42,29 @@ def _core():
     return core, compiled["image"], bytes(data[:table.OFF["ImageSig"]])
 
 
-def _release(point, policy, artifacts):
-    """The (sealed, body) pairs of a first release of `artifacts` on `point`'s kind and stream, the widening statement
+def _release(enforcement_point, policy, artifacts):
+    """The (sealed, body) pairs of a first release of `artifacts` on `enforcement_point`'s kind and stream, the widening statement
     first (W3). Every envelope carries the one policy hash (E7)."""
-    shared = dict(stream=point.stream, seq=1, targets=(point.kind,), policy_sha256=policy, widens=True, replaces="",
+    shared = dict(stream=enforcement_point.stream, seq=1, targets=(enforcement_point.kind,), policy_sha256=policy, widens=True, replaces="",
                   release=env.release_id(sorted((name, H(body)) for name, body in artifacts)))
     statement = _dist.widening()
     return [(_dist.seal("trust.widening", statement, **shared), statement),
             *((_dist.seal(name, body, **shared), body) for name, body in artifacts)]
 
 
-class CfsPoint:
+class CfsEnforcementPoint:
     """The cFS app behind the C harness: it stages what the controller offers, commits and sends its state records,
     as `PullClient` does for a Python PEP. The harness runs a script and exits, so each round runs the whole script
     again and reads the lines the new steps added."""
 
-    def __init__(self, hc, controller, point):
+    def __init__(self, hc, controller, enforcement_point):
         from cryptography.hazmat.primitives import serialization as ser
-        from prismpath.tests.test_distribution_c_cfs import point_provision_lines
+        from prismpath.tests.test_distribution_c_cfs import enforcement_point_provision_lines
         seed = _dist.GEN.test_key("F").private_bytes(ser.Encoding.Raw, ser.PrivateFormat.Raw, ser.NoEncryption())
-        self.hc, self.controller, self.key = hc, controller, point.key
+        self.hc, self.controller, self.key = hc, controller, enforcement_point.key
         self.id = state_record.pep_id(self.key.public_raw).hex()
-        # IS3: provisioned with the anchor and the ceiling of the modelled app `point`, which the controller holds
-        self.script = [f"machine 0 1 {seed.hex()} cfs", *point_provision_lines(point, N)]
+        # IS3: provisioned with the anchor and the ceiling of the modelled app `enforcement_point`, which the controller holds
+        self.script = [f"machine 0 1 {seed.hex()} cfs", *enforcement_point_provision_lines(enforcement_point, N)]
         self.done = set()
         self.seen = []                                  # every state record the app made, read
 
@@ -92,12 +92,12 @@ class CfsPoint:
         self.step(lines)
 
 
-def _listing(point_class, table_body: bytes):
+def _listing(enforcement_point_class, table_body: bytes):
     """`point_class` provisioned with a ceiling that lists `table_body` alone. A host and a cFS app built with no layout
     take no action floor, so a ceiling is all they need (IS3, AF9)."""
     from prismpath.distribution import install, kinds
 
-    class Listing(point_class):
+    class Listing(enforcement_point_class):
         def bound_sets(self) -> list:
             return self.install_set(install.CEILING, {kinds.POLICY_LIST: install.ceiling_body([table_body])}, 1)
     return Listing
@@ -120,9 +120,9 @@ def fleet(hc, tmp_path):
     controller.add_anchor(host.anchor(), dict(_dist.GEN.QUALIFICATION))
     controller.add_anchor(agent.anchor())
     controller.add_anchor(cfs.anchor())
-    ids = {name: controller.enroll(point.key.public_raw, point.kind, point.stream, point.kind, "each",
-                                   install_envelopes=point.handed(controller))       # IS3, IS8: with its bounds
-           for name, point in (("host", host), ("agent", agent), ("cfs", cfs))}
+    ids = {name: controller.enroll(enforcement_point.key.public_raw, enforcement_point.kind, enforcement_point.stream, enforcement_point.kind, "each",
+                                   install_envelopes=enforcement_point.handed(controller))       # IS3, IS8: with its bounds
+           for name, enforcement_point in (("host", host), ("agent", agent), ("cfs", cfs))}
     # one policy hash, the core image's, in every envelope of the host and the cFS app (E7), and the agent policy's
     # hash in every envelope of the agent
     policy, agent_policy = H(core), H(DEFAULT)
@@ -135,9 +135,9 @@ def fleet(hc, tmp_path):
     fleet = type("Fleet", (), {})()
     fleet.controller, fleet.policy, fleet.ids = controller, policy, ids
     fleet.policies = {"host": policy, "agent": agent_policy, "cfs": policy}
-    fleet.points = {"host": host, "agent": agent}
-    fleet.clients = {name: PullClient(point.pep, LocalTransport(controller)) for name, point in fleet.points.items()}
-    fleet.cfs = CfsPoint(hc, controller, cfs)
+    fleet.enforcement_points = {"host": host, "agent": agent}
+    fleet.clients = {name: PullClient(enforcement_point.pep, LocalTransport(controller)) for name, enforcement_point in fleet.enforcement_points.items()}
+    fleet.cfs = CfsEnforcementPoint(hc, controller, cfs)
     fleet.keys = {"host": host.key, "agent": agent.key, "cfs": cfs.key}
     return fleet
 
@@ -157,9 +157,9 @@ def _records(fleet):
     """The newest state record of each PEP, read under its instance key: the Python PEPs make one now, the cFS app's
     is the last it made from the harness."""
     out = {}
-    for name, point in fleet.points.items():
-        out[name] = state_record.read(point.pep.record("beat"), point.key.public_raw)
-        point.pep.drain()
+    for name, enforcement_point in fleet.enforcement_points.items():
+        out[name] = state_record.read(enforcement_point.pep.record("beat"), enforcement_point.key.public_raw)
+        enforcement_point.pep.drain()
     out["cfs"] = fleet.cfs.seen[-1]
     return out
 
@@ -196,8 +196,8 @@ def test_case_105_one_core_policy_is_one_policy_hash_on_a_host_and_a_cfs_table_b
     lapsed = _records(fleet)
     assert {name: (record.event, record.state, record.cause) for name, record in lapsed.items()} == {
         name: ("beat", "no-policy", None) for name in lapsed}
-    causes = {name: [event["data"].get("cause") for event in point.pep.audit.events if event["action"] == "lapsed"]
-              for name, point in fleet.points.items()}
+    causes = {name: [event["data"].get("cause") for event in enforcement_point.pep.audit.events if event["action"] == "lapsed"]
+              for name, enforcement_point in fleet.enforcement_points.items()}
     causes["cfs"] = [record.cause for record in fleet.cfs.seen if record.event == "lapsed"]
     assert causes == {name: ["dist:revoked"] for name in ("host", "agent", "cfs")}        # R5
     viewed = {entry["labels"]["kind"]: entry for entry in controller.fleet()["peps"]}

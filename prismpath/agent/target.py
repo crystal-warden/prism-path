@@ -33,29 +33,29 @@ Where = Union[None, str, int]       # a field name, a rule index, or the whole p
 
 
 def _evidence_finding(name, text, have, bound) -> List[Tuple[Where, str]]:
-    if have.point not in bound:
-        return [(name, f"{name} is a field of the information point {have.point}, and no point of that name is "
-                       f"bound, so nothing would supply it; build the policy with `--point {have.point}` or write "
-                       f"`policy.points: {have.point}` in its manifest")]
+    if have.information_point not in bound:
+        return [(name, f"{name} is a field of the information point {have.information_point}, and no point of that name is "
+                       f"bound, so nothing would supply it; write "
+                       f"`policy.points: {have.information_point}` in the policy's manifest")]
     if text.split()[:1] != [have.kind]:
-        return [(name, f"the information point {have.point} gives {name} as a {have.kind}, not a "
+        return [(name, f"the information point {have.information_point} gives {name} as a {have.kind}, not a "
                        f"{(text.split() or ['nothing'])[0]}")]
     if have.kind == "int" and sorted(text.split()) != sorted(catalog.declaration(have).split()):
-        return [(name, f"the information point {have.point} gives {name} as `{catalog.declaration(have)}`, not "
+        return [(name, f"the information point {have.information_point} gives {name} as `{catalog.declaration(have)}`, not "
                        f"`{text}`")]
     return []
 
 
-def evidence_findings(image: bytes, points: Sequence[str] = ()) -> List[Tuple[Where, str]]:
+def evidence_findings(image: bytes, information_points: Sequence[str] = ()) -> List[Tuple[Where, str]]:
     """Only the findings about evidence fields: one for each field the image declares that an information point
-    supplies and `points` does not name, or declares as another kind than the point gives it, and one for a point
-    name that is no point. The manifest check runs this on the image its rules compile to."""
+    supplies and `points` does not name, or declares as another kind than the information point gives it, and one for an information point
+    name that is no information point. The manifest check runs this on the image its rules compile to."""
     from prismpath.agent import profile
     from prismpath.kernel import canon2
 
     declared = canon2.loads(image)["fields"]
     try:
-        profile.agent_domain(tuple(points))
+        profile.agent_domain(tuple(information_points))
     except ValueError as error:
         return [(None, str(error))]
     known = agent_fields.by_name()
@@ -63,12 +63,12 @@ def evidence_findings(image: bytes, points: Sequence[str] = ()) -> List[Tuple[Wh
     found: List[Tuple[Where, str]] = []
     for name, text in declared.items():
         if name not in known and name in evidence:
-            found.extend(_evidence_finding(name, text, evidence[name], tuple(points)))
+            found.extend(_evidence_finding(name, text, evidence[name], tuple(information_points)))
     return found
 
 
 def monotone(loaded, bound) -> List[Tuple[Where, str]]:
-    """A value that says a point gave no evidence (`tests_pass` `not_run`) must never get past a rule that the
+    """A value that says an information point gave no evidence (`tests_pass` `not_run`) must never get past a rule that the
     restrictive value does not: every reading the policy allows with the field at such a value it must allow with the
     field at its restrictive value too, else a rule that refuses only on `false` lets an unrun test through. Walks the
     policy's finite domain by classes of values, as `profile.needs_all` does. One finding for each field and value,
@@ -222,7 +222,7 @@ def counterexample(loaded, name, value, other, worse):
 def dominance(loaded, bound) -> List[Tuple[Where, str]]:
     """Every evidence field's weaker values must be treated no more permissively than its stronger ones
     (`catalog.weaker_pairs`, in the order refuse < escalate < allow): every reading the policy decides at a weaker
-    value it must decide at a stronger value no stricter. This covers both the restrictive value (read when the point
+    value it must decide at a stronger value no stricter. This covers both the restrictive value (read when the information point
     cannot answer) below every other value and the declared weaker than order per field (`catalog.EVIDENCE_ORDER`).
     Walks the policy's finite domain by classes of values, checking each distinct pair of classes once so integer
     fields stay fast. One finding for each field, on the field's declaration, naming the first pair where the weaker
@@ -274,10 +274,10 @@ def profile_unproduced(names, combo) -> bool:
     return profile.unproduced(list(names), combo)
 
 
-def check(image: bytes, points: Sequence[str] = ()) -> List[Tuple[Where, str]]:
+def check(image: bytes, information_points: Sequence[str] = ()) -> List[Tuple[Where, str]]:
     """What stops the governed agent from running this image as its policy, in source order. Empty when nothing does.
-    `points` are the information points the policy is built with (`--point`, or `policy.points` of a manifest): a field
-    that only a point supplies is read when its point is named and refused when it is not."""
+    `points` are the information points the policy is built with (`policy.points` of a manifest): a field
+    that only an information point supplies is read when its information point is named and refused when it is not."""
     from prismpath.agent import policy as agent_policy
     from prismpath.agent import profile
     from prismpath.kernel import canon2
@@ -287,14 +287,14 @@ def check(image: bytes, points: Sequence[str] = ()) -> List[Tuple[Where, str]]:
     found: List[Tuple[Where, str]] = []
     known = agent_fields.by_name()
     try:
-        domain_points = tuple(points)
-        profile.agent_domain(domain_points)
+        domain_information_points = tuple(information_points)
+        profile.agent_domain(domain_information_points)
     except ValueError as error:
         return [(None, str(error))]
     evidence = catalog.evidence_fields()
     for name, text in declared.items():
         if name not in known and name in evidence:
-            found.extend(_evidence_finding(name, text, evidence[name], domain_points))
+            found.extend(_evidence_finding(name, text, evidence[name], domain_information_points))
         elif name not in known:
             found.append((name, f"the agent's classifier reads no field {name}, so every call would be refused as a "
                                 f"contract violation (route:contract-violation)"))
@@ -302,7 +302,7 @@ def check(image: bytes, points: Sequence[str] = ()) -> List[Tuple[Where, str]]:
             found.append((name, f"the agent's classifier gives {name} as a {known[name][0]}, not a "
                                 f"{(text.split() or ['nothing'])[0]}"))
     for index, rule in enumerate(doc["rules"]):
-        outside = profile.outside_domain({"fields": declared, "rules": [rule]}, domain_points)
+        outside = profile.outside_domain({"fields": declared, "rules": [rule]}, domain_information_points)
         if outside is not None:
             found.append((index, f"{outside} (policy:out-of-domain)"))
         if agent_policy.target_decision(rule["target"]) is None:
@@ -313,10 +313,10 @@ def check(image: bytes, points: Sequence[str] = ()) -> List[Tuple[Where, str]]:
     if found:
         return found                   # the checks below load the image as the agent does, which these stop
     try:
-        loaded = agent_policy.Policy(image, domain_points)
+        loaded = agent_policy.Policy(image, domain_information_points)
     except ValueError as error:
         return [(None, str(error))]
-    bound = {n: e for n, e in evidence.items() if n in declared and n not in known and e.point in domain_points}
+    bound = {n: e for n, e in evidence.items() if n in declared and n not in known and e.information_point in domain_information_points}
     if bound:
         found.extend(dominance(loaded, bound))
     mismatch = agent_policy.classifier_mismatch(loaded)

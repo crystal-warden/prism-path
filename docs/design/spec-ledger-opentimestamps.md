@@ -1,8 +1,9 @@
 # SPEC: OpenTimestamps Anchoring for the Flow Ledger
 
 *Formal design spec. Upgrades the commit as state Flow Ledger (`ledger.py`, research paper §3.4)
-from **accident tamper evident** to **adversarial temporal integrity**: proofs that cannot be
-backdated or silently rewritten even by an adversary with filesystem access. Companion to
+from **accident evident** to a record whose anchored entries cannot be backdated and cannot be
+rewritten without the check failing. An adversary who holds the instance key can still cut the tail
+and reseal it unless a pinned outside witness cosigned the cut part (section 9). Companion to
 `ledger.py` / `ledger_runner.py`. Crystal Warden Labs, 2026-07-19.*
 
 ---

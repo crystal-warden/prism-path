@@ -48,15 +48,15 @@ class Fleet:
         self.dir = tmp_path / "controller"
         self.controller = Controller(str(self.dir), _dist.instance_key("C"), clock=self.clock)
         maker = _dist.MeshPep if kind == "mesh" else _dist.HostPep
-        self.points = {name: maker(tmp_path / name, clock=self.clock, key=_dist.instance_key(name),
+        self.enforcement_points = {name: maker(tmp_path / name, clock=self.clock, key=_dist.instance_key(name),
                                    controller=controller, fresh=fresh, bounds=bounds) for name in names}
-        first = next(iter(self.points.values()))
+        first = next(iter(self.enforcement_points.values()))
         self.controller.add_anchor(first.anchor(), dict(GEN.QUALIFICATION) if kind == "host" else None)
-        self.ids = {name: self.controller.enroll(point.key.public_raw, kind, STREAM, group, rule,
-                                                install_envelopes=point.handed(self.controller))
-                    for name, point in self.points.items()}
-        self.clients = {name: PullClient(point.pep, LocalTransport(self.controller))
-                        for name, point in self.points.items()}
+        self.ids = {name: self.controller.enroll(enforcement_point.key.public_raw, kind, STREAM, group, rule,
+                                                install_envelopes=enforcement_point.handed(self.controller))
+                    for name, enforcement_point in self.enforcement_points.items()}
+        self.clients = {name: PullClient(enforcement_point.pep, LocalTransport(self.controller))
+                        for name, enforcement_point in self.enforcement_points.items()}
         self.first = first
 
     def put(self, body, seq, *, widen=None, replaces=None, change=False, **args):
@@ -84,14 +84,14 @@ class Fleet:
 
     def record(self, name, event="beat", **changes):
         """A record made and signed by the PEP `name` now, with `changes` to its fields, re-signed."""
-        point = self.points[name]
-        point.pep.take_statement(self.controller.statement(STREAM))
-        signed = point.pep.record(event)
-        point.pep.drain()
+        enforcement_point = self.enforcement_points[name]
+        enforcement_point.pep.take_statement(self.controller.statement(STREAM))
+        signed = enforcement_point.pep.record(event)
+        enforcement_point.pep.drain()
         if not changes:
             return signed
-        record = replace(state_record.read(signed, point.key.public_raw), **changes)
-        return state_record.build(record, point.key)
+        record = replace(state_record.read(signed, enforcement_point.key.public_raw), **changes)
+        return state_record.build(record, enforcement_point.key)
 
 
 def test_case_093_a_controller_refuses_to_store_an_envelope_with_a_bad_signature(tmp_path):
@@ -130,13 +130,13 @@ def test_case_095_a_group_under_each_commits_where_it_can_and_files_the_two_refu
     The same over real HTTP on loopback is the done test in test_distribution_http.py."""
     fleet = Fleet(tmp_path)
     controller = fleet.controller
-    controller.enroll(fleet.points["p2"].key.public_raw, "host", STREAM, "canary", "each")
+    controller.enroll(fleet.enforcement_points["p2"].key.public_raw, "host", STREAM, "canary", "each")
     fleet.put(NEWER, 3)
     controller.offer("canary", STREAM, 3)
     for _ in range(2):
         fleet.round("p2")
-    assert fleet.points["p2"].pep.active.seq == 3
-    controller.enroll(fleet.points["p2"].key.public_raw, "host", STREAM, "fleet", "each")
+    assert fleet.enforcement_points["p2"].pep.active.seq == 3
+    controller.enroll(fleet.enforcement_points["p2"].key.public_raw, "host", STREAM, "fleet", "each")
     fleet.clients["p3"].transport = Tampering(controller)
     fleet.put(NEW, 2, widen=True, replaces="")         # a first install for p1 and p3
     rollout = controller.offer("fleet", STREAM, 2)
@@ -144,14 +144,14 @@ def test_case_095_a_group_under_each_commits_where_it_can_and_files_the_two_refu
         fleet.round()
     assert rollout.state == "committed"
     assert rollout.members == {fleet.ids["p1"]: "committed", fleet.ids["p2"]: "refused", fleet.ids["p3"]: "refused"}
-    assert fleet.points["p1"].pep.active.seq == 2 and fleet.points["p3"].pep.active is None
+    assert fleet.enforcement_points["p1"].pep.active.seq == 2 and fleet.enforcement_points["p3"].pep.active is None
     assert fleet.member("p1").findings == {}
     assert set(fleet.member("p2").findings) == {"dist:seq-replay"}
     assert set(fleet.member("p3").findings) == {"sig:invalid"}
-    causes = {name: [event["data"].get("cause") for event in point.pep.audit.events if event["action"] == "refused"]
-              for name, point in fleet.points.items()}
+    causes = {name: [event["data"].get("cause") for event in enforcement_point.pep.audit.events if event["action"] == "refused"]
+              for name, enforcement_point in fleet.enforcement_points.items()}
     assert causes == {"p1": [], "p2": ["dist:seq-replay"] * 2, "p3": ["sig:invalid"] * 2}   # the statement, the release
-    assert "committed" in [event["action"] for event in fleet.points["p1"].pep.audit.events]
+    assert "committed" in [event["action"] for event in fleet.enforcement_points["p1"].pep.audit.events]
     logged = [(event["action"], event["data"].get("pep"), event["data"].get("finding"))
               for event in controller.audit.events]
     assert ("commit", fleet.ids["p1"], None) in logged
@@ -173,10 +173,10 @@ def test_case_094_a_group_under_all_with_one_refusal_aborts_and_none_commits(tmp
     for _ in range(3):
         fleet.round()
     assert rollout.state == "aborted"
-    assert all(point.pep.active is None and point.pep.staged is None for point in fleet.points.values())
+    assert all(enforcement_point.pep.active is None and enforcement_point.pep.staged is None for enforcement_point in fleet.enforcement_points.values())
     assert rollout.members[fleet.ids["p2"]] == "refused"
     assert {rollout.members[fleet.ids[name]] for name in ("p1", "p3")} == {"aborted"}
-    assert "aborted" in [event["action"] for event in fleet.points["p1"].pep.audit.events]
+    assert "aborted" in [event["action"] for event in fleet.enforcement_points["p1"].pep.audit.events]
 
 
 def test_a_group_under_all_commits_only_when_every_member_staged_and_sends_the_flip_delay(tmp_path):
@@ -191,7 +191,7 @@ def test_a_group_under_all_commits_only_when_every_member_staged_and_sends_the_f
     assert fleet.controller.answer(fleet.ids["p1"])["commit"] == [{"stream": STREAM, "seq": 1, "policy": H(OLD), "delay": 0}]
     for _ in range(2):
         fleet.round()
-    assert rollout.state == "committed" and all(point.pep.active.seq == 1 for point in fleet.points.values())
+    assert rollout.state == "committed" and all(enforcement_point.pep.active.seq == 1 for enforcement_point in fleet.enforcement_points.values())
 
 
 def test_a_stage_window_that_ends_under_all_aborts(tmp_path):
@@ -221,14 +221,14 @@ def test_case_096_a_commit_window_that_ends_with_one_member_silent_is_partial_un
     by_id = {entry["labels"]["id"]: entry for entry in view["peps"]}
     assert by_id[fleet.ids["p3"]]["expected"]["seq"] == 1 and by_id[fleet.ids["p3"]]["reported"]["seq"] == 0
     fleet.round("p3")
-    assert rollout.state == "committed" and fleet.points["p3"].pep.active.seq == 1
+    assert rollout.state == "committed" and fleet.enforcement_points["p3"].pep.active.seq == 1
 
 
 def test_case_086_a_record_signed_by_an_authority_key_or_from_a_pep_not_enrolled_is_state_invalid(tmp_path):
     """case_086: H2, H6, F2."""
     fleet = Fleet(tmp_path, names=("p1",))
     authority = _dist.instance_key("A")
-    record = state_record.read(fleet.record("p1"), fleet.points["p1"].key.public_raw)
+    record = state_record.read(fleet.record("p1"), fleet.enforcement_points["p1"].key.public_raw)
     forged = state_record.build(replace(record, counter=record.counter + 1), authority)
     assert fleet.controller.receive(forged) == "fleet:state-invalid"
     assert "fleet:state-invalid" in fleet.member("p1").findings and fleet.member("p1").counter == 0
@@ -265,7 +265,7 @@ def test_case_092_a_pep_that_sends_nothing_for_three_intervals_is_silent(tmp_pat
 def test_case_124_epochs_the_current_and_the_one_before_are_accepted_and_an_older_one_is_replay(tmp_path):
     """case_124: H9, H6. A PEP sent a lower epoch id than it holds keeps the higher."""
     fleet = Fleet(tmp_path, names=("p1",))
-    controller, pep = fleet.controller, fleet.points["p1"].pep
+    controller, pep = fleet.controller, fleet.enforcement_points["p1"].pep
     fleet.clock.now += 3 * controller.interval
     controller.tick()
     epoch = controller.epoch_of(STREAM)
@@ -279,7 +279,7 @@ def test_case_124_epochs_the_current_and_the_one_before_are_accepted_and_an_olde
     older = Controller(str(tmp_path / "other"), _dist.instance_key("C"), clock=fleet.clock)
     older.add_anchor(fleet.first.anchor(), dict(GEN.QUALIFICATION))
     assert not pep.take_statement(older.statement(STREAM)) and not pep.take_statement(current)
-    assert pep.epoch == epoch and state_record.read(pep.record("beat"), fleet.points["p1"].key.public_raw).epoch == epoch
+    assert pep.epoch == epoch and state_record.read(pep.record("beat"), fleet.enforcement_points["p1"].key.public_raw).epoch == epoch
 
 
 def _uccs(nonce: bytes) -> bytes:
@@ -294,15 +294,15 @@ def _extension(kind: int, value: bytes) -> bytes:
 def test_case_125_an_eat_bound_to_the_record_is_read_an_unknown_type_skipped_and_a_changed_one_refused(tmp_path):
     """case_125: H10."""
     fleet = Fleet(tmp_path, names=("p1",))
-    point = fleet.points["p1"]
-    base = state_record.read(fleet.record("p1"), point.key.public_raw)
+    enforcement_point = fleet.enforcement_points["p1"]
+    base = state_record.read(fleet.record("p1"), enforcement_point.key.public_raw)
 
     def signed(counter, extensions):
         """The record at `counter` with its install entry (H12) and then the extensions `extensions(nonce)` makes from
         its own nonce."""
         nonce = bytes.fromhex(canon.sha256_hex(replace(base, counter=counter).unsigned_bytes()[:146 + len(base.body)]))
         return state_record.build(replace(base, counter=counter, extensions=base.extensions + extensions(nonce)),
-                                  point.key), nonce
+                                  enforcement_point.key), nonce
 
     good, nonce = signed(base.counter + 1, lambda nonce: _extension(1, _uccs(nonce)))
     assert eat_nonces(_uccs(nonce)) == [nonce]
@@ -331,7 +331,7 @@ def test_case_113_hold_bits_are_filed_held_from_a_kind_with_hold_and_state_inval
 def test_a_pep_on_another_policy_than_expected_is_policy_mismatch(tmp_path):
     """H6 step 3. A PEP that committed out of band reports a release the controller does not expect."""
     fleet = Fleet(tmp_path, names=("p1",))
-    fleet.points["p1"].commit(OLD)
+    fleet.enforcement_points["p1"].commit(OLD)
     assert fleet.controller.receive(fleet.record("p1")) == "fleet:policy-mismatch"
 
 
@@ -352,7 +352,7 @@ def test_the_trust_statements_a_pep_lacks_are_offered_first_and_in_order(tmp_pat
     assert [offer["artifact"] for offer in answer["offers"]] == ["trust.rotation", "trust.revocation"]   # F6
     for _ in range(3):
         fleet.round()
-    pep = fleet.points["p1"].pep
+    pep = fleet.enforcement_points["p1"].pep
     assert pep.trust.trust_seq == 2 and pep.active.seq == 1
     assert [offer["artifact"] for offer in fleet.controller.answer(fleet.ids["p1"])["offers"]] == []
 
@@ -424,8 +424,8 @@ def test_the_frame_driver_carries_a_rollout_to_mesh_nodes_and_their_records_back
     monotonic = {"now": 0.0}
 
     def node_round(name, sent):
-        point = fleet.points[name]
-        pep = point.pep
+        enforcement_point = fleet.enforcement_points[name]
+        pep = enforcement_point.pep
         assembler = frames.Assembler(frames.admit_through_v8(
             lambda sealed: verifier.verify_envelope(sealed, trust=pep.trust, pep=pep.view(),
                                                                now=int(pep.clock()))),
@@ -443,19 +443,19 @@ def test_the_frame_driver_carries_a_rollout_to_mesh_nodes_and_their_records_back
         pep.tick()
         return [frames.encode(frames.State(0, record)) for record in pep.drain()]
 
-    for name in fleet.points:
-        fleet.points[name].pep.monotonic = lambda: monotonic["now"]
+    for name in fleet.enforcement_points:
+        fleet.enforcement_points[name].pep.monotonic = lambda: monotonic["now"]
     for _ in range(2):
         sent = driver.send()
-        replies = [reply for name in fleet.points for reply in node_round(name, sent)]
+        replies = [reply for name in fleet.enforcement_points for reply in node_round(name, sent)]
         for reply in replies:
             driver.receive(reply)
-    assert all(point.pep.due is not None for point in fleet.points.values())
+    assert all(enforcement_point.pep.due is not None for enforcement_point in fleet.enforcement_points.values())
     monotonic["now"] += 0.12
-    for name in fleet.points:
+    for name in fleet.enforcement_points:
         for reply in node_round(name, []):
             driver.receive(reply)
-    assert rollout.state == "committed" and all(point.pep.active.seq == 1 for point in fleet.points.values())
+    assert rollout.state == "committed" and all(enforcement_point.pep.active.seq == 1 for enforcement_point in fleet.enforcement_points.values())
     assert all(member.findings == {} for member in fleet.controller.members.values())
 
 
@@ -535,7 +535,7 @@ def test_case_133_a_pep_behind_on_the_trust_chain_is_offered_only_the_statement_
     fleet.clock.now = later                           # PullClient tries it again once its clock has caught up
     for _ in range(3):
         fleet.round()
-    assert fleet.points["p1"].pep.trust.trust_seq == 1 and fleet.points["p1"].pep.active.seq == 1
+    assert fleet.enforcement_points["p1"].pep.trust.trust_seq == 1 and fleet.enforcement_points["p1"].pep.active.seq == 1
     assert rollout.state == "committed" and fleet.member("p1").findings == {}
 
 
@@ -552,7 +552,7 @@ def test_case_134_the_controller_keeps_one_trust_chain_whatever_a_statement_targ
         "trust.revocation", "trust.rotation"]
     for _ in range(3):
         fleet.round()
-    assert fleet.points["p1"].pep.trust.trust_seq == 2 and controller.members[fleet.ids["p1"]].findings == {}
+    assert fleet.enforcement_points["p1"].pep.trust.trust_seq == 2 and controller.members[fleet.ids["p1"]].findings == {}
 
 
 def test_records_from_unknown_or_unreadable_senders_are_bounded_and_logged_once_an_interval(tmp_path):
@@ -561,7 +561,7 @@ def test_records_from_unknown_or_unreadable_senders_are_bounded_and_logged_once_
     fleet = Fleet(tmp_path, names=("p1",))
     controller = fleet.controller
     stranger = _dist.instance_key("S")
-    record = state_record.read(fleet.record("p1"), fleet.points["p1"].key.public_raw)
+    record = state_record.read(fleet.record("p1"), fleet.enforcement_points["p1"].key.public_raw)
     before = len(controller.audit.events)
     for counter in range(300):
         forged = replace(record, pep_id=state_record.pep_id(stranger.public_raw), counter=counter + 1)
@@ -590,7 +590,7 @@ def test_the_commit_window_on_the_mesh_is_the_delay_plus_2_seconds(tmp_path):
     fleet.put(OLD, 1)
     rollout = fleet.controller.offer("fleet", STREAM, 1, delay_ms=120)
     for name in ("n1", "n2"):
-        fleet.points[name].pep.monotonic = lambda: 0.0          # the delay never falls due before the window ends
+        fleet.enforcement_points[name].pep.monotonic = lambda: 0.0          # the delay never falls due before the window ends
     fleet.round()
     fleet.round()
     assert rollout.state == "committing"
@@ -600,15 +600,15 @@ def test_the_commit_window_on_the_mesh_is_the_delay_plus_2_seconds(tmp_path):
     fleet.clock.now += 1
     fleet.controller.tick()
     assert rollout.state == "partial"
-    restarted = fleet.points["n1"].open()                        # B8: the delayed commit is lost on restart
+    restarted = fleet.enforcement_points["n1"].open()                        # B8: the delayed commit is lost on restart
     assert restarted.due is None
     fleet.clients["n1"] = PullClient(restarted, LocalTransport(fleet.controller))
     for name in ("n1", "n2"):
-        fleet.points[name].pep = restarted if name == "n1" else fleet.points[name].pep
+        fleet.enforcement_points[name].pep = restarted if name == "n1" else fleet.enforcement_points[name].pep
     restarted.monotonic = lambda: 0.0
     fleet.round()                                                  # n1 is sent commit again and holds it
     assert restarted.due is not None
-    restarted.monotonic = fleet.points["n2"].pep.monotonic = lambda: 1.0
+    restarted.monotonic = fleet.enforcement_points["n2"].pep.monotonic = lambda: 1.0
     fleet.round()
     assert rollout.state == "committed" and restarted.active.seq == 1
 
@@ -628,7 +628,7 @@ def test_a_member_is_staged_only_once_every_envelope_of_the_release_is(tmp_path)
     fleet.controller.put(_dist.seal("policy.spiral", sidecar, release=release, policy_sha256=H(OLD), widens=True),
                          sidecar)
     rollout = fleet.controller.offer("fleet", STREAM, 1)
-    pep = fleet.points["p1"].pep
+    pep = fleet.enforcement_points["p1"].pep
     pep.take_statement(fleet.controller.statement(STREAM))
     first = rollout.envelopes[0]
     info = fleet.controller.stored[first]
@@ -820,15 +820,15 @@ def test_a_rollout_is_shown_as_a_widening_or_a_change_in_the_fleet_view(tmp_path
     assert Rollout.from_document(dict(older, widening="larger by rule")).scope == CHANGE_NOT_LARGER
 
     strict, default = (starter_path(name).read_bytes().rstrip(b"\n") for name in ("strict", "default"))
-    point = _dist.AgentPep(tmp_path / "agent", bound_fields=_dist.fields_of(strict))
+    enforcement_point = _dist.AgentPep(tmp_path / "agent", bound_fields=_dist.fields_of(strict))
     controller = Controller(str(tmp_path / "agents"), _dist.instance_key("C"), clock=_dist.Clock())
-    controller.add_anchor(point.anchor())
-    controller.enroll(point.key.public_raw, "agent", STREAM, install_envelopes=point.handed(controller))
+    controller.add_anchor(enforcement_point.anchor())
+    controller.enroll(enforcement_point.key.public_raw, "agent", STREAM, install_envelopes=enforcement_point.handed(controller))
     for seq, image, replaces in ((1, strict, ""), (2, default, H(strict))):
         statement = _dist.widening()
-        release = point.release_of(image)
+        release = enforcement_point.release_of(image)
         controller.put(_dist.seal("trust.widening", statement, seq=seq, release=release, policy_sha256=H(image),
                                   targets=("agent",), widens=True, replaces=replaces), statement)
-        controller.put(point.seal(image, seq, widens=True, replaces=replaces), image)
-        controller.put(point.seal_hosts(image, seq, widens=True, replaces=replaces), point.hosts)
+        controller.put(enforcement_point.seal(image, seq, widens=True, replaces=replaces), image)
+        controller.put(enforcement_point.seal_hosts(image, seq, widens=True, replaces=replaces), enforcement_point.hosts)
         assert controller.offer("default", STREAM, seq).scope == WIDENING

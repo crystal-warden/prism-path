@@ -154,9 +154,9 @@ The agent must not rewrite the controls that govern it, or the files that shape 
 names reads `path_control` when, resolved (`realpath`) or normalized (`normpath`) and compared **case insensitively
 on every platform** (Unicode NFC and `casefold`), it is any of:
 
-- anything under `.claude/`, `.claude` itself included (settings, local settings, `hooks/`, `commands/`, `agents/`,
-  `skills/`);
-- `.mcp.json`, `.git/config`, and anything under `.git/hooks/` (persistence and hook execution);
+- anything under `.claude/` at any depth, `.claude` itself included (settings, local settings, `hooks/`, `commands/`,
+  `agents/`, `skills/`);
+- `.mcp.json` at any depth, `.git/config`, and anything under `.git/hooks/` (persistence and hook execution);
 - a file or directory named `CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md`, at any depth;
 - the program the installed PrismPath hook runs, when that program is inside the workspace (the first word of a hook
   command in `.claude/settings.json`);
@@ -173,7 +173,8 @@ on every platform** (Unicode NFC and `casefold`), it is any of:
   `-wal` and `-shm` siblings), each one and everything below it is a control path, its ancestors are holders, and a hard
   link to a file below it is a control file. A point that names none (no zone declared, or a fixed point) adds none, so
   every reading made without a zone file is unchanged and `CLASSIFIER_VERSION` is not bumped. The sandbox backends and the
-  launcher hold the same paths read only (`controls.discover`, `extra`);
+  launcher hold the same paths read only (`controls.discover`, `extra`), and bubblewrap holds the directories above
+  them as mount points so they cannot be renamed (`controls.pin_dirs`);
 - **a hard link to any of these**: a file whose device and inode match a control file that exists (`os.stat`
   `st_dev`/`st_ino`, checked only when the path's link count is above one). A link made after the call is classified is
   the sandbox's job, not the classifier's, like any change to the disk between classification and execution.
@@ -413,7 +414,10 @@ label turned off.
 
     cd formal && lake build                                     # the model, the theorems, the audit, the oracle
     python formal/diff/classifier_diff.py --cases 20000 --seed 1
-    python -m pytest prismpath/tests/test_classifier_diff.py    # the CI size run
+    python -m pytest prismpath/tests/test_classifier_diff.py prismpath/tests/test_classifier_session_diff.py   # the CI size run
+
+The script alone runs everything. CI runs the two test files, which hold the recorded inputs, the policy checks and the
+session check, and the script with `--generated-only`, which holds the generated run, so no check runs twice.
 
 The formal workflow builds and runs both, and `tools/reproduce.sh` has the step `classifier-diff`.
 

@@ -305,14 +305,14 @@ class Explorer:
         self.wire_events: List[dict] = []
 
         make = _dist.HostPep if kind == "host" else _dist.MeshPep
-        self.point = make(
+        self.enforcement_point = make(
             self.root / "pep",
             install_keys=list(KEYSETS["K1"]),
             install_threshold=2,
             install_seq=2,
         )
         # Reconstruct the initial provisioning wire ops so C and Rust start from the same anchor.
-        anchor_bytes = self.point.anchor(domain=dom_hash(kind, "A"), seq=2)
+        anchor_bytes = self.enforcement_point.anchor(domain=dom_hash(kind, "A"), seq=2)
         self.wire_first = [
             {"op": "start", "dom": "A", "py": "start[]"},
             {"op": "provision", "anchor": anchor_bytes.hex(), "brought": [], "py": "ok"},
@@ -322,18 +322,18 @@ class Explorer:
 
     @property
     def pep(self) -> Pep:
-        return self.point.pep
+        return self.enforcement_point.pep
 
     def read(self, signed: bytes):
-        return state_record.read(signed, self.point.key.public_raw)
+        return state_record.read(signed, self.enforcement_point.key.public_raw)
 
     def _reopen(self, dom: str) -> Pep:
-        adapter = self.point.adapter()
+        adapter = self.enforcement_point.adapter()
         raw = dom_bytes(self.kind, dom)
         if raw is not None:
             adapter.domain = raw
-        return Pep(str(self.point.state_dir), adapter, self.point.key, self.point.clock,
-                   has_clock=self.point.has_clock)
+        return Pep(str(self.enforcement_point.state_dir), adapter, self.enforcement_point.key, self.enforcement_point.clock,
+                   has_clock=self.enforcement_point.has_clock)
 
     def _check_refused_unchanged(self, op_name: str, before: tuple) -> None:
         if not self.live:
@@ -452,7 +452,7 @@ class Explorer:
         inst = self.pep.installed
         if inst.record is None or inst.record_lost or inst.witness is None:
             return
-        dist = Path(self.point.state_dir) / "dist"
+        dist = Path(self.enforcement_point.state_dir) / "dist"
         if not (dist / "install" / "record.json").exists():
             return
         shutil.rmtree(self.snap_dir, ignore_errors=True)
@@ -494,16 +494,16 @@ class Explorer:
     def _run_event(self, base: str) -> Optional[str]:
         if base.startswith("start"):
             dom = base[5:]
-            self.point.pep = None
+            self.enforcement_point.pep = None
             self.live = False
             pep = self._reopen(dom)
-            self.point.pep, self.dom, self.live = pep, dom, True
+            self.enforcement_point.pep, self.dom, self.live = pep, dom, True
             ans = "start[" + ",".join(ec(self.read(data)) for data in pep.drain()) + "]"
             self._ops.append({"op": "start", "dom": dom, "py": ans})
             return ans
 
         if base == "lose_blobs":
-            dist = Path(self.point.state_dir) / "dist"
+            dist = Path(self.enforcement_point.state_dir) / "dist"
             for copy in ("install", "install-copy"):
                 blobs = dist / copy / "blobs"
                 if blobs.is_dir():
@@ -513,7 +513,7 @@ class Explorer:
             return "lost"
 
         if base == "lose_record":
-            dist = Path(self.point.state_dir) / "dist"
+            dist = Path(self.enforcement_point.state_dir) / "dist"
             removed = False
             for copy in ("install", "install-copy"):
                 path = dist / copy / "record.json"
@@ -527,7 +527,7 @@ class Explorer:
             return "lost"
 
         if base == "lose_record_and_marks":
-            dist = Path(self.point.state_dir) / "dist"
+            dist = Path(self.enforcement_point.state_dir) / "dist"
             if not self.ghost.had_record:
                 return None
             for path in (dist / "install" / "record.json", dist / "install-copy" / "record.json", dist / "marks.json"):
@@ -539,7 +539,7 @@ class Explorer:
 
         if base == "lose_first_copy":
             # one medium loses the first copy of the record, and the second copy is the one a start reads (IS10)
-            first = Path(self.point.state_dir) / "dist" / "install" / "record.json"
+            first = Path(self.enforcement_point.state_dir) / "dist" / "install" / "record.json"
             if not self.ghost.had_record or not first.exists():
                 return None
             first.unlink()
@@ -547,7 +547,7 @@ class Explorer:
             return "lost"
 
         if base == "lose_one_witness":
-            dist = Path(self.point.state_dir) / "dist"
+            dist = Path(self.enforcement_point.state_dir) / "dist"
             first = dist / "witness.json"
             if not self.ghost.had_record or not first.exists():
                 return None
@@ -556,7 +556,7 @@ class Explorer:
             return "lost"
 
         if base == "lose_witness":
-            dist = Path(self.point.state_dir) / "dist"
+            dist = Path(self.enforcement_point.state_dir) / "dist"
             if not self.ghost.had_record:
                 return None
             for path in (dist / "witness.json", dist / "install-copy" / "witness.json"):
@@ -577,7 +577,7 @@ class Explorer:
                 or inst.witness.gen <= self.ghost.snap_gen
             ):
                 return None
-            dist = Path(self.point.state_dir) / "dist"
+            dist = Path(self.enforcement_point.state_dir) / "dist"
             kept = self.snap_dir / "install" / "record.json"
             # a record no write changed since the snapshot is no older: the one the witness names now, which a loss of
             # the record on disk does not change, and putting it back heals that loss (SI3)
@@ -612,8 +612,8 @@ class Explorer:
         if base.startswith("prov_"):
             how = base[5:]
             self._take_install_snap_if_needed()
-            point, ghost = self.point, self.ghost
-            point.install_keys = self._keys()
+            enforcement_point, ghost = self.enforcement_point, self.ghost
+            enforcement_point.install_keys = self._keys()
             seq = self._trust_seq()
             brought: List[Tuple[bytes, bytes]] = []
             kw: Dict[str, object] = {}
@@ -639,13 +639,13 @@ class Explorer:
             elif how == "bring_ceil":
                 at = self._next_set_seq(CEILING)
                 bodies = {kinds.POLICY_LIST: install.ceiling_body([cached_image(n) for n in CEIL])}
-                brought = point.install_set(CEILING, bodies, at, widens=True)
+                brought = enforcement_point.install_set(CEILING, bodies, at, widens=True)
             if "keys" not in kw or kw["keys"]:
                 kw.setdefault("domain", dom_hash(self.kind, self.dom))
                 kw["seq"] = seq
             before_lost = self.pep.installed.record_lost
             before_witness_lost = self.pep.installed.witness_lost
-            anchor_bytes = point.anchor(**kw)
+            anchor_bytes = enforcement_point.anchor(**kw)
             out = self._pep_provision(anchor_bytes, brought)
             if out.startswith("provisioned"):
                 ghost.provgen += 1
@@ -683,13 +683,13 @@ class Explorer:
         if base.startswith("ceil_"):
             how = base[5:]
             self._take_install_snap_if_needed()
-            point, ghost = self.point, self.ghost
-            point.install_keys = self._keys()
+            enforcement_point, ghost = self.enforcement_point, self.ghost
+            enforcement_point.install_keys = self._keys()
             if how in ("empty", "empty_nw"):
                 # The writer refuses the empty ceiling (IS1, IS6), so it is built and sealed by hand, and the PEP
                 # must refuse it with dist:bad-format and leave the ceiling binding
                 seq = self._next_set_seq(CEILING)
-                pairs = _dist.empty_set(point, CEILING, seq, widens=how == "empty", replaces=ghost.ceil_policy or "")
+                pairs = _dist.empty_set(enforcement_point, CEILING, seq, widens=how == "empty", replaces=ghost.ceil_policy or "")
                 out = self._send(pairs)
                 if not out.startswith("refused"):
                     self.violations.append(f"CEILING-BYPASS: empty ceiling at seq {seq} not refused ({out})")
@@ -710,7 +710,7 @@ class Explorer:
             else:
                 seq = self._next_set_seq(CEILING)
             widens = how in ("new", "old")
-            out = self._send(point.install_set(CEILING, bodies, seq, widens=widens, replaces=replaces))
+            out = self._send(enforcement_point.install_set(CEILING, bodies, seq, widens=widens, replaces=replaces))
             if out.startswith("install-"):
                 if how == "old":
                     self.violations.append(f"FLOOR-BYPASS: ceiling at old seq {seq} applied ({out})")
@@ -721,15 +721,15 @@ class Explorer:
         if base.startswith("fb_"):
             how = base[3:]
             self._take_install_snap_if_needed()
-            point, ghost = self.point, self.ghost
-            point.install_keys = self._keys()
+            enforcement_point, ghost = self.enforcement_point, self.ghost
+            enforcement_point.install_keys = self._keys()
             if how == "old":
                 if ghost.last[FALLBACK] is None:
                     return None
                 seq = ghost.last[FALLBACK]
             else:
                 seq = self._next_set_seq(FALLBACK)
-            out = self._send(point.install_set(FALLBACK, {point.artifact: cached_image(FB)}, seq, widens=True))
+            out = self._send(enforcement_point.install_set(FALLBACK, {enforcement_point.artifact: cached_image(FB)}, seq, widens=True))
             if out.startswith("install-"):
                 if how == "old":
                     self.violations.append(f"FLOOR-BYPASS: fallback at old seq {seq} applied ({out})")
@@ -740,13 +740,13 @@ class Explorer:
             return out
 
         if base in ("chg", "chg_set"):
-            point, ghost = self.point, self.ghost
-            point.install_keys = self._keys()
+            enforcement_point, ghost = self.enforcement_point, self.ghost
+            enforcement_point.install_keys = self._keys()
             if ghost.fb_policy is None:
                 return None
             seq = self._next_set_seq(FALLBACK)
-            narrow = point.install_set(
-                FALLBACK, {point.artifact: cached_image(FB_NARROW)}, seq, widens=False, replaces=ghost.fb_policy
+            narrow = enforcement_point.install_set(
+                FALLBACK, {enforcement_point.artifact: cached_image(FB_NARROW)}, seq, widens=False, replaces=ghost.fb_policy
             )
             if base == "chg":
                 change = install.seal_change(narrow[0][0], [GEN.test_key(n) for n in self._keys()[:2]])
@@ -759,8 +759,8 @@ class Explorer:
 
         if base in ("rel_under", "rel_over"):
             how = base[4:]
-            point, pep = self.point, self.pep
-            active = pep.active.bodies.get(point.artifact) if pep.active is not None else None
+            enforcement_point, pep = self.enforcement_point, self.pep
+            active = pep.active.bodies.get(enforcement_point.artifact) if pep.active is not None else None
             if how == "over":
                 body = cached_image(OVER)
             else:
@@ -768,16 +768,16 @@ class Explorer:
             seq = max(pep.floor.seq, pep.staged.seq if pep.staged is not None else 0) + 1
             held = pep.installed.held(CEILING) is not None and not pep.installed.ceiling_lost
             frozen = self._frozen()
-            policy = point.policy_of(body)
+            policy = enforcement_point.policy_of(body)
             replaces = pep.active.policy_sha256 if pep.active is not None else ""
-            release = env.release_id([(point.artifact, policy)])
+            release = env.release_id([(enforcement_point.artifact, policy)])
             statement = _dist.widening()
             w_sealed = _dist.seal(
                 "trust.widening", statement, seq=seq, release=release, policy_sha256=policy,
                 targets=(self.kind,), replaces=replaces, widens=True,
             )
             self._pep_stage(w_sealed, statement)
-            r_sealed = point.seal(body, seq=seq, replaces=replaces, widens=True)
+            r_sealed = enforcement_point.seal(body, seq=seq, replaces=replaces, widens=True)
             staged = self._pep_stage(r_sealed, body)
             done = self._pep_commit(seq, policy)
             # A release commits only on a PEP that holds a ceiling (IS3, IS10), and no ceiling the explorer sends
@@ -818,7 +818,7 @@ class Explorer:
                 self.faults.count = 0
                 out = self._run_event(base)
         except PowerCut:
-            self.point.pep = None
+            self.enforcement_point.pep = None
             self.live = False
             out = "POWER-CUT"
             if base in ("chg", "chg_set", "rel_under", "rel_over"):
@@ -827,7 +827,7 @@ class Explorer:
         except OSError as error:
             out = "OSERROR" if "injected" in str(error) else "oserror:" + str(error)[:60]
             if base.startswith("start"):
-                self.point.pep = None
+                self.enforcement_point.pep = None
                 self.live = False
         except PepRefused as error:
             out = "raised:" + str(error)[:60]
@@ -837,7 +837,7 @@ class Explorer:
             self.ghost.cut_forget = held_before
         if out is None:
             # the event did not apply, so its ops are dropped, all but a snapshot it took before it knew that, which
-            # Python holds now and the C and Rust replays must take at the same point
+            # Python holds now and the C and Rust replays must take at the same enforcement point
             self._carried = [op for op in self._ops if op["op"] == "snap"]
             return None, self.faults.count
         self._carried = []
@@ -970,7 +970,7 @@ class Explorer:
         if ghost.binding is True and not inst.record_lost and not inst.ceiling_lost and inst.ceiling is None:
             bad("CEILING-BYPASS: ceiling binds but PEP holds none and reports none lost")
         # A release commits only under a ceiling and none admits the image outside it, so it is never active (IS3)
-        if pep.active is not None and pep.active.bodies.get(self.point.artifact) == cached_image(OVER):
+        if pep.active is not None and pep.active.bodies.get(self.enforcement_point.artifact) == cached_image(OVER):
             bad("CEILING-BYPASS: release outside every ceiling is active")
 
         if pep.fallback_decides():
@@ -1065,7 +1065,7 @@ def abstract_signature(ctx: Explorer) -> tuple:
     def rel_tag(rel):
         if rel is None:
             return None
-        body = rel.bodies.get(ctx.point.artifact)
+        body = rel.bodies.get(ctx.enforcement_point.artifact)
         return next((n for n in (5, 6, 7) if cached_image(n) == body), "?")
 
     return (
@@ -1432,6 +1432,8 @@ def format_diffs(seed: Optional[int], label: str, diffs: Sequence[dict]) -> str:
 
 # ------------------------------------------------------------------ step 3: mid-sequence failed writes and power cuts
 
+NEVER_FIRES = 1 << 30                                    # a fault count past every event's file steps
+
 MID_WRITING_EVENTS: Tuple[str, ...] = (
     "startA", "startB",                                  # a start in another domain writes the forget (CL4)
     "prov_good", "prov_up", "prov_disjoint", "prov_bring_ceil",
@@ -1585,7 +1587,8 @@ def run_python_mid_cuts(
         n_steps = 0
         for idx, step in enumerate(steps):
             if idx == target:
-                out, n_steps = probe_ctx.step(step)
+                # a clean step counts no file step, so the event runs under a fault that never fires to count them
+                out, n_steps = probe_ctx.step(f"{step}!c{NEVER_FIRES}")
                 if out is None:
                     n_steps = 0
             else:

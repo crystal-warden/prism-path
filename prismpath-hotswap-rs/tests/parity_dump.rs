@@ -72,20 +72,20 @@ fn decide_widening(entry: &Value) -> Value {
 
 fn decide_commit(entry: &Value) -> Value {
     let name = entry["name"].as_str().unwrap();
-    let mut point = Point::for_entry(&format!("parity_{name}"), entry);
-    point.now.set(entry["now"].as_i64().unwrap());
+    let mut enforcement_point = EnforcementPoint::for_entry(&format!("parity_{name}"), entry);
+    enforcement_point.now.set(entry["now"].as_i64().unwrap());
     let mut last = None;
     for step in entry["steps"].as_array().unwrap() {
         let signed = if step["op"] == "stage" {
-            point.pep.stage(&bytes(step, "sealed"), &bytes(step, "body")).unwrap()
+            enforcement_point.pep.stage(&bytes(step, "sealed"), &bytes(step, "body")).unwrap()
         } else {
             let policy = Hex64::try_from(step["policy_sha256"].as_str().unwrap().to_string()).unwrap();
-            point.pep.commit(STREAM, step["seq"].as_i64().unwrap(), &policy, 0).unwrap()
+            enforcement_point.pep.commit(STREAM, step["seq"].as_i64().unwrap(), &policy, 0).unwrap()
         };
-        last = Some(point.read(&signed));
+        last = Some(enforcement_point.read(&signed));
     }
     let record = last.unwrap();
-    json!({"cause": record.cause, "active_seq": point.pep.active().map_or(0, |active| active.seq)})
+    json!({"cause": record.cause, "active_seq": enforcement_point.pep.active().map_or(0, |active| active.seq)})
 }
 
 fn table(name: &str) -> Vec<u8> {
@@ -124,29 +124,29 @@ fn statements(kind: ArtifactKind, spec: &Value, seq: i64, widens: bool, replaces
 fn decide_larger(row: &Value) -> Value {
     let name = row["name"].as_str().unwrap();
     let (kind, set_kind) = if row["set"] == "ceiling" { (CEILING, SetKind::Ceiling) } else { (FLOOR, SetKind::Floor) };
-    let mut point = Installer::new(&format!("parity_larger_{name}"), 2);
+    let mut enforcement_point = Installer::new(&format!("parity_larger_{name}"), 2);
     let before = row["before"].as_str().unwrap();
     let (mut held, mut seq) = (None, 1);
     if before != "none" {
-        point.send(&statements(kind, &row["held"], 1, kind == FLOOR, None));
-        held = point.pep.installed.record.as_ref().and_then(|record| record.held(set_kind)).map(|set| set.policy_sha256().clone());
+        enforcement_point.send(&statements(kind, &row["held"], 1, kind == FLOOR, None));
+        held = enforcement_point.pep.installed.record.as_ref().and_then(|record| record.held(set_kind)).map(|set| set.policy_sha256().clone());
         seq = 2;
     }
     if before == "lost" {
         for dir in ["install/blobs", "install-copy/blobs"] {
-            for entry in std::fs::read_dir(point.dist().join(dir)).unwrap() {
+            for entry in std::fs::read_dir(enforcement_point.dist().join(dir)).unwrap() {
                 std::fs::write(entry.unwrap().path(), b"unreadable").unwrap();
             }
         }
-        point.reopen();
-        point.pep.drain();
+        enforcement_point.reopen();
+        enforcement_point.pep.drain();
     }
     let replaces = match row["replaces"].as_str().unwrap() {
         "held" => held,
         "" => None,
         _ => Some(h(b"a set this PEP never held")),
     };
-    let record = point.send(&statements(kind, &row["new"], seq, row["widens"].as_bool().unwrap(), replaces));
+    let record = enforcement_point.send(&statements(kind, &row["new"], seq, row["widens"].as_bool().unwrap(), replaces));
     json!({"event": record.event, "cause": record.cause})
 }
 

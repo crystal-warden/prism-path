@@ -1,26 +1,17 @@
 {
-  "_doc": "The ratchet. One line per offending import pair, per private use and per file that decides outside the onion. A line that is not here fails tools/arch_guard.py, and so does a line here that no longer exists. The file only loses lines. Delete them with python tools/arch_guard.py --shrink-baseline.",
+  "_doc": "The ratchet. One line per offending import pair, per private use and per file that decides outside the onion, per decision flow and per kind name literal. A line that is not here fails tools/arch_guard.py, and so does a line here that no longer exists. The file only loses lines. Delete them with python tools/arch_guard.py --shrink-baseline.",
   "import_direction": [
-    "agent/decider.py -> agent/commands.py (adapter -> surface)",
-    "agent/launcher.py -> agent/commands.py (adapter -> surface)",
-    "agent/mcp_proxy.py -> agent/commands.py (adapter -> surface)",
-    "agent/zones.py -> agent/commands.py (adapter -> surface)",
     "kernel/engine.py -> routing/router.py (kernel -> adapter)"
   ],
   "private_use": [
     "agent/launcher.py -> agent/sandbox_exec.py :: _run #1",
     "distribution/controller.py -> distribution/state_record.py :: _HEAD #1",
     "distribution/controller.py -> distribution/state_record.py :: _parse #1",
-    "distribution/pep.py -> distribution/install.py :: _get #1",
-    "distribution/pep.py -> distribution/install.py :: _retire #1"
+    "distribution/pep_provision.py -> distribution/install.py :: _retire #1",
+    "distribution/pep_staging.py -> distribution/install.py :: _get #1"
   ],
   "decides_outside_onion": [],
   "decision_flow": [
-    "agent/dist_kind.py :: ask_floor :: appends a receipt #1",
-    "agent/dist_kind.py :: ask_floor :: appends a receipt #2",
-    "agent/dist_kind.py :: ask_floor :: decides #1",
-    "agent/dist_kind.py :: ask_floor :: decides #2",
-    "agent/dist_kind.py :: ask_floor :: writes a file #1",
     "agent/profile.py :: allow_set :: acts with no receipt #1",
     "agent/profile.py :: allow_set :: decides #1",
     "agent/profile.py :: needs_all :: acts with no receipt #1",
@@ -28,5 +19,6 @@
     "agent/target.py :: counterexample :: acts with no receipt #1",
     "agent/target.py :: counterexample :: decides #1",
     "agent/target.py :: counterexample :: decides #2"
-  ]
+  ],
+  "kind_names": []
 }

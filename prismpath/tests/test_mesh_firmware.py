@@ -273,7 +273,7 @@ def test_the_nvs_partitions_hold_the_largest_durable_state_the_core_allows(binar
     copied = [sizes[part] for part in (1, 256, 512, 1024, 2048, 4096)]      # PP_PART_COPIED
     main = [*sizes.values(), 32]
     # the anchor part holds the witness of SI2, 200 bytes more than before it
-    assert (len(sizes), sum(main), sum(copied), sizes[2]) == (14, 70130, 28841, 20)
+    assert (len(sizes), sum(main), sum(copied), sizes[2]) == (14, 70134, 28841, 24)
     table = sim.partitions(MESH / "partitions.csv")
     assert table["nvs"][3] == 0x20000 and table["nvs_copy"][3] == 0x10000
     assert sim.nvs_pages(main, extra_entries=sim.nvs_entries(1904) + 1) <= table["nvs"][3] // sim.NVS_PAGE
@@ -321,3 +321,23 @@ def test_the_tables_header_bakes_two_install_keys_at_threshold_two_and_the_board
     for key in made:
         assert ", ".join(f"0x{byte:02x}" for byte in tables.public_raw(key)) in text
     assert len(tables.Signer(install=made).ceiling([TABLE_A])[0]) > 0
+
+
+def test_mesh_status_line_sets_floor_unable_flag_and_emits_event_15(binary):
+    """When a matched mesh action floor rule cannot answer because its independent sensor is stale, the node sets the
+    floor_unable flag on its status line and emits state record event 15 with cause dist:floor-unable."""
+    fleet, signer = _fleet(binary, install=INSTALL), _installer()
+    try:
+        fleet.deliver(*signer.ceiling([tables.floor_table(), TABLE_A]))
+        fleet.deliver(*signer.floor(tables.floor_table()))
+        _commit(fleet, signer, TABLE_A, 1)
+        before_status = fleet.lines(["status 0 1000"])
+        assert "floor_unable=0" in before_status[0]
+        fleet.ask(tables.regs(2, 15, 1), "-,-,31")
+        after_status = fleet.lines(["status 0 2000"])
+        assert "floor_unable=1" in after_status[0]
+        unable_events = [rec for rec in fleet.records["node0"] if rec.event == "floor-unable"]
+        assert len(unable_events) >= 1 and unable_events[0].cause == "dist:floor-unable"
+        assert unable_events[0].install.unable == 1
+    finally:
+        fleet.close()

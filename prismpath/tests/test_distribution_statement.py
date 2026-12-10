@@ -37,22 +37,22 @@ def signed(key="C", *, key_seq=0, stream=STREAM, epoch=1, fresh=False, trust_seq
     return statements.build(statement, _dist.instance_key(key))
 
 
-def rekey(point, key: str, seq: int, signer: str = "A") -> bytes:
+def rekey(enforcement_point, key: str, seq: int, signer: str = "A") -> bytes:
     """Stage a `trust.controller` naming the test key `key` at trust sequence `seq`."""
     body = _dist.controller_key(key)
-    return point.pep.stage(_dist.trust_statement("trust.controller", body, seq=seq, signers=(signer,),
-                                                 targets=(point.kind,)), body)
+    return enforcement_point.pep.stage(_dist.trust_statement("trust.controller", body, seq=seq, signers=(signer,),
+                                                 targets=(enforcement_point.kind,)), body)
 
 
-def read(point, data):
-    return state_record.read(data, point.key.public_raw)
+def read(enforcement_point, data):
+    return state_record.read(data, enforcement_point.key.public_raw)
 
 
-def controller_for(tmp_path, point, key="C", name="controller"):
-    controller = Controller(str(tmp_path / name), _dist.instance_key(key), clock=point.clock)
-    controller.add_anchor(point.anchor(), dict(GEN.QUALIFICATION) if point.kind == "host" else None)
-    pep_id = controller.enroll(point.key.public_raw, point.kind, point.stream,
-                               install_envelopes=point.handed(controller))
+def controller_for(tmp_path, enforcement_point, key="C", name="controller"):
+    controller = Controller(str(tmp_path / name), _dist.instance_key(key), clock=enforcement_point.clock)
+    controller.add_anchor(enforcement_point.anchor(), dict(GEN.QUALIFICATION) if enforcement_point.kind == "host" else None)
+    pep_id = controller.enroll(enforcement_point.key.public_raw, enforcement_point.kind, enforcement_point.stream,
+                               install_envelopes=enforcement_point.handed(controller))
     return controller, controller.members[pep_id]
 
 
@@ -74,18 +74,18 @@ def test_case_256_a_restarted_pep_reports_epoch_0_until_it_takes_a_current_state
     its records are filed `fleet:state-replay` and still used, marked unverified for freshness, and once it takes
     the controller's statement its records are accepted."""
     for maker in (_dist.HostPep, _dist.MeshPep):
-        point = maker(tmp_path / maker.__name__, controller="C")
-        controller, member = controller_for(tmp_path, point, name=f"c_{maker.__name__}")
-        assert point.pep.take_statement(controller.statement(STREAM)) and point.pep.epoch == 1
-        assert controller.receive(point.pep.record("beat")) is None
-        point.pep = point.open()
-        record = read(point, point.pep.record("beat"))
+        enforcement_point = maker(tmp_path / maker.__name__, controller="C")
+        controller, member = controller_for(tmp_path, enforcement_point, name=f"c_{maker.__name__}")
+        assert enforcement_point.pep.take_statement(controller.statement(STREAM)) and enforcement_point.pep.epoch == 1
+        assert controller.receive(enforcement_point.pep.record("beat")) is None
+        enforcement_point.pep = enforcement_point.open()
+        record = read(enforcement_point, enforcement_point.pep.record("beat"))
         assert record.epoch == 0
-        assert controller.receive(state_record.build(record, point.key)) == "fleet:state-replay"
+        assert controller.receive(state_record.build(record, enforcement_point.key)) == "fleet:state-replay"
         assert member.counter == record.counter and member.last["unverified"] is True        # used
         assert controller.fleet()["peps"][0]["unverified"] is True
-        assert point.pep.take_statement(controller.statement(STREAM))
-        assert controller.receive(point.pep.record("beat")) is None
+        assert enforcement_point.pep.take_statement(controller.statement(STREAM))
+        assert controller.receive(enforcement_point.pep.record("beat")) is None
         assert "fleet:state-replay" not in member.findings and member.last["unverified"] is False
 
 
@@ -93,15 +93,15 @@ def test_case_257_a_pep_takes_no_epoch_from_anything_but_a_good_statement(tmp_pa
     """case_257: H9, K6. An epoch id with no statement, a statement signed by an authority key, one by an unknown
     key, one with a byte changed and one with another key sequence change nothing and send no record, and a PEP
     with no controller key takes no good statement."""
-    point = _dist.HostPep(tmp_path / "host", controller="C")
-    point.pep.drain()
-    client = PullClient(point.pep, LocalTransport(None))
+    enforcement_point = _dist.HostPep(tmp_path / "host", controller="C")
+    enforcement_point.pep.drain()
+    client = PullClient(enforcement_point.pep, LocalTransport(None))
     client._act({"epoch": 9, "offers": [], "commit": [], "abort": []})
     good = signed(epoch=5)
     changed = good[:30] + bytes([good[30] ^ 1]) + good[31:]
     for bad in (signed("A", epoch=5), signed("U", epoch=5), changed, signed(key_seq=1, epoch=5)):
-        assert not point.pep.take_statement(bad)
-    assert point.pep.epoch == 0 and point.pep.drain() == []
+        assert not enforcement_point.pep.take_statement(bad)
+    assert enforcement_point.pep.epoch == 0 and enforcement_point.pep.drain() == []
     bare = _dist.HostPep(tmp_path / "bare", bounds=False)                 # a /1 anchor names no controller key
     bare.pep.drain()
     assert not bare.pep.take_statement(good) and bare.pep.epoch == 0 and bare.pep.drain() == []
@@ -110,26 +110,26 @@ def test_case_257_a_pep_takes_no_epoch_from_anything_but_a_good_statement(tmp_pa
 
 def test_case_258_a_higher_epoch_is_taken_and_never_lowered(tmp_path):
     """case_258: H9. A statement above the id held is taken, the same again and a lower one change nothing."""
-    point = _dist.HostPep(tmp_path / "host", controller="C")
-    assert point.pep.take_statement(signed(epoch=6))
-    assert not point.pep.take_statement(signed(epoch=6)) and not point.pep.take_statement(signed(epoch=2))
-    assert point.pep.epoch == 6 and read(point, point.pep.record("beat")).epoch == 6
+    enforcement_point = _dist.HostPep(tmp_path / "host", controller="C")
+    assert enforcement_point.pep.take_statement(signed(epoch=6))
+    assert not enforcement_point.pep.take_statement(signed(epoch=6)) and not enforcement_point.pep.take_statement(signed(epoch=2))
+    assert enforcement_point.pep.epoch == 6 and read(enforcement_point, enforcement_point.pep.record("beat")).epoch == 6
 
 
 def test_case_259_a_trust_controller_names_a_new_key_and_starts_the_epoch_again(tmp_path):
     """case_259: K7, H9, H15. The statement is applied with `trust-applied` and epoch 0. Then a statement by the old
     key, one by the new key with the old key sequence, and one by the new key with the new key sequence and an epoch
     id below the one held before: nothing, nothing, taken."""
-    point = _dist.HostPep(tmp_path / "host", controller="C")
-    point.pep.take_statement(signed(epoch=9))
-    applied = read(point, rekey(point, "D", 1))
+    enforcement_point = _dist.HostPep(tmp_path / "host", controller="C")
+    enforcement_point.pep.take_statement(signed(epoch=9))
+    applied = read(enforcement_point, rekey(enforcement_point, "D", 1))
     assert (applied.event, applied.epoch, applied.trust_seq) == ("trust-applied", 0, 1)
-    assert point.pep.trust.controller[0] == _dist.key_id("D") and point.pep.trust.key_seq == 1
-    assert _dist.key_id("C") in point.pep.trust.retired
-    assert not point.pep.take_statement(signed("C", key_seq=1, epoch=20))
-    assert not point.pep.take_statement(signed("D", key_seq=0, epoch=20))
-    assert point.pep.take_statement(signed("D", key_seq=1, epoch=3)) and point.pep.epoch == 3
-    assert point.open().trust.controller[0] == _dist.key_id("D")         # durable in the trust store
+    assert enforcement_point.pep.trust.controller[0] == _dist.key_id("D") and enforcement_point.pep.trust.key_seq == 1
+    assert _dist.key_id("C") in enforcement_point.pep.trust.retired
+    assert not enforcement_point.pep.take_statement(signed("C", key_seq=1, epoch=20))
+    assert not enforcement_point.pep.take_statement(signed("D", key_seq=0, epoch=20))
+    assert enforcement_point.pep.take_statement(signed("D", key_seq=1, epoch=3)) and enforcement_point.pep.epoch == 3
+    assert enforcement_point.open().trust.controller[0] == _dist.key_id("D")         # durable in the trust store
 
 
 def test_case_260_a_trust_controller_may_not_name_a_key_of_another_role(tmp_path):
@@ -137,50 +137,50 @@ def test_case_260_a_trust_controller_may_not_name_a_key_of_another_role(tmp_path
     is an authority key, the PEP's instance key, a revoked key, the controller key it replaced before and a retired
     key is `dist:rotation-invalid` each time, and an anchor whose controller key is also an authority key is
     refused at provisioning."""
-    point = _dist.HostPep(tmp_path / "host", authorities=["A", "B"], controller="C")
-    causes = [read(point, rekey(point, "A", 1)).cause, read(point, rekey(point, "I", 1)).cause]
-    point.revoke(1, keys=[_dist.key_id("R")])
-    causes.append(read(point, rekey(point, "R", 2)).cause)
-    assert read(point, rekey(point, "D", 2)).event == "trust-applied"
-    causes.append(read(point, rekey(point, "C", 3)).cause)               # the key D replaced
-    assert read(point, point.rotate(3, "E", retire="B")).event == "trust-applied"
-    causes.append(read(point, rekey(point, "B", 4)).cause)               # retired as an authority key
-    assert causes == ["dist:rotation-invalid"] * 5 and point.pep.trust.trust_seq == 3
+    enforcement_point = _dist.HostPep(tmp_path / "host", authorities=["A", "B"], controller="C")
+    causes = [read(enforcement_point, rekey(enforcement_point, "A", 1)).cause, read(enforcement_point, rekey(enforcement_point, "I", 1)).cause]
+    enforcement_point.revoke(1, keys=[_dist.key_id("R")])
+    causes.append(read(enforcement_point, rekey(enforcement_point, "R", 2)).cause)
+    assert read(enforcement_point, rekey(enforcement_point, "D", 2)).event == "trust-applied"
+    causes.append(read(enforcement_point, rekey(enforcement_point, "C", 3)).cause)               # the key D replaced
+    assert read(enforcement_point, enforcement_point.rotate(3, "E", retire="B")).event == "trust-applied"
+    causes.append(read(enforcement_point, rekey(enforcement_point, "B", 4)).cause)               # retired as an authority key
+    assert causes == ["dist:rotation-invalid"] * 5 and enforcement_point.pep.trust.trust_seq == 3
     with pytest.raises(Refused):
         trust_module.anchor_bytes([GEN.public_raw(GEN.test_key("A"))], target="host", stream=STREAM,
                                   controller=GEN.public_raw(GEN.test_key("A")))
     from prismpath.kernel import canon2
-    doc = canon2.loads(point.anchor())
+    doc = canon2.loads(enforcement_point.anchor())
     shared = canon2.dumps({**doc, "controller": GEN.public_raw(GEN.test_key("A")).hex()})
     with pytest.raises(Refused):
-        point.pep.provision(shared)
-    assert not point.pep.store.exists("anchor.pending")
+        enforcement_point.pep.provision(shared)
+    assert not enforcement_point.pep.store.exists("anchor.pending")
 
 
 def test_case_261_the_controller_key_signs_no_envelope_and_no_rotation_adds_it(tmp_path):
     """case_261: K6, K4, S3, O4, the half without install keys (the IS11 half is in test_distribution_install_controller.py). A release, a revocation
     and a rotation signed only by the controller key are `dist:unknown-key`, and a rotation that adds the
     controller key is `dist:rotation-invalid`."""
-    point = _dist.HostPep(tmp_path / "host", controller="C")
-    release = point.pep.stage(_dist.seal("policy.ppt", OLD, signer="C"), OLD)
+    enforcement_point = _dist.HostPep(tmp_path / "host", controller="C")
+    release = enforcement_point.pep.stage(_dist.seal("policy.ppt", OLD, signer="C"), OLD)
     body = _dist.revocation()
-    revocation = point.pep.stage(_dist.trust_statement("trust.revocation", body, seq=1, signers=("C",)), body)
+    revocation = enforcement_point.pep.stage(_dist.trust_statement("trust.revocation", body, seq=1, signers=("C",)), body)
     rotation = _dist.rotation("B")
-    rotated = point.pep.stage(_dist.trust_statement("trust.rotation", rotation, seq=1, signers=("C",)), rotation)
-    adds = point.rotate(1, "C")
-    assert [read(point, one).cause for one in (release, revocation, rotated, adds)] == [
+    rotated = enforcement_point.pep.stage(_dist.trust_statement("trust.rotation", rotation, seq=1, signers=("C",)), rotation)
+    adds = enforcement_point.rotate(1, "C")
+    assert [read(enforcement_point, one).cause for one in (release, revocation, rotated, adds)] == [
         "dist:unknown-key", "dist:unknown-key", "dist:unknown-key", "dist:rotation-invalid"]
-    assert point.pep.trust.trust_seq == 0 and point.pep.active is None
+    assert enforcement_point.pep.trust.trust_seq == 0 and enforcement_point.pep.active is None
 
 
 def test_case_262_a_revoked_controller_key_gives_nothing_until_a_new_key_is_named(tmp_path):
     """case_262: K6, K7, R2. After the controller key is revoked a good statement is not taken. A `trust.controller`
     naming a new key follows, and a statement under it is."""
-    point = _dist.HostPep(tmp_path / "host", controller="C")
-    point.revoke(1, keys=[_dist.key_id("C")])
-    assert not point.pep.take_statement(signed(epoch=4)) and point.pep.epoch == 0
-    assert read(point, rekey(point, "D", 2)).event == "trust-applied"
-    assert point.pep.take_statement(signed("D", key_seq=2, epoch=4)) and point.pep.epoch == 4
+    enforcement_point = _dist.HostPep(tmp_path / "host", controller="C")
+    enforcement_point.revoke(1, keys=[_dist.key_id("C")])
+    assert not enforcement_point.pep.take_statement(signed(epoch=4)) and enforcement_point.pep.epoch == 0
+    assert read(enforcement_point, rekey(enforcement_point, "D", 2)).event == "trust-applied"
+    assert enforcement_point.pep.take_statement(signed("D", key_seq=2, epoch=4)) and enforcement_point.pep.epoch == 4
 
 
 def test_case_263_a_runaway_epoch_is_undone_by_a_new_controller_key_and_by_a_restart(tmp_path):
@@ -192,13 +192,13 @@ def test_case_263_a_runaway_epoch_is_undone_by_a_new_controller_key_and_by_a_res
     second = _dist.HostPep(tmp_path / "second", controller="C", key=_dist.instance_key("p2"))
     controller = Controller(str(tmp_path / "controller"), _dist.instance_key("D"), clock=first.clock)
     controller.add_anchor(first.anchor(), dict(GEN.QUALIFICATION))
-    members = [controller.members[controller.enroll(point.key.public_raw, "host", STREAM,
-                                                    install_envelopes=point.handed(controller))]
-               for point in (first, second)]
-    for point in (first, second):
-        assert point.pep.take_statement(signed("C", epoch=2 ** 40))       # the stolen key
-        assert controller.receive(point.pep.record("beat")) == "fleet:state-replay"
-        point.pep.drain()
+    members = [controller.members[controller.enroll(enforcement_point.key.public_raw, "host", STREAM,
+                                                    install_envelopes=enforcement_point.handed(controller))]
+               for enforcement_point in (first, second)]
+    for enforcement_point in (first, second):
+        assert enforcement_point.pep.take_statement(signed("C", epoch=2 ** 40))       # the stolen key
+        assert controller.receive(enforcement_point.pep.record("beat")) == "fleet:state-replay"
+        enforcement_point.pep.drain()
     body = _dist.controller_key("D")
     sealed = _dist.trust_statement("trust.controller", body, seq=1)
     controller.put(sealed, body)
@@ -219,10 +219,10 @@ def test_case_264_the_controller_signs_each_statement_and_stores_a_new_key_seque
     """case_264: H9, K7, F1. A PEP takes a statement the controller signed with its instance key, the controller
     signs the next under the key sequence of a `trust.controller` it stores, and it refuses and does not store one
     with a bad signature."""
-    point = _dist.HostPep(tmp_path / "host", controller="C")
-    controller, _member = controller_for(tmp_path, point)
+    enforcement_point = _dist.HostPep(tmp_path / "host", controller="C")
+    controller, _member = controller_for(tmp_path, enforcement_point)
     first = controller.statement(STREAM)
-    assert point.pep.take_statement(first) and statements.parse(first)[0].key_seq == 0
+    assert enforcement_point.pep.take_statement(first) and statements.parse(first)[0].key_seq == 0
     body = _dist.controller_key("C")                                     # the key it holds, at a new key sequence
     sealed = _dist.trust_statement("trust.controller", body, seq=1)
     broken = bytearray(sealed)
@@ -232,26 +232,26 @@ def test_case_264_the_controller_signs_each_statement_and_stores_a_new_key_seque
     assert refused.value.cause == "sig:invalid" and controller.chain == []
     controller.put(sealed, body)
     assert controller.key_seq() == 1 and statements.parse(controller.statement(STREAM))[0].key_seq == 1
-    point.pep.stage(sealed, body)
-    point.clock.now += controller.interval
-    assert point.pep.take_statement(controller.statement(STREAM)) and point.pep.trust.key_seq == 1
+    enforcement_point.pep.stage(sealed, body)
+    enforcement_point.clock.now += controller.interval
+    assert enforcement_point.pep.take_statement(controller.statement(STREAM)) and enforcement_point.pep.trust.key_seq == 1
 
 
 def test_case_268_epoch_0_is_accepted_where_h6_says_and_a_replay_elsewhere(tmp_path):
     """case_268: H6, H15, P4. A `provisioned` record with epoch 0, the `trust-applied` record of a `trust.controller`
     the controller holds with epoch 0, a `beat` with epoch 0 from a PEP enrolled with a controller key, and a record
     with epoch 0 from a PEP with a `/1` anchor: accepted, accepted, replay, accepted."""
-    point = _dist.HostPep(tmp_path / "host", controller="C")
-    controller, member = controller_for(tmp_path, point)
+    enforcement_point = _dist.HostPep(tmp_path / "host", controller="C")
+    controller, member = controller_for(tmp_path, enforcement_point)
     controller.clock = lambda: NOW + 5 * controller.interval
-    provisioned = point.pep.drain()[-1]
-    assert read(point, provisioned).event == "provisioned" and controller.receive(provisioned) is None
+    provisioned = enforcement_point.pep.drain()[-1]
+    assert read(enforcement_point, provisioned).event == "provisioned" and controller.receive(provisioned) is None
     body = _dist.controller_key("C")
     sealed = _dist.trust_statement("trust.controller", body, seq=1)
     controller.put(sealed, body)
-    point.pep.stage(sealed, body)
-    assert controller.receive(point.pep.drain()[-1]) is None
-    assert controller.receive(point.pep.record("beat")) == "fleet:state-replay"
+    enforcement_point.pep.stage(sealed, body)
+    assert controller.receive(enforcement_point.pep.drain()[-1]) is None
+    assert controller.receive(enforcement_point.pep.record("beat")) == "fleet:state-replay"
     bare = _dist.HostPep(tmp_path / "bare", key=_dist.instance_key("p9"), bounds=False)     # a /1 anchor
     other, _ = controller_for(tmp_path, bare, name="other")
     other.clock = controller.clock
@@ -274,7 +274,7 @@ def test_a_pep_with_no_controller_key_still_moves_a_rollout_after_many_intervals
         fleet.clock.now += 2 * fleet.controller.interval
         fleet.round()
     member = fleet.member("p1")
-    assert rollout.state == "aborted" and member.last["epoch"] == 0 and fleet.points["p1"].pep.active is None
+    assert rollout.state == "aborted" and member.last["epoch"] == 0 and fleet.enforcement_points["p1"].pep.active is None
     assert "dist:bounds-missing" in member.findings
     assert "fleet:state-replay" not in member.findings and member.last["no_controller_key"] is True
     assert fleet.controller.fleet()["peps"][0]["no_controller_key"] is True
@@ -284,16 +284,16 @@ def test_case_269_a_pep_cut_off_past_its_fresh_statement_lapses(tmp_path):
     """case_269: H16, X1, the `host` and `mesh` half (the `cfs` HOLD half is in test_cfs_dist.py). With `fresh` 3600
     each takes a fresh statement and, cut off for 3901 seconds, lapses with dist:expired."""
     for maker in (_dist.HostPep, _dist.MeshPep):
-        point = maker(tmp_path / maker.__name__, controller="C", fresh=3600)
-        controller, _member = controller_for(tmp_path, point, name=f"c_{maker.__name__}")
-        for sealed, body in _dist.release_with_statement(point, OLD, 1, widen=True, replaces=""):
+        enforcement_point = maker(tmp_path / maker.__name__, controller="C", fresh=3600)
+        controller, _member = controller_for(tmp_path, enforcement_point, name=f"c_{maker.__name__}")
+        for sealed, body in _dist.release_with_statement(enforcement_point, OLD, 1, widen=True, replaces=""):
             controller.put(sealed, body)                                 # the stream seq the statement names
-        point.commit(OLD)
-        assert point.pep.take_statement(controller.statement(STREAM)) and point.pep.kept is not None
-        point.clock.now += 3900
-        assert point.pep.tick() is None and point.pep.state() == "active"
-        point.clock.now += 1
-        lapsed = read(point, point.pep.tick())
+        enforcement_point.commit(OLD)
+        assert enforcement_point.pep.take_statement(controller.statement(STREAM)) and enforcement_point.pep.kept is not None
+        enforcement_point.clock.now += 3900
+        assert enforcement_point.pep.tick() is None and enforcement_point.pep.state() == "active"
+        enforcement_point.clock.now += 1
+        lapsed = read(enforcement_point, enforcement_point.pep.tick())
         assert (lapsed.event, lapsed.cause, lapsed.state) == ("lapsed", "dist:expired", "no-policy")
 
 
@@ -302,14 +302,14 @@ def test_a_fresh_statement_past_what_canon2_holds_gives_no_freshness_and_no_time
     freshness and, on a PEP with no clock, no time floor, as in Rust and the C core. Its epoch id is still taken, and the
     next good statement is still the one of this start that raises the time floor."""
     from prismpath.distribution import kinds
-    point = _dist.HostPep(tmp_path / "host", controller="C", fresh=3600, has_clock=False)
-    point.commit(OLD)
-    floor, now = point.pep.trust.time_floor, point.clock.now
+    enforcement_point = _dist.HostPep(tmp_path / "host", controller="C", fresh=3600, has_clock=False)
+    enforcement_point.commit(OLD)
+    floor, now = enforcement_point.pep.trust.time_floor, enforcement_point.clock.now
     good = {"fresh": True, "trust_seq": 0, "stream_seq": 1}
-    assert point.pep.take_statement(signed(epoch=1, expires=kinds.MAX_SEQ + 1, **good))
-    assert point.pep.kept is None and point.pep.trust.time_floor == floor and not point.pep.time_taken
-    assert point.pep.take_statement(signed(epoch=2, expires=now + 3600, **good))
-    assert point.pep.kept is not None and point.pep.trust.time_floor == max(floor, now)
+    assert enforcement_point.pep.take_statement(signed(epoch=1, expires=kinds.MAX_SEQ + 1, **good))
+    assert enforcement_point.pep.kept is None and enforcement_point.pep.trust.time_floor == floor and not enforcement_point.pep.time_taken
+    assert enforcement_point.pep.take_statement(signed(epoch=2, expires=now + 3600, **good))
+    assert enforcement_point.pep.kept is not None and enforcement_point.pep.trust.time_floor == max(floor, now)
 
 
 def test_case_270_what_gives_freshness(tmp_path):
@@ -317,11 +317,11 @@ def test_case_270_what_gives_freshness(tmp_path):
     sequence is below the PEP's, one whose stream seq is below its floor and one 3901 seconds ahead give no
     freshness, one 3900 seconds ahead gives it and one with `fresh` 0 gives none. The epoch ids of all but the
     first are taken, and the time floor does not move."""
-    point = _dist.HostPep(tmp_path / "host", controller="C", fresh=3600)
-    point.commit(OLD)
-    point.revoke(1)
-    floor = point.pep.trust.time_floor
-    now = point.clock.now
+    enforcement_point = _dist.HostPep(tmp_path / "host", controller="C", fresh=3600)
+    enforcement_point.commit(OLD)
+    enforcement_point.revoke(1)
+    floor = enforcement_point.pep.trust.time_floor
+    now = enforcement_point.clock.now
     good = {"fresh": True, "trust_seq": 1, "stream_seq": 1}
     sent = [signed(stream="other/stream", epoch=1, expires=now + 3600, **good),
             signed(epoch=2, expires=now + 3600, **{**good, "trust_seq": 0}),
@@ -331,20 +331,20 @@ def test_case_270_what_gives_freshness(tmp_path):
             signed(epoch=6, expires=now + 7200)]
     taken, kept = [], []
     for data in sent:
-        taken.append(point.pep.take_statement(data))
-        kept.append(point.pep.kept["expires"] if point.pep.kept else None)
+        taken.append(enforcement_point.pep.take_statement(data))
+        kept.append(enforcement_point.pep.kept["expires"] if enforcement_point.pep.kept else None)
     assert taken == [False, True, True, True, True, True]
     assert kept == [None, None, None, None, now + 3900, now + 3900]
-    assert point.pep.trust.time_floor == floor and point.pep.epoch == 6
+    assert enforcement_point.pep.trust.time_floor == floor and enforcement_point.pep.epoch == 6
 
 
 def test_case_271_freshness_off_decides_a_year_and_a_kept_statement_survives_a_restart(tmp_path):
     """case_271: H16, P4. A PEP with `fresh` 0 cut off for a year with a release that expires in two decides under
     it the whole year, and a PEP with `fresh` 3600 still holds its fresh statement after a restart."""
-    point = _dist.HostPep(tmp_path / "off", controller="C")
-    point.commit(OLD, expires=NOW + 2 * YEAR)
-    point.clock.now += YEAR
-    assert point.pep.tick() is None and point.pep.decide(lambda: "ran")["decision"] == "ran"
+    enforcement_point = _dist.HostPep(tmp_path / "off", controller="C")
+    enforcement_point.commit(OLD, expires=NOW + 2 * YEAR)
+    enforcement_point.clock.now += YEAR
+    assert enforcement_point.pep.tick() is None and enforcement_point.pep.decide(lambda: "ran")["decision"] == "ran"
     fresh = _dist.HostPep(tmp_path / "on", controller="C", fresh=3600)
     controller, _member = controller_for(tmp_path, fresh)
     assert fresh.pep.take_statement(controller.statement(STREAM))
@@ -357,20 +357,20 @@ def test_case_275_a_replay_by_epoch_alone_is_still_used_and_a_stale_counter_is_d
     """case_275: H6. With the last counter at 40, a `refused` record with dist:install-lost, counter 41 and an epoch
     three epochs old is filed `fleet:state-replay` and its event is taken, marked unverified for freshness. A record
     with counter 40 then is dropped."""
-    point = _dist.HostPep(tmp_path / "host", controller="C")
-    controller, member = controller_for(tmp_path, point)
-    point.clock.now += 5 * controller.interval
+    enforcement_point = _dist.HostPep(tmp_path / "host", controller="C")
+    controller, member = controller_for(tmp_path, enforcement_point)
+    enforcement_point.clock.now += 5 * controller.interval
     controller.tick()
     member.counter = 40
-    base = read(point, point.pep.record("beat"))
+    base = read(enforcement_point, enforcement_point.pep.record("beat"))
     old = controller.epoch_of(STREAM) - 3
     lost = replace(base, event="refused", cause="dist:install-lost", counter=41, epoch=old)
-    assert controller.receive(state_record.build(lost, point.key)) == "fleet:state-replay"
+    assert controller.receive(state_record.build(lost, enforcement_point.key)) == "fleet:state-replay"
     assert (member.last["event"], member.last["cause"], member.last["unverified"]) == ("refused", "dist:install-lost",
                                                                                       True)
     assert member.counter == 41
     stale = replace(base, counter=40, epoch=controller.epoch_of(STREAM))
-    assert controller.receive(state_record.build(stale, point.key)) == "fleet:state-replay"
+    assert controller.receive(state_record.build(stale, enforcement_point.key)) == "fleet:state-replay"
     assert member.counter == 41 and member.last["event"] == "refused"
 
 
@@ -400,14 +400,14 @@ def test_case_277_a_stolen_key_at_the_top_keeps_no_good_statement_from_freshness
     """case_277: H9, H16, H15. A statement by the stolen controller key with epoch id 2^64 - 1 is taken, a good fresh
     statement from the controller still gives freshness, and after a restart the PEP takes the controller's next
     epoch id."""
-    point = _dist.HostPep(tmp_path / "host", controller="C", fresh=3600)
-    controller, _member = controller_for(tmp_path, point)
-    assert point.pep.take_statement(signed(epoch=2 ** 64 - 1)) and point.pep.epoch == 2 ** 64 - 1
+    enforcement_point = _dist.HostPep(tmp_path / "host", controller="C", fresh=3600)
+    controller, _member = controller_for(tmp_path, enforcement_point)
+    assert enforcement_point.pep.take_statement(signed(epoch=2 ** 64 - 1)) and enforcement_point.pep.epoch == 2 ** 64 - 1
     good = controller.statement(STREAM)
-    assert not point.pep.take_statement(good) and point.pep.kept["expires"] == NOW + 3600
-    point.pep = point.open()
-    point.clock.now += controller.interval
-    assert point.pep.take_statement(controller.statement(STREAM)) and point.pep.epoch == 2
+    assert not enforcement_point.pep.take_statement(good) and enforcement_point.pep.kept["expires"] == NOW + 3600
+    enforcement_point.pep = enforcement_point.open()
+    enforcement_point.clock.now += controller.interval
+    assert enforcement_point.pep.take_statement(controller.statement(STREAM)) and enforcement_point.pep.epoch == 2
 
 
 def test_case_278_a_clockless_pep_takes_time_once_a_start(tmp_path):
@@ -451,13 +451,13 @@ def test_case_279_a_store_gains_a_controller_key_and_keeps_its_bound(tmp_path):
 def test_case_280_an_anchor_whose_controller_key_is_the_instance_key_is_refused(tmp_path):
     """case_280: P2, K4, K6, the instance key half (the install and operator keys are in test_distribution_install_controller.py). The anchor is
     refused at provisioning and the PEP is unchanged."""
-    point = _dist.HostPep(tmp_path / "host")
-    before = point.pep.trust.document(), point.pep.store.path("anchor.json")
+    enforcement_point = _dist.HostPep(tmp_path / "host")
+    before = enforcement_point.pep.trust.document(), enforcement_point.pep.store.path("anchor.json")
     own = trust_module.anchor_bytes([GEN.public_raw(GEN.test_key("A"))], target="host", stream=STREAM,
-                                    controller=point.key.public_raw)
+                                    controller=enforcement_point.key.public_raw)
     with pytest.raises(PepRefused):
-        point.pep.provision(own)
-    assert point.pep.trust.document() == before[0] and not point.pep.store.exists("anchor.pending")
+        enforcement_point.pep.provision(own)
+    assert enforcement_point.pep.trust.document() == before[0] and not enforcement_point.pep.store.exists("anchor.pending")
 
 
 def test_a_v2_anchor_reads_and_a_v1_anchor_still_does():

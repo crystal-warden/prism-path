@@ -170,7 +170,7 @@ impl TryFrom<RateDoc> for Rate {
 }
 
 /// E11, IS1: the `meta` of an install set's statement: `as`, the members of the artifact it names, read as that
-/// artifact's own form, and on an action floor `rate`, `answer_rate`, `command` and `layout`.
+/// artifact's own form, and on an action floor `rate`, `answer_rate`, `command`, `layout`, `purpose`, and `reconcile`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallMeta {
     pub as_name: AsName,
@@ -179,6 +179,8 @@ pub struct InstallMeta {
     pub answer_rate: Option<Rate>,
     pub command: Option<i64>,
     pub layout: Option<Hex64>,
+    pub purpose: Option<BTreeMap<String, String>>,
+    pub reconcile: Option<i64>,
     /// IS16: the `seq` and the release id of the other set of a bound pair, on an action floor and a ceiling only.
     pub pair: Option<(i64, Hex64)>,
 }
@@ -191,7 +193,8 @@ pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Err
         return Ok(Meta::None); // an install.trust; a set's statement without `as` is refused by the reader
     }
     let mut rest = Vec::new();
-    let (mut as_name, mut rate, mut answer_rate, mut command, mut layout) = (None, None, None, None, None);
+    let (mut as_name, mut rate, mut answer_rate, mut command, mut layout, mut purpose, mut reconcile) =
+        (None, None, None, None, None, None, None);
     let (mut pair_seq, mut pair_release) = (None, None);
     for (name, value) in members {
         match name.as_str() {
@@ -206,6 +209,8 @@ pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Err
                 command = Some(register);
             }
             "layout" if floor => layout = Some(codec::from_doc::<Hex64>(value)?),
+            "purpose" if floor => purpose = Some(super::floor::parse_purpose_meta(value)?),
+            "reconcile" if floor => reconcile = Some(super::pep::reconcile::parse_reconcile_meta(value)?),
             "pair_seq" if paired => {
                 let seq = codec::from_doc::<i64>(value)?;
                 if !(1..=MAX_SEQ).contains(&seq) {
@@ -228,7 +233,7 @@ pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Err
         AsName::Artifact(artifact) => (artifact.row().meta)(Doc::Obj(rest))?,
         AsName::PolicyList | AsName::None => codec::from_doc::<super::NoMeta>(Doc::Obj(rest)).map(|_| Meta::None)?,
     };
-    Ok(Meta::Install(Box::new(InstallMeta { as_name, inner, rate, answer_rate, command, layout, pair })))
+    Ok(Meta::Install(Box::new(InstallMeta { as_name, inner, rate, answer_rate, command, layout, purpose, reconcile, pair })))
 }
 
 /// The install meta of an envelope of an install set's kind.
@@ -520,6 +525,17 @@ impl InstallSet {
         self.envelopes.values().next().and_then(install_meta).and_then(|meta| meta.answer_rate)
     }
 
+    /// Signed purpose word (`safe` or `recover`) for one action floor rule, if present in the set metadata.
+    pub fn purpose(&self, rule: &str) -> Option<&str> {
+        self.envelopes
+            .values()
+            .next()
+            .and_then(install_meta)
+            .and_then(|meta| meta.purpose.as_ref())
+            .and_then(|map| map.get(rule))
+            .map(String::as_str)
+    }
+
     /// AF9, AF10: the `layout` and the `command` register a table floor is read with.
     fn reading(&self) -> (Option<Hex64>, Option<i64>) {
         let meta = self.envelopes.values().next().and_then(install_meta);
@@ -578,6 +594,7 @@ pub struct Record {
     pub applied: [Option<Hex64>; 3],
     pub answers: u32,
     pub overrides: u32,
+    pub unable: u32,
     pub domain: Hex64,
 }
 
@@ -599,6 +616,8 @@ struct RecordDoc {
     threshold: i64,
     trust_id: MaybeHex64,
     trust_seq: i64,
+    #[serde(default)]
+    unable: u32,
 }
 
 
@@ -633,6 +652,7 @@ impl Record {
             applied: [None, None, None],
             answers: 0,
             overrides: 0,
+            unable: 0,
             domain,
         }
     }
@@ -666,6 +686,7 @@ impl Record {
             threshold: self.threshold,
             trust_id: MaybeHex64(self.trust_id.clone()),
             trust_seq: self.trust_seq,
+            unable: self.unable,
         }
     }
 
@@ -701,6 +722,7 @@ impl Record {
             applied: SetKind::ALL.map(|kind| doc.applied[&at(kind)].clone()),
             answers: doc.answers,
             overrides: doc.overrides,
+            unable: doc.unable,
             domain: doc.domain.clone(),
         };
         let named = SetKind::ALL.map(|kind| doc.sets[&at(kind)].clone());
@@ -964,8 +986,8 @@ pub fn set_larger(kind: SetKind, held: Option<&InstallSet>, new: &InstallSet, ca
     if empty {
         return false;
     }
-    if kind == SetKind::Floor && (looser(held.rate(), new.rate()) || looser(held.answer_rate(), new.answer_rate())) {
-        return true; // AF8, OP4, IS12: a looser `rate` or `answer_rate`, or one removed
+    if kind == SetKind::Floor && (looser(held.rate(), new.rate()) || looser(held.answer_rate(), new.answer_rate()) || super::pep::reconcile::reconcile_longer(held, new)) {
+        return true; // AF8, OP4, IS12: a looser `rate`, `answer_rate`, or longer reconcile deadline widens
     }
     if carried {
         return held.bodies.keys().ne(new.bodies.keys()) || held.reading() != new.reading();
@@ -1940,9 +1962,11 @@ impl Installed {
     }
 
     /// SI4, SI8: write the witness (record=new digest, prior=old digest, floors raised, owed merged), then both copies
-    /// of the record, then the witness again with prior empty (ignoring a failure of that last write).
+    /// of the record, then the witness again with prior empty (ignoring a failure of that last write). The events
+    /// carried are those owed for the record held (`owed`), never those of a witness that names a record a failed write
+    /// left behind, so a set whose apply did not take is never reported at the resend of the set held before it.
     pub fn save_owed(&mut self, record: Record, owed: Option<(SetKind, &'static str)>) -> Result<(), HostError> {
-        let mut owing = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
+        let mut owing = self.owed.clone();
         if let Some((kind, event)) = owed {
             owing.insert(kind, event);
         }
@@ -1951,14 +1975,14 @@ impl Installed {
 
     /// IS16: `save_owed` for a bound pair, one write of the record naming both owed events.
     pub fn save_owed_pair(&mut self, record: Record, owed: [(SetKind, &'static str); 2]) -> Result<(), HostError> {
-        let mut owing = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
+        let mut owing = self.owed.clone();
         owing.extend(owed);
         self.save_with(record, owing)
     }
 
     /// SI4, SI8: save a provisioned record, dropping any owed event whose set was dropped by the provisioning.
     pub fn save_provisioned(&mut self, record: Record) -> Result<(), HostError> {
-        let mut owing = self.witness.as_ref().map(|witness| witness.owed.clone()).unwrap_or_default();
+        let mut owing = self.owed.clone();
         owing.retain(|kind, _| record.applied(*kind).is_some());
         self.save_with(record, owing)
     }
@@ -1992,10 +2016,19 @@ impl Installed {
             owed: Some(owing.clone()),
             ..WitnessPatch::default()
         })?;
+        let mut took = Ok(());
         for path in self.record_paths() {
-            write(&path, &raw)?;
+            took = write(&path, &raw);
+            if took.is_err() {
+                break;
+            }
             self.on_disk = Some(Some(digest.clone())); // a start takes this copy first from now on
         }
+        if took.is_err() && self.on_disk != Some(Some(digest.clone())) {
+            return took; // SF2: no copy took, so memory stays as it was
+        }
+        // SF2, SI4: the first copy is the commit point, so from it on memory holds the record a start finds, and a
+        // second copy that did not take is the error, which a start finishes (`settle_copies`)
         if named[SetKind::Ceiling.index()].is_none() {
             self.lost_ceiling = None;
         }
@@ -2003,6 +2036,7 @@ impl Installed {
         self.record = Some(record);
         self.record_lost = false;
         self.owed = owing;
+        took?;
         // SI4: clear prior; a failure leaves the prior record named until the next write
         let _ = self.write_witness(WitnessPatch { prior: Some(None), ..WitnessPatch::default() });
         self.keep();

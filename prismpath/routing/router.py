@@ -2,7 +2,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Routers for prismpath: Embedding (cheap), LLM (accurate), Hybrid (embed-first, LLM-on-doubt).
 
-A router maps (outcome, edges, instruction) -> RouteDecision(target, info). The Hybrid router
+A router maps (outcome, edges, instruction) -> RouteDecision(target, info), where `target` is the route, the node it picked. The Hybrid router
 is the point of this design: embeddings settle the confident transitions for free, and a
 one-shot LLM is consulted ONLY when the embedding decision is low-confidence (small top-1↔top-2
 margin or low absolute score) - keeping LLM calls rare while fixing the cases embeddings get
@@ -56,7 +56,7 @@ class EmbeddingRouter:
         margin = float(sims[order[0]] - sims[order[1]]) if len(order) > 1 else 1.0
         return RouteDecision(edges[top1][0], {
             "used": "embed", "score": float(sims[top1]), "margin": margin,
-            "sims": {target: float(score) for (target, _), score in zip(edges, sims)}})
+            "sims": {edge_node: float(score) for (edge_node, _), score in zip(edges, sims)}})
 
 
 class LockedEmbeddingRouter(EmbeddingRouter):

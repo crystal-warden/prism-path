@@ -309,6 +309,8 @@ def test_case_247_a_running_release_that_will_not_withdraw_is_named_and_held_to_
     held to the tests."""
     rig.commit(OLD)
     rig.stage(NEW, 2, expires=EXPIRES + 86400)
+    # Enter reconciling 10 seconds before OLD expires so OLD expires inside the 300 second reconcile deadline.
+    rig.clock.now = EXPIRES - 10
     rig.switches.set(True, True)
     named = rig.read(rig.pep.commit(STREAM, 2, H(NEW))).reconciling
     assert (running(named), named.cause) == ((P(OLD), 1), None)

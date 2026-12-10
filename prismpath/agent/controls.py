@@ -4,7 +4,7 @@
 
 A control path is a file or directory whose content the agent harness reads as instructions or hooks, or that holds a
 fact the policy relies on: the zone index (`.contextcloud/` by default, named by the signed zone file, zones.py), which
-`discover` takes as `extra` and the hook reads off the zone information point's `control_paths`. The fixed ones are `.claude/`, `.mcp.json`, every CLAUDE.md, CLAUDE.local.md and AGENTS.md, `.git` when it is a file
+`discover` takes as `extra` and the hook reads off the zone information point's `control_paths`. The fixed ones are `.claude/`, `.mcp.json`, CLAUDE.md, CLAUDE.local.md and AGENTS.md at any depth (placeholders are created only at the workspace root, never for missing nested ones), `.git` when it is a file
 (a gitdir pointer), `.gitmodules`, the git control files and trees under `.git/`, `.git/worktrees/*/` and
 `.git/modules/*/` (`config`, `config.worktree`, `commondir`, `gitdir`, `objects/info/alternates`,
 `objects/info/http-alternates`, `shallow`, `hooks/`, `info/`, `branches/`, `remotes/`, `refs/replace/`), and workspace
@@ -17,6 +17,13 @@ decide which names count, so this list cannot drift from the hook's own rule). T
 launcher binds them read only over the writable workspace for the whole run (launcher.prepare_controls), and the per
 call sandbox does so for each call, with bubblewrap by a bind mount and with Landlock by leaving them out of the write
 rules (landlock.py, `workspace_rules`), because a Landlock rule can only add access to a tree, never take it away.
+
+A read only bind holds a file's content but not its name: a directory above a bound file can still be renamed, and a
+script that renames `.git` aside and makes a new one has planted a git configuration the owner's next `git status`
+runs. So bubblewrap also binds every directory between the workspace root and a control path, and every git
+directory, onto itself (`pins`), read write, before the read only binds. A directory that is a mount point cannot be
+renamed, moved or removed, and what is inside it stays as writable as it was. Landlock needs no pins: a directory with
+a control path below it takes no new entries and loses none (landlock.py, `workspace_rules`).
 
 `discover` only looks. It returns every control path that exists (links are never bound) and what would have to be
 created to bind the root ones that are missing, so that a script cannot create `.claude/settings.json` where there is
@@ -60,6 +67,7 @@ class Controls:
     created_files: List[Path] = field(default_factory=list)
     created_dirs: List[Path] = field(default_factory=list)
     marker: Optional[Path] = None
+    pins: List[str] = field(default_factory=list)
 
     def remove_created(self) -> None:
         for path in self.created_files:
@@ -184,12 +192,14 @@ def _write_marker(out: "Controls", workspace: Path, directory: Optional[Path], f
 class Found:
     """`binds` are the control paths to protect (existing ones and the ones `create_*` would make), `create_files` and
     `create_dirs` are the root and git ones that are missing, and `seed_bytes` holds non-empty placeholder bytes
-    (`.\\n` for a missing `commondir`, so git keeps working while the bind holds it read only)."""
+    (`.\\n` for a missing `commondir`, so git keeps working while the bind holds it read only). `pins` are the
+    directories to bind onto themselves so that they cannot be renamed (`pin_dirs`), parents first."""
     binds: List[str] = field(default_factory=list)
     create_files: List[Path] = field(default_factory=list)
     create_dirs: List[Path] = field(default_factory=list)
     seed_bytes: Dict[Path, bytes] = field(default_factory=dict)
     workspace: str = ""
+    pins: List[str] = field(default_factory=list)
 
 
 def _discover_gitdir(gitdir: Path, found: Found, is_worktree: bool = False) -> None:
@@ -394,10 +404,49 @@ def discover(workspace: Path, extra: Sequence[str] = ()) -> Found:
     bound_dirs = set(found.binds)
     for hit in classifier.walk_names(str(workspace)):
         path = Path(hit)
-        if path.parent != workspace and str(path.parent) not in bound_dirs:
+        if path.parent != workspace and not any(str(parent) in bound_dirs for parent in path.parents):
             bind(path)
     found.binds = list(dict.fromkeys(found.binds))
+    gitdirs: List[Path] = []
+    if git_name and git.is_dir() and not git.is_symlink():
+        gitdirs = [git] + [sub for sub, _is_wt in classifier.git_sub_dirs(git)]
+    found.pins = pin_dirs(workspace, found.binds, gitdirs)
     return found
+
+
+def pin_dirs(workspace: Path, binds: Sequence[str], gitdirs: Sequence[Path] = ()) -> List[str]:
+    """The directories bubblewrap binds onto themselves so that none can be renamed, moved or removed from inside the
+    sandbox: every directory strictly between the workspace root and a path of `binds`, and every directory of
+    `gitdirs` (the git directory, its linked worktree and submodule git directories) with those between it and the
+    root, so that `.git` is held even when it holds no control file that can be bound. A directory that is itself
+    bound, or lies inside one that is, is left out (the bind already holds it), and so is one reached through a link.
+    Parents come before their children, so that each bind lands on the mount above it."""
+    root = os.path.normpath(str(workspace))
+    held = {os.path.normpath(b) for b in binds}
+    wanted: Dict[str, None] = {}
+
+    def climb(directory: str) -> None:
+        chain = []
+        while directory != root and directory.startswith(root.rstrip("/") + "/"):
+            chain.append(directory)
+            directory = os.path.dirname(directory)
+        for here in reversed(chain):
+            wanted.setdefault(here, None)
+
+    for path in binds:
+        climb(os.path.dirname(os.path.normpath(path)))
+    for gitdir in gitdirs:
+        climb(os.path.normpath(str(gitdir)))
+
+    def covered(directory: str) -> bool:
+        while directory != root and directory.startswith(root.rstrip("/") + "/"):
+            if directory in held:
+                return True
+            directory = os.path.dirname(directory)
+        return False
+
+    pins = [d for d in wanted if not covered(d) and os.path.realpath(d) == d]
+    return sorted(pins, key=lambda d: d.count("/"))
 
 
 def materialize(found: Found, out: Controls, directory: Optional[Path] = None) -> Controls:
@@ -426,6 +475,7 @@ def materialize(found: Found, out: Controls, directory: Optional[Path] = None) -
                 path.touch()
             out.created_files.append(path)
     out.binds = list(found.binds)
+    out.pins = list(found.pins)
     return out
 
 

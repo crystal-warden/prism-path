@@ -612,9 +612,9 @@ def test_c_a_disjoint_provisioning_cut_at_any_write_takes_no_ceiling_of_the_old_
     provisioning = upto[len(before):]
     restart = [f"domain {doc['doms'][E._dom_at_event(doc, at)]}", f"restart {C.N}"]
     base = E.run_sequence(tmp_path / "base", "mesh", seed_name, [], probe_end=False)
-    base.point.install_keys = base._keys()
+    base.enforcement_point.install_keys = base._keys()
     wide = {kinds.POLICY_LIST: install.ceiling_body([E.cached_image(n) for n in E.CEIL] + [E.cached_image(E.OVER)])}
-    (sealed, body), = base.point.install_set(E.CEILING, wide, base._next_set_seq(E.CEILING), widens=False,
+    (sealed, body), = base.enforcement_point.install_set(E.CEILING, wide, base._next_set_seq(E.CEILING), widens=False,
                                               replaces="")
     over = [f"stage {op['sealed']} {op['body'] or '-'} {C.N}" if op["op"] == "stage"
             else f"commit {C.S} {op['seq']} {op['policy']} 0 0 {C.N}" for op in E._over_probe_ops("mesh", 40)[:3]]
@@ -639,6 +639,74 @@ def test_rust_a_disjoint_provisioning_cut_at_any_write_keeps_a_lost_ceiling_lost
     findings = E.run_rust_mid_fails(ROOT, rust_cargo, tmp_path / "rs_mid_99", seed=99, max_writes=24,
                                     cases=[DISJOINT_OVER_LOST], modes=("cut",))
     assert not findings, _format_mid_findings(99, "Rust mid-cut", findings)
+
+
+# Seeds 4698095286954449179 and 17525520369206889191 of the weekly checkpoint: a fallback policy at a new `seq` whose
+# record write fails or is cut after the witness that names it was written, then the old ceiling sent again and a
+# provisioning. The witness owed the new set's event for a record that never took.
+FAILED_FALLBACK_THEN_PROVISIONED = ("held", ["fb_new", "fb_new", "ceil_old", "prov_good"], 1)
+
+
+def _python_mid_findings(work, case, max_writes):
+    """The Python mid cut judge over one case: event `target` failed, and cut, at each of its first `max_writes` file
+    steps, each run then observed running and after a start in each domain, against skipping (H0) and completing (H1)
+    it."""
+    seed_name, steps, target = case
+    ctx = E.run_sequence(work / "gen", "host", seed_name, steps, probe_end=False)
+    old_ops = E._old_set_probe_ops(ctx.wire_document(seed_name), len(E.SEEDS[seed_name]) + target)
+    h1 = E._py_observe_mid(work / "h1", "host", seed_name, steps, old_ops)
+    h0 = E._py_observe_mid(work / "h0", "host", seed_name, steps[:target] + steps[target + 1:], old_ops)
+    findings = []
+    for mode in ("f", "c"):
+        for at in range(1, max_writes + 1):
+            faulted = list(steps)
+            faulted[target] = f"{steps[target]}!{mode}{at}"
+            got = E._py_observe_mid(work / f"{mode}{at}", "host", seed_name, faulted, old_ops)
+            findings += [{"seed": seed_name, "steps": steps, "where": f"{faulted[target]}@{target}", "label": label,
+                          "what": what, "detail": detail}
+                         for label in h1 for what, detail in E.judge_mid_observation(got[label], h0[label], h1[label])]
+    return findings
+
+
+def test_python_a_fallback_whose_record_write_fails_owes_no_event_at_the_resend_of_the_one_held(tmp_path):
+    """SI8, SI4: a fallback policy whose record write fails or is cut after the witness naming it was written leaves the
+    fallback policy held before it in force with no event owed, so a provisioning after it carries none, and that
+    policy sent again is a `beat`, never `install-widened` for a set that did not apply."""
+    findings = _python_mid_findings(tmp_path, FAILED_FALLBACK_THEN_PROVISIONED, 10)
+    assert not findings, _format_mid_findings(0, "Python mid-fault of a fallback policy", findings)
+
+
+# Seed 17525520369206889191 of the weekly Python checkpoint: a provisioning whose key set shares none with the held
+# one, over a ceiling lost to another domain, whose second record copy fails. The first copy is the commit point, so a
+# start reads the new record, and the running PEP must hold it too.
+DISJOINT_SECOND_COPY = ("moved", ["prov_disjoint", "ceil_narrow", "rollback"], 0)
+
+
+def test_python_a_disjoint_provisioning_whose_second_record_copy_fails_holds_the_record_a_start_finds(tmp_path):
+    """SF2, SI4: a provisioning whose record reached its first copy and not its second holds that record in memory, as
+    the next start finds it, so the ceiling the new install keys sign next applies running as it does after the start,
+    and the PEP is never left with no ceiling held and none lost where skipping and completing the provisioning both
+    bind it."""
+    findings = _python_mid_findings(tmp_path, DISJOINT_SECOND_COPY, 21)
+    assert not findings, _format_mid_findings(0, "Python mid-fault of a disjoint provisioning", findings)
+
+
+@pytest.mark.cross_language
+def test_rust_a_disjoint_provisioning_whose_second_record_copy_fails_holds_the_record_a_start_finds(rust_cargo, tmp_path):
+    """The same provisioning on the Rust host PEP, failed at each of its first 24 writes going on, failed and started
+    again, and cut."""
+    findings = E.run_rust_mid_fails(ROOT, rust_cargo, tmp_path / "rs_mid_disjoint", seed=0, max_writes=24,
+                                    cases=[DISJOINT_SECOND_COPY])
+    assert not findings, _format_mid_findings(0, "Rust mid-fail of a disjoint provisioning", findings)
+
+
+@pytest.mark.cross_language
+def test_rust_a_fallback_whose_record_write_fails_owes_no_event_at_the_resend_of_the_one_held(rust_cargo, tmp_path):
+    """The same fallback policy on the Rust host PEP, failed at each of its first ten writes going on, failed and
+    started again, and cut."""
+    findings = E.run_rust_mid_fails(ROOT, rust_cargo, tmp_path / "rs_mid_fb", seed=0, max_writes=10,
+                                    cases=[FAILED_FALLBACK_THEN_PROVISIONED])
+    assert not findings, _format_mid_findings(0, "Rust mid-fail of a fallback policy", findings)
 
 
 @pytest.mark.checkpoint
