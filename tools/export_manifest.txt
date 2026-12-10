@@ -1047,6 +1047,7 @@ prismpath/tests/test_reading_fields.py
 prismpath/tests/test_reading_preconditions.py
 prismpath/tests/test_receipt_vectors.py
 prismpath/tests/test_refactor_golden.py
+prismpath/tests/test_refused_run_visible.py
 prismpath/tests/test_regulatory_mapping.py
 prismpath/tests/test_review_fixes.py
 prismpath/tests/test_root_statement.py
