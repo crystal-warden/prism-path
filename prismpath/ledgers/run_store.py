@@ -1208,6 +1208,7 @@ class Run:
                     _write_durable(self.dir / name, out[name])
             _write_durable(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
             _fsync_dir(self.dir)
+            self._ask_witness(Path(keys), statement, leaves)
             return manifest
 
     def _seal_stream(self, home: Path, entries, image: bytes, time_us, decider: str) -> Dict[str, Any]:
@@ -1251,11 +1252,20 @@ class Run:
                 _write_durable(self.dir / name, out[name])
         _write_durable(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
         _fsync_dir(self.dir)
+        self._ask_witness(home, statement, leaves)
         return manifest
 
-    def verify(self, keys: Path, oracle=None, replay=None, seal: bool = True) -> Dict[str, Any]:
+    def _ask_witness(self, home: Path, statement: Dict[str, Any], leaves: List[str]) -> None:
+        """Once the root statement is durable, ask the witness the home names to cosign it; the run is sealed whatever it does."""
+        from prismpath.ledgers import witness_service
+        witness_service.ask_at_seal(self.dir, home, statement, leaves, run_dir_name(self.session))
+
+    def verify(self, keys: Path, oracle=None, replay=None, seal: bool = True, witness_pin: Optional[bytes] = None,
+               ask_witness: Optional[str] = None) -> Dict[str, Any]:
         """Seal if the run is open or stale (recovery), then verify it with `core_evidence.verify`: every
-        receipt replayed, both keys pinned. With `seal=False` the run is verified as it stands."""
+        receipt replayed, both keys pinned. With `seal=False` the run is verified as it stands. `witness_pin` is the
+        reader's own witness key (else the home's `witness.pub`) and `ask_witness` a witness to ask for the last root
+        it cosigned for this run (`_witness_report`)."""
         sealed_now = None
         if seal:
             state = self.summary()["seal"]
@@ -1272,7 +1282,7 @@ class Run:
         result["bound"] = self.bound_digests()                    # the route table and host list digests, kept on the journal
         result["sealed_now"] = sealed_now                         # None, or the state this call found and signed over
         result["marks"] = self._check_journal_bound()             # "covered" or "not covered"; RunCorrupt on a changed journal
-        result["witness"] = self._witness_report(Path(keys))
+        result["witness"] = self._witness_report(Path(keys), witness_pin, ask_witness)
         return result
 
     def _check_journal_bound(self) -> str:
@@ -1290,21 +1300,11 @@ class Run:
                                  f"beside a receipt was changed, or receipts came after the seal")
             return "covered"
 
-    def _witness_report(self, keys: Path) -> Dict[str, Any]:
-        """The outside witness's standing for this run's root statement, `witness.verify` read over the cosigned roots
-        file beside the roots when the home pins a witness key (`witness.pub`, the raw public key). No key pinned says
-        so, and nothing is read."""
-        from prismpath.ledgers import witness
-        pin = keys / WITNESS_PIN
-        if not pin.is_file():
-            return {"status": "not pinned"}
-        public = pin.read_bytes()
-        if len(public) != 32:
-            return {"status": witness.INVALID, "findings": [{"finding": "witness_key_not_32_bytes"}]}
-        roots = self.dir / "receipts.roots.jsonl"
-        statements = [canon2.loads(line) for line in roots.read_bytes().split(b"\n") if line]
-        cosignatures, findings = witness.read(witness.witness_path_for(str(roots)))
-        return witness.verify(statements, cosignatures, [public], findings)
+    def _witness_report(self, keys: Path, witness_pin: Optional[bytes] = None,
+                        ask_witness: Optional[str] = None) -> Dict[str, Any]:
+        """The witness's standing for this run and `ok`, whether it lets the run verify (`witness_service` has the rules)."""
+        from prismpath.ledgers import witness_service
+        return witness_service.report_for_run(self.dir, run_dir_name(self.session), Path(keys), witness_pin, ask_witness)
 
 
 def _sealed_floor(home: Path, image: bytes):

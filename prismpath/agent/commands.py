@@ -38,6 +38,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from prismpath.agent import dist_kind  # noqa: F401 - registers the agent kind for every reader of a home
 from prismpath.onion import home as onion_home
+from prismpath.reading import session_state
 # The home, its keys and its attestation live in the onion (prismpath/onion/home.py), which the gateway reads too.
 # The names stay here for every caller that reads them from the agent's commands.
 from prismpath.onion.home import (AGENT_DIR, ATTESTATION_FILE, KEY_ROLES, LOCAL_KINDS, POLICY_CASE,  # noqa: F401
@@ -578,9 +579,9 @@ def hook_main() -> int:
 
 
 # ------------------------------------------------------------------------------------------ verify, status
-def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
-    from prismpath.reading import session_state
-    from prismpath.ledgers.run_store import RunError
+def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Optional[str] = None,
+           ask_witness: Optional[str] = None) -> int:
+    from prismpath.ledgers import run_store, witness_service
     out = out or sys.stdout
     home = config_dir()
     stream = onion_home.is_distributed(home)
@@ -590,6 +591,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                 raise AgentError(f"no instance key at {path}; run `prismpath agent init --follow`")
     else:
         require_keys(home)
+    pin = witness_service.read_pin_file(witness_pub, AgentError)
     store = session_state.store(home / RUNS_DIR)
     results: List[Dict[str, Any]] = []
     for run in store.runs():
@@ -605,9 +607,9 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                 # over, so a changed seal file is refused rather than repaired
                 if summary["seal"] == "diverged":
                     row["was"] = "sealed over other receipts than the journal's"
-                result = run.verify(home, seal=summary["seal"] != "diverged")
+                result = run.verify(home, seal=summary["seal"] != "diverged", witness_pin=pin, ask_witness=ask_witness)
                 checks = (result["disagree"] == 0 and result["root_statement"] == "signed"
-                          and result["witness"]["status"] != "invalid")
+                          and result["witness"]["ok"])
                 # a run this call had to seal is signed over what the journal holds now: a record cut before that
                 # shows nothing, so it is reported as sealed now and never counted as verified
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],
@@ -615,7 +617,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                            outcomes=result.get("outcomes", 0), bound=result.get("bound", {}),
                            marks=result["marks"], witness=result["witness"], sealed_now=result["sealed_now"],
                            refused=not checks, verified=checks and result["sealed_now"] is None)
-        except (RunError, Exception) as exc:  # noqa: BLE001 - one bad run does not stop the others
+        except (run_store.RunError, Exception) as exc:  # noqa: BLE001 - one bad run does not stop the others
             row.update(verified=False, refused=True, error=home_detail(exc))
         results.append(row)
     refused = any(r.get("refused") for r in results)
@@ -680,9 +682,8 @@ def marks_text(row: Dict[str, Any]) -> str:
 
 def witness_text(report: Optional[Dict[str, Any]]) -> str:
     """`; witness <status>` for a verify line when the home pins a witness key, else nothing."""
-    if not report or report.get("status") == "not pinned":
-        return ""
-    return f"; witness {report['status']}" + (f" ({len(report['findings'])} findings)" if report.get("findings") else "")
+    from prismpath.ledgers import witness_service
+    return witness_service.verify_suffix(report)
 
 
 def _tamper_demo(home: Path, verified_rows) -> Dict[str, Any]:
@@ -898,7 +899,6 @@ def outcome_line(c: Dict[str, int]) -> str:
 
 def status(project: Path, as_json: bool, out=None) -> int:
     from prismpath.agent.policy import STARTERS, control_check, older_date, older_starter_of, starter_of
-    from prismpath.reading import session_state
     out = out or sys.stdout
     home = config_dir()
     keys = {role: {"present": all(p.is_file() for p in key_paths(home, role)), "id": key_id(home, role)}

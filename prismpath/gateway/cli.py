@@ -80,6 +80,12 @@ def add_parser(subparsers) -> None:
     gateway.add_argument('--front-proxy', action='append', default=[], metavar='ADDR',
                          help='serve: an IP address of the front proxy, the only peer the certificate header is read '
                               'from (repeatable)')
+    gateway.add_argument('--witness-pub', default=None, metavar='PUB',
+                         help='verify: pin your own copy of the outside witness key; a run with no cosignature of '
+                              'its root is then refused')
+    gateway.add_argument('--ask-witness', default=None, metavar='URL',
+                         help='verify: ask the witness for the last root it cosigned for each run and refuse a run '
+                              'shorter than it or not extending it')
     gateway.add_argument('--identity-bundle', default=None, metavar='FILE',
                          help='serve: the identity.bundle body, in a home that holds its own policy')
     gateway.add_argument('--identity-map', default=None, metavar='FILE',
@@ -212,7 +218,8 @@ def _reload(gateway) -> None:
     sys.stderr.flush()
 
 
-def verify(home: Path, as_json: bool, out=None) -> int:
+def verify(home: Path, as_json: bool, out=None, witness_pub: Optional[str] = None,
+           ask_witness: Optional[str] = None) -> int:
     from prismpath.ledgers.run_store import RunStore
     from prismpath.onion import home as onion_home
     out = out or sys.stdout
@@ -222,6 +229,8 @@ def verify(home: Path, as_json: bool, out=None) -> int:
                 raise onion_home.AgentError(f"no instance key at {path}")
     else:
         onion_home.require_keys(home)
+    from prismpath.ledgers import witness_service
+    pin = witness_service.read_pin_file(witness_pub, onion_home.AgentError)
     rows = []
     for run in RunStore(home / onion_home.RUNS_DIR).runs():
         row: Dict[str, Any] = {"session": run.session}
@@ -230,9 +239,9 @@ def verify(home: Path, as_json: bool, out=None) -> int:
             if summary["receipts"] == 0:
                 row.update(receipts=0, verified=True)
             else:
-                result = run.verify(home, seal=summary["seal"] != "diverged")
+                result = run.verify(home, seal=summary["seal"] != "diverged", witness_pin=pin, ask_witness=ask_witness)
                 checks = (result["disagree"] == 0 and result["root_statement"] == "signed"
-                          and result["witness"]["status"] != "invalid")
+                          and result["witness"]["ok"])
                 # a run this call had to seal is signed over what the journal holds now, so it is never counted as
                 # verified: a record cut before that shows nothing
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],
@@ -259,6 +268,7 @@ def verify(home: Path, as_json: bool, out=None) -> int:
                       + (f"; SEALED NOW, not verified: the run was {r['sealed_now']} and this command signed the "
                          f"journal as it stands, so a receipt cut before now cannot show" if r.get("sealed_now") else "")
                       + (f"; witness {r['witness']['status']}" if r["witness"]["status"] != "not pinned" else "")
+                      + (f" ({r['witness']['cause']})" if r["witness"].get("cause") else "")
                       + f"; route table sha256 {', '.join(r['routes_sha256']) or 'not recorded'} (kept on the journal "
                       f"lines, " + ("under the signed root through the journal hash" if r["marks"] == "covered"
                                     else "outside the signed root, the run was sealed before the journal was bound")
@@ -380,7 +390,7 @@ def gateway_cmd(args) -> int:
         if args.action == 'init':
             return init(_home(args), args.policy)
         if args.action == 'verify':
-            return verify(_home(args), args.json)
+            return verify(_home(args), args.json, witness_pub=args.witness_pub, ask_witness=args.ask_witness)
         if args.action == 'rules':
             return rules(_home(args), args.json)
         if args.action == 'grant':
