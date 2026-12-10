@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from prismpath.agent import dist_kind as agent_kind, profile
+from prismpath.agent import fields as agent_fields
 from prismpath.distribution import install, kinds, widening
 from prismpath.gateway import dist_kind as gateway_kind
 from prismpath.kernel import policy_source
@@ -149,7 +150,7 @@ def test_each_kind_is_checked_against_its_own_domain_and_the_rest_against_the_ag
     """9.4, owner answer Q4 as distribution_followup3_open_gaps settles it: `agent` and `gateway` register their own
     reading domain, and a kind with none of its own is checked against the agent's."""
     for kind in ("agent", "xdp", "cfs", "host", "mesh"):
-        assert kinds.reading_domain(kind) is profile.AGENT_DOMAIN
+        assert kinds.reading_domain(kind) is agent_fields.AGENT_DOMAIN
     from prismpath.gateway import reading
     gateway = kinds.reading_domain("gateway")
     assert gateway.name == "gateway" and gateway.name_field is None and dict(gateway.defaults) == {}
@@ -157,8 +158,8 @@ def test_each_kind_is_checked_against_its_own_domain_and_the_rest_against_the_ag
                                         "content_class": reading.CONTENT_CLASSES, "query": reading.QUERY_CLASSES,
                                         "grant": reading.GRANT_STATES}
     assert not {"path_class", reading.WORKLOAD, reading.AGENT} & set(gateway.categories)   # the owner's, listed nowhere
-    assert install.built_categories("xdp") == frozenset(profile.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
-    assert install.built_categories("agent") == frozenset(profile.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
+    assert install.built_categories("xdp") == frozenset(agent_fields.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
+    assert install.built_categories("agent") == frozenset(agent_fields.KNOWN_CATEGORIES) | {profile.ZONE_NAME}
     from prismpath.gateway import reading
     assert install.built_categories("gateway") == frozenset(reading.ALL_FIELDS)   # CL4: a ceiling may state `workload`, `agent`
 

@@ -54,7 +54,7 @@ _CAUSE_NAME = r"([a-z]+:[a-z0-9-]+)"
 
 
 def _verifier_source() -> str:
-    """The pack verifier's own text, resolved through the module object: `prismpath/policy_pack.py`
+    """The pack verifier's own text, resolved through the module object: `prismpath/hotswap/policy_pack.py`
     is now a deprecation shim, so path arithmetic from causes.py reads the wrong file and the
     binding assertions below pass over an empty string."""
     return Path(policy_pack.__file__).read_text()

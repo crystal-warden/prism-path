@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""prismpath.sandbox — the runtime enforcement half of code nodes.
+"""prismpath.workers.sandbox — the runtime enforcement half of code nodes.
 
 `SandboxRunner` executes a code node's handler in a `bwrap` subprocess whose profile is derived from the
-node's declared `@code` envelope (`prismpath.code_nodes.Envelope`): network off unless `net=true`, a
+node's declared `@code` envelope (`prismpath.workers.code_nodes.Envelope`): network off unless `net=true`, a
 filesystem scope, a memory ceiling (RLIMIT_AS), and a wall-clock timeout. **Fail-closed:** if bwrap is
 unavailable it REFUSES rather than running un-sandboxed — unless an explicit override is set, in which
 case the outcome is stamped `_sandbox: "off"` so the degradation is never silent.

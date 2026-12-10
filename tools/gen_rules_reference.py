@@ -4,7 +4,7 @@
 """Regenerate the reference tables of docs/guides/writing-agent-rules.md from the code they describe.
 
 The guide is written by hand except for the blocks between marker comments, which this tool owns. The field
-table comes from prismpath/agent/fields.py and the reading domain `profile.KNOWN_CATEGORIES`, the required
+table comes from prismpath/agent/fields.py and the reading domain `fields.KNOWN_CATEGORIES`, the required
 fields from `fields.REQUIRED`, and the cause table from the cause registry (prismpath/kernel/causes.py), the
 causes a rule names (`policy_source.RULE_CLASSES`). They cannot drift because the test rebuilds them.
 

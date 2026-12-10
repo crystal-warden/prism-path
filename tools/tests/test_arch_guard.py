@@ -195,6 +195,118 @@ def test_an_alias_module_is_judged_as_the_module_it_names(tree):
     assert guard(tree)[1]["baseline_new"]["import_direction"] == ["kernel/core.py -> onion/governor.py (kernel -> onion)"]
 
 
+def test_an_alias_inside_a_package_is_judged_as_the_module_it_names_and_must_sit_in_its_layer(tree):
+    alias = ("# moved\nimport sys as _sys\nfrom prismpath.onion import governor as _m\n_sys.modules[__name__] = _m\n")
+    make_tree(tree, extra={"alpha/old_gov.py": ("onion", alias)})
+    (tree / "prismpath" / "kernel" / "core.py").write_text("from prismpath.alpha import old_gov\n")
+    assert guard(tree)[1]["baseline_new"]["import_direction"] == ["kernel/core.py -> onion/governor.py (kernel -> onion)"]
+    make_tree(tree, extra={"alpha/old_gov.py": ("adapter", alias)})
+    code, _summary, out = guard(tree)
+    assert code != 0 and "alpha/old_gov.py is an alias of onion/governor.py and must sit in its layer" in out
+
+
+# ------------------------------------------------------------------------------------------------ the reading layer
+def test_a_reading_file_importing_an_adapter_fails_and_an_adapter_importing_a_reading_file_does_not(tree):
+    make_tree(tree, extra={"gamma/__init__.py": ("reading", ""), "gamma/reader.py": ("reading", "from prismpath.alpha import one\n")})
+    assert guard(tree)[1]["baseline_new"]["import_direction"] == ["gamma/reader.py -> alpha/one.py (reading -> adapter)"]
+    (tree / "prismpath" / "gamma" / "reader.py").write_text("from prismpath.onion import governor\n")
+    (tree / "prismpath" / "alpha" / "one.py").write_text("from prismpath.gamma import reader\n")
+    assert guard(tree)[0] == 0                       # an adapter reads a reading file in another package, with no pair listed
+
+
+def test_a_reading_file_may_import_a_reading_file_of_another_package(tree):
+    extra = {"gamma/__init__.py": ("reading", ""), "gamma/reader.py": ("reading", "from prismpath.delta import more\n"),
+             "delta/__init__.py": ("reading", ""), "delta/more.py": ("reading", "")}
+    make_tree(tree, extra=extra)
+    assert guard(tree)[0] == 0
+
+
+def test_a_surface_or_tooling_file_may_import_a_reading_file_and_a_reading_file_may_not_import_either(tree):
+    extra = {"gamma/__init__.py": ("reading", ""), "gamma/reader.py": ("reading", "from prismpath import cli\n")}
+    make_tree(tree, extra=extra)
+    assert guard(tree)[1]["baseline_new"]["import_direction"] == ["gamma/reader.py -> cli.py (reading -> surface)"]
+
+
+def test_the_layers_are_ranked_with_reading_between_the_onion_and_the_adapters():
+    assert list(arch_guard.LAYER_RANK) == ["kernel", "ports", "onion", "reading", "adapter", "surface", "tooling"]
+    assert arch_guard.ALLOWED["reading"] == {"kernel", "ports", "onion", "reading"}
+    assert arch_guard.ALLOWED["adapter"] == {"kernel", "ports", "onion", "reading", "adapter"}
+    assert arch_guard.ALLOWED["tooling"] == set(arch_guard.LAYER_RANK)
+
+
+def test_the_real_reading_layer_holds_the_producers_and_no_pair_lets_the_agent_reach_information():
+    config = json.loads((ROOT / "tools" / "arch_guard.config.json").read_text())
+    reading = set(config["layers"]["reading"])
+    assert {"agent/classifier.py", "agent/fields.py", "agent/session_state.py", "agent/mcp_map.py", "agent/controls.py",
+            "gateway/reading.py"} <= reading
+    assert {path for path in config["layers"]["adapter"] if path.startswith("information/")} == set()
+    assert {path for path in reading if path.startswith("information/")} == {
+        f"information/{path.name}" for path in (ROOT / "prismpath" / "information").glob("*.py")}
+    assert ["agent", "information"] not in config["adapter_allowed_pairs"]
+
+
+# ------------------------------------------------------------------------------------------------ concepts
+CONCEPTS = {"decision core": ["kernel/", "ports/", "onion/governor.py"], "enforcement point kind": ["onion/", "alpha/", "beta/"],
+            "surface": ["__init__.py", "cli.py"], "tooling": ["tools_gen.py"]}
+
+
+def test_a_file_with_no_concept_fails_and_the_most_specific_entry_wins(tree):
+    configure(tree, concepts=CONCEPTS)
+    assert guard(tree)[0] == 0                       # onion/governor.py is the decision core, the rest of onion/ is a kind
+    configure(tree, concepts={**CONCEPTS, "tooling": []})
+    code, _summary, out = guard(tree)
+    assert code != 0 and "tools_gen.py is in no concept" in out
+
+
+def test_a_concept_entry_that_names_no_file_or_sits_under_two_concepts_fails(tree):
+    configure(tree, concepts={**CONCEPTS, "tooling": ["tools_gen.py", "gone/"]})
+    code, _summary, out = guard(tree)
+    assert code != 0 and "the concept tooling lists gone/, which names no production file" in out
+    configure(tree, concepts={**CONCEPTS, "tooling": ["tools_gen.py", "cli.py"]})
+    assert "the concept entry cli.py is under two concepts" in guard(tree)[2]
+
+
+def test_an_alias_needs_no_concept_of_its_own(tree):
+    alias = "import sys as _sys\nfrom prismpath.onion import governor as _m\n_sys.modules[__name__] = _m\n"
+    make_tree(tree, extra={"old_gov.py": ("onion", alias)})
+    configure(tree, concepts=CONCEPTS)
+    assert guard(tree)[0] == 0
+
+
+def test_a_config_with_no_concept_table_holds_no_concept_contract(tree):
+    assert "concepts" not in json.loads((tree / "tools" / "arch_guard.config.json").read_text())
+    assert guard(tree)[0] == 0
+
+
+def test_the_real_concepts_are_the_ones_architecture_md_prints():
+    config = json.loads((ROOT / "tools" / "arch_guard.config.json").read_text())
+    text = (ROOT / "docs" / "design" / "architecture.md").read_text()
+    section = text[text.index("### Concepts"):text.index("## 5.")]
+    printed = [line.split("|")[1].strip().strip("`") for line in section.splitlines() if line.startswith("| `")]
+    assert sorted(printed) == sorted(config["concepts"])
+
+
+def test_the_real_core_list_is_the_decision_core_and_what_it_stands_on():
+    from tools import arch_concepts
+    config = json.loads((ROOT / "tools" / "arch_guard.config.json").read_text())
+    entries = {entry: concept for concept, names in config["concepts"].items() for entry in names}
+    core = config["core_modules"]
+    assert len(core) == len(set(core)) == 24
+    assert {arch_concepts.concept_of(path, entries) for path in core} <= {"decision core", "policy", "flow language"}
+    decision_files = [path for path in (ROOT / "prismpath").rglob("*.py") if "tests" not in path.parts]
+    decision_core = [str(path.relative_to(ROOT / "prismpath")) for path in decision_files
+                     if arch_concepts.concept_of(str(path.relative_to(ROOT / "prismpath")), entries) == "decision core"]
+    assert sorted(path for path in decision_core if not path.startswith("safety/")) == sorted(path for path in core if path in decision_core)
+
+
+def test_a_domain_noun_in_a_core_file_fails_the_guard(tmp_path):
+    root = make_tree(tmp_path)
+    configure(root, core_modules=["kernel/core.py"])
+    (root / "prismpath" / "kernel" / "core.py").write_text("# the learner decides\ndef decide():\n    return 1\n")
+    code, summary, _out = guard(root)
+    assert code != 0 and summary["signal_1_violations"] == 1
+
+
 # ------------------------------------------------------------------------------------------- S7, private
 def test_a_planted_new_private_use_fails(tree):
     (tree / "prismpath" / "beta" / "two.py").write_text("from prismpath.kernel import core\n\n\ndef f():\n    return core._hidden()\n")

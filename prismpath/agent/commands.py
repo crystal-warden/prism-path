@@ -801,6 +801,7 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
     """`prismpath agent zones set|status|warm` (prismpath/agent/zones.py). `contract`, for `set`, is a file holding
     the contract signed with the names (prismpath/information/contracts.py)."""
     from prismpath.agent import zones
+    from prismpath.information import fixed as fixed_points
     out = out or sys.stdout
     home = config_dir()
     from prismpath.agent import dist_kind as agent_home
@@ -871,7 +872,7 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
             started = time.monotonic()
             facts = information_point.warm()
             result = {"files": len(facts), "seconds": round(time.monotonic() - started, 2),
-                      "by_fact": {k: sum(1 for v in facts.values() if v == k) for k in zones.ANSWERS}}
+                      "by_fact": {k: sum(1 for v in facts.values() if v == k) for k in fixed_points.ANSWERS}}
     except zones.ZoneError as exc:
         raise AgentError(str(exc))
     except Exception as exc:   # noqa: BLE001 - a manifest that cannot be written again is said, not a traceback

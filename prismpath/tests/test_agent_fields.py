@@ -2,7 +2,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """The agent's field vocabulary is said in five places, and they agree.
 
-The classifier's docstring lists each field and its values, `profile.KNOWN_CATEGORIES` is the reading domain a
+The classifier's docstring lists each field and its values, `fields.KNOWN_CATEGORIES` is the reading domain a
 policy is loaded against, the oracle's tuples in prismpath/agent/policy.py walk the same values, the session fields
 are in prismpath/agent/session_state.py, and prismpath/agent/fields.py is the reference the guide's table is
 generated from (tools/gen_rules_reference.py). The cause table of the guide is the registry's routing class.
@@ -49,7 +49,7 @@ def test_the_reference_lists_every_classifier_field_with_its_values():
 
 
 def test_the_reading_domain_agrees_with_the_oracle_tuples_and_the_session_fields():
-    known = profile.KNOWN_CATEGORIES
+    known = fields.KNOWN_CATEGORIES
     assert known["tool"] == policy._TOOLS and known["path_scope"] == policy._SCOPES
     assert known["command_class"] == policy._COMMANDS and known["git_op"] == policy._GIT_OPS
     assert known["remote_class"] == policy._REMOTES and known["net_dest"] == policy._NET_DESTS
@@ -119,4 +119,4 @@ def test_every_category_a_starter_declares_lists_the_classifiers_values():
         categories = {name for name, text in compiled.doc["fields"].items() if text.split()[0] == "category"}
         assert set(compiled.values) == categories, path.name
         for name, listed in compiled.values.items():
-            assert listed == profile.KNOWN_CATEGORIES[name] == fields.values(name), (path.name, name)
+            assert listed == fields.KNOWN_CATEGORIES[name] == fields.values(name), (path.name, name)

@@ -2,7 +2,7 @@
 
 PrismPath is layered so the **engine stays platform agnostic** and each target kind plugs in through a port.
 Sections 1 to 3 describe the flow kernel, the orchestration fallback and the gate plugin seam. Sections 4 to 6
-describe the six layers the Python code is checked against, the ports between them, and the governor that the
+describe the seven layers the Python code is checked against, the ports between them, and the governor that the
 Python decision points decide through.
 
 ## 1. The flow kernel
@@ -121,7 +121,7 @@ gate plugin is any module exposing this table's attributes (discovered via `plug
 
 ## 4. The layers
 
-Every production file under `prismpath/` is in exactly one of six layers. The layer comes from
+Every production file under `prismpath/` is in exactly one of seven layers. The layer comes from
 `tools/arch_guard.config.json`, not from the directory, so a package can hold files of more than one layer.
 `python tools/arch_guard.py` fails a file that is in no layer or in two.
 
@@ -130,18 +130,20 @@ Every production file under `prismpath/` is in exactly one of six layers. The la
 | 0 | `kernel` | The engine core. The parser, predicates, engine, static analysis, Level M, the cause registry, canonical bytes (`canon.py`, `kernel/canon2.py`), the decision core (`kernel/decision.py`), the reading domain (`kernel/domain.py`) and the policy manifest grammar (`kernel/policy_manifest.py`). It imports no other layer, apart from the import of the router that the baseline lists. Its cause registry and manifest grammar name the agent and gateway kinds and Context Cloud |
 | 1 | `ports` | Engine Interfaces. `typing.Protocol` classes, plain dataclasses, the `Adapter` base class and one exception class. `ports/` and `distribution/adapters/__init__.py` |
 | 2 | `onion` | Keys, the envelope, trust, verify, the enforcement point machine, the receipt journal, roots, the governor and the guard. `onion/`, `hotswap/`, `ledgers/`, the trust path and `pep.py` of `distribution/`, `safety/guard*.py`, the Facet codec in `telemetry/`, and `agent/run.py` and `agent/evidence.py` |
-| 3 | `adapter` | What plugs in behind the target, sandbox and information ports, with the routers and workers. The target kinds `agent/` and `gateway/`, the read only exporters in `exports/` (the Gemara documents and the controller's state records), the information points in `information/`, the sandbox backends in `agent/`, the routers in `routing/`, `workers/`, and from `distribution/` the transport `http.py` and the runtime adapters `distribution/adapters/host.py` and `distribution/adapters/mesh.py`. The adapters of the key, store and journal ports are onion files (section 5) |
-| 4 | `surface` | What a person or a process starts. The CLI (`cli/`), the agent's hook and commands (`agent/commands.py`), the console (`mission_control/`), `lsp.py`, the controller (`distribution/controller.py`), the gateway CLI, `orchestration/` and `plugins/` |
-| 5 | `tooling` | Generators, evals, comparisons, benchmarks, examples and the safety fuzzers. May import anything. Nothing imports it |
+| 3 | `reading` | What produces a reading. The classifier and what it reads from (`agent/classifier.py`, `agent/fields.py`, `agent/control_list.py`, `agent/controls.py`, `agent/mcp_map.py`, `agent/session_state.py`), the gateway's reading (`gateway/reading.py`) and the information points in `information/`, which supply evidence and decide nothing. It imports the kernel, the ports, the onion and other reading files, so a producer cannot reach a sandbox backend, the launcher, a hook or a proxy |
+| 4 | `adapter` | What plugs in behind the target and sandbox ports, with the routers and workers. The target kinds `agent/` and `gateway/`, the read only exporters in `exports/` (the Gemara documents and the controller's state records), the sandbox backends in `agent/`, the routers in `routing/`, `workers/`, and from `distribution/` the transport `http.py` and the runtime adapters `distribution/adapters/host.py` and `distribution/adapters/mesh.py`. The adapters of the key, store and journal ports are onion files (section 5) |
+| 5 | `surface` | What a person or a process starts. The CLI (`cli/`), the agent's hook and commands (`agent/commands.py`), the console (`mission_control/`), `lsp.py`, the controller (`distribution/controller.py`), the gateway CLI, `orchestration/` and `plugins/` |
+| 6 | `tooling` | Generators, evals, comparisons, benchmarks, examples and the safety fuzzers. May import anything. Nothing imports it |
 
 A layer imports its own rank and the ranks below it, and nothing above. An import under `TYPE_CHECKING` or inside
-`if __name__ == "__main__":` is not counted. An adapter imports its own package and no other adapter package. The
-pairs allowed are listed in `adapter_allowed_pairs`. They are `agent` importing `information`, `distribution` importing `agent`, `information` and `exports`, and `exports` importing `agent`, `distribution` and `information`. A file of the kernel,
-ports, adapter or surface layer may not both call `decide` and call `append` with two or more arguments, which is
-the governor's sequence (section 6). `tools/arch_baseline.json` holds the wrong way imports and private name uses
-that are left, one line each. The wrong way imports left are four files of `agent/` that import
-`agent/commands.py` and the kernel's import of the router. The guard fails a finding that has no line and a line
-that has no finding, and `--shrink-baseline` only deletes lines.
+`if __name__ == "__main__":` is not counted. An adapter imports its own package and no other adapter package, except
+the pairs in `adapter_allowed_pairs`. They are `distribution` importing `agent`, `information` and `exports`, and `exports` importing `agent`, `distribution` and `information`. A reading file imports other reading files in any
+package, since the information points and the classifier are one kind of producer. A file of any layer but the onion
+and tooling may not both call `decide` and call `append` with two or more arguments, which is the governor's sequence
+(section 6). `tools/arch_baseline.json` holds the wrong way imports and private name uses that are left, one line
+each. The wrong way imports left are four files of `agent/` that import `agent/commands.py` and the kernel's import
+of the router. The guard fails a finding that has no line and a line that has no finding, and `--shrink-baseline` only
+deletes lines.
 
 The distribution package is split across the layers on purpose. The trust path and the one enforcement point
 machine are onion, the target kind port is a port, the transports are adapters, and the controller and its CLI are
@@ -152,6 +154,26 @@ kernel's, with `agent.policy.Policy` bound to the agent's reading domain.
 The onion holds two jobs. The Governance layer is active authority, the governor's decision (`onion/governor.py`). The
 Evidence layer is passive accountability, the receipt journal, the ledgers and the floor's receipt log (`ledgers/`).
 The governor writes its receipts through the Evidence layer.
+
+### Concepts
+
+A layer says who may import whom. A concept says what a reader is looking at, and one package can hold files of
+several. Every production file is in exactly one concept, from the `concepts` table of `tools/arch_guard.config.json`,
+where an entry is a file or a directory and the longest entry that matches wins. The guard fails a file that no entry
+covers and an entry that names no file. An alias module takes the concept of the module it names.
+
+| concept | what a reader finds | where it lives |
+|---|---|---|
+| `flow language` | The language the decision runs on and the products around it | `kernel/` apart from the decision core and the policy files, `routing/`, `workers/`, `evals/`, `flow_files.py`, `bundle_compile.py` |
+| `decision core` | The cause registry, canonical bytes, the decision of one reading, the interfaces and the receipt before the act | `kernel/causes.py`, `kernel/canon2.py`, `kernel/decision.py`, `kernel/domain.py`, `kernel/core_*.py`, `canon.py`, `ports/`, `onion/governor.py`, `safety/guard*.py` |
+| `policy` | Authoring, signing and the lifecycle of a policy | `kernel/policy_manifest.py`, `kernel/policy_source.py`, `kernel/ppt_compile.py`, `hotswap/`, `agent/policy.py` |
+| `reading` | What produces a reading apart from the information points | `agent/classifier.py`, `agent/fields.py`, `agent/session_state.py`, `agent/mcp_map.py`, `agent/controls.py`, `gateway/reading.py` |
+| `information point` | What supplies evidence and decides nothing | `information/` |
+| `evidence` | Receipts, journals, roots, witnesses, the wire codec and the exporters | `ledgers/`, `telemetry/`, `trail.py`, `distribution/export.py`, `distribution/gemara.py` |
+| `distribution` | The enforcement point machine, the floor, trust, the envelope, the controller and the transports | `distribution/` |
+| `enforcement point kind` | One kind of enforcement point and the parts every kind shares | `agent/`, `gateway/`, `onion/`, `distribution/adapters/`, `kinds_builtin.py` |
+| `surface` | What a person or a process starts | `cli/`, `mission_control/`, `orchestration/`, `plugins/`, `lsp.py`, the command files of the kinds and of `telemetry/` and `distribution/` |
+| `tooling` | Generators, corpora, comparisons, benchmarks and examples | `comparisons/`, `benchmark/`, `examples/`, `portable/`, `safety/` apart from the guard, the generators of `telemetry/` |
 
 ## 5. The Engine Interfaces
 
@@ -212,7 +234,7 @@ How it is called.
   times. After that the outcome is a refusal.
 
 The guard keeps the old sequence from being written out again in the package. `tools/arch_guard.py` fails a file of
-the kernel, ports, adapter or surface layer that both calls `decide` and calls `append` with two or more arguments,
+the kernel, ports, reading, adapter or surface layer that both calls `decide` and calls `append` with two or more arguments,
 and the baseline has no line for it. It also follows a decision through the package's names and functions
 (`decision_flows`) and fails a site outside the onion and tooling that appends or writes after it or acts with no
 receipt. The baseline keeps twelve such sites, five of them in `ask_floor`

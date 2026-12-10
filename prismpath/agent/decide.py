@@ -179,6 +179,7 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
     `zone_name` beside `zone_reach` (`classifier.zone_of`). `session`, the asking session, is named on the floor's
     receipt with the reading's tool. Returns (decision, reading bytes, the floor's answer)."""
     from prismpath.agent import claude_code, classifier, zones as zone_module
+    from prismpath.information import fixed as fixed_points
     from prismpath.agent.policy import Decision, Policy
     from prismpath.agent import dist_kind as agent_home
     from prismpath.kernel import causes
@@ -191,7 +192,7 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
         except AgentError:
             policy_image = None
     information_point = zone_module.information_point(Path(home), policy_image, Path(workspace), env) if policy_image is not None \
-        else zone_module.unusable("no release or fallback policy decides, so no zone can be read")
+        else fixed_points.unusable("no release or fallback policy decides, so no zone can be read")
     config = classifier.Config.for_workspace(str(workspace), zones=information_point, home=home)
     if hook_input is not None:
         hc = claude_code.hook_call(hook_input, env)
@@ -273,6 +274,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
     shell command run while a protected file is a link: the floor only allows or asks and reads no `zone_hold`, so
     the release decides that call, and its reading asks with cause 175 or the hook refuses it before any receipt."""
     from prismpath.agent import claude_code, sandbox_hook, zone_hold, zones as zone_module
+    from prismpath.information import fixed as fixed_points
     from prismpath.agent import dist_kind as agent_home
     try:
         in_force = load_distributed(home)[0].image
@@ -282,7 +284,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
     if data.get("tool_name") == "Bash" and sandbox_hook.supported():
         workspace = claude_code.hook_call(data, env).workspace
         zone_information_point = zone_module.information_point(home, in_force, Path(workspace), env) if in_force is not None \
-            else zone_module.unusable("no release or fallback policy decides, so no zone can be read")
+            else fixed_points.unusable("no release or fallback policy decides, so no zone can be read")
         hold = zone_hold.plan(zone_information_point, workspace)
         if hold.linked:
             return None, None

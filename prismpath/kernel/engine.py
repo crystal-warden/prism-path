@@ -16,7 +16,7 @@ of who runs the work (a real LLM agent, the swarm, a pipeline coder, a mock, a s
 The second parameter was called `agent` before the dictionary settled on worker; `agent=` still
 works as a deprecated keyword alias, and no first party caller uses it.
 
-Suspension (durable execution: see prismpath.checkpoint). The engine is PURE (no I/O of its own):
+Suspension (durable execution: see prismpath.ledgers.checkpoint). The engine is PURE (no I/O of its own):
   * A run suspends with stopped=='needs_human' when the worker asks for a human (it returns a
     dict with `needs_human` truthy) OR a semantic route's confidence falls below `human_floor`.
     `RunResult.pending` then carries the decision awaiting a human (node + candidate edges + any
@@ -144,7 +144,7 @@ def run(graph: Graph, worker: Optional[Callable[[str, str, dict], object]] = Non
         from prismpath.routing.router import EmbeddingRouter
         router = EmbeddingRouter()
     # type_gate: validate each worker's output against the contract derived from the node's `when`
-    # edges (prismpath.contract) — a pure check, no I/O, so the engine stays pure. A wrong-TYPE emitted
+    # edges (prismpath.kernel.contract) — a pure check, no I/O, so the engine stays pure. A wrong-TYPE emitted
     # field stops the run with stopped='contract_violation' before routing acts on it.
     _contracts = {}
     if type_gate:

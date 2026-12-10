@@ -60,7 +60,7 @@ facet.prefs.interpret_receipts = Pref.bool("Interpret receipt streams", false,
     "When true, 5-symbol frames are dissected as receipt streams with cause labels and expert notes.")
 
 -- Refusal and deviation cause code lookup table.
--- Source of truth: prismpath/causes.py
+-- Source of truth: prismpath/kernel/causes.py
 local cause_names = {
   [0]  = "clean",
   [1]  = "sig:missing",

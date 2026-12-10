@@ -31,6 +31,7 @@ pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
 from prismpath.agent import commands, landlock, launcher, sandbox_hook, zone_hold, zones  # noqa: E402
+from prismpath.information import fixed as fixed_points
 from prismpath.agent.profile import STRICTEST  # noqa: E402
 from prismpath.kernel import causes  # noqa: E402
 from prismpath.ledgers.run_store import Extras, receipt_kind  # noqa: E402
@@ -203,8 +204,8 @@ def test_a_zone_information_point_that_cannot_be_trusted_names_no_file_and_says_
     os.link(zoned.index, zoned.root / "index" / "other.sqlite")         # the index has a second name now
     files, why = zoned.zone_information_point().protected_files()
     assert files is None and "one link" in why
-    assert zones.NO_ZONES.protected_files() == (frozenset(), "")
-    assert zones.unusable("no index").protected_files() == (None, "no index")
+    assert fixed_points.NO_ZONES.protected_files() == (frozenset(), "")
+    assert fixed_points.unusable("no index").protected_files() == (None, "no index")
 
 
 def test_a_directory_whose_every_entry_is_protected_is_held_as_one_directory(zoned):

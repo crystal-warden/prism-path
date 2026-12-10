@@ -1,0 +1,9 @@
+{
+  "_doc": "Every alias module under prismpath/ is a module moved away from a path a certified file still imports. Certified files never move, so each listed alias stays for as long as its importer does, and it has no exit release. A move whose old path no certified file imports leaves no alias. tools/arch_aliases.py holds the check and tools/tests/test_arch_aliases.py runs it.",
+  "aliases": [],
+  "_first_party_aliases_note": "Aliases that no certified file imports and that are still in the tree, listed so a new one cannot arrive unseen. Each goes when the first party imports that still use it are rewritten, and a test fails if one is listed after it stopped being an alias.",
+  "first_party_aliases_not_yet_removed": [
+    "agent/evidence.py",
+    "agent/run.py"
+  ]
+}

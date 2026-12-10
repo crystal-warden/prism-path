@@ -2,7 +2,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """The `agent` target kind of policy distribution (spec-policy-distribution.md, section 3) and the adapter of one
 agent home. Importing this module registers the kind (`kinds.register`): its row, the reader and comparator of
-`egress.hosts`, the comparator of `agent.zones`, the agent's reading domain (`profile.AGENT_DOMAIN`), the policy it
+`egress.hosts`, the comparator of `agent.zones`, the agent's reading domain (`fields.AGENT_DOMAIN`), the policy it
 decides with (`prismpath.agent.policy.Policy`), the domain it is built with (CL4, P4) and the checks of `prismpath
 policy compile --target agent` (`prismpath.agent.target`). The hook, the decider, the sandbox profile, the egress
 proxy and the MCP proxy all read the home through `prismpath.agent.commands.load_checked` and the home functions
@@ -446,9 +446,9 @@ ROW = kinds.Target(needs=frozenset({"policy.core", "egress.hosts"}), decides=Tru
 
 
 def reading_domain():
-    """The agent's reading domain, the values the classifier produces (`profile.AGENT_DOMAIN`)."""
-    from prismpath.agent import profile
-    return profile.AGENT_DOMAIN
+    """The agent's reading domain, the values the classifier produces (`fields.AGENT_DOMAIN`)."""
+    from prismpath.agent import fields
+    return fields.AGENT_DOMAIN
 
 
 def policy(image: bytes):
@@ -460,8 +460,8 @@ def policy(image: bytes):
 
 def domain_document() -> dict:
     """CL4, P4: the domain an agent PEP is built with, the values the classifier produces for each category."""
-    from prismpath.agent import profile
-    return {"kind": "agent", "categories": {name: list(values) for name, values in profile.KNOWN_CATEGORIES.items()}}
+    from prismpath.agent import fields
+    return {"kind": "agent", "categories": {name: list(values) for name, values in fields.KNOWN_CATEGORIES.items()}}
 
 
 def compile_checks(image: bytes, values, information_points=()) -> list:
