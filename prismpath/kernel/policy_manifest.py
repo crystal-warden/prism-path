@@ -190,6 +190,7 @@ class Manifest:
     lines: Mapping[str, int]
     flow_name: str = ""                       # the front matter's `name`, which the signed flow carries; "" when absent
     sha256: str = ""                          # the `flow_sha256` a signature covers: sha256 of the text with CR LF read as LF
+    description: str = ""                     # the front matter's `description`, free text for a reader; "" when absent
 
     def get(self, key: str, default: Any = None) -> Any:
         return self.values.get(key, default)
@@ -495,7 +496,8 @@ def parse(text: str, path: str = "<manifest>") -> Manifest:
         rules_sha256=values["rules_sha256"], image=values["image"], image_sha256=values["image_sha256"],
         widens=values["widens"], not_before=values.get("not_before"), expires=values.get("expires"),
         valid_days=values.get("valid_days"), replaces=values.get("replaces", ""), files=files, values=values, lines=at,
-        flow_name=flow.get("name", ("", 0))[0], sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+        flow_name=flow.get("name", ("", 0))[0], sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        description=flow.get("description", ("", 0))[0])
 
 
 # ----------------------------------------------------------------------------------------------- check
