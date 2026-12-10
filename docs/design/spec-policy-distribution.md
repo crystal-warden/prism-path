@@ -1811,7 +1811,7 @@ release in force.
 These rows are appended to `prismpath/kernel/causes.py` after 134, the highest code on main when this was
 written. If another change lands first the numbers move up together and the names do not change. Section
 21 appended 161 to 168 after 160, `policy:out-of-domain`, which section 9.4 registers and CL4 uses. The
-owner's decision of 2026-12-04 appended 173 after the 172 section 9.5 reserves (IS3).
+owner's decision of 2026-12-04 appended 173 after 172, which section 9.5 registers (IS3).
 
 | Code | Name | Class | Meaning |
 |---|---|---|---|
