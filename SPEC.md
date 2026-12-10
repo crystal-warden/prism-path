@@ -517,7 +517,11 @@ cosignature is still a seal, and the run carries the cause. The record alone sho
 made after the witness saw a root, except a return of the whole run directory to an earlier seal the witness also
 cosigned, which is a complete witnessed record of its own and needs no key. Asking the witness (`verify
 --ask-witness`) shows that too. It does not show a decision left out before the first root it saw, or anything a witness that
-colludes with the key holder signs. A cosignature's `time_us` is the witness's own claim until the statement hash it
+colludes with the key holder signs. A request it refuses leaves no record at the witness, which saves only what it
+cosigned, and the one trace is the unsigned `witness.attempt.json` in the asking run, which the next seal overwrites.
+A whole run that is deleted is not shown, since the witness answers for one run name at a time and lists none. A
+witness key is the reader's own copy, held apart from the run, and a key taken from the run's home or directory proves
+nothing. A cosignature's `time_us` is the witness's own claim until the statement hash it
 names is anchored (`prismpath ledger anchor --cosignatures`, or an RFC 3161 request with `prismpath ledger rfc3161
 --cosignatures`).
 
