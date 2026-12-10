@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tools import arch_guard
+from tools import arch_guard, arch_kind_names
 
 ROOT = Path(arch_guard.ROOT)
 GUARD = ROOT / "tools" / "arch_guard.py"
@@ -424,6 +424,76 @@ def test_the_real_tree_has_the_decision_flows_its_baseline_names():
         "agent/target.py :: counterexample :: decides #1",
         "agent/target.py :: counterexample :: decides #2",
     ]
+
+
+# ------------------------------------------------------------------------------------ kind names in generic code
+KIND_TABLE = "ports/kinds.py"
+KIND_TABLE_SOURCE = 'TARGET_KINDS = frozenset({"alpha", "beta"})\nROW = {"alpha": 1}\n'
+
+
+def kind_tree(root: Path, machine_source: str, **config):
+    """A tree with a kind table, one generic machine file in the rule's scope and one kind module outside it."""
+    make_tree(root, {KIND_TABLE: ("ports", KIND_TABLE_SOURCE),
+                     "onion/machine.py": ("onion", machine_source),
+                     "alpha/kind.py": ("adapter", 'NAME = "alpha"\n\n\ndef decides(kind):\n    return kind == "alpha"\n')})
+    configure(root, kind_name_table=KIND_TABLE, kind_name_scope=["onion/machine.py"], **config)
+    return root
+
+
+def test_a_kind_name_in_generic_code_is_a_numbered_line_per_site(tmp_path):
+    kind_tree(tmp_path, 'def f(kind):\n    if kind == "alpha":\n        return ("alpha", "beta")\n    return None\n')
+    code, summary, _ = guard(tmp_path)
+    assert code == 1
+    assert summary["baseline_new"]["kind_names"] == [
+        'onion/machine.py :: "alpha" #1', 'onion/machine.py :: "alpha" #2', 'onion/machine.py :: "beta" #1']
+
+
+def test_a_kind_module_outside_the_scope_may_name_its_kind(tmp_path):
+    kind_tree(tmp_path, "def f(kind):\n    return kind\n")
+    code, summary, out = guard(tmp_path)
+    assert code == 0, out
+    assert summary["baseline_new"]["kind_names"] == []
+
+
+def test_a_docstring_and_a_module_constant_for_the_bare_word_are_not_kind_names(tmp_path):
+    kind_tree(tmp_path, '"""alpha is a word here."""\nREQUEST_ALPHA = "alpha"\n\n\ndef f(request):\n    """beta"""\n'
+                        '    return REQUEST_ALPHA in request\n')
+    assert guard(tmp_path)[1]["baseline_new"]["kind_names"] == []
+
+
+def test_a_word_that_is_not_a_kind_name_is_not_a_finding(tmp_path):
+    kind_tree(tmp_path, 'def f(kind):\n    return kind == "gamma"\n')
+    assert guard(tmp_path)[1]["baseline_new"]["kind_names"] == []
+
+
+def test_the_kind_names_are_read_from_the_table_and_a_missing_table_fails(tmp_path):
+    kind_tree(tmp_path, 'def f(kind):\n    return kind == "alpha"\n')
+    (tmp_path / "prismpath" / "ports" / "kinds.py").write_text("ROW = 1\n")
+    code, summary, _ = guard(tmp_path)
+    assert code == 1 and any("TARGET_KINDS" in problem for problem in summary["layer_problems"])
+
+
+def test_a_baselined_kind_name_passes_and_a_fixed_one_must_leave_the_baseline(tmp_path):
+    kind_tree(tmp_path, 'def f(kind):\n    return kind == "alpha"\n')
+    adopt(tmp_path)
+    assert guard(tmp_path)[0] == 0 and baseline_of(tmp_path)["kind_names"] == ['onion/machine.py :: "alpha" #1']
+    (tmp_path / "prismpath" / "onion" / "machine.py").write_text("def f(kind):\n    return kind.escalates\n")
+    code, summary, _ = guard(tmp_path)
+    assert code == 1 and summary["baseline_stale"]["kind_names"] == ['onion/machine.py :: "alpha" #1']
+    assert guard(tmp_path, "--shrink-baseline")[0] == 0 and baseline_of(tmp_path)["kind_names"] == []
+
+
+def test_a_kind_name_added_to_a_baselined_file_is_a_new_line(tmp_path):
+    kind_tree(tmp_path, 'def f(kind):\n    return kind == "alpha"\n')
+    adopt(tmp_path)
+    (tmp_path / "prismpath" / "onion" / "machine.py").write_text('def f(kind):\n    return kind in ("alpha", "alpha", "beta")\n')
+    assert guard(tmp_path)[1]["baseline_new"]["kind_names"] == ['onion/machine.py :: "alpha" #2', 'onion/machine.py :: "beta" #1']
+
+
+def test_the_real_kind_names_are_the_table_the_guard_reads():
+    config = json.loads((ROOT / "tools" / "arch_guard.config.json").read_text())
+    names = arch_kind_names.target_kind_names(str(ROOT / config["package_dir"]), config["kind_name_table"])
+    assert names == {"agent", "cfs", "gateway", "host", "mesh", "xdp"}
 
 
 # ---------------------------------------------------------------------------------------- the ratchet
