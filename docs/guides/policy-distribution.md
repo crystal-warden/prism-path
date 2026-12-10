@@ -231,7 +231,7 @@ prismpath dist fleet --dir ctl --key controller/instance.key --export intoto   #
 
 Each writes one JSON document per line. For each PEP that is the last accepted record of each event and
 each open finding. The signed record stays the evidence. Every export carries the record's signed bytes in
-base64, and `prismpath.distribution.export` has `check_otel`, `check_ocsf` and `check_intoto`, which read
+base64, and `prismpath.exports.records` has `check_otel`, `check_ocsf` and `check_intoto`, which read
 those bytes again under the PEP's enrolled key and refuse an export whose fields are not the record's. A
 finding carries the record it was filed on. One filed with no record, such as `fleet:silent`, carries the
 PEP's last accepted record and says so. A record from a sender that is not enrolled carries its bytes and

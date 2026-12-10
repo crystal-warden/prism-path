@@ -1,4 +1,4 @@
-"""prismpath.distribution.gemara_journal_binding: hold a run's journal to the hash the signed manifest names.
+"""prismpath.exports.gemara_journal_binding: hold a run's journal to the hash the signed manifest names.
 
 The marks a journal line keeps beside its receipt (the escalation's enforcement point, the uncovered flags, the zone
 question count) are not receipts. A seal puts them under the signature only through the journal's hash in the signed

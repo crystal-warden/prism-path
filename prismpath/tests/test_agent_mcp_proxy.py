@@ -157,7 +157,7 @@ def test_an_escalated_call_never_reaches_the_server(client):
 
 
 def test_an_escalation_the_proxy_held_names_the_proxy_and_exports_as_enforced(tmp_path):
-    from prismpath.distribution import gemara
+    from prismpath.exports import gemara
     from prismpath.kernel import canon2
     home = make_home(tmp_path / "agenthome")
     c = Client(tmp_path, home=home, keys=home)

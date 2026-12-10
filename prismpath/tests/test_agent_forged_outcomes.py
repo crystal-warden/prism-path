@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from prismpath.agent import commands, launcher, sandbox_exec
-from prismpath.distribution import gemara
+from prismpath.exports import gemara
 from prismpath.ledgers.run_store import Run
 
 

@@ -1,4 +1,4 @@
-"""prismpath.distribution.gemara_statements: the sentences the Gemara export states about itself, in one place.
+"""prismpath.exports.gemara_statements: the sentences the Gemara export states about itself, in one place.
 
 The exported logs and the Policy carry a few plain statements of what they do and do not claim. They live here so
 that the guide and the tests quote one wording, and because `gemara.py` may not grow."""

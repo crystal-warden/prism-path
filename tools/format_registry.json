@@ -128,7 +128,7 @@
     "integrations/governed_population/evidence.py",
     "integrations/governed_population/k8s/webhook.py",
     "prismpath-hotswap-rs/examples/core_evidence.rs",
-    "prismpath/distribution/gemara.py",
+    "prismpath/exports/gemara.py",
     "prismpath/ledgers/evidence.py",
     "prismpath/ledgers/run_store.py",
     "prismpath/ports/receipts.py"
@@ -194,7 +194,7 @@
     "prismpath-hotswap-rs/examples/core_evidence.rs",
     "prismpath/agent/mcp_proxy.py",
     "prismpath/agent/policy.py",
-    "prismpath/distribution/gemara.py",
+    "prismpath/exports/gemara.py",
     "prismpath/kernel/core_render.py",
     "prismpath/kernel/decision.py",
     "prismpath/kernel/policy_source.py",
@@ -562,7 +562,7 @@
    "version": 1,
    "owner": "prismpath/distribution/floor_vocabulary.py",
    "readers": [
-    "prismpath/distribution/gemara.py"
+    "prismpath/exports/gemara.py"
    ],
    "held_by": [
     "prismpath/tests/test_distribution_gemara.py"
@@ -785,7 +785,7 @@
   {
    "name": "prismpath.gemara-people",
    "version": 1,
-   "owner": "prismpath/distribution/gemara.py",
+   "owner": "prismpath/exports/gemara.py",
    "readers": [],
    "held_by": [
     "prismpath/tests/test_distribution_gemara.py"

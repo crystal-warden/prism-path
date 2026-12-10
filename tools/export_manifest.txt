@@ -295,7 +295,8 @@ prismpath/distribution/controller.py
 prismpath/distribution/controller_install.py
 prismpath/distribution/devbuild.py
 prismpath/distribution/envelope.py
-prismpath/distribution/export.py
+prismpath/exports/__init__.py
+prismpath/exports/records.py
 prismpath/distribution/floor.py
 prismpath/distribution/floor_ask.py
 prismpath/distribution/floor_book.py
@@ -306,10 +307,10 @@ prismpath/distribution/floor_narrow.py
 prismpath/distribution/floor_purpose.py
 prismpath/distribution/floor_vocabulary.py
 prismpath/distribution/frames.py
-prismpath/distribution/gemara.py
-prismpath/distribution/gemara_journal_binding.py
-prismpath/distribution/gemara_statements.py
-prismpath/distribution/gemara_information_points.py
+prismpath/exports/gemara.py
+prismpath/exports/gemara_journal_binding.py
+prismpath/exports/gemara_statements.py
+prismpath/exports/gemara_information_points.py
 prismpath/distribution/heartbeat.py
 prismpath/distribution/http.py
 prismpath/distribution/install.py

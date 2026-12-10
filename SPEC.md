@@ -1114,7 +1114,7 @@ store, the Gemara exporter and the agent's rule counts, and a test holds the res
 kinds of line, since a receipt appended to an earlier run is written in the current format.
 
 **What a hook receipt shows.** A hook receipt records the hook's answer, not its effect. A refusal the hook writes,
-exported as a Gemara `Enforced` action (`prismpath/distribution/gemara.py`), means the hook answered deny and Claude
+exported as a Gemara `Enforced` action (`prismpath/exports/gemara.py`), means the hook answered deny and Claude
 Code is trusted to obey that answer. No test runs Claude Code to show that a denied call never ran. The live test
 replays inputs recorded from Claude Code and checks the hook's answer only. That is a stated limit. Under `prismpath
 agent run` the sandbox also holds, so what it confines stays confined whatever Claude Code does with the answer. For
