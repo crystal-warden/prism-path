@@ -156,6 +156,25 @@ def test_an_escalated_call_never_reaches_the_server(client):
     assert client.calls() == []
 
 
+def test_an_escalation_the_proxy_held_names_the_proxy_and_exports_as_enforced(tmp_path):
+    from prismpath.distribution import gemara
+    from prismpath.kernel import canon2
+    home = make_home(tmp_path / "agenthome")
+    c = Client(tmp_path, home=home, keys=home)
+    try:
+        c.call("p", "git", {"subcommand": "push", "args": ["origin", "main"]})
+        assert c.close() == 0
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+    run_dir = c.run().dir
+    line = canon2.loads((run_dir / "journal.jsonl").read_bytes().split(b"\n")[0])
+    assert line["point"] == "mcp-proxy"
+    action = gemara.export_run(run_dir, keys=home)["enforcement_log"]["actions"][0]
+    assert action["disposition"] == "Enforced"
+    assert "held at the PrismPath MCP proxy" in action["message"]
+
+
 def test_a_proxy_answer_carries_result_type_in_the_2026_era(client):
     meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}
     answer = client.call(1, "read_file", {"path": "/etc/passwd"}, meta=meta)
