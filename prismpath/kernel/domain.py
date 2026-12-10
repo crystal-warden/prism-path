@@ -334,7 +334,7 @@ def outside_domain(doc, domain: ReadingDomain) -> Optional[str]:
     for rule in doc.get("rules") or ():
         if domain.name_field is not None and domain.name_field in fields and isinstance(rule, dict) \
                 and name_problem(rule.get("when"), domain):
-            return (f"a rule tests {domain.name_field} other than for equality with one name the zone point "
+            return (f"a rule tests {domain.name_field} other than for equality with one name the zone information point "
                     f"can read")
         stack = [rule.get("when") if isinstance(rule, dict) else None]
         while stack:

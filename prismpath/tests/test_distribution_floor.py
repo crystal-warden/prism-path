@@ -481,7 +481,7 @@ def test_case_214_a_floor_rule_overrides_a_zone_only_where_it_names_it(tmp_path)
 
 def test_case_229_zone_name_is_tested_for_equality_with_one_readable_name(tmp_path):
     """case_229: AF1, W1, W6. An `agent` PEP refuses a floor whose rule tests `zone_name` as not equal to `keys` and
-    one that names a zone name the zone point cannot read with `policy:out-of-domain`. A release that allows
+    one that names a zone name the zone information point cannot read with `policy:out-of-domain`. A release that allows
     `write_file` where `zone_name` is `keys`, offered over one that allows it where `zone_name` is `ledger` with
     `widens` false, is `dist:widening-unsigned`, since the walk finds `keys` allowed where it was not."""
     enforcement_point = _agent(tmp_path)

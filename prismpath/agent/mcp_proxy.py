@@ -249,10 +249,11 @@ class Governor:
         from prismpath.agent import dist_kind as agent_home, run as run_module
         # the governor decides and writes the receipt before anything is forwarded; a receipt that is not durable is a
         # refusal. A home that follows a stream is told the reading for its heartbeat, after the decision.
+        # every line names the proxy, which holds an escalated call and never forwards it, so an export can say so
         return onion_governor.Governor(self.policy, self.run).decide(
             reading, extras=run_module.Extras(engine_disagreements=disagreements or None, zone_unknown=unknown or None,
-                                              zone_questions=questions, zone_contracts=contracts or None)
-            if disagreements or unknown or questions is not None or contracts else None,
+                                              zone_questions=questions, zone_contracts=contracts or None,
+                                              point="mcp-proxy"),
             decided=lambda _decision: agent_home.note(self.home, reading), subject="call")
 
     def text(self, outcome: Outcome) -> str:

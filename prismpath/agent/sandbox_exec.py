@@ -75,12 +75,15 @@ class Mounts:
     """What the sandbox mounts beside the profile's own read only paths. `extra_ro_binds` are (source, destination)
     pairs bound read only after the workspace, so they sit on top of it. The workspace is mounted at `mount`.
     `control_binds` are host paths below the workspace (its control paths, controls.py) bound read only over the
-    writable workspace, at the same place below `mount`. `extra_args` are bwrap arguments placed after the workspace
-    and proxy mounts and before `extra_ro_binds` (the launcher's private home and its staged files)."""
+    writable workspace, at the same place below `mount`. `control_dirs` are host directories below the workspace
+    (controls.py `pin_dirs`, parents first) each bound onto itself read write before the control binds, so that as
+    mount points they cannot be renamed, moved or removed from inside. `extra_args` are bwrap arguments placed after the
+    workspace and proxy mounts and before `extra_ro_binds` (the launcher's private home and its staged files)."""
     extra_ro_binds: Sequence[Tuple[str, str]] = ()
     mount: str = MOUNT
     control_binds: Sequence[str] = ()
     extra_args: Sequence[str] = ()
+    control_dirs: Sequence[str] = ()
 
 
 def bwrap_argv(workspace: Path, profile: Profile, command: Sequence[str], mounts: Mounts = Mounts(),
@@ -127,6 +130,10 @@ def bwrap_argv(workspace: Path, profile: Profile, command: Sequence[str], mounts
     toolchain = workspace / ".toolchain"
     if toolchain.is_dir() and not toolchain.is_symlink():
         line.ro_bind(str(toolchain), mount + "/.toolchain")
+    for source in mounts.control_dirs:
+        rel = os.path.relpath(source, workspace)
+        if rel not in (".", "..") and not rel.startswith("../") and os.path.isdir(source) and not os.path.islink(source):
+            line.bind(source, mount + "/" + rel)
     for source in control_binds:
         rel = os.path.relpath(source, workspace)
         if rel != ".." and not rel.startswith("../") and os.path.lexists(source):
@@ -160,7 +167,7 @@ def with_relay(command: Sequence[str], model_port: int = 0) -> List[str]:
 
 def run_sandboxed(command: Sequence[str], workspace: Path, profile: Optional[Profile] = None,
                   stdin: Optional[bytes] = None, mount: str = MOUNT, cwd: str = "",
-                  proxy_socket: str = "", control_binds: Sequence[str] = ()) -> SandboxResult:
+                  proxy_socket: str = "", control_binds: Sequence[str] = (), control_dirs: Sequence[str] = ()) -> SandboxResult:
     """Run `command` (an argv list) in the sandbox and return what it did. A command that fails is a
     result. A sandbox that cannot start is `SandboxUnavailable`."""
     profile = profile or Profile()
@@ -169,7 +176,7 @@ def run_sandboxed(command: Sequence[str], workspace: Path, profile: Optional[Pro
     inner = limited(command, profile.max_processes)
     if profile.net != "none":
         inner = limited(with_relay(command), profile.max_processes)
-    argv = bwrap_argv(workspace, profile, inner, Mounts(mount=mount, control_binds=control_binds), cwd=cwd, proxy_socket=proxy_socket)
+    argv = bwrap_argv(workspace, profile, inner, Mounts(mount=mount, control_binds=control_binds, control_dirs=control_dirs), cwd=cwd, proxy_socket=proxy_socket)
     return _run(argv, profile.timeout_s, stdin)
 
 
@@ -244,7 +251,8 @@ class BwrapSandbox:
 
     def run(self, command: str, workspace: Path, profile: Profile, *, stdin: Optional[bytes] = None, cwd: str = "",
             control_paths: Sequence[str] = ()) -> SandboxResult:
-        """Run one shell command string with the workspace's control paths (and `control_paths`) bound read only."""
+        """Run one shell command string with the workspace's control paths (and `control_paths`) bound read only and
+        the directories that hold them held as mount points."""
         made = controls.Controls()
         try:
             try:
@@ -252,7 +260,7 @@ class BwrapSandbox:
             except OSError as exc:
                 raise SandboxUnavailable(f"the workspace's control paths cannot be protected ({exc}), so the command was not run") from exc
             return run_sandboxed([SHELL, "-c", command], workspace, profile, stdin=stdin, mount=self.mount, cwd=cwd,
-                                 proxy_socket=self.proxy_socket, control_binds=found.binds)
+                                 proxy_socket=self.proxy_socket, control_binds=found.binds, control_dirs=found.pins)
         finally:
             made.remove_created()
 
