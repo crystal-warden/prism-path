@@ -137,7 +137,10 @@ impl<A: Adapter> Pep<A> {
         })
     }
 
-    pub(super) fn load_reconcile_state(&mut self) {
+    /// The durable deadline and the contained document. C16: only a commit makes a release active in `contained`,
+    /// and it removes the contained document just after it writes the active record, so a start that finds both
+    /// finishes that commit's way out rather than report status 4 over a release that decides.
+    pub(super) fn load_reconcile_state(&mut self) -> Result<(), PepError> {
         if self.store.exists("reconcile.json") {
             if let Ok(doc) = self.store.read::<ReconcileDoc>("reconcile.json") {
                 if (0..=MAX_SEQ).contains(&doc.since) {
@@ -151,6 +154,11 @@ impl<A: Adapter> Pep<A> {
         if self.store.exists("contained.json") {
             self.contained = true;
         }
+        if self.contained && self.active.is_some() {
+            self.store.remove("contained.json")?;
+            self.contained = false;
+        }
+        Ok(())
     }
 
     pub(super) fn reset_reconcile_on_provision(&mut self) {

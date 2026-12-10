@@ -841,7 +841,7 @@ def test_contained_decides_by_fallback_and_survives_restart(tmp_path):
 
 
 def test_contained_leaves_only_by_widened_commit_from_empty_or_provisioning(tmp_path):
-    """Contained refuses rollback and non-widened or non-empty-from commits, and leaves only by a commit
+    """case_321: contained refuses rollback and non-widened or non-empty-from commits, and leaves only by a commit
     widened from empty or by provisioning."""
     from prismpath.distribution.pep import Pep, RECONCILE_TIMEOUT
 
@@ -1120,3 +1120,31 @@ def test_case_320_a_start_past_the_deadline_times_out_though_the_runtime_now_wor
     assert [(record.event, record.state) for record in early_records][-1:] == [("committed", "active")]
     assert early_restarted.reconcile_since is None
 
+
+def test_case_321_a_start_after_a_cut_between_the_active_record_and_the_contained_document_is_active(tmp_path):
+    """C16, C4: the commit out of `contained` writes its active record and then removes the contained document. A
+    cut between the two leaves both, and the start finishes the way out: the PEP is `active` under the committed
+    release with status 1 and the document is gone, not `contained` over a release that decides."""
+    from prismpath.distribution import reconcile
+
+    open_pep, clock, key, failing, pep = _reconciling_host(tmp_path, "contained_cut", reconcile=30)
+    clock.now = pep.reconcile_since + 30
+    assert state_record.read(pep.tick(), key.public_raw).state == "contained"
+    contained_document = pep.store.read("contained.json", reconcile.CONTAINED_FORMAT)
+    pep.adapter.fail_activate = pep.adapter.fail_deactivate = False
+    widening_empty = canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-widening/1", "from": []})
+    release_id = env.release_id([("policy.ppt", canon.sha256_hex(RELEASE_TABLE))])
+    pep.stage(_dist.seal("trust.widening", widening_empty, stream=STREAM, seq=3, targets=["host"],
+                         not_before=NOT_BEFORE, expires=0, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=release_id, widens=True), widening_empty)
+    pep.stage(_dist.seal("policy.ppt", RELEASE_TABLE, stream=STREAM, seq=3, targets=["host"],
+                         not_before=NOT_BEFORE, expires=_dist.EXPIRES, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=release_id, widens=True, meta=GEN.image_meta(RELEASE_TABLE)), RELEASE_TABLE)
+    assert state_record.read(pep.commit(STREAM, 3, canon.sha256_hex(RELEASE_TABLE)), key.public_raw).state == "active"
+    pep.store.write("contained.json", reconcile.CONTAINED_FORMAT, contained_document)   # the cut: not yet removed
+
+    restarted = open_pep()
+    assert restarted.state() == "active" and restarted.active.seq == 3
+    assert not restarted.store.exists("contained.json")
+    beat = state_record.read(restarted.record("beat"), key.public_raw)
+    assert (beat.state, beat.status & 0x0F) == ("active", 1)

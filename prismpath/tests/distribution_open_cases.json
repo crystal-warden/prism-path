@@ -1,5 +1,4 @@
 {
   "318": "agent reset (C15) is not built in Python",
-  "319": "xdp reset (C15) is not built in Python",
-  "321": "leaving contained (C16) is not built in Python or Rust"
+  "319": "xdp reset (C15) is not built in Python"
 }

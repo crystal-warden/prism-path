@@ -1101,7 +1101,7 @@ impl<A: Adapter> Pep<A> {
                 withdrawn: false,
             }));
         }
-        self.load_reconcile_state();
+        self.load_reconcile_state()?;
         self.kept = self.read_fresh();
         Ok(())
     }

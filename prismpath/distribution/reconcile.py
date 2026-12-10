@@ -167,6 +167,16 @@ def load_state(store: Any) -> Tuple[Optional[int], bool, list, bool]:
     return reconcile_since, reconcile_timed_out, reconcile_errors, contained
 
 
+def finish_leaving_contained(store: Any, contained: bool, holds_release: bool) -> bool:
+    """C16: whether the PEP is `contained`. Only a commit makes a release active there, and it removes the contained
+    document just after it writes the active record, so a start that finds both finishes that commit's way out
+    rather than report status 4 over a release that decides."""
+    if contained and holds_release:
+        store.remove("contained.json")
+        return False
+    return contained
+
+
 def append_error(errors: list, error: object) -> list:
     """Append a runtime error string to the bounded reconciling error list."""
     message = str(error)

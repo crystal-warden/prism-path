@@ -251,6 +251,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
                 self.pending = {"op": "unknown", "release": None}
         self.reconcile_since, self.reconcile_timed_out, self.reconcile_errors, self.contained = (
             reconcile.load_state(self.store))
+        self.contained = reconcile.finish_leaving_contained(self.store, self.contained, self.active is not None)
         self.kept = self._read_fresh()
 
     def _check_setting(self) -> None:

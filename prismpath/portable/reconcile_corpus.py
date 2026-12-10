@@ -380,6 +380,7 @@ CASES = (
     (317, "317_reset_fails_then_works", case_317_steps),
     (320, "320_restart_midway_and_a_high_epoch", case_320_midway_steps),
     (320, "320_start_after_the_deadline", case_320_late_start_steps),
+    (321, "321_commit_in_contained", case_321_steps),
 )
 
 
