@@ -1059,6 +1059,14 @@ and marks every receipt the run's hook writes (`uncovered`, the sorted flags, be
 and outside the sealed root). `agent verify` and `agent status` report the marked receipts of each run. A line without
 the mark is byte for byte what it was before the mark existed.
 
+**The journal line.** Each line of a run's `journal.jsonl` carries `"format": "prismpath.journal-line/1"` beside its
+index, its reading and its receipt, and the extras it may hold. A line with no format member was written before journal
+lines were versioned and reads exactly as it always did, so an earlier run verifies, seals and exports unchanged and its
+journal hash is the hash it was sealed with. A line that names any other format is unverifiable and is refused, never
+read as the nearest layout. One reader, `prismpath/ledgers/journal_reader.py`, parses every journal line for the run
+store, the Gemara exporter and the agent's rule counts, and a test holds the rest of the code to it. A run may hold both
+kinds of line, since a receipt appended to an earlier run is written in the current format.
+
 **What a hook receipt shows.** A hook receipt records the hook's answer, not its effect. A refusal the hook writes,
 exported as a Gemara `Enforced` action (`prismpath/distribution/gemara.py`), means the hook answered deny and Claude
 Code is trusted to obey that answer. No test runs Claude Code to show that a denied call never ran. The live test
