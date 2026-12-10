@@ -1350,9 +1350,8 @@ def _reading_summary(reading: Mapping[str, Any]) -> str:
 def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
     """Return `(gemara_result, message)` for the policy decision itself.
 
-    The assessment is of the call against the PrismPath policy rule that decided it, so a refused call is Failed.
-    That finding is what the Enforced action answers, as the EnforcementLog schema words it. The refusal itself is
-    the rule holding, and the message says so."""
+    The assessment is of the call against the PrismPath policy rule that decided it, so a refused call is Failed, the
+    finding the Enforced action answers as the EnforcementLog schema words it. The refusal is the rule holding."""
     rule_desc = (
         f"rule {rec.policy_rule_index} (when {_format_when(rec.policy_rule.get('when'))} -> {rec.target})"
         if rec.policy_rule_index is not None and rec.policy_rule is not None
