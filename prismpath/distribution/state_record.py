@@ -24,7 +24,7 @@ INVALID = "fleet:state-invalid"
 EVENTS = ("beat", "staged", "refused", "committed", "aborted", "trust-applied", "lapsed", "rolled-back",
           "provisioned", "held", "fallback", "install-applied", "install-widened", "answered", "reconciling",
           "floor-unable")
-STATES = ("no-policy", "active", "locked", "reconciling")
+STATES = ("no-policy", "active", "locked", "reconciling", "contained")
 RECONCILING_ENTRY = 4                              # H10, H14: the extension type of the reconciling entry
 ENTRY_SIZE = 58
 RECONCILE_DEADLINE_ENTRY = 5
@@ -253,10 +253,9 @@ def _parse(data: bytes) -> Tuple[StateRecord, bytes, bytes]:
         raise Refused(INVALID, "shorter than a state record")
     (magic, version, event, status, code, pep, counter, time, epoch, stream, active_policy, active_release,
      active_seq, floor, staged_release, staged_seq, trust_seq) = _HEAD.unpack_from(data)
-    if magic != MAGIC or version != VERSION or event >= len(EVENTS) or (status & 0x03) >= len(STATES):
+    state_code = status & 0x0F
+    if magic != MAGIC or version != VERSION or event >= len(EVENTS) or state_code >= len(STATES):
         raise Refused(INVALID, "magic, version, event or state")
-    if status & 0x0C:
-        raise Refused(INVALID, "a status bit this version does not define")
     cause = causes.name(code) if code else None
     if code and cause is None:
         raise Refused(INVALID, "an unregistered cause")
@@ -268,8 +267,7 @@ def _parse(data: bytes) -> Tuple[StateRecord, bytes, bytes]:
     end = _HEAD.size + 4 + m + x
     if x > MAX_EXTENSIONS or len(data) != end + SIGNATURE_SIZE:
         raise Refused(INVALID, "an extension length or a record length")
-    state = status & 0x03
-    record = StateRecord(event=EVENTS[event], state=STATES[state], cause=cause, pep_id=pep, counter=counter,
+    record = StateRecord(event=EVENTS[event], state=STATES[state_code], cause=cause, pep_id=pep, counter=counter,
                          time=time, stream=stream, active_policy=active_policy, active_release=active_release,
                          active_seq=active_seq, floor=floor, staged_release=staged_release, staged_seq=staged_seq,
                          trust_seq=trust_seq, epoch=epoch, staged=bool(status & STAGED_BIT),
@@ -315,7 +313,7 @@ def check_reconciling(record: StateRecord) -> None:
     entries = [value for kind, value in extension_entries(record.extensions) if kind == RECONCILING_ENTRY]
     if record.state == "reconciling" and len(entries) != 1:
         raise Refused(INVALID, "a reconciling record without exactly one reconciling entry")
-    if record.state in ("no-policy", "active") and entries or len(entries) > 1:
-        raise Refused(INVALID, "a reconciling entry under status no-policy or active, or more than one")
+    if record.state in ("no-policy", "active", "contained") and entries or len(entries) > 1:
+        raise Refused(INVALID, "a reconciling entry under a status that carries none, or more than one")
     for value in entries:
         ReconcilingEntry.from_bytes(value)

@@ -77,6 +77,7 @@ RECONCILING, POLICY_LAPSED, FLOOR_LOST, EXPIRED, REVOKED = (
 RECONCILE_TIMEOUT = causes.name(causes.DIST_RECONCILE_TIMEOUT)
 _FRESH = "prismpath.dist-fresh/1"
 _RECONCILE = "prismpath.dist-reconcile/1"
+_CONTAINED = "prismpath.dist-contained/1"
 K2_SCAN, K2_SKIP = 4096, frozenset({"runs"})          # K2: the bound of the scan of a home for an authority key
 _FLOOR, _ACTIVE, _STAGED, _PENDING, _COUNTER, _SETTING = (
     "prismpath.dist-floor/1", "prismpath.dist-active/1", "prismpath.dist-staged/1", "prismpath.dist-pending/1",
@@ -415,6 +416,7 @@ class Pep:
         self.reconcile_since: Optional[int] = None
         self.reconcile_timed_out = False
         self.reconcile_errors: list = []
+        self.contained = False
         self.fresh, self.kept = 0, None
         self.provisioned = self.store.exists("anchor.json")
         self.lost = []
@@ -479,6 +481,12 @@ class Pep:
                     self.reconcile_errors = list(errors[-32:])
             except (Refused, KeyError, TypeError):
                 pass
+        if self.store.exists("contained.json"):
+            try:
+                self.store.read("contained.json", _CONTAINED)
+                self.contained = True
+            except Refused:
+                self.contained = True
         self.kept = self._read_fresh()
 
     def _check_setting(self) -> None:
@@ -585,7 +593,8 @@ class Pep:
         if owed[0] != "beat":
             self._settle(owed)
         elif self.fallback_decides():               # FB3: a start with nothing committed goes to its fallback policy
-            self._record("fallback", FLOOR_LOST if self.locked else "dist:fallback")
+            start_cause = FLOOR_LOST if self.locked else (RECONCILE_TIMEOUT if self.contained else "dist:fallback")
+            self._record("fallback", start_cause)
 
     def _running_of(self, doc: Optional[dict]) -> Optional[Release]:
         """C7: the release the intent record says the runtime ran. Its blobs are read when they still are, and it is
@@ -647,6 +656,8 @@ class Pep:
             return "locked"
         if self.reconciling is not None:
             return "reconciling"
+        if self.contained:
+            return "contained"
         return "active" if self.active is not None and self.trust.readable else "no-policy"
 
     def refusal(self) -> Optional[str]:
@@ -1562,6 +1573,9 @@ class Pep:
                                                   "envelopes": sorted(release.envelope_ids), "result": event})
         self.store.write("active.json", _ACTIVE, {"release": release.document(),
                                                  "previous": previous.document() if previous else None})
+        if op == "commit" and self.contained:
+            self.store.remove("contained.json")
+            self.contained = False
         self._end_ring(release)
         self.active, self.previous, self.held, self.retry_runtime = release, previous, False, False
         if self.adapter.kind == "agent":                             # FB9: kept with the install record
@@ -1759,6 +1773,34 @@ class Pep:
         state["owed"], state["cause"] = self._lapse_event(), cause
         self._keep_blobs()
 
+    def _speak_reset_failed(self) -> Optional[bytes]:
+        """Emit an unable action floor notice when a reconcile reset fails so the controller and local log hear it."""
+        held_floor = self.floor_set()
+        meta = next(iter(held_floor.envelopes.values())).meta if held_floor and held_floor.envelopes else {}
+        rule_keys = (floors.floor_rules(self.adapter.kind, next(iter(held_floor.bodies)),
+                                        next(iter(held_floor.bodies.values())))
+                     if held_floor and held_floor.bodies else ())
+        first_rule = rule_keys[0] if rule_keys else "floor"
+        before = len(self.outbox)
+        self._record_floor_unable(first_rule, floors.UNABLE_RUNTIME_MISMATCH,
+                                  floors.rule_purpose(meta, first_rule), emit_record=True, force_record=True)
+        return self.outbox[-1] if len(self.outbox) > before else None
+
+    def _enter_contained(self) -> bytes:
+        """Persist contained state, emit the timeout transition record under status 4, and clean up reconciling state."""
+        previous_reconciling = self.reconciling
+        self.store.write("contained.json", _CONTAINED, {"cause": RECONCILE_TIMEOUT, "since": self.time()})
+        self.contained = True
+        self.reconciling = None
+        try:
+            record = self._record(self._lapse_event(), RECONCILE_TIMEOUT)
+        except Exception:
+            self.reconciling = previous_reconciling
+            self.contained = False
+            raise
+        self._cleanup()
+        return record
+
     def _handle_reconcile_timeout(self) -> Optional[bytes]:
         """Lapse any held release at the reconcile deadline and run the target kind's runtime reset."""
         state = self.reconciling
@@ -1785,9 +1827,8 @@ class Pep:
         except Exception as reset_error:  # noqa: BLE001 - a failed reset retries on each subsequent tick
             self._record_reconcile_error(reset_error)
             self._save_reconcile()
-            return None
-        self._note_withdrawn()
-        return self._leave()
+            return self._speak_reset_failed()
+        return self._enter_contained()
 
     def _try(self) -> Optional[bytes]:
         """C9: one try. The tests of C10, the withdrawal again when it has not worked, then the held release run.
@@ -2041,7 +2082,7 @@ class Pep:
         })
 
     def _record_floor_unable(self, rule: str, reason: str, purpose: Optional[str], *,
-                             emit_record: bool = True) -> dict:
+                             emit_record: bool = True, force_record: bool = False) -> dict:
         """Count an unable action floor rule, write the local audit entry and warning, and send one floor-unable
         state record per heartbeat interval per rule."""
         from prismpath.kernel import causes as cause_registry
@@ -2066,7 +2107,7 @@ class Pep:
         if emit_record:
             now = self.time()
             last = self.floor_unable_sent.get(rule)
-            if last is None or now - last >= self.heartbeat_interval:
+            if force_record or last is None or now - last >= self.heartbeat_interval:
                 self.floor_unable_sent[rule] = now
                 self._record("floor-unable", floors.UNABLE)
         return detail
@@ -2193,6 +2234,8 @@ class Pep:
             return self._refuse("dist:floor-lost")
         if self.reconciling is not None:
             return self._refuse(RECONCILING)
+        if self.contained:
+            return self._refuse(RECONCILE_TIMEOUT)
         bounds = self._bounds_refusal()
         if bounds is not None:
             return self._refuse(bounds)                                # IS3, IS10
@@ -2354,9 +2397,10 @@ class Pep:
         self.exposed = []
         if self.stream and self.floor.seq > 0:
             self.installed.mark_stream(self.stream)                 # L2: a stream committed on before the mark was kept
-        for name in ("active.json", "staged.json", "pending.json", "fresh.json", "reconcile.json"):
+        for name in ("active.json", "staged.json", "pending.json", "fresh.json", "reconcile.json", "contained.json"):
             self.store.remove(name)
         self.reconcile_since, self.reconcile_timed_out, self.reconcile_errors = None, False, []
+        self.contained = False
         self.trust = save_trust(self.store, replace(store, path=os.path.join(self.dir, TRUST_FILE)))
         self.store.write("floor.json", _FLOOR, {"stream": read.stream, "seq": 0, "ids": []})
         self.store.write("counter.json", _COUNTER, {"counter": self.counter})

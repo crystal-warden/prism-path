@@ -673,4 +673,262 @@ def test_shorter_reconcile_deadline_applied_while_reconciling_takes_effect_at_on
     # Elapsed is 40s >= 30s, so the next tick lapses and resets immediately.
     outcome = state_record.read(pep.tick(), key.public_raw)
     assert outcome.event == "lapsed" and outcome.cause == RECONCILE_TIMEOUT
+    assert outcome.state == "contained" and (outcome.status & 0x0F) == 4
+
+
+def test_failed_reset_retries_each_tick_stays_fail_closed_and_names_running_release(tmp_path):
+    """When reset fails at the deadline, each tick emits an unable notice, stays fail closed, and names the running release until reset succeeds."""
+    from prismpath.distribution.pep import Pep, RECONCILE_TIMEOUT
+
+    key = _dist.instance_key("retry-reset")
+    clock = _dist.Clock()
+    state_dir = tmp_path / "retry_reset"
+    attempts = {"count": 0, "fail_until": 2}
+
+    def flaky_restart(old_host, held_floor, fallback_release, cause):
+        attempts["count"] += 1
+        if attempts["count"] <= attempts["fail_until"]:
+            raise RuntimeError(f"reset failure {attempts['count']}")
+        return old_host
+
+    anchor_src = _table_host(tmp_path, "retry_src", key=key)
+    adapter = FailingHostAdapter.build(state_dir, key, restart_runtime=flaky_restart)
+    pep = Pep(str(state_dir), adapter, key, clock)
+    pep.confirm(pep.provision(anchor_src.anchor()))
+    pep.drain()
+
+    for sealed, body in _ceiling_pairs(anchor_src, 1, RELEASE_TABLE, FLOOR_TABLE, FALLBACK_TABLE):
+        pep.stage(sealed, body)
+    for sealed, body in _floor_pairs(anchor_src, 1, reconcile=60, widens=True):
+        pep.stage(sealed, body)
+    pep.drain()
+
+    rel1_id = env.release_id([("policy.ppt", canon.sha256_hex(RELEASE_TABLE))])
+    widening_doc = canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-widening/1", "from": []})
+    pep.stage(_dist.seal("trust.widening", widening_doc, stream=STREAM, seq=1, targets=["host"],
+                         not_before=NOT_BEFORE, expires=0, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=rel1_id, widens=True), widening_doc)
+    pep.stage(_dist.seal("policy.ppt", RELEASE_TABLE, stream=STREAM, seq=1, targets=["host"],
+                         not_before=NOT_BEFORE, expires=_dist.EXPIRES, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=rel1_id, widens=True, meta=GEN.image_meta(RELEASE_TABLE)), RELEASE_TABLE)
+    assert state_record.read(pep.commit(STREAM, 1, canon.sha256_hex(RELEASE_TABLE)), key.public_raw).event == "committed"
+
+    adapter.fail_activate = True
+    adapter.fail_deactivate = True
+    rel2_id = env.release_id([("policy.ppt", canon.sha256_hex(FALLBACK_TABLE))])
+    pep.stage(_dist.seal("trust.widening", widening_doc, stream=STREAM, seq=2, targets=["host"],
+                         not_before=NOT_BEFORE, expires=0, policy_sha256=canon.sha256_hex(FALLBACK_TABLE),
+                         release=rel2_id, replaces=canon.sha256_hex(RELEASE_TABLE), widens=True), widening_doc)
+    pep.stage(_dist.seal("policy.ppt", FALLBACK_TABLE, stream=STREAM, seq=2, targets=["host"],
+                         not_before=NOT_BEFORE, expires=_dist.EXPIRES, policy_sha256=canon.sha256_hex(FALLBACK_TABLE),
+                         release=rel2_id, replaces=canon.sha256_hex(RELEASE_TABLE), widens=True,
+                         meta=GEN.image_meta(FALLBACK_TABLE)), FALLBACK_TABLE)
+    assert state_record.read(pep.commit(STREAM, 2, canon.sha256_hex(FALLBACK_TABLE)), key.public_raw).event == "reconciling"
+
+    # Tick 1 at deadline: reset fails -> AF13 floor-unable notice, status 3, running release 1 still named, fail closed.
+    clock.now += 60
+    first_notice = state_record.read(pep.tick(), key.public_raw)
+    assert first_notice.event == "floor-unable" and first_notice.cause == floor.UNABLE
+    assert first_notice.state == "reconciling" and (first_notice.status & 0x0F) == 3
+    assert first_notice.reconciling is not None and first_notice.reconciling.running_seq == 1
+    assert first_notice.reconciling.running_release == state_record.prefix(rel1_id)
+    assert first_notice.install is not None and first_notice.install.unable == 1
+    called = []
+    decision = pep.decide(lambda: called.append(True))
+    assert decision["decision"] is None and decision["cause"] == "dist:reconciling" and called == []
+
+    # Tick 2: reset fails again -> second AF13 notice, still status 3 naming release 1.
+    clock.now += 60
+    second_notice = state_record.read(pep.tick(), key.public_raw)
+    assert second_notice.event == "floor-unable" and second_notice.cause == floor.UNABLE
+    assert second_notice.state == "reconciling"
+    assert second_notice.reconciling is not None and second_notice.reconciling.running_seq == 1
+    assert second_notice.install is not None and second_notice.install.unable == 2
+
+    # Tick 3: reset succeeds -> contained, status 4, no reconciling entry, cause reconcile timeout.
+    clock.now += 60
+    contained = state_record.read(pep.tick(), key.public_raw)
+    assert contained.event == "lapsed" and contained.cause == RECONCILE_TIMEOUT
+    assert contained.state == "contained" and (contained.status & 0x0F) == 4
+    assert contained.reconciling is None and pep.active is None
+
+
+def test_contained_decides_by_fallback_and_survives_restart(tmp_path):
+    """A contained enforcement point holds no release, decides by fallback when held, refuses without fallback, and stays contained across restarts."""
+    from prismpath.distribution.pep import Pep, RECONCILE_TIMEOUT
+
+    key = _dist.instance_key("contained-fb")
+    clock = _dist.Clock()
+    state_dir = tmp_path / "contained_fb"
+    anchor_src = _table_host(tmp_path, "contained_fb_src", key=key)
+
+    def open_pep(fail_deactivate: bool = False):
+        adapter = FailingHostAdapter.build(state_dir, key, fail_deactivate=fail_deactivate)
+        return Pep(str(state_dir), adapter, key, clock)
+
+    pep = open_pep()
+    pep.confirm(pep.provision(anchor_src.anchor()))
+    pep.drain()
+    for sealed, body in _ceiling_pairs(anchor_src, 1, RELEASE_TABLE, FLOOR_TABLE, FALLBACK_TABLE):
+        pep.stage(sealed, body)
+    for sealed, body in _floor_pairs(anchor_src, 1, reconcile=30, widens=True):
+        pep.stage(sealed, body)
+    for sealed, body in anchor_src.install_set(FALLBACK, {"policy.ppt": FALLBACK_TABLE}, 1, widens=True):
+        pep.stage(sealed, body)
+    pep.drain()
+
+    rel_id = env.release_id([("policy.ppt", canon.sha256_hex(RELEASE_TABLE))])
+    widening_doc = canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-widening/1", "from": []})
+    pep.stage(_dist.seal("trust.widening", widening_doc, stream=STREAM, seq=1, targets=["host"],
+                         not_before=NOT_BEFORE, expires=0, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=rel_id, widens=True), widening_doc)
+    pep.stage(_dist.seal("policy.ppt", RELEASE_TABLE, stream=STREAM, seq=1, targets=["host"],
+                         not_before=NOT_BEFORE, expires=_dist.EXPIRES, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=rel_id, widens=True, meta=GEN.image_meta(RELEASE_TABLE)), RELEASE_TABLE)
+    assert state_record.read(pep.commit(STREAM, 1, canon.sha256_hex(RELEASE_TABLE)), key.public_raw).event == "committed"
+
+    pep.adapter.fail_activate = True
+    pep.adapter.fail_deactivate = True
+    assert state_record.read(pep.lapse("dist:expired"), key.public_raw).event == "reconciling"
+    clock.now += 30
+    entered = state_record.read(pep.tick(), key.public_raw)
+    assert entered.event == "fallback" and entered.cause == RECONCILE_TIMEOUT
+    assert entered.state == "contained" and entered.status == (4 | state_record.FALLBACK_BIT)
+    assert entered.fallback is True and entered.active_policy == b"\x00" * 16 and entered.active_seq == 0
+
+    decided = pep.decide(lambda: "fallback-decision")
+    assert decided["decision"] == "fallback-decision" and decided["basis"] == "fallback"
+    assert decided["policy_sha256"] == canon.sha256_hex(FALLBACK_TABLE)
+
+    # Restart preserves contained (status 4) and fallback decision.
+    restarted = open_pep(fail_deactivate=False)
+    assert restarted.state() == "contained" and restarted.active is None
+    beat = state_record.read(restarted.record("beat"), key.public_raw)
+    assert beat.state == "contained" and (beat.status & 0x0F) == 4 and beat.fallback is True
+    after_restart = restarted.decide(lambda: "fallback-after-restart")
+    assert after_restart["decision"] == "fallback-after-restart" and after_restart["basis"] == "fallback"
+
+    # Without a fallback policy, contained refuses decisions fail closed.
+    no_fb_key = _dist.instance_key("contained-nofb")
+    no_fb_dir = tmp_path / "contained_nofb"
+    no_fb_src = _table_host(tmp_path, "contained_nofb_src", key=no_fb_key)
+    no_fb_adapter = FailingHostAdapter.build(no_fb_dir, no_fb_key)
+    no_fb_pep = Pep(str(no_fb_dir), no_fb_adapter, no_fb_key, clock)
+    no_fb_pep.confirm(no_fb_pep.provision(no_fb_src.anchor()))
+    for sealed, body in _ceiling_pairs(no_fb_src, 1, RELEASE_TABLE, FLOOR_TABLE):
+        no_fb_pep.stage(sealed, body)
+    for sealed, body in _floor_pairs(no_fb_src, 1, reconcile=30, widens=True):
+        no_fb_pep.stage(sealed, body)
+    no_fb_pep.stage(_dist.seal("trust.widening", widening_doc, stream=STREAM, seq=1, targets=["host"],
+                               not_before=NOT_BEFORE, expires=0, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                               release=rel_id, widens=True), widening_doc)
+    no_fb_pep.stage(_dist.seal("policy.ppt", RELEASE_TABLE, stream=STREAM, seq=1, targets=["host"],
+                               not_before=NOT_BEFORE, expires=_dist.EXPIRES, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                               release=rel_id, widens=True, meta=GEN.image_meta(RELEASE_TABLE)), RELEASE_TABLE)
+    no_fb_pep.commit(STREAM, 1, canon.sha256_hex(RELEASE_TABLE))
+    no_fb_adapter.fail_deactivate = True
+    no_fb_pep.lapse("dist:expired")
+    clock.now += 30
+    lapsed = state_record.read(no_fb_pep.tick(), no_fb_key.public_raw)
+    assert lapsed.event == "lapsed" and lapsed.state == "contained" and lapsed.status == 4 and lapsed.fallback is False
+    invoked = []
+    refused = no_fb_pep.decide(lambda: invoked.append(True))
+    assert refused["decision"] is None and refused["cause"] == "dist:policy-lapsed" and invoked == []
+
+
+def test_contained_leaves_only_by_widened_commit_from_empty_or_provisioning(tmp_path):
+    """Contained refuses rollback and non-widened or non-empty-from commits, and leaves only by a commit widened from empty or by provisioning."""
+    from prismpath.distribution.pep import Pep, RECONCILE_TIMEOUT
+
+    def make_contained(label: str):
+        key = _dist.instance_key(label)
+        clock = _dist.Clock()
+        state_dir = tmp_path / label
+        anchor_src = _table_host(tmp_path, f"{label}_src", key=key)
+        adapter = FailingHostAdapter.build(state_dir, key)
+        pep = Pep(str(state_dir), adapter, key, clock)
+        pep.confirm(pep.provision(anchor_src.anchor()))
+        for sealed, body in _ceiling_pairs(anchor_src, 1, RELEASE_TABLE, FLOOR_TABLE, FALLBACK_TABLE):
+            pep.stage(sealed, body)
+        for sealed, body in _floor_pairs(anchor_src, 1, reconcile=30, widens=True):
+            pep.stage(sealed, body)
+        rel1_id = env.release_id([("policy.ppt", canon.sha256_hex(RELEASE_TABLE))])
+        widening_empty = canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-widening/1", "from": []})
+        pep.stage(_dist.seal("trust.widening", widening_empty, stream=STREAM, seq=1, targets=["host"],
+                             not_before=NOT_BEFORE, expires=0, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                             release=rel1_id, widens=True), widening_empty)
+        pep.stage(_dist.seal("policy.ppt", RELEASE_TABLE, stream=STREAM, seq=1, targets=["host"],
+                             not_before=NOT_BEFORE, expires=_dist.EXPIRES, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                             release=rel1_id, widens=True, meta=GEN.image_meta(RELEASE_TABLE)), RELEASE_TABLE)
+        assert state_record.read(pep.commit(STREAM, 1, canon.sha256_hex(RELEASE_TABLE)), key.public_raw).event == "committed"
+
+        # Commit seq 2 so `previous` is populated, then fail seq 3 to enter reconciling and time out into contained.
+        rel2_id = env.release_id([("policy.ppt", canon.sha256_hex(FALLBACK_TABLE))])
+        pep.stage(_dist.seal("trust.widening", widening_empty, stream=STREAM, seq=2, targets=["host"],
+                             not_before=NOT_BEFORE, expires=0, policy_sha256=canon.sha256_hex(FALLBACK_TABLE),
+                             release=rel2_id, replaces=canon.sha256_hex(RELEASE_TABLE), widens=True), widening_empty)
+        pep.stage(_dist.seal("policy.ppt", FALLBACK_TABLE, stream=STREAM, seq=2, targets=["host"],
+                             not_before=NOT_BEFORE, expires=_dist.EXPIRES, policy_sha256=canon.sha256_hex(FALLBACK_TABLE),
+                             release=rel2_id, replaces=canon.sha256_hex(RELEASE_TABLE), widens=True,
+                             meta=GEN.image_meta(FALLBACK_TABLE)), FALLBACK_TABLE)
+        assert state_record.read(pep.commit(STREAM, 2, canon.sha256_hex(FALLBACK_TABLE)), key.public_raw).event == "committed"
+
+        adapter.fail_deactivate = True
+        assert state_record.read(pep.lapse("dist:expired"), key.public_raw).event == "reconciling"
+        clock.now += 30
+        entered = state_record.read(pep.tick(), key.public_raw)
+        assert entered.state == "contained" and entered.cause == RECONCILE_TIMEOUT
+        adapter.fail_deactivate = False
+        return pep, key, anchor_src
+
+    pep, key, _anchor_src = make_contained("exit_commit")
+
+    # Rollback is refused while contained.
+    rolled = state_record.read(pep.rollback(), key.public_raw)
+    assert rolled.event == "refused" and rolled.cause == RECONCILE_TIMEOUT and pep.state() == "contained"
+
+    # A release with widens=False is refused.
+    rel_id = env.release_id([("policy.ppt", canon.sha256_hex(RELEASE_TABLE))])
+    unwidened = state_record.read(pep.stage(_dist.seal(
+        "policy.ppt", RELEASE_TABLE, stream=STREAM, seq=3, targets=["host"],
+        not_before=NOT_BEFORE, expires=_dist.EXPIRES, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+        release=rel_id, replaces=canon.sha256_hex(FALLBACK_TABLE), widens=False,
+        meta=GEN.image_meta(RELEASE_TABLE)), RELEASE_TABLE), key.public_raw)
+    assert unwidened.event == "refused" and unwidened.cause == "dist:widening-unsigned" and pep.state() == "contained"
+
+    # A release with widens=True and a widening statement whose `from` is non-empty is refused.
+    widening_non_empty = canon.canon2_bytes({
+        canon.ENCODING_KEY: canon.CANON2,
+        "format": "prismpath.dist-widening/1",
+        "from": [canon.sha256_hex(FALLBACK_TABLE)],
+    })
+    pep.stage(_dist.seal("trust.widening", widening_non_empty, stream=STREAM, seq=4, targets=["host"],
+                         not_before=NOT_BEFORE, expires=0, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=rel_id, widens=True), widening_non_empty)
+    non_empty_stage = state_record.read(pep.stage(_dist.seal(
+        "policy.ppt", RELEASE_TABLE, stream=STREAM, seq=4, targets=["host"],
+        not_before=NOT_BEFORE, expires=_dist.EXPIRES, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+        release=rel_id, widens=True, meta=GEN.image_meta(RELEASE_TABLE)), RELEASE_TABLE), key.public_raw)
+    assert non_empty_stage.event == "refused" and non_empty_stage.cause == "dist:widening-unsigned"
+    assert pep.state() == "contained"
+
+    # A release with widens=True and a widening statement whose `from` is empty commits and leaves contained.
+    widening_empty = canon.canon2_bytes({
+        canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-widening/1", "from": []})
+    pep.stage(_dist.seal("trust.widening", widening_empty, stream=STREAM, seq=5, targets=["host"],
+                         not_before=NOT_BEFORE, expires=0, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=rel_id, widens=True), widening_empty)
+    pep.stage(_dist.seal("policy.ppt", RELEASE_TABLE, stream=STREAM, seq=5, targets=["host"],
+                         not_before=NOT_BEFORE, expires=_dist.EXPIRES, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=rel_id, widens=True, meta=GEN.image_meta(RELEASE_TABLE)), RELEASE_TABLE)
+    committed = state_record.read(pep.commit(STREAM, 5, canon.sha256_hex(RELEASE_TABLE)), key.public_raw)
+    assert committed.event == "committed" and committed.state == "active" and (committed.status & 0x0F) == 1
+    assert pep.state() == "active"
+
+    # Way 2 out of contained: provisioning.
+    pep_prov, key_prov, prov_src = make_contained("exit_provision")
+    provisioned = state_record.read(pep_prov.confirm(pep_prov.provision(prov_src.anchor())), key_prov.public_raw)
+    assert provisioned.event == "provisioned" and provisioned.state == "no-policy" and (provisioned.status & 0x0F) == 0
+    assert pep_prov.state() == "no-policy"
+
 
