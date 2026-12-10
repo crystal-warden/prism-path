@@ -47,6 +47,47 @@ CompileChecks = Callable[[bytes, Mapping[str, Sequence[str]]], List[Tuple[Any, s
 Derive = Callable[[Any], Mapping[str, bytes]]      # a verified `policy_manifest.Release` -> {artifact: body}
 
 
+RuleProblem = Callable[[Mapping[str, Any], Sequence[Sequence[str]]], Optional[str]]
+
+
+@dataclass(frozen=True)
+class ActionFloorForm:
+    """What a kind says of its action floor (spec-policy-distribution.md, section 21.2), so the floor machine
+    (`prismpath.distribution.floor`) holds no branch on a kind's name. A kind with no form here has no action floor
+    that escalates, no action field and no layout. `escalates` is true for a kind whose policy form escalates
+    (AF2, OP1) and `action_field` is the field of the reading each deciding rule tests for equality (AF9), None for
+    a kind that reads registers. `rule_problem(equal, tested)` answers why one deciding rule is not narrow beyond
+    the equality of its action field, or None, from the equalities of the whole rule and the fields each conjunct
+    tests. `registers` is true for a kind whose request is register bytes and whose policy is a `policy.ppt` table,
+    `layout_required` for one whose floor needs the layout document to be read (AF10), and `layout_command` for one
+    whose action field is the layout's command field and whose independent fields are taken from the request
+    (AF10). `core_artifact` names the artifact that holds a core image inside a table, with `core_of` giving the
+    image and `table_image` the compiled table of it. `own_artifacts` are the artifacts only this kind's floor
+    holds. `forbids_rate` is true for a kind whose floor carries no `rate` (AF8). `warns_locally` is true for a kind whose unable rule is also written to the local system log.
+    `classified_by` names the artifact that classifies the request's path into the action field. `egress_artifact`
+    names the artifact of hosts a request that names a host is answered from, and `egress_action` the value of the
+    action field that may reach only a host of it (AF9). `protects_zones` is true for a kind whose floor rules
+    guard protected zones (AF1). `value_when_absent` maps each reading field a request from an older client may
+    lack to the restrictive value it reads at when the policy declares it."""
+    escalates: bool = False
+    action_field: Optional[str] = None
+    rule_problem: Optional[RuleProblem] = None
+    registers: bool = False
+    layout_required: bool = False
+    layout_command: bool = False
+    core_artifact: Optional[str] = None
+    core_of: Optional[Callable[[bytes], bytes]] = None
+    table_image: Optional[Callable[[bytes], bytes]] = None
+    own_artifacts: FrozenSet[str] = frozenset()
+    forbids_rate: bool = False
+    warns_locally: bool = False
+    classified_by: Optional[str] = None
+    egress_artifact: Optional[str] = None
+    egress_action: Optional[str] = None
+    protects_zones: bool = False
+    value_when_absent: Mapping[str, str] = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class TargetKind:
     """One target kind as it registers itself. `name` is on the closed list of the format (E8) and `row` is its
@@ -59,7 +100,14 @@ class TargetKind:
     bodies of the kind's release from a verified `policy_manifest.Release`, by artifact, or raises `kinds.Refused`;
     `manifest_inputs` maps each side file key of the manifest it reads to the artifact the file's bytes are, and
     `manifest_values` each value key it carries to the value it carries it at (a key at another value is not carried,
-    and the sealing tool refuses it rather than seal a release that drops it)."""
+    and the sealing tool refuses it rather than seal a release that drops it). `floor` is the kind's action floor form
+    (`ActionFloorForm`). `change_statements` is true for a kind whose floor and fallback tables are changed by an
+    install change statement (IS14, IS15), `keeps_zones` for a kind whose install record keeps the protected zone
+    names of its releases (FB9), `needs_qualification` for a kind whose stream needs the qualification envelope its
+    PEPs admit images under (V11), `takes_grants` for a kind that reads a grant the gateway owner signs (GR2),
+    `slow_link` for a kind whose PEPs the controller stages and commits over a slow
+    link, so it waits longer, and `routed_by` names the artifact whose route classes the kind's ceiling is read
+    against (9.4)."""
     name: str
     row: Any
     readers: Mapping[str, Reader] = field(default_factory=dict)
@@ -72,6 +120,13 @@ class TargetKind:
     derive: Optional[Derive] = None
     manifest_inputs: Mapping[str, str] = field(default_factory=dict)
     manifest_values: Mapping[str, Any] = field(default_factory=dict)
+    floor: ActionFloorForm = field(default_factory=ActionFloorForm)
+    change_statements: bool = False
+    keeps_zones: bool = False
+    needs_qualification: bool = False
+    takes_grants: bool = False
+    slow_link: bool = False
+    routed_by: Optional[str] = None
 
 
 class Adapter:

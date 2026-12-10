@@ -985,6 +985,7 @@ prismpath/tests/test_intoto_bundle.py
 prismpath/tests/test_kappa.py
 prismpath/tests/test_kernel_decision.py
 prismpath/tests/test_kernel_hygiene.py
+prismpath/tests/test_kind_floor_form.py
 prismpath/tests/test_kinds_registry.py
 prismpath/tests/test_landlock_backend.py
 prismpath/tests/test_langgraph_import.py
@@ -1107,6 +1108,8 @@ prismpath/workers/scheduler.py
 tools/README.md
 tools/__init__.py
 tools/acceptance.sh
+tools/arch_baseline_file.py
+tools/arch_kind_names.py
 tools/check_boundary.py
 tools/check_compatibility.py
 tools/end_to_end.py

@@ -600,6 +600,18 @@
     ]
   ],
   "_adapter_pairs_note": "An adapter file imports its own package and no other adapter package, except a pair listed here. A package is the first path component under prismpath/.",
+  "kind_name_table": "distribution/kinds.py",
+  "kind_name_scope": [
+    "distribution/controller.py",
+    "distribution/controller_install.py",
+    "distribution/floor.py",
+    "distribution/heartbeat.py",
+    "distribution/install.py",
+    "distribution/pep.py",
+    "distribution/verify.py",
+    "distribution/widening.py"
+  ],
+  "_kind_name_note": "A target kind name (the TARGET_KINDS list of kind_name_table) written as a string literal in one of these files is a line of the baseline. They are the generic enforcement point machinery, so knowledge of one kind belongs in that kind's row of the table (the attributes of its TargetKind), never in a branch here. The table module, the kinds' own modules (adapters, dist_kind), the CLI, the exporters and the tests are not in the scope, since each names kinds as its subject.",
   "baseline": "tools/arch_baseline.json",
   "frozen_paths": "tools/frozen_paths.txt"
 }

@@ -48,7 +48,7 @@ from prismpath.distribution.kinds import Refused
 from prismpath.onion import home as onion_home
 from prismpath.onion.home import (SPOOL, SPOOL_KEEP, committed_until, is_distributed, note,  # noqa: F401
                                   take_readings)
-from prismpath.ports.target import CANNOT_DECIDE, LARGER, NOT_LARGER, Adapter, TargetKind
+from prismpath.ports.target import CANNOT_DECIDE, LARGER, NOT_LARGER, ActionFloorForm, Adapter, TargetKind
 
 DERIVED_MISMATCH = "dist:derived-mismatch"
 
@@ -498,9 +498,33 @@ def derive(release) -> Dict[str, bytes]:
     return bodies
 
 
+FILE_CHANGING_TOOLS = frozenset({"write_file", "delete_path", "git"})   # AF9: the tools that change files
+
+
+def floor_rule_problem(equal: Mapping[str, Any], tested: Sequence[Sequence[str]]) -> Optional[str]:
+    """AF9 for an `agent` floor rule whose `tool` is tested for equality: why it is not narrow, or None. `equal` holds
+    the equality each conjunct of the whole rule tests and `tested` the fields each conjunct tests."""
+    value = equal["tool"]
+    if value == "unknown":
+        return "a floor never allows the tool `unknown`"
+    command = equal.get("command_class")
+    if value == "run_command" and (command is None or command == "unknown"):
+        return "`run_command` needs an equality test of `command_class` against a value other than `unknown`"
+    if value in FILE_CHANGING_TOOLS or (value == "run_command" and command in ("mutating", "git")):
+        scope = equal.get("path_scope")
+        if scope is None or scope == "unknown":
+            return f"`{value}` needs an equality test of `path_scope` against a value other than `unknown`"
+        if not any("path_control" in fields for fields in tested):
+            return f"`{value}` needs a test of `path_control`"
+    return None
+
+
+FLOOR_FORM = ActionFloorForm(escalates=True, action_field="tool", rule_problem=floor_rule_problem,
+                             egress_artifact="egress.hosts", egress_action="connect", protects_zones=True,
+                             value_when_absent={"zone_contract": "unknown", "zone_hold": "linked"})
 KIND = TargetKind(name="agent", row=ROW, readers={"egress.hosts": read_hosts},
                   comparators={"egress.hosts": compare_hosts, "agent.zones": compare_zones},
                   domain=reading_domain, policy=policy, domain_document=domain_document,
                   compile_checks=compile_checks, derive=derive, manifest_inputs=MANIFEST_INPUTS,
-                  manifest_values=MANIFEST_VALUES)
+                  manifest_values=MANIFEST_VALUES, floor=FLOOR_FORM, keeps_zones=True)
 kinds.register(KIND)

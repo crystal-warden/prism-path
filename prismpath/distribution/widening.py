@@ -45,6 +45,8 @@ from prismpath.kernel import canon2
 from prismpath.distribution.adapters import CANNOT_DECIDE, LARGER, NOT_LARGER
 from prismpath.distribution.kinds import Refused
 
+ROUTES = "gateway.routes"                           # the artifact whose classes a routed kind's ceiling is read against (9.4)
+
 UNSIGNED = "dist:widening-unsigned"
 RANK = {"refuse": 0, "escalate": 1, "allow": 2}
 
@@ -70,6 +72,15 @@ def compare_policies(active: bytes, staged: bytes) -> str:
     return answer
 
 
+def _routed_kind() -> str:
+    """The name of the kind whose ceiling is read against the classes of a route table (9.4), the one that registered
+    the reader of the table. `Refused` when none is loaded, so no ceiling is compared against a guess."""
+    owner = kinds.owner_of(ROUTES)
+    if owner is None:
+        raise Refused(kinds.BAD_FORMAT, "no loaded kind reads a route table")
+    return owner
+
+
 def _compare_policies(active: bytes, staged: bytes) -> str:
     """W1 for `policy.core`: walk the finite reading domain once for both images, a class at a time, and find
     the first reading the staged policy treats more permissively. A combination the classifier never gives
@@ -83,7 +94,7 @@ def _compare_policies(active: bytes, staged: bytes) -> str:
     if active == staged:
         return NOT_LARGER
     try:
-        old, new = kinds.kind_policy("agent", active), kinds.kind_policy("agent", staged)
+        old, new = kinds.kind_policy(kinds.FALLBACK_DOMAIN_KIND, active), kinds.kind_policy(kinds.FALLBACK_DOMAIN_KIND, staged)
     except (Refused, ValueError):
         return CANNOT_DECIDE
     if old.doc["fields"] != new.doc["fields"]:
@@ -107,27 +118,29 @@ def compare_gateway_policies(active: bytes, staged: bytes, routes: bytes,
     from prismpath.kernel.decision import Policy, OutsideDomain
     from prismpath.kernel.domain import ReadingDomain
     try:
-        table = kinds.read("gateway.routes", routes)
+        table = kinds.read(ROUTES, routes)
         moved = frozenset() if staged_routes is None else uncovered_classes(
-            table, kinds.read("gateway.routes", staged_routes))
+            table, kinds.read(ROUTES, staged_routes))
     except (Refused, ValueError, KeyError, TypeError):
         return CANNOT_DECIDE
     if active == staged and not moved:
         return NOT_LARGER
     try:
         classes = tuple(sorted({name for _base, _prefix, name in table.entries} | {"other", "unknown"}))
-        categories = {**dict(kinds.reading_domain("gateway").categories), "path_class": classes}
+        routed = _routed_kind()
+        action_field = kinds.floor_form(routed).action_field
+        categories = {**dict(kinds.reading_domain(routed).categories), action_field: classes}
         docs = [canon2.loads(bytes(active)), canon2.loads(bytes(staged))]
         if any(docs[0]["fields"].get(name) != text for name, text in docs[1]["fields"].items()):
             return LARGER                              # 9.4, CL4: a field the ceiling does not define as it does
         for name in sorted(set(docs[0]["fields"]) - set(categories)):
             if str(docs[0]["fields"][name]).split()[:1] == ["category"]:
                 categories[name] = _named(docs, name)      # a workload field, whose classes are the owner's
-        reading_domain = ReadingDomain(name="gateway", categories=categories)
+        reading_domain = ReadingDomain(name=routed, categories=categories)
         old, new = Policy(bytes(active), reading_domain), Policy(bytes(staged), reading_domain)
     except (Refused, ValueError, KeyError, TypeError, OutsideDomain):
         return CANNOT_DECIDE
-    return _walk(old, new, reading_domain, ("path_class", moved, "other") if moved else None)
+    return _walk(old, new, reading_domain, (action_field, moved, "other") if moved else None)
 
 
 def uncovered_classes(ceiling, staged) -> frozenset:
@@ -172,7 +185,7 @@ def policy_witness(active: bytes, staged: bytes) -> Optional[dict]:
     if active == staged:
         return None
     try:
-        old, new = kinds.kind_policy("agent", active), kinds.kind_policy("agent", staged)
+        old, new = kinds.kind_policy(kinds.FALLBACK_DOMAIN_KIND, active), kinds.kind_policy(kinds.FALLBACK_DOMAIN_KIND, staged)
     except (Refused, ValueError):
         return {"reason": "unreadable_policy"}
     if old.doc["fields"] != new.doc["fields"]:
@@ -190,27 +203,29 @@ def gateway_policy_witness(active: bytes, staged: bytes, routes: bytes,
     from prismpath.kernel.decision import Policy, OutsideDomain
     from prismpath.kernel.domain import ReadingDomain
     try:
-        table = kinds.read("gateway.routes", routes)
+        table = kinds.read(ROUTES, routes)
         moved = frozenset() if staged_routes is None else uncovered_classes(
-            table, kinds.read("gateway.routes", staged_routes))
+            table, kinds.read(ROUTES, staged_routes))
     except (Refused, ValueError, KeyError, TypeError):
         return {"reason": "unreadable_routes"}
     if active == staged and not moved:
         return None
     try:
         classes = tuple(sorted({name for _base, _prefix, name in table.entries} | {"other", "unknown"}))
-        categories = {**dict(kinds.reading_domain("gateway").categories), "path_class": classes}
+        routed = _routed_kind()
+        action_field = kinds.floor_form(routed).action_field
+        categories = {**dict(kinds.reading_domain(routed).categories), action_field: classes}
         docs = [canon2.loads(bytes(active)), canon2.loads(bytes(staged))]
         if any(docs[0]["fields"].get(name) != text for name, text in docs[1]["fields"].items()):
             return {"reason": "fields_differ"}
         for name in sorted(set(docs[0]["fields"]) - set(categories)):
             if str(docs[0]["fields"][name]).split()[:1] == ["category"]:
                 categories[name] = _named(docs, name)
-        reading_domain = ReadingDomain(name="gateway", categories=categories)
+        reading_domain = ReadingDomain(name=routed, categories=categories)
         old, new = Policy(bytes(active), reading_domain), Policy(bytes(staged), reading_domain)
     except (Refused, ValueError, KeyError, TypeError, OutsideDomain):
         return {"reason": "unreadable_policy"}
-    answer, witness = _walk_witness(old, new, reading_domain, ("path_class", moved, "other") if moved else None)
+    answer, witness = _walk_witness(old, new, reading_domain, (action_field, moved, "other") if moved else None)
     return witness if answer == LARGER else ({"reason": "cannot_decide"} if answer == CANNOT_DECIDE else None)
 
 

@@ -35,12 +35,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Sequence
 
 from prismpath.distribution import kinds
 from prismpath.distribution.kinds import BAD_FORMAT, Refused
 from prismpath.onion import home as onion_home
-from prismpath.ports.target import CANNOT_DECIDE, LARGER, NOT_LARGER, Adapter, TargetKind
+from prismpath.ports.target import CANNOT_DECIDE, LARGER, NOT_LARGER, ActionFloorForm, Adapter, TargetKind
 
 
 class GatewayHomeAdapter(Adapter):
@@ -447,6 +447,16 @@ def derive(release) -> Dict[str, bytes]:
     return bodies
 
 
+def floor_rule_problem(equal: Mapping[str, Any], _tested: Sequence[Sequence[str]]) -> Optional[str]:
+    """AF9 for a `gateway` floor rule whose `path_class` is tested for equality: it tests `path_class` and
+    `method_class` for equality, never `other` or `unknown`. None when it is narrow."""
+    if equal["path_class"] in ("other", "unknown") or equal.get("method_class") in (None, "other", "unknown"):
+        return "a gateway floor rule tests `path_class` and `method_class` for equality, never `other` or `unknown`"
+    return None
+
+
+FLOOR_FORM = ActionFloorForm(escalates=True, action_field="path_class", rule_problem=floor_rule_problem,
+                             classified_by="gateway.routes")
 KIND = TargetKind(name="gateway", row=ROW,
                   readers={"gateway.routes": read_routes, "identity.bundle": read_identity_bundle,
                            "identity.map": read_identity_map, "identity.enrollment": read_agent_enrollment,
@@ -456,5 +466,6 @@ KIND = TargetKind(name="gateway", row=ROW,
                                "identity.binding": compare_bindings},
                   domain=reading_domain, domain_document=domain_document, categories=categories,
                   compile_checks=compile_checks,
-                  derive=derive, manifest_inputs=MANIFEST_INPUTS)
+                  derive=derive, manifest_inputs=MANIFEST_INPUTS, floor=FLOOR_FORM, routed_by="gateway.routes",
+                  takes_grants=True)
 kinds.register(KIND)

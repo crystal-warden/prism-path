@@ -3,7 +3,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """The architecture guard: the Dictionary's enforceable contract, checked, plus the adapter scorecard.
 
-Eight things fail the build, each with the file, the line and what to do. The first four are the original contract.
+Nine things fail the build, each with the file, the line and what to do. The first four are the original contract.
   * a domain noun or an adapter import inside a CORE module (the hexagonal bright line, Signal 1);
   * a declared path that does not exist: a core module, an adapter's code or flow, an orchestration
     module, the console. A checker that skips a missing module is a checker that can be silenced by
@@ -23,6 +23,9 @@ Eight things fail the build, each with the file, the line and what to do. The fi
     through its names and the package's functions, reaches a journal append or another write, or steers an act no
     receipt follows (`decision_flows`, one numbered line per site). Each is one line of tools/arch_baseline.json. A
     line that is not there fails, and so does a line there that is gone (--shrink-baseline deletes, nothing adds);
+  * a target kind name written as a string literal in the generic enforcement point machinery, since every such
+    literal is knowledge of one kind that belongs in that kind's row of the kind table (`kind_names`, one numbered
+    line per site, tools/arch_kind_names.py);
   * on a branch named refactor-*, a path of tools/frozen_paths.txt that is modified, deleted or renamed against
     the merge base with main (G8).
 
@@ -41,6 +44,12 @@ import os
 import re
 import subprocess
 import sys
+
+try:                                              # run as a script (tools/ on the path) or imported as a package
+    import arch_baseline_file
+    import arch_kind_names
+except ImportError:
+    from tools import arch_baseline_file, arch_kind_names
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -264,7 +273,9 @@ ALLOWED = {
     "surface": {"kernel", "ports", "onion", "adapter", "surface"},
     "tooling": set(LAYER_RANK),
 }
-BASELINE_SECTIONS = ("import_direction", "private_use", "decides_outside_onion", "decision_flow")
+BASELINE_SECTIONS = arch_baseline_file.BASELINE_SECTIONS
+read_baseline, write_baseline = arch_baseline_file.read_baseline, arch_baseline_file.write_baseline
+compare_baseline = arch_baseline_file.compare_baseline
 
 
 def production_files(package_directory, exempt_directories):
@@ -1014,41 +1025,10 @@ def layer_findings(root, config):
         if layer not in ("onion", "tooling") and decides_outside_onion(tree):
             deciders.add(path)
     flows = decision_flow_lines(decision_flows(trees, resolver, table))
+    kind_lines, kind_problems = arch_kind_names.kind_name_sites(package_directory, config)
     return {"import_direction": sorted(imports), "private_use": sorted(private),
-            "decides_outside_onion": sorted(deciders), "decision_flow": flows}, problems
-
-
-def read_baseline(path):
-    if not os.path.exists(path):
-        return {section: [] for section in BASELINE_SECTIONS}
-    with open(path, encoding="utf-8") as handle:
-        data = json.load(handle)
-    return {section: list(data.get(section, [])) for section in BASELINE_SECTIONS}
-
-
-def write_baseline(path, sections):
-    """One line per entry, sorted, so two branches that delete different lines merge by line."""
-    doc = ("The ratchet. One line per offending import pair, per private use and per file that decides outside the onion. "
-           "A line that is not here fails tools/arch_guard.py, and so does a line here that no longer exists. "
-           "The file only loses lines. Delete them with python tools/arch_guard.py --shrink-baseline.")
-    lines = ["{", f'  "_doc": {json.dumps(doc)},']
-    for index, section in enumerate(BASELINE_SECTIONS):
-        entries = sorted(set(sections.get(section, [])))
-        lines.append(f'  "{section}": [' + ("]" if not entries else ""))
-        if entries:
-            lines += ["    " + json.dumps(entry) + ("," if position < len(entries) - 1 else "") for position, entry in enumerate(entries)]
-            lines.append("  ]")
-        lines[-1] += "," if index < len(BASELINE_SECTIONS) - 1 else ""
-    lines.append("}")
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write("\n".join(lines) + "\n")
-
-
-def compare_baseline(found, baseline):
-    """({section: new lines}, {section: stale lines})."""
-    new = {section: sorted(set(found[section]) - set(baseline[section])) for section in BASELINE_SECTIONS}
-    stale = {section: sorted(set(baseline[section]) - set(found[section])) for section in BASELINE_SECTIONS}
-    return new, stale
+            "decides_outside_onion": sorted(deciders), "decision_flow": flows,
+            "kind_names": sorted(kind_lines)}, problems + kind_problems
 
 
 FROZEN_BRANCH = re.compile(r"^refactor-")
