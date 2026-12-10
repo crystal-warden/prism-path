@@ -71,8 +71,11 @@ from prismpath.ports.information import Change, Evidence
 CACHE_FILE = "zones-cache.json"
 # the protected file sets read so far, by index, zone document and index version (`protected_files`); a decider lives for
 # a whole run and builds a point per call, so the set is read once per version of the index and not once per call
-_PROTECTED_FILES: Dict[Tuple[str, str, str], FrozenSet[str]] = {}
+_PROTECTED_FILES: Dict[Tuple[str, str, str], Tuple[FrozenSet[str], FrozenSet[str]]] = {}
 _PROTECTED_FILES_KEPT = 8
+# the dependency trees a lagging file is not looked for in (`lagging_files`), and how much of a file is read to test it
+LAG_SKIPPED = frozenset(("__pycache__", "node_modules", "venv", "site-packages", "target"))
+LAG_READ_LIMIT = 4 * 1024 * 1024
 _UNBOUND = object()              # no text was bound for the path
 DEFAULT_BUDGET_S = 0.1          # what one path may spend asking Context Cloud before it reads unknown
 WORKERS = min(16, os.cpu_count() or 4)     # lookups run side by side: each one is a process start
@@ -356,6 +359,37 @@ def index_digest(pairs: Iterable[Tuple[str, str]]) -> str:
 def _covered(name: str, protected: Sequence[str]) -> bool:
     """`name` is a protected name, or lies inside a protected module or class."""
     return any(name == p or name.startswith(p + ".") for p in protected)
+
+
+def _inside(files: Iterable[Any]) -> set:
+    """The normalized relative paths of `files` that stay below the project."""
+    inside = set()
+    for file in files:
+        if not isinstance(file, str) or not file or os.path.isabs(file):
+            continue
+        normal = os.path.normpath(file)
+        if normal not in (".", "..") and not normal.startswith("../"):
+            inside.add(normal)
+    return inside
+
+
+def could_define(path: str, rel: str, parts: frozenset, last_names: frozenset) -> bool:
+    """Whether the Python file at `path` (`rel` below the project) could define a protected name: a part of its path,
+    without `.py` and `__init__`, is a part of a protected name (it could be or lie inside a protected module), or its
+    text holds the last part of a protected name as a word (a def, a class or an assignment of that name). A file too
+    large or unreadable to test is taken to define one, so the test holds too much rather than too little."""
+    pieces = rel[:-3].split(os.sep) if rel.endswith(".py") else rel.split(os.sep)
+    if any(piece in parts for piece in pieces if piece != "__init__"):
+        return True
+    try:
+        with open(path, "rb") as handle:
+            text = handle.read(LAG_READ_LIMIT + 1)
+    except OSError:
+        return True
+    if len(text) > LAG_READ_LIMIT:
+        return True
+    words = set(re.findall(rb"[A-Za-z_][A-Za-z0-9_]*", text))
+    return any(name.encode("utf-8", "replace") in words for name in last_names)
 
 
 def _covering(name: str, protected: Sequence[str]) -> frozenset:
@@ -858,6 +892,56 @@ class ContextCloudZones:
         and of the zone document. It is (None, the reason) when the index or its program cannot be trusted (`why`) or
         the index cannot be read, so a caller holds nothing it cannot ground. A path the index names outside the
         project is left out, since nothing below the project can hold it."""
+        tables, why = self._index_tables()
+        return (tables[0], "") if tables is not None else (None, why)
+
+    def lagging_files(self) -> Tuple[Optional[FrozenSet[str]], str]:
+        """(the project relative paths of the Python files the index may not describe as they are now and that could
+        define a protected name, why they are not known). The index names the files that define protected code as they
+        were when it was built, so a file that came to define a protected name since would slip through
+        `protected_files`. A file lags when the index does not hold it, or when its status changed (its ctime, which a
+        program cannot set back) at or after the index was last written. A lagging file could define a protected name
+        when a part of its path is a part of a protected name, or when its text holds the last part of one as a word
+        (`could_define`), a cheap test that holds too much rather than too little. Directories whose names begin with a
+        dot and the dependency trees (`LAG_SKIPPED`) are not walked. Read on every call, since the disk changes between
+        calls."""
+        tables, why = self._index_tables()
+        if tables is None:
+            return None, why
+        indexed, index_time = tables[1], self._index_time()
+        parts = frozenset(part for name in self.protected for part in name.split(".") if part)
+        last_names = frozenset(name.rsplit(".", 1)[-1] for name in self.protected)
+        found = set()
+        for here, directories, files in os.walk(self.project):
+            directories[:] = [name for name in directories if not name.startswith(".") and name not in LAG_SKIPPED]
+            for name in files:
+                if not name.endswith(".py"):
+                    continue
+                path = os.path.join(here, name)
+                rel = os.path.relpath(path, self.project)
+                try:
+                    status = os.lstat(path)
+                except OSError:
+                    continue
+                if rel in indexed and status.st_ctime_ns < index_time:
+                    continue
+                if could_define(path, rel, parts, last_names):
+                    found.add(rel)
+        return frozenset(found), ""
+
+    def _index_time(self) -> int:
+        """When the index was last written: the latest modification time of the index and its -wal."""
+        times = []
+        for suffix in ("", "-wal"):
+            try:
+                times.append(os.stat(str(self.index) + suffix).st_mtime_ns)
+            except OSError:
+                continue
+        return max(times) if times else 0
+
+    def _index_tables(self) -> Tuple[Optional[Tuple[FrozenSet[str], FrozenSet[str]]], str]:
+        """((the files that define protected code, every file the index holds), why they are not known), read once per
+        version of the index and zone document."""
         if self.why:
             return None, self.why
         signature = self._index_signature()
@@ -867,16 +951,17 @@ class ContextCloudZones:
         if key in _PROTECTED_FILES:
             return _PROTECTED_FILES[key], ""
         try:
-            files = self._read_protected_files()
+            tables = self._read_index_tables()
         except sqlite3.Error as exc:
             return None, f"the index at {self.index} cannot be read ({type(exc).__name__})"
         if len(_PROTECTED_FILES) >= _PROTECTED_FILES_KEPT:
             _PROTECTED_FILES.clear()
-        _PROTECTED_FILES[key] = files
-        return files, ""
+        _PROTECTED_FILES[key] = tables
+        return tables, ""
 
-    def _read_protected_files(self) -> FrozenSet[str]:
-        """The files `protected_files` names, read from the index. Raises sqlite3.Error when it cannot be read."""
+    def _read_index_tables(self) -> Tuple[FrozenSet[str], FrozenSet[str]]:
+        """The files `protected_files` names and every file the index holds, read from the index, each below the
+        project. Raises sqlite3.Error when it cannot be read."""
         last_error: Optional[Exception] = None
         for immutable in (False, True):     # as `_index_rows`: a write protected index is read as immutable
             try:
@@ -894,14 +979,7 @@ class ContextCloudZones:
             raise last_error if last_error else sqlite3.Error("the index cannot be read")
         covered = {file for file, module in modules if isinstance(module, str) and _covered(module, self.protected)}
         covered |= {file for file, name in defined if isinstance(name, str) and _covered(name, self.protected)}
-        inside = set()
-        for file in covered:
-            if not isinstance(file, str) or not file or os.path.isabs(file):
-                continue
-            normal = os.path.normpath(file)
-            if normal != ".." and not normal.startswith("../") and normal != ".":
-                inside.add(normal)
-        return frozenset(inside)
+        return frozenset(_inside(covered)), frozenset(_inside(file for file, _module in modules))
 
     # --- the cache (a fact per file version, index version and zone file)
     def _cache_path(self) -> Path:
