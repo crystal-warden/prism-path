@@ -475,7 +475,7 @@ def test_deadline_lapse_runs_host_reset_with_floor_and_fallback(tmp_path):
 
 
 def test_agent_reset_kills_stuck_sessions_past_deadline(tmp_path):
-    """An agent enforcement point whose sandboxed session refuses normal termination kills it at the
+    """case_318: an agent enforcement point whose sandboxed session refuses normal termination kills it at the
     reconcile deadline."""
     from prismpath.agent import dist_kind as agent_dist
     from prismpath.distribution.pep import Pep, RECONCILE_TIMEOUT
