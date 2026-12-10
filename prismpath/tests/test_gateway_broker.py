@@ -496,6 +496,7 @@ def test_every_attach_and_refusal_is_a_receipt_and_the_secret_is_absent_from_eve
     run_dir = RunStore(gw.state_dir / "runs").get("t1").dir
     for path in [p for p in gw.state_dir.rglob("*") if p.is_file() and p.name != secret_store.FILE]:
         assert not any(secret in path.read_bytes() for secret in secrets), path
+    assert gcli.verify(gw.state_dir, True) == 2          # the run was open: verify sealed it now
     assert gcli.verify(gw.state_dir, True) == 0
     printed = capsys.readouterr()
     assert not any(secret.decode() in printed.out + printed.err for secret in secrets)

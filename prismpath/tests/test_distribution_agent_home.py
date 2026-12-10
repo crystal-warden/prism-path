@@ -845,6 +845,7 @@ def test_a_floor_run_verifies_after_a_rate_escalation_at_the_mcp_proxy_and_agent
     call = {"name": "read_file", "arguments": {"path": str(project / "a.txt")}}
     assert governor.decide(call).kind == "allow"
     assert governor.decide(call).cause == "dist:floor-rate"
+    assert commands.verify(True, out=io.StringIO()) == 2      # the floor run was open: verify sealed it now
     out = io.StringIO()                         # SI10: agent verify now runs in a home that follows a stream
     assert commands.verify(True, out=out) == 0, out.getvalue()
     floor_rows = [row for row in json.loads(out.getvalue())["runs"] if row["dir"].startswith(commands.FLOOR_RUN)]

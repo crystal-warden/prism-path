@@ -79,9 +79,11 @@ model / agent / worker
   operator explicitly allows it for a test, and that is recorded.
 - **After execution.** Every decision leaves a receipt with a one byte cause code that says why it
   routed, refused, parked or escalated; receipts Merkle root per session, and a deployment with an
-  instance key signs a root statement over them, chained to the one before, so a receipt verifies
+  instance key signs a root statement over a flow's audit log, chained to the one before, so a receipt verifies
   offline through its inclusion path to a root the deployment signed, and a log cut short or rewritten
-  under a signed root says so. The statement names the flow that ran and the flow manifest that
+  under a signed root says so. A governed agent or gateway run has one signed root over its receipts, replaced
+  each time the run is sealed and not chained, so it is an outside witness's cosignature that shows such a run was
+  cut, and its seal time is the local clock's unless a witness gives a second one. The statement names the flow that ran and the flow manifest that
   authorized it, signed by a separate authority key. Anchoring the statement's hash adds a timestamp a
   third party can verify without trusting the emitter.
 

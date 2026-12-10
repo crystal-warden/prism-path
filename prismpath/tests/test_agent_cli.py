@@ -224,6 +224,7 @@ def test_verify_seals_an_open_run_and_a_second_session_is_its_own_run(world):
     assert "a: 2 receipts" in text and "b: 1 receipts" in text and "(was open)" in text
     out = _hook(home, _input(case, world, "a"))["hookSpecificOutput"]        # a resumed session reseals
     assert "Receipt 2 of session a." in out["permissionDecisionReason"]
+    _cli(home, "agent", "verify", "--json")                                  # seals the resumed run now
     report = json.loads(_cli(home, "agent", "verify", "--json").stdout)
     assert {r["session"]: r["receipts"] for r in report["runs"]} == {"a": 3, "b": 1} and report["verified"]
 
@@ -233,6 +234,7 @@ def test_a_tampered_run_fails_verify(world):
     _init(world)
     _hook(home, _input(FIXTURES[0], world))
     _hook(home, _input(FIXTURES[1], world))
+    assert _cli(home, "agent", "verify").returncode == 2            # the run was open: sealed now
     assert _cli(home, "agent", "verify").returncode == 0
     path = _agent_dir(home) / "runs" / "s1" / "receipts.jsonl"
     data = bytearray(path.read_bytes())

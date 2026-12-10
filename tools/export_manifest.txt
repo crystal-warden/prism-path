@@ -1071,6 +1071,7 @@ prismpath/tests/test_swarm_exporter.py
 prismpath/tests/test_swarm_runner.py
 prismpath/tests/test_trail.py
 prismpath/tests/test_wait_event.py
+prismpath/tests/test_run_record_sound.py
 prismpath/tests/test_witness.py
 prismpath/tests/test_workflows_parse.py
 prismpath/tests/test_zone_contracts.py
@@ -1117,3 +1118,4 @@ tools/tests/test_provenance.py
 tools/tests/test_release_eligibility.py
 tools/tests/test_size_ratchet.py
 tools/tree.py
+prismpath/tests/test_test_shards.py
