@@ -300,6 +300,7 @@ prismpath/distribution/floor.py
 prismpath/distribution/frames.py
 prismpath/distribution/gemara.py
 prismpath/distribution/gemara_journal_binding.py
+prismpath/distribution/gemara_statements.py
 prismpath/distribution/gemara_information_points.py
 prismpath/distribution/heartbeat.py
 prismpath/distribution/http.py

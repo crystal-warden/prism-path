@@ -290,7 +290,10 @@ its seal files leave a run that reads as never sealed, which exports only as unv
 carries beside its receipt, such as the uncovered flags, the grant and the route table digest, are covered through the
 journal's hash in the signed manifest, so a run whose journal changed after the seal exports nothing. A run sealed before
 the manifest named that hash binds no mark. The outcomes file is chained and bound to the journal but is not under the
-signed root, so a cut tail of it cannot be told from a file that never had more lines.
+signed root, so a cut tail of it cannot be told from a file that never had more lines. Verification covers the
+receipts present and claims no completeness, since an older complete sealed set verifies and a receipt never written
+leaves no trace, and each log's description says so. The audited target is the session and not a resource, so the
+logs name the session id as their target and no workspace or route.
 
 Each decision receipt becomes an action in a Gemara EnforcementLog. Refusals map to Enforced, calls that ran after
 an escalation and operator answers map to Tolerated with the exception named, undecidable or unanswered
@@ -299,7 +302,9 @@ information point readings become assessments with evidence in a paired Gemara E
 codes map to NIST control identifiers from the cause crosswalk in a Gemara MappingDocument.
 
 The EvaluationLog evaluates each call against the PrismPath policy rule that decided it and nothing else. Its
-requirement is that rule of the policy image, and a refusal is the rule holding, so it is Passed and never Failed.
+requirement is that rule of the policy image. A requirement id is a per receipt name, `receipt-N:` followed by the
+method id, and is not an entry of any control catalog. Each assessment's required `applicability` holds the receipt
+format, because PrismPath keeps no applicability group. A refusal is the rule holding, so it is Passed and never Failed.
 No NIST control appears in either log. How a cause relates to NIST SP 800-53 is stated once, in the MappingDocument,
 with the crosswalk's note of what each cause does not satisfy. Every pointer from an EnforcementLog action into the
 EvaluationLog names an assessment the EvaluationLog holds, and a test holds that.
@@ -355,13 +360,15 @@ prismpath dist export --format gemara --kind policy --manifest agent-default.pol
 The manifest is checked as `dist seal --manifest` checks it, with its signature under `--pub`, the rules source
 compiling to the image byte for byte and every side file by its hash. The Policy is built only from what that check
 returns. Its id is `prismpath-policy-` and the first 16 hex digits of the image hash, which is the id the logs already
-cite, and its version is the full image hash. Its date and both of its timelines are the release's `not_before` and
+cite, and its version is the full image hash. The id names the rules image and not the release, so releases that share an
+image share it, and the manifest hash in the Policy's mapping reference is the release's identity. Its date and both of its timelines are the release's `not_before` and
 `expires`, since PrismPath evaluates and enforces in one decision. Its title is the manifest's id, stream and sequence,
 and its description is the manifest's `description` line when there is one. Its scope names the targets, the egress
 hosts and the protected names of the zone file and of `policy.cc_protected`. It imports nothing. It declares one Gate
 method for each rule of the image (`rule:N`), for each refusal the kernel gives before any rule (`core-refusal:<cause>`),
 for each rule target (`target:<target>`, what the logs name when a decision cannot be put to a rule) and for
-`undetermined`, so every method a log of a run under that image names resolves to it.
+`undetermined`, so every method a log of a run under that image names resolves to it. It also declares the kernel's
+decision as its one evaluation method, `kernel-decision`.
 
 A Policy needs people, and PrismPath holds keys and not people. The owner writes them in a file beside the manifest
 named `<name>.people.json` for the manifest `<name>.policy.md`. It is JSON with these members, and every one is

@@ -1052,6 +1052,23 @@ def test_a_policy_is_exported_from_a_signed_release_and_its_people_file(tmp_path
     assert meta["id"] in {ref["id"] for ref in bundle["enforcement_log"]["metadata"]["mapping-references"]}
 
 
+def test_the_policy_declares_the_kernel_decision_as_its_evaluation_method(tmp_path: Path):
+    manifest, pub = signed_release(tmp_path)
+    methods = policy_of(manifest, pub)["adherence"]["evaluation-methods"]
+    assert [(m["id"], m["type"], m["mode"]) for m in methods] == [("kernel-decision", "Behavioral", "Automated")]
+
+
+def test_each_log_says_verification_claims_no_completeness_and_the_evaluation_log_says_what_a_requirement_id_is(
+        tmp_path: Path):
+    bundle = _probe_bundle(tmp_path)
+    for log in (bundle["enforcement_log"], bundle["evaluation_log"]):
+        assert "covers the receipts present and claims no completeness" in log["metadata"]["description"]
+    assert "not an entry of any control catalog" in bundle["evaluation_log"]["metadata"]["description"]
+    assert "applicability holds the receipt format" in bundle["evaluation_log"]["metadata"]["description"]
+    unverified = gemara.export_run(_probe_run(tmp_path), unverified=True)
+    assert "claims no completeness" in unverified["enforcement_log"]["metadata"]["description"]
+
+
 def test_every_method_a_probe_runs_logs_name_under_the_release_resolves_to_the_policy(tmp_path: Path):
     manifest, pub = signed_release(tmp_path)
     policy = policy_of(manifest, pub)

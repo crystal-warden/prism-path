@@ -14,10 +14,10 @@ OpenSSF Gemara artifact types (schema version 1.1.0):
     for every zone or information point reading and policy evaluation carried in
     the receipts, with inline reading evidence and referenced canonical receipt
     digests.
-  * `#Policy` (experimental upstream): one per signed release, built from the verified manifest, its image and its
-    side files, with the people read from an owner written file beside the manifest. Its id is the policy
-    reference id the logs cite, and it declares one enforcement method for every method id a log of a receipt
-    decided under that image can name.
+  * `#Policy` (experimental upstream): built from one signed release's verified manifest, its image and its side
+    files, with the people read from an owner written file beside the manifest. Its id names the rules image and not
+    the release, so releases that share an image share it, and the manifest hash is the release's identity. It
+    declares one enforcement method for every method id a log of a receipt decided under that image can name.
   * `#MappingDocument` (experimental upstream): cause code to NIST SP 800-53 Rev 5
     control mappings from `docs/standards/cause-crosswalk.json`, preserving
     `supports` versus `no-match` and the crosswalk's `does_not_satisfy` remarks.
@@ -54,7 +54,7 @@ from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from prismpath.distribution import floor, gemara_journal_binding
+from prismpath.distribution import floor, gemara_journal_binding, gemara_statements
 from prismpath.distribution.gemara_information_points import (
     InformationPointAssessment, absence_message, absent_fields_read_restrictive, evidence_information_point_assessments)
 from prismpath.information import catalog
@@ -1633,10 +1633,10 @@ def export_records(
     if unverified_count:
         verification_note = (
             f" Not verified: {unverified_count} of {len(normalized)} receipt(s) were exported without verification, "
-            "and every entry from them opens with the word Unverified."
+            "and every entry from them opens with the word Unverified." + gemara_statements.NO_COMPLETENESS
         )
     else:
-        verification_note = " Every receipt was verified before export."
+        verification_note = gemara_statements.VERIFIED_NOTE
 
     for rec in normalized:
         policy_ref_id, policy_ref = _policy_ref_for(rec, attested)
@@ -1865,7 +1865,7 @@ def export_records(
         "gemara-version": GEMARA_VERSION,
         "description": (
             f"Gemara EvaluationLog exported read only from PrismPath evidence for {target_id} "
-            f"({len(normalized)} receipt(s))." + verification_note
+            f"({len(normalized)} receipt(s))." + verification_note + gemara_statements.EVALUATION_LOG_TERMS
         ),
         "author": _author(),
         "mapping-references": [eval_refs[k] for k in sorted(eval_refs)],
@@ -2243,5 +2243,5 @@ def export_policy(
             "evaluation-timeline": {"start": not_before, "end": expires, "notes": window_notes},
             "enforcement-timeline": {"start": not_before, "end": expires, "notes": window_notes},
         },
-        "adherence": {"enforcement-methods": _policy_methods(policy_doc)},
+        "adherence": gemara_statements.adherence(_policy_methods(policy_doc)),
     }
