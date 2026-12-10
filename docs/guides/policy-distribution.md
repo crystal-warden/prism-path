@@ -247,8 +247,9 @@ logger.
 In OCSF a commit or a lapse is Device Config State Change (5019) with activity 99, named `Commit` or
 `Lapse`, and a finding is Detection Finding (2004). The record is in `raw_data` and its SHA-256 in
 `raw_data_hash`. Every PrismPath field is under `unmapped`. Other events go to the OpenTelemetry export
-only. This mapping is not yet checked against the OCSF 1.10.0 schema files. It follows the published class
-and attribute names.
+only. A test checks every exported commit, lapse and finding against a compiled subset of the OCSF 1.10.0
+schema for these two classes and the objects they reach, so each has its required attributes, no unknown one and
+values in their type and enum. The rest of the OCSF schema is not checked.
 
 The in-toto export is one Statement v1 per commit, in a DSSE envelope signed by the controller's instance
 key. Its subject is the record by its SHA-256 and the committed policy and release by theirs. Its predicate
