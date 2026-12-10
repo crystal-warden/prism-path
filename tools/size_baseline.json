@@ -12,7 +12,6 @@
     "prismpath/agent/classifier.py": 1436,
     "prismpath/distribution/cli.py": 1459,
     "prismpath/distribution/controller.py": 1200,
-    "prismpath/distribution/floor.py": 1164,
     "prismpath/distribution/gemara.py": 2247,
     "prismpath/distribution/install.py": 1621,
     "prismpath/distribution/pep.py": 2384,
