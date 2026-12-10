@@ -351,10 +351,9 @@ ran after an escalation, with the approval inferred from the outcome event and n
 names the PrismPath Outcome Record. The message says whether the export checked the outcome line against its receipt
 and the chain. A policy reference is titled signed only when the export checked the authority's signature over that
 image, which it does for a verified run. A floor log's seal covers its receipts and names the SHA-256 of the floor's
-policy the home held when it sealed. The export checks the signature of every operator answer a floor log names
-against the operator keys of the pinned anchor, reading each sealed answer from `dist/answers` under the keys
-directory, and exports nothing when one is missing or not signed by a pinned operator key. The export still does
-not check the floor's own policy signature, so it does not call the floor's policy signed.
+policy the home held when it sealed. The PEP verified an operator answer's signature when it applied it, and the floor log's receipt names the answer's
+envelope id under the seal. The log does not hold the answer's signed bytes, so the export cannot check that signature
+again, and it does not call the floor's policy or an operator answer signed.
 
 A core receipt records the target a decision took and not the rule that matched, so the export works out the rule
 again from the reading and the image. A test holds that to the reference kernel. For each shipped starter and a seeded

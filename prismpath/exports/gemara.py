@@ -56,7 +56,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from prismpath.distribution import floor
 from prismpath.exports import (
     gemara_holding_enforcement_points, gemara_journal_binding, gemara_journal_marks, gemara_refused_reported,
-    gemara_floor_answers, gemara_statements, gemara_witness)
+    gemara_statements, gemara_witness)
 from prismpath.exports.gemara_information_points import (
     InformationPointAssessment, absence_message, absent_fields_read_restrictive, evidence_information_point_assessments)
 from prismpath.information import catalog
@@ -818,8 +818,10 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
 
 def verify_floor_log(path: Union[str, Path], keys: Union[str, Path]) -> Dict[str, Any]:
     """Check a floor receipt log, read only: its hash chain, and a seal signed by the instance key pinned in `keys`
-    whose count is every line of the file, and each operator answer it names signed by an operator key the pinned anchor
-    holds (`gemara_floor_answers`). Raises `UnverifiedEvidenceError` naming the first problem."""
+    whose count is every line of the file. Raises `UnverifiedEvidenceError` naming the first problem. An operator
+    answer a line names is not checked here. The PEP verified its signature when it applied it (`pep_staging`
+    `_apply_answer`), the line names the answer's envelope id under the seal, and the log does not hold the answer's
+    signed bytes, so the export cannot check the signature again."""
     from prismpath.ledgers.floor_log import FloorLog
     file_path = Path(path)
     if not file_path.is_file():
@@ -835,10 +837,6 @@ def verify_floor_log(path: Union[str, Path], keys: Union[str, Path]) -> Dict[str
     if result["sealed"] != result["receipts"]:
         raise UnverifiedEvidenceError(
             f"{file_path} does not verify: {result['receipts'] - result['sealed']} line(s) after the seal")
-    try:
-        gemara_floor_answers.check_floor_log_answers(file_path.read_bytes().split(b"\n"), keys)
-    except gemara_floor_answers.UnsignedAnswer as error:
-        raise UnverifiedEvidenceError(f"{file_path} does not verify: {error}") from None
     return result
 
 

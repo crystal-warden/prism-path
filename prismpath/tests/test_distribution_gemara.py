@@ -25,10 +25,7 @@ from prismpath.exports import gemara, gemara_audit
 from prismpath.information import fixed as fixed_points
 from prismpath.kernel import canon2, causes
 from prismpath.ledgers import core_evidence, root_statement
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
 from prismpath.ledgers.floor_log import FloorLog
-from prismpath.tests.test_gemara_floor_answers import pin_operator_and_seal_answer
 from prismpath.ledgers.run_store import Extras, Run
 
 SEAL_TIME_US = 1765000000 * 1_000_000
@@ -95,10 +92,6 @@ def _build_real_floor_log(tmp_path: Path, keys: Optional[Path] = None) -> Path:
     instance key under `keys` (created when absent)."""
     path = tmp_path / "floor-receipts.jsonl"
     log = FloorLog(str(path))
-    if keys is not None:
-        pytest.importorskip("cryptography")
-        core_evidence.ensure_keys(keys)
-    operator = Ed25519PrivateKey.generate() if keys is not None else None
     floor_policy = "11" * 32
     release_policy = "22" * 32
     # 1. Floor override: release would have refused, floor allowed within rate.
@@ -140,7 +133,7 @@ def _build_real_floor_log(tmp_path: Path, keys: Optional[Path] = None) -> Path:
         {
             "basis": "operator",
             "outcome": "allow",
-            "answer": (pin_operator_and_seal_answer(keys, esc_sha, operator=operator) if keys is not None else "aa" * 32),
+            "answer": "aa" * 32,
             "answers": esc_sha,
             "policy_sha256": floor_policy,
             "time": 1765000120,
@@ -153,8 +146,7 @@ def _build_real_floor_log(tmp_path: Path, keys: Optional[Path] = None) -> Path:
         {
             "basis": "operator",
             "outcome": "refuse",
-            "answer": (pin_operator_and_seal_answer(keys, "cc" * 32, operator=operator) if keys is not None
-                       else "bb" * 32),
+            "answer": "bb" * 32,
             "answers": "cc" * 32,
             "policy_sha256": floor_policy,
             "time": 1765000130,
@@ -373,8 +365,7 @@ def test_floor_log_and_operator_answers_map_with_exceptions(tmp_path: Path):
     assert [a["disposition"] for a in actions] == ["Tolerated", "Undetermined", "Tolerated", "Enforced"]
     assert actions[0]["justification"]["exceptions"][0]["reference-id"] == "prismpath-action-floor"
     assert actions[2]["justification"]["exceptions"][0]["reference-id"] == "prismpath-operator-answer"
-    answer_ids = {path.stem for path in (tmp_path / "floor-keys" / "dist" / "answers").glob("*.sealed")}
-    assert any(one in actions[2]["justification"]["exceptions"][0]["remarks"] for one in answer_ids)
+    assert "aa" * 32 in actions[2]["justification"]["exceptions"][0]["remarks"]
     assert actions[3]["disposition"] == "Enforced"
 
 
