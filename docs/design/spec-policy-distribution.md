@@ -2286,7 +2286,7 @@ the bound pair the owner decided the same day (IS16).
 | 366 | A held statement whose binding digest no longer matches the disk (a test file changed and not indexed again) | the agnostic answer, the statement named `unbound` and handed to no question | AF1 | P |
 | 367 | A contract naming a statement this Context Cloud does not know | the agnostic answer, the statement named `unchecked` and handed to no question | AF1 | P |
 
-Cases 317 to 321 are specified and not yet built in every implementation their row names, and `prismpath/tests/distribution_open_cases.json` says what each one lacks. Cases 311 to 316 have their tests. Cases 346 to 351 are what reaching a zone means (AF1). Cases 326 to 341 are the state integrity of section 21.8, and each
+Cases 346 to 351 are what reaching a zone means (AF1). Cases 326 to 341 are the state integrity of section 21.8, and each
 stays on the open list until every implementation its row names has its tests. The trace test keeps them on an open cases list that only shrinks, and a case leaves it when every implementation its row names has tests for it.
 
 ## 21. The action floor, the fallback policy and the ceiling

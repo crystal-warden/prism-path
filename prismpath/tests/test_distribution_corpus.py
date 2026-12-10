@@ -68,12 +68,14 @@ def test_every_floor_voice_case_replays_to_its_recorded_result(entry):
 
 @pytest.mark.parametrize("entry", CORPUS["reconcile_deadline"], ids=[entry["name"] for entry in CORPUS["reconcile_deadline"]])
 def test_every_reconcile_deadline_case_replays_to_its_recorded_result(entry):
-    """Reconcile deadline conformance cases replayed on Python with controller finding verification."""
+    """Reconcile deadline conformance cases replayed on Python. The controller files `dist:reconcile-timeout` while
+    status 4 lasts and not once the PEP has left `contained` (C17)."""
     from prismpath.kernel import causes
     assert "P" in entry["runs_on"] and entry["kind"] == "host"
     assert GEN.replay_reconcile_deadline(entry) == entry["expect"]
     with_ctrl = GEN.replay_reconcile_deadline(entry, with_controller=True)
-    assert causes.name(causes.DIST_RECONCILE_TIMEOUT) in with_ctrl["controller_findings"]
+    contained = entry["expect"]["after_deadline_state"] == "contained"
+    assert (causes.name(causes.DIST_RECONCILE_TIMEOUT) in with_ctrl["controller_findings"]) is contained
 
 
 def test_the_committed_corpus_is_what_the_reference_writes_and_it_is_byte_stable():
