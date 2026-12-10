@@ -21,6 +21,9 @@ The mapping:
                                               `bind_edits`, which reads what the edit changes and adds)
   Glob                          list_dir      the base directory joined to the pattern, as one glob path fact
   Grep, LS                      list_dir      the searched or listed path (a Grep regex is not a path)
+
+A Grep or Glob reads everything below the path it names, so the hook decides it on `decided_reading`, which walks
+that directory for a link out of the workspace (search_links.py) and reads the search as a listing of the first one.
   Bash                          run_command   the command split by the plain word grammar below
   anything else                 unknown       WebFetch, WebSearch, Task, every mcp__* tool, and tools not yet invented
 
@@ -492,6 +495,31 @@ def hook_reading(hook_input: Any, hc: HookCall, config: classifier.Config) -> Di
     return reading
 
 
+SEARCH_TOOLS = frozenset({"Grep", "Glob"})
+
+
+def decided_reading(hook_input: Any, hc: HookCall, config: classifier.Config) -> Dict[str, Any]:
+    """The reading the hook decides on: `hook_reading`, and for a Grep or Glob the walk below the searched directory
+    (search_links.py). A link there that leaves the workspace makes the reading that of a listing of the link, which
+    is outside the workspace, and a walk stopped at its bound makes it `unknown`. The walk is kept out of
+    `hook_reading` because it is an observation of a whole tree that the Lean model of the mapping does not take, and
+    the differential harness compares `hook_reading` with that model."""
+    from prismpath.agent import search_links
+    reading = hook_reading(hook_input, hc, config)
+    if reading.get("tool") != "list_dir" or not isinstance(hook_input, dict) \
+            or hook_input.get("tool_name") not in SEARCH_TOOLS:
+        return reading
+    listed = hc.call["args"]["path"]
+    if listed.startswith("~"):
+        return reading          # a home pattern already reads as outside the workspace and names nothing to walk
+    walk = search_links.link_out_of(search_links.searched_directory(listed), hc.workspace)
+    if not walk.finished:
+        return classifier.unknown_reading()
+    if walk.link is not None:
+        return classifier.classify({"tool": "list_dir", "args": {"path": walk.link}}, config)
+    return reading
+
+
 def edited_text(current: str, tool_name: Any, tool_input: Mapping[str, Any]) -> str:
     """The file's text after a Write, Edit or MultiEdit, applied as Claude Code applies it. ValueError when Claude Code
     would refuse the call or the tool is not one of the three."""
@@ -619,7 +647,7 @@ def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: O
         else classifier.Config.for_workspace(hc.workspace, zones=information_point, home=home_dir)
     bind_edits(information_point, hook_input, hc)
     try:
-        reading = hook_reading(hook_input, hc, config)
+        reading = decided_reading(hook_input, hc, config)
         disagreements: Tuple[Dict[str, Any], ...] = ()
         if reading.get("tool") != "unknown" and any(name in policy.doc["fields"] for name in classifier.CC_FIELDS):
             # a policy that reads the Context Cloud fields reads them off the zone information point, with `zone_reach` from the

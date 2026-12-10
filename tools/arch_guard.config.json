@@ -307,6 +307,7 @@
       "agent/profile_search.py",
       "agent/sandbox_exec.py",
       "agent/sandbox_hook.py",
+      "agent/search_links.py",
       "agent/target.py",
       "agent/zone_hold.py",
       "agent/zones.py",
