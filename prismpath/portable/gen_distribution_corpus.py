@@ -48,7 +48,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 sys.path.insert(0, str(REPO))
 
-from prismpath import canon  # noqa: E402
+from prismpath import canon, kinds_builtin  # noqa: E402
+from prismpath.portable.reconcile_corpus import build_reconcile_deadline, replay_reconcile_deadline  # noqa: E402
 from prismpath.distribution import envelope as env  # noqa: E402
 from prismpath.distribution import frames as framing  # noqa: E402
 from prismpath.distribution import kinds as dist_kinds  # noqa: E402
@@ -58,7 +59,6 @@ from prismpath.distribution.trust import TrustStore  # noqa: E402
 from prismpath.hotswap import policy_pack as pp  # noqa: E402
 from prismpath.kernel import canon2, ppt_compile  # noqa: E402
 from prismpath.onion import keys as onion_keys  # noqa: E402
-from prismpath import kinds_builtin  # noqa: E402
 
 kinds_builtin.load()                               # the corpus verifies envelopes of every built in kind
 
@@ -1149,7 +1149,7 @@ def build() -> dict:
                     "and envelope id. Keys come from fixed seeds (gen_distribution_corpus.test_key).",
             "cases": cases + build_kind_domain(spec), "release_ids": release_ids, "frames": build_frames(spec, cases),
             "widening": build_widening(spec), "commits": build_commits(spec),
-            "floor_voice": build_floor_voice(spec)}
+            "floor_voice": build_floor_voice(spec), "reconcile_deadline": build_reconcile_deadline(spec)}
 
 
 def main() -> int:

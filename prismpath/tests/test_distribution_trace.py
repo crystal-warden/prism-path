@@ -74,6 +74,8 @@ def _covered(impl: str) -> set:
                     and (impl != "C" or case["pep"]["kind"] in C_KINDS)}
         covered |= {case["case"] for case in CORPUS.get("floor_voice", []) if impl in case["runs_on"]
                     and (impl != "C" or case.get("kind") in C_KINDS)}
+        covered |= {case["case"] for case in CORPUS.get("reconcile_deadline", []) if impl in case["runs_on"]
+                    and (impl != "C" or case.get("kind") in C_KINDS)}
     return covered
 
 
@@ -159,7 +161,7 @@ def test_the_corpus_runs_each_case_where_the_spec_says():
     `host`, and the copies of one case together run everywhere its row names."""
     where = {}
     for case in (CORPUS["cases"] + CORPUS["release_ids"] + CORPUS["frames"] + CORPUS["widening"]
-                 + CORPUS["commits"] + CORPUS.get("floor_voice", [])):
+                 + CORPUS["commits"] + CORPUS.get("floor_voice", []) + CORPUS.get("reconcile_deadline", [])):
         number = case["case"]
         assert number in SPEC and set(case["runs_on"]) <= set(SPEC[number]["runs_on"]), case["name"]
         assert case["name"].startswith(f"{number:03d}_")

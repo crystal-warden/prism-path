@@ -153,5 +153,12 @@ class Adapter:
         place. A runtime that runs what `activate` gives it runs the fallback set the same way."""
         self.activate(fallback)
 
+    def reset(self, fallback: Any, cause: str, *, floor: Any = None) -> None:
+        """Replace the runtime after a reconcile deadline so it runs only the action floor and fallback policy."""
+        if fallback is not None:
+            self.withdraw_to(fallback, cause)
+        else:
+            self.deactivate(cause)
+
 
 TargetRuntime = Adapter                            # the port's name in the plan of the layers

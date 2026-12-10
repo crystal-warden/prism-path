@@ -49,6 +49,7 @@ prismpath-hotswap-rs/src/dist/floor.rs
 prismpath-hotswap-rs/src/dist/install.rs
 prismpath-hotswap-rs/src/dist/mod.rs
 prismpath-hotswap-rs/src/dist/pep.rs
+prismpath-hotswap-rs/src/dist/reconcile.rs
 prismpath-hotswap-rs/src/dist/state_record.rs
 prismpath-hotswap-rs/src/dist/statement.rs
 prismpath-hotswap-rs/src/dist/trust.rs
@@ -302,6 +303,7 @@ prismpath/distribution/kinds.py
 prismpath/distribution/legacy.py
 prismpath/distribution/manifest_cli.py
 prismpath/distribution/pep.py
+prismpath/distribution/reconcile.py
 prismpath/distribution/seal.py
 prismpath/distribution/state_record.py
 prismpath/distribution/statement.py
@@ -611,6 +613,7 @@ prismpath/portable/gen_receipt_fixtures.py
 prismpath/portable/gen_rules_source_fixtures.py
 prismpath/portable/gen_safety_conformance.py
 prismpath/portable/merkle.mjs
+prismpath/portable/reconcile_corpus.py
 prismpath/portable/transparency_dev_consistency.json
 prismpath/ports/__init__.py
 prismpath/ports/information.py
@@ -920,6 +923,7 @@ prismpath/tests/test_distribution_legacy.py
 prismpath/tests/test_distribution_ocsf_schema.py
 prismpath/tests/test_distribution_parity.py
 prismpath/tests/test_distribution_pep.py
+prismpath/tests/test_distribution_reconcile_deadline.py
 prismpath/tests/test_distribution_reconciling.py
 prismpath/tests/test_distribution_revocation.py
 prismpath/tests/test_distribution_rotation.py

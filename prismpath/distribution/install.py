@@ -600,6 +600,10 @@ def ceiling_witness(kind: str, ceiling: Optional[HeldSet], bodies: Mapping[str, 
 
 # ------------------------------------------------------------------ IS12: the widening of an install set
 
+from prismpath.distribution import reconcile as reconcile_rule
+from prismpath.distribution.reconcile import DEFAULT_RECONCILE_SECONDS, effective_reconcile, reconcile_longer
+
+
 def _rates(envelopes: Mapping[str, Any]) -> Tuple[Any, Any]:
     first = next(iter(envelopes.values()), None) if envelopes else None
     meta = first.meta if first is not None else {}
@@ -661,7 +665,7 @@ def set_larger(kind: str, install_kind: str, held: Optional[HeldSet], bodies: Ma
         return True
     if install_kind == FLOOR and envelopes is not None:
         (rate, answers), (new_rate, new_answers) = _rates(held.envelopes), _rates(envelopes)
-        if looser(rate, new_rate) or looser(answers, new_answers):
+        if looser(rate, new_rate) or looser(answers, new_answers) or reconcile_longer(held.envelopes, envelopes):
             return True                                # IS12: a looser `rate` or a removed one widens
     if kinds.TARGETS[kind].decides:
         return widening.compare_release(before, dict(bodies)) != NOT_LARGER
@@ -1495,23 +1499,18 @@ def seal_set(install_kind: str, bodies: Mapping[str, bytes], *, stream: str, seq
              metas: Optional[Mapping[str, Mapping[str, Any]]] = None, not_before: int = 0,
              rate: Optional[Mapping[str, int]] = None, answer_rate: Optional[Mapping[str, int]] = None,
              layout: Optional[bytes] = None, purpose: Optional[Mapping[str, str]] = None,
-             check: bool = True) -> List[Tuple[bytes, bytes]]:
+             reconcile: Optional[int] = None, check: bool = True) -> List[Tuple[bytes, bytes]]:
     """The (sealed, body) pairs of one install set of `install_kind` for a PEP of kind `target`, signed by every key in
     `signers`. `bodies` maps each artifact `as` to its body, `{"none": b""}` for the empty set. `metas` gives the
     `meta` members of each artifact beyond `as`. The policy hash is the set's `policy.core` or the table's, the list's
     hash for a policy list, and 64 zeros for the empty set, unless given. An action floor carries `rate`,
-    `answer_rate`, and `purpose` on every statement, and a table floor names `layout` by its hash. With `check` the
-    tool refuses an action floor that is not narrow, whose rule carries no signed purpose, or that can escalate with
-    no `answer_rate`."""
+    `answer_rate`, `purpose`, and `reconcile` on every statement, and a table floor names `layout` by its hash. With
+    `check` the tool refuses an action floor that is not narrow, whose rule carries no signed purpose, or that can
+    escalate with no `answer_rate`."""
     from prismpath.distribution import floor
     names = sorted(bodies)
-    floor_meta = {}
-    if install_kind == FLOOR:
-        floor_meta = {**({"rate": dict(rate)} if rate else {}),
-                      **({"answer_rate": dict(answer_rate)} if answer_rate else {}),
-                      **({"purpose": dict(purpose)} if purpose is not None else {})}
-        if layout is not None:
-            floor_meta["layout"] = canon.sha256_hex(layout)
+    floor_meta = reconcile_rule.build_floor_meta(
+        install_kind, FLOOR, rate=rate, answer_rate=answer_rate, purpose=purpose, layout=layout, reconcile=reconcile)
     if install_kind == FLOOR and check and names != [kinds.NONE]:
         for name in names:
             meta = {**floor_meta, **dict((metas or {}).get(name, {}))}
@@ -1616,7 +1615,7 @@ def ceiling_body(tables: Iterable[bytes]) -> bytes:
 
 
 __all__ = ["Record", "HeldSet", "Staged", "Installed", "check_trust", "trust_widens", "read_anchor_part",
-           "change_body", "seal_change", "changes_set",
+           "change_body", "seal_change", "changes_set", "DEFAULT_RECONCILE_SECONDS", "effective_reconcile", "reconcile_longer",
            "anchor_part", "domain_sha256", "built_categories", "out_of_scope", "inside", "resends", "set_larger",
            "widens_ok", "protected_names", "seal_set",
            "trust_body", "seal_trust", "ceiling_body", "CANNOT_DECIDE", "LARGER"]

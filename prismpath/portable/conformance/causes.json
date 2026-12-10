@@ -1,7 +1,7 @@
 {
  "version": 1,
  "comment": "FROZEN. The cause registry of prismpath.kernel.causes: every row, its hash, the engine stop mapping and the lookups a consumer must answer. prismpath-rs/src/causes.rs is generated from the same registry and prismpath-rs/tests/test_causes.rs replays this file. Appending a row regenerates it.",
- "registry_sha256": "db85ae7f62497c42214bcde9611a8dc75dbb4a67b5d0fff8d0968cbd8a7f01e6",
+ "registry_sha256": "eb29b6da1aca8a5689dc7f5d831c363cd4dbd6e0a8add2af26096ac86dae9c15",
  "registry": [
   {
    "code": 1,
@@ -824,6 +824,12 @@
    "name": "dist:floor-unable",
    "class": "state",
    "description": "a matched action floor rule that could not answer because an independent field was absent or stale, its rate was spent with no escalation, its save failed, zone_reach was unknown, the runtime did not hold the action floor, or its escalation closed unanswered, and the controller finding for it"
+  },
+  {
+   "code": 172,
+   "name": "dist:reconcile-timeout",
+   "class": "state",
+   "description": "a reconciling enforcement point passed its reconcile deadline, lapsed its held release and ran its kind's reset into contained, and the controller finding while status 4 lasts"
   },
   {
    "code": 173,

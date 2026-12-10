@@ -419,7 +419,7 @@ fn verify_install(
     // V10: the statements of one set share stream, seq, policy hash, release id, replaces, widens and rate
     if let Some(staged) = kind.and_then(|kind| view.staged.get(&kind)).filter(|staged| staged.seq() == envelope.seq) {
         let first = staged.envelopes.values().next();
-        let rates = |one: &Envelope| install::install_meta(one).map(|meta| (meta.rate, meta.answer_rate));
+        let rates = |one: &Envelope| install::install_meta(one).map(|meta| (meta.rate, meta.answer_rate, meta.reconcile));
         let pairs = |one: &Envelope| install::install_meta(one).map(|meta| meta.pair.clone());
         // the set the staged statements or the change statement staged before them name (IS15)
         let agrees = (&staged.doc.policy_sha256, &staged.doc.release, &staged.doc.replaces, staged.doc.widens)

@@ -42,7 +42,7 @@ from typing import List, Optional
 
 from prismpath import canon
 from prismpath.distribution import envelope as env
-from prismpath.distribution import kinds, state_record
+from prismpath.distribution import kinds, reconcile, state_record
 from prismpath.distribution.kinds import Refused
 from prismpath.distribution.seal import (NOT_CONFIRMED, build_sealed, change_sealed, check_scope, policy_meta,
                                          read_set_dir, replaced, scope_mark, seal_release, table_comparison,
@@ -167,14 +167,7 @@ def add_parser(subparsers) -> None:
                            'the rest once the canary reports it applied with no unexpected lapse (CL7)')
     inst.add_argument('--canary', default='canary', metavar='GROUP',
                       help='with --staged, the controller group offered the ceiling first (default canary)')
-    inst.add_argument('--rate', default=None, metavar='ALLOWS/WINDOW', help="a floor's signed rate of overrides (AF8)")
-    inst.add_argument('--answer-rate', default=None, metavar='ALLOWS/WINDOW',
-                      help="a floor's signed rate of operator allows (OP4)")
-    inst.add_argument('--layout', default=None, metavar='FILE', help="a table floor's layout document (AF10)")
-    inst.add_argument('--command', dest='command_register', type=int, default=None,
-                      help="a table floor's command register (AF9)")
-    inst.add_argument('--purpose', action='append', default=[], metavar='RULE=WORD',
-                      help="signed purpose for each action floor rule, RULE=safe or RULE=recover, or one word for all")
+    reconcile.add_floor_install_arguments(inst)
     inst.add_argument('--out', required=True, metavar='DIR', help='where each <as>.sealed and <as>.body is written')
     inst.set_defaults(func=install_cmd)
 
@@ -965,7 +958,7 @@ def install_cmd(args) -> int:
         if kind != install.CEILING and real and not install.inside(args.target, ceiling, real,
                                                                   whole=kind != install.FLOOR):
             return _fail(install.ABOVE_CEILING, "the set is above the held ceiling (CL3)")
-        rates = {name: _rate(getattr(args, name)) for name in ("rate", "answer_rate")}
+        rates, floor_options, reconcile_seconds = reconcile.parse_floor_install_options(args, kind, install.FLOOR, _rate)
         layout = _read(args.layout) if args.layout else None
         if kind == install.FLOOR and layout is not None:
             floor.read_layout(layout)                 # AF10: a staleness bound of 0 is refused here
@@ -978,13 +971,13 @@ def install_cmd(args) -> int:
         if partner is not None:
             for name in bodies:                       # IS16: every statement names the other set of the pair
                 metas.setdefault(name, {}).update(pair_seq=partner.seq, pair_release=partner.release)
-        larger = install.set_larger(args.target, kind, follows, bodies, _rated(kind, rates))
+        larger = install.set_larger(args.target, kind, follows, bodies, _rated(kind, floor_options))
         if larger is None:                          # H13: a cfs table, by the core image inside it
             larger = widening.compare_release(dict(follows.bodies), real) != widening.NOT_LARGER
         comparison = _install_comparison(args.target, kind, follows, bodies, metas)
         change = (larger and not args.widens and comparison is not None and comparison.answer == widening.NOT_LARGER
                   and not install.set_larger(args.target, kind, follows, bodies,
-                                             _as_sealed(kind, rates, metas, layout), change=True))
+                                             _as_sealed(kind, floor_options, metas, layout), change=True))
         if comparison is not None:
             print(json.dumps({"comparison": comparison.document()}, indent=2, sort_keys=True), file=sys.stderr)
         if change and not _confirmed(args, comparison, follows.policy_sha256, keys="the install keys"):
@@ -1018,7 +1011,7 @@ def install_cmd(args) -> int:
                                  replaces=follows.policy_sha256 if follows and not follows.empty else "",
                                  widens=bool(args.widens), metas=metas,
                                  not_before=args.not_before or int(time.time()), layout=layout,
-                                 purpose=purpose_map, **rates)
+                                 purpose=purpose_map, reconcile=reconcile_seconds, **rates)
         statement = install.seal_change(pairs[0][0], _authority(args.key)) if change else None
     except Refused as refused:
         return _fail(refused.cause, str(refused))
@@ -1409,10 +1402,12 @@ def warn_bounds(pep, out=None) -> Optional[str]:
 
 def _status(pep) -> dict:
     record = state_record.read(pep.record("beat"), pep.instance_key.public_raw)
+    deadline, defaulted = pep.reconcile_deadline()
     return {"state": record.state, "stream": pep.stream, "active_seq": record.active_seq,
             "active_policy": pep.active.policy_sha256 if pep.active else None, "floor": record.floor,
             "staged_seq": record.staged_seq if record.staged else None, "trust_seq": record.trust_seq,
             "held": record.held, "pep_id": record.pep_id.hex(), "refusal": pep.refusal(),
+            "reconcile": deadline, "reconcile_defaulted": defaulted,
             "install": pep.install_status()}
 
 

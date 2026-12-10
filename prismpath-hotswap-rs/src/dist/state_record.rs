@@ -21,8 +21,8 @@ pub const EVENTS: [&str; 16] = [
     "beat", "staged", "refused", "committed", "aborted", "trust-applied", "lapsed", "rolled-back", "provisioned", "held",
     "fallback", "install-applied", "install-widened", "answered", "reconciling", "floor-unable",
 ];
-/// H1 `status`, its low bits.
-pub const STATES: [&str; 4] = ["no-policy", "active", "locked", "reconciling"];
+/// H1 `status`, its low nibble.
+pub const STATES: [&str; 5] = ["no-policy", "active", "locked", "reconciling", "contained"];
 pub const STAGED_BIT: u8 = 0x80;
 pub const DEV_BUILD_BIT: u8 = 0x40;
 pub const HELD_BIT: u8 = 0x20;
@@ -36,6 +36,9 @@ pub const HEAD_SIZE: usize = 144;
 /// H10, H14: the extension type of the reconciling entry and its length.
 pub const RECONCILING_TYPE: u8 = 4;
 pub const RECONCILING_SIZE: usize = 58;
+/// Extension type and payload length for the reconcile deadline in force and its default flag.
+pub const RECONCILE_DEADLINE_TYPE: u8 = 5;
+pub const RECONCILE_DEADLINE_SIZE: usize = 9;
 
 /// H10: the extension type of the install entry and its length.
 pub const INSTALL_TYPE: u8 = 3;
@@ -176,6 +179,50 @@ pub fn extensions(area: &[u8]) -> Result<Vec<(u8, &[u8])>, Refused> {
         rest = &rest[3 + size..];
     }
     Ok(out)
+}
+
+/// Reconcile deadline extension carrying seconds and whether the default 300 second deadline applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReconcileDeadlineEntry {
+    pub seconds: u64,
+    pub defaulted: bool,
+}
+
+impl ReconcileDeadlineEntry {
+    pub fn extension(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(3 + RECONCILE_DEADLINE_SIZE);
+        out.push(RECONCILE_DEADLINE_TYPE);
+        out.extend_from_slice(&(RECONCILE_DEADLINE_SIZE as u16).to_le_bytes());
+        out.extend_from_slice(&self.seconds.to_le_bytes());
+        out.push(u8::from(self.defaulted));
+        out
+    }
+
+    pub fn read(data: &[u8]) -> Result<ReconcileDeadlineEntry, Refused> {
+        if data.len() != RECONCILE_DEADLINE_SIZE {
+            return Err(invalid("a reconcile deadline entry of wrong length"));
+        }
+        let seconds = u64_at(data, 0);
+        let defaulted_flag = data[8];
+        if seconds < 1 || defaulted_flag > 1 {
+            return Err(invalid("a reconcile deadline entry whose seconds or defaulted flag does not read"));
+        }
+        Ok(ReconcileDeadlineEntry { seconds, defaulted: defaulted_flag == 1 })
+    }
+}
+
+/// Read the optional reconcile deadline extension from a state record, refusing duplicates or malformed bytes.
+pub fn reconcile_deadline_entry(record: &StateRecord) -> Result<Option<ReconcileDeadlineEntry>, Refused> {
+    let entries: Vec<&[u8]> = extensions(&record.extensions)?
+        .into_iter()
+        .filter(|(kind, _)| *kind == RECONCILE_DEADLINE_TYPE)
+        .map(|(_, bytes)| bytes)
+        .collect();
+    match entries.as_slice() {
+        [] => Ok(None),
+        [entry] => ReconcileDeadlineEntry::read(entry).map(Some),
+        _ => Err(invalid("more than one reconcile deadline entry")),
+    }
 }
 
 /// H14: the reconciling entry of a record that reads, None when it carries none. Status 3 with no entry or with
@@ -358,10 +405,11 @@ fn parse(data: &[u8]) -> Result<(StateRecord, &[u8], &[u8]), Refused> {
         return Err(invalid("shorter than a state record"));
     }
     let (version, event, status, code) = (data[4], usize::from(data[5]), data[6], data[7]);
-    if &data[..4] != MAGIC || version != VERSION || event >= EVENTS.len() || usize::from(status & 0x0F) >= STATES.len() {
+    let state_code = usize::from(status & 0x0F);
+    if &data[..4] != MAGIC || version != VERSION || event >= EVENTS.len() || state_code >= STATES.len() {
         return Err(invalid("magic, version, event or state"));
     }
-    if status & 0x0C != 0 || status & (HELD_BIT | FALLBACK_BIT) == HELD_BIT | FALLBACK_BIT {
+    if status & (HELD_BIT | FALLBACK_BIT) == HELD_BIT | FALLBACK_BIT {
         return Err(invalid("a status bit this version does not define"));
     }
     let cause = match code {
@@ -379,7 +427,7 @@ fn parse(data: &[u8]) -> Result<(StateRecord, &[u8], &[u8]), Refused> {
     }
     let record = StateRecord {
         event: EVENTS[event],
-        state: STATES[usize::from(status & 0x03)],
+        state: STATES[state_code],
         cause,
         pep_id: sixteen_at(data, 8),
         counter: u64_at(data, 24),
@@ -402,6 +450,7 @@ fn parse(data: &[u8]) -> Result<(StateRecord, &[u8], &[u8]), Refused> {
     };
     reconciling_entry(&record)?;
     install_entry(&record)?;
+    reconcile_deadline_entry(&record)?;
     Ok((record, &data[..end], &data[end..]))
 }
 

@@ -553,6 +553,15 @@ impl Book {
     }
 }
 
+/// Validate the signed `purpose` map on an action floor statement.
+pub fn parse_purpose_meta(value: prismpath_rs::canon2::Doc) -> Result<BTreeMap<String, String>, prismpath_rs::canon2::codec::Error> {
+    let map = prismpath_rs::canon2::codec::from_doc::<BTreeMap<String, String>>(value)?;
+    if map.is_empty() || map.iter().any(|(rule, word)| rule.is_empty() || !matches!(word.as_str(), "safe" | "recover")) {
+        return Err(serde::de::Error::custom("a floor purpose map names non-empty rules with safe or recover"));
+    }
+    Ok(map)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -107,6 +107,9 @@ def record_fields(record: state_record.StateRecord) -> dict[str, Any]:
                     "reconciling.running_seq": _int(running.running_seq), "reconciling.floor": bytes(running.floor).hex()})
         if running.cause:
             out["reconciling.cause"], out["reconciling.cause_code"] = running.cause, causes.code(running.cause)
+    deadline = record.reconcile_deadline
+    if deadline is not None:
+        out.update({"reconcile": deadline.seconds, "reconcile_defaulted": deadline.defaulted})
     return out
 
 

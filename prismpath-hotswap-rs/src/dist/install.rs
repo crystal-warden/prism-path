@@ -170,7 +170,7 @@ impl TryFrom<RateDoc> for Rate {
 }
 
 /// E11, IS1: the `meta` of an install set's statement: `as`, the members of the artifact it names, read as that
-/// artifact's own form, and on an action floor `rate`, `answer_rate`, `command` and `layout`.
+/// artifact's own form, and on an action floor `rate`, `answer_rate`, `command`, `layout`, `purpose`, and `reconcile`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallMeta {
     pub as_name: AsName,
@@ -180,6 +180,7 @@ pub struct InstallMeta {
     pub command: Option<i64>,
     pub layout: Option<Hex64>,
     pub purpose: Option<BTreeMap<String, String>>,
+    pub reconcile: Option<i64>,
     /// IS16: the `seq` and the release id of the other set of a bound pair, on an action floor and a ceiling only.
     pub pair: Option<(i64, Hex64)>,
 }
@@ -192,7 +193,8 @@ pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Err
         return Ok(Meta::None); // an install.trust; a set's statement without `as` is refused by the reader
     }
     let mut rest = Vec::new();
-    let (mut as_name, mut rate, mut answer_rate, mut command, mut layout, mut purpose) = (None, None, None, None, None, None);
+    let (mut as_name, mut rate, mut answer_rate, mut command, mut layout, mut purpose, mut reconcile) =
+        (None, None, None, None, None, None, None);
     let (mut pair_seq, mut pair_release) = (None, None);
     for (name, value) in members {
         match name.as_str() {
@@ -207,13 +209,8 @@ pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Err
                 command = Some(register);
             }
             "layout" if floor => layout = Some(codec::from_doc::<Hex64>(value)?),
-            "purpose" if floor => {
-                let map = codec::from_doc::<BTreeMap<String, String>>(value)?;
-                if map.is_empty() || map.iter().any(|(rule, word)| rule.is_empty() || !matches!(word.as_str(), "safe" | "recover")) {
-                    return Err(de::Error::custom("a floor purpose map names non-empty rules with safe or recover"));
-                }
-                purpose = Some(map);
-            }
+            "purpose" if floor => purpose = Some(super::floor::parse_purpose_meta(value)?),
+            "reconcile" if floor => reconcile = Some(super::pep::reconcile::parse_reconcile_meta(value)?),
             "pair_seq" if paired => {
                 let seq = codec::from_doc::<i64>(value)?;
                 if !(1..=MAX_SEQ).contains(&seq) {
@@ -236,7 +233,7 @@ pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Err
         AsName::Artifact(artifact) => (artifact.row().meta)(Doc::Obj(rest))?,
         AsName::PolicyList | AsName::None => codec::from_doc::<super::NoMeta>(Doc::Obj(rest)).map(|_| Meta::None)?,
     };
-    Ok(Meta::Install(Box::new(InstallMeta { as_name, inner, rate, answer_rate, command, layout, purpose, pair })))
+    Ok(Meta::Install(Box::new(InstallMeta { as_name, inner, rate, answer_rate, command, layout, purpose, reconcile, pair })))
 }
 
 /// The install meta of an envelope of an install set's kind.
@@ -989,8 +986,8 @@ pub fn set_larger(kind: SetKind, held: Option<&InstallSet>, new: &InstallSet, ca
     if empty {
         return false;
     }
-    if kind == SetKind::Floor && (looser(held.rate(), new.rate()) || looser(held.answer_rate(), new.answer_rate())) {
-        return true; // AF8, OP4, IS12: a looser `rate` or `answer_rate`, or one removed
+    if kind == SetKind::Floor && (looser(held.rate(), new.rate()) || looser(held.answer_rate(), new.answer_rate()) || super::pep::reconcile::reconcile_longer(held, new)) {
+        return true; // AF8, OP4, IS12: a looser `rate`, `answer_rate`, or longer reconcile deadline widens
     }
     if carried {
         return held.bodies.keys().ne(new.bodies.keys()) || held.reading() != new.reading();
