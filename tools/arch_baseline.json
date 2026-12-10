@@ -1,10 +1,6 @@
 {
   "_doc": "The ratchet. One line per offending import pair, per private use and per file that decides outside the onion. A line that is not here fails tools/arch_guard.py, and so does a line here that no longer exists. The file only loses lines. Delete them with python tools/arch_guard.py --shrink-baseline.",
   "import_direction": [
-    "agent/decider.py -> agent/commands.py (adapter -> surface)",
-    "agent/launcher.py -> agent/commands.py (adapter -> surface)",
-    "agent/mcp_proxy.py -> agent/commands.py (adapter -> surface)",
-    "agent/zones.py -> agent/commands.py (adapter -> surface)",
     "kernel/engine.py -> routing/router.py (kernel -> adapter)"
   ],
   "private_use": [

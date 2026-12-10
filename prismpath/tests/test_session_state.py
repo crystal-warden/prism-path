@@ -18,7 +18,7 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import claude_code, classifier, commands, run as run_module, sandbox_hook, session_state, zones  # noqa: E402
+from prismpath.agent import claude_code, classifier, commands, decide, run as run_module, sandbox_hook, session_state, zones  # noqa: E402
 from prismpath.agent.policy import STARTERS, Policy, starter_path  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
 
@@ -501,7 +501,7 @@ def test_under_one_launch_an_earlier_session_that_cannot_be_read_makes_the_state
 def test_the_decider_keeps_one_launch_list_for_every_call(monkeypatch, tmp_path):
     from prismpath.agent import decider
     seen = []
-    monkeypatch.setattr(commands, "hook", lambda raw, env, nested=None, launch=None: seen.append(launch) or {})
+    monkeypatch.setattr(decide, "hook", lambda raw, env, nested=None, launch=None: seen.append(launch) or {})
     d = decider.Decider(tmp_path / "d.sock", env={})
     d._handler(b"{}")
     d._handler(b"{}")

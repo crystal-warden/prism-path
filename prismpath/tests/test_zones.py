@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import claude_code, classifier, commands, session_state, zones
+from prismpath.agent import claude_code, classifier, commands, decide, session_state, zones
 from prismpath.agent.policy import STARTERS, Policy, starter_path
 
 DEMO = Path.home() / "contextcloud-demo"
@@ -1250,6 +1250,7 @@ def test_disagreeing_engine_and_edge_reach_the_receipt_journal(world, home, imag
     from prismpath.kernel import canon2
     monkeypatch.setenv("HOME", str(tmp_path / "userhome"))
     monkeypatch.setattr(commands, "config_dir", lambda env=None: home)
+    monkeypatch.setattr(decide, "config_dir", lambda env=None: home)
     (home / commands.POLICY_FILE).write_bytes(image)
     (home / commands.ATTESTATION_FILE).write_bytes(commands._attestation(home, image))
     world.add("pkg/a.py", "def f(): pass\n", ["f"])
@@ -1313,6 +1314,7 @@ def test_disagreeing_engine_and_edge_reach_the_receipt_journal(world, home, imag
         encoding="utf-8")
     cc_home = tmp_path / "cc_home"
     monkeypatch.setattr(commands, "config_dir", lambda env=None: cc_home)
+    monkeypatch.setattr(decide, "config_dir", lambda env=None: cc_home)
     assert commands.init(world.project, yes=True, as_json=True, out=io.StringIO(), policy=str(manifest)) == 0
     (home / zones.CACHE_FILE).unlink(missing_ok=True)
     world.answer(pkg__a__f=world.reaches(

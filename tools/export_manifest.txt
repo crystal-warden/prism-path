@@ -215,6 +215,7 @@ prismpath/agent/classifier.py
 prismpath/agent/claude_code.py
 prismpath/agent/commands.py
 prismpath/agent/controls.py
+prismpath/agent/decide.py
 prismpath/agent/decider.py
 prismpath/agent/dist_kind.py
 prismpath/agent/doctor.py
@@ -223,6 +224,7 @@ prismpath/agent/egress_policy.py
 prismpath/agent/evidence.py
 prismpath/agent/fields.py
 prismpath/agent/hook_client.py
+prismpath/agent/hook_settings.py
 prismpath/agent/landlock.py
 prismpath/agent/launcher.py
 prismpath/agent/local_route.py

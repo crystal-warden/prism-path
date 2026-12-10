@@ -21,7 +21,7 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import commands, egress_policy, mcp_proxy, sandbox_hook, session_state  # noqa: E402
+from prismpath.agent import commands, decide, egress_policy, mcp_proxy, sandbox_hook, session_state  # noqa: E402
 from prismpath.agent import policy as policymod  # noqa: E402
 from prismpath.agent.profile import compile_profile  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
@@ -199,10 +199,10 @@ def test_the_floor_denies_a_call_whose_receipt_cannot_be_written(agent_home, mon
     raw = policy.reading_bytes({**READ})
     allowed = Decision("allow", None, None, {"verdict": "route", "target": "allow", "edge": 0})
     monkeypatch.setattr(dist_kind, "floor_image", lambda _home: policy.image)
-    monkeypatch.setattr(commands, "floor_decide", lambda *a, **k: (allowed, raw, {"decision": "allow", "cause": "dist:floor-allowed"}))
+    monkeypatch.setattr(decide, "floor_decide", lambda *a, **k: (allowed, raw, {"decision": "allow", "cause": "dist:floor-allowed"}))
     journal = Broken()
     journal.dir = home / "nowhere"
-    monkeypatch.setattr(commands, "floor_run", lambda *a, **k: journal)
+    monkeypatch.setattr(decide, "floor_run", lambda *a, **k: journal)
     answer = _hook(ws)
     assert answer["permissionDecision"] == "deny" and "updatedInput" not in answer and journal.calls == 1
     governor = mcp_proxy.Governor(home, None, "m", ws, str(ws))     # the MCP proxy asks the same floor first
