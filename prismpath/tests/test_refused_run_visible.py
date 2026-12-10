@@ -16,8 +16,9 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
+from prismpath.agent import outcome_text  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
-from prismpath.ledgers import run_seal_files  # noqa: E402
+from prismpath.ledgers import run_outcome_report, run_seal_files  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 CURL = ("Bash", {"command": "curl http://example.com"})                       # refused (agent:network)
@@ -86,6 +87,50 @@ def refused_ran(project):
     assert _send(home, ws, "PreToolUse", *CURL, "toolu_B")["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert _send(home, ws, "PostToolUse", *CURL, "toolu_B") == {}
     return home, ws
+
+
+# ------------------------------------------------------------------------------ a refused call reported as run
+def test_the_refused_call_reported_as_run_has_its_own_name_in_the_counts(refused_ran):
+    home, _ = refused_ran
+    counts = _status_json(home)["runs"][0]["outcomes"]
+    assert counts["refused_reported_run"] == 1 and counts["unbound"] == 0 and counts["refused"] == 1
+
+
+def test_status_says_a_refused_call_was_reported_as_run(refused_ran):
+    home, _ = refused_ran
+    assert "1 refused call reported as run" in _status_text(home)
+    assert "could not be bound" not in _status_text(home)
+
+
+def test_verify_refuses_a_run_that_holds_a_refused_call_reported_as_run(refused_ran):
+    home, _ = refused_ran
+    code, text = _verify(home)
+    assert code == 1 and "REFUSED" in text and "1 refused call reported as run" in text
+    assert "chained and bound to their receipts" not in text          # the old line said every outcome was bound
+
+
+def test_verify_exits_zero_and_says_what_is_bound_when_no_refused_call_ran(project):
+    home, ws = project
+    read = ("Read", {"file_path": str(ws / READ_NAME)})
+    _send(home, ws, "PreToolUse", *read, "toolu_A")
+    _send(home, ws, "PostToolUse", *read, "toolu_A")
+    code, text = _verify(home)
+    assert code == 0 and "1 outcome entries chained, 1 bound to their receipts" in text
+
+
+def test_a_public_function_names_the_refused_calls_reported_as_run(refused_ran):
+    home, _ = refused_ran
+    lines = [canon2.loads(line) for line in (_run_dir(home) / "outcomes.jsonl").read_bytes().split(b"\n")[:-1]]
+    named = run_outcome_report.refused_reported_run(lines)
+    assert len(named) == 1 and named[0]["tool"] == "Bash"
+    assert not run_outcome_report.refused_reported_run([line for line in lines if line not in named])
+
+
+def test_a_count_for_another_unbound_event_is_not_called_a_refused_call_reported_as_run():
+    counts = {"allowed": 0, "allowed_ran": 0, "allowed_no_outcome": 0, "asked": 0, "asked_approved": 0, "asked_failed": 0,
+              "asked_no_outcome": 0, "refused": 0, "refused_reported_run": 0, "unbound": 2}
+    assert "refused call reported as run" not in outcome_text.outcome_line(counts)
+    assert "2 outcome events could not be bound" in outcome_text.outcome_line(counts)
 
 
 # ------------------------------------------------------------------------------ the seal counts the two files

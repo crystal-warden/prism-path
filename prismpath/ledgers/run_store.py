@@ -79,7 +79,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from prismpath.kernel import canon2
-from prismpath.ledgers import core_evidence, journal_reader, run_seal_files
+from prismpath.ledgers import core_evidence, journal_reader, run_outcome_report, run_seal_files
 from prismpath.ports.receipts import SessionFold
 
 try:                                    # Linux, macOS
@@ -108,7 +108,7 @@ HOOK_EVENTS = ("PostToolUse", "PostToolUseFailure")
 OUTCOME_SOURCES = ("hook", "runner", "session-end")
 NO_OUTCOME = {"allow": "no outcome", "escalate": "no outcome (declined or not run)"}
 OUTCOME_CLASSES = ("ran", "failed", *NO_OUTCOME.values())
-UNBOUND_REASONS = ("no-tool-use-id", "no-receipt", "receipt-was-a-refusal", "duplicate")
+UNBOUND_REASONS = ("no-tool-use-id", "no-receipt", run_outcome_report.REFUSED_REPORTED_RUN_REASON, "duplicate")
 _BOUND_KEYS = {"format", "i", "source", "event", "tool", "outcome", "decision", "receipt", "receipt_sha256", "prev", "sha256"}
 _UNBOUND_KEYS = {"format", "i", "source", "event", "tool", "outcome", "reason", "prev", "sha256"}
 _OPTIONAL_OUTCOME_KEYS = {"tool_use_id", "failure"}
@@ -440,7 +440,8 @@ def outcome_counts(entries: List[Dict[str, Any]], lines: List[Dict[str, Any]]) -
     done = real_outcomes(lines)
     counts = {"allowed": 0, "allowed_ran": 0, "allowed_no_outcome": 0, "asked": 0, "asked_approved": 0,
               "asked_failed": 0, "asked_no_outcome": 0, "refused": 0, "failed": 0,
-              "unbound": sum(1 for l in lines if l["outcome"] == "unbound")}
+              "refused_reported_run": len(run_outcome_report.refused_reported_run(lines)),
+              "unbound": sum(1 for l in lines if l["outcome"] == "unbound" and not run_outcome_report.is_refused_reported_run(l))}
     for entry in entries:
         kind = receipt_kind(entry["receipt"])
         if kind == "refuse":
@@ -1023,7 +1024,7 @@ class Run:
                     unbound = "no-receipt"
                 else:
                     if receipt_kind(target["receipt"]) == "refuse":
-                        unbound = "receipt-was-a-refusal"
+                        unbound = run_outcome_report.REFUSED_REPORTED_RUN_REASON
                     elif any(l.get("receipt") == target["i"] and l["source"] == "hook" for l in lines):
                         unbound = "duplicate"
             if unbound is not None:

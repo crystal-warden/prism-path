@@ -37,6 +37,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from prismpath.agent import dist_kind  # noqa: F401 - registers the agent kind for every reader of a home
+from prismpath.agent import outcome_text
+from prismpath.agent.outcome_text import outcome_line  # noqa: F401 - `status` prints it, older callers import it here
 from prismpath.onion import home as onion_home
 from prismpath.reading import session_state
 # The home, its keys and its attestation live in the onion (prismpath/onion/home.py), which the gateway reads too.
@@ -608,13 +610,15 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Opti
                 if summary["seal"] == "diverged":
                     row["was"] = "sealed over other receipts than the journal's"
                 result = run.verify(home, seal=summary["seal"] != "diverged", witness_pin=pin, ask_witness=ask_witness)
+                counts = run.outcome_counts()
                 checks = (result["disagree"] == 0 and result["root_statement"] == "signed"
-                          and result["witness"]["ok"])
+                          and result["witness"]["ok"] and not counts["refused_reported_run"])
                 # a run this call had to seal is signed over what the journal holds now: a record cut before that
                 # shows nothing, so it is reported as sealed now and never counted as verified
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],
                            root_statement=result["root_statement"], observations=result.get("observations", 0),
-                           outcomes=result.get("outcomes", 0), bound=result.get("bound", {}),
+                           outcomes=result.get("outcomes", 0),
+                           refused_reported_run=counts["refused_reported_run"], outcomes_unbound=counts["unbound"], bound=result.get("bound", {}),
                            marks=result["marks"], witness=result["witness"], sealed_now=result["sealed_now"],
                            refused=not checks, verified=checks and result["sealed_now"] is None)
         except (run_store.RunError, Exception) as exc:  # noqa: BLE001 - one bad run does not stop the others
@@ -654,8 +658,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Opti
                       + witness_text(row.get("witness"))
                       + (f"; {row['observations']} sandbox observations bound to their receipts, none of them a decision"
                          if row.get("observations") else "")
-                      + (f"; {row['outcomes']} outcome entries chained and bound to their receipts (outside the signed root, none of them a decision)"
-                         if row.get("outcomes") else "")
+                      + outcome_text.verify_clause(row)
                       + (f"; allowed host list sha256 {', '.join(row['bound']['hosts_sha256'])} (kept on the journal lines, "
                          f"{marks_text(row)})"
                          if row.get("bound", {}).get("hosts_sha256") else "")
@@ -887,14 +890,6 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
         for key, value in result.items():
             print(f"{key}: {value}", file=out)
     return 0
-
-
-def outcome_line(c: Dict[str, int]) -> str:
-    """One line of what became of the calls: `allowed 5 (4 ran, 1 no outcome); asked 3 (1 approved and ran, 1 failed or interrupted,
-    1 no outcome); refused 3`. A call still waiting for its outcome shows as no outcome."""
-    return (f"allowed {c['allowed']} ({c['allowed_ran']} ran, {c['allowed_no_outcome']} no outcome); "
-            f"asked {c['asked']} ({c['asked_approved']} approved and ran, {c['asked_failed']} failed or interrupted, {c['asked_no_outcome']} no outcome); "
-            f"refused {c['refused']}" + (f"; {c['unbound']} outcome events could not be bound" if c.get("unbound") else ""))
 
 
 def status(project: Path, as_json: bool, out=None) -> int:
