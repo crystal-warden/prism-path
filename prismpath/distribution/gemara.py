@@ -1169,7 +1169,7 @@ def _extract_information_point_assessments(rec: DecisionRecord) -> List[Informat
         if rec.zone is not None:
             steps.append("prismpath.distribution.floor:ask")
         if asked:
-            steps.append("prismpath.information.contextcloud:zone_reach")
+            steps.append("prismpath.information.contextcloud:ContextCloudZones.reach")
         if reach == "unknown" or certainty == "unknown":
             res = "Unknown"
             msg = (
@@ -1287,12 +1287,12 @@ def _action_steps_for(rec: DecisionRecord) -> List[str]:
     held = {"gateway": ["prismpath.gateway.proxy:Gateway.decide"],
             "mcp-proxy": ["prismpath.agent.mcp_proxy:Governor.decide"]}.get(rec.held_at or "", [])
     if rec.basis == "operator":
-        return ["prismpath.distribution.pep:_apply_answer"]
+        return ["prismpath.distribution.pep:Pep._apply_answer"]
     if rec.basis == "floor":
         return ["prismpath.distribution.floor:ask"]
     if rec.decider == "python":
         return held + ["prismpath.kernel.core_reference:python_reading"]
-    return held + [f"prismpath.decider:{rec.decider}"]
+    return held + ["prismpath.ledgers.core_evidence:produce"]  # another decider has no code here, only its record
 
 
 def _method_for(rec: DecisionRecord, policy_ref_id: str) -> Dict[str, Any]:

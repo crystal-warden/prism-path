@@ -615,7 +615,7 @@ def test_a_change_a_zone_information_point_counted_questions_for_is_passed():
     assert [f["result"] for f in finding] == ["Passed"]
     zone_eval = [e for e in bundle["evaluation_log"]["evaluations"]
                  if e["control"]["reference-id"] == "prismpath-ip-contextcloud"][0]
-    assert "prismpath.information.contextcloud:zone_reach" in zone_eval["assessment-logs"][0]["steps"]
+    assert "prismpath.information.contextcloud:ContextCloudZones.reach" in zone_eval["assessment-logs"][0]["steps"]
     assert zone_eval["assessment-logs"][0]["evidence"][0]["payload"]["zone_questions"] == 4
 
 
@@ -834,6 +834,43 @@ def test_a_mark_stripped_from_the_journal_after_the_seal_exports_nothing(tmp_pat
     (run_dir / "journal.jsonl").write_bytes(b"\n".join(lines))
     with pytest.raises(gemara.UnverifiedEvidenceError, match="journal is not the one the seal covered"):
         gemara.export_run(run_dir, keys=_keys_of(tmp_path, "t-unc"))
+
+
+def _step_strings_in_source(module) -> List[str]:
+    """Every string constant in `module`'s source shaped like a code reference, `package.module:Name.attribute`."""
+    import ast
+    import re
+    tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+    shape = re.compile(r"^prismpath(\.[a-z_][a-z0-9_]*)+:[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
+    return [node.value for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and shape.match(node.value)]
+
+
+def _resolve_by_import(reference: str) -> object:
+    import importlib
+    module_name, _, attribute_path = reference.partition(":")
+    target = importlib.import_module(module_name)
+    for part in attribute_path.split("."):
+        target = getattr(target, part)
+    return target
+
+
+def test_every_step_the_exporter_can_emit_resolves_to_code_by_import(tmp_path: Path):
+    from prismpath.distribution import gemara_information_points
+    # the literals in the two exporting modules, and the steps a real export of every kind of receipt carries
+    references = set(_step_strings_in_source(gemara)) | set(_step_strings_in_source(gemara_information_points))
+    bundle = _probe_bundle(tmp_path)
+    for log in (bundle["enforcement_log"], bundle["evaluation_log"]):
+        for steps in _all_values(log, "steps"):
+            references.update(steps)
+    assert len(references) >= 10, sorted(references)
+    unresolved = []
+    for reference in sorted(references):
+        try:
+            _resolve_by_import(reference)
+        except (ImportError, AttributeError):
+            unresolved.append(reference)
+    assert not unresolved, f"step strings that name no code: {unresolved}"
 
 
 def test_a_forged_outcome_line_exports_nothing_and_never_as_an_owner_approval(tmp_path: Path):
