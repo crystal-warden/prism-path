@@ -314,10 +314,12 @@ def test_forged_outcome_and_observation_from_outer_sandbox_cannot_alter_receipts
         assert "1 refused call reported as run" in verify_buffer.getvalue()
         assert "none of them a decision" in verify_buffer.getvalue()
 
-        # Gemara export must keep the refusal Enforced and mark forged outcomes as agent side reports.
+        # A report that a refused call ran can only lower the export's claim, never raise it. The refusal reads
+        # Undetermined and names the event, since the record no longer shows the deny was obeyed, and the forged
+        # outcomes are marked as agent side reports.
         bundle = gemara.export_run(run.dir, keys=config_directory)
         actions = bundle["enforcement_log"]["actions"]
-        assert actions[0]["disposition"] == "Enforced"
+        assert actions[0]["disposition"] == "Undetermined"
         assert "exceptions" not in actions[0]["justification"]
         assert_export_marks_agent_side_report(bundle, 1)
         assert_export_marks_agent_side_report(bundle, 2)
