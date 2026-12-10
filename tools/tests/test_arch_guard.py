@@ -205,6 +205,46 @@ def test_an_alias_inside_a_package_is_judged_as_the_module_it_names_and_must_sit
     assert code != 0 and "alpha/old_gov.py is an alias of onion/governor.py and must sit in its layer" in out
 
 
+# ------------------------------------------------------------------------------------------------ the reading layer
+def test_a_reading_file_importing_an_adapter_fails_and_an_adapter_importing_a_reading_file_does_not(tree):
+    make_tree(tree, extra={"gamma/__init__.py": ("reading", ""), "gamma/reader.py": ("reading", "from prismpath.alpha import one\n")})
+    assert guard(tree)[1]["baseline_new"]["import_direction"] == ["gamma/reader.py -> alpha/one.py (reading -> adapter)"]
+    (tree / "prismpath" / "gamma" / "reader.py").write_text("from prismpath.onion import governor\n")
+    (tree / "prismpath" / "alpha" / "one.py").write_text("from prismpath.gamma import reader\n")
+    assert guard(tree)[0] == 0                       # an adapter reads a reading file in another package, with no pair listed
+
+
+def test_a_reading_file_may_import_a_reading_file_of_another_package(tree):
+    extra = {"gamma/__init__.py": ("reading", ""), "gamma/reader.py": ("reading", "from prismpath.delta import more\n"),
+             "delta/__init__.py": ("reading", ""), "delta/more.py": ("reading", "")}
+    make_tree(tree, extra=extra)
+    assert guard(tree)[0] == 0
+
+
+def test_a_surface_or_tooling_file_may_import_a_reading_file_and_a_reading_file_may_not_import_either(tree):
+    extra = {"gamma/__init__.py": ("reading", ""), "gamma/reader.py": ("reading", "from prismpath import cli\n")}
+    make_tree(tree, extra=extra)
+    assert guard(tree)[1]["baseline_new"]["import_direction"] == ["gamma/reader.py -> cli.py (reading -> surface)"]
+
+
+def test_the_layers_are_ranked_with_reading_between_the_onion_and_the_adapters():
+    assert list(arch_guard.LAYER_RANK) == ["kernel", "ports", "onion", "reading", "adapter", "surface", "tooling"]
+    assert arch_guard.ALLOWED["reading"] == {"kernel", "ports", "onion", "reading"}
+    assert arch_guard.ALLOWED["adapter"] == {"kernel", "ports", "onion", "reading", "adapter"}
+    assert arch_guard.ALLOWED["tooling"] == set(arch_guard.LAYER_RANK)
+
+
+def test_the_real_reading_layer_holds_the_producers_and_no_pair_lets_the_agent_reach_information():
+    config = json.loads((ROOT / "tools" / "arch_guard.config.json").read_text())
+    reading = set(config["layers"]["reading"])
+    assert {"agent/classifier.py", "agent/fields.py", "agent/session_state.py", "agent/mcp_map.py", "agent/controls.py",
+            "gateway/reading.py"} <= reading
+    assert {path for path in config["layers"]["adapter"] if path.startswith("information/")} == set()
+    assert {path for path in reading if path.startswith("information/")} == {
+        f"information/{path.name}" for path in (ROOT / "prismpath" / "information").glob("*.py")}
+    assert ["agent", "information"] not in config["adapter_allowed_pairs"]
+
+
 # ------------------------------------------------------------------------------------------------ concepts
 CONCEPTS = {"decision core": ["kernel/", "ports/", "onion/governor.py"], "enforcement point kind": ["onion/", "alpha/", "beta/"],
             "surface": ["__init__.py", "cli.py"], "tooling": ["tools_gen.py"]}

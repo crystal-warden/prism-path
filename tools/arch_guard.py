@@ -262,16 +262,10 @@ def git_core_churn(root, package_directory, core_modules, baseline):
 
 # ---- layers, import direction, private use, the governor rule, the baseline and the frozen paths (R0) ----
 
-LAYER_RANK = {"kernel": 0, "ports": 1, "onion": 2, "adapter": 3, "surface": 4, "tooling": 5}
-# importer layer -> the layers it may import. An adapter may import another adapter only inside its own package.
-ALLOWED = {
-    "kernel": {"kernel"},
-    "ports": {"kernel", "ports"},
-    "onion": {"kernel", "ports", "onion"},
-    "adapter": {"kernel", "ports", "onion", "adapter"},
-    "surface": {"kernel", "ports", "onion", "adapter", "surface"},
-    "tooling": set(LAYER_RANK),
-}
+LAYER_RANK = {"kernel": 0, "ports": 1, "onion": 2, "reading": 3, "adapter": 4, "surface": 5, "tooling": 6}
+# importer layer -> the layers it may import, its own rank and every rank below it. An adapter may import another adapter
+# only inside its own package, and a reading file may import another reading file in any package (the reading producers).
+ALLOWED = {layer: {other for other in LAYER_RANK if LAYER_RANK[other] <= rank} for layer, rank in LAYER_RANK.items()}
 BASELINE_SECTIONS = arch_baseline_file.BASELINE_SECTIONS
 read_baseline, write_baseline = arch_baseline_file.read_baseline, arch_baseline_file.write_baseline
 compare_baseline = arch_baseline_file.compare_baseline
