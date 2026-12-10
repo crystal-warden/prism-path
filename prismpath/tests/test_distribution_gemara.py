@@ -697,6 +697,20 @@ def test_an_escalation_held_at_the_gateway_or_the_mcp_proxy_exports_as_enforced(
     assert action["disposition"] == "Undetermined"
 
 
+def test_an_escalation_held_at_the_egress_gate_exports_as_a_refusal(tmp_path: Path):
+    # the egress gate has nobody at the proxy to answer, so its escalation is a refusal like the gateway's, and its
+    # journal line is told by the digest of the allowed host list it carries
+    run_directory = _escalation_run(tmp_path, "egress", Extras(hosts_sha256="cd" * 32, sandbox_profile="ef" * 32))
+    bundle = gemara.export_run(run_directory, keys=_keys_of(tmp_path, "egress"))
+    action = bundle["enforcement_log"]["actions"][0]
+    assert action["disposition"] == "Enforced"
+    assert "held at the PrismPath egress gate" in action["message"]
+    assert action["steps"][0] == "prismpath.agent.egress_policy:PolicyGate.__call__"
+    assert bundle["evaluation_log"]["evaluations"][0]["assessment-logs"][0]["result"] == "Failed"
+    cited = action["justification"]["assessments"]
+    assert cited[0]["result"] == "Failed" and cited[0]["requirement"]["reference-id"].startswith("prismpath-policy-")
+
+
 def test_a_journal_line_names_only_an_enforcement_point_that_holds_escalations():
     line = {"i": 0, "reading": "", "receipt": {}}
     assert Extras.valid({**line, "enforcement_point": "mcp-proxy"})
@@ -862,9 +876,10 @@ def _resolve_by_import(reference: str) -> object:
 
 
 def test_every_step_the_exporter_can_emit_resolves_to_code_by_import(tmp_path: Path):
-    from prismpath.exports import gemara_information_points
-    # the literals in the two exporting modules, and the steps a real export of every kind of receipt carries
-    references = set(_step_strings_in_source(gemara)) | set(_step_strings_in_source(gemara_information_points))
+    from prismpath.exports import gemara_holding_enforcement_points, gemara_information_points
+    # the literals in the exporting modules, and the steps a real export of every kind of receipt carries
+    references = (set(_step_strings_in_source(gemara)) | set(_step_strings_in_source(gemara_information_points))
+                  | set(_step_strings_in_source(gemara_holding_enforcement_points)))
     bundle = _probe_bundle(tmp_path)
     for log in (bundle["enforcement_log"], bundle["evaluation_log"]):
         for steps in _all_values(log, "steps"):

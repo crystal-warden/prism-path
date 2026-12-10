@@ -310,6 +310,7 @@
       "exports/__init__.py",
       "exports/gemara.py",
       "exports/gemara_information_points.py",
+      "exports/gemara_holding_enforcement_points.py",
       "exports/gemara_journal_binding.py",
       "exports/gemara_statements.py",
       "exports/records.py",

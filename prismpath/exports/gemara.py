@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 from prismpath.distribution import floor
-from prismpath.exports import gemara_journal_binding, gemara_statements
+from prismpath.exports import gemara_holding_enforcement_points, gemara_journal_binding, gemara_statements
 from prismpath.exports.gemara_information_points import (
     InformationPointAssessment, absence_message, absent_fields_read_restrictive, evidence_information_point_assessments)
 from prismpath.information import catalog
@@ -156,7 +156,7 @@ class DecisionRecord:
     # no point that counts its questions was asked
     zone_questions: Optional[int] = None
     # the enforcement point that held the request when the journal line names one that never forwards an escalation:
-    # `gateway` (the line carries the gateway's route table digest) or `mcp-proxy` (the line names the proxy)
+    # `gateway` (route table digest), `egress-gate` (allowed host digest) or `mcp-proxy` (the line names the proxy)
     held_at: Optional[str] = None
     # the receipt itself, as it was read, which the EvaluationLog carries inline as evidence
     receipt_doc: Optional[Dict[str, Any]] = None
@@ -654,22 +654,10 @@ def _normalize_core_receipt(
         image_attested=image_attested,
         zone_questions=(ex["zone_questions"] if isinstance(ex.get("zone_questions"), int)
                         and not isinstance(ex.get("zone_questions"), bool) else None),
-        held_at=_holding_enforcement_point(ex),
+        held_at=gemara_holding_enforcement_points.holding_enforcement_point(ex),
         receipt_doc=dict(receipt),
         broker=dict(ex["broker"]) if isinstance(ex.get("broker"), Mapping) else None,
     )
-
-
-HOLDING_ENFORCEMENT_POINT_NAMES = {"gateway": "the PrismPath gateway", "mcp-proxy": "the PrismPath MCP proxy"}
-
-
-def _holding_enforcement_point(extras: Mapping[str, Any]) -> Optional[str]:
-    """The enforcement point that decided a journal line when it is one that holds an escalated request and never forwards it:
-    the gateway, whose lines carry its route table digest, or an enforcement point that names itself on the line."""
-    if isinstance(extras.get("routes_sha256"), str):
-        return "gateway"
-    named = extras.get("enforcement_point")
-    return named if named in HOLDING_ENFORCEMENT_POINT_NAMES and named != "gateway" else None
 
 
 def _normalize_dist_receipt(
@@ -1284,8 +1272,7 @@ def _marked(rec: DecisionRecord, text: str) -> str:
 
 
 def _action_steps_for(rec: DecisionRecord) -> List[str]:
-    held = {"gateway": ["prismpath.gateway.proxy:Gateway.decide"],
-            "mcp-proxy": ["prismpath.agent.mcp_proxy:Governor.decide"]}.get(rec.held_at or "", [])
+    held = gemara_holding_enforcement_points.HOLDING_ENFORCEMENT_POINT_STEPS.get(rec.held_at or "", [])
     if rec.basis == "operator":
         return ["prismpath.distribution.pep:Pep._apply_answer"]
     if rec.basis == "floor":
@@ -1378,6 +1365,11 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
                 f"{rec.answered_receipt_sha256 or 'unnamed'} ({reading_desc}).",
             )
         return ("Unknown", f"Operator answer outcome could not be determined ({reading_desc}).")
+
+    if rec.decision_kind == "escalate" and rec.held_at is not None:
+        # nobody is there to answer, so the point refused it, and a refusal is the rule holding
+        return ("Failed", f"Escalation via {rule_desc} ({cause_desc}) was refused at "
+                          f"{gemara_holding_enforcement_points.HOLDING_ENFORCEMENT_POINT_NAMES[rec.held_at]}; the refusal is the rule holding.")
 
     if rec.basis == "floor":
         would_outcome = rec.would.get("outcome") if isinstance(rec.would, Mapping) else None
@@ -1477,7 +1469,7 @@ def _choose_disposition(
         return (
             "Enforced",
             [],
-            f"Escalation ({rec.cause}) was held at {HOLDING_ENFORCEMENT_POINT_NAMES[rec.held_at]}, which asks no person and answers "
+            f"Escalation ({rec.cause}) was held at {gemara_holding_enforcement_points.HOLDING_ENFORCEMENT_POINT_NAMES[rec.held_at]}, which asks no person and answers "
             "an escalated request by refusing to forward it, so the request never reached the resource.",
         )
 

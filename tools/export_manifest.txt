@@ -290,6 +290,7 @@ prismpath/distribution/floor_vocabulary.py
 prismpath/distribution/frames.py
 prismpath/exports/gemara.py
 prismpath/exports/gemara_journal_binding.py
+prismpath/exports/gemara_holding_enforcement_points.py
 prismpath/exports/gemara_statements.py
 prismpath/exports/gemara_information_points.py
 prismpath/distribution/heartbeat.py
