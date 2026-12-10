@@ -411,17 +411,11 @@ def test_a_decision_or_a_write_added_to_a_baselined_scope_is_new_and_one_taken_a
 
 
 def test_the_real_tree_has_the_decision_flows_its_baseline_names():
-    """The sites on main the decision flow rule finds. `ask_floor` decides with the action floor and appends the
-    floor's receipt through the evidence layer (`ledgers.floor_log`, SI11), not the governor, then writes the rate
-    count, the escalation book and its spool line. The other three decide readings they make up and decide no call: `allow_set` lists what a
-    policy allows, `needs_all` finds what the sandbox profile of every allowed shell command must permit, and
+    """The sites on main the decision flow rule finds. `ask_floor` is not one, since the floor decision, its receipt
+    and its spool now live behind the onion's home helpers. The three left decide readings they make up and decide no
+    call: `allow_set` lists what a policy allows, `needs_all` finds what the sandbox profile of every allowed shell command must permit, and
     `counterexample` finds whether a policy is accepted when it loads. Each site is a numbered line."""
     assert baseline_of(ROOT)["decision_flow"] == [
-        "agent/dist_kind.py :: ask_floor :: appends a receipt #1",
-        "agent/dist_kind.py :: ask_floor :: appends a receipt #2",
-        "agent/dist_kind.py :: ask_floor :: decides #1",
-        "agent/dist_kind.py :: ask_floor :: decides #2",
-        "agent/dist_kind.py :: ask_floor :: writes a file #1",
         "agent/profile.py :: allow_set :: acts with no receipt #1",
         "agent/profile.py :: allow_set :: decides #1",
         "agent/profile.py :: needs_all :: acts with no receipt #1",
