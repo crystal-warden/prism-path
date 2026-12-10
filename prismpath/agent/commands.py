@@ -12,7 +12,7 @@ Where things live. Everything the commands keep is in one directory of the user'
                                  chose (`strict`, `default`, `review` or `session`), `default` (agent_default) unless told
   policy.attestation.json        its sealed `policy.core` distribution envelope on the stream `local`, signed
                                  with the authority key (L1 of spec-policy-distribution.md). A home recorded
-                                 before 0.3.0 holds the older `prismpath.core-image/1` attestation here, which
+                                 before distribution envelopes holds the older `prismpath.core-image/1` attestation here, which
                                  is still read, with a `legacy_form` event in audit.log, until `init` runs again
   audit.log                      the home's own audit log (`legacy_form` events, signed by the instance key)
   runs/<session>                 one run per Claude Code session (`prismpath.agent.run`)
@@ -471,7 +471,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
             raise AgentError(f"the policy loosens the recorded terms {detail}; nothing was changed. "
                              f"Pass `{flags}` to record it")
         named = terms.manifest_sha256 if terms is not None else ""
-        # a home recorded before 0.3.0 keeps its policy and has its older attestation sealed again as an envelope (L1)
+        # a home recorded before distribution envelopes keeps its policy and has its older attestation sealed again as an envelope (L1)
         older = (home / ATTESTATION_FILE).is_file() and not _is_sealed((home / ATTESTATION_FILE).read_bytes())
         try:
             attested_now = onion_home.attested_state(home) if recorded is not None and not older else None

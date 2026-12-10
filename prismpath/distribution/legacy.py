@@ -8,7 +8,7 @@ version, and with a lifetime of `LOCAL_LIFETIME`. The older forms never expired,
 enough that sealing one changes nothing a home did before. The body is the same bytes as before (L1), so an image
 keeps its hash.
 
-L3. A reader still accepts an older form where L2 does not refuse it, through the 0.3 series, as one branch on the
+L3. A reader still accepts an older form where L2 does not refuse it, as one branch on the
 first bytes it reads, and writes a `legacy_form` audit event on every successful read. The event names the form,
 the reader, the SHA-256 of the bytes the older form signed and the key id that signed them, and says from which
 version the form is refused (`refused_from`). `record` appends it to an `AuditLog` a reader holds, and `record_at`
