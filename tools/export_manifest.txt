@@ -290,6 +290,8 @@ prismpath/distribution/floor_purpose.py
 prismpath/distribution/floor_vocabulary.py
 prismpath/distribution/frames.py
 prismpath/exports/gemara.py
+prismpath/exports/gemara_audit.py
+prismpath/exports/gemara_sources.py
 prismpath/exports/gemara_journal_binding.py
 prismpath/exports/gemara_holding_enforcement_points.py
 prismpath/exports/gemara_statements.py

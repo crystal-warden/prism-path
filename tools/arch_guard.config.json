@@ -311,6 +311,8 @@
       "distribution/http.py",
       "exports/__init__.py",
       "exports/gemara.py",
+      "exports/gemara_audit.py",
+      "exports/gemara_sources.py",
       "exports/gemara_information_points.py",
       "exports/gemara_holding_enforcement_points.py",
       "exports/gemara_journal_binding.py",
