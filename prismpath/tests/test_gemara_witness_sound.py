@@ -245,3 +245,33 @@ def test_a_run_put_back_to_an_earlier_cosigned_seal_shows_only_by_asking_the_wit
     asked = run.verify(keys, seal=False, ask_witness=live_witness["url"])
     assert not asked["witness"]["ok"]
     assert "5 receipts of this run and the record holds 2" in asked["witness"]["cause"]
+
+
+# ------------------------------------------------------------------ --kind audit writes what it cites
+
+def test_kind_audit_with_out_writes_every_log_the_audit_log_cites_by_digest(tmp_path: Path,
+                                                                           capsys: pytest.CaptureFixture[str]):
+    """The review's probe three, part two: `--kind audit --out` wrote only audit-log.json and cited two logs."""
+    import hashlib
+    from prismpath import cli
+    run_dir = _one_call_run(tmp_path, "plain", COMMAND, Extras())
+    manifest, _pub = gemara_tests.signed_release(tmp_path / "rel", people=gemara_tests.AUDIT_PEOPLE)
+    out = tmp_path / "out-audit"
+    base = ["dist", "export", "--format", "gemara", "--run", str(run_dir), "--keys",
+            str(gemara_tests._keys_of(tmp_path, "plain")), "--manifest", str(manifest), "--kind", "audit"]
+    args = cli.build_parser().parse_args(base + ["--out", str(out)])
+    assert args.func(args) == 0
+    capsys.readouterr()
+    audit = json.loads((out / "audit-log.json").read_text(encoding="utf-8"))
+    cited = {item["source"]["coordinate"]: item["source"] for result in audit["results"] for item in result["evidence"]
+             if item["type"] in (gemara.ENFORCEMENT_LOG_TYPE, gemara.EVALUATION_LOG_TYPE)}
+    assert sorted(cited) == ["enforcement-log.json", "evaluation-log.json"]
+    for name, source in cited.items():
+        raw = (out / name).read_bytes()
+        assert source["digest"] == "sha256:" + hashlib.sha256(raw).hexdigest() and source["size"] == len(raw)
+    # to standard output the AuditLog comes alone, and standard error says the cited logs were not written
+    args = cli.build_parser().parse_args(base)
+    assert args.func(args) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == audit
+    assert "no file was written, so name --out" in captured.err

@@ -49,6 +49,21 @@ CLAIM_NOT_AUDIT = ("This AuditLog supplies evidence for an audit and does not pe
                    "sealed files to read, and nothing in it says a call was right.")
 
 
+CITED_NOT_WRITTEN = (
+    "the AuditLog cites the EnforcementLog and the EvaluationLog by the digest of the files --out writes, and no file "
+    "was written, so name --out to get the files the digests cover")
+
+
+def audit_files(bundle: Mapping[str, Any], audit: Mapping[str, Any], *, written: bool) -> List[Tuple[str, Any]]:
+    """The files `dist export --kind audit` emits. Written with `--out` they are the AuditLog and the two logs it cites
+    by digest, so every digest it names covers a file the same command wrote. To standard output it is the AuditLog
+    alone, and the command says on standard error that the cited logs were not written (`CITED_NOT_WRITTEN`)."""
+    if not written:
+        return [("audit-log.json", audit)]
+    return [("enforcement-log.json", bundle["enforcement_log"]), ("evaluation-log.json", bundle["evaluation_log"]),
+            ("audit-log.json", audit)]
+
+
 def document_bytes(doc: Mapping[str, Any]) -> bytes:
     """The bytes the export writes for one Gemara document: indented JSON with sorted keys and a closing newline. An
     AuditLog cites a log by the digest of these bytes."""

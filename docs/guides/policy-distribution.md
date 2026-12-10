@@ -410,7 +410,9 @@ catalog or guidance catalog exists, so the Policy imports none and names no risk
 
 #### The AuditLog of a verified run
 
-`--kind audit` emits one Gemara AuditLog for the run named with `--run`, and `all` emits it beside the logs.
+`--kind audit` emits one Gemara AuditLog for the run named with `--run`, and `all` emits it beside the logs. With
+`--out`, `--kind audit` also writes the EnforcementLog and the EvaluationLog the AuditLog cites. Printed to standard
+output the AuditLog comes alone, and standard error says the cited logs were not written.
 
 ```bash
 prismpath dist export --format gemara --run runs/session1 --keys ~/.config/prismpath --manifest agent-default.policy.md --out gemara/
@@ -441,7 +443,8 @@ release here, so `--pub` is not needed, and the run's own policy image is the cr
   EvaluationLog and the EnforcementLog with the entry id of the rule, which selects the control or the actions of that
   rule, and it cites the run's `receipts.jsonl` and `receipts.roots.jsonl`. The log digests are over the bytes
   the export writes for each log (indented JSON, sorted keys, a closing newline), so an AuditLog cites the files `--out`
-  writes in the same command and no other copy. When a floor log is exported in the same command, the logs hold its
+  writes in the same command and no other copy. A log exported later, under another PrismPath version or without the
+  same floor log, has other bytes and does not match. When a floor log is exported in the same command, the logs hold its
   actions too, and the digests cover them.
 - Retention is not stated. No Policy carries a retention obligation yet, so no evidence item names one, and the summary
   says so.
