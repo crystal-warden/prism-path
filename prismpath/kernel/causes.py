@@ -12,6 +12,9 @@ The registry is APPEND ONLY: codes are never renumbered or reused, names never c
 shipped (the frozen-value test pins every pair). Bands group codes by cause class for human
 legibility; the class, not the band arithmetic, is the semantic axis. This module is pure
 data + lookups — no behavior anywhere else changes by importing it.
+
+A branch takes its cause number at merge: it appends the next free number after main's last one when it lands, and a test
+fails a branch that holds a number main registered under another name.
 """
 from __future__ import annotations
 

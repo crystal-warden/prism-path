@@ -856,6 +856,7 @@ prismpath/tests/test_cause_crosswalk.py
 prismpath/tests/test_cause_literals.py
 prismpath/tests/test_cause_numbers_in_go_and_ebpf.py
 prismpath/tests/test_cause_receipts.py
+prismpath/tests/test_cause_claims.py
 prismpath/tests/test_cause_tables.py
 prismpath/tests/test_causes.py
 prismpath/tests/test_causes_rs.py
