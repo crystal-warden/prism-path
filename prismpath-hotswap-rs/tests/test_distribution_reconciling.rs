@@ -1245,7 +1245,8 @@ fn contained_decides_by_fallback_survives_restart_and_leaves_only_by_widened_com
     let entered = read(&rig.pep.tick().unwrap().expect("contained fallback record"));
     assert_eq!((entered.event, entered.cause.as_deref(), entered.state), ("fallback", Some("dist:reconcile-timeout"), "contained"));
     assert!(entered.fallback);
-    assert_eq!(entered.status().unwrap(), 4 | state_record::FALLBACK_BIT);
+    // a dev hatches build also sets DEV_BUILD_BIT on every status, which this test does not judge
+    assert_eq!(entered.status().unwrap() & !state_record::DEV_BUILD_BIT, 4 | state_record::FALLBACK_BIT);
 
     // Decides under fallback policy and survives restart.
     let decided = rig.pep.decide(|| "fallback-ok").unwrap();

@@ -566,6 +566,10 @@ jobs:
           pip install -e . cocotb==1.9.2 pytest cryptography pyyaml
           sudo apt-get update
           sudo apt-get install -y verilator clang llvm libbpf-dev bubblewrap socat
+          # The governed harness and population tests start bubblewrap themselves, with a network namespace of its own.
+          # Ubuntu 24.04's AppArmor setting gives an unprivileged user namespace no capabilities, so bwrap cannot bring
+          # up its loopback there. This lifts that runner setting for this job only. PrismPath's own sandbox is unchanged.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: C target — certify against the frozen corpus (declared subset)
         run: make -C prismpath-hw cert
       - name: C target, defined flows route as the engine does on lowered thresholds and absence

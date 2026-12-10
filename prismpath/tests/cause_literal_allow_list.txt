@@ -192,9 +192,9 @@ prismpath-telemetry-rs/src/concentrator.rs | name | concentrator-truncated | the
 prismpath-telemetry-rs/src/concentrator.rs | name | concentrator-unknown-stream | the Rust telemetry decoder spells the cause it reports, and moves to the generated constant when its sites are converted
 prismpath-telemetry-rs/src/replay.rs | name | replay-duplicate | the Rust telemetry decoder spells the cause it reports, and moves to the generated constant when its sites are converted
 prismpath-telemetry-rs/src/replay.rs | name | replay-stale | the Rust telemetry decoder spells the cause it reports, and moves to the generated constant when its sites are converted
-prismpath/agent/commands.py | name | agent:hook-error | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
-prismpath/agent/commands.py | name | agent:sandbox-unavailable | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
-prismpath/agent/commands.py | name | dist:floor-rate | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/agent/decide.py | name | agent:hook-error | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/agent/decide.py | name | agent:sandbox-unavailable | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/agent/decide.py | name | dist:floor-rate | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/agent/dist_kind.py | name | dist:derived-mismatch | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/agent/mcp_proxy.py | name | dist:floor-rate | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/agent/rules.py | name | route:contract-violation | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
