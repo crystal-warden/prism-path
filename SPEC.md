@@ -1131,8 +1131,10 @@ then is answered with a deny and the registered cause 126 `agent:hook-error`, an
 also carries `timeout` set to 35 seconds, a little above that deadline, and `onFailure` set to `"block"`, so that in
 Claude Code 2.1.295 and later a hook that crashes or is cancelled at its timeout stops the tool call as well. Without
 those fields Claude Code applies its default command hook timeout of 600 seconds and lets a call whose hook timed out
-go on, so the deadline inside the hook is what holds on a Claude Code that ignores them. The zone point's budget of
-0.1 second per path is separate.
+go on, so the deadline inside the hook is what holds on a Claude Code that ignores them. A decision still running at
+the deadline keeps going until the hook process leaves, and if it finishes in that moment its journal line can record
+an answer Claude Code never received. Claude Code was told deny, so such a line can only show less protection than
+happened, never more. The zone point's budget of 0.1 second per path is separate.
 
 **Secrets inside the workspace.** A secret stored inside the workspace (such as a `.env` file or a token in a remote URL
 in `.git/config`) is readable by the hook's allowed read tools, the per call sandbox and the launched agent, and the
