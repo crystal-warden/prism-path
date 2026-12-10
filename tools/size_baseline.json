@@ -14,7 +14,6 @@
     "prismpath/distribution/controller.py": 1200,
     "prismpath/distribution/floor.py": 1164,
     "prismpath/distribution/gemara.py": 2247,
-    "prismpath/distribution/install.py": 1621,
     "prismpath/distribution/pep.py": 2384,
     "prismpath/information/contextcloud.py": 2229,
     "prismpath/information/editreach.py": 1249,

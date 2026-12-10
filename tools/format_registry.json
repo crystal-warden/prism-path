@@ -450,7 +450,7 @@
   {
    "name": "prismpath.dist-install-staged",
    "version": 1,
-   "owner": "prismpath/distribution/install.py",
+   "owner": "prismpath/distribution/install_record.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -477,7 +477,7 @@
   {
    "name": "prismpath.dist-install-zones",
    "version": 1,
-   "owner": "prismpath/distribution/install.py",
+   "owner": "prismpath/distribution/install_record.py",
    "readers": [],
    "held_by": [
     "prismpath/tests/_dist.py",
@@ -489,7 +489,7 @@
   {
    "name": "prismpath.dist-install",
    "version": 1,
-   "owner": "prismpath/distribution/install.py",
+   "owner": "prismpath/distribution/install_record.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/install.rs",
     "prismpath-hotswap-rs/src/dist/mod.rs"
@@ -518,7 +518,7 @@
   {
    "name": "prismpath.dist-marks",
    "version": 1,
-   "owner": "prismpath/distribution/install.py",
+   "owner": "prismpath/distribution/install_record.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -705,7 +705,7 @@
   {
    "name": "prismpath.dist-witness",
    "version": 1,
-   "owner": "prismpath/distribution/install.py",
+   "owner": "prismpath/distribution/install_record.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],

@@ -303,6 +303,10 @@ prismpath/distribution/gemara_information_points.py
 prismpath/distribution/heartbeat.py
 prismpath/distribution/http.py
 prismpath/distribution/install.py
+prismpath/distribution/install_ceiling.py
+prismpath/distribution/install_record.py
+prismpath/distribution/install_seal.py
+prismpath/distribution/install_widening.py
 prismpath/distribution/kinds.py
 prismpath/distribution/legacy.py
 prismpath/distribution/manifest_cli.py
