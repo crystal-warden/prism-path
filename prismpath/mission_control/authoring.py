@@ -35,7 +35,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import core, evidence, policy
+from . import core, evidence, governance, policy
 from .edit import sha256_of_file
 from .files import file_kind
 from .posture import WRITE
@@ -172,7 +172,7 @@ def scaffold(req: ScaffoldReq, request: Request):
             raise HTTPException(409, f"refused: {req.name} already exists and is not a directory")
         intent = {"template": req.template, "name": req.name, "files": files}
         try:
-            with core.audit.audited("author.scaffold", intent, actor) as outcome:
+            with governance.governed("author.scaffold", intent, actor) as outcome:
                 _write_all(planned, directory)
                 outcome["detail"] = {"files": [{"path": item["path"], "sha256": sha256_of_file(item["real"])}
                                                for item in planned]}

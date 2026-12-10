@@ -405,6 +405,7 @@
       "mission_control/feed_client.py",
       "mission_control/feed_routes.py",
       "mission_control/files.py",
+      "mission_control/governance.py",
       "mission_control/graph.py",
       "mission_control/inspect.py",
       "mission_control/launch.py",

@@ -473,6 +473,8 @@ prismpath/mission_control/authoring.py
 prismpath/mission_control/balance.py
 prismpath/mission_control/causes_view.py
 prismpath/mission_control/config.py
+prismpath/mission_control/console_policy/console.core.json
+prismpath/mission_control/console_policy/console.rules.md
 prismpath/mission_control/control.py
 prismpath/mission_control/core.py
 prismpath/mission_control/discovery.py
@@ -483,6 +485,7 @@ prismpath/mission_control/feed.py
 prismpath/mission_control/feed_client.py
 prismpath/mission_control/feed_routes.py
 prismpath/mission_control/files.py
+prismpath/mission_control/governance.py
 prismpath/mission_control/graph.py
 prismpath/mission_control/inspect.py
 prismpath/mission_control/launch.py
@@ -1011,6 +1014,7 @@ prismpath/tests/test_mission_control_feed.py
 prismpath/tests/test_mission_control_feed_browser.py
 prismpath/tests/test_mission_control_feed_proofs.py
 prismpath/tests/test_mission_control_feed_routes.py
+prismpath/tests/test_mission_control_governance.py
 prismpath/tests/test_mission_control_operating.py
 prismpath/tests/test_mission_control_page_verify.py
 prismpath/tests/test_mission_control_secret_reads.py

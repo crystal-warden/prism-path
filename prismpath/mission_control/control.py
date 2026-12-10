@@ -7,10 +7,11 @@ the read only posture. A project named by a request (select, start) must be one 
 (`core.confine_project`), and a route that acts on the followed project captures it once.
 
 Every route is the operating interface's, so its audit actor is `console/operating/<session fp>`, and
-each records its intent before it acts and its result after (`audit.audited`)."""
+each is decided by the decision core and receipted before its intent is recorded, and its result is recorded after
+(`governance.governed`). A refused action does nothing and answers 403."""
 from fastapi import APIRouter, HTTPException, Request
 
-from . import core
+from . import core, governance
 from .models import QueueDecideReq, QueueEventReq, SprintSelectReq, SprintStartReq
 from .posture import WRITE
 
@@ -33,7 +34,7 @@ def sprint_select(req: SprintSelectReq, request: Request):
     sprint, the launch project or a directory under an evidence root can be chosen."""
     current = core.current_project()
     proj = core.confine_project(req.proj, current)                             # ValueError -> 400
-    with core.audit.audited("sprint.select", {"proj": proj, "from": current}, _actor(request)):
+    with governance.governed("sprint.select", {"proj": proj, "from": current}, _actor(request)):
         core.select_project(proj, pinned=True)
     return {"ok": True, "proj": proj, "pinned": True}
 
@@ -41,7 +42,7 @@ def sprint_select(req: SprintSelectReq, request: Request):
 @router.post("/sprint/auto", openapi_extra=WRITE)
 def sprint_auto(request: Request):
     """Resume auto-following whichever sprint is live."""
-    with core.audit.audited("sprint.auto", {"from": core.current_project()}, _actor(request)) as outcome:
+    with governance.governed("sprint.auto", {"from": core.current_project()}, _actor(request)) as outcome:
         with core.STATE_LOCK:
             core.STATE["pinned"] = False
         core.follow_active_sprint(core.STATE)
@@ -73,7 +74,7 @@ def queue_decide(req: QueueDecideReq, request: Request):
     The checkpoint's `decided_by` is the same actor the audit event names."""
     from prismpath.ledgers import checkpoint as _ckpt
     actor = _actor(request)
-    with core.audit.audited("queue.decide", {"id": req.id, "choose": req.choose}, actor):
+    with governance.governed("queue.decide", {"id": req.id, "choose": req.choose}, actor):
         try:
             cpath = _ckpt.resolve_queue_item(req.id)
             _ckpt.record_decision(cpath, req.choose, decided_by=actor)
@@ -89,7 +90,7 @@ def queue_event(req: QueueEventReq, request: Request):
     worker. The checkpoint's `decided_by` is the same actor the audit event names."""
     from prismpath.ledgers import checkpoint as _ckpt
     actor = _actor(request)
-    with core.audit.audited("queue.event", {"id": req.id, "event": req.event}, actor):
+    with governance.governed("queue.event", {"id": req.id, "event": req.event}, actor):
         try:
             cpath = _ckpt.resolve_queue_item(req.id)
             _ckpt.record_event(cpath, req.event, decided_by=actor)

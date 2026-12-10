@@ -19,7 +19,7 @@ import tempfile
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
-from . import core, files, secret_material
+from . import core, files, governance, secret_material
 from .files import file_kind
 from .posture import WRITE
 from .models import FileWriteReq
@@ -152,7 +152,7 @@ def write_file(req: FileWriteReq, request: Request):
         intent = {"path": req.path, "kind": file_kind(req.path), "flow": flow_name(req.content),
                   "bytes": len(content_bytes), "sha256_before": sha256_of_file(resolved),
                   "sha256_after": hashlib.sha256(content_bytes).hexdigest()}
-        with core.audit.audited("file.edit", intent, core.audit.actor(request, "authoring")) as outcome:
+        with governance.governed("file.edit", intent, core.audit.actor(request, "authoring")) as outcome:
             _write_atomically(resolved, req.content)
             outcome["detail"] = {"sha256": sha256_of_file(resolved)}
     return {"ok": True, "mtime": os.stat(resolved).st_mtime}
