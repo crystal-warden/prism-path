@@ -871,8 +871,7 @@ fn reconcile_audit_summary(dir: &std::path::Path) -> (bool, bool, bool) {
     let last_errors = |action: &str| {
         events
             .iter()
-            .filter(|event| event["action"] == action)
-            .last()
+            .rfind(|event| event["action"] == action)
             .map(|event| event["data"]["errors"].as_array().is_some_and(|errors| !errors.is_empty()))
     };
     let (timeout, contained) = (last_errors("reconcile-timeout"), last_errors("contained"));
