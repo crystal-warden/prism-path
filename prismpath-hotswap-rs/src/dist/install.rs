@@ -169,8 +169,11 @@ impl TryFrom<RateDoc> for Rate {
     }
 }
 
+/// Default reconcile deadline in seconds when an action floor omits the reconcile member.
+pub const DEFAULT_RECONCILE_SECONDS: i64 = 300;
+
 /// E11, IS1: the `meta` of an install set's statement: `as`, the members of the artifact it names, read as that
-/// artifact's own form, and on an action floor `rate`, `answer_rate`, `command` and `layout`.
+/// artifact's own form, and on an action floor `rate`, `answer_rate`, `command`, `layout`, `purpose`, and `reconcile`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallMeta {
     pub as_name: AsName,
@@ -180,6 +183,7 @@ pub struct InstallMeta {
     pub command: Option<i64>,
     pub layout: Option<Hex64>,
     pub purpose: Option<BTreeMap<String, String>>,
+    pub reconcile: Option<i64>,
     /// IS16: the `seq` and the release id of the other set of a bound pair, on an action floor and a ceiling only.
     pub pair: Option<(i64, Hex64)>,
 }
@@ -192,7 +196,8 @@ pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Err
         return Ok(Meta::None); // an install.trust; a set's statement without `as` is refused by the reader
     }
     let mut rest = Vec::new();
-    let (mut as_name, mut rate, mut answer_rate, mut command, mut layout, mut purpose) = (None, None, None, None, None, None);
+    let (mut as_name, mut rate, mut answer_rate, mut command, mut layout, mut purpose, mut reconcile) =
+        (None, None, None, None, None, None, None);
     let (mut pair_seq, mut pair_release) = (None, None);
     for (name, value) in members {
         match name.as_str() {
@@ -213,6 +218,13 @@ pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Err
                     return Err(de::Error::custom("a floor purpose map names non-empty rules with safe or recover"));
                 }
                 purpose = Some(map);
+            }
+            "reconcile" if floor => {
+                let seconds = codec::from_doc::<i64>(value)?;
+                if !(1..=MAX_SEQ).contains(&seconds) {
+                    return Err(de::Error::custom("a floor reconcile deadline must be a positive whole number of seconds"));
+                }
+                reconcile = Some(seconds);
             }
             "pair_seq" if paired => {
                 let seq = codec::from_doc::<i64>(value)?;
@@ -236,7 +248,7 @@ pub fn read_meta(doc: Doc, floor: bool, paired: bool) -> Result<Meta, codec::Err
         AsName::Artifact(artifact) => (artifact.row().meta)(Doc::Obj(rest))?,
         AsName::PolicyList | AsName::None => codec::from_doc::<super::NoMeta>(Doc::Obj(rest)).map(|_| Meta::None)?,
     };
-    Ok(Meta::Install(Box::new(InstallMeta { as_name, inner, rate, answer_rate, command, layout, purpose, pair })))
+    Ok(Meta::Install(Box::new(InstallMeta { as_name, inner, rate, answer_rate, command, layout, purpose, reconcile, pair })))
 }
 
 /// The install meta of an envelope of an install set's kind.
@@ -537,6 +549,11 @@ impl InstallSet {
             .and_then(|meta| meta.purpose.as_ref())
             .and_then(|map| map.get(rule))
             .map(String::as_str)
+    }
+
+    /// Signed reconcile deadline in seconds from the action floor metadata, if explicitly set.
+    pub fn reconcile(&self) -> Option<i64> {
+        self.envelopes.values().next().and_then(install_meta).and_then(|meta| meta.reconcile)
     }
 
     /// AF9, AF10: the `layout` and the `command` register a table floor is read with.
@@ -945,6 +962,19 @@ pub fn looser(old: Option<Rate>, new: Option<Rate>) -> bool {
     }
 }
 
+/// Return the reconcile deadline in seconds and whether it was defaulted because the action floor omitted it.
+pub fn effective_reconcile(held: Option<&InstallSet>) -> (i64, bool) {
+    match held.and_then(InstallSet::reconcile) {
+        Some(seconds) => (seconds, false),
+        None => (DEFAULT_RECONCILE_SECONDS, true),
+    }
+}
+
+/// Return whether the proposed action floor carries a longer reconcile deadline than the held action floor.
+pub fn reconcile_longer(held: &InstallSet, new: &InstallSet) -> bool {
+    effective_reconcile(Some(new)).0 > effective_reconcile(Some(held)).0
+}
+
 /// IS10, IS12: whether a ceiling the PEP lost was held, and the set its install record names for it, None when only
 /// the mark of IS10 says one was held.
 #[derive(Debug, Clone, Copy, Default)]
@@ -989,8 +1019,12 @@ pub fn set_larger(kind: SetKind, held: Option<&InstallSet>, new: &InstallSet, ca
     if empty {
         return false;
     }
-    if kind == SetKind::Floor && (looser(held.rate(), new.rate()) || looser(held.answer_rate(), new.answer_rate())) {
-        return true; // AF8, OP4, IS12: a looser `rate` or `answer_rate`, or one removed
+    if kind == SetKind::Floor
+        && (looser(held.rate(), new.rate())
+            || looser(held.answer_rate(), new.answer_rate())
+            || reconcile_longer(held, new))
+    {
+        return true; // AF8, OP4, IS12: a looser `rate`, `answer_rate`, or longer reconcile deadline widens
     }
     if carried {
         return held.bodies.keys().ne(new.bodies.keys()) || held.reading() != new.reading();

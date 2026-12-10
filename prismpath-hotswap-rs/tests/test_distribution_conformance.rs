@@ -725,3 +725,161 @@ fn every_floor_voice_case_on_host_replays_as_python_recorded() {
         assert_eq!(replay_floor_voice_entry(entry), entry["expect"], "{}", entry["name"]);
     }
 }
+
+fn reconcile_deadline_cases() -> &'static [Value] {
+    corpus()["reconcile_deadline"].as_array().expect("the corpus has reconcile_deadline")
+}
+
+fn replay_reconcile_deadline_entry(entry: &Value) -> Value {
+    use prismpath_hotswap_rs::dist::install::InstallSet;
+    use prismpath_hotswap_rs::dist::pep::{Adapter, HostAdapter, Pep, PepError, Release, REFUSE};
+    use prismpath_hotswap_rs::dist::{state_record, ArtifactKind, TargetKind};
+    use prismpath_hotswap_rs::host::PolicyHost;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct CorpusResetAdapter {
+        inner: HostAdapter,
+        fail_withdraw: Rc<Cell<bool>>,
+    }
+
+    impl Adapter for CorpusResetAdapter {
+        fn kind(&self) -> TargetKind {
+            self.inner.kind()
+        }
+        fn home(&self) -> Option<String> {
+            self.inner.home()
+        }
+        fn qualification(&self) -> Option<Value> {
+            self.inner.qualification()
+        }
+        fn floor_layout(&self) -> Option<Vec<u8>> {
+            self.inner.floor_layout()
+        }
+        fn check(&self, artifact: ArtifactKind, body: &[u8], staged: &Release) -> Option<String> {
+            self.inner.check(artifact, body, staged)
+        }
+        fn activate(&self, release: &Release) -> Result<(), PepError> {
+            self.inner.activate(release)
+        }
+        fn deactivate(&self, cause: &str) -> Result<(), PepError> {
+            if self.fail_withdraw.get() {
+                return Err(PepError::Refused("injected withdrawal failure".to_string()));
+            }
+            self.inner.deactivate(cause)
+        }
+        fn reset(&self, fallback: Option<&Release>, cause: &str, floor: Option<&InstallSet>) -> Result<(), PepError> {
+            self.inner.reset(fallback, cause, floor)
+        }
+    }
+
+    let name = entry["name"].as_str().unwrap();
+    let dir = std::env::temp_dir().join(format!("pp-rd-corpus-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let qualification = json!({
+        "caps": {"max_atoms": 2048, "max_edges": 1024, "max_nodes": 512, "max_prog_words": 4096, "max_stack": 64, "max_steps": 64},
+        "envelope_id": "dist-demo",
+        "fields": {"x": "int"}
+    });
+    let layout = hex::decode(entry["layout"].as_str().unwrap()).unwrap();
+    let anchor = hex::decode(entry["anchor"].as_str().unwrap()).unwrap();
+    let instance_key = test_key("I");
+    let instance_pub = instance_key.verifying_key().to_bytes();
+    let now = Rc::new(Cell::new(entry["now"].as_i64().unwrap()));
+    let clock_now = Rc::clone(&now);
+    let fail_withdraw = Rc::new(Cell::new(false));
+    let host = PolicyHost::new(dir.to_str().unwrap(), Vec::new(), qualification, Vec::new()).unwrap();
+    let adapter = CorpusResetAdapter {
+        inner: HostAdapter::with_layout(host, layout),
+        fail_withdraw: Rc::clone(&fail_withdraw),
+    };
+    let mut pep = Pep::new(dir.to_str().unwrap(), adapter, instance_key, Box::new(move || clock_now.get()), REFUSE, true).unwrap();
+    let fingerprint = pep.provision(&anchor).unwrap();
+    pep.confirm(&fingerprint).unwrap();
+    pep.drain();
+
+    let mut before_deadline_state: Option<&'static str> = None;
+    let mut lapse_event: Option<&'static str> = None;
+    let mut lapse_cause: Option<String> = None;
+    let mut after_deadline_status: Option<u8> = None;
+
+    for step in entry["steps"].as_array().unwrap() {
+        if let Some(at) = step["at"].as_i64() {
+            now.set(at);
+        }
+        match step["op"].as_str().unwrap() {
+            "stage" => {
+                let sealed = hex::decode(step["sealed"].as_str().unwrap()).unwrap();
+                let body = hex::decode(step["body"].as_str().unwrap()).unwrap();
+                let _ = pep.stage(&sealed, &body).unwrap();
+            }
+            "commit" => {
+                let seq = step["seq"].as_i64().unwrap();
+                let policy = Hex64::try_from(step["policy_sha256"].as_str().unwrap()).unwrap();
+                let _ = pep.commit("host/demo", seq, &policy, 0).unwrap();
+            }
+            "fail_withdraw" => {
+                fail_withdraw.set(true);
+            }
+            "lapse" => {
+                let cause = step["cause"].as_str().unwrap();
+                let _ = pep.lapse(cause).unwrap();
+            }
+            "tick" => {
+                let _ = pep.tick().unwrap();
+                if step.get("check").and_then(Value::as_str) == Some("before_deadline") {
+                    before_deadline_state = Some(pep.state());
+                }
+            }
+            other => panic!("unexpected reconcile_deadline op {other}"),
+        }
+        for raw_record in pep.drain() {
+            let parsed = state_record::read(&raw_record, &instance_pub).unwrap();
+            if matches!(parsed.event, "lapsed" | "fallback") && parsed.state == "contained" {
+                lapse_event = Some(parsed.event);
+                lapse_cause = parsed.cause.clone();
+                after_deadline_status = Some(parsed.status().unwrap() & 0x0F);
+            }
+        }
+    }
+
+    let (deadline_seconds, deadline_defaulted) = pep.reconcile_deadline();
+    let audit_text = std::fs::read_to_string(dir.join("dist/audit.log")).unwrap_or_default();
+    let events: Vec<Value> = audit_text.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).collect();
+    let timeout_events: Vec<&Value> = events.iter().filter(|event| event["action"] == "reconcile-timeout").collect();
+    let contained_events: Vec<&Value> = events.iter().filter(|event| event["action"] == "contained").collect();
+    let errors_recorded = timeout_events
+        .last()
+        .and_then(|event| event["data"]["errors"].as_array())
+        .is_some_and(|errors| !errors.is_empty())
+        && contained_events
+            .last()
+            .and_then(|event| event["data"]["errors"].as_array())
+            .is_some_and(|errors| !errors.is_empty());
+
+    let after_deadline_state = pep.state();
+    let _ = std::fs::remove_dir_all(&dir);
+    json!({
+        "reconcile_deadline": deadline_seconds,
+        "reconcile_defaulted": deadline_defaulted,
+        "before_deadline_state": before_deadline_state,
+        "after_deadline_state": after_deadline_state,
+        "after_deadline_status": after_deadline_status,
+        "lapse_event": lapse_event,
+        "lapse_cause": lapse_cause,
+        "audit_reconcile_timeout": !timeout_events.is_empty(),
+        "audit_contained": !contained_events.is_empty(),
+        "audit_errors_recorded": errors_recorded,
+    })
+}
+
+#[test]
+fn every_reconcile_deadline_case_on_host_replays_as_python_recorded() {
+    let host_cases: Vec<_> = reconcile_deadline_cases().iter().filter(|entry| runs_on(entry, "R")).collect();
+    assert!(!host_cases.is_empty());
+    for entry in host_cases {
+        assert_eq!(entry["kind"], "host");
+        assert_eq!(replay_reconcile_deadline_entry(entry), entry["expect"], "{}", entry["name"]);
+    }
+}
