@@ -159,7 +159,6 @@
     "integrations/cfs/prismpath_app/fsw/inc/prismpath_app_run.h",
     "integrations/cfs/prismpath_app/fsw/src/prismpath_app_run.c",
     "prismpath-hotswap-rs/examples/core_evidence.rs",
-    "prismpath/distribution/gemara.py",
     "prismpath/ledgers/signer_daemon.py",
     "prismpath/ledgers/witness.py"
    ],
@@ -298,6 +297,18 @@
    "held_by": [
     "prismpath-hotswap-rs/tests/common/dist.rs",
     "prismpath/tests/_dist.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-contained",
+   "version": 1,
+   "owner": "prismpath/distribution/reconcile.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/reconcile.rs"
+   ],
+   "held_by": [
+    "prismpath/tests/test_distribution_reconcile_deadline.py",
+    "prismpath/portable/conformance/distribution.json"
    ]
   },
   {
@@ -555,6 +566,18 @@
    ],
    "held_by": [
     "prismpath/tests/test_distribution_gemara.py"
+   ]
+  },
+  {
+   "name": "prismpath.dist-reconcile",
+   "version": 1,
+   "owner": "prismpath/distribution/reconcile.py",
+   "readers": [
+    "prismpath-hotswap-rs/src/dist/reconcile.rs"
+   ],
+   "held_by": [
+    "prismpath/tests/test_distribution_reconcile_deadline.py",
+    "prismpath/portable/conformance/distribution.json"
    ]
   },
   {
@@ -896,10 +919,8 @@
   {
    "name": "prismpath.outcome",
    "version": 1,
-   "owner": "prismpath/distribution/gemara.py",
-   "readers": [
-    "prismpath/ledgers/run_store.py"
-   ],
+   "owner": "prismpath/ledgers/run_store.py",
+   "readers": [],
    "held_by": [
     "prismpath/tests/test_distribution_gemara.py"
    ]

@@ -3648,6 +3648,7 @@
    "name": "dist:reconcile-timeout",
    "class": "state",
    "kind": "internal",
+   "reviewed": "2026-12-10",
    "owasp_asi": {
     "ids": [],
     "none": "An enforcement point reconciling past its action floor deadline that lapsed its held release and ran its runtime reset into containment. It records a fail closed runtime lifecycle state, not a weakness or an attack."
@@ -3722,6 +3723,7 @@
    "name": "agent:zone-link-asked",
    "class": "routing",
    "kind": "security-control",
+   "reviewed": "2026-12-10",
    "owasp_asi": {
     "ids": [
      "ASI02"
