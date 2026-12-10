@@ -7,8 +7,8 @@
     "agent/launcher.py -> agent/sandbox_exec.py :: _run #1",
     "distribution/controller.py -> distribution/state_record.py :: _HEAD #1",
     "distribution/controller.py -> distribution/state_record.py :: _parse #1",
-    "distribution/pep_staging.py -> distribution/install.py :: _get #1",
-    "distribution/pep_provision.py -> distribution/install.py :: _retire #1"
+    "distribution/pep_provision.py -> distribution/install.py :: _retire #1",
+    "distribution/pep_staging.py -> distribution/install.py :: _get #1"
   ],
   "decides_outside_onion": [],
   "decision_flow": [
