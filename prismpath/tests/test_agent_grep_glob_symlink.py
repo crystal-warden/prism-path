@@ -173,12 +173,12 @@ def test_a_search_walk_past_its_bound_reads_unknown_and_is_never_allowed(
     isolated_home: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A tree larger than the walk's bound is not known to be free of links out, so the search reads `unknown`."""
+    """A tree larger than the walk's entry bound is not known to be free of links out, so the search reads `unknown`."""
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     for index in range(8):
         (workspace / f"file_{index}.txt").write_text("x\n", encoding="utf-8")
-    monkeypatch.setattr(classifier, "WALK_LIMIT", 5)
+    monkeypatch.setattr(search_links, "SEARCH_WALK_LIMIT", 5)
     hook_env = {**os.environ, "CLAUDE_PROJECT_DIR": str(workspace)}
     payload = hook_request(workspace, "Grep", {"pattern": "x"})
     for starter_name, result in decide_under_every_starter(payload, hook_env).items():
@@ -190,3 +190,20 @@ def test_the_walk_names_the_searched_directory_before_the_first_pattern_part() -
     assert search_links.searched_directory("/work/src/**/*.py") == "/work/src"
     assert search_links.searched_directory("/work/src") == "/work/src"
     assert search_links.searched_directory("/*") == "/"
+
+
+def test_a_search_walk_past_its_time_budget_reads_unknown(tmp_path: Path, isolated_home: Path,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """The walk also stops at its time budget, checked every CLOCK_EVERY entries, and that reads `unknown` too."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    for index in range(8):
+        (workspace / f"file_{index}.txt").write_text("x\n", encoding="utf-8")
+    monkeypatch.setattr(search_links, "CLOCK_EVERY", 1)
+    monkeypatch.setattr(search_links, "SEARCH_WALK_BUDGET_S", -1.0)
+    assert search_links.link_out_of(str(workspace), str(workspace)) == search_links.SearchWalk(None, False)
+
+
+def test_the_search_walk_bound_is_its_own_and_the_control_walk_bound_is_unchanged() -> None:
+    assert search_links.SEARCH_WALK_LIMIT == 1_000_000 and search_links.SEARCH_WALK_BUDGET_S == 2.0
+    assert classifier.WALK_LIMIT == 20000

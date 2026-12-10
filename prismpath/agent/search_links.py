@@ -7,9 +7,11 @@ follows links reads through a link to a directory outside the workspace. So befo
 walks the searched directory and names the first link whose target resolves outside the workspace. The hook then
 decides the search as a listing of that link, which the classifier reads as outside the workspace.
 
-The walk examines at most `classifier.WALK_LIMIT` entries, the bound the control file walk uses, and skips the
-directories that walk skips (`classifier.WALK_SKIP`, such as `.git`, `node_modules` and `.venv`). Past the bound the
-answer is that the walk did not finish, which the hook reads as `unknown` and never as no link. A link whose target
+The walk has its own bound, `SEARCH_WALK_LIMIT` entries or `SEARCH_WALK_BUDGET_S` seconds, whichever comes first
+(owner decision 2026-12-10), far above the control file walk's `classifier.WALK_LIMIT` so a search of a large project
+decides normally, and well inside the hook's 30 second deadline. It skips the directories the control file walk skips
+(`classifier.WALK_SKIP`, such as `.git`, `node_modules` and `.venv`). Past the bound the answer is that the walk did
+not finish, which the hook reads as `unknown` and never as no link. A link whose target
 stays inside the workspace is walked through, once for each target, so a link out behind it is found and a link loop
 ends. A directory the hook cannot read is passed over, since a search run as the same user cannot read it either.
 What the walk reads is an observation of the disk at the moment of the call, like the classifier's `disk_facts`.
@@ -17,10 +19,15 @@ What the walk reads is an observation of the disk at the moment of the call, lik
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import dataclass
 from typing import List, Optional, Set
 
 from prismpath.reading import classifier
+
+SEARCH_WALK_LIMIT = 1_000_000       # entries examined below a searched directory
+SEARCH_WALK_BUDGET_S = 2.0          # seconds the walk may take, measured from its start
+CLOCK_EVERY = 1024                  # entries between two readings of the clock, which is the costlier call
 
 
 @dataclass(frozen=True)
@@ -45,6 +52,7 @@ def link_out_of(top: str, workspace: str) -> SearchWalk:
     pending: List[str] = [top_real]
     walked: Set[str] = {top_real}
     examined = 0
+    deadline = time.monotonic() + SEARCH_WALK_BUDGET_S
     while pending:
         directory = pending.pop()
         try:
@@ -54,7 +62,9 @@ def link_out_of(top: str, workspace: str) -> SearchWalk:
             continue
         for entry in listed:
             examined += 1
-            if examined > classifier.WALK_LIMIT:
+            if examined > SEARCH_WALK_LIMIT:
+                return SearchWalk(None, False)
+            if examined % CLOCK_EVERY == 0 and time.monotonic() > deadline:
                 return SearchWalk(None, False)
             if entry.is_symlink():
                 target = os.path.realpath(entry.path)

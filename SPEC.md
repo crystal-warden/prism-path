@@ -1167,10 +1167,10 @@ replays inputs recorded from Claude Code and checks the hook's answer only. That
 agent run` the sandbox also holds, so what it confines stays confined whatever Claude Code does with the answer. Before
 a `Grep` or `Glob` is decided, the hook walks the searched directory for a symbolic link whose target lies outside the
 workspace (`prismpath/agent/search_links.py`), through links that stay inside it, and decides the search as a listing of
-the first such link, which every starter refuses as outside the workspace. The walk examines at most 20,000 entries,
-the bound of the control file walk, and skips the directories that walk skips (`.git`, `node_modules`, `target`,
-`.venv`, `venv` and `__pycache__`). A search of a larger tree reads `unknown` and is never allowed, and a link out
-inside a skipped directory is not seen. The walk reads the disk at the moment of the call, so a link made after it is
+the first such link, which every starter refuses as outside the workspace. The walk examines at most a million entries
+or two seconds, whichever comes first, and skips the directories the control file walk skips (`.git`,
+`node_modules`, `target`, `.venv`, `venv` and `__pycache__`). A search the walk cannot finish inside that bound reads
+`unknown` and is never allowed, and a link out inside a skipped directory is not seen. The walk reads the disk at the moment of the call, so a link made after it is
 not seen either (under `prismpath agent run`, host paths outside the workspace are not mounted in the sandbox). A
 recorded Claude Code run whose transcript shows that a denied call never ran is future work.
 
