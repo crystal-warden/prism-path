@@ -642,22 +642,22 @@ def _normalize_core_receipt(
         image_attested=image_attested,
         zone_questions=(ex["zone_questions"] if isinstance(ex.get("zone_questions"), int)
                         and not isinstance(ex.get("zone_questions"), bool) else None),
-        held_at=_holding_point(ex),
+        held_at=_holding_enforcement_point(ex),
         receipt_doc=dict(receipt),
         broker=dict(ex["broker"]) if isinstance(ex.get("broker"), Mapping) else None,
     )
 
 
-HOLDING_POINT_NAMES = {"gateway": "the PrismPath gateway", "mcp-proxy": "the PrismPath MCP proxy"}
+HOLDING_ENFORCEMENT_POINT_NAMES = {"gateway": "the PrismPath gateway", "mcp-proxy": "the PrismPath MCP proxy"}
 
 
-def _holding_point(extras: Mapping[str, Any]) -> Optional[str]:
-    """The point that decided a journal line when it is one that holds an escalated request and never forwards it:
-    the gateway, whose lines carry its route table digest, or a point that names itself on the line."""
+def _holding_enforcement_point(extras: Mapping[str, Any]) -> Optional[str]:
+    """The enforcement point that decided a journal line when it is one that holds an escalated request and never forwards it:
+    the gateway, whose lines carry its route table digest, or an enforcement point that names itself on the line."""
     if isinstance(extras.get("routes_sha256"), str):
         return "gateway"
-    point = extras.get("point")
-    return point if point in HOLDING_POINT_NAMES and point != "gateway" else None
+    named = extras.get("enforcement_point")
+    return named if named in HOLDING_ENFORCEMENT_POINT_NAMES and named != "gateway" else None
 
 
 def _normalize_dist_receipt(
@@ -1555,7 +1555,7 @@ def _choose_disposition(
         return (
             "Enforced",
             [],
-            f"Escalation ({rec.cause}) was held at {HOLDING_POINT_NAMES[rec.held_at]}, which asks no person and answers "
+            f"Escalation ({rec.cause}) was held at {HOLDING_ENFORCEMENT_POINT_NAMES[rec.held_at]}, which asks no person and answers "
             "an escalated request by refusing to forward it, so the request never reached the resource.",
         )
 

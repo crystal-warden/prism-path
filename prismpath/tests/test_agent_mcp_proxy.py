@@ -169,7 +169,7 @@ def test_an_escalation_the_proxy_held_names_the_proxy_and_exports_as_enforced(tm
             c.proc.kill()
     run_dir = c.run().dir
     line = canon2.loads((run_dir / "journal.jsonl").read_bytes().split(b"\n")[0])
-    assert line["point"] == "mcp-proxy"
+    assert line["enforcement_point"] == "mcp-proxy"
     action = gemara.export_run(run_dir, keys=home)["enforcement_log"]["actions"][0]
     assert action["disposition"] == "Enforced"
     assert "held at the PrismPath MCP proxy" in action["message"]

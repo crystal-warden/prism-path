@@ -1575,13 +1575,13 @@ def test_controller_files_floor_unable_until_count_is_still_for_three_intervals(
     from prismpath.distribution import floor
     from prismpath.tests._dist import image
     from prismpath.tests.test_distribution_floor import INDEP_TABLE, LAYOUT, MeshFloor, regs
-    point = MeshFloor(tmp_path / "m1", key=_dist.instance_key("m1"), install_keys=KEYS, install_threshold=2)
-    controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=point.clock)
-    controller.add_anchor(point.anchor(), layout=LAYOUT)
-    pep = controller.enroll(point.key.public_raw, "mesh", STREAM, "fleet")
-    client = PullClient(point.pep, LocalTransport(controller))
-    ceiling = point.install_set(CEILING, {kinds.POLICY_LIST: install.ceiling_body([image(5), image(9), INDEP_TABLE])}, 1)
-    floor_set = point.install_set(FLOOR, {"policy.ppt": INDEP_TABLE}, 1, widens=True,
+    enforcement_point = MeshFloor(tmp_path / "m1", key=_dist.instance_key("m1"), install_keys=KEYS, install_threshold=2)
+    controller = Controller(str(tmp_path / "controller"), _dist.instance_key("C"), clock=enforcement_point.clock)
+    controller.add_anchor(enforcement_point.anchor(), layout=LAYOUT)
+    pep = controller.enroll(enforcement_point.key.public_raw, "mesh", STREAM, "fleet")
+    client = PullClient(enforcement_point.pep, LocalTransport(controller))
+    ceiling = enforcement_point.install_set(CEILING, {kinds.POLICY_LIST: install.ceiling_body([image(5), image(9), INDEP_TABLE])}, 1)
+    floor_set = enforcement_point.install_set(FLOOR, {"policy.ppt": INDEP_TABLE}, 1, widens=True,
                                   metas={"policy.ppt": {**GEN.image_meta(INDEP_TABLE), "command": 0}},
                                   layout=LAYOUT)
     for pairs in (ceiling, floor_set):
@@ -1590,10 +1590,10 @@ def test_controller_files_floor_unable_until_count_is_still_for_three_intervals(
     controller.acknowledge(_ids(floor_set), by="engineer")
     for _ in range(3):
         client.poll()
-    assert point.pep.installed.held(FLOOR) is not None
+    assert enforcement_point.pep.installed.held(FLOOR) is not None
 
     # Trigger an unable floor rule via stale independent register and send records to the controller.
-    point.pep.decide(lambda: "release", request={"regs": regs(3, 4, 1), "ages": {2: 31}})
+    enforcement_point.pep.decide(lambda: "release", request={"regs": regs(3, 4, 1), "ages": {2: 31}})
     client.send()
     assert floor.UNABLE in controller.members[pep].findings
     shown = next(one for one in controller.fleet()["peps"] if one["labels"]["id"] == pep)["install"]
@@ -1601,12 +1601,12 @@ def test_controller_files_floor_unable_until_count_is_still_for_three_intervals(
 
     # Two still intervals keep the finding open.
     for _ in range(2):
-        point.clock.now += controller.interval
+        enforcement_point.clock.now += controller.interval
         client.poll()
         assert floor.UNABLE in controller.members[pep].findings
 
     # A release commit does not clear the finding on its own.
-    release = _dist.release_with_statement(point, image(5), 1, widen=True, replaces="")
+    release = _dist.release_with_statement(enforcement_point, image(5), 1, widen=True, replaces="")
     for sealed, body in release:
         controller.put(sealed, body)
     controller.offer("fleet", STREAM, 1)
@@ -1617,6 +1617,6 @@ def test_controller_files_floor_unable_until_count_is_still_for_three_intervals(
     assert floor.UNABLE in controller.members[pep].findings
 
     # After three full still intervals from the last count rise, the finding clears.
-    point.clock.now += controller.interval
+    enforcement_point.clock.now += controller.interval
     client.poll()
     assert floor.UNABLE not in controller.members[pep].findings

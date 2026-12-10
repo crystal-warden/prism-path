@@ -254,7 +254,7 @@ class Governor:
         return onion_governor.Governor(self.policy, self.run).decide(
             reading, extras=run_module.Extras(engine_disagreements=disagreements or None, zone_unknown=unknown or None,
                                               zone_questions=questions, zone_contracts=contracts or None,
-                                              point="mcp-proxy"),
+                                              enforcement_point="mcp-proxy"),
             decided=lambda _decision: agent_home.note(self.home, reading), subject="call")
 
     def text(self, outcome: Outcome) -> str:

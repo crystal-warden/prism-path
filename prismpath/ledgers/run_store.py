@@ -10,7 +10,7 @@ a run directory, one per session id under a root the caller names (`RunStore`). 
     where `receipt` is exactly the `prismpath.core-receipt/1` that `evidence.EpisodeRun.record` writes. A line may
     carry extras beside them: `sandbox` (the profile hash and backend of an allowed shell call), `tool_use_id` (the
     id Claude Code gave the call), `grant` (the grant a gateway request presented), `routes_sha256` (the digest of
-    the gateway's route table), `hosts_sha256` (the digest of the egress proxy's allowed host list) and `point` (the MCP
+    the gateway's route table), `hosts_sha256` (the digest of the egress proxy's allowed host list) and `enforcement_point` (the MCP
     proxy, which holds an escalated call, names itself). The journal check binds the extras to their line
     (`Extras.valid` and the line's own canon/2 bytes). The sealed root covers only the receipts, and the manifest
     `run.json`, which the root statement binds by hash, names the journal's own hash (`journal_sha256`), so a seal puts
@@ -124,8 +124,8 @@ _HEX64 = re.compile(r"[0-9a-f]{64}")
 # (`routes_sha256`) and the egress proxy's allowed host list (`hosts_sha256`).
 BOUND_DIGESTS = ("routes_sha256", "hosts_sha256")
 # The enforcement points that hold an escalated request with no person to ask and name themselves on a journal line
-# (`Extras.point`). The gateway is told apart by its route table digest, which only it records.
-HOLDING_POINTS = ("mcp-proxy",)
+# (`Extras.enforcement_point`). The gateway is told apart by its route table digest, which only it records.
+HOLDING_ENFORCEMENT_POINTS = ("mcp-proxy",)
 # The `prismpath agent run` flags that change what a run allows by a value no signature names (`Extras.uncovered`).
 UNCOVERED_FLAGS = ("--allow-host", "--local-model", "--max-processes", "--ro")
 _GRANT_ID = re.compile(r"[0-9a-f]{32}(?:[0-9a-f]{32})?")     # an older grant's id, or a grant envelope's id
@@ -259,13 +259,13 @@ class Extras:
     run was started with, so a receipt decided in a run the policy does not fully describe says so on its line.
     `engine_disagreements` records each Context Cloud second engine that disagreed with the answer and the edges it
     disagreed on, so the disagreement is kept on the decision's journal line. `zone_unknown` records why the zone
-    point read `zone_reach` `unknown`: each reason from the point's closed list with the question (function name and
+    information point read `zone_reach` `unknown`: each reason from that information point's closed list with the question (function name and
     direction) that caused it. `zone_questions` records, for a call the zone information point read `none` for, how many questions
     it put to Context Cloud, so an audit can tell a `none` that asked forty things from one that asked two.
     `zone_contracts` records, for a zone file that holds a contract, each statement's state on that call (`holds`,
     `broken`, `unchecked`, `unbound` or `unknown`), whether an answer used it, whether the change breaks it, and the
-    witness or reason (`what`). `point` names the enforcement point that decided the line when it is one that holds an
-    escalated request and never forwards it (`HOLDING_POINTS`, the MCP proxy), so an export can say the request was
+    witness or reason (`what`). `enforcement_point` names the enforcement point that decided the line when it is one that holds an
+    escalated request and never forwards it (`HOLDING_ENFORCEMENT_POINTS`, the MCP proxy), so an export can say the request was
     held. `broker` records, for a gateway request under a policy that reads `agent`, the agent, the route class and the
     secrets bound there by name, and whether they were attached (`broker_record`); a secret's value is never on the
     line. Like every extra they are outside the sealed root."""
@@ -280,12 +280,12 @@ class Extras:
     zone_unknown: Optional[tuple] = None
     zone_questions: Optional[int] = None
     zone_contracts: Optional[tuple] = None
-    point: Optional[str] = None
+    enforcement_point: Optional[str] = None
     broker: Optional[Dict[str, Any]] = None
 
     #: the keys a journal line may hold beside `i`, `reading` and `receipt`
     KEYS = ("sandbox", "tool_use_id", "grant", *BOUND_DIGESTS, "uncovered", "engine_disagreements", "zone_unknown",
-            "zone_questions", "zone_contracts", "point", "broker")
+            "zone_questions", "zone_contracts", "enforcement_point", "broker")
 
     def apply(self, entry: Dict[str, Any]) -> None:
         """Add the given extras to the journal line `entry`."""
@@ -315,8 +315,8 @@ class Extras:
         if self.zone_contracts:
             entry["zone_contracts"] = [{k: item[k] for k in ("statement", "state", "used", "breaks", "what")}
                                        for item in self.zone_contracts]
-        if self.point is not None:
-            entry["point"] = self.point
+        if self.enforcement_point is not None:
+            entry["enforcement_point"] = self.enforcement_point
         if self.broker is not None:
             entry["broker"] = dict(self.broker)
 
@@ -353,7 +353,7 @@ class Extras:
             return False
         if "zone_contracts" in entry and not _valid_zone_contracts(entry["zone_contracts"]):
             return False
-        if "point" in entry and entry["point"] not in HOLDING_POINTS:
+        if "enforcement_point" in entry and entry["enforcement_point"] not in HOLDING_ENFORCEMENT_POINTS:
             return False
         if "broker" in entry and not _valid_broker(entry["broker"]):
             return False

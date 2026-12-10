@@ -1504,7 +1504,7 @@ INDEP_TABLE = table("cmd == 3 and p >= 2 and p <= 5 and w == 1")
 def test_floor_unable_stale_and_absent_independent_field(make, tmp_path):
     """A matched action floor rule whose independent register is stale or absent leaves the release to decide,
     records cause dist:floor-unable on the decision, increments the unable count, and emits event 15."""
-    enforcement_point = _table_point(make, tmp_path, "pep")
+    enforcement_point = _table_enforcement_point(make, tmp_path, "pep")
     enforcement_point.send(_listed(enforcement_point, 1, image(5), INDEP_TABLE))
     enforcement_point.send(_table_floor(enforcement_point, INDEP_TABLE))
     enforcement_point.commit(image(5), 1)
@@ -1533,7 +1533,7 @@ def test_floor_unable_stale_and_absent_independent_field(make, tmp_path):
 def test_floor_unable_event_throttled_once_per_heartbeat_interval(tmp_path):
     """Ten unable requests for one rule in one heartbeat interval emit one floor-unable event while counting all ten,
     and the next interval emits a second event."""
-    enforcement_point = _table_point(HostFloor, tmp_path, "pep")
+    enforcement_point = _table_enforcement_point(HostFloor, tmp_path, "pep")
     enforcement_point.send(_listed(enforcement_point, 1, image(5), INDEP_TABLE))
     enforcement_point.send(_table_floor(enforcement_point, INDEP_TABLE))
     enforcement_point.commit(image(5), 1)
@@ -1558,7 +1558,7 @@ def test_floor_unable_event_throttled_once_per_heartbeat_interval(tmp_path):
 def test_floor_unable_rate_spent_without_escalation(tmp_path):
     """On a target without escalation, a matched floor rule whose override rate is spent records dist:floor-unable
     with reason rate_spent, lets the release decide, and increments the unable count."""
-    enforcement_point = _table_point(MeshFloor, tmp_path, "pep")
+    enforcement_point = _table_enforcement_point(MeshFloor, tmp_path, "pep")
     enforcement_point.send(_listed(enforcement_point, 1, image(5), GOOD_TABLE))
     enforcement_point.send(_table_floor(enforcement_point, rate={"allows": 1, "window": 600}))
     enforcement_point.commit(image(5), 1)
@@ -1578,7 +1578,7 @@ def test_floor_unable_rate_spent_without_escalation(tmp_path):
 def test_floor_unable_save_failed_stays_fail_closed(tmp_path, monkeypatch):
     """When saving the floor rate book fails, the floor does not fail open: without a release the call is refused,
     with a release the release decides, and dist:floor-unable with reason save_failed is recorded."""
-    enforcement_point = _table_point(HostFloor, tmp_path, "pep")
+    enforcement_point = _table_enforcement_point(HostFloor, tmp_path, "pep")
     enforcement_point.send(_listed(enforcement_point, 1, image(5), GOOD_TABLE))
     enforcement_point.send(_table_floor(enforcement_point, rate={"allows": 2, "window": 600}))
     enforcement_point.pep.drain()
@@ -1611,15 +1611,15 @@ def test_floor_unable_zone_unknown_runtime_mismatch_and_escalation_timeout(tmp_p
 
     # Simulate an unanswered escalation expiring after 600 seconds.
     escalating = core('-> escalate agent:change-asked: when tool == "list_dir" and path_scope == "workspace"')
-    escalate_point = _agent(tmp_path, "escalate")
-    escalate_point.send(_set(escalate_point, CEILING, ceiling_policy))
-    escalate_point.send(_set(escalate_point, FLOOR, escalating, answer_rate={"allows": 2, "window": 600}))
-    escalate_point.pep.drain()
-    asked = escalate_point.pep.decide(lambda: "release", request=ASK)
+    escalate_enforcement_point = _agent(tmp_path, "escalate")
+    escalate_enforcement_point.send(_set(escalate_enforcement_point, CEILING, ceiling_policy))
+    escalate_enforcement_point.send(_set(escalate_enforcement_point, FLOOR, escalating, answer_rate={"allows": 2, "window": 600}))
+    escalate_enforcement_point.pep.drain()
+    asked = escalate_enforcement_point.pep.decide(lambda: "release", request=ASK)
     assert asked["decision"] == "escalate"
-    escalate_point.clock.now += floor.ANSWER_LIFE + 1
-    escalate_point.pep.tick()
-    records = [_read(escalate_point, raw) for raw in escalate_point.pep.drain()]
+    escalate_enforcement_point.clock.now += floor.ANSWER_LIFE + 1
+    escalate_enforcement_point.pep.tick()
+    records = [_read(escalate_enforcement_point, raw) for raw in escalate_enforcement_point.pep.drain()]
     assert any(record.event == "floor-unable" and record.install.unable == 1 for record in records)
 
     # Simulate runtime floor mismatch while reconciling on a host PEP.

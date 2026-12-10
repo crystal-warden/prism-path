@@ -781,10 +781,10 @@ def test_case_164_each_kind_takes_its_three_sets_in_its_own_form(tmp_path, monke
 def test_xdp_loader_failure_raises_floor_unable_count(tmp_path):
     """When the edge loader fails while an action floor is held, it logs a warning and reports an unable floor
     event so the PEP raises its floor unable count and emits event 15."""
-    point = EdgePep(tmp_path / "edge")
-    point.pep.drain()
-    point.loader.rc = 2
-    point.release(DEFAULT, 1)
-    records = [_read(point, raw) for raw in point.pep.drain()]
-    assert point.pep.installed.record.unable >= 1
+    enforcement_point = EdgePep(tmp_path / "edge")
+    enforcement_point.pep.drain()
+    enforcement_point.loader.rc = 2
+    enforcement_point.release(DEFAULT, 1)
+    records = [_read(enforcement_point, raw) for raw in enforcement_point.pep.drain()]
+    assert enforcement_point.pep.installed.record.unable >= 1
     assert any(record.event == "floor-unable" and record.cause == "dist:floor-unable" for record in records)

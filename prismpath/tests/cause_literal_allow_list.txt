@@ -110,6 +110,7 @@ prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-allowed | the Rust enfo
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-broad | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-lost | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-rate | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/mod.rs | name | dist:floor-unable | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:hatch-refused | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:held | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:incomplete | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
@@ -213,6 +214,7 @@ prismpath/distribution/controller.py | name | fleet:policy-mismatch | the distri
 prismpath/distribution/controller.py | name | fleet:silent | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/controller.py | name | fleet:state-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/controller.py | name | fleet:state-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/controller.py | name | dist:floor-unable | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/controller_install.py | name | dist:fallback | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/controller_install.py | name | dist:incomplete | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/controller_install.py | name | dist:seq-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
@@ -227,6 +229,7 @@ prismpath/distribution/floor.py | name | dist:answer-unbound | the distribution 
 prismpath/distribution/floor.py | name | dist:floor-allowed | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/floor.py | name | dist:floor-broad | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/floor.py | name | dist:floor-rate | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/floor.py | name | dist:floor-unable | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/floor.py | name | dist:target-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/floor.py | name | policy:out-of-domain | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/floor.py | name | route:no-matching-edge | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
@@ -406,6 +409,9 @@ prismpath/portable/gen_distribution_corpus.py | name | manifest:wcet-mismatch | 
 prismpath/portable/gen_distribution_corpus.py | name | policy:out-of-domain | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_distribution_corpus.py | name | sig:invalid | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_distribution_corpus.py | name | sig:revoked-key | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:above-ceiling | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:floor-broad | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_distribution_corpus.py | name | dist:floor-unable | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_install_larger_fixtures.py | name | dist:bad-format | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_install_larger_fixtures.py | name | dist:install-widened | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_install_larger_fixtures.py | name | dist:widening-unsigned | a corpus generator that writes the cause into frozen fixture bytes
