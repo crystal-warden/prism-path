@@ -50,3 +50,30 @@ def _fresh_needs(request, monkeypatch):
 from prismpath import kinds_builtin as _kinds_builtin  # noqa: E402
 
 _kinds_builtin.load()
+
+
+# CI splits the installed package suite across runners. PRISMPATH_TEST_SHARD is "index/count", for example "0/3",
+# and each runner keeps the test files whose path hashes to its index, so every file runs on exactly one runner and
+# a file's tests stay together for --dist loadfile. Unset, every test runs. A malformed value is an error, never a
+# silent full or empty run.
+def pytest_collection_modifyitems(config, items):
+    import os
+    import zlib
+
+    shard = os.environ.get("PRISMPATH_TEST_SHARD", "").strip()
+    if not shard:
+        return
+    try:
+        index_text, count_text = shard.split("/")
+        index, count = int(index_text), int(count_text)
+    except ValueError:
+        raise _pytest.UsageError(f"PRISMPATH_TEST_SHARD must be index/count, got {shard!r}")
+    if count < 1 or not 0 <= index < count:
+        raise _pytest.UsageError(f"PRISMPATH_TEST_SHARD index must be in 0..{count - 1}, got {shard!r}")
+    kept, dropped = [], []
+    for item in items:
+        file_name = item.nodeid.split("::", 1)[0]
+        (kept if zlib.crc32(file_name.encode("utf-8")) % count == index else dropped).append(item)
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+    items[:] = kept

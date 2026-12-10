@@ -160,7 +160,9 @@ def prepare_controls(workspace: Path, out: Controls, extra: Sequence[str] = ()) 
     """Make every control path of the workspace bindable (`controls.discover` finds them, and the per call sandbox
     uses the same list). Existing ones are listed. Missing root ones are created empty (`.claude/` always, the three
     named files, `.mcp.json`, and `.git/config` and `.git/hooks/` when there is a `.git`, which is never created).
-    `extra` are the zone index's control paths (zones.py), bound when they exist. What it creates is recorded in `out` as it goes."""
+    `extra` are the zone index's control paths (zones.py), bound when they exist. `out.pins` are the directories that
+    hold them, which the outer sandbox binds onto themselves so they cannot be renamed. What it creates is recorded in
+    `out` as it goes."""
     controls_module.prepare(workspace, out, extra=extra)
     return out
 
@@ -275,7 +277,8 @@ def launch(command: Sequence[str], workspace: str, credential: Optional[str] = N
 
         def outer(command_inside, extra_binds=()):
             return sandbox_exec.bwrap_argv(root, profile, command_inside,
-                                           sandbox_exec.Mounts(extra_ro_binds=[*binds, *extra_binds], mount=str(root), extra_args=extra_args),
+                                           sandbox_exec.Mounts(extra_ro_binds=[*binds, *extra_binds], mount=str(root), extra_args=extra_args,
+                                                               control_dirs=controls.pins),
                                            proxy_socket=str(staged.socket), env=environment)
         if hook is None:    # the keys, the policy and the runs stay here; the sandbox only gets the socket
             nested = probe_nested(outer, root)

@@ -174,6 +174,12 @@ jobs:
   # conformance corpus; this job is where that shows.
   installed_package:
     runs-on: ubuntu-latest
+    # The shipped suite is split across three runners by test file (PRISMPATH_TEST_SHARD in prismpath/tests/conftest.py),
+    # each file on exactly one runner. The smoke workflows and the sdist rebuild run once, on the first shard.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -190,6 +196,7 @@ jobs:
           python -m venv /tmp/wheel-venv
           /tmp/wheel-venv/bin/pip install "$(ls dist/*.whl)[signing,control-plane,test]" httpx
       - name: Installed workflows, run from outside the checkout
+        if: matrix.shard == 0
         run: |
           cd /tmp && rm -rf smoke && mkdir smoke && cd smoke
           VENV_BIN=/tmp/wheel-venv/bin
@@ -203,9 +210,12 @@ jobs:
           $VENV_BIN/python -m prismpath.telemetry.preflight incident_severity.md sample.ndjson --json preflight.json > /dev/null
           $VENV_BIN/python -c 'import json; assert json.load(open("preflight.json"))["events"] == 2'
           $VENV_BIN/python -c 'from prismpath.mission_control import app; import importlib.resources as resources; assert (resources.files("prismpath.mission_control") / "static" / "index.html").is_file(); assert (resources.files("prismpath.mission_control") / "static" / "vendor" / "cytoscape.min.js").is_file()'
-      - name: Shipped test suite against the installed package
+      - name: Shipped test suite against the installed package, one shard of three
+        env:
+          PRISMPATH_TEST_SHARD: ${{ matrix.shard }}/3
         run: cd /tmp && /tmp/wheel-venv/bin/python -m pytest --pyargs prismpath.tests prismpath.telemetry.tests -q -rs -n auto --dist loadfile -p no:cacheprovider -m "not cross_language and ($PYTEST_MARKER)"
       - name: The sdist rebuilds and installs
+        if: matrix.shard == 0
         run: |
           rm -rf /tmp/sdist-work && mkdir /tmp/sdist-work && tar -xzf dist/*.tar.gz -C /tmp/sdist-work
           cd /tmp/sdist-work/prismpath-* && python -m build --outdir /tmp/dist-from-sdist . > /dev/null
@@ -317,7 +327,10 @@ jobs:
           git -C /tmp/gemara checkout -q FETCH_HEAD
           test "$(git -C /tmp/gemara rev-parse HEAD)" = "${GEMARA_COMMIT}"
           test "$(cd /tmp/gemara && ls *.cue | sort | xargs cat cue.mod/module.cue | sha256sum | cut -d' ' -f1)" = "${GEMARA_CUE_SHA256}"
-      - name: The exported Gemara documents validate against the schemas, and the validation may not be skipped
+      # The test file runs `cue vet -c` with `-d '#EnforcementLog'`, `'#EvaluationLog'`, `'#MappingDocument'` and
+      # `'#Policy'`, the last on the Policy of a test release signed in the test with a test people file, and holds
+      # the stated gemara-version to the pinned schemas' examples.
+      - name: The exported Gemara documents and the Policy validate against the schemas, and the validation may not be skipped
         env:
           GEMARA_CUE: /tmp/cue/cue
           GEMARA_SCHEMAS: /tmp/gemara
@@ -326,6 +339,16 @@ jobs:
           set -o pipefail
           python -m pytest -q -rs prismpath/tests/test_distribution_gemara.py | tee /tmp/gemara-tests.txt
           ! grep -q "SKIPPED" /tmp/gemara-tests.txt
+      - name: A Policy emitted from a test release and a test people file passes cue vet -c -d '#Policy'
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, pathlib, tempfile
+          from prismpath.tests.test_distribution_gemara import policy_of, signed_release
+          manifest, pub = signed_release(pathlib.Path(tempfile.mkdtemp()))
+          pathlib.Path("/tmp/policy.json").write_text(json.dumps(policy_of(manifest, pub), indent=2))
+          PY
+          cd /tmp/gemara && /tmp/cue/cue vet -c -d '#Policy' . /tmp/policy.json
 
   # The bounded adapters (adapters/*) are additive and arch-guard-isolated, each shipping its own test
   # suite. They are ordinary packages under the repository root now, imported by package path, so the
