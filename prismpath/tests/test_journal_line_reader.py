@@ -215,8 +215,10 @@ def _is_docstring_or_message(tree, constant):
 
 
 def test_no_module_but_the_known_readers_opens_the_journal_file():
-    # distribution/cli.py only names the file in a help string and opens nothing
-    allowed = {"ledgers/run_store.py", "exports/gemara.py", "agent/rules.py", "distribution/cli.py"}
+    # distribution/cli.py only names the file in a help string and opens nothing, and exports/gemara_audit.py names it
+    # in the description of the file the AuditLog cites by digest, which it hashes and never parses
+    allowed = {"ledgers/run_store.py", "exports/gemara.py", "agent/rules.py", "distribution/cli.py",
+               "exports/gemara_audit.py"}
     assert _modules_naming_the_journal_file() <= allowed, (
         "a module that opens journal.jsonl reads its lines through prismpath.ledgers.journal_reader")
 
