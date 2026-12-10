@@ -13,7 +13,6 @@
     "prismpath/distribution/cli.py": 1459,
     "prismpath/distribution/controller.py": 1200,
     "prismpath/distribution/gemara.py": 2247,
-    "prismpath/distribution/install.py": 1621,
     "prismpath/information/contextcloud.py": 2229,
     "prismpath/information/editreach.py": 1249,
     "prismpath/kernel/analysis.py": 1027,
