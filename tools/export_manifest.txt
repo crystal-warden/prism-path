@@ -214,6 +214,7 @@ prismpath/agent/__init__.py
 prismpath/agent/classifier.py
 prismpath/agent/claude_code.py
 prismpath/agent/commands.py
+prismpath/agent/control_list.py
 prismpath/agent/controls.py
 prismpath/agent/decider.py
 prismpath/agent/dist_kind.py
