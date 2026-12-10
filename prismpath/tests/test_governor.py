@@ -118,6 +118,25 @@ def test_past_the_attempts_nothing_is_written_and_the_outcome_is_a_refusal(tmp_p
     assert outcome.failure == "the session's journal changed under 3 decisions in a row, so none was made"
 
 
+def test_a_proposal_whose_decision_was_made_on_other_bytes_is_refused_with_no_receipt(tmp_path):
+    policy = _policy()
+    run = run_store.RunStore(tmp_path).open("s", policy.image)
+    asked = policy.reading_bytes({**READ})
+    other = policy.reading_bytes({"tool": "unknown_tool", "path_scope": "workspace"})
+    assert policy.decide(asked) != policy.decide(other)
+    outcome = gov.Governor(policy, run).govern(lambda _state: gov.Proposal(other, policy.decide(asked)))
+    assert outcome.kind == "refuse" and outcome.receipt is None and run.snapshot() == (0, [])
+    assert "not the policy's decision on the proposed reading" in outcome.failure
+
+
+def test_a_proposal_whose_decision_is_the_policys_on_its_bytes_is_receipted(tmp_path):
+    policy = _policy()
+    run = run_store.RunStore(tmp_path).open("s", policy.image)
+    asked = policy.reading_bytes({**READ})
+    outcome = gov.Governor(policy, run).govern(lambda _state: gov.Proposal(asked, policy.decide(asked)))
+    assert outcome.failure is None and outcome.receipt == 0
+
+
 def test_the_lock_is_held_while_the_receipt_is_written(tmp_path):
     policy = _policy()
     run = run_store.RunStore(tmp_path).open("s", policy.image)
