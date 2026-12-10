@@ -90,7 +90,8 @@ def register(subparsers) -> None:
 
     witness_parser = subparsers.add_parser(
         'witness', help='Run an outside witness on a second machine: its own key, and a cosignature of every root '
-                        'that extends the last one it cosigned, so a cut or fork after it saw a root is visible')
+                        'that extends the last one it cosigned, so verify --ask-witness shows any cut or fork after it saw a '
+                        'root')
     witness_commands = witness_parser.add_subparsers(dest='witness_action', metavar='<action>')
     witness_commands.required = True
     w_init = witness_commands.add_parser('init', help='make a witness home with its own Ed25519 key and print its key id')

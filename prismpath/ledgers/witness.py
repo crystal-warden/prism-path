@@ -13,8 +13,9 @@ cosignature held by anyone shows what the log held when the witness saw it.
 
 The witness is optional and additive. It reads statements as they are and writes nothing into them. Its
 cosignatures live in a file of their own beside the statements file (`witness_path_for`), so receipts, root
-statements and every frozen corpus keep their bytes. A reader with no witness file, or who pins no witness key,
-gets what it got before.
+statements and every frozen corpus keep their bytes. A reader who pins no witness key gets what it got before. A
+reader who pins one refuses a governed run with no cosignature of its root, or with no witness file at all
+(`witness_service.report_for_run`).
 
 A cosignature, one canon/2 line:
 

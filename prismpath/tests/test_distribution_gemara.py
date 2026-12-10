@@ -1394,14 +1394,15 @@ def audit_log_bytes(work: Path) -> bytes:
 
 
 def _witness_the_run(tmp_path: Path, run_dir: Path) -> None:
-    """A witness cosigns the root statement of the probe run, and the reader pins the witness key beside the others."""
+    """A witness cosigns the root statement of the probe run under the run's name, as a seal asks it to, and the
+    reader pins the witness key beside the others."""
     from prismpath.ledgers import root_statement as rs, witness
     info = rs.keygen(str(tmp_path / "witness-keys"), "witness")
     roots = run_dir / "receipts.roots.jsonl"
     statement = canon2.loads(roots.read_bytes().rstrip(b"\n").split(b"\n")[-1])
     cosigner = witness.Witness(rs.InstanceKey.load(info["private"]), [(run_dir / "instance.pub").read_bytes()],
                                str(tmp_path / "witness.state"))
-    witness.append(witness.witness_path_for(str(roots)), cosigner.cosign(statement, time_us=SEAL_TIME_US))
+    witness.append(witness.witness_path_for(str(roots)), cosigner.cosign(statement, time_us=SEAL_TIME_US, run="probe"))
     (_keys_of(tmp_path, "probe") / "witness.pub").write_bytes(Path(info["public"]).read_bytes())
 
 
@@ -1449,6 +1450,9 @@ def test_every_entry_an_audit_log_cites_resolves_to_an_entry_in_the_logs(tmp_pat
         "EnforcementLog": gemara_audit.document_bytes(enforcement),
         "prismpath.core-receipt/1": (run_dir / "receipts.jsonl").read_bytes(),
         "prismpath.core-run-root/2": (run_dir / "receipts.roots.jsonl").read_bytes(),
+        "prismpath.core-run/1": (run_dir / "run.json").read_bytes(),
+        "prismpath.journal-line/1": (run_dir / "journal.jsonl").read_bytes(),
+        "prismpath.outcome/1": (run_dir / "outcomes.jsonl").read_bytes(),
     }
     cited = {"EvaluationLog": 0, "EnforcementLog": 0}
     for result in audit["results"]:
@@ -1490,7 +1494,7 @@ def test_results_are_typed_by_what_happened_to_each_call(tmp_path: Path):
     assert seen == expected
     assert set(seen.values()) == {"Strength", "Observation", "Finding"}
     refusal = next(r for r in bundle["audit_log"]["results"] if r["type"] == "Strength")
-    assert "refused" in refusal["description"] and "receipt 0" in refusal["description"]
+    assert "refusal" in refusal["description"] and "receipt 0" in refusal["description"]
 
 
 def test_an_unverified_run_produces_no_audit_log(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
@@ -1589,10 +1593,10 @@ def test_the_summary_says_retention_is_not_stated_and_what_verified(tmp_path: Pa
 
 def test_the_completeness_sentence_follows_the_witness_status(tmp_path: Path):
     cut = "a cut together with its seal files is not detectable from this record"
-    seen = "a cut after the witness saw the root would show"
+    seen = "a cut after the witness saw a root shows in this record"
     plain, run_dir = _audit_bundle(tmp_path)
     assert cut in plain["audit_log"]["summary"] and seen not in plain["audit_log"]["summary"]
-    assert gemara_audit.check_run(run_dir, _keys_of(tmp_path, "probe"))["witness"] == "unwitnessed"
+    assert gemara_audit.check_run(run_dir, _keys_of(tmp_path, "probe"))["witness"] == "not pinned"
     _witness_the_run(tmp_path, run_dir)
     assert gemara_audit.check_run(run_dir, _keys_of(tmp_path, "probe"))["witness"] == "witnessed"
     witnessed = gemara_audit.export_run(run_dir, keys=_keys_of(tmp_path, "probe"), people_path=_audit_people(tmp_path))

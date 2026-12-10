@@ -1269,7 +1269,9 @@ def export_cmd(args) -> int:
         if doc is None:
             print(f"prismpath dist export: {why}", file=sys.stderr)
             return 1
-        return emit([("audit-log.json", doc)], {})
+        if not args.out:
+            print(f"prismpath dist export: {gemara_audit.CITED_NOT_WRITTEN}", file=sys.stderr)
+        return emit(gemara_audit.audit_files(bundle, doc, written=bool(args.out)), {})
 
     named_files = (
         ("enforcement", "enforcement_log", "enforcement-log.json"),
@@ -1300,6 +1302,8 @@ def export_cmd(args) -> int:
             args.run, args.manifest, args.keys, args.unverified, run_records, bundle)
         if audit is not None:
             named.append(("audit-log.json", audit))
+            if not args.out:
+                print(f"prismpath dist export: {gemara_audit.CITED_NOT_WRITTEN}", file=sys.stderr)
         else:
             skipped["audit"] = why
             print(f"prismpath dist export: the AuditLog was skipped: {why}", file=sys.stderr)

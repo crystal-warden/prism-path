@@ -505,15 +505,23 @@ as consistent only when that root is the Merkle root of the first that many rece
 cosignature naming another run, is a finding, and a finding is `invalid`. With no counted cosignature of the
 current statement the run is `unwitnessed`, and a reader that pins a witness, or a home that names one, refuses an
 unwitnessed run, including one whose cosignature file is missing, with the cause the seal recorded when there is one.
-`unwitnessed` passes only where no witness is pinned. A witness also answers `GET /witness/v1/head?signer=&format=&log=&run=`
+`unwitnessed` passes only where no witness is pinned. The readers that apply these rules are `prismpath agent verify`,
+`prismpath gateway verify` and the Gemara export (`dist export --format gemara`). `prismpath agent doctor`,
+`prismpath evidence verify`, the Mission Control auditing view and the in-toto export read no witness. A witness also answers `GET /witness/v1/head?signer=&format=&log=&run=`
 with `{"format": "prismpath-witness-head/1", "cosignature"}`, the last cosignature it gave for that head or null, and a
 reader that asks (`verify --ask-witness`) checks it under the pinned key and refuses a record shorter than its root or
 whose first that many receipts do not have its root. Over HTTP a witness answers `POST /witness/v1/cosign` with a JSON request
 `{"format": "prismpath-witness-request/1", "statement", "proof", "run"}` and a JSON answer
 `{"format": "prismpath-witness-answer/1"}` holding `cosignature`, or `refused` and `cause`. A seal that cannot get a
-cosignature is still a seal, and the run carries the cause. A witness shows a cut or a fork made
-after it saw a root. It does not show a decision left out before the first root it saw, or anything a witness that
-colludes with the key holder signs. A cosignature's `time_us` is the witness's own claim until the statement hash it
+cosignature is still a seal, and the run carries the cause. The record alone shows a cut or a fork
+made after the witness saw a root, except a return of the whole run directory to an earlier seal the witness also
+cosigned, which is a complete witnessed record of its own and needs no key. Asking the witness (`verify
+--ask-witness`) shows that too. It does not show a decision left out before the first root it saw, or anything a witness that
+colludes with the key holder signs. A request it refuses leaves no record at the witness, which saves only what it
+cosigned, and the one trace is the unsigned `witness.attempt.json` in the asking run, which the next seal overwrites.
+A whole run that is deleted is not shown, since the witness answers for one run name at a time and lists none. A
+witness key is the reader's own copy, held apart from the run, and a key taken from the run's home or directory proves
+nothing. A cosignature's `time_us` is the witness's own claim until the statement hash it
 names is anchored (`prismpath ledger anchor --cosignatures`, or an RFC 3161 request with `prismpath ledger rfc3161
 --cosignatures`).
 
