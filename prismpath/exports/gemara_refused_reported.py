@@ -9,21 +9,15 @@ record that the deny may not have been obeyed. The export reads it, attaches it 
 carries the same tool use id, and exports that refusal as Undetermined, never Enforced, so the AuditLog types its
 rule a Finding. The code lives here because `gemara.py` may not grow.
 
-The reason text is matched here on its own. A shared test for such a line is being added beside the run's outcome
-lines (`run_outcome_report.is_refused_reported_run`), and this module should call it once both are on main."""
+Such a line is recognised by the same test `agent verify` and `agent status` use
+(`run_outcome_report.is_refused_reported_run`)."""
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 from prismpath.kernel import canon2
 from prismpath.ledgers import run_store
 
-# One of `run_store.UNBOUND_REASONS`, the authority for the reasons an outcome line stays unbound.
-REFUSED_REPORTED_RUN_REASON = "receipt-was-a-refusal"
-
-
-def is_refused_reported_run(line: Mapping[str, Any]) -> bool:
-    """Whether an outcome line records an event Claude Code sent for a call the hook refused."""
-    return line.get("outcome") == "unbound" and line.get("reason") == REFUSED_REPORTED_RUN_REASON
+from prismpath.ledgers.run_outcome_report import REFUSED_REPORTED_RUN_REASON, is_refused_reported_run  # noqa: F401
 
 
 def by_tool_use_id(directory: Path) -> Dict[str, Dict[str, Any]]:
