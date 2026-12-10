@@ -41,7 +41,8 @@ can be added without a new format. The install role has a threshold of its own (
 Stated limits. An authority key in the wrong hands can sign a `seq` so high that the stream cannot
 advance. TUF calls this a fast forward attack (TUF section 1.5.2) and recovers by having root rotate the
 key and the client forget the versions. This spec keeps the rule that no message lowers a floor, so the
-recovery is the provisioning step (P3) after the key is rotated and revoked. A controller in the wrong
+recovery is the provisioning step (P3) after the key is rotated and revoked. No message lowers a floor, and recovery
+from a stolen key is a new provisioning by the engineer, by design. A controller in the wrong
 hands can withhold releases and revocations and can choose among unrevoked releases at or above a PEP's
 floor. With no key it can do nothing else, and the longest it can freeze a PEP is the time left on that
 PEP's envelope (X2). Where freshness is on (H16) it can also lapse a PEP by withholding its controller
@@ -385,7 +386,7 @@ whose write did not take, and that lock is not this one. It reports `dist:save-f
 ## 7. Clocks
 
 The trust assumption is stated once. A PEP trusts its own clock to be within 300 seconds of true time
-(`SKEW`). The transport is not a time source. The controller is one only in the bounded way H16 gives a
+(`SKEW`). Time comes from the PEP's own clock and its durable time floor, and the transport is never a time source. The controller is one only in the bounded way H16 gives a
 PEP that has no clock and has freshness on, once per start.
 
 **T1.** A PEP keeps a durable time floor. It is the highest `not_before` of any envelope whose signature it
@@ -1359,8 +1360,8 @@ the key is revoked, and hardware identity is the next step. A secret attached at
 services reached through the gateway. That the gateway is the only route to its service is a deployment assumption
 the operator arranges (SPEC.md, the gateway's route). A service that answers the secret in some form the gateway does
 not recognize, encoded or split, hands it to the client. Sealed delivery, a secret encrypted to an agent that must
-hold it, is not built. The two kinds are on the closed list of E8 in the Python implementation only, so the Rust and C
-PEPs refuse their envelopes with `dist:bad-format`.
+hold it, is not built. The identity kinds belong to the gateway, which is Python, and they are on the closed list of E8 there only. An
+enforcement point that has no gateway, the Rust and C PEPs, refuses their envelopes with `dist:bad-format`.
 
 ## 14. First key provisioning
 
@@ -2285,7 +2286,7 @@ the bound pair the owner decided the same day (IS16).
 | 366 | A held statement whose binding digest no longer matches the disk (a test file changed and not indexed again) | the agnostic answer, the statement named `unbound` and handed to no question | AF1 | P |
 | 367 | A contract naming a statement this Context Cloud does not know | the agnostic answer, the statement named `unchecked` and handed to no question | AF1 | P |
 
-Cases 311 to 321 are specified and not yet built. Cases 346 to 351 are what reaching a zone means (AF1). Cases 326 to 341 are the state integrity of section 21.8, and each
+Cases 317 to 321 are specified and not yet built in every implementation their row names, and `prismpath/tests/distribution_open_cases.json` says what each one lacks. Cases 311 to 316 have their tests. Cases 346 to 351 are what reaching a zone means (AF1). Cases 326 to 341 are the state integrity of section 21.8, and each
 stays on the open list until every implementation its row names has its tests. The trace test keeps them on an open cases list that only shrinks, and a case leaves it when every implementation its row names has tests for it.
 
 ## 21. The action floor, the fallback policy and the ceiling
@@ -3174,8 +3175,9 @@ install keys as the threshold can do there, what a controller can do with none, 
 | | Offer a superseded set the engineer signed, at a `seq` above the PEP's | Offer one at or below the `seq` the PEP holds (IS6), or one the PEP's ceiling does not hold (CL3) |
 | | Fork a stream by giving two PEPs different `install.trust` statements that were both signed | Hide it. The install trust id is in every install id (IS10, H12) |
 
-H13 is detection and not prevention. A PEP applies a well signed widening set from any sender, a hostile
-controller, a relay or a broadcast included. What stands against that is the install threshold, the
+A widening needs the install threshold, fits under the ceiling and is recorded, and the record is what shows one that
+should not have been signed. H13 is detection and not prevention. A PEP applies a well signed widening set from any
+sender, a hostile controller, a relay or a broadcast included. What stands against that is the install threshold, the
 ceiling, the narrowness of AF9 and the record that shows it.
 
 The authority cannot undo any of it, by design. The recovery from stolen keys is a provisioning by the

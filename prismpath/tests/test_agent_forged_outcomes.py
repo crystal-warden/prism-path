@@ -310,8 +310,9 @@ def test_forged_outcome_and_observation_from_outer_sandbox_cannot_alter_receipts
         assert verification_after["outcomes"] == 4
 
         verify_buffer = io.StringIO()
-        assert commands.verify(as_json=False, out=verify_buffer) == 0
-        assert "outside the signed root, none of them a decision" in verify_buffer.getvalue()
+        assert commands.verify(as_json=False, out=verify_buffer) == 1       # a forged event says a refused call ran
+        assert "1 refused call reported as run" in verify_buffer.getvalue()
+        assert "none of them a decision" in verify_buffer.getvalue()
 
         # Gemara export must keep the refusal Enforced and mark forged outcomes as agent side reports.
         bundle = gemara.export_run(run.dir, keys=config_directory)

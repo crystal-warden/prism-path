@@ -45,6 +45,16 @@ def _fresh_needs(request, monkeypatch):
     yield
 
 
+@_pytest.fixture(autouse=True)
+def _hook_errors_in_a_throwaway_home(monkeypatch, tmp_path_factory):
+    """A hook error answer records a line in the agent home (prismpath/agent/hook_errors.py). Without this, a test that
+    makes the hook fail in its own process would write the developer's real home."""
+    from prismpath.agent import hook_errors
+    directory = tmp_path_factory.mktemp("hook-errors")
+    monkeypatch.setattr(hook_errors, "default_home", lambda: directory)
+    yield
+
+
 # Every built in target kind, as each surface loads them (prismpath/kinds_builtin.py). A test that needs a process
 # without them runs one (tests/test_kinds_registry.py).
 from prismpath import kinds_builtin as _kinds_builtin  # noqa: E402
