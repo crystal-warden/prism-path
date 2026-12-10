@@ -15,7 +15,7 @@ Where things live. Everything the commands keep is in one directory of the user'
                                  before distribution envelopes holds the older `prismpath.core-image/1` attestation here, which
                                  is still read, with a `legacy_form` event in audit.log, until `init` runs again
   audit.log                      the home's own audit log (`legacy_form` events, signed by the instance key)
-  runs/<session>                 one run per Claude Code session (`prismpath.agent.run`)
+  runs/<session>                 one run per Claude Code session (`prismpath.ledgers.run_store`)
 
 `init` makes the keys (never replacing one), records the policy with its attestation, and writes the hook
 entries into the project's `.claude/settings.json` only after showing the change and being told yes.
@@ -580,7 +580,7 @@ def hook_main() -> int:
 # ------------------------------------------------------------------------------------------ verify, status
 def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Optional[str] = None,
            ask_witness: Optional[str] = None) -> int:
-    from prismpath.agent import session_state
+    from prismpath.reading import session_state
     from prismpath.ledgers import run_store, witness_service
     out = out or sys.stdout
     home = config_dir()
@@ -802,6 +802,7 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
     """`prismpath agent zones set|status|warm` (prismpath/agent/zones.py). `contract`, for `set`, is a file holding
     the contract signed with the names (prismpath/information/contracts.py)."""
     from prismpath.agent import zones
+    from prismpath.information import fixed as fixed_points
     out = out or sys.stdout
     home = config_dir()
     from prismpath.agent import dist_kind as agent_home
@@ -872,7 +873,7 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
             started = time.monotonic()
             facts = information_point.warm()
             result = {"files": len(facts), "seconds": round(time.monotonic() - started, 2),
-                      "by_fact": {k: sum(1 for v in facts.values() if v == k) for k in zones.ANSWERS}}
+                      "by_fact": {k: sum(1 for v in facts.values() if v == k) for k in fixed_points.ANSWERS}}
     except zones.ZoneError as exc:
         raise AgentError(str(exc))
     except Exception as exc:   # noqa: BLE001 - a manifest that cannot be written again is said, not a traceback
@@ -898,7 +899,7 @@ def outcome_line(c: Dict[str, int]) -> str:
 
 def status(project: Path, as_json: bool, out=None) -> int:
     from prismpath.agent.policy import STARTERS, control_check, older_date, older_starter_of, starter_of
-    from prismpath.agent import session_state
+    from prismpath.reading import session_state
     out = out or sys.stdout
     home = config_dir()
     keys = {role: {"present": all(p.is_file() for p in key_paths(home, role)), "id": key_id(home, role)}

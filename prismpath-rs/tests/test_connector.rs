@@ -164,7 +164,7 @@ fn file_deferral_store_is_cross_runtime() {
     // Python defers -> Rust sees it pending and resumes it -> Python reads the resolution
     run_python(&format!(
         "import sys; sys.path.insert(0, {repo:?})\n\
-         from prismpath.deferral import FileDeferralStore\n\
+         from prismpath.workers.deferral import FileDeferralStore\n\
          FileDeferralStore({d:?}).defer('wu:py', reason='needs evidence', state={{'n': 1}})",
         repo = repo, d = dir.to_str().unwrap()
     ));
@@ -174,7 +174,7 @@ fn file_deferral_store_is_cross_runtime() {
     store.resume("wu:py", json!({"approved": true}), "auditor:rust").unwrap();
     let verdict = run_python(&format!(
         "import sys, json; sys.path.insert(0, {repo:?})\n\
-         from prismpath.deferral import FileDeferralStore\n\
+         from prismpath.workers.deferral import FileDeferralStore\n\
          r = FileDeferralStore({d:?}).get('wu:py')\n\
          print(json.dumps([r['status'], r['actor'], len(FileDeferralStore({d:?}).pending())]))",
         repo = repo, d = dir.to_str().unwrap()
@@ -185,7 +185,7 @@ fn file_deferral_store_is_cross_runtime() {
     store.defer("wu:rs", "human review", json!({"k": 2}), None).unwrap();
     run_python(&format!(
         "import sys; sys.path.insert(0, {repo:?})\n\
-         from prismpath.deferral import FileDeferralStore\n\
+         from prismpath.workers.deferral import FileDeferralStore\n\
          FileDeferralStore({d:?}).resume('wu:rs', {{'ok': True}}, 'auditor:py')",
         repo = repo, d = dir.to_str().unwrap()
     ));

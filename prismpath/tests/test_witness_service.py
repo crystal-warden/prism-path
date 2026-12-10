@@ -22,7 +22,8 @@ pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
 from prismpath import cli  # noqa: E402
-from prismpath.agent import classifier, commands, policy as agent_policy, zones  # noqa: E402
+from prismpath.agent import commands, policy as agent_policy, zones  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
 from prismpath.ledgers import core_evidence, ledger_airgap, ledger_ots, root_statement as rs  # noqa: E402
 from prismpath.ledgers import witness, witness_service as ws  # noqa: E402

@@ -16,7 +16,8 @@ pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
 from prismpath.agent import commands  # noqa: E402
-from prismpath.gateway import cli as gcli, grants, reading as rd  # noqa: E402
+from prismpath.gateway import cli as gcli, grants  # noqa: E402
+from prismpath.reading import http_request as rd  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
 from prismpath.tests.test_gateway import ROUTES, Running, Upstream, receipts  # noqa: E402
 from prismpath.onion import keys as onion_keys

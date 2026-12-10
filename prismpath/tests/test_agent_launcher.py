@@ -409,7 +409,7 @@ def test_the_cli_wiring_passes_the_program_after_double_dash(world, monkeypatch,
 
 
 def test_prepare_controls_creates_what_is_missing_and_never_a_git_directory(tmp_path):
-    from prismpath.agent import classifier
+    from prismpath.reading import classifier
     controls = launcher.Controls()
     launcher.prepare_controls(tmp_path, controls)
     names = sorted(os.path.relpath(p, tmp_path) for p in controls.binds)
@@ -423,7 +423,7 @@ def test_prepare_controls_creates_what_is_missing_and_never_a_git_directory(tmp_
 
 
 def test_a_killed_run_leaves_files_the_next_run_removes_only_when_it_made_them_and_they_are_empty(tmp_path, monkeypatch):
-    from prismpath.agent import controls as controls_module
+    from prismpath.reading import controls as controls_module
     monkeypatch.setattr(controls_module, "marker_dir", lambda: tmp_path / "markers")
     workspace = tmp_path / "ws"
     workspace.mkdir()
@@ -452,7 +452,7 @@ def test_a_killed_run_leaves_files_the_next_run_removes_only_when_it_made_them_a
 
 
 def test_a_live_run_s_files_are_not_swept_by_another_run(tmp_path, monkeypatch):
-    from prismpath.agent import controls as controls_module
+    from prismpath.reading import controls as controls_module
     monkeypatch.setattr(controls_module, "marker_dir", lambda: tmp_path / "markers")
     workspace = tmp_path / "ws"
     workspace.mkdir()
@@ -464,7 +464,7 @@ def test_a_live_run_s_files_are_not_swept_by_another_run(tmp_path, monkeypatch):
 
 
 def test_a_marker_never_removes_a_path_outside_the_workspace_s_control_paths(tmp_path, monkeypatch):
-    from prismpath.agent import controls as controls_module
+    from prismpath.reading import controls as controls_module
     markers = tmp_path / "markers"
     monkeypatch.setattr(controls_module, "marker_dir", lambda: markers)
     workspace, elsewhere = tmp_path / "ws", tmp_path / "elsewhere"
@@ -486,7 +486,7 @@ def test_a_marker_never_removes_a_path_outside_the_workspace_s_control_paths(tmp
 
 
 def test_a_marker_directory_others_can_write_is_not_trusted(tmp_path, monkeypatch):
-    from prismpath.agent import controls as controls_module
+    from prismpath.reading import controls as controls_module
     markers = tmp_path / "markers"
     monkeypatch.setattr(controls_module, "marker_dir", lambda: markers)
     workspace = tmp_path / "ws"

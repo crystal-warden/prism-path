@@ -33,8 +33,8 @@ The package is grouped by concern:
     prismpath.mission_control  the operator's console
     prismpath.portable       the frozen conformance corpora every kernel is judged by, and their generators
 
-Every pre regroup name (prismpath.engine, prismpath.checkpoint, ...) still imports and is the same module
-object as its grouped counterpart, with a DeprecationWarning; the aliases go away in a later release. The reading order for "a flow becomes a decision" is kernel.parser,
+A module is imported from its package (prismpath.kernel.engine, prismpath.ledgers.checkpoint). The pre regroup flat
+names are gone. The reading order for "a flow becomes a decision" is kernel.parser,
 kernel.predicates, kernel.engine, kernel.causes, kernel.analysis. Who the pieces are for: the process
 owner authors and tests the flow; the engineer establishes the contract once and delivers; the operator
 runs, swaps, attests, and reads the trail; the assessor anchors and verifies the receipts.

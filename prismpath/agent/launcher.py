@@ -49,8 +49,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
-from prismpath.agent import (classifier, controls as controls_module, decide, decider as decider_module, egress, egress_policy, hook_client,
-                             hook_settings, local_route, sandbox_exec, sandbox_hook)
+from prismpath.agent import decide, decider as decider_module, egress, egress_policy, hook_client, hook_settings, local_route, sandbox_exec, sandbox_hook
+from prismpath.reading import classifier
+from prismpath.reading import controls as controls_module
 from prismpath.agent.profile import Profile, ProfileError, compile_profile
 from prismpath.onion.home import (AgentError, Committed, config_dir, home_workspace_problem, hook_code_workspace_problem,
                                   sha256_hex)

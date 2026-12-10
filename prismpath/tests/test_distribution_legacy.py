@@ -191,7 +191,7 @@ def test_case_102_an_older_pack_is_swapped_with_a_legacy_form_event(tmp_path, ke
     (event,) = legacy.events(host.audit)
     assert event["actor"] == legacy.ACTOR and event["data"] == {
         "form": "ppt-pack/1", "reader": "policy_host.swap", "sha256": manifest["image_sha256"],
-        "key_id": manifest["key_id"], "refused_from": "0.4.0"}
+        "key_id": manifest["key_id"]}
 
 
 def test_case_102_the_xdp_preloader_reads_an_older_pack_with_a_legacy_form_event(tmp_path, keys):
@@ -222,8 +222,7 @@ def test_case_102_an_older_attestation_is_read_with_a_signed_legacy_form_event_e
         assert commands.load_checked(home)[0].image == image
     events = _legacy(home / legacy.AUDIT_FILE)
     assert events == [{"form": "prismpath.core-image/1", "reader": "agent.load_checked",
-                       "sha256": hashlib.sha256(image).hexdigest(), "key_id": commands._key_id(home, "authority"),
-                       "refused_from": "0.4.0"}] * 2
+                       "sha256": hashlib.sha256(image).hexdigest(), "key_id": commands._key_id(home, "authority")}] * 2
     log = AuditLog(str(home / legacy.AUDIT_FILE))
     assert log.verify_statements([(home / "instance.pub").read_bytes()])["status"] == "signed"
     # init seals the kept policy again, and the home reads no older form from then on
@@ -251,7 +250,7 @@ def test_case_102_an_older_grant_is_read_valid_with_a_legacy_form_event(tmp_path
     assert state == "valid" and record["grant_id"] == doc["grant_id"]
     (event,) = _legacy(home / legacy.AUDIT_FILE)
     assert event == {"form": "prismpath.grant/1", "reader": "gateway.grants", "sha256": record["grant_sha256"],
-                     "key_id": verifier.key_id, "refused_from": "0.4.0"}
+                     "key_id": verifier.key_id}
     envelope_value, _ = grants.issue(home, sha, ["admin"], ["read"], 600, now=NOW)
     assert verifier.read([envelope_value], "admin", "read")[0] == "valid"
     assert len(_legacy(home / legacy.AUDIT_FILE)) == 1             # an envelope grant writes none

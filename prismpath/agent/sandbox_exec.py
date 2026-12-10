@@ -49,7 +49,8 @@ from typing import List, Optional, Sequence, Tuple
 if __name__ == "__main__":      # run by path under `python -I`, which puts nothing on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from prismpath.agent import controls, landlock, zone_hold                # noqa: E402
+from prismpath.agent import landlock, zone_hold                # noqa: E402
+from prismpath.reading import controls                # noqa: E402
 from prismpath.agent.landlock import LandlockSandbox, landlock_refusal, run_landlock     # noqa: E402,F401 - the Landlock backend, named here as before
 from prismpath.agent.profile import Profile, ProfileError      # noqa: E402
 from prismpath.onion.bwrap import BwrapLine, empty_env          # noqa: E402

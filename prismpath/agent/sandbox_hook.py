@@ -4,8 +4,8 @@
 
 The hook decides a call under the active attested image. For an allowed Bash call it then
 
-  1. compiles the image to a profile (`prismpath.agent.profile.compile_profile`), which takes seconds, so the
-     result is cached beside the recorded policy under the image's SHA-256 (`<config>/profiles/<sha>.json`);
+  1. compiles the image to a profile (`prismpath.agent.profile.compile_profile`), a tenth of a second for a starter,
+     and caches the result beside the recorded policy under the image's SHA-256 (`<config>/profiles/<sha>.json`);
      a cache entry is used only when it parses, names this image and its profile hashes to the hash it records,
      and is otherwise recompiled;
   2. answers `allow` with `updatedInput`, the whole tool input with `command` replaced by a command that runs the

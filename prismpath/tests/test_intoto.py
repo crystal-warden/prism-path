@@ -10,7 +10,9 @@ import pytest
 
 pytest.importorskip("cryptography")
 
-from prismpath.agent import classifier, policy, run as runmod  # noqa: E402
+from prismpath.agent import policy  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
+from prismpath.ledgers import run_store as runmod  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
 from prismpath.ledgers import core_evidence, intoto, root_statement  # noqa: E402
 

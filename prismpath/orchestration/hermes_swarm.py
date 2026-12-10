@@ -10,7 +10,7 @@ the agent's persisted memory (MEMORY.md, auto-recalled at init) carries learning
 This is the swarm backend behind the prismpath build flows: "agents propose, gates dispose" — the roles
 propose (here, real Hermes agents), the deterministic gate disposes. See [[default-to-swarm-orchestration]].
 
-Setup once:  python -c "import prismpath.hermes_swarm as s; print(s.setup_roles())"
+Setup once:  python -c "import prismpath.orchestration.hermes_swarm as s; print(s.setup_roles())"
 Dispatch:    s.dispatch("coder", "<prompt>")
 """
 from __future__ import annotations

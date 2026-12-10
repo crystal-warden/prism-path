@@ -3,7 +3,7 @@
 """Each field of the agent's reading is declared once, and the tables in SPEC.md and the Dictionary are written from
 the declarations.
 
-The classifier's and the session's fields are declared in prismpath/agent/fields.py, and each information point
+The classifier's and the session's fields are declared in prismpath/reading/fields.py, and each information point
 declares its own evidence fields, which prismpath/information/catalog.py gathers. A declaration says the values, the
 meaning, the producer, the restrictive value, how absence reads and the classifier version the field entered at.
 tools/gen_reading_fields.py writes the table of every field into the two documents, and the first test here fails
@@ -12,7 +12,10 @@ import importlib.util
 
 import pytest
 
-from prismpath.agent import classifier, fields, profile, session_state
+from prismpath.agent import profile
+from prismpath.reading import classifier
+from prismpath.reading import fields
+from prismpath.reading import session_state
 from prismpath.information import catalog
 from prismpath.tests._repo import REPO_ROOT
 
@@ -48,11 +51,11 @@ def test_the_generator_lists_every_declared_field_once_and_refuses_a_document_wi
 def test_every_field_the_agent_domain_knows_is_declared_and_no_name_is_declared_twice():
     declared = [field.name for field in fields.FIELDS]
     assert len(declared) == len(set(declared))
-    assert set(profile.KNOWN_CATEGORIES) == {field.name for field in fields.FIELDS if field.kind == "category"}
+    assert set(fields.KNOWN_CATEGORIES) == {field.name for field in fields.FIELDS if field.kind == "category"}
     assert not set(declared) & set(catalog.evidence_fields())
-    whole = profile.agent_domain(tuple(catalog.INFORMATION_POINTS))
+    whole = fields.agent_domain(tuple(catalog.INFORMATION_POINTS))
     evidence_categories = {name for name, field in catalog.evidence_fields().items() if field.kind == "category"}
-    assert set(whole.categories) == set(profile.KNOWN_CATEGORIES) | evidence_categories
+    assert set(whole.categories) == set(fields.KNOWN_CATEGORIES) | evidence_categories
 
 
 def test_each_declaration_is_complete_and_its_restrictive_value_is_one_of_its_values():
@@ -73,8 +76,8 @@ def test_absence_reads_as_the_declaration_says_in_the_reading_domain():
     is what their declarations say. Every other classifier field has no default, so a reading without it is refused."""
     restrictive_on_absence = {field.name: field.restrictive for field in fields.FIELDS
                               if field.absence == fields.ABSENT_RESTRICTIVE}
-    assert restrictive_on_absence == dict(profile.AGENT_DOMAIN.defaults) == dict(session_state.RESTRICTIVE)
-    whole = profile.agent_domain(tuple(catalog.INFORMATION_POINTS))
+    assert restrictive_on_absence == dict(fields.AGENT_DOMAIN.defaults) == dict(session_state.RESTRICTIVE)
+    whole = fields.agent_domain(tuple(catalog.INFORMATION_POINTS))
     for name, field in catalog.evidence_fields().items():
         assert whole.defaults[name] == field.restrictive, name
     refused = {field.name for field in fields.FIELDS if field.absence == fields.ABSENT_REFUSED}

@@ -24,7 +24,8 @@ from prismpath.distribution import state_record  # noqa: E402
 from prismpath.agent import dist_kind as agent_home  # noqa: E402
 from prismpath.gateway.dist_kind import Following, GatewayHomeAdapter  # noqa: E402
 from prismpath.distribution.verify import GR2, PepView, verify  # noqa: E402
-from prismpath.gateway import cli as gcli, grants, proxy, reading as rd  # noqa: E402
+from prismpath.gateway import cli as gcli, grants, proxy  # noqa: E402
+from prismpath.reading import http_request as rd  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
 from prismpath.tests import _dist  # noqa: E402
 from prismpath.tests._dist import EXPIRES, NOW, STREAM, seal  # noqa: E402

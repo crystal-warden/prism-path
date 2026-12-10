@@ -46,9 +46,9 @@ import subprocess
 import sys
 
 try:                                              # run as a script (tools/ on the path) or imported as a package
-    import arch_baseline_file, arch_kind_names, arch_rust_words
+    import arch_baseline_file, arch_concepts, arch_kind_names, arch_rust_words
 except ImportError:
-    from tools import arch_baseline_file, arch_kind_names, arch_rust_words
+    from tools import arch_baseline_file, arch_concepts, arch_kind_names, arch_rust_words
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -262,16 +262,10 @@ def git_core_churn(root, package_directory, core_modules, baseline):
 
 # ---- layers, import direction, private use, the governor rule, the baseline and the frozen paths (R0) ----
 
-LAYER_RANK = {"kernel": 0, "ports": 1, "onion": 2, "adapter": 3, "surface": 4, "tooling": 5}
-# importer layer -> the layers it may import. An adapter may import another adapter only inside its own package.
-ALLOWED = {
-    "kernel": {"kernel"},
-    "ports": {"kernel", "ports"},
-    "onion": {"kernel", "ports", "onion"},
-    "adapter": {"kernel", "ports", "onion", "adapter"},
-    "surface": {"kernel", "ports", "onion", "adapter", "surface"},
-    "tooling": set(LAYER_RANK),
-}
+LAYER_RANK = {"kernel": 0, "ports": 1, "onion": 2, "reading": 3, "adapter": 4, "surface": 5, "tooling": 6}
+# importer layer -> the layers it may import, its own rank and every rank below it. An adapter may import another adapter
+# only inside its own package, and a reading file may import another reading file in any package (the reading producers).
+ALLOWED = {layer: {other for other in LAYER_RANK if LAYER_RANK[other] <= rank} for layer, rank in LAYER_RANK.items()}
 BASELINE_SECTIONS = arch_baseline_file.BASELINE_SECTIONS
 read_baseline, write_baseline = arch_baseline_file.read_baseline, arch_baseline_file.write_baseline
 compare_baseline = arch_baseline_file.compare_baseline
@@ -338,8 +332,7 @@ class Resolver:
         return self.aliases[path] or path
 
     def alias_target(self, path):
-        if "/" in path:
-            return None
+        # An alias at any depth counts, so a module moved out of a package is judged as the one it names.
         try:
             with open(os.path.join(self.package_directory, path), encoding="utf-8") as handle:
                 source = handle.read()
@@ -990,6 +983,7 @@ def layer_findings(root, config):
     package_directory = os.path.join(root, config["package_dir"])
     table, problems = layer_problems(package_directory, config)
     resolver = Resolver(package_directory, table)
+    problems += arch_concepts.concept_problems(config, resolver, production_files(package_directory, set(config.get("layer_exempt_dirs", ["tests"]))))
     allowed_pairs = {tuple(pair) for pair in config.get("adapter_allowed_pairs", [])}
     imports, private, deciders, trees = set(), [], set(), {}
     for path in sorted(table):

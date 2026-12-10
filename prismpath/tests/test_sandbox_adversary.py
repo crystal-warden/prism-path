@@ -29,7 +29,7 @@ pytest.importorskip("fcntl")
 
 from prismpath.agent import commands  # noqa: E402
 from prismpath.agent.profile import STRICTEST, compile_profile  # noqa: E402
-from prismpath.agent.run import RunStore  # noqa: E402
+from prismpath.ledgers.run_store import RunStore  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
 from prismpath.tests.test_agent_cli import _agent_dir, _cli, _hook, _init, world  # noqa: E402,F401
 from prismpath.tests.test_sandbox_hook import _WHY, _bash, _output, needs_bwrap  # noqa: E402,F401
@@ -198,7 +198,7 @@ def test_an_unbound_or_altered_observation_is_refused_by_verify(arena):
     _hook(arena["home"], _bash(arena, "ls"))
     run = RunStore(home / "runs").get("s1")
     image_sha = __import__("hashlib").sha256((home / commands.POLICY_FILE).read_bytes()).hexdigest()
-    from prismpath.agent.run import RunError
+    from prismpath.ledgers.run_store import RunError
     profile = json.loads(json.dumps(_profile_hash(home)))
     body = {"method": "stderr-pattern", "exit_status": 1, "timed_out": False,
             "signals": [{"kind": "access-denied", "text": "x: Permission denied"}]}

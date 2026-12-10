@@ -281,7 +281,7 @@ def test_a_binding_does_not_outlive_the_call_it_was_bound_for(world, default):
     world.answer()
     information_point = _information_point(world)
     assert _decide(world, information_point, _edit(world, "pkg/a.py", "return 1", "return 10"), default) == ("none", "escalate")
-    from prismpath.agent import classifier
+    from prismpath.reading import classifier
     config = classifier.Config.for_workspace(str(world.project), zones=information_point)
     again = classifier.classify({"tool": "write_file", "args": {"path": str(world.project / "pkg/a.py"), "content": ""}},
                                 config)

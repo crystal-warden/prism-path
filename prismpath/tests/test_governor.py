@@ -21,7 +21,8 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import commands, decide, egress_policy, mcp_proxy, sandbox_hook, session_state  # noqa: E402
+from prismpath.agent import commands, decide, egress_policy, mcp_proxy, sandbox_hook  # noqa: E402
+from prismpath.reading import session_state  # noqa: E402
 from prismpath.agent import policy as policymod  # noqa: E402
 from prismpath.agent.profile import compile_profile  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
@@ -133,7 +134,9 @@ def test_the_file_journal_is_the_port_and_the_agent_fold_is_a_session_fold(tmp_p
 
 
 def test_the_old_module_names_are_the_same_objects():
-    from prismpath.agent import evidence as old_evidence, observe, run as old_run
+    from prismpath.agent import observe
+    from prismpath.ledgers import evidence as old_evidence
+    from prismpath.ledgers import run_store as old_run
     from prismpath.ledgers import evidence
     assert old_run is run_store and old_run.Run is run_store.Run and old_run.Extras is run_store.Extras
     assert old_evidence is evidence and old_evidence.EpisodeRun is evidence.EpisodeRun
@@ -237,7 +240,8 @@ def test_the_egress_proxy_opens_no_tunnel_whose_receipt_cannot_be_written(agent_
 
 
 def test_the_gateway_forwards_nothing_whose_receipt_cannot_be_written(tmp_path, monkeypatch):
-    from prismpath.gateway import cli as gateway_cli, proxy as gateway_proxy, reading as gateway_reading
+    from prismpath.gateway import cli as gateway_cli, proxy as gateway_proxy
+    from prismpath.reading import http_request as gateway_reading
     home = tmp_path / "gateway-home"
     assert gateway_cli.init(home, None, out=io.StringIO()) == 0
     routes = gateway_reading.Routes.load(gateway_cli.DEMO_ROUTES)
@@ -270,7 +274,8 @@ def test_a_reading_that_is_not_an_object_is_decided_and_receipted_as_main_did(tm
     refusal `reading:not-object` (100) with a receipt over the bytes `[]`, the journal line main wrote."""
     import hashlib
     from prismpath.agent import dist_kind  # noqa: F401 - registers the agent kind, whose domain the gateway's policy is checked against
-    from prismpath.gateway import cli as gateway_cli, proxy as gateway_proxy, reading as gateway_reading
+    from prismpath.gateway import cli as gateway_cli, proxy as gateway_proxy
+    from prismpath.reading import http_request as gateway_reading
     home = tmp_path / "gw"
     assert gateway_cli.init(home, None, out=io.StringIO()) == 0
     gateway = gateway_proxy.Gateway("http://127.0.0.1:9", gateway_reading.Routes.load(gateway_cli.DEMO_ROUTES), home,

@@ -337,12 +337,12 @@ def validate(certs: list, bundle: Mapping[str, Sequence], now: int) -> Optional[
 
 def header_name(name: str) -> str:
     """The lower case name of the header the front proxy passes the chain in, or IdentityError."""
-    from . import reading
+    from prismpath.reading import http_request
     from .proxy import FORWARDED_REQUEST_HEADERS
     if not isinstance(name, str) or not _TOKEN.fullmatch(name):
         raise IdentityError(f"{name!r} is not a header name")
     low = name.lower()
-    if low in FORWARDED_REQUEST_HEADERS or low in (reading.GRANT_HEADER.lower(), "content-length", "transfer-encoding",
+    if low in FORWARDED_REQUEST_HEADERS or low in (http_request.GRANT_HEADER.lower(), "content-length", "transfer-encoding",
                                                    "host", "connection"):
         raise IdentityError(f"{name} is a header the gateway reads or passes on for another purpose")
     return low

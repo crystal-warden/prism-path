@@ -23,7 +23,7 @@ capability is switched on only if some allowed reading needs it:
 Nothing here decides a reading itself: the allow set is the set of readings the reference decides `allow`.
 
 The domain walk is the kernel's (prismpath/kernel/domain.py), bound here to the agent's reading domain
-(`AGENT_DOMAIN`). `prismpath agent rules` uses the same walk for its unreachable finding, with the same domains and the
+(`fields.AGENT_DOMAIN`). `prismpath agent rules` uses the same walk for its unreachable finding, with the same domains and the
 same constant for a field no rule reads, and a bool field such as `path_control` needs no entry in the domain because
 a bool is enumerated by its definition, not by name.
 
@@ -49,11 +49,14 @@ get the same profile and the same hash, and a receipt records the image's hash b
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import itertools
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from prismpath.agent import profile_search
+from prismpath.reading.fields import AGENT_DOMAIN, KNOWN_CATEGORIES, REQUIRED_FIELDS, agent_domain
 from prismpath.kernel import canon2
 from prismpath.kernel import domain as _kernel_domain
 from prismpath.kernel.decision import kind_of  # noqa: F401 - the kind `Policy.decide` gives a reading, for the widening walk
@@ -69,60 +72,6 @@ WORKSPACE = "workspace"        # the role of the one read write path; the runner
 MAX_PROCESSES = 64
 TIMEOUT_S = 30                 # the harness's limit for one call (integrations/governed_harness/sandbox.py)
 
-# The agent's reading domain: the values each classifier field takes (the field list at the top of
-# prismpath/agent/classifier.py) and the two session fields (prismpath/agent/session_state.py). The agent kind registers
-# it (prismpath/agent/dist_kind.py), and the trust path asks the kind registry for it.
-AGENT_DOMAIN = ReadingDomain(
-    name="agent",
-    categories={
-        "tool": ("list_dir", "read_file", "write_file", "delete_path", "run_command", "git", "connect", "unknown"),
-        "path_scope": ("none", "workspace", "outside", "unknown"),
-        "command_class": ("none", "read_only", "mutating", "network", "git", "unknown"),
-        "git_op": ("none", "local_read", "local_write", "mutating", "push", "network", "unknown"),
-        "remote_class": ("none", "allowed", "other"),
-        "net_dest": ("none", "model_api", "allowed_host", "other", "unknown"),
-        "proc_class": ("none", "single", "tree", "unknown"),
-        "zone_reach": ("none", "protected", "unknown"),
-        "zone_contract": ("none", "breaks", "unknown"),
-        "zone_hold": ("none", "linked"),
-        "session_protected_changes": ("none", "some"),
-        "session_shell_runs": ("none", "few", "many"),
-    },
-    # What the classifier never produces: a `net_dest` other than none only for a `connect`, a `proc_class` other than
-    # none only for a `run_command`, a `zone_reach` or `zone_contract` other than none only for a file tool, a
-    # `run_command` or `git`. A group of values is skipped only when it holds no empty value and its gate group holds none of
-    # the gate values, so a policy whose rules cannot tell the gate values apart is still walked whole. Without this
-    # the four fields multiply the walk by their classes.
-    unproduced=(("net_dest", "none", "tool", ("connect",)), ("proc_class", "none", "tool", ("run_command",)),
-                ("zone_reach", "none", "tool", ("write_file", "delete_path", "run_command", "git")),
-                ("zone_contract", "none", "tool", ("write_file", "delete_path", "run_command", "git"))),
-    name_field="zone_name",
-    name_max=512,
-    defaults={"session_protected_changes": "some", "session_shell_runs": "many"},
-)
-KNOWN_CATEGORIES = AGENT_DOMAIN.categories
-
-
-def agent_domain(information_points=()) -> ReadingDomain:
-    """The agent's reading domain with the evidence fields of the information points named: the classifier's fields,
-    and the fields each information point declares (`prismpath.information.catalog`), a category with its values and every one with
-    its restrictive value as the default a reading that lacks it is given. With no information point it is `AGENT_DOMAIN` itself.
-    ValueError for a name that is no information point."""
-    names = tuple(information_points)
-    if not names:
-        return AGENT_DOMAIN
-    from dataclasses import replace
-    from prismpath.information import catalog
-    found = catalog.fields_of(names)
-    from prismpath.agent import fields as _agent_fields
-    clash = sorted(set(found) & (set(AGENT_DOMAIN.categories) | set(AGENT_DOMAIN.defaults)
-                                 | set(_agent_fields.by_name())))
-    if clash:
-        raise ValueError(f"the evidence field {clash[0]} is also a field of the classifier")
-    categories = {**AGENT_DOMAIN.categories, **{n: f.values for n, f in found.items() if f.kind == "category"}}
-    defaults = {**AGENT_DOMAIN.defaults, **{n: f.restrictive for n, f in found.items()}}
-    return replace(AGENT_DOMAIN, name="agent+" + "+".join(sorted(names)), categories=categories, defaults=defaults)
-REQUIRED_FIELDS = ("path_scope", "command_class", "git_op")
 # What the classifier never produces, so the walk does not decide it (`ReadingDomain.unproduced`)
 CLASSIFIER_ONLY = AGENT_DOMAIN.unproduced
 OUTSIDE_SCOPES = ("outside", "unknown", None)
@@ -130,6 +79,11 @@ NETWORK_VALUES = ("network", "unknown")
 CHANGING_TOOLS = ("write_file", "delete_path")
 CHANGING_COMMANDS = ("mutating", "network", "git", "unknown")
 CHANGING_GIT_OPS = ("local_write", "mutating", "push", "network", "unknown")
+
+
+# The fields `reading_needs` reads, so the walk knows a combination's needs once these are assigned. A named test
+# (test_reading_needs_reads_only_the_need_fields) holds the list to what it reads.
+NEED_FIELDS = ("path_scope", "command_class", "git_op", "tool", "net_dest")
 
 
 NET_STATES = ("none", "proxy_model", "proxy_allow")
@@ -248,6 +202,12 @@ def _net_gives(reading: Dict[str, Any]) -> Tuple[bool, bool]:
     return dest == "model_api", dest == "allowed_host"
 
 
+def reading_needs(reading: Dict[str, Any]) -> Tuple[bool, bool, bool, bool, bool]:
+    """(outside, outside_write, network, model_api, allowed_host) of one allowed reading. It reads only `NEED_FIELDS`,
+    which the pruned walk relies on, and prismpath/tests/test_profile_search.py checks it."""
+    return (*_gives(reading), *_net_gives(reading))
+
+
 def _first_allows(policy, reading: Dict[str, Any]) -> bool:
     """A quick screen, never the answer: the two steps of the reference's decision (`system_boundary`, then the
     first rule that holds, as `core_reference._python_verdict` takes them) without the policy check
@@ -271,6 +231,14 @@ def _first_allows(policy, reading: Dict[str, Any]) -> bool:
         return True
 
 
+def reading_allowed(policy, reading: Dict[str, Any]) -> bool:
+    """True when the screen (`_first_allows`) passes a reading and the reference (`Policy.decide`) runs it: how the
+    walk decides the representative reading of a combination of classes."""
+    if _first_allows(policy, reading) and policy.decide(policy.reading_bytes(reading)).runs:
+        return True
+    return False
+
+
 def needs(policy) -> Tuple[bool, bool, bool]:
     """(outside, outside_write, network) of `needs_all`, the three a bash role profile is made from."""
     return needs_all(policy)[:3]
@@ -283,22 +251,16 @@ def needs_all(policy, read_also: Tuple[str, ...] = ()) -> Tuple[bool, bool, bool
 
     The domain is walked by classes of values (see `_classes`), so a group is decided once, by its first value;
     when it is allowed, every value of the group is allowed alike, and the need of each reading of the group
-    (a product of its members) is counted. A group whose readings need nothing not already found is not
-    decided at all, since its answer could not change the result."""
+    (a product of its members) is counted. The walk (`profile_search.union_of_needs`) assigns a field at a time and
+    leaves a subtree unwalked when the rules already refuse all of it, when nothing its readings need is still
+    unknown, or when the classifier never gives it, so a compile takes a fraction of a second, not the minute that
+    deciding every combination took. Each combination it reaches is decided as before."""
     names, constant, groups = _kernel_domain.domain_classes([policy.doc], policy.domain, read_also)
-    found = [False] * 5
-    for combo in itertools.product(*groups):
-        if _unproduced(names, combo):
-            continue
-        gave = [False] * 5
-        for members in itertools.product(*combo):
-            reading = dict(zip(names, members), **constant)
-            gave = [a or b for a, b in zip(gave, (*_gives(reading), *_net_gives(reading)))]
-        if all(f or not g for f, g in zip(found, gave)):
-            continue        # nothing this group needs is still unknown, so it is not worth a decision
-        reading = dict(zip(names, (g[0] for g in combo)), **constant)
-        if _first_allows(policy, reading) and policy.decide(policy.reading_bytes(reading)).runs:
-            found = [f or g for f, g in zip(found, gave)]
+    edges = policy.graph.nodes[policy.graph.start].edges
+    found = profile_search.union_of_needs(
+        names, constant, groups, edges, NEED_FIELDS, reading_needs,
+        functools.partial(reading_allowed, policy),
+        _unproduced, 5)
     return found[0], found[1], found[2], found[3], found[4]
 
 

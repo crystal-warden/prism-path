@@ -41,7 +41,7 @@ HERE = Path(__file__).resolve().parent
 
 from prismpath.kernel import decision  # noqa: E402
 from prismpath.kernel.decision import Decision, OutsideDomain, kind_of, target_decision  # noqa: E402,F401
-from prismpath.agent.profile import AGENT_DOMAIN, agent_domain  # noqa: E402,F401
+from prismpath.reading.fields import AGENT_DOMAIN, agent_domain  # noqa: E402,F401
 
 POLICY_PATH = HERE / "policy" / "agent_rules.core.json"
 SOURCE_PATH = HERE / "policy" / "agent_rules.rules.md"   # the readable rules the image compiles from
@@ -54,7 +54,7 @@ DEFAULT_POLICY_PATH = HERE / "policy" / "agent_default.core.json"   # agent_rule
 #   default  agent_default: those two ask the person instead
 #   review   agent_review: agent_default, but every change inside the workspace asks (cause 127)
 #   session  agent_session: agent_default, and two questions that depend on what the session already did (causes 133,
-#            134; prismpath/agent/session_state.py): the only starter that reads the session's history
+#            134; prismpath/reading/session_state.py): the only starter that reads the session's history
 STARTERS = {"strict": "agent_rules", "default": "agent_default", "review": "agent_review", "session": "agent_session"}
 DEFAULT_STARTER = "default"
 
@@ -233,7 +233,7 @@ def classifier_mismatch(policy: "Policy") -> Optional[str]:
     """Why this policy cannot decide any reading the installed classifier makes, or None. An image recorded for an
     older classifier bounds `classifier_version` below the current one, so the core would refuse every call as a
     contract violation; this says so in words, with the fix, instead."""
-    from prismpath.agent import classifier
+    from prismpath.reading import classifier
     bound = policy.doc["fields"].get("classifier_version", "")
     low, high = re.search(r"min=(-?\d+)", bound), re.search(r"max=(-?\d+)", bound)
     version = classifier.CLASSIFIER_VERSION
@@ -248,7 +248,7 @@ def classifier_mismatch(policy: "Policy") -> Optional[str]:
 def _base_reading(policy: "Policy") -> Dict[str, Any]:
     """The fields of a reading the policy defines, at their values for a call that reads nothing: the classifier
     version at the top of the policy's own bound (so an older image is asked about the readings it was made for)."""
-    from prismpath.agent import classifier
+    from prismpath.reading import classifier
     fields = policy.doc["fields"]
     version = classifier.CLASSIFIER_VERSION
     match = re.search(r"max=(-?\d+)", fields.get("classifier_version", ""))
@@ -349,7 +349,7 @@ class Policy(decision.Policy):
     session fields when the policy reads the session's history)."""
 
     def __init__(self, image: bytes, information_points=()):
-        """`points` are the names of the information points the policy is built with (`profile.agent_domain`); none for
+        """`points` are the names of the information points the policy is built with (`fields.agent_domain`); none for
         a policy that reads the classifier's fields only."""
         super().__init__(image, agent_domain(information_points))
         from prismpath.information import catalog

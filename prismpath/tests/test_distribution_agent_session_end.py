@@ -146,7 +146,7 @@ def test_case_336_the_run_of_a_joined_home_is_sealed_with_no_authority_key(joine
     """case_336: SI10, owner decision of 2026-12-03. The run of a home that follows a stream is sealed at SessionEnd
     the RC4 way, the root statement by the instance key and the image attested by the committed release's signature
     block, and no authority key is written into the home."""
-    from prismpath.agent import session_state
+    from prismpath.reading import session_state
     home, env_vars = joined["home"], joined["env"]
     _hook(_read_call(joined), env_vars)
     _hook({"session_id": "s1", "hook_event_name": "SessionEnd", "cwd": str(joined["project"])}, env_vars)
@@ -185,7 +185,7 @@ def test_the_egress_and_mcp_proxies_seal_a_joined_homes_run_with_no_key(joined, 
     """The egress proxy's run is sealed by the launcher when the agent exits, and the MCP proxy's when it ends. In a
     home that follows a stream each seals it with the instance key alone (SI10) and neither makes a key."""
     from prismpath.agent import launcher, mcp_proxy
-    from prismpath.agent import session_state
+    from prismpath.reading import session_state
     home, env_vars = joined["home"], joined["env"]
     _hook(_read_call(joined), env_vars)
     run = session_state.store(home / "runs").get("s1")

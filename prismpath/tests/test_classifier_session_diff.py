@@ -68,7 +68,7 @@ def test_the_session_starter_decides_alike_in_python_and_lean_in_every_state(ora
     """The reference decision path and the Lean core, on the classifier's own readings with each of the six states."""
     sys.path.insert(0, str(ROOT / "formal" / "diff"))
     import core_diff
-    from prismpath.agent import session_state
+    from prismpath.reading import session_state
     from prismpath.agent.policy import Policy
     if not core_diff.ORACLE.exists():
         if os.environ.get("PRISMPATH_REQUIRE_CORE_ORACLE"):

@@ -4,7 +4,7 @@ import Core.Eval
 /-!
 # The classifier's syntactic reading: words, sets and the reading
 
-The governed agent's classifier (`prismpath/agent/classifier.py`) reads one raw tool call into the typed
+The governed agent's classifier (`prismpath/reading/classifier.py`) reads one raw tool call into the typed
 fields the policy routes on (docs/design/spec-verified-classifier.md). This file holds what every other file
 of the model shares: strings as lists of characters (`Str`), the few operations on them the Python uses,
 each defined as the Python defines it (`str.split("/")`, `str.split()`, `posixpath.basename`,

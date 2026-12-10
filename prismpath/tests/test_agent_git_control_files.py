@@ -19,7 +19,9 @@ from pathlib import Path
 
 import pytest
 
-from prismpath.agent import claude_code, controls, sandbox_exec, session_state
+from prismpath.agent import claude_code, sandbox_exec
+from prismpath.reading import controls
+from prismpath.reading import session_state
 from prismpath.agent.policy import Policy, starter_path
 from prismpath.agent.profile import Profile
 from prismpath.kernel import causes

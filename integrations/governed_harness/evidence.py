@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""The episode evidence writer ships as `prismpath.agent.evidence`. This module re-exports it and adds the
+"""The episode evidence writer ships as `prismpath.ledgers.evidence`. This module re-exports it and adds the
 research path: `verify` replays every receipt through the Lean oracle (`formal/diff/core_evidence.py`),
 which the package's own verifier does through the Python reference kernel, so the harness's results keep
 being checked against the independent implementation."""
@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-from prismpath.agent.evidence import DECIDER, EpisodeRun, ensure_keys, replay  # noqa: F401
+from prismpath.ledgers.evidence import DECIDER, EpisodeRun, ensure_keys, replay  # noqa: F401
 
 REPO = Path(__file__).resolve().parents[2]
 for extra in (REPO, REPO / "formal" / "diff"):

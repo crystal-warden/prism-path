@@ -705,7 +705,7 @@ def test_case_164_each_kind_takes_its_three_sets_in_its_own_form(tmp_path, monke
     from integrations.cfs.tests.test_cfs_dist import ALLOW_3, _body, _cfs_floor, _floor_enforcement_point
     from prismpath.distribution import install
     from prismpath.agent import dist_kind as agent_home
-    from prismpath.gateway import reading as rd
+    from prismpath.reading import http_request as rd
     from prismpath.kernel import canon2
     from prismpath.tests import test_distribution_floor as tf
     from prismpath.tests.test_distribution_gateway import DEMO, ROUTES, GatewayHome, ceiling_bodies

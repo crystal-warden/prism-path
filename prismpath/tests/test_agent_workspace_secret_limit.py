@@ -28,16 +28,9 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import (  # noqa: E402
-    classifier,
-    claude_code,
-    commands,
-    landlock,
-    launcher,
-    profile as profile_module,
-    sandbox_exec,
-    session_state,
-)
+from prismpath.agent import claude_code, commands, landlock, launcher, profile as profile_module, sandbox_exec
+from prismpath.reading import classifier
+from prismpath.reading import session_state
 from prismpath.agent.policy import Policy, STARTERS, starter_path  # noqa: E402
 from prismpath.kernel import causes  # noqa: E402
 

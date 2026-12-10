@@ -16,8 +16,10 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import classifier, commands, policy as agent_policy, zones  # noqa: E402
+from prismpath.agent import commands, policy as agent_policy, zones  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
 from prismpath.exports import gemara  # noqa: E402
+from prismpath.information import fixed as fixed_points  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
 from prismpath.ledgers import core_evidence, journal_reader  # noqa: E402
 from prismpath.ledgers.run_store import Extras, RunCorrupt, RunStore  # noqa: E402
@@ -39,7 +41,7 @@ def _home(tmp_path, monkeypatch):
 
 def _append(run, name):
     policy = agent_policy.Policy(IMAGE)
-    config = classifier.Config.for_workspace(run.dir.parent, zones=zones.NO_ZONES)
+    config = classifier.Config.for_workspace(run.dir.parent, zones=fixed_points.NO_ZONES)
     raw = policy.reading_bytes(classifier.classify({"tool": "read_file", "args": {"path": str(run.dir.parent / name)}}, config))
     return run.append(raw, policy.decide(raw).verdict, extras=Extras())
 
