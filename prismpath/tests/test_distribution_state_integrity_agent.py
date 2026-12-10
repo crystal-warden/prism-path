@@ -35,13 +35,13 @@ def _release_home(tmp_path, monkeypatch):
     monkeypatch.setattr(commands.sys, "platform", "linux")
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: _dist.NOW)
     home_dir = commands.config_dir()
-    point = HomePep(home_dir)
+    enforcement_point = HomePep(home_dir)
     from prismpath.tests.test_distribution_agent_home import STRICT
-    assert point.release(STRICT, 1)[-1].event == "committed"
+    assert enforcement_point.release(STRICT, 1)[-1].event == "committed"
     project = tmp_path / "project"
     project.mkdir()
     (project / "a.txt").write_text("x\n")
-    return home_dir, point, project
+    return home_dir, enforcement_point, project
 
 
 def forge_attestation(run_dir, copy, home_dir, signer: str = "Z") -> None:
@@ -72,7 +72,7 @@ def test_case_336_a_stream_homes_run_is_sealed_by_its_instance_key_and_verifies(
     with no authority key written into the home. `prismpath agent verify` verifies it against the anchor's keys. A
     changed receipt, a root statement signed by another key and an attestation the anchor's keys did not sign are each
     refused."""
-    home_dir, point, project = _release_home(tmp_path, monkeypatch)
+    home_dir, enforcement_point, project = _release_home(tmp_path, monkeypatch)
     _hook(home_dir, tmp_path, project, "s1")
     assert _hook(home_dir, tmp_path, project, "s1", "SessionEnd") == {}
     assert not (home_dir / "authority.key").exists() and not (home_dir / "authority.pub").exists()
@@ -105,7 +105,7 @@ def test_case_336_a_gateway_stream_homes_run_verifies(tmp_path, monkeypatch):
     """case_336: SI10. `prismpath gateway verify` takes a home that follows a stream: it pins the anchor and the
     instance key, and a home with no runs verifies with nothing to read."""
     from prismpath.gateway import cli as gateway_cli
-    home_dir, _point, _project = _release_home(tmp_path, monkeypatch)
+    home_dir, _enforcement_point, _project = _release_home(tmp_path, monkeypatch)
     out = io.StringIO()
     assert gateway_cli.verify(home_dir, True, out=out) == 0, out.getvalue()
 

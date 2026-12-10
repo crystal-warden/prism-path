@@ -27,7 +27,7 @@ KEYS = ["N1", "N2", "N3"]
 TABLES = {"T1": image(5), "T2": image(7), "T3": image(9)}
 FLOORS = {"F1": table("cmd == 3 and p >= 2 and p <= 5"), "F2": table("cmd == 4 and p >= 2 and p <= 5")}
 SETS = {"ceiling": install.CEILING, "floor": install.FLOOR}
-POINTS = {"host": HostFloor, "mesh": MeshFloor}
+ENFORCEMENT_POINTS = {"host": HostFloor, "mesh": MeshFloor}
 
 
 def _generator():
@@ -42,36 +42,36 @@ def _rate(pair):
     return None if pair is None else {"allows": pair[0], "window": pair[1]}
 
 
-def _statements(point, kind: str, spec, seq: int, *, widens: bool, replaces: str):
+def _statements(enforcement_point, kind: str, spec, seq: int, *, widens: bool, replaces: str):
     if spec == "empty":
-        return _dist.empty_set(point, kind, seq, widens=widens, replaces=replaces)
+        return _dist.empty_set(enforcement_point, kind, seq, widens=widens, replaces=replaces)
     if kind == install.CEILING:
         body = install.ceiling_body([TABLES[name] for name in spec["list"]])
-        return point.install_set(kind, {kinds.POLICY_LIST: body}, seq, widens=widens, replaces=replaces)
+        return enforcement_point.install_set(kind, {kinds.POLICY_LIST: body}, seq, widens=widens, replaces=replaces)
     body = FLOORS[spec["table"]]
-    return point.install_set(kind, {"policy.ppt": body}, seq, widens=widens, replaces=replaces,
+    return enforcement_point.install_set(kind, {"policy.ppt": body}, seq, widens=widens, replaces=replaces,
                              metas={"policy.ppt": {**GEN.image_meta(body), "command": 0}}, layout=LAYOUT,
                              rate=_rate(spec["rate"]), answer_rate=_rate(spec["answer_rate"]), check=False)
 
 
 def replay(row: dict, target: str, directory: Path) -> dict:
     """The event and the cause a fresh PEP of kind `target` answers the row with."""
-    point = POINTS[target](directory, install_keys=KEYS, install_threshold=2)
+    enforcement_point = ENFORCEMENT_POINTS[target](directory, install_keys=KEYS, install_threshold=2)
     kind = SETS[row["set"]]
     held, seq = "", 1
     if row["before"] != "none":
-        first = point.send(_statements(point, kind, row["held"], 1, widens=kind == install.FLOOR, replaces=""))[-1]
+        first = enforcement_point.send(_statements(enforcement_point, kind, row["held"], 1, widens=kind == install.FLOOR, replaces=""))[-1]
         assert first.event in ("install-applied", "install-widened"), (row["name"], first.cause)
-        held, seq = point.pep.installed.record.sets[kind].policy_sha256, 2
+        held, seq = enforcement_point.pep.installed.record.sets[kind].policy_sha256, 2
     if row["before"] == "lost":
         for copy in (directory / "dist" / "install" / "blobs", directory / "dist" / "install-copy" / "blobs"):
             for blob in copy.iterdir():
                 blob.write_bytes(b"unreadable")
-        point.pep = point.open()
-        point.pep.drain()
-        assert point.pep.installed.held(kind) is None, row["name"]
+        enforcement_point.pep = enforcement_point.open()
+        enforcement_point.pep.drain()
+        assert enforcement_point.pep.installed.held(kind) is None, row["name"]
     replaces = {"held": held, "": "", "other": canon.sha256_hex(b"a set this PEP never held")}[row["replaces"]]
-    record = point.send(_statements(point, kind, row["new"], seq, widens=row["widens"], replaces=replaces))[-1]
+    record = enforcement_point.send(_statements(enforcement_point, kind, row["new"], seq, widens=row["widens"], replaces=replaces))[-1]
     return {"event": record.event, "cause": record.cause}
 
 

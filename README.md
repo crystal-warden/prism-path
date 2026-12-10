@@ -98,7 +98,7 @@ wire and wrapped OPA's decision logs in receipts.
 
 ## The idea, in one file
 
-One Markdown file is the program. Each `## heading` is a step, each `-> target: condition` an edge. The
+One Markdown file is the program. Each `## heading` is a step, each `-> node: condition` an edge that leads to a node. The
 document your team reads is the graph the engine runs.
 
 ```markdown

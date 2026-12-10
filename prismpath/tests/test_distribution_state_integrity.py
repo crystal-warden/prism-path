@@ -22,8 +22,8 @@ KEYS = ["N1", "N2", "N3"]
 FALLBACK, CEILING = install.FALLBACK, install.CEILING
 
 
-def _read(point, signed):
-    return state_record.read(signed, point.key.public_raw)
+def _read(enforcement_point, signed):
+    return state_record.read(signed, enforcement_point.key.public_raw)
 
 
 def _make(make, tmp_path, name, **settings):
@@ -32,24 +32,24 @@ def _make(make, tmp_path, name, **settings):
     return make(tmp_path / name, **settings)
 
 
-def _list(point, seq, *tables, widens=False, replaces=None):
+def _list(enforcement_point, seq, *tables, widens=False, replaces=None):
     if replaces is None:
-        held = point.pep.installed.record.sets[CEILING] if point.pep.installed.record else None
+        held = enforcement_point.pep.installed.record.sets[CEILING] if enforcement_point.pep.installed.record else None
         replaces = held.policy_sha256 if held is not None and not held.empty else ""
-    return point.install_set(CEILING, {kinds.POLICY_LIST: install.ceiling_body(tables)}, seq, widens=widens,
+    return enforcement_point.install_set(CEILING, {kinds.POLICY_LIST: install.ceiling_body(tables)}, seq, widens=widens,
                              replaces=replaces)
 
 
-def _events(point, pep=None):
-    return [(one.event, one.cause) for one in (_read(point, data) for data in (pep or point.pep).drain())]
+def _events(enforcement_point, pep=None):
+    return [(one.event, one.cause) for one in (_read(enforcement_point, data) for data in (pep or enforcement_point.pep).drain())]
 
 
-def _reopen(point, domain=None):
-    adapter = point.adapter()
+def _reopen(enforcement_point, domain=None):
+    adapter = enforcement_point.adapter()
     if domain is not None:
         adapter.domain = domain
-    return Pep(str(point.state_dir), adapter, point.key, point.clock, has_clock=point.has_clock,
-               install_copy=str(point.install_copy) if point.install_copy else None)
+    return Pep(str(enforcement_point.state_dir), adapter, enforcement_point.key, enforcement_point.clock, has_clock=enforcement_point.has_clock,
+               install_copy=str(enforcement_point.install_copy) if enforcement_point.install_copy else None)
 
 
 def _remove(*paths):
@@ -68,16 +68,16 @@ def test_case_326_a_pep_whose_record_and_marks_are_removed_is_frozen_not_new(tmp
     """case_326: SI3, IS10, P1. A PEP holding a ceiling and a release loses both copies of its install record and its
     marks file. It starts `dist:install-lost` and frozen, and a release outside the old ceiling never commits. Before
     the witness it started as a PEP that never held an install part, and that release committed."""
-    point = _make(make, tmp_path, "pep")
-    assert point.send(_list(point, 1, image(5), image(6)))[-1].event == "install-applied"
-    point.commit(image(5))
-    dist = point.state_dir / "dist"
+    enforcement_point = _make(make, tmp_path, "pep")
+    assert enforcement_point.send(_list(enforcement_point, 1, image(5), image(6)))[-1].event == "install-applied"
+    enforcement_point.commit(image(5))
+    dist = enforcement_point.state_dir / "dist"
     _remove(dist / "install" / "record.json", dist / "install-copy" / "record.json", dist / "marks.json")
-    point.pep = point.open()
-    assert ("refused", "dist:install-lost") in _events(point)
-    assert point.pep.installed.record_lost and point.pep.installed.ceiling_lost
-    assert _read(point, point.stage(image(8), 2)).cause == "dist:install-lost"
-    assert point.pep.active.bodies[point.artifact] == image(5)
+    enforcement_point.pep = enforcement_point.open()
+    assert ("refused", "dist:install-lost") in _events(enforcement_point)
+    assert enforcement_point.pep.installed.record_lost and enforcement_point.pep.installed.ceiling_lost
+    assert _read(enforcement_point, enforcement_point.stage(image(8), 2)).cause == "dist:install-lost"
+    assert enforcement_point.pep.active.bodies[enforcement_point.artifact] == image(5)
 
 
 @MAKES
@@ -85,20 +85,20 @@ def test_case_327_a_removed_marks_file_keeps_a_ceiling_lost_by_a_domain_change_l
     """case_327: SI3, IS10, P4. A ceiling lost by a domain change is known only by its mark. Removing the marks file
     after the provisioning, and before it, leaves the ceiling lost, and a release outside it is `dist:install-lost`."""
     for when in ("after", "before"):
-        point = _make(make, tmp_path, f"pep-{when}")
-        assert point.send(_list(point, 1, image(5), image(6)))[-1].event == "install-applied"
-        point.commit(image(5))
+        enforcement_point = _make(make, tmp_path, f"pep-{when}")
+        assert enforcement_point.send(_list(enforcement_point, 1, image(5), image(6)))[-1].event == "install-applied"
+        enforcement_point.commit(image(5))
         other = b"another domain this PEP is built with"
-        point.pep = _reopen(point, other)
+        enforcement_point.pep = _reopen(enforcement_point, other)
         if when == "before":
-            _remove(point.state_dir / "dist" / "marks.json")
-        point.pep.confirm(point.pep.provision(point.anchor(domain=canon.sha256_hex(other))))
+            _remove(enforcement_point.state_dir / "dist" / "marks.json")
+        enforcement_point.pep.confirm(enforcement_point.pep.provision(enforcement_point.anchor(domain=canon.sha256_hex(other))))
         if when == "after":
-            _remove(point.state_dir / "dist" / "marks.json")
-        point.pep = _reopen(point, other)
-        assert point.pep.installed.ceiling_lost
-        assert ("refused", "dist:install-lost") in _events(point)
-        assert _read(point, point.stage(image(8), 2)).cause == "dist:install-lost"
+            _remove(enforcement_point.state_dir / "dist" / "marks.json")
+        enforcement_point.pep = _reopen(enforcement_point, other)
+        assert enforcement_point.pep.installed.ceiling_lost
+        assert ("refused", "dist:install-lost") in _events(enforcement_point)
+        assert _read(enforcement_point, enforcement_point.stage(image(8), 2)).cause == "dist:install-lost"
 
 
 @MAKES
@@ -107,26 +107,26 @@ def test_case_328_an_older_install_part_is_found_and_a_whole_older_copy_is_the_n
     ceiling was applied, is not the record the witness names: `dist:install-lost` and frozen, so the release outside
     the ceiling never commits. The whole state copied with its witness on every medium is taken, the limit SI1
     names, which the controller's counter check catches."""
-    point = _make(make, tmp_path, "pep")
-    assert point.send(_list(point, 1, image(5), image(6), image(8)))[-1].event == "install-applied"
-    dist = point.state_dir / "dist"
+    enforcement_point = _make(make, tmp_path, "pep")
+    assert enforcement_point.send(_list(enforcement_point, 1, image(5), image(6), image(8)))[-1].event == "install-applied"
+    dist = enforcement_point.state_dir / "dist"
     older = tmp_path / "older"
     shutil.copytree(dist, older / "dist")
-    assert point.send(_list(point, 2, image(5), image(6)))[-1].event == "install-applied"
-    assert _read(point, point.stage(image(8), 1)).cause == "dist:above-ceiling"
+    assert enforcement_point.send(_list(enforcement_point, 2, image(5), image(6)))[-1].event == "install-applied"
+    assert _read(enforcement_point, enforcement_point.stage(image(8), 1)).cause == "dist:above-ceiling"
     for name in ("install", "install-copy"):
         _remove(dist / name)
         shutil.copytree(older / "dist" / name, dist / name)
     shutil.copy(older / "dist" / "marks.json", dist / "marks.json")
-    point.pep = point.open()
-    assert ("refused", "dist:install-lost") in _events(point)
-    assert point.pep.installed.record_lost
-    assert _read(point, point.stage(image(8), 1)).cause == "dist:install-lost"
+    enforcement_point.pep = enforcement_point.open()
+    assert ("refused", "dist:install-lost") in _events(enforcement_point)
+    assert enforcement_point.pep.installed.record_lost
+    assert _read(enforcement_point, enforcement_point.stage(image(8), 1)).cause == "dist:install-lost"
     _remove(dist)
     shutil.copytree(older / "dist", dist)                           # the whole older state, the witness with it
-    point.pep = point.open()
-    assert not point.pep.installed.record_lost and point.pep.installed.ceiling.seq == 1
-    assert _read(point, point.stage(image(8), 1)).event == "staged"
+    enforcement_point.pep = enforcement_point.open()
+    assert not enforcement_point.pep.installed.record_lost and enforcement_point.pep.installed.ceiling.seq == 1
+    assert _read(enforcement_point, enforcement_point.stage(image(8), 1)).event == "staged"
 
 
 @MAKES
@@ -136,8 +136,8 @@ def test_case_329_another_nodes_state_is_not_taken(tmp_path, make):
     for part in ("install", "whole"):
         x = _make(make, tmp_path, f"x-{part}")
         y = _make(make, tmp_path, f"y-{part}", key=_dist.instance_key("Y"))
-        for point in (x, y):
-            assert point.send(_list(point, 1, image(5), image(6)))[-1].event == "install-applied"
+        for enforcement_point in (x, y):
+            assert enforcement_point.send(_list(enforcement_point, 1, image(5), image(6)))[-1].event == "install-applied"
         assert y.send(_list(y, 2, image(5), image(6), image(8), widens=True))[-1].event == "install-widened"
         names = ("install", "install-copy") if part == "install" else ("",)
         for name in names:
@@ -157,38 +157,38 @@ def test_case_330_a_provisioning_over_a_lost_record_starts_at_the_sequence_floor
     install keys. Each install sequence starts at the witness's floor, so the old ceilings are `dist:seq-replay`, the
     ceiling stays lost and a release outside it is `dist:install-lost`, and a new ceiling at seq 3 stands out. Before
     the floor the sequences started at 0 and the ceiling at seq 1 applied again."""
-    point = _make(make, tmp_path, "pep")
-    wide = _list(point, 1, image(5), image(6), image(8))
-    assert point.send(wide)[-1].event == "install-applied"
-    assert point.send(_list(point, 2, image(5), image(6)))[-1].event == "install-applied"
-    assert point.send(point.install_set(FALLBACK, {point.artifact: image(5)}, 3, widens=True))[-1].event \
+    enforcement_point = _make(make, tmp_path, "pep")
+    wide = _list(enforcement_point, 1, image(5), image(6), image(8))
+    assert enforcement_point.send(wide)[-1].event == "install-applied"
+    assert enforcement_point.send(_list(enforcement_point, 2, image(5), image(6)))[-1].event == "install-applied"
+    assert enforcement_point.send(enforcement_point.install_set(FALLBACK, {enforcement_point.artifact: image(5)}, 3, widens=True))[-1].event \
         == "install-widened"
-    dist = point.state_dir / "dist"
+    dist = enforcement_point.state_dir / "dist"
     for path in (dist / "install" / "record.json", dist / "install-copy" / "record.json"):
         path.write_bytes(b"gone")
-    point.pep = point.open()
-    assert point.pep.installed.record_lost
-    point.pep.confirm(point.pep.provision(point.anchor()))
-    record = point.pep.installed.record
+    enforcement_point.pep = enforcement_point.open()
+    assert enforcement_point.pep.installed.record_lost
+    enforcement_point.pep.confirm(enforcement_point.pep.provision(enforcement_point.anchor()))
+    record = enforcement_point.pep.installed.record
     assert record.seqs == {install.FLOOR: 0, FALLBACK: 3, CEILING: 2}
-    assert point.pep.installed.ceiling_lost
-    assert point.send(wide)[-1].cause == "dist:seq-replay"
-    assert point.send(_list(point, 2, image(5), image(6), replaces=""))[-1].cause == "dist:seq-replay"
-    assert _read(point, point.stage(image(8), 1)).cause == "dist:install-lost"
-    assert point.send(_list(point, 3, image(5), image(6), widens=True, replaces=""))[-1].event == "install-widened"
-    assert _read(point, point.stage(image(8), 1)).cause == "dist:above-ceiling"
+    assert enforcement_point.pep.installed.ceiling_lost
+    assert enforcement_point.send(wide)[-1].cause == "dist:seq-replay"
+    assert enforcement_point.send(_list(enforcement_point, 2, image(5), image(6), replaces=""))[-1].cause == "dist:seq-replay"
+    assert _read(enforcement_point, enforcement_point.stage(image(8), 1)).cause == "dist:install-lost"
+    assert enforcement_point.send(_list(enforcement_point, 3, image(5), image(6), widens=True, replaces=""))[-1].event == "install-widened"
+    assert _read(enforcement_point, enforcement_point.stage(image(8), 1)).cause == "dist:above-ceiling"
 
 
 def test_case_330_a_trust_sequence_below_the_floor_is_refused_over_a_lost_record(tmp_path):
     """case_330: SI5. Over a lost record, an anchor whose install trust sequence is below the witness's floor is
     `dist:trust-replay`."""
-    point = _make(_dist.HostPep, tmp_path, "pep", install_seq=2)
-    dist = point.state_dir / "dist"
+    enforcement_point = _make(_dist.HostPep, tmp_path, "pep", install_seq=2)
+    dist = enforcement_point.state_dir / "dist"
     for path in (dist / "install" / "record.json", dist / "install-copy" / "record.json"):
         path.write_bytes(b"gone")
-    point.pep = point.open()
+    enforcement_point.pep = enforcement_point.open()
     with pytest.raises(Exception, match="trust-replay"):
-        point.pep.provision(point.anchor(seq=1))
+        enforcement_point.pep.provision(enforcement_point.anchor(seq=1))
 
 
 def _mode(path):
@@ -200,29 +200,29 @@ def test_case_331_the_state_is_owner_only_and_an_exposed_one_locks(tmp_path):
     """case_331: SI6, Q5. A new PEP's directories are 0700 and its files 0600. A start over a `dist/` the group can
     write, and over a second medium others can write, is locked with `dist:floor-lost` and its install record lost,
     and a provisioning sets the modes again and unlocks it."""
-    point = _make(_dist.HostPep, tmp_path, "pep", install_copy=tmp_path / "second")
-    assert point.send(point.bound_sets())[-1].event == "install-applied"            # IS3: its ceiling
-    assert point.send(point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True))[-1].event \
+    enforcement_point = _make(_dist.HostPep, tmp_path, "pep", install_copy=tmp_path / "second")
+    assert enforcement_point.send(enforcement_point.bound_sets())[-1].event == "install-applied"            # IS3: its ceiling
+    assert enforcement_point.send(enforcement_point.install_set(FALLBACK, {enforcement_point.artifact: image(9)}, 1, widens=True))[-1].event \
         == "install-widened"
-    assert _read(point, point.commit(image(5))).event == "committed"
-    for top in (point.state_dir / "dist", tmp_path / "second"):
+    assert _read(enforcement_point, enforcement_point.commit(image(5))).event == "committed"
+    for top in (enforcement_point.state_dir / "dist", tmp_path / "second"):
         for directory, subdirectories, files in os.walk(top):
             assert _mode(directory) == 0o700, directory
             for name in files:
                 if name != "audit.log" and not name.endswith(".tmp"):
                     assert _mode(os.path.join(directory, name)) == 0o600, name
-    for exposed in (point.state_dir / "dist", tmp_path / "second"):
+    for exposed in (enforcement_point.state_dir / "dist", tmp_path / "second"):
         os.chmod(exposed, 0o770)
-        point.pep = point.open()
-        events = _events(point)
+        enforcement_point.pep = enforcement_point.open()
+        events = _events(enforcement_point)
         assert ("refused", "dist:install-lost") in events
-        assert point.pep.state() == "locked" and point.pep.installed.record_lost
-        assert point.pep.install_status()["exposed"] == [str(exposed)]
-        assert _read(point, point.pep.record("beat")).cause == "dist:floor-lost"
-        point.pep.confirm(point.pep.provision(point.anchor()))
-        assert _mode(exposed) == 0o700 and point.pep.state() != "locked"
-        point.pep = point.open()
-        assert point.pep.state() != "locked" and not point.pep.installed.record_lost
+        assert enforcement_point.pep.state() == "locked" and enforcement_point.pep.installed.record_lost
+        assert enforcement_point.pep.install_status()["exposed"] == [str(exposed)]
+        assert _read(enforcement_point, enforcement_point.pep.record("beat")).cause == "dist:floor-lost"
+        enforcement_point.pep.confirm(enforcement_point.pep.provision(enforcement_point.anchor()))
+        assert _mode(exposed) == 0o700 and enforcement_point.pep.state() != "locked"
+        enforcement_point.pep = enforcement_point.open()
+        assert enforcement_point.pep.state() != "locked" and not enforcement_point.pep.installed.record_lost
 
 
 @MAKES
@@ -275,13 +275,13 @@ def test_case_333_a_set_in_force_after_a_late_failed_write_makes_its_event(tmp_p
     """case_333: SI8, SF4, IS12. The apply of a fallback policy that widens, or of the empty set of the fallback policy
     after one, fails at the write after its record. The set is in force, and the resend of its statement, or the next
     start, makes `install-widened` or `install-applied` once, never a beat for it. The PEP holds a ceiling first."""
-    point = _make(make, tmp_path, "pep")
-    assert point.send(_list(point, 1, image(9)))[-1].event == "install-applied"
-    pairs = point.install_set(FALLBACK, {point.artifact: image(9)}, 1, widens=True)
+    enforcement_point = _make(make, tmp_path, "pep")
+    assert enforcement_point.send(_list(enforcement_point, 1, image(9)))[-1].event == "install-applied"
+    pairs = enforcement_point.install_set(FALLBACK, {enforcement_point.artifact: image(9)}, 1, widens=True)
     event = "install-widened"
     if applied == "empty":
-        assert point.send(pairs)[-1].event == "install-widened"
-        pairs = point.install_set(FALLBACK, {"none": b""}, 2, replaces=canon.sha256_hex(image(9)))
+        assert enforcement_point.send(pairs)[-1].event == "install-widened"
+        pairs = enforcement_point.install_set(FALLBACK, {"none": b""}, 2, replaces=canon.sha256_hex(image(9)))
         event = "install-applied"
     real = install.Installed.save_staged
     calls = {"n": 0}
@@ -293,19 +293,19 @@ def test_case_333_a_set_in_force_after_a_late_failed_write_makes_its_event(tmp_p
         return real(self, *args, **kwargs)
     monkeypatch.setattr(install.Installed, "save_staged", failing)
     with pytest.raises(OSError):
-        point.send(pairs)
+        enforcement_point.send(pairs)
     monkeypatch.setattr(install.Installed, "save_staged", real)
-    assert (point.pep.installed.held(FALLBACK) is not None) == (applied == "widening")
-    assert point.pep.installed.record.seqs[FALLBACK] == (1 if applied == "widening" else 2)
-    point.pep.drain()
+    assert (enforcement_point.pep.installed.held(FALLBACK) is not None) == (applied == "widening")
+    assert enforcement_point.pep.installed.record.seqs[FALLBACK] == (1 if applied == "widening" else 2)
+    enforcement_point.pep.drain()
     if then == "restart":
-        point.pep = point.open()
-        assert [one for one, _cause in _events(point)].count(event) == 1
+        enforcement_point.pep = enforcement_point.open()
+        assert [one for one, _cause in _events(enforcement_point)].count(event) == 1
     else:
-        assert point.send(pairs[-1:])[-1].event == event
-    assert point.send(pairs[-1:])[-1].event == "beat"
-    point.pep = point.open()
-    assert all(one != event for one, _cause in _events(point))
+        assert enforcement_point.send(pairs[-1:])[-1].event == event
+    assert enforcement_point.send(pairs[-1:])[-1].event == "beat"
+    enforcement_point.pep = enforcement_point.open()
+    assert all(one != event for one, _cause in _events(enforcement_point))
 
 
 def test_case_334_a_python_provisioning_whose_file_step_fails_says_no_policy(tmp_path, monkeypatch):
@@ -314,10 +314,10 @@ def test_case_334_a_python_provisioning_whose_file_step_fails_says_no_policy(tmp
     from prismpath.onion import dir_store
     real = dir_store.DirStore.write_bytes
     for step in ("floor.json", "counter.json", "setting.json", "anchor.json"):
-        point = _dist.HostPep(tmp_path / f"pep-{step.split('.')[0]}")        # provisioned with its bounds (IS3)
-        point.commit(image(5))
-        assert point.pep.state() == "active"
-        fingerprint = point.pep.provision(point.anchor(seq=1))
+        enforcement_point = _dist.HostPep(tmp_path / f"pep-{step.split('.')[0]}")        # provisioned with its bounds (IS3)
+        enforcement_point.commit(image(5))
+        assert enforcement_point.pep.state() == "active"
+        fingerprint = enforcement_point.pep.provision(enforcement_point.anchor(seq=1))
 
         def failing(self, name, data, _step=step):
             if name == _step:
@@ -325,9 +325,9 @@ def test_case_334_a_python_provisioning_whose_file_step_fails_says_no_policy(tmp
             return real(self, name, data)
         monkeypatch.setattr(dir_store.DirStore, "write_bytes", failing)
         with pytest.raises(OSError):
-            point.pep.confirm(fingerprint)
+            enforcement_point.pep.confirm(fingerprint)
         monkeypatch.setattr(dir_store.DirStore, "write_bytes", real)
-        assert point.pep.state() == "no-policy", step
+        assert enforcement_point.pep.state() == "no-policy", step
 
 
 @MAKES
@@ -335,10 +335,10 @@ def test_case_335_a_record_whose_counter_write_fails_is_not_sent(tmp_path, monke
     """case_335: SI9, H3. The counter write of a record fails: no record is sent. After a restart every counter sent
     is above every counter sent before."""
     from prismpath.onion import dir_store
-    point = _make(make, tmp_path, "pep")
-    sent = [_read(point, one).counter for one in point.pep.drain()]
-    sent.append(_read(point, point.pep.record("beat")).counter)
-    point.pep.drain()
+    enforcement_point = _make(make, tmp_path, "pep")
+    sent = [_read(enforcement_point, one).counter for one in enforcement_point.pep.drain()]
+    sent.append(_read(enforcement_point, enforcement_point.pep.record("beat")).counter)
+    enforcement_point.pep.drain()
     real = dir_store.DirStore.write_bytes
 
     def failing(self, name, data):
@@ -347,12 +347,12 @@ def test_case_335_a_record_whose_counter_write_fails_is_not_sent(tmp_path, monke
         return real(self, name, data)
     monkeypatch.setattr(dir_store.DirStore, "write_bytes", failing)
     with pytest.raises(OSError):
-        point.pep.record("beat")
-    assert point.pep.drain() == []
+        enforcement_point.pep.record("beat")
+    assert enforcement_point.pep.drain() == []
     monkeypatch.setattr(dir_store.DirStore, "write_bytes", real)
-    point.pep = point.open()
-    later = [_read(point, one).counter for one in point.pep.drain()]
-    later.append(_read(point, point.pep.record("beat")).counter)
+    enforcement_point.pep = enforcement_point.open()
+    later = [_read(enforcement_point, one).counter for one in enforcement_point.pep.drain()]
+    later.append(_read(enforcement_point, enforcement_point.pep.record("beat")).counter)
     assert min(later) > max(sent)
 
 
@@ -366,19 +366,19 @@ def test_case_343_an_anchor_with_no_install_part_never_clears_a_lost_record_or_c
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
 
     # 1. Held ceiling + lose both record copies + restart -> bare anchor refused, release outside ceiling refused.
-    point = _make(make, tmp_path, "lost-ceiling")
-    assert point.send(_list(point, 1, image(5), image(7)))[-1].event == "install-applied"
-    dist = point.state_dir / "dist"
+    enforcement_point = _make(make, tmp_path, "lost-ceiling")
+    assert enforcement_point.send(_list(enforcement_point, 1, image(5), image(7)))[-1].event == "install-applied"
+    dist = enforcement_point.state_dir / "dist"
     _remove(dist / "install" / "record.json", dist / "install-copy" / "record.json")
-    point.pep = point.open()
-    assert point.pep.installed.record_lost and point.pep.installed.ceiling_lost
-    bare = point.anchor(keys=[])
+    enforcement_point.pep = enforcement_point.open()
+    assert enforcement_point.pep.installed.record_lost and enforcement_point.pep.installed.ceiling_lost
+    bare = enforcement_point.anchor(keys=[])
     with pytest.raises(PepRefused, match="target-mismatch"):
-        point.pep.provision(bare)
-    assert point.pep.installed.record_lost and point.pep.installed.ceiling_lost
-    assert _read(point, point.stage(image(6), 1)).cause == "dist:install-lost"
-    point.pep = point.open()
-    assert _read(point, point.stage(image(6), 1)).cause == "dist:install-lost"
+        enforcement_point.pep.provision(bare)
+    assert enforcement_point.pep.installed.record_lost and enforcement_point.pep.installed.ceiling_lost
+    assert _read(enforcement_point, enforcement_point.stage(image(6), 1)).cause == "dist:install-lost"
+    enforcement_point.pep = enforcement_point.open()
+    assert _read(enforcement_point, enforcement_point.stage(image(6), 1)).cause == "dist:install-lost"
 
     # 2. Lost record with no ceiling ever held -> bare anchor still refused while record is lost.
     no_ceil = _make(make, tmp_path, "lost-no-ceiling")

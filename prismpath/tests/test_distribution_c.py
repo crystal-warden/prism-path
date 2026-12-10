@@ -243,38 +243,38 @@ def _python_steps(script: list, *, hold: bool, tmp_path, controller=None, fresh=
     harness prints it. `controller` names the test key of a `/2` anchor's controller key, with its `fresh` (H16), and
     `clock` 0 is a node with no real time clock (T2). `bounds` false provisions with no install part and no ceiling,
     so the node takes no release (IS3), and with no controller key unless `controller` names one."""
-    out, point = [], None
+    out, enforcement_point = [], None
     for step in script:
         op, args = step[0], step[1:]
         if op == "provision":
             authorities = list(args[2]) if len(args) > 2 else ["A"]
-            point = _dist.MeshPep(tmp_path, clock=_dist.Clock(args[1]), expiry_response="hold" if hold else "refuse",
+            enforcement_point = _dist.MeshPep(tmp_path, clock=_dist.Clock(args[1]), expiry_response="hold" if hold else "refuse",
                                   authorities=authorities, bounds=bounds,
                                   controller=_controller_of(authorities, controller) if bounds else controller,
                                   fresh=fresh, has_clock=clock, stream=args[0])
         elif op == "provision_anchor":
             # the anchor of the corpus commit cases: install keys N1 and N2 at threshold 2 and the controller key C
-            point = _dist.MeshPep(tmp_path, clock=_dist.Clock(args[1]), expiry_response="hold" if hold else "refuse",
+            enforcement_point = _dist.MeshPep(tmp_path, clock=_dist.Clock(args[1]), expiry_response="hold" if hold else "refuse",
                                   controller="C", install_keys=("N1", "N2"), install_threshold=2, stream=args[0])
-            assert point.anchor() == bytes.fromhex(args[2])
+            assert enforcement_point.anchor() == bytes.fromhex(args[2])
         elif op == "lose":
             names = {"floor": "floor.json", "counter": "counter.json", "trust": "trust.json", "setting": "setting.json"}
-            with open(point.pep.store.path(names[args[0]]), "wb") as handle:
+            with open(enforcement_point.pep.store.path(names[args[0]]), "wb") as handle:
                 handle.write(b"{")
             continue
         elif op == "setting":
-            point.expiry_response = "hold" if args[0] else "refuse"
+            enforcement_point.expiry_response = "hold" if args[0] else "refuse"
             continue
         elif op == "restart":
-            point.clock.now = args[0]
+            enforcement_point.clock.now = args[0]
             try:
-                point.pep = point.open(provision=False)
+                enforcement_point.pep = enforcement_point.open(provision=False)
             except PepRefused:
                 out.append("refused-start")
                 continue
         else:
-            point.clock.now = args[-1]
-            pep = point.pep
+            enforcement_point.clock.now = args[-1]
+            pep = enforcement_point.pep
             if op == "stage":
                 pep.stage(bytes.fromhex(args[0]), bytes.fromhex(args[1]))
             elif op == "commit":
@@ -301,7 +301,7 @@ def _python_steps(script: list, *, hold: bool, tmp_path, controller=None, fresh=
                 out.append(f"decide {causes.NAMES[answer['cause']] if answer['cause'] else 0} "
                            f"{int(answer['mark'] == 'held')}")
                 continue
-        out.append(" ".join(["records", *(record.hex() for record in point.pep.drain())]))
+        out.append(" ".join(["records", *(record.hex() for record in enforcement_point.pep.drain())]))
     return out
 
 
@@ -2596,22 +2596,22 @@ def test_a_withdrawn_fallback_policy_holds_nothing_in_python_as_in_the_c_core(ho
     from prismpath.distribution import install
     from prismpath.distribution.adapters.mesh import MeshAdapter
     fallback = "install.fallback"
-    point = _dist.MeshPep(tmp_path / "mesh", install_keys=["J", "K"], install_threshold=2)
+    enforcement_point = _dist.MeshPep(tmp_path / "mesh", install_keys=["J", "K"], install_threshold=2)
     ceiling = _first_ceiling()
-    assert point.send([tuple(bytes.fromhex(part) if part != "-" else b"" for part in ceiling)])[-1].event == "install-applied"
-    record = point.pep.installed.record
+    assert enforcement_point.send([tuple(bytes.fromhex(part) if part != "-" else b"" for part in ceiling)])[-1].event == "install-applied"
+    record = enforcement_point.pep.installed.record
     domain, fingerprint = install.domain_sha256(MeshAdapter()), record.trust_id
     before = record.install_id().hex()
 
     def py(seq, **args):
-        return point.send(point.install_set(fallback, {"policy.ppt": FALLBACK}, seq, **args))[-1]
+        return enforcement_point.send(enforcement_point.install_set(fallback, {"policy.ppt": FALLBACK}, seq, **args))[-1]
 
     assert py(1, widens=True).event == "install-widened"
-    withdrawn = point.install_set(fallback, {"none": b""}, 2, replaces=hashlib.sha256(FALLBACK).hexdigest())
-    assert point.send(withdrawn)[-1].event == "install-applied"
-    after = point.pep.installed.record.install_id().hex()
-    assert point.send(withdrawn)[-1].event == "beat" and point.pep.installed.record.install_id().hex() == after
-    assert point.pep.installed.fallback is None
+    withdrawn = enforcement_point.install_set(fallback, {"none": b""}, 2, replaces=hashlib.sha256(FALLBACK).hexdigest())
+    assert enforcement_point.send(withdrawn)[-1].event == "install-applied"
+    after = enforcement_point.pep.installed.record.install_id().hex()
+    assert enforcement_point.send(withdrawn)[-1].event == "beat" and enforcement_point.pep.installed.record.install_id().hex() == after
+    assert enforcement_point.pep.installed.fallback is None
     assert py(3).cause == "dist:widening-unsigned"
     assert py(3, widens=True).event == "install-widened"
 

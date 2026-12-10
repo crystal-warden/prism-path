@@ -55,8 +55,8 @@ def ceiling_bodies(routes: bytes = ROUTES) -> dict:
     return {"policy.core": _dist.core_over(FIELDS, _dist.allow_all(FIELDS)), "gateway.routes": routes}
 
 
-def _read(point, signed):
-    return state_record.read(signed, point.key.public_raw)
+def _read(enforcement_point, signed):
+    return state_record.read(signed, enforcement_point.key.public_raw)
 
 
 def _b64(data: bytes) -> str:
@@ -77,7 +77,7 @@ def _write_key(directory: Path, role: str, name: str) -> None:
 
 
 @dataclass
-class GatewayHome(_dist.Point):
+class GatewayHome(_dist.EnforcementPoint):
     """A gateway PEP over a real gateway home: the adapter is `GatewayHomeAdapter` and the home holds its instance
     key and no authority key. A release is its `policy.core` and its `gateway.routes`."""
     kind: str = "gateway"
@@ -128,9 +128,9 @@ class GatewayHome(_dist.Point):
 @pytest.fixture
 def gw(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
-    point = GatewayHome(tmp_path / "gateway")
-    assert point.release(DEMO, 1)[-1].event == "committed"
-    return point
+    enforcement_point = GatewayHome(tmp_path / "gateway")
+    assert enforcement_point.release(DEMO, 1)[-1].event == "committed"
+    return enforcement_point
 
 
 @pytest.fixture
@@ -327,11 +327,11 @@ def test_a_gateway_floor_allows_one_exact_route_and_method_and_is_silent_beside_
     route that ends in `*` or a rule with no `method_class` test is `dist:floor-broad`."""
     from prismpath.distribution import floor
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
-    point = GatewayHome(tmp_path / "gateway", install_keys=["N1", "N2"], install_threshold=2)
+    enforcement_point = GatewayHome(tmp_path / "gateway", install_keys=["N1", "N2"], install_threshold=2)
     ledger = rd.Routes.from_doc({"routes": [{"match": "/admin/*", "class": "admin"}, {"match": "/api/orders/*",
                                                                                       "class": "orders"},
                                             {"match": "/ledger/today", "class": "ledger"}]}).canonical()
-    assert point.send(point.install_set("install.ceiling", ceiling_bodies(ledger), 1))[-1].event == "install-applied"
+    assert enforcement_point.send(enforcement_point.install_set("install.ceiling", ceiling_bodies(ledger), 1))[-1].event == "install-applied"
     fields = canon2.loads(DEMO)["fields"]
 
     def core(*rules):
@@ -342,18 +342,18 @@ def test_a_gateway_floor_allows_one_exact_route_and_method_and_is_silent_beside_
     wide = rd.Routes.from_doc({"routes": [{"match": "/ledger/*", "class": "ledger"}]}).canonical()
     loose = {"target": "allow", "when": ["cmp", "path_class", "==", ["str", "ledger"]]}
     for seq, (policy, table) in enumerate(((core(allow), wide), (core(loose), routes)), 1):
-        sent = point.send(point.install_set("install.floor", {"policy.core": policy, "gateway.routes": table}, seq,
+        sent = enforcement_point.send(enforcement_point.install_set("install.floor", {"policy.core": policy, "gateway.routes": table}, seq,
                                             widens=True, check=False))
         assert floor.BROAD in [one.cause for one in sent]
-    sent = point.send(point.install_set("install.floor", {"policy.core": core(allow), "gateway.routes": routes}, 3,
+    sent = enforcement_point.send(enforcement_point.install_set("install.floor", {"policy.core": core(allow), "gateway.routes": routes}, 3,
                                         widens=True))
     assert sent[-1].event == "install-widened"
-    assert point.release(DEMO, 1)[-1].event == "committed"
+    assert enforcement_point.release(DEMO, 1)[-1].event == "committed"
     reading = {"http_reading_version": 1, "method_class": "read", "body_class": "none", "content_class": "none",
                "query": "none", "grant": "none"}
 
     def ask(path, method="read"):
-        return point.pep.decide(lambda: "release", request={"path": path, "reading": {**reading, "method_class": method}})
+        return enforcement_point.pep.decide(lambda: "release", request={"path": path, "reading": {**reading, "method_class": method}})
     assert ask("/ledger/today")["basis"] == "floor"
     assert ask("/ledger/today", "write")["basis"] == "release"
     assert ask("/ledger/tomorrow")["basis"] == "release"
@@ -363,14 +363,14 @@ def test_case_203_a_gateway_route_table_is_held_inside_the_ceiling(tmp_path, mon
     """case_203: CL1, CL2, the `gateway` part. A gateway PEP with a ceiling refuses a route table that gives one path
     another class than the ceiling's with `dist:above-ceiling`, and stages one that names fewer routes."""
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
-    point = GatewayHome(tmp_path / "gateway", install_keys=["N1", "N2"], install_threshold=2)
-    ceiling = point.install_set("install.ceiling", ceiling_bodies(ROUTES), 1, widens=False)
-    assert point.send(ceiling)[-1].event == "install-applied"
-    assert point.send(point.install_set("install.floor", FLOOR_BODIES, 1, widens=True))[-1].event == "install-widened"
-    assert point.release(DEMO, 1)[-1].event == "committed"
-    assert point.stage_routes(DEMO, 2, OPEN, widens=True).cause == "dist:above-ceiling"
+    enforcement_point = GatewayHome(tmp_path / "gateway", install_keys=["N1", "N2"], install_threshold=2)
+    ceiling = enforcement_point.install_set("install.ceiling", ceiling_bodies(ROUTES), 1, widens=False)
+    assert enforcement_point.send(ceiling)[-1].event == "install-applied"
+    assert enforcement_point.send(enforcement_point.install_set("install.floor", FLOOR_BODIES, 1, widens=True))[-1].event == "install-widened"
+    assert enforcement_point.release(DEMO, 1)[-1].event == "committed"
+    assert enforcement_point.stage_routes(DEMO, 2, OPEN, widens=True).cause == "dist:above-ceiling"
     fewer = rd.Routes.from_doc({"routes": [{"match": "/api/orders/*", "class": "orders"}]}).canonical()
-    acks = point.release(DEMO, 3, routes=fewer, froms=[H(DEMO)])
+    acks = enforcement_point.release(DEMO, 3, routes=fewer, froms=[H(DEMO)])
     assert [one.event for one in acks] == ["staged", "staged", "staged", "committed"]
 
 
@@ -386,15 +386,15 @@ def test_case_203_a_release_that_drops_a_route_is_held_at_its_paths_to_the_ceili
     over the ceiling's own table commits, and over the table with fewer routes it is `dist:above-ceiling`. A policy that
     refuses `other` as the ceiling refuses `admin` commits over the table with fewer routes."""
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
-    point = GatewayHome(tmp_path / "gateway", bound_ceiling={"policy.core": GUARD, "gateway.routes": ROUTES})
-    assert point.pep.bounds_missing() is None
-    assert point.release(GUARD, 1)[-1].event == "committed"
-    acks = point.release(GUARD, 2, routes=FEWER, froms=[H(GUARD)])
+    enforcement_point = GatewayHome(tmp_path / "gateway", bound_ceiling={"policy.core": GUARD, "gateway.routes": ROUTES})
+    assert enforcement_point.pep.bounds_missing() is None
+    assert enforcement_point.release(GUARD, 1)[-1].event == "committed"
+    acks = enforcement_point.release(GUARD, 2, routes=FEWER, froms=[H(GUARD)])
     assert (acks[-1].event, acks[-1].cause) == ("refused", "dist:above-ceiling")
-    assert point.pep.active.bodies["gateway.routes"] == ROUTES
+    assert enforcement_point.pep.active.bodies["gateway.routes"] == ROUTES
     held = _dist.core_over(FIELDS, {"target": "refuse_131",
                                     "when": ["and", ["cmp", "path_class", "!=", ["str", "orders"]],
                                              ["cmp", "grant", "!=", ["str", "valid"]]]},
                            {"target": "allow", "when": ["always"]})
-    assert point.release(held, 3, routes=FEWER, froms=[H(GUARD)])[-1].event == "committed"
-    assert point.pep.active.bodies["gateway.routes"] == FEWER
+    assert enforcement_point.release(held, 3, routes=FEWER, froms=[H(GUARD)])[-1].event == "committed"
+    assert enforcement_point.pep.active.bodies["gateway.routes"] == FEWER

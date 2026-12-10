@@ -4,7 +4,7 @@
 the document grammar, the four edge tiers, the predicate language, the engine contract, and the
 portability levels. The **conformance vectors** (`prismpath/portable/conformance/`) are part of this spec:
 an implementation conforms to spec version 1 iff it passes every committed vector bit-for-bit.
-The Python kernel in this repository is the **reference implementation**; the vectors are
+The Python flow interpreter in this repository is the **reference implementation**; the vectors are
 generated from it deterministically (`prismpath/portable/gen_conformance.py`), so the `git diff` of the
 vector files is the authoritative record of any semantic change.
 
@@ -57,7 +57,7 @@ Normatively:
   lowercased, with spaces replaced by underscores (`Write Code` → `write_code`). A later heading
   with the same normalized name replaces the earlier node.
 - **Edge**: a line matching `^\s*-?\s*->\s*([A-Za-z0-9_\-]+)\s*:\s*(.+?)\s*$` inside a node:
-  `(target, condition)`. Edge order is significant (see §3).
+  `(node, condition)`, the node the edge leads to and its condition. Edge order is significant (see §3).
 - **Annotation**: a line matching `^\s*@(\w+)\s*\((.*)\)\s*$` inside a node (`\w` is Unicode).
   Arguments are comma-separated `key=value` pairs and/or bare tokens (mapped to null). Repeated
   annotations of the same name merge (later keys win); they never overwrite wholesale.
@@ -151,8 +151,8 @@ Over JSON-representable values (null, bool, number, string, array, object):
   is **satisfied** ("unknown → falsy", consistently).
 - `and`/`or` evaluate **all** operands (no observable short-circuit; evaluation is pure) and
   return a boolean.
-- **The portable numeric domain.** The reference compares integers exactly at any size; kernels that
-  hold numbers as IEEE doubles (the JavaScript, Rust and Go kernels) compare them exactly only within
+- **The portable numeric domain.** The reference compares integers exactly at any size; flow interpreters that
+  hold numbers as IEEE doubles (the JavaScript, Rust and Go flow interpreters) compare them exactly only within
   plus or minus 2^53 minus 1, and a JSON reader may round a larger integer before any comparison
   happens. The conformance vectors therefore stop at that edge, and the decision boundary refuses an
   integer beyond it (the Facet acceptance rules, §4.5). NaN and the infinities have no JSON spelling,
@@ -174,7 +174,7 @@ A predicate is in the **match action fragment** iff it is a boolean combination 
 - `field in <list of scalar literals>` or its `not in` form;
 - a bare `field` (truthiness of a scalar).
 
-**Integer range.** The fragment's integers are those every kernel compares exactly, plus or minus
+**Integer range.** The fragment's integers are those every flow interpreter compares exactly, plus or minus
 2^53 minus 1, the range field definitions default to (§4.5). A table target stores each constant
 and register as a signed 32 bit integer, so its compiler refuses a constant outside that range
 (`int-out-of-i32`) as a target limit, as the eBPF evaluator refuses a program deeper than its stack.
@@ -275,14 +275,14 @@ take, a repeated option, or a value that does not parse makes the whole flow inv
 
 **Decimal thresholds and lowering.** On a `fixed` field every numeric literal the flow compares with
 it is an exact decimal in the field's unit: `error_rate >= 0.85` means 0.85, and `error_rate >= 1`
-means 1.0, not one unit of `1/scale`. Every kernel lowers such literals when it parses the flow,
+means 1.0, not one unit of `1/scale`. Every flow interpreter lowers such literals when it parses the flow,
 replacing each with its canonical integer (`error_rate >= 8500`), so evaluation only ever compares
 integers. A literal that is not a whole number of units of `1/scale`, or that lowers outside
 `[min, max]`, makes the flow invalid. The literal is read from its source text as an exact decimal,
 never through a binary double. Float literals stay outside Level M on every other field, so this adds
-no floating point semantics to the fragment. A kernel that does not implement this section MUST refuse
+no floating point semantics to the fragment. A flow interpreter that does not implement this section MUST refuse
 any flow that defines its fields, since running one unlowered could compare 8500 with 0.85 and would
-skip the rules below. The Python reference and the Rust, JavaScript and Go kernels implement it, and
+skip the rules below. The Python reference and the Rust, JavaScript and Go flow interpreters implement it, and
 table targets receive only lowered integers from the compiler.
 
 **Policy rules.** A flow that defines any field is invalid, and no run, codebook, table or pack is
@@ -382,8 +382,8 @@ exception name and is therefore **not portable**; portable flows route on `error
 
 A worker returning truthy `wait`; or any non-null `spawn` (spawn **implies** wait); suspends
 the run as `waiting`; `pending` records the node's awaited event names, `timeout_s`, and the
-spawn spec verbatim. Resume delivers a named event and re-enters at the matching `on event`
-edge's target (`__timeout__` for `on timeout`). Fan-out/composition semantics (the `@spawn`
+spawn spec verbatim. Resume delivers a named event and re-enters at the node the matching `on event`
+edge leads to (`__timeout__` for `on timeout`). Fan-out/composition semantics (the `@spawn`
 annotation, join policies, deterministic child identity) are defined by the reference
 implementation's `composer` contract; the engine's normative duty is only the pure passthrough
 described here.
@@ -391,12 +391,12 @@ described here.
 ### 5.5 Human handoff
 
 A worker returning truthy `needs_human` suspends the run as `needs_human` before routing, with
-`reason` (or the outcome text) and the node's candidate edges in `pending`. Resume applies a
-human-chosen edge target directly, bypassing routing.
+`reason` (or the outcome text) and the node's candidate edges in `pending`. Resume moves to the
+node of a human-chosen edge directly, bypassing routing.
 
 ## 6. Annotations (extension slots)
 
-The kernel parses annotations; specific names are contracts of the toolchain: `@checkpoint(unit=…,
+The flow interpreter parses annotations; specific names are contracts of the toolchain: `@checkpoint(unit=…,
 proof=…, gate=…)` (per-unit ledger proofs), `@emits(field[, field=type…])` (declared outputs;
 provenance and type cross checks), `@field_only()` (routing may consume only declared structured
 fields; the security boundary), `@spawn(child=…, over=…, item_id=…, join=…, gate=…)` +
@@ -414,7 +414,7 @@ Computed over **reachable** edges, recursively through `@spawn` children (a tree
 worst member's):
 
 - **P0**: every reachable edge is deterministic/error/event. No ML runtime: the flow runs on
-  any conforming kernel; three independent portable kernels (JavaScript, Rust, Go) pass the
+  any conforming flow interpreter; three independent portable flow interpreters (JavaScript, Rust, Go) pass the
   vectors today. A P0 engine must **refuse** flows outside P0 rather than guess.
 - **P1**: reachable semantic edges exist and are all pinned in the flow's routing lockfile
   (committed condition vectors + embedder identity `(model, provider, precision)` + fingerprint).
@@ -433,7 +433,7 @@ An implementation of spec version 1:
 2. MUST pass `prismpath/portable/conformance/flows.json`; every scripted run reproducing the recorded
    `path`, `stopped`, `pending_node`, and `spawn`;
 3. MUST implement §1 to §5 as written; MAY omit semantic routing entirely iff it refuses non-P0
-   flows (a *P0 kernel*).
+   flows (a *P0 flow interpreter*).
 
 The vectors are regenerated only from the reference implementation, deterministically; a spec
 version bump accompanies any regeneration that changes an existing case. New cases may be added
@@ -628,6 +628,39 @@ kind and bounds, every layout field is declared, no rule acts as a route, and a 
 Each kind registers its checks with the target registry, and the kernel imports none of them. The cFS kind is loaded
 from a source tree only when `--target cfs` is asked for.
 
+<!-- reading-fields:begin (generated by tools/gen_reading_fields.py; do not edit by hand) -->
+The fields of the governed agent's reading, each as its producer declares it (prismpath/agent/fields.py and the information points through prismpath/information/catalog.py).
+
+| field | kind | values | producer | restrictive value | when absent | since classifier version | meaning |
+|---|---|---|---|---|---|---|---|
+| `classifier_version` | int | `3` | the classifier, from the call's text | none, every reading holds it | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 1 | the classifier's version, which a starter bounds with min and max to the version it was made for |
+| `tool` | category | `list_dir`, `read_file`, `write_file`, `delete_path`, `run_command`, `git`, `connect`, `unknown` | the classifier, from the call's text | `unknown` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 1 | the tool the call uses |
+| `path_scope` | category | `none`, `workspace`, `outside`, `unknown` | the classifier, from the workspace on the disk | `unknown` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 1 | the worst path the call names, which is none, inside the workspace, outside it, or not read |
+| `path_in_toolchain` | bool | `false`, `true` | the classifier, from the workspace on the disk | `true` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 1 | a named path resolves into a toolchain directory (/usr, /opt, /etc and the language toolchains under the home directory) |
+| `path_control` | bool | `false`, `true` | the classifier, from the workspace on the disk | `true` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 1 | a named path is one of the agent's own controls (.claude/, .mcp.json, .git as a file, .gitmodules, git control paths under .git/, .git/worktrees/*/ and .git/modules/*/ such as config, config.worktree, commondir, gitdir, hooks/, info/, branches/, remotes/, objects/info/alternates, objects/info/http-alternates, refs/replace/ and shallow, workspace tool configuration files at any depth such as .npmrc, .yarnrc, .yarnrc.yml, .pnpmfile.cjs, .cargo/config, .cargo/config.toml, .vscode/{settings,tasks,launch,extensions}.json, .envrc, .pre-commit-config.yaml, pip.conf, pip.ini, .pypirc, pyvenv.cfg, .idea/workspace.xml, uv.toml, rust-toolchain, rust-toolchain.toml, .gdbinit, .gdbearlyinit, .vimrc, .exrc, .gvimrc, sitecustomize.py and usercustomize.py, direct Write or Edit targets inside workspace dependency trees node_modules/, .venv/, venv/, site-packages/ and target/, CLAUDE.md, CLAUDE.local.md, AGENTS.md, the program its hook runs, or a directory that holds one) |
+| `path_glob` | bool | `false`, `true` | the classifier, from the call's text | `true` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 1 | a named path is a pattern (* ? [ ] { }), not one exact path |
+| `path_traversal` | bool | `false`, `true` | the classifier, from the call's text | `true` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 1 | a named path has a .. component |
+| `path_symlink` | bool | `false`, `true` | the classifier, from the workspace on the disk | `true` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 1 | a named path passes through, or ends at, a symbolic link |
+| `command_class` | category | `none`, `read_only`, `mutating`, `network`, `git`, `unknown` | the classifier, from the call's text | `unknown` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 1 | what a run_command does, which is read only, change files, reach the network, run git, or not read |
+| `kill_by_pattern` | bool | `false`, `true` | the classifier, from the call's text | `true` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 1 | the call signals processes chosen by a name or pattern, not by one process id |
+| `git_op` | category | `none`, `local_read`, `local_write`, `mutating`, `push`, `network`, `unknown` | the classifier, from the call's text | `unknown` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 1 | the git operation, which is a local read, a local write, a change that cannot be undone, a push, a network operation, or not read |
+| `remote_class` | category | `none`, `allowed`, `other` | the classifier, from the call's text | `other` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 1 | a push's remote, allowed when it is in the classifier's `Config.allowed_remotes`. No command sets that list today, so every push reads other |
+| `net_dest` | category | `none`, `model_api`, `allowed_host`, `other`, `unknown` | the classifier, from the call's text | `unknown` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 2 | where a connect goes, which is the model's own API, a host the owner listed with `agent run --allow-host` (not part of the signed policy), another host, or one that is not read |
+| `proc_class` | category | `none`, `single`, `tree`, `unknown` | the classifier, from the call's text | `unknown` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 2 | what a run_command needs of the process table, one process or a tree. The limit is `agent run --max-processes` |
+| `zone_reach` | category | `none`, `protected`, `unknown` | the zone information point, asked by the classifier | `unknown` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 2 | a change that can alter through calls what code in one of the owner's zones does (`agent zones set`), or whose reach is not known |
+| `zone_contract` | category | `none`, `breaks`, `unknown` | the zone information point, asked by the classifier | `unknown` | refused at the system boundary as route:contract-violation, since the classifier gives it on every reading | 3 | a change that would break a contract statement the owner signed in the zone file and Context Cloud found to hold (`agent zones set --contract`), or whose effect on one is not known |
+| `session_protected_changes` | category | `none`, `some` | the session's own receipts (prismpath/agent/session_state.py) | `some` | read as its restrictive value | 2 | this session already made a change whose zone_reach was not none |
+| `session_shell_runs` | category | `none`, `few`, `many` | the session's own receipts (prismpath/agent/session_state.py) | `many` | read as its restrictive value | 2 | the shell commands this session already ran, none, few (below 20) or many |
+| `edit_kind` | category | `comment`, `docstring`, `annotation`, `code` | the `parse` information point | `code` | read as its restrictive value | 3 | what an edit to a Python file is, a comment, a docstring, an annotation or code, read from the file's text before and after it |
+| `behaviour_preserving` | bool | `false`, `true` | the `parse` information point | `false` | read as its restrictive value | 3 | the edit changes no behaviour of the file it edits, decided from the file's text alone |
+| `tests_pass` | category | `true`, `false`, `not_run` | the `tests` information point | `false` | read as its restrictive value | 3 | whether the project's own test command passes on a scratch copy of the project with the edit applied, or not_run when the information point was not asked to run it |
+| `touches_protected` | bool | `false`, `true` | the `cc_graph` information point | `true` | read as its restrictive value | 3 | a changed line of the edit lies inside a protected function, in the old file or the new |
+| `adds_protected_reference` | bool | `false`, `true` | the `cc_graph` information point | `true` | read as its restrictive value | 3 | the edit adds a reference that resolves to a protected function, or to one on a call path with the protected set in either direction |
+| `cc_certainty` | category | `none`, `likely`, `certain`, `unknown` | the `contextcloud` information point | `unknown` | read as its restrictive value | 3 | Context Cloud's own answer about the change before the policy's requirements are applied |
+| `cc_engine_agreement` | int | `0` to `63` | the `contextcloud` information point | `0` | read as its restrictive value | 3 | how many engines other than Context Cloud agree with its answer |
+| `cc_engine_disagreement` | int | `0` to `63` | the `contextcloud` information point | `63` | read as its restrictive value | 3 | how many engines disagree with Context Cloud's answer |
+<!-- reading-fields:end -->
+
 ## 10. Policy manifests
 
 A policy manifest is the one signed file that says what a release of a policy is. It is named
@@ -701,20 +734,21 @@ Normatively, as follows.
   the schema), not of the SQLite file, which is rebuilt as the code changes and is checked by the per file hashes it
   holds and by `policy.cc_freshness_s`.
 - **Information points.** `policy.points` (list of word) names the information points the rules are built with. A rules
-  source that declares a field only a point supplies (`tests_pass`, `edit_kind`, `behaviour_preserving`,
-  `touches_protected`, `adds_protected_reference`, `cc_certainty`, `cc_engine_agreement`, `cc_engine_disagreement`) is a `points` finding unless the point that supplies it is named,
-  and `prismpath policy compile --target agent` refuses it, on the line of the field, unless it is given `--point`. A policy
+  source that declares a field only an information point supplies (`tests_pass`, `edit_kind`, `behaviour_preserving`,
+  `touches_protected`, `adds_protected_reference`, `cc_certainty`, `cc_engine_agreement`, `cc_engine_disagreement`) is a `points` finding unless the information point that supplies it is named,
+  and `prismpath policy compile --target agent` refuses it on the line of the field, since a manifest is the one place an
+  information point is named. A policy
   that allows a reading with `tests_pass` at `not_run` that it refuses at `false` is refused too. `tests_pass` true is never enough
   alone, and the five facts were proven together with `reaches_protected` and `unknown_reason`, so a policy that reads them should also
   require `zone_reach == "none"`. For `tests_pass` to read `true`, the edit may not touch a test file or test configuration, and the
   runner puts a secret failing canary test in the scratch copy. The run must exit 1 with only the canary failed, pass the exact test
   ids collected on the unedited copy, and match a junit xml file in the scratch directory against the summary line and exit code. The
   code under test runs in the same process, so these checks raise the cost of a forgery and do not remove it. An edit that special
-  cases a test's exact inputs is not caught either. `policy.points` names exactly the points whose fields the rules declare: the agent
-  kind builds every policy with the points its image's evidence fields name, so the `policy.core` itself carries them,
+  cases a test's exact inputs is not caught either. `policy.points` names exactly the information points whose fields the rules declare: the agent
+  kind builds every policy with the information points its image's evidence fields name, so the `policy.core` itself carries them,
   and the sealing tool and an agent home refuse a manifest whose `policy.points` names more or fewer. A policy built so
   from its image alone is held to the same check of its rules over evidence fields (below) as the compile holds it.
-- **Context Cloud certainty.** The `contextcloud` point supplies three fields besides `zone_reach`. `cc_certainty` is
+- **Context Cloud certainty.** The `contextcloud` information point supplies three fields besides `zone_reach`. `cc_certainty` is
   `none`, `likely`, `certain` or `unknown`: Context Cloud's strongest answer over what the edit changes, in both
   directions (`certain` for a file that defines protected code). That is read from the edit itself and is about calls.
   A value protected code is handed or reads is data flow, outside the reading.
@@ -775,11 +809,11 @@ Normatively, as follows.
   - When every question those rules put is answered `no` while every file the answers rest on is the version the index
     holds, that is Context Cloud's general reading of `no`. Data flow, outside code that keeps a value and calls it
     later, outside code that imports project code on its own, a function held under a field named like a method of a
-    builtin type, a pure listed module the project patches, and git and the other writers that do not hand the point
+    builtin type, a pure listed module the project patches, and git and the other writers that do not hand the information point
     the new text are outside it.
   - PrismPath does not allow an edit on Context Cloud's general reading. Each round of review found edits that it
     answers `no` and that do reach protected code, so its `no` is kept as evidence (`cc_certainty` reads `none`, and
-    the point's stats say `context_cloud_said`) and `zone_reach` reads `unknown` with the reason
+    the information point's stats say `context_cloud_said`) and `zone_reach` reads `unknown` with the reason
     `general_none_not_trusted`. `zone_reach` reads `none` in one way, named in one place (`_file` in
     prismpath/information/contextcloud.py). The edit leaves the source text identical: the old and new bytes, decoded
     as Python decodes source (`tokenize.detect_encoding`, the coding cookie and the BOM), are the same text character
@@ -790,10 +824,10 @@ Normatively, as follows.
     asks Context Cloud nothing. A second way, an edit confined to the test roots of a held test_roots statement
     (`_held_test_roots`), is parked and gives nothing. The journal line of a `none` records how many questions were asked (`zone_questions`).
   - Each `unknown` carries its reasons from a closed list (`UNKNOWN_REASONS`), with the function and direction asked,
-    in the point's stats and on the receipt's journal line (`zone_unknown`).
+    in the information point's stats and on the receipt's journal line (`zone_unknown`).
   - The zone file may hold a contract beside the protected names, signed with them (`agent zones set --contract`,
     information/contracts.py). Context Cloud checks each statement on the index (`contextcloud contracts --json`), and
-    the point hands a question only a statement that holds, is bound (the digest of every indexed file's path and
+    the information point hands a question only a statement that holds, is bound (the digest of every indexed file's path and
     sha256 on the disk equals the one Context Cloud checked) and that the change does not break. A broken, unchecked
     or unbound statement is not used, so the question is the one without it, and no statement's failure makes the
     reading `none`. test_roots holds only when no production file can read a file under the roots as data (the
@@ -807,7 +841,7 @@ Normatively, as follows.
   - `zone_contract` reads `breaks` for a change that would break a held statement (an import of a test module or a
     test runner, a text that names one, or a name by which the file may read a file, for `test_roots`; reflection, `setattr`, a `global` statement, a second
     binding of a def, class or import, an import in a class body, an assignment expression, or a store into a module
-    or class, for `no_rebinding`), `unknown` for one the point cannot read for it or when the statements' state cannot
+    or class, for `no_rebinding`), `unknown` for one the information point cannot read for it or when the statements' state cannot
     be had, else `none`, and `none` whenever the zone file holds no contract. The starters ask about `breaks` and
     `unknown` with cause 174 (`agent:zone-contract-asked`), and the journal line names each statement's state, use and
     witness (`zone_contracts`).
@@ -820,7 +854,7 @@ Normatively, as follows.
   the answer (`engines_agree` from `contextcloud reaches --json`), taking the minimum over the answers the change asks for and
   reading 0 when an older Context Cloud omits the keys or on any error. `cc_engine_disagreement` is `int min=0 max=63`,
   the number of engines other than Context Cloud that disagree with the answer (`engines_disagree`), taking the maximum
-  over the answers the change asks for, reading 0 when omitted and 63 as its restrictive value on any error so a failed point never
+  over the answers the change asks for, reading 0 when omitted and 63 as its restrictive value on any error so a failed information point never
   reads as fewer disagreements than it might have. A disagreement at a call site in the reach of a `no` is one more
   possible edge. Context Cloud adds the other engine's target there at `unknown` (each target inside the project
   that Context Cloud does not name, when the engine names several), walks on from
@@ -829,7 +863,7 @@ Normatively, as follows.
   makes the answer `unknown` on its own. A target that is a method makes the answer `unknown`, since what runs may be an
   override below the class the engine names, or a function of any name bound to the method's name in a way that
   leaves no trace in the index (a computed `setattr`, an import or an assignment expression in a class body, a store
-  through `locals()`, a call of `type` with a dict). The point takes a `no` as Context Cloud's answer at all, absorbed
+  through `locals()`, a call of `type` with a dict). The information point takes a `no` as Context Cloud's answer at all, absorbed
   or not, only with `widening_rules` of at least 8, the version of Context Cloud's rules that walks every target of an engine that names
   several, reads a method target `unknown`, reads every unresolved call of the protected reach as one that may run
   any function, holds every function read as a value anywhere as implicitly run, reads reflection or code run
@@ -843,13 +877,13 @@ Normatively, as follows.
   When `cc_engine_disagreement` is above 0 for a change with any other answer, a `likely` or `certain` one beside an
   absorbed `no` included, `cc_certainty` reads `unknown` for the decision and so does `zone_reach`. `cc_engine_disagreement` counts an absorbed disagreement too, so a rule that asks for 0 still
   asks for no disagreement at all.
-  Neither side is erased: `cc_engine_agreement` and `cc_engine_disagreement` keep their counts, and the point carries
+  Neither side is erased: `cc_engine_agreement` and `cc_engine_disagreement` keep their counts, and the information point carries
   each disagreeing engine and the edges it disagrees on in its evidence stats so the receipt's journal line records
   them. A requirement of N
   engines (`policy.cc_engine_agreement`, 1 to 64) is met by Context Cloud and N - 1 others, so 1 means Context Cloud
   alone and 64 needs the field's top value of 63. Rules over these three fields, and over every evidence field, must be
   written as allows (`allow when cc_certainty == "none"`): the compile refuses a policy that decides a field's
-  restrictive value, the value it reads when its point cannot answer, more permissively than another value of it
+  restrictive value, the value it reads when its information point cannot answer, more permissively than another value of it
   (refuse < escalate < allow), as `refuse when cc_certainty == "certain"` does, with a finding on the field's line.
   The two requirements can only move a reading of `zone_reach` to `unknown`, never to `none`, and they bind a `no`
   that is kept as evidence just as they would bind one that allowed
@@ -860,10 +894,10 @@ Normatively, as follows.
   the decision only for a policy that treats `zone_reach` `unknown` at least as strictly as `protected`; a policy that
   refuses `protected` and escalates `unknown` is loosened by a stricter requirement, so a release that carries a
   requirement must hold that condition (the dominance check applied to `zone_reach`), and an agent home refuses a
-  manifest with a stricter requirement whose policy does not. The defaults, `likely` and 1, are what the point always
-  read. The point reads the requirements as constructor arguments, read only afterwards, and every caller builds it
-  from the terms of the policy in force, the action floor's point included. The classifier reads `cc_certainty`,
-  `cc_engine_agreement` and `cc_engine_disagreement` off the point for a policy that declares them, with `zone_reach`
+  manifest with a stricter requirement whose policy does not. The defaults, `likely` and 1, are what the information point always
+  read. The information point reads the requirements as constructor arguments, read only afterwards, and every caller builds it
+  from the terms of the policy in force, the action floor's information point included. The classifier reads `cc_certainty`,
+  `cc_engine_agreement` and `cc_engine_disagreement` off the information point for a policy that declares them, with `zone_reach`
   from the same answer for each path: over several paths each of the three is the paths' common answer, and its
   restrictive value (`unknown`, 0, 63) when the paths disagree, since the dominance check orders only the restrictive
   value below the others. No artifact of a release carries a requirement, so the sealing tool carries them only at the
@@ -926,7 +960,7 @@ image sealed is the compiled image, never the image file's bytes.
   of the distribution spec). That protects nothing, so it is larger than any release that had zones, and the tool
   finds it so (W7) and prints it. A gateway with no `policy.routes` is refused, since it has no route table to fall back
   on. A side file no target reads is refused, and so is every value key no target carries: a signed key no PEP holds
-  would read as enforced. The agent carries `policy.points` in its `policy.core` (exactly the points the image reads),
+  would read as enforced. The agent carries `policy.points` in its `policy.core` (exactly the information points the image reads),
   `policy.cc_protected` in its `agent.zones` (every name must be in the `policy.zones` file, since the release holds
   the union only there), and `policy.cc_required_certainty` and `policy.cc_engine_agreement` only at `likely` and 1.
   `policy.max_processes`, `policy.timeout_s`, `policy.shell_many`, `policy.toolchain_dirs`, `policy.ro_mounts`,
@@ -979,7 +1013,7 @@ is its authority, as `init` already attests the image it records), and the copy 
 agent as its only target before the image it names is recorded. Every load of the home (the hook, `agent run`, the
 action floor, `agent zones`) verifies the copy again: its signature under the home's authority key, the image it names
 is the one recorded, every side file is the one its hash says, and the release is in force. A copy that does not hold
-refuses every call. The home runs under the manifest's terms: `policy.points` (exactly the points the image reads), the
+refuses every call. The home runs under the manifest's terms: `policy.points` (exactly the information points the image reads), the
 Context Cloud requirements, the union of `policy.cc_protected`, the `policy.zones` file and the zone file `agent zones
 set` signs, `policy.egress_hosts` as the hosts `agent run` allows, and `policy.max_processes` and `policy.local_model`
 for `agent run`. Every other value key, `policy.cc_index` and `policy.cc_freshness_s` are refused, since nothing in
@@ -1015,7 +1049,7 @@ missing) changes nothing and says to run `agent init --policy` again; recording 
 `unverified` at the head of its loosened list alongside what it loosens against the copy's terms as they read, so it
 requires `--accept-loosening unverified` and each loosened key. The MCP proxy and the egress gate of `agent
 run` run the hook's check for every call (the keys, the attestation, the recorded policy is still the one the run
-decides with, and the manifest's terms), and the MCP proxy reads the same zone point. What `agent run` fixes at launch
+decides with, and the manifest's terms), and the MCP proxy reads the same zone information point. What `agent run` fixes at launch
 is not read again: the agent sandbox's process limit, the hosts the egress gate allows, the local model route, the
 sandbox profile and the zone control paths the launcher binds. The four
 starters ship a manifest each (`agent_default.policy.md`, `agent_rules.policy.md`, `agent_review.policy.md`,

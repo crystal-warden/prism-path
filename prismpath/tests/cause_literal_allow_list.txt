@@ -77,9 +77,8 @@ integrations/governed_population/scenarios.py | name | route:no-matching-edge | 
 integrations/wireshark/check_dissector.py | name | route:stuck | an integration policy or scenario that names the cause it expects an enforcement point to return
 integrations/wireshark/gen_pcap_corpus.py | code | 36 | a frozen sample receipt for the packet corpus, whose bytes carry this code
 prismpath-ebpf/net_dist.py | name | dist:derived-mismatch | the eBPF tooling names the cause its refusal reports, outside the generated header
-prismpath-ebpf/net_from_policy.py | name | flow:no-source-hash | an audit reason shaped like a cause and not registered, and the owner decides whether it is registered or renamed
-prismpath-ebpf/net_from_policy.py | name | flow:sha256-not-signed | an audit reason shaped like a cause and not registered, and the owner decides whether it is registered or renamed
-prismpath-ebpf/net_from_policy.py | name | image:not-the-source | an audit reason shaped like a cause and not registered, and the owner decides whether it is registered or renamed
+prismpath-ebpf/net_from_policy.py | name | flow:sha256-not-signed | an audit reason the owner chose to rename out of the cause pattern, kept because test_net_from_policy compares it byte for byte
+prismpath-ebpf/net_from_policy.py | name | image:not-the-source | an audit reason the owner chose to rename out of the cause pattern, kept because test_net_from_policy compares it byte for byte
 prismpath-ebpf/net_swap.py | name | envelope:missing | the eBPF tooling names the cause its refusal reports, outside the generated header
 prismpath-hotswap-rs/examples/core_evidence.rs | name | image:field-index-oob | a differential harness leg that spells the cause it compares against the other implementations
 prismpath-hotswap-rs/examples/core_evidence.rs | name | image:unknown-op | a differential harness leg that spells the cause it compares against the other implementations
@@ -143,7 +142,7 @@ prismpath-hotswap-rs/src/flow_authority.rs | name | manifest:key-id-mismatch | t
 prismpath-hotswap-rs/src/flow_authority.rs | name | sig:invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/flow_authority.rs | name | sig:missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/flow_authority.rs | name | sig:revoked-key | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
-prismpath-hotswap-rs/src/host.rs | name | image:digest-mismatch | an audit reason shaped like a cause and not registered, and the owner decides whether it is registered or renamed
+prismpath-hotswap-rs/src/host.rs | name | image:digest-mismatch | an audit reason the owner chose to rename, kept because the host trace corpus compares it byte for byte
 prismpath-hotswap-rs/src/lib.rs | name | envelope:id-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/lib.rs | name | envelope:missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/lib.rs | name | envelope:sig-invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
@@ -305,7 +304,7 @@ prismpath/hotswap/flow_authority.py | name | sig:invalid | the hot swap module t
 prismpath/hotswap/flow_authority.py | name | sig:missing | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/hotswap/flow_authority.py | name | sig:revoked-key | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/hotswap/policy_host.py | name | dist:legacy-refused | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
-prismpath/hotswap/policy_host.py | name | image:digest-mismatch | an audit reason shaped like a cause and not registered, and the owner decides whether it is registered or renamed
+prismpath/hotswap/policy_host.py | name | image:digest-mismatch | an audit reason the owner chose to rename, kept because the host trace corpus compares it byte for byte
 prismpath/hotswap/policy_pack.py | name | dist:expired | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/hotswap/policy_pack.py | name | dist:not-yet-valid | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/hotswap/policy_pack.py | name | dist:target-mismatch | the hot swap module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
@@ -382,9 +381,6 @@ prismpath/kernel/policy_source.py | name | route:contract-violation | the kernel
 prismpath/mission_control/evidence.py | name | flow:sha256-mismatch | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/mission_control/evidence.py | name | manifest:bad-format | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/mission_control/evidence.py | name | sig:missing | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
-prismpath/mission_control/policy.py | name | image:digest-mismatch | an audit reason shaped like a cause and not registered, and the owner decides whether it is registered or renamed
-prismpath/mission_control/policy.py | name | image:unreadable | an audit reason shaped like a cause and not registered, and the owner decides whether it is registered or renamed
-prismpath/mission_control/policy.py | name | state:missing | an audit reason shaped like a cause and not registered, and the owner decides whether it is registered or renamed
 prismpath/onion/home.py | name | dist:expired | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/onion/home.py | name | dist:not-yet-valid | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/onion/home.py | name | image:sha256-mismatch | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted

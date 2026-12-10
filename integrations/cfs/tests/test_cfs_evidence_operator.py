@@ -9,7 +9,7 @@ import shutil
 import pytest
 
 from integrations.cfs.ground import answer as ground_answer
-from integrations.cfs.tests.test_cfs_dist import (ALLOW_3, _body, _cfs_floor, _dist, _floor_point, _reading,  # noqa
+from integrations.cfs.tests.test_cfs_dist import (ALLOW_3, _body, _cfs_floor, _dist, _floor_enforcement_point, _reading,  # noqa
                                                   _resign, env, table)
 from prismpath.kernel import canon2
 from prismpath.ledgers import core_evidence as ce
@@ -20,11 +20,11 @@ def _run(tmp_path, *, pep=None, opened=None, enacted=True, second=None):
     `opened` (the answer's own start unless given), its operator case `enacted` or not, and with `second` ("refuse" or
     "allow") a second answer to the same escalation and a second operator case; (run dir, keys, pins)."""
     from prismpath.distribution import install
-    point = _floor_point(tmp_path)
-    first = _cfs_floor(point, ALLOW_3, rate={"allows": 3, "window": 60})
-    fallback = point.install_set("install.fallback", {"cfs.table": _body(2)}, 1, widens=True)
+    enforcement_point = _floor_enforcement_point(tmp_path)
+    first = _cfs_floor(enforcement_point, ALLOW_3, rate={"allows": 3, "window": 60})
+    fallback = enforcement_point.install_set("install.fallback", {"cfs.table": _body(2)}, 1, widens=True)
     eid = lambda pairs: env.envelope_id(env.unseal(pairs[0][0])[0])          # noqa: E731
-    floor_policy = point.policy_of(ALLOW_3)
+    floor_policy = enforcement_point.policy_of(ALLOW_3)
     escalation = canon2.dumps({"case": "v1", "cause_code": 166, "decider": "python",
                                "format": "prismpath.cfs-escalation/1", "n": 4, "policy_sha256": floor_policy,
                                "reading_sha256": ce.sha256_hex(_reading(3, 9)),

@@ -1,4 +1,4 @@
-"""The information point port: the fixed points and the Context Cloud point meet it, and a point that cannot answer
+"""The information point port: the fixed points and the Context Cloud information point meet it, and an information point that cannot answer
 reads every field at its restrictive value."""
 from pathlib import Path
 
@@ -9,7 +9,7 @@ from prismpath.information import contextcloud
 from prismpath.ports.information import Change, Evidence, InformationPoint
 
 
-class RaisingPoint:
+class RaisingInformationPoint:
     name = "raising"
     fields = {"zone_reach": ("none", "protected", "unknown")}
     restrictive = {"zone_reach": "unknown"}
@@ -25,7 +25,7 @@ class RaisingPoint:
         raise RuntimeError("the point failed")
 
 
-class FactsOnlyPoint:
+class FactsOnlyInformationPoint:
     name = "facts-only"
     fields = {"zone_reach": ("none", "protected", "unknown")}
     restrictive = {"zone_reach": "unknown"}
@@ -35,67 +35,67 @@ class FactsOnlyPoint:
         return Evidence({"zone_reach": "none"}, frozenset(), "", {})
 
 
-def _read(point, tmp_path):
+def _read(information_point, tmp_path):
     call = {"tool": "write_file", "args": {"path": "src/a.py", "content": ""}}
-    return classifier.classify(call, classifier.Config.for_workspace(tmp_path, zones=point))
+    return classifier.classify(call, classifier.Config.for_workspace(tmp_path, zones=information_point))
 
 
-@pytest.mark.parametrize("point", [zones.NO_ZONES, zones.UNKNOWN_ZONES, zones.fixed("protected"), RaisingPoint()])
-def test_every_point_has_the_port_shape(point):
-    assert isinstance(point, InformationPoint)
-    assert set(point.restrictive) <= set(point.fields)
-    assert all(point.restrictive[field] in point.fields[field] for field in point.restrictive)
+@pytest.mark.parametrize("information_point", [zones.NO_ZONES, zones.UNKNOWN_ZONES, zones.fixed("protected"), RaisingInformationPoint()])
+def test_every_information_point_has_the_port_shape(information_point):
+    assert isinstance(information_point, InformationPoint)
+    assert set(information_point.restrictive) <= set(information_point.fields)
+    assert all(information_point.restrictive[field] in information_point.fields[field] for field in information_point.restrictive)
 
 
 @pytest.mark.parametrize("answer", ["none", "protected", "unknown"])
 def test_a_fixed_point_answers_through_facts_and_through_reach(answer):
-    point = zones.fixed(answer)
-    evidence = point.facts(Change("src/a.py", None), 0.1)
+    information_point = zones.fixed(answer)
+    evidence = information_point.facts(Change("src/a.py", None), 0.1)
     assert evidence.readings == {"zone_reach": answer, "zone_contract": "unknown" if answer == "unknown" else "none",
                                  "cc_certainty": "none" if answer == "none" else "unknown",
                                  "cc_engine_agreement": 0, "cc_engine_disagreement": 0 if answer == "none" else 63}
-    assert point.reach("src/a.py") == answer
-    assert evidence.names == frozenset() and evidence.why == point.why
+    assert information_point.reach("src/a.py") == answer
+    assert evidence.names == frozenset() and evidence.why == information_point.why
 
 
 def test_cc_certainty_is_none_exactly_when_zone_reach_is_none_for_every_fixed_point():
-    for point in (zones.NO_ZONES, zones.UNKNOWN_ZONES, zones.fixed("none"), zones.fixed("protected"),
+    for information_point in (zones.NO_ZONES, zones.UNKNOWN_ZONES, zones.fixed("none"), zones.fixed("protected"),
                   zones.fixed("unknown")):
-        readings = point.facts(Change("src/a.py", None), 0.1).readings
+        readings = information_point.facts(Change("src/a.py", None), 0.1).readings
         assert (readings["zone_reach"] == "none") == (readings["cc_certainty"] == "none")
-        assert set(readings) == set(point.fields) and set(point.restrictive) == set(point.fields)
+        assert set(readings) == set(information_point.fields) and set(information_point.restrictive) == set(information_point.fields)
 
 
-def test_a_point_that_raises_reads_every_field_at_its_restrictive_value(tmp_path):
-    point = RaisingPoint()
-    reading = _read(point, tmp_path)
-    for field, value in point.restrictive.items():
+def test_a_information_point_that_raises_reads_every_field_at_its_restrictive_value(tmp_path):
+    information_point = RaisingInformationPoint()
+    reading = _read(information_point, tmp_path)
+    for field, value in information_point.restrictive.items():
         assert reading[field] == value
 
 
-def test_a_point_that_has_no_reach_reads_its_restrictive_value(tmp_path):
-    point = FactsOnlyPoint()
-    assert _read(point, tmp_path)["zone_reach"] == point.restrictive["zone_reach"]
+def test_a_information_point_that_has_no_reach_reads_its_restrictive_value(tmp_path):
+    information_point = FactsOnlyInformationPoint()
+    assert _read(information_point, tmp_path)["zone_reach"] == information_point.restrictive["zone_reach"]
 
 
-def test_no_point_at_all_reads_unknown(tmp_path):
+def test_no_information_point_at_all_reads_unknown(tmp_path):
     assert _read(None, tmp_path)["zone_reach"] == "unknown"
 
 
-def test_a_context_cloud_point_without_what_the_agent_kind_hands_it_reads_unknown(tmp_path):
+def test_a_context_cloud_information_point_without_what_the_agent_kind_hands_it_reads_unknown(tmp_path):
     doc = zones.zone_document(["pkg.x"], tmp_path, tmp_path / "index.sqlite", b"image",
                               {"package": str(tmp_path), "path": str(tmp_path / "contextcloud")})
-    point = contextcloud.ContextCloudZones(doc, tmp_path, str(tmp_path / "contextcloud"))
-    assert not point._confined()
-    evidence = point.facts(Change(str(tmp_path / "a.py"), classifier.Config.for_workspace(tmp_path)), 0.1)
-    assert evidence.readings == dict(point.restrictive)
-    assert point.reach("a.py", classifier.Config.for_workspace(tmp_path)) == "unknown"
-    assert point.name == "contextcloud" and isinstance(point, InformationPoint)
+    information_point = contextcloud.ContextCloudZones(doc, tmp_path, str(tmp_path / "contextcloud"))
+    assert not information_point._confined()
+    evidence = information_point.facts(Change(str(tmp_path / "a.py"), classifier.Config.for_workspace(tmp_path)), 0.1)
+    assert evidence.readings == dict(information_point.restrictive)
+    assert information_point.reach("a.py", classifier.Config.for_workspace(tmp_path)) == "unknown"
+    assert information_point.name == "contextcloud" and isinstance(information_point, InformationPoint)
 
 
 def test_the_information_package_imports_no_other_prismpath_package_but_the_port():
     import re
-    # the point's edit reader (editreach.py) and its contract rules (contracts.py) are its own modules of the package
+    # the information point's edit reader (editreach.py) and its contract rules (contracts.py) are its own modules of the package
     # and import nothing from prismpath
     for path in (Path(contextcloud.__file__), Path(contextcloud.__file__).with_name("__init__.py"),
                  Path(contextcloud.__file__).with_name("editreach.py"),
@@ -121,8 +121,8 @@ def _raises():
 @pytest.mark.parametrize("probe,confined", [(None, False), (lambda: None, False), (lambda: 0, False), (_raises, False),
                                             (lambda: True, False), (lambda: False, True)])
 def test_only_a_probe_that_answers_false_says_the_sandbox_holds(tmp_path, probe, confined):
-    point = _built(tmp_path, unconfined=probe)         # a raising probe does not escape the constructor
-    assert point._confined() is confined
+    information_point = _built(tmp_path, unconfined=probe)         # a raising probe does not escape the constructor
+    assert information_point._confined() is confined
     assert not _built(tmp_path, unconfined=probe, host_write=True)._confined()
 
 
@@ -136,8 +136,8 @@ def test_facts_never_raises(tmp_path):
     def broken(raw, config):
         raise RuntimeError("no")
     config = classifier.Config.for_workspace(tmp_path)
-    for point in (_built(tmp_path, host_path=broken), _built(tmp_path)):
-        evidence = point.facts(Change("a.py", config), 0.1)
-        assert evidence.readings == point.restrictive and evidence.why
+    for information_point in (_built(tmp_path, host_path=broken), _built(tmp_path)):
+        evidence = information_point.facts(Change("a.py", config), 0.1)
+        assert evidence.readings == information_point.restrictive and evidence.why
     assert _built(tmp_path).facts(Change("a.py", None), 0.1).readings == dict(_built(tmp_path).restrictive)
     assert _built(tmp_path, host_path=broken).facts(Change("a.py", None), 0.1).readings == dict(_built(tmp_path).restrictive)

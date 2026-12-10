@@ -250,7 +250,7 @@ def test_verify_unit_accepts_a_prefixed_leaf(tmp_path, monkeypatch):
 
 # ------------------------------------------------------------------ the browser kernel
 
-def test_the_portable_kernel_imports_nothing():
+def test_the_portable_flow_interpreter_imports_nothing():
     # `import ... from "node:crypto"` is a module-resolution error in a browser: the playground, the
     # first path in GETTING_STARTED, showed empty panels, and a compiled bundle could not load either
     source = open(os.path.join(REPO_ROOT, "prismpath", "portable", "prismpath.mjs"), encoding="utf-8").read()

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""The five evidence facts of the Context Cloud gate tracer as fields of information points (A5): each point declares its
+"""The five evidence facts of the Context Cloud gate tracer as fields of information points (A5): each information point declares its
 fields, reads every one at its restrictive value when it cannot answer, and a policy that reads one is refused at compile
-unless the point is bound."""
+unless the information point is bound."""
 import json
 import sqlite3
 import sys
@@ -20,7 +20,7 @@ from prismpath.information.protectedfacts import ProtectedFacts
 from prismpath.kernel import policy_source as ps
 from prismpath.ports.information import Change, Edit, InformationPoint
 
-POINTS = [ParseFacts(), ProjectTests(Path("."), None, lambda c: False), ProtectedFacts(["pkg.core"])]
+INFORMATION_POINTS = [ParseFacts(), ProjectTests(Path("."), None, lambda c: False), ProtectedFacts(["pkg.core"])]
 
 
 def _edit(old, new, relative="pkg/mod.py"):
@@ -28,21 +28,21 @@ def _edit(old, new, relative="pkg/mod.py"):
 
 
 # --------------------------------------------------------------------------------------- the catalog
-@pytest.mark.parametrize("point", POINTS, ids=lambda p: p.name)
-def test_every_point_has_the_port_shape_and_a_restrictive_value_for_each_field(point):
-    assert isinstance(point, InformationPoint)
-    assert set(point.restrictive) == set(point.fields)
-    assert all(point.restrictive[f] in point.fields[f] for f in point.fields)
+@pytest.mark.parametrize("information_point", INFORMATION_POINTS, ids=lambda p: p.name)
+def test_every_information_point_has_the_port_shape_and_a_restrictive_value_for_each_field(information_point):
+    assert isinstance(information_point, InformationPoint)
+    assert set(information_point.restrictive) == set(information_point.fields)
+    assert all(information_point.restrictive[f] in information_point.fields[f] for f in information_point.fields)
 
 
-def test_the_five_facts_and_the_three_certainty_fields_are_fields_of_four_points_and_no_name_is_declared_twice():
+def test_the_five_facts_and_the_three_certainty_fields_are_fields_of_four_information_points_and_no_name_is_declared_twice():
     found = catalog.evidence_fields()
-    assert {n: f.point for n, f in found.items()} == {
+    assert {n: f.information_point for n, f in found.items()} == {
         "edit_kind": "parse", "behaviour_preserving": "parse", "tests_pass": "tests",
         "touches_protected": "cc_graph", "adds_protected_reference": "cc_graph",
         "cc_certainty": "contextcloud", "cc_engine_agreement": "contextcloud",
         "cc_engine_disagreement": "contextcloud"}
-    assert sum(len(set(c.fields) - set(getattr(c, "classifier_fields", ()))) for c in catalog.POINTS.values()) == len(found)
+    assert sum(len(set(c.fields) - set(getattr(c, "classifier_fields", ()))) for c in catalog.INFORMATION_POINTS.values()) == len(found)
     assert not set(found) & set(agent_fields.by_name())
 
 
@@ -58,12 +58,12 @@ def test_the_restrictive_values_are_the_listed_ones():
         "cc_engine_disagreement": ("int", tuple(range(64)), 63)}
 
 
-def test_a_name_that_is_no_point_is_refused():
+def test_a_name_that_is_no_information_point_is_refused():
     with pytest.raises(ValueError, match="no information point is called nope"):
         catalog.fields_of(["nope"])
 
 
-# ------------------------------------------------------------------------------------ the parse point
+# ------------------------------------------------------------------------------------ the parse information point
 @pytest.mark.parametrize("old,new,kind,preserved", [
     ("x = 1\n", "x = 1  # note\n", "comment", True),
     ("def f():\n    '''a'''\n    return 1\n", "def f():\n    '''b'''\n    return 1\n", "docstring", True),
@@ -87,12 +87,12 @@ def test_the_parse_facts_read_the_two_texts(old, new, kind, preserved):
     _edit(b"x = 1\n", "x = 2\n"),                                 # not text
     _edit("x = 1\n", "x = " + "(" * 5000 + "1" + ")" * 5000 + "\n"),   # too deep to read
 ])
-def test_the_parse_point_reads_its_restrictive_values_when_it_cannot_answer(change):
+def test_the_parse_information_point_reads_its_restrictive_values_when_it_cannot_answer(change):
     evidence = ParseFacts().facts(change, 0.1)
     assert evidence.readings == ParseFacts.restrictive and evidence.why
 
 
-def test_the_parse_point_never_raises():
+def test_the_parse_information_point_never_raises():
     class Hostile:
         raw_path = "a.py"
         config = None
@@ -104,7 +104,7 @@ def test_the_parse_point_never_raises():
     assert ParseFacts().facts(Hostile(), 0.1).readings == ParseFacts.restrictive
 
 
-# ----------------------------------------------------------------------------------- the tests point
+# ----------------------------------------------------------------------------------- the tests information point
 OK_TEST = "def test_ok():\n    assert True\n"
 
 
@@ -130,7 +130,7 @@ def _always(change):
     return True
 
 
-def test_a_point_that_is_not_asked_runs_nothing_and_reads_not_run(tmp_path):
+def test_a_information_point_that_is_not_asked_runs_nothing_and_reads_not_run(tmp_path):
     root = _project(tmp_path, "def test_fail():\n    assert False\n")
     assert ProjectTests(root, _config(), _never).facts(_edit("a\n", "b\n"), 0.1).readings == {"tests_pass": "not_run"}
 
@@ -142,9 +142,9 @@ def test_should_run_is_required():
 
 def test_the_tests_run_on_a_copy_with_the_edit_applied(tmp_path):
     root = _project(tmp_path, "from pkg import mod\n\ndef test_value():\n    assert mod.VALUE == 2\n")
-    point = ProjectTests(root, _config(), _always)
-    assert point.facts(_edit("VALUE = 1\n", "VALUE = 2\n"), 0.1).readings == {"tests_pass": "true"}
-    assert point.facts(_edit("VALUE = 1\n", "VALUE = 3\n"), 0.1).readings == {"tests_pass": "false"}
+    information_point = ProjectTests(root, _config(), _always)
+    assert information_point.facts(_edit("VALUE = 1\n", "VALUE = 2\n"), 0.1).readings == {"tests_pass": "true"}
+    assert information_point.facts(_edit("VALUE = 1\n", "VALUE = 3\n"), 0.1).readings == {"tests_pass": "false"}
     assert (root / "pkg" / "mod.py").read_text() == "VALUE = 1\n"       # the project itself is never touched
 
 
@@ -193,9 +193,9 @@ def test_an_edit_cannot_be_written_through_a_link_into_the_project_or_outside_it
     (outside / "t.py").write_text("ORIGINAL\n")
     (root / "abslink").symlink_to(outside)
     (root / "pkg" / "filelink.py").symlink_to(outside / "t.py")
-    point = ProjectTests(root, _config(link=(".venv",)), _always)
+    information_point = ProjectTests(root, _config(link=(".venv",)), _always)
     for relative in (".venv/lib/site.py", "abslink/t.py", "pkg/filelink.py"):
-        assert point.facts(_edit("a", "PWNED\n", relative=relative), 0.1).readings == {"tests_pass": "false"}
+        assert information_point.facts(_edit("a", "PWNED\n", relative=relative), 0.1).readings == {"tests_pass": "false"}
     assert (root / ".venv" / "lib" / "site.py").read_text() == "ORIGINAL\n"
     assert (outside / "t.py").read_text() == "ORIGINAL\n"
 
@@ -221,14 +221,14 @@ def test_a_run_that_says_ok_with_anything_but_true_is_false(tmp_path):
         summary = "x"
         seconds = 0.0
 
-    point = ProjectTests(tmp_path, _config(), _always, run=lambda *a: Odd())
-    assert point.facts(_edit("a", "b"), 0.1).readings == {"tests_pass": "false"}
+    information_point = ProjectTests(tmp_path, _config(), _always, run=lambda *a: Odd())
+    assert information_point.facts(_edit("a", "b"), 0.1).readings == {"tests_pass": "false"}
 
 
 def test_a_gate_that_answers_anything_but_true_does_not_run_the_tests(tmp_path):
     ran = []
-    point = ProjectTests(tmp_path, _config(), lambda c: "yes", run=lambda *a: ran.append(1))
-    assert point.facts(_edit("a", "b"), 0.1).readings == {"tests_pass": "not_run"} and not ran
+    information_point = ProjectTests(tmp_path, _config(), lambda c: "yes", run=lambda *a: ran.append(1))
+    assert information_point.facts(_edit("a", "b"), 0.1).readings == {"tests_pass": "not_run"} and not ran
 
 
 # ------------------------------------------------------------------------------- the cc_graph point
@@ -285,11 +285,11 @@ def test_every_failure_to_read_what_an_edit_touches_reads_true():
 
 def test_adds_protected_reference_follows_the_graph_in_both_directions():
     refs = lambda change: [{"resolved": "function", "targets": ["lib.f"]}]           # noqa: E731
-    point = lambda graph: _cc(refs=refs, graph=graph).facts(_edit(OLD, OLD), 0.1).readings["adds_protected_reference"]   # noqa: E731
-    assert point(Graph(protected=["lib.f"])) is True
-    assert point(Graph(path=["lib.f"])) is True
-    assert point(Graph()) is False
-    assert point(None) is True                                                      # no graph: any resolved reference
+    information_point = lambda graph: _cc(refs=refs, graph=graph).facts(_edit(OLD, OLD), 0.1).readings["adds_protected_reference"]   # noqa: E731
+    assert information_point(Graph(protected=["lib.f"])) is True
+    assert information_point(Graph(path=["lib.f"])) is True
+    assert information_point(Graph()) is False
+    assert information_point(None) is True                                                      # no graph: any resolved reference
     refs2 = lambda change: [{"resolved": "class", "targets": ["lib.C"]}]            # noqa: E731
     assert _cc(refs=refs2, graph=Graph(protected=["lib.C.__init__"], inits={"lib.C": ["lib.C.__init__"]})
                ).facts(_edit(OLD, OLD), 0.1).readings["adds_protected_reference"] is True
@@ -326,31 +326,31 @@ def _source(extra, rules):
     return FIELDS.format(extra=extra) + SAFE + rules
 
 
-def _found(text, points=()):
+def _found(text, information_points=()):
     compiled = ps.compile_full(text)
     return [(target.line_of(where, compiled.field_lines, compiled.rule_lines), message)
-            for where, message in target.check_listed(compiled.values) + target.check(compiled.image, points)]
+            for where, message in target.check_listed(compiled.values) + target.check(compiled.image, information_points)]
 
 
 TESTS_RULES = '-> allow: when tool == "write_file" and tests_pass == "true"\n-> allow: when tool == "read_file"\n'
 TESTS_FIELD = "field.tests_pass: category true|false|not_run\n"
 
 
-def test_a_policy_that_names_tests_pass_with_no_point_bound_is_refused_with_its_line():
+def test_a_policy_that_names_tests_pass_with_no_information_point_bound_is_refused_with_its_line():
     found = _found(_source(TESTS_FIELD, TESTS_RULES))
     assert [(line, "information point tests" in message) for line, message in found] == [(8, True)]
-    assert "`--point tests`" in found[0][1] and "policy.points: tests" in found[0][1]
+    assert "--point" not in found[0][1] and "policy.points: tests" in found[0][1]
 
 
-def test_the_same_policy_passes_when_its_point_is_bound():
+def test_the_same_policy_passes_when_its_information_point_is_bound():
     assert _found(_source(TESTS_FIELD, TESTS_RULES), ("tests",)) == []
 
 
-def test_another_point_does_not_supply_the_field():
+def test_another_information_point_does_not_supply_the_field():
     assert [line for line, _m in _found(_source(TESTS_FIELD, TESTS_RULES), ("parse",))] == [8]
 
 
-def test_a_point_that_does_not_exist_is_refused():
+def test_a_information_point_that_does_not_exist_is_refused():
     assert _found(_source(TESTS_FIELD, TESTS_RULES), ("tests", "nope"))[0][1].startswith("no information point is called nope")
 
 
@@ -361,12 +361,12 @@ def test_a_field_declared_as_another_kind_or_with_other_values_is_named():
     assert listed == [(8, "tests_pass lists true|false, but the agent's classifier gives true|false|not_run")]
 
 
-def test_a_value_outside_a_points_field_is_out_of_domain_on_its_rule_line():
+def test_a_value_outside_a_information_points_field_is_out_of_domain_on_its_rule_line():
     found = _found(_source("field.tests_pass: category\n", '-> allow: when tests_pass == "passed"\n'), ("tests",))
     assert [line for line, _m in found] == [13] and "policy:out-of-domain" in found[0][1]
 
 
-def test_the_domain_is_the_classifiers_plus_the_fields_of_the_points_named():
+def test_the_domain_is_the_classifiers_plus_the_fields_of_the_information_points_named():
     assert profile.agent_domain() is profile.AGENT_DOMAIN
     domain = profile.agent_domain(("parse", "tests"))
     assert domain.categories["edit_kind"] == ("comment", "docstring", "annotation", "code")
@@ -399,18 +399,22 @@ def test_a_policy_with_no_evidence_field_loads_and_compiles_as_it_always_did():
     assert agent_policy.Policy(compiled.image).domain is profile.AGENT_DOMAIN
 
 
-def test_the_compile_command_takes_the_points(tmp_path, capsys):
+def test_the_compile_command_names_no_information_point_and_a_manifest_is_where_one_is_named(tmp_path, capsys):
+    """The compile command once took a flag that bound an information point. A policy's information points are named
+    only in its manifest now (`policy.points`), so the command refuses such a policy on the field's line and the old
+    flag is an unknown argument."""
     from prismpath import cli
     source = tmp_path / "p.rules.md"
     source.write_text(_source(TESTS_FIELD, TESTS_RULES))
     assert cli.main(["policy", "compile", str(source), "--target", "agent"]) == 2
     assert f"{source}:8:" in capsys.readouterr().err
-    assert cli.main(["policy", "compile", str(source), "--target", "agent", "--point", "tests"]) == 0
-    assert cli.main(["policy", "compile", str(source), "--point", "tests"]) == 2
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["policy", "compile", str(source), "--target", "agent", "--point", "tests"])
+    assert stopped.value.code == 2
 
 
 # --------------------------------------------------------------------------- the manifest and F12
-def test_the_manifest_grammar_has_a_points_key():
+def test_the_manifest_grammar_has_a_information_points_key():
     from prismpath.kernel import policy_manifest
     assert policy_manifest.KEYS["points"] == ("list:token", False)
 
@@ -464,7 +468,7 @@ def test_the_index_schema_and_age_are_checked_without_writing(tmp_path):
     assert not indexstatement.fresh(str(path), 200, now - 1000) and not indexstatement.fresh(str(tmp_path / "none"), 9, now)
 
 
-def _manifest(points, rules_text):
+def _manifest(information_points, rules_text):
     import hashlib
     from prismpath.kernel import policy_manifest as pm
     compiled = ps.compile_full(rules_text, "a.rules.md")
@@ -472,35 +476,35 @@ def _manifest(points, rules_text):
     keys = {"id": "r-1", "stream": "s", "seq": "1", "targets": "agent", "rules": "a.rules.md",
             "rules_sha256": sha(rules_text.encode()), "image": "a.core.json", "image_sha256": sha(compiled.image),
             "widens": "yes", "valid_days": "30"}
-    if points is not None:
-        keys["points"] = points
+    if information_points is not None:
+        keys["points"] = information_points
     front = "\n".join(f"policy.{k}: {v}" for k, v in keys.items())
     manifest = pm.parse(f"---\nname: s\n{front}\n---\n## manifest\nNotes.\n{pm.FIXED_RULE}\n", "m.policy.md")
     files = {"a.rules.md": rules_text.encode(), "a.core.json": compiled.image + b"\n"}
     return manifest, pm.Signature(True, (), manifest.sha256, None), files.get
 
 
-def test_a_manifest_that_names_the_point_holds_and_one_that_does_not_is_refused_on_the_field_line():
+def test_a_manifest_that_names_the_information_point_holds_and_one_that_does_not_is_refused_on_the_field_line():
     from prismpath.kernel import policy_manifest as pm
     rules = _source(TESTS_FIELD, TESTS_RULES)
     manifest, signature, read = _manifest("tests", rules)
-    assert pm.check(manifest, signature, read, known_targets={"agent"}, point_findings=target.evidence_findings) == []
+    assert pm.check(manifest, signature, read, known_targets={"agent"}, information_point_findings=target.evidence_findings) == []
     manifest, signature, read = _manifest(None, rules)
-    found = pm.check(manifest, signature, read, known_targets={"agent"}, point_findings=target.evidence_findings)
+    found = pm.check(manifest, signature, read, known_targets={"agent"}, information_point_findings=target.evidence_findings)
     # the agent's own compile checks (`policy compile --target agent`, run by the check since A4b) refuse it too
     assert ("points", True) in [(f.code, f.message.startswith("a.rules.md:8: tests_pass is a field of the information "
                                                               "point tests")) for f in found]
     assert {f.code for f in found} == {"points", "target-check"}
     manifest, signature, read = _manifest("tests | nope", rules)
     assert "points" in [f.code for f in pm.check(manifest, signature, read, known_targets={"agent"},
-                                                 point_findings=target.evidence_findings)]
+                                                 information_point_findings=target.evidence_findings)]
 
 
 def test_a_manifest_without_evidence_fields_is_unchanged_by_the_check():
     from prismpath.kernel import policy_manifest as pm
     rules = _source("", '-> allow: when tool == "read_file"\n')
     manifest, signature, read = _manifest(None, rules)
-    assert pm.check(manifest, signature, read, known_targets={"agent"}, point_findings=target.evidence_findings) == pm.check(manifest, signature, read, known_targets={"agent"}) == []
+    assert pm.check(manifest, signature, read, known_targets={"agent"}, information_point_findings=target.evidence_findings) == pm.check(manifest, signature, read, known_targets={"agent"}) == []
 
 
 # ------------------------------------------------------------------------------------ the review's probes
@@ -549,8 +553,8 @@ def test_an_annotation_or_docstring_is_named_only_when_the_edit_is_behaviour_pre
     {"resolved": "function", "targets": []}, {"resolved": "function"}, {"resolved": "function", "targets": "pkg.core.f"},
     {"resolved": "function", "targets": [1]}, {"resolved": "class", "targets": ["m.C"]}, {"targets": ["m.f"]}, {}])
 def test_a_reference_off_the_closed_safe_list_reads_true(ref):
-    point = _cc(refs=lambda c: [ref], graph=Graph(protected=["pkg.core.f"]))
-    assert point.facts(_edit(OLD, OLD), 0.1).readings["adds_protected_reference"] is True
+    information_point = _cc(refs=lambda c: [ref], graph=Graph(protected=["pkg.core.f"]))
+    assert information_point.facts(_edit(OLD, OLD), 0.1).readings["adds_protected_reference"] is True
 
 
 def test_unparseable_new_text_reads_true_whatever_the_adapter_says():
@@ -565,9 +569,9 @@ def test_module_level_rebinding_of_a_protected_name_touches():
 
 
 def test_a_file_that_is_not_python_touches():
-    point = _cc()
+    information_point = _cc()
     for relative in ("pkg/core_settings.toml", "pkg/mod.PY", "pkg/mod.pyi", "pkg/run.sh"):
-        assert point.facts(_edit("", "", relative=relative), 0.1).readings["touches_protected"] is True
+        assert information_point.facts(_edit("", "", relative=relative), 0.1).readings["touches_protected"] is True
 
 
 def test_a_protected_span_that_changed_is_found_by_its_text_by_name():
@@ -612,7 +616,7 @@ def test_a_rule_that_allows_only_on_true_passes_the_monotone_check():
     assert _found(_source(TESTS_FIELD, TESTS_RULES), ("tests",)) == []
 
 
-def test_loading_a_policy_that_reads_an_evidence_field_with_no_point_is_a_load_error():
+def test_loading_a_policy_that_reads_an_evidence_field_with_no_information_point_is_a_load_error():
     from prismpath.kernel.decision import OutsideDomain
     compiled = ps.compile_full(_source(TESTS_FIELD, TESTS_RULES))
     with pytest.raises(OutsideDomain, match="information point tests"):
@@ -628,7 +632,7 @@ def test_an_evidence_field_named_like_a_classifier_bool_or_int_is_a_clash(monkey
         profile.agent_domain(("parse",))
 
 
-# ------------------------------------------------------ the Context Cloud point's three fields (certainty, A6)
+# ------------------------------------------------------ the Context Cloud information point's three fields (certainty, A6)
 CC_FIELDS = ("field.cc_certainty: category none|likely|certain|unknown\n"
              "field.cc_engine_agreement: int min=0 max=63\n"
              "field.cc_engine_disagreement: int min=0 max=63\n")
@@ -636,14 +640,14 @@ CC_RULES = ('-> allow: when tool == "write_file" and cc_certainty == "none" and 
             '-> allow: when tool == "list_dir" and cc_engine_agreement >= 2\n-> allow: when tool == "read_file"\n')
 
 
-def test_a_policy_that_names_a_certainty_field_with_no_point_bound_is_refused_with_its_line():
+def test_a_policy_that_names_a_certainty_field_with_no_information_point_bound_is_refused_with_its_line():
     found = _found(_source(CC_FIELDS, CC_RULES))
     assert [(line, "information point contextcloud" in message) for line, message in found] == [
         (8, True), (9, True), (10, True)]
     assert _found(_source(CC_FIELDS, CC_RULES), ("contextcloud",)) == []
 
 
-def test_the_engine_agreement_must_be_declared_over_the_points_range():
+def test_the_engine_agreement_must_be_declared_over_the_information_points_range():
     wrong = CC_FIELDS.replace("cc_engine_agreement: int min=0 max=63", "cc_engine_agreement: int min=0 max=10")
     assert [line for line, _m in _found(_source(wrong, CC_RULES), ("contextcloud",))] == [9]
     wrong_dis = CC_FIELDS.replace("cc_engine_disagreement: int min=0 max=63", "cc_engine_disagreement: int min=0 max=10")

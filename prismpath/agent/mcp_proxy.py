@@ -234,17 +234,17 @@ class Governor:
                 return Outcome("refuse", failure=f"the home's policy no longer verifies ({exc})")
         try:
             from prismpath.agent import zones as zone_module
-            # the zone point the hook reads, with the manifest's protected names and Context Cloud requirements
-            point = zone_module.information_point(self.home, self.policy.image, self.workspace)
-            config = classifier.Config.for_workspace(self.workspace, zones=point, home=self.home)
+            # the zone information point the hook reads, with the manifest's protected names and Context Cloud requirements
+            information_point = zone_module.information_point(self.home, self.policy.image, self.workspace)
+            config = classifier.Config.for_workspace(self.workspace, zones=information_point, home=self.home)
             call = mcp_map.request_call(method, params, self.server_cwd)
             reading = classifier.classify(call, config)
             disagreements = classifier.clean_engine_disagreements(
-                point.stats.get("engine_disagreements") if isinstance(getattr(point, "stats", None), dict) else None)
+                information_point.stats.get("engine_disagreements") if isinstance(getattr(information_point, "stats", None), dict) else None)
             from prismpath.agent import claude_code
-            unknown = claude_code.zone_unknown(point, reading)
-            questions = claude_code.zone_questions(point, reading)
-            contracts = claude_code.zone_contracts(point, reading)
+            unknown = claude_code.zone_unknown(information_point, reading)
+            questions = claude_code.zone_questions(information_point, reading)
+            contracts = claude_code.zone_contracts(information_point, reading)
         except Exception as exc:   # noqa: BLE001
             return Outcome("refuse", failure=f"the call could not be decided ({type(exc).__name__}: {exc})")
         from prismpath.agent import dist_kind as agent_home, run as run_module

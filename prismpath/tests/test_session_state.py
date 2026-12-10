@@ -27,7 +27,7 @@ FRESH, RESTRICTIVE = session_state.FRESH, session_state.RESTRICTIVE
 
 
 class Table:
-    """A zone point that answers per path (`unknown` for a path it was not given)."""
+    """A zone information point that answers per path (`unknown` for a path it was not given)."""
 
     def __init__(self, **answers):
         self.answers = answers
@@ -288,7 +288,7 @@ def hooked(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
-    monkeypatch.setattr(sandbox_hook, "supported", lambda: False)         # decided and not confined: the state is the point here
+    monkeypatch.setattr(sandbox_hook, "supported", lambda: False)         # decided and not confined: the state is the information point here
     import io
     assert commands.init(ws, yes=True, as_json=True, policy="session", out=io.StringIO()) == 0
     env = dict(os.environ)
@@ -297,8 +297,8 @@ def hooked(tmp_path, monkeypatch):
         pass
     world = World()
     world.home, world.ws, world.env = commands.config_dir(env), ws, env
-    world.point = Table(**{"secure.py": "protected", "plain.py": "none"})
-    monkeypatch.setattr(zones, "information_point", lambda *args, **kwargs: world.point)
+    world.information_point = Table(**{"secure.py": "protected", "plain.py": "none"})
+    monkeypatch.setattr(zones, "information_point", lambda *args, **kwargs: world.information_point)
     counter = iter(range(10 ** 6))
 
     world.launch = None

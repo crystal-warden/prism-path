@@ -260,7 +260,7 @@ class Extras:
     `engine_disagreements` records each Context Cloud second engine that disagreed with the answer and the edges it
     disagreed on, so the disagreement is kept on the decision's journal line. `zone_unknown` records why the zone
     point read `zone_reach` `unknown`: each reason from the point's closed list with the question (function name and
-    direction) that caused it. `zone_questions` records, for a call the zone point read `none` for, how many questions
+    direction) that caused it. `zone_questions` records, for a call the zone information point read `none` for, how many questions
     it put to Context Cloud, so an audit can tell a `none` that asked forty things from one that asked two.
     `zone_contracts` records, for a zone file that holds a contract, each statement's state on that call (`holds`,
     `broken`, `unchecked`, `unbound` or `unknown`), whether an answer used it, whether the change breaks it, and the

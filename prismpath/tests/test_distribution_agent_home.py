@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """An agent home that follows a policy stream (spec-policy-distribution.md, section 3, the `agent` target): the
-PEP machine over `AgentHomeAdapter`, with the hook, the egress proxy and the zone point reading the committed
+PEP machine over `AgentHomeAdapter`, with the hook, the egress proxy and the zone information point reading the committed
 release through `commands.load_checked`. Each test names the conformance case of section 20 it covers."""
 import io
 import json
@@ -27,8 +27,8 @@ STRICT = starter_path("strict").read_bytes().rstrip(b"\n")
 DEFAULT = starter_path("default").read_bytes().rstrip(b"\n")
 
 
-def _read(point, signed):
-    return state_record.read(signed, point.key.public_raw)
+def _read(enforcement_point, signed):
+    return state_record.read(signed, enforcement_point.key.public_raw)
 
 
 def _zones(*names) -> bytes:
@@ -160,9 +160,9 @@ def test_a_commit_changes_the_hook_and_the_egress_proxy_together(tmp_path, monke
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(commands.sys, "platform", "linux")
     home_dir = commands.config_dir()
-    point = HomePep(home_dir)
+    enforcement_point = HomePep(home_dir)
     both = canon.canon2_bytes(["docs.example.com", "other.example.com"])
-    assert point.release(NO_READS, 1, hosts=both)[-1].event == "committed"
+    assert enforcement_point.release(NO_READS, 1, hosts=both)[-1].event == "committed"
     project = tmp_path / "project"
     project.mkdir()
     (project / "a.txt").write_text("x\n")
@@ -190,11 +190,11 @@ def test_a_commit_changes_the_hook_and_the_egress_proxy_together(tmp_path, monke
         assert hook("s1") == "deny"
         assert [_connect_status(proxy, f"{host}:443")[0] for host in ("docs.example.com", "other.example.com")] == [200, 200]
         docs = canon.canon2_bytes(["docs.example.com"])
-        assert point.release(NO_READS, 2, hosts=docs, widens=False)[-1].event == "committed"
+        assert enforcement_point.release(NO_READS, 2, hosts=docs, widens=False)[-1].event == "committed"
         status, body = _connect_status(proxy, "other.example.com:443")
         assert status == 403 and b"refused-130" in body                 # the removed host, at the next connection
         assert _connect_status(proxy, "docs.example.com:443")[0] == 200 and hook("s2") == "deny"
-        assert point.release(ALLOW_HOSTS, 3, hosts=docs)[-1].event == "committed"
+        assert enforcement_point.release(ALLOW_HOSTS, 3, hosts=docs)[-1].event == "committed"
         status, body = _connect_status(proxy, "docs.example.com:443")
         assert status == 403 and b"policy-changed" in body
         assert hook("s3") == "allow", answers[-1]
@@ -263,7 +263,7 @@ def test_case_137_138_a_home_never_commits_a_release_with_its_zones_or_its_profi
 def test_case_129_a_zone_file_that_protects_less_is_a_widening(home, tmp_path):
     """case_129: W1, W3, V11. Against an active release that protects `a` and `b`, a release whose `agent.zones`
     lacks `b`, and one with no `agent.zones` at all, each with no statement, are dist:widening-unsigned, and one
-    that adds a name commits. The committed names are the zone point's, and the index is a control path."""
+    that adds a name commits. The committed names are the zone information point's, and the index is a control path."""
     home.release(STRICT, 1, extra=[("agent.zones", _zones("a", "b"))])
     fewer = home.release(STRICT, 2, widens=False, extra=[("agent.zones", _zones("a"))])
     assert [record.cause for record in fewer if record.event == "refused"][0] == "dist:widening-unsigned"
@@ -297,13 +297,13 @@ def test_the_k2_scan_is_bounded_and_skips_the_runs(tmp_path):
     from cryptography.hazmat.primitives import serialization as ser
     from prismpath.distribution.pep import PepRefused
     pem = _dist.GEN.test_key("A").private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption())
-    point = HomePep(tmp_path / "home")
-    (point.state_dir / "runs").mkdir()
-    (point.state_dir / "runs" / "authority.pem").write_bytes(pem)
-    point.open()                                                  # a key among the runs is not looked at
-    (point.state_dir / "copy.pem").write_bytes(pem)
+    enforcement_point = HomePep(tmp_path / "home")
+    (enforcement_point.state_dir / "runs").mkdir()
+    (enforcement_point.state_dir / "runs" / "authority.pem").write_bytes(pem)
+    enforcement_point.open()                                                  # a key among the runs is not looked at
+    (enforcement_point.state_dir / "copy.pem").write_bytes(pem)
     with pytest.raises(PepRefused):
-        point.open()
+        enforcement_point.open()
 
 
 def _follow_anchor(path, install: bool) -> None:
@@ -394,21 +394,21 @@ def test_a_locked_pep_s_hook_decides_nothing(home, part):
 def test_a_reader_of_the_home_and_the_machine_judge_the_active_release_alike(tmp_path, ground, monkeypatch):
     """R5, X1, O3: one test of whether the active release still decides, asked by the machine at a restart and by
     every load of the home (`pep.standing`). A release active under a key only retired keeps deciding on both."""
-    point = HomePep(tmp_path / ground, authorities=["A", "B"])
-    point.release(STRICT, 3)
-    envelope = point.pep.active.held["policy.core"].envelope_id
+    enforcement_point = HomePep(tmp_path / ground, authorities=["A", "B"])
+    enforcement_point.release(STRICT, 3)
+    envelope = enforcement_point.pep.active.held["policy.core"].envelope_id
     if ground == "retired":
-        point.rotate(1, add="C", retire="A", signers=("A", "C"))
+        enforcement_point.rotate(1, add="C", retire="A", signers=("A", "C"))
     elif ground == "expired":
-        point.clock.now = _dist.EXPIRES
+        enforcement_point.clock.now = _dist.EXPIRES
         monkeypatch.setattr(agent_home.onion_home, "clock", lambda: _dist.EXPIRES)
     else:
         lists = {"envelope": {"envelopes": [envelope]}, "policy": {"policies": [H(STRICT)]},
                  "key": {"keys": [_dist.key_id("A")]}, "floor": {"floors": {STREAM: 5}}}[ground]
-        point.revoke(1, signer="B", **lists)
-    decides = point.open().state() == "active"
+        enforcement_point.revoke(1, signer="B", **lists)
+    decides = enforcement_point.open().state() == "active"
     try:
-        commands.load_checked(point.state_dir)
+        commands.load_checked(enforcement_point.state_dir)
         loads = True
     except commands.AgentError:
         loads = False
@@ -416,31 +416,31 @@ def test_a_reader_of_the_home_and_the_machine_judge_the_active_release_alike(tmp
 
 
 def test_zones_answer_protected_and_none_in_a_home_that_follows_a_stream(tmp_path, monkeypatch):
-    """Section 3 with the zone point of #118: a distributed home with a committed zone file, a trusted index and the
+    """Section 3 with the zone information point of #118: a distributed home with a committed zone file, a trusted index and the
     program `zones set` recorded answers protected and none, not only unknown, and a zone setting that does not
-    read makes the point say unknown, never an error out of the hook."""
+    read makes the information point say unknown, never an error out of the hook."""
     from prismpath.tests.test_zones import World
-    point = HomePep(tmp_path / "home")
-    point.release(STRICT, 1, extra=[("agent.zones", _zones("pkg.secure.check"))])
-    world = World(tmp_path, monkeypatch, point.state_dir, STRICT)
+    enforcement_point = HomePep(tmp_path / "home")
+    enforcement_point.release(STRICT, 1, extra=[("agent.zones", _zones("pkg.secure.check"))])
+    world = World(tmp_path, monkeypatch, enforcement_point.state_dir, STRICT)
     world.add("pkg/secure.py", "def check():\n    return 1\n", ["check"])
     world.add("pkg/mod.py", "def other():\n    return 2\n", ["other"])
     world.answer(pkg__secure__check="no", pkg__mod__other="no")
-    zones.set_local(point.state_dir, world.project, world.index,
+    zones.set_local(enforcement_point.state_dir, world.project, world.index,
                     {"path": os.path.realpath(world.exe), "package": str(world.pkg)})
     env = {"CONTEXTCLOUD": str(world.exe), "PATH": os.environ.get("PATH", "")}
-    hook_point = zones.information_point(point.state_dir, STRICT, world.project, env)
-    assert isinstance(hook_point, zones.ContextCloudZones)
-    assert hook_point.reach("pkg/secure.py", world.config()) == "protected"
-    assert hook_point.reach("pkg/mod.py", world.config()) == "unknown"          # no edit text handed to it
-    hook_point.bind_edits({"pkg/mod.py": "def other():\n    return 3\n"})
-    assert hook_point.reach("pkg/mod.py", world.config(), budget_s=30.0) == "unknown"   # a general no is not trusted
-    assert "general_none_not_trusted" in str(hook_point.stats.get("unknown_because")), hook_point.stats
-    same = zones.information_point(point.state_dir, STRICT, world.project, env)
+    hook_information_point = zones.information_point(enforcement_point.state_dir, STRICT, world.project, env)
+    assert isinstance(hook_information_point, zones.ContextCloudZones)
+    assert hook_information_point.reach("pkg/secure.py", world.config()) == "protected"
+    assert hook_information_point.reach("pkg/mod.py", world.config()) == "unknown"          # no edit text handed to it
+    hook_information_point.bind_edits({"pkg/mod.py": "def other():\n    return 3\n"})
+    assert hook_information_point.reach("pkg/mod.py", world.config(), budget_s=30.0) == "unknown"   # a general no is not trusted
+    assert "general_none_not_trusted" in str(hook_information_point.stats.get("unknown_because")), hook_information_point.stats
+    same = zones.information_point(enforcement_point.state_dir, STRICT, world.project, env)
     same.bind_edits({"pkg/mod.py": "def other():\n    return 2\n"})        # the text on disk, unchanged
     assert same.reach("pkg/mod.py", world.config(), budget_s=30.0) == "none", same.stats
-    (point.state_dir / zones.LOCAL_SETTINGS).write_text("{not json")
-    broken = zones.information_point(point.state_dir, STRICT, world.project, env)
+    (enforcement_point.state_dir / zones.LOCAL_SETTINGS).write_text("{not json")
+    broken = zones.information_point(enforcement_point.state_dir, STRICT, world.project, env)
     assert broken.reach("pkg/mod.py", world.config()) == "unknown"
 
 
@@ -450,8 +450,8 @@ def test_the_hook_s_decision_reaches_the_heartbeat(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(commands.sys, "platform", "linux")
     home_dir = commands.config_dir()
-    point = HomePep(home_dir)
-    point.release(STRICT, 1)
+    enforcement_point = HomePep(home_dir)
+    enforcement_point.release(STRICT, 1)
     project = tmp_path / "project"
     project.mkdir()
     (project / "a.txt").write_text("x\n")
@@ -605,10 +605,10 @@ def _floor_core(*rules):
                           + "".join(rule + "\n" for rule in rules))
 
 
-def _ceiling(point, seq: int = 1) -> list:
-    """IS3: the state records of the ceiling a point that names its own install keys is sent before any release."""
+def _ceiling(enforcement_point, seq: int = 1) -> list:
+    """IS3: the state records of the ceiling an enforcement point that names its own install keys is sent before any release."""
     ceiling, _floor = _dist.agent_bounds(_dist.fields_of(DEFAULT))
-    return point.send(point.install_set("install.ceiling", ceiling, seq))
+    return enforcement_point.send(enforcement_point.install_set("install.ceiling", ceiling, seq))
 
 
 def test_case_187_the_real_home_asks_its_floor_first_in_the_hook_the_proxies_and_the_sandbox(tmp_path, monkeypatch):
@@ -624,15 +624,15 @@ def test_case_187_the_real_home_asks_its_floor_first_in_the_hook_the_proxies_and
     monkeypatch.setattr(commands.sys, "platform", "linux")
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: _dist.NOW)
     home_dir = commands.config_dir()
-    point = HomePep(home_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
+    enforcement_point = HomePep(home_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
     release = _with_rules(NO_READS, {"target": "refuse_104", "when": ["cmp", "tool", "==", ["str", "list_dir"]]})
-    assert _ceiling(point)[-1].event == "install-applied"
+    assert _ceiling(enforcement_point)[-1].event == "install-applied"
     floor = _floor_core('-> allow: when tool == "read_file" and path_scope == "workspace"',
                         '-> allow: when tool == "read_file" and path_scope == "outside"')
     hosts = canon.canon2_bytes(["floor.example.com"])
-    sent = point.send(point.install_set("install.floor", {"policy.core": floor, "egress.hosts": hosts}, 1, widens=True))
+    sent = enforcement_point.send(enforcement_point.install_set("install.floor", {"policy.core": floor, "egress.hosts": hosts}, 1, widens=True))
     assert sent[-1].event == "install-widened"
-    assert point.release(release, 1)[-1].event == "committed"
+    assert enforcement_point.release(release, 1)[-1].event == "committed"
     project = tmp_path / "project"
     project.mkdir()
     (project / "a.txt").write_text("x\n")
@@ -659,7 +659,7 @@ def test_case_187_the_real_home_asks_its_floor_first_in_the_hook_the_proxies_and
     expected = profiles.join(compile_profile(release, "bash"), compile_profile(floor, "bash"))
     assert agent_home.running_profile(home_dir, "bash") == expected
     assert expected != compile_profile(release, "bash") and "/" in expected.ro_mounts
-    record = state_record.read(point.pep.record("beat"), point.key.public_raw)
+    record = state_record.read(enforcement_point.pep.record("beat"), enforcement_point.key.public_raw)
     assert record.install.answers == 3 and record.install.overrides == 3
 
 
@@ -676,14 +676,14 @@ def test_case_346_an_agent_home_with_no_ceiling_asks_no_floor_and_reads_no_fallb
     monkeypatch.setattr(commands.sys, "platform", "linux")
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: _dist.NOW)
     home_dir = commands.config_dir()
-    point = HomePep(home_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
+    enforcement_point = HomePep(home_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
     floor = _floor_core('-> allow: when tool == "read_file" and path_scope == "workspace"')
     hosts = canon.canon2_bytes(["floor.example.com"])
-    sent = point.send(point.install_set("install.floor", {"policy.core": floor, "egress.hosts": hosts}, 1, widens=True))
-    assert sent[-1].event == "install-widened" and point.pep.bounds_missing() == "dist:bounds-missing"
+    sent = enforcement_point.send(enforcement_point.install_set("install.floor", {"policy.core": floor, "egress.hosts": hosts}, 1, widens=True))
+    assert sent[-1].event == "install-widened" and enforcement_point.pep.bounds_missing() == "dist:bounds-missing"
     with monkeypatch.context() as patched:                       # a fallback held from before the rule
-        patched.setattr(type(point.pep), "_ceiling_bound", lambda self: True)
-        held = point.send(point.install_set("install.fallback", {"policy.core": NO_READS, "egress.hosts": hosts}, 1,
+        patched.setattr(type(enforcement_point.pep), "_ceiling_bound", lambda self: True)
+        held = enforcement_point.send(enforcement_point.install_set("install.fallback", {"policy.core": NO_READS, "egress.hosts": hosts}, 1,
                                             widens=True))
     assert held[-1].event == "install-widened"
     reading = {"tool": "read_file", "path_scope": "workspace", "command_class": "none", "git_op": "none",
@@ -704,7 +704,7 @@ def test_case_346_an_agent_home_with_no_ceiling_asks_no_floor_and_reads_no_fallb
         pep_mod.read_committed_release(str(home_dir), "agent", _dist.NOW)
     answer = commands.hook(json.dumps(data).encode(), environ)
     assert answer["hookSpecificOutput"]["permissionDecision"] != "allow", answer
-    assert _ceiling(point)[-1].event == "install-applied"
+    assert _ceiling(enforcement_point)[-1].event == "install-applied"
     asked = agent_home.ask_floor(home_dir, {"reading": reading})
     assert asked is not None and (asked["decision"], asked["basis"]) == ("allow", "floor")
     assert agent_home.floor_hosts(home_dir) == ("floor.example.com",) and agent_home.floor_image(home_dir) == floor
@@ -723,14 +723,14 @@ def _floor_home(tmp_path, monkeypatch, floor_rule='-> allow: when tool == "read_
     monkeypatch.setattr(commands.sys, "platform", "linux")
     monkeypatch.setattr(agent_home.onion_home, "clock", lambda: _dist.NOW)
     home_dir = commands.config_dir()
-    point = HomePep(home_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
-    assert _ceiling(point)[-1].event == "install-applied"
+    enforcement_point = HomePep(home_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
+    assert _ceiling(enforcement_point)[-1].event == "install-applied"
     floor = _floor_core(floor_rule)
     hosts = canon.canon2_bytes(["floor.example.com"])
-    sent = point.send(point.install_set("install.floor", {"policy.core": floor, "egress.hosts": hosts}, 1, widens=True,
+    sent = enforcement_point.send(enforcement_point.install_set("install.floor", {"policy.core": floor, "egress.hosts": hosts}, 1, widens=True,
                                         **seal_args))
     assert sent[-1].event == "install-widened", sent[-1]
-    assert point.release(NO_READS, 1)[-1].event == "committed"
+    assert enforcement_point.release(NO_READS, 1)[-1].event == "committed"
     project = tmp_path / "project"
     project.mkdir()
     (project / "a.txt").write_text("x\n")
@@ -893,7 +893,7 @@ def _floor_receipt_digest(home_dir, index):
 
 
 def test_the_classifier_names_the_one_zone_a_change_reaches(tmp_path):
-    """AF1: `zone_name` is the one protected name a change reaches, empty when it reaches none or the point cannot
+    """AF1: `zone_name` is the one protected name a change reaches, empty when it reaches none or the information point cannot
     say which, and a change that reaches two names reads `zone_reach` `unknown`, so no floor rule overrides it."""
     from prismpath.agent import classifier
 
@@ -910,8 +910,8 @@ def test_the_classifier_names_the_one_zone_a_change_reaches(tmp_path):
             found = self.names.get(os.path.basename(raw))
             return ("protected", frozenset(found)) if found is not None else ("none", frozenset())
     (tmp_path / "a.py").write_text("x\n")
-    point = Named({"a.py": {"pkg.secure.check"}, "b.py": {"pkg.secure.check", "pkg.pay"}, "c.py": set()})
-    config = classifier.Config.for_workspace(str(tmp_path), zones=point)
+    enforcement_point = Named({"a.py": {"pkg.secure.check"}, "b.py": {"pkg.secure.check", "pkg.pay"}, "c.py": set()})
+    config = classifier.Config.for_workspace(str(tmp_path), zones=enforcement_point)
 
     def of(name):
         call = {"tool": "write_file", "args": {"path": name, "content": "y"}}

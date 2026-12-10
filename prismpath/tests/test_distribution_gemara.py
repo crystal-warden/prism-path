@@ -61,8 +61,8 @@ def _build_real_run(
     pol = agent_policy.Policy(image)
     runs_root = tmp_path / "runs"
     run = Run.open(runs_root, session, image)
-    for call, zone_point, tool_use_id, hook_event in calls:
-        cfg = classifier.Config.for_workspace(workspace, zones=zone_point)
+    for call, zone_information_point, tool_use_id, hook_event in calls:
+        cfg = classifier.Config.for_workspace(workspace, zones=zone_information_point)
         reading = classifier.classify(call, cfg)
         raw_reading = pol.reading_bytes(reading)
         decision = pol.decide(raw_reading)
@@ -632,7 +632,7 @@ def test_a_floor_receipt_never_gains_a_zone_reach_it_does_not_carry(tmp_path: Pa
 
 
 def test_the_exporters_file_change_test_is_the_classifiers(tmp_path: Path):
-    # the classifier asks its zone point about a call exactly when the exporter says the call changes files
+    # the classifier asks its zone information point about a call exactly when the exporter says the call changes files
     ws = tmp_path / "ws-corpus"
     ws.mkdir()
     cfg = classifier.Config.for_workspace(ws, zones=zones.fixed("protected"))

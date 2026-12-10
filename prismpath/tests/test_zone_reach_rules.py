@@ -6,7 +6,7 @@ edit of the zone reach table review's fixtures that makes protected code run, or
 objects.
 
 The fixture cases run the Claude Code hook's own function (`claude_code.evaluate`) under `agent_default` with the agent
-kind's Context Cloud point over the stand-in `contextcloud` of prismpath/tests/test_zones.py, with the index rows read
+kind's Context Cloud information point over the stand-in `contextcloud` of prismpath/tests/test_zones.py, with the index rows read
 from the fixture's text (prismpath/tests/test_zone_reach_allowlist.py `_index`). The stand-in answers `certain` forward
 for a function whose body calls protected `verify` and `no` for the rest. The reverse fixtures, and the forward walk
 through implicitly run functions, are Context Cloud's, tested in context-cloud tests/test_reaches_implicit.py."""
@@ -365,8 +365,8 @@ def test_an_edit_of_the_table_review_reads_protected_or_unknown(world, default, 
     files = REPOS[repo][0]
     _index(world, files)
     protected = ("app.auth.verify",) if repo == "NEG" else PROTECTED
-    result, point = _edit(world, rel, old, new, default, protected)
-    _held(result, point, label)
+    result, information_point = _edit(world, rel, old, new, default, protected)
+    _held(result, information_point, label)
 
 
 @pytest.mark.parametrize("repo,rel,old,new", [
@@ -376,18 +376,18 @@ def test_an_edit_of_the_table_review_reads_protected_or_unknown(world, default, 
 ])
 def test_the_harmless_controls_still_read_none(world, default, repo, rel, old, new):
     _index(world, REPOS[repo][0])
-    result, point = _edit(world, rel, old, new, default, PROTECTED)
-    assert belief(point.stats, result.reading["zone_reach"]) == "none", result.zone_unknown
-    assert point.stats["questions"] >= 1
+    result, information_point = _edit(world, rel, old, new, default, PROTECTED)
+    assert belief(information_point.stats, result.reading["zone_reach"]) == "none", result.zone_unknown
+    assert information_point.stats["questions"] >= 1
 
 
 def test_the_journal_line_of_an_edit_records_how_many_questions_were_asked(world, default):
     _index(world, A)
-    result, point = _edit(world, "app/wa.py", P, "def plain(token):\n    return 'x'", default, PROTECTED)
-    assert result.decision.kind == "escalate" and belief(point.stats, result.reading["zone_reach"]) == "none"
-    # the questions are counted on the point; the journal line carries them for a `none` only, and Context Cloud's
+    result, information_point = _edit(world, "app/wa.py", P, "def plain(token):\n    return 'x'", default, PROTECTED)
+    assert result.decision.kind == "escalate" and belief(information_point.stats, result.reading["zone_reach"]) == "none"
+    # the questions are counted on the information point; the journal line carries them for a `none` only, and Context Cloud's
     # general `none` reads `unknown`, whose reasons the line carries instead
-    assert point.stats["questions"] >= 1 and result.zone_questions is None
+    assert information_point.stats["questions"] >= 1 and result.zone_questions is None
     assert {"reason": "general_none_not_trusted", "name": "app/wa.py", "direction": None} in result.zone_unknown
 
 
@@ -459,27 +459,27 @@ def test_a_tree_differs_in_any_constant_and_in_the_source_encoding(old, new):
 
 @pytest.mark.parametrize("label,old,new,reach", [(c[0], c[1], c[2], "none") for c in SAME_TREE] + CHANGED_TREE,
                          ids=[c[0] for c in SAME_TREE + CHANGED_TREE])
-def test_through_the_point_an_unchanged_tree_asks_nothing_and_no_general_none_allows(world, default, label, old, new,
+def test_through_the_information_point_an_unchanged_tree_asks_nothing_and_no_general_none_allows(world, default, label, old, new,
                                                                                     reach):
     """An unchanged tree asks Context Cloud nothing, and a changed one asks. Neither is an identical source, so a
     general `none` reads `unknown` (`general_none_not_trusted`) and is not allowed: a program can read its own line
     numbers and text (the review of the unchanged program rule)."""
     files = {**A, "app/wa.py": A["app/wa.py"].replace(PLAIN, old + "\n")}
     _index(world, files)
-    result, point = _edit(world, "app/wa.py", old, new, default, PROTECTED)
-    assert belief(point.stats, result.reading["zone_reach"]) == reach, (label, result.zone_unknown)
+    result, information_point = _edit(world, "app/wa.py", old, new, default, PROTECTED)
+    assert belief(information_point.stats, result.reading["zone_reach"]) == reach, (label, result.zone_unknown)
     assert result.decision.kind != "allow", label
     if (label, old, new) in SAME_TREE:
-        assert point.stats["questions"] == 0, label
+        assert information_point.stats["questions"] == 0, label
     elif reach == "none":
-        assert point.stats["questions"] >= 1, label
+        assert information_point.stats["questions"] >= 1, label
     else:
         assert result.zone_unknown, label
 
 
 def test_an_unparsable_edit_still_reads_unknown(world, default):
     _index(world, A)
-    result, point = _edit(world, "app/wa.py", P, "def plain(token):\n    return (token", default, PROTECTED)
+    result, information_point = _edit(world, "app/wa.py", P, "def plain(token):\n    return (token", default, PROTECTED)
     assert result.reading["zone_reach"] == "unknown"
     assert {e["reason"] for e in result.zone_unknown} == {"unparsable"}
 
@@ -643,7 +643,7 @@ ALONE = [
 def test_each_rule_alone_gives_its_reading(world, default, repo, label, reach, reason):
     _repo, rel, _label, old, new = (repo, *_case(repo, label))
     _index(world, REPOS[repo][0])
-    result, point = _edit(world, rel, old, new, default, PROTECTED)
+    result, information_point = _edit(world, rel, old, new, default, PROTECTED)
     assert result.reading["zone_reach"] == reach, result.zone_unknown
     if reason:
         assert reason in {e["reason"] for e in result.zone_unknown}, result.zone_unknown
@@ -660,7 +660,7 @@ def test_a_call_on_self_its_class_does_not_define_reads_unknown_despite_a_namesa
     """`self.helper()` where no class of Svc's chain defines helper: an instance attribute may hold any function, and
     the namesake app.util.helper is not what runs."""
     _index(world, OWN)
-    result, point = _edit(world, "app/ws.py", "        return token", "        return self.helper()", default, PROTECTED)
+    result, information_point = _edit(world, "app/ws.py", "        return token", "        return self.helper()", default, PROTECTED)
     assert result.reading["zone_reach"] == "unknown"
     assert {"reason": "unresolved_attribute_call", "name": "own.helper", "direction": None} in result.zone_unknown
 

@@ -968,6 +968,7 @@ prismpath/tests/test_guard_ledger.py
 prismpath/tests/test_guard_semantic.py
 prismpath/tests/test_hermes_swarm.py
 prismpath/tests/test_host_trace_corpus.py
+prismpath/tests/test_hotswap_audit_reasons.py
 prismpath/tests/test_import_layers.py
 prismpath/tests/test_information_facts.py
 prismpath/tests/test_information_port.py
@@ -1041,6 +1042,7 @@ prismpath/tests/test_queue.py
 prismpath/tests/test_queue_event.py
 prismpath/tests/test_reach_conformance.py
 prismpath/tests/test_read_only_runs.py
+prismpath/tests/test_reading_fields.py
 prismpath/tests/test_receipt_vectors.py
 prismpath/tests/test_refactor_golden.py
 prismpath/tests/test_regulatory_mapping.py
@@ -1103,6 +1105,7 @@ tools/end_to_end.py
 tools/facet_across_policies.py
 tools/facet_model_tools.py
 tools/fixture_sync.py
+tools/gen_reading_fields.py
 tools/provenance.py
 tools/release_eligibility.py
 tools/release_policy.md

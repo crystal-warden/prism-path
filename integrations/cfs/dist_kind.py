@@ -45,10 +45,10 @@ def check_cfs_table(envelope, body: bytes, _pep) -> Optional[str]:
     return None
 
 
-def compile_checks(image: bytes, values, points=()) -> list:
+def compile_checks(image: bytes, values, information_points=()) -> list:
     """`prismpath policy compile --target cfs`: the table generator's own checks on the image (integrations/cfs/target.py)."""
     from integrations.cfs import target
-    return target.compile_checks(image, values, points)
+    return target.compile_checks(image, values, information_points)
 
 
 def compare_cfs_tables(active: bytes, staged: bytes) -> str:

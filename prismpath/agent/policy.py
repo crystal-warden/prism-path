@@ -331,18 +331,18 @@ class Policy(decision.Policy):
     classifier produces, and the session defaults (`session_state.RESTRICTIVE`, given to a reading that lacks the
     session fields when the policy reads the session's history)."""
 
-    def __init__(self, image: bytes, points=()):
+    def __init__(self, image: bytes, information_points=()):
         """`points` are the names of the information points the policy is built with (`profile.agent_domain`); none for
         a policy that reads the classifier's fields only."""
-        super().__init__(image, agent_domain(points))
+        super().__init__(image, agent_domain(information_points))
         from prismpath.information import catalog
         unbound = sorted(n for n, e in catalog.evidence_fields().items()
-                         if n in self.doc["fields"] and e.point not in tuple(points))
+                         if n in self.doc["fields"] and e.information_point not in tuple(information_points))
         if unbound:
             raise decision.OutsideDomain(f"policy:out-of-domain: the policy reads {unbound[0]}, which only the "
-                                         f"information point {catalog.evidence_fields()[unbound[0]].point} supplies, "
+                                         f"information point {catalog.evidence_fields()[unbound[0]].information_point} supplies, "
                                          f"and that point is not bound")
 
     @classmethod
-    def load(cls, path: Path = POLICY_PATH, points=()) -> "Policy":
-        return cls(Path(path).read_bytes(), points)
+    def load(cls, path: Path = POLICY_PATH, information_points=()) -> "Policy":
+        return cls(Path(path).read_bytes(), information_points)

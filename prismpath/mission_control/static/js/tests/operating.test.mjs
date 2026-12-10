@@ -92,9 +92,9 @@ test("the policy host shows what the deployment runs, its image check, signing a
   assert.ok(markup.includes("overlay of cdcdcdcdcdcdcdcd"));
   assert.ok(markup.includes("console: swaps.log verifies ✓") && markup.includes("signed-unpinned"));
   assert.ok(markup.includes("host&lt;b&gt;") && markup.indexOf("version 3</span>") < markup.lastIndexOf("version 2"));
-  const broken = text(renderPolicyHost({ ...report, image_ok: false, reason: "image:digest-mismatch", unsigned: true,
+  const broken = text(renderPolicyHost({ ...report, image_ok: false, reason: "image-file:digest-mismatch", unsigned: true,
                                           pending: true, log: { present: false }, signing: undefined, history: [] }));
-  assert.ok(broken.includes("console: the image does not match ✗") && broken.includes("image:digest-mismatch"));
+  assert.ok(broken.includes("console: the image does not match ✗") && broken.includes("image-file:digest-mismatch"));
   assert.ok(broken.includes("unsigned") && broken.includes("a swap is pending") && broken.includes("no swaps.log"));
   assert.ok(text(renderPolicyHost({ state_dir: "x", active: null, reason: "record:missing", log: { present: false } }))
     .includes("no active policy (record:missing)"));

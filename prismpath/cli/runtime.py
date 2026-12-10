@@ -87,9 +87,9 @@ def _require_runnable(graph, path: str) -> None:
     if graph.start not in graph.nodes:
         problems.append(f"start node {graph.start!r} is not defined")
     for name, node_obj in graph.nodes.items():
-        for target, _condition in node_obj.edges:
-            if target not in graph.nodes:
-                problems.append(f"[{name}] edge -> {target!r} points at an undefined node")
+        for edge_node, _condition in node_obj.edges:
+            if edge_node not in graph.nodes:
+                problems.append(f"[{name}] edge -> {edge_node!r} points at an undefined node")
     if problems:
         more = f" (and {len(problems) - 1} more)" if len(problems) > 1 else ""
         raise CliError(f"{path} cannot run: {problems[0]}{more}; see `prismpath validate {path}`")
