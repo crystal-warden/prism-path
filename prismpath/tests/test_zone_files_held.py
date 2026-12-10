@@ -31,6 +31,7 @@ pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
 from prismpath.agent import commands, landlock, launcher, sandbox_hook, zone_hold, zones  # noqa: E402
+from prismpath.information import fixed as fixed_points
 from prismpath.agent.profile import STRICTEST  # noqa: E402
 from prismpath.kernel import causes  # noqa: E402
 from prismpath.ledgers.run_store import Extras, receipt_kind  # noqa: E402
@@ -138,11 +139,11 @@ class Zoned:
         return answer, done
 
     def run(self, session: str = "zh1"):
-        from prismpath.agent import run as run_module
+        from prismpath.ledgers import run_store as run_module
         return run_module.RunStore(self.agent / commands.RUNS_DIR).get(session)
 
     def run_sessions(self):
-        from prismpath.agent import run as run_module
+        from prismpath.ledgers import run_store as run_module
         return run_module.RunStore(self.agent / commands.RUNS_DIR).sessions()
 
     def journal(self, session: str = "zh1"):
@@ -203,8 +204,8 @@ def test_a_zone_information_point_that_cannot_be_trusted_names_no_file_and_says_
     os.link(zoned.index, zoned.root / "index" / "other.sqlite")         # the index has a second name now
     files, why = zoned.zone_information_point().protected_files()
     assert files is None and "one link" in why
-    assert zones.NO_ZONES.protected_files() == (frozenset(), "")
-    assert zones.unusable("no index").protected_files() == (None, "no index")
+    assert fixed_points.NO_ZONES.protected_files() == (frozenset(), "")
+    assert fixed_points.unusable("no index").protected_files() == (None, "no index")
 
 
 def test_a_directory_whose_every_entry_is_protected_is_held_as_one_directory(zoned):
@@ -406,7 +407,7 @@ def test_six_an_approved_edit_still_lands_and_the_file_then_reads_unknown(zoned)
     path.write_text(AUTH.replace("== \"secret\"", "or True"))
     assert "or True" in path.read_text()
     zone_information_point = zoned.zone_information_point()
-    from prismpath.agent import classifier
+    from prismpath.reading import classifier
     config = classifier.Config.for_workspace(str(zoned.ws), zones=zone_information_point)
     assert zone_information_point.reach("pkg/auth.py", config) == "unknown"              # the index holds the old version now
     assert "pkg/auth.py" in zone_information_point.protected_files()[0]                    # and the next shell command still holds it
@@ -670,7 +671,7 @@ def _floor_hook(env, ws, command, session):
 
 @needs_bwrap
 def test_a_floor_allowed_shell_command_holds_the_protected_files_and_records_the_hold(tmp_path, monkeypatch):
-    from prismpath.agent.run import RunStore
+    from prismpath.ledgers.run_store import RunStore
     home_dir, ws, root, env = _floor_zoned(tmp_path, monkeypatch)
     try:
         # the floor answers only a call whose zone_reach is none, so the call is a read; the runner line it is rewritten
@@ -692,7 +693,7 @@ def test_a_floor_allowed_shell_command_holds_the_protected_files_and_records_the
 
 
 def test_a_floor_home_asks_a_linked_call_with_cause_175_on_the_release_s_receipt(tmp_path, monkeypatch):
-    from prismpath.agent.run import RunStore
+    from prismpath.ledgers.run_store import RunStore
     home_dir, ws, root, env = _floor_zoned(tmp_path, monkeypatch)
     try:
         os.link(ws / "pkg" / "auth.py", ws / "pkg" / "alias.py")

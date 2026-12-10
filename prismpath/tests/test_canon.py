@@ -59,11 +59,9 @@ def test_safe_name():
     assert canon.safe_name("a/b c") == "a_b_c" and canon.safe_name("") == "flow"
 
 
-def test_old_names_still_resolve():
-    import warnings
-    with warnings.catch_warnings():                       # the aliases warn on purpose; this test is about identity
-        warnings.simplefilter("ignore", DeprecationWarning)
-        from prismpath import checkpoint, ledger, policy_pack, context_ledger
+def test_the_ledgers_and_the_pack_verifier_use_the_one_set_of_helpers():
+    from prismpath.hotswap import policy_pack
+    from prismpath.ledgers import checkpoint, context_ledger, ledger
     assert checkpoint._atomic_write is canon.atomic_write
     assert ledger._safe is canon.safe_name
     assert policy_pack.sha256_hex is canon.sha256_hex

@@ -8,7 +8,7 @@ a narrower grammar where needed (what it does not read is `unknown`, which `agen
 
 The core decides one reading against one signed policy, and what is proved about the decision is proved about
 the reading it is given. Whether the reading says truthfully what a call would do is the classifier's job
-(`prismpath/agent/classifier.py`) and, for Claude Code and MCP, the mapping's job (`claude_code.py`,
+(`prismpath/reading/classifier.py`) and, for Claude Code and MCP, the mapping's job (`claude_code.py`,
 `mcp_map.py`). A call read as `read_only` when it deletes files would be allowed by a correct core. Until this
 branch the classifier stood on its own unit tests. It now has the core's status for the part of its work that
 is a function of text: a Lean definition, theorems about it, and the Python held to the definition by a
@@ -311,7 +311,7 @@ Every other field is read off one call. A policy that defines `session_protected
 `session_shell_runs` (`none`, `few`, `many`) is decided on a reading that also carries what the session already did, so a
 decision can depend on it without the core knowing: the core stays a pure function of (policy, reading), and the oracle,
 the differential and the receipts see a reading like any other. The classifier does not produce the fields and its
-version does not change. The decider (`prismpath/agent/session_state.py`) adds both fields, from the session's own
+version does not change. The decider (`prismpath/reading/session_state.py`) adds both fields, from the session's own
 journal, only for a policy that defines either, so every other policy decides on the readings it always did.
 
 - **Where the state comes from.** Only the receipts the decider appended, each checked against its reading and the policy

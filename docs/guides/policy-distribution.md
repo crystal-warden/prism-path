@@ -318,13 +318,16 @@ does not keep an allowed call from Clear, since Gemara holds a Clear action to c
 Passed only when the journal line records how many questions the zone information point put to Context Cloud. A floor receipt
 names the zone its rule matched and carries no `zone_reach`, so the export carries the zone's name and never adds a
 `zone_reach` value. The limit the zone information point has stays in the export too. A local git command that rewrites files,
-such as `git stash pop`, is not a call the zone information point is asked about, so it has no zone assessment.
+such as `git stash pop`, counts as a call that changes files, so when its reading carries zone fields it gets a zone
+assessment the way a write does.
 
 An escalation is Undetermined when a person may still answer it and no answer is recorded, which is the case at the
-agent's hook. The gateway and the MCP proxy ask no person. Each answers an escalated request by refusing to forward
-it, so an escalation decided there is exported as Enforced with a message that says where it was held. The export
-knows the point from the journal line, where a gateway line carries the digest of its route table and an MCP proxy
-line names the proxy. Those marks sit beside the receipt and are covered by the journal's hash in the signed manifest.
+agent's hook. The gateway, the MCP proxy and the egress gate ask no person. Each answers an escalated request by
+refusing to forward it, so an escalation decided there is exported as a refusal, a Failed assessment with an Enforced
+action that cites it and a message that says where it was held. The export knows the point from the journal line, where
+a gateway line carries the digest of its route table, an egress gate line carries the digest of its allowed host list
+and an MCP proxy line names the proxy. Those marks sit beside the receipt and are covered by the journal's hash in the
+signed manifest.
 
 Every evidence item is carried inline. A receipt's evidence is the receipt itself, and its description gives the
 SHA-256 of the receipt's canonical bytes, which is the leaf the run's signed Merkle root covers. Gemara reads a

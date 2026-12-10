@@ -12,7 +12,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from prismpath.agent import classifier, mcp_map  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
+from prismpath.reading import mcp_map  # noqa: E402
 from prismpath.agent.policy import STARTERS, Policy, net_gap, starter_path  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
 

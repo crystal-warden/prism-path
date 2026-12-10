@@ -24,7 +24,7 @@ KEY = os.environ.get("GEMMA_KEY", "x")
 
 def routing_prompt(instruction: str, outcome: str, edges) -> str:
     """The one routing prompt every LLM-consulting baseline uses — identical to
-    prismpath.router.LLMRouter's, so LLM-router / LangGraph / CrewAI / prismpath-on-doubt all ask the
+    prismpath.routing.router.LLMRouter's, so LLM-router / LangGraph / CrewAI / prismpath-on-doubt all ask the
     model the exact same question and only the *strategy* around it differs."""
     opts = "\n".join(f"{i + 1}. {cond}" for i, (_, cond) in enumerate(edges))
     return (

@@ -12,7 +12,7 @@ This reads OUR index directly (sidesteps pipeline/doc_rag's flat-meta format).
 BEST-EFFORT by design: if sentence-transformers / turbovec / the index are unavailable, `retrieve`
 returns [] (warns once) so a sprint launched without the RAG deps installed simply runs RAG-off.
 
-  EMBED_DEVICE=cpu SPRINT_RAG_INDEX=<your-index>.tvim python prismpath/retriever.py "export a typed port"
+  EMBED_DEVICE=cpu SPRINT_RAG_INDEX=<your-index>.tvim python prismpath/orchestration/retriever.py "export a typed port"
 """
 import json
 import os

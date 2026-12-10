@@ -20,8 +20,9 @@ pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
 from prismpath.agent import commands  # noqa: E402
-from prismpath.agent.run import RunStore  # noqa: E402
-from prismpath.gateway import cli as gcli, proxy, reading as rd  # noqa: E402
+from prismpath.ledgers.run_store import RunStore  # noqa: E402
+from prismpath.gateway import cli as gcli, proxy  # noqa: E402
+from prismpath.reading import http_request as rd  # noqa: E402
 from prismpath.kernel import causes, policy_source  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -431,7 +431,7 @@ def test_workspace_rules_with_no_hole_is_one_rule_and_with_a_hole_never_grants_t
 
 
 def test_the_control_paths_come_from_one_list_the_launcher_and_the_per_call_sandbox_share(tmp_path):
-    from prismpath.agent import controls
+    from prismpath.reading import controls
     (tmp_path / ".git").mkdir()
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "agents.md").write_text("x")           # the classifier folds case
@@ -540,7 +540,8 @@ def test_the_syscall_numbers_match_the_kernel_headers_where_the_headers_are_inst
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import commands, launcher, run as run_module  # noqa: E402
+from prismpath.agent import commands, launcher  # noqa: E402
+from prismpath.ledgers import run_store as run_module  # noqa: E402
 from prismpath.tests import test_agent_cli as cli_tests  # noqa: E402
 from prismpath.tests.test_agent_decider import world, _no_real_config_dir  # noqa: E402,F401
 from prismpath.tests.test_agent_launcher import needs_socat  # noqa: E402
@@ -639,7 +640,7 @@ def test_with_no_working_backend_every_shell_command_is_denied_with_cause_129(ne
 
 
 def test_an_observation_that_names_another_backend_than_the_receipt_is_refused(tmp_path):
-    from prismpath.agent.run import Run, RunError
+    from prismpath.ledgers.run_store import Run, RunError
     entry = {"receipt": {"image_sha256": "a" * 64}, "sandbox": {"profile_sha256": "b" * 64, "backend": "landlock"}}
     Run._check_binding(entry, "a" * 64, "b" * 64, {"backend": "landlock"})
     Run._check_binding(entry, "a" * 64, "b" * 64, {})

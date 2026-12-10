@@ -29,7 +29,8 @@ from prismpath.distribution import envelope as env, kinds, trust as trust_module
 from prismpath.agent import dist_kind as agent_home  # noqa: E402
 from prismpath.distribution.adapters import CANNOT_DECIDE, LARGER, NOT_LARGER  # noqa: E402
 from prismpath.distribution.verify import PepView, verify  # noqa: E402
-from prismpath.gateway import cli as gcli, identity, proxy, reading as rd  # noqa: E402
+from prismpath.gateway import cli as gcli, identity, proxy  # noqa: E402
+from prismpath.reading import http_request as rd  # noqa: E402
 from prismpath.kernel import canon2, policy_source  # noqa: E402
 from prismpath.tests import _dist  # noqa: E402
 from prismpath.tests._dist import NOW, STREAM, seal  # noqa: E402

@@ -67,7 +67,7 @@ Adopted byte for byte. Each crate carries the files its tests read as byte ident
 | `prismpath/portable/conformance/canon2.json` | `d7586e08b0553c6c43c96ce4ceb28f848220b5847c11514b914c5c19347120f9` |
 | `prismpath/portable/conformance/causes.json` | `1990da71e46e640d54b686111081202b124366492b6efebf9b28fc0eab316367` |
 | `prismpath/portable/conformance/contract.json` | `4870c09d492e8b284c295f711b069b336b524e9397e7cb8a97609a25a3aabf7c` |
-| `prismpath/portable/conformance/host_trace.json` | `b8b2e544933b8686b82208ae4055463b01a9870c17512595d6b99a6d00d07923` |
+| `prismpath/portable/conformance/host_trace.json` | `53625303ef67ee43ef399fde53342da9045a17fd6d60f21a2081e535f1e20915` |
 | `prismpath/portable/conformance/parse_limits.json` | `d8ab4b07445cb0feb0babdfdaf3ad76fefd4873f8a4e2d09b5aeeee51ac16bf2` |
 | `prismpath/portable/conformance/receipts.json` | `d7046902c0c51ebaae9244ec729532179a0c7a95374310bea49e0b8d42610203` |
 | `prismpath/telemetry/conformance/boundary.json` | `00d4ec70d1f49b7fbe0d985f51d325fdeea60c52a5e8b9ff39f4cc29fa3062c4` |
@@ -105,7 +105,7 @@ when one is built, which the product does not carry. canon/1 is retired in resea
 `prismpath/portable/gen_host_trace_fixtures.py` runs the Python `PolicyHost` and `AuditLog` over 65
 operation lists under a counter clock and records every result, audit event, leaf, Merkle root and
 state directory file; `prismpath/tests/test_host_trace_corpus.py` regenerates it, and
-`prismpath-hotswap-rs/tests/test_host_trace.rs` replays it byte for byte. The crash injection test
+`prismpath-hotswap-rs/tests/test_host_trace.rs` replays it byte for byte. Version 0.2.0 regenerated this corpus without the refusal version member of the older form audit event. The crash injection test
 (`test_host_crash.rs`, a stop or a kill before each step of a swap and of a rollback) and the cross language host test (`test_host_cross_language.rs`) read the same packs.
 
 `prismpath/portable/conformance/receipts.json` holds 251 cases for the receipt and flow authority verifiers: the Merkle tree, audit trails with their root statements, receipt bundles, flow manifests, the version floor and the instance and authority key separation. `prismpath/portable/gen_receipt_fixtures.py` writes it from the Python reference with fixed keys and clocks, so regeneration is byte identical; `prismpath/tests/test_receipt_vectors.py` regenerates it and replays every case through `prismpath.ledgers.root_statement` and `prismpath.hotswap.flow_authority`, and `prismpath-hotswap-rs/tests/test_receipt_verify.rs` replays it through the crate's verifiers (`root_statement`, `merkle`, `flow_authority`) and requires every verdict to match, with `test_receipt_edges.rs` pinning the places the crate is stricter (the README lists them). The Rust side verifies and never signs.

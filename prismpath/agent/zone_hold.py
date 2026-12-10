@@ -91,8 +91,8 @@ NOT_DECLARED = HoldPlan("none")
 def plan(zone_information_point: Any, workspace: str) -> HoldPlan:
     """The hold for one shell command in `workspace`, from the zone information point the hook read the call with
     (None when no zone information point was built, which is not known)."""
-    from prismpath.agent import zones
-    if zone_information_point is zones.NO_ZONES:
+    from prismpath.information import fixed as fixed_points
+    if zone_information_point is fixed_points.NO_ZONES:
         return NOT_DECLARED
     reader = getattr(zone_information_point, "protected_files", None)
     if reader is None:

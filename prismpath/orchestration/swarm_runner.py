@@ -9,7 +9,7 @@ last error) through the EXISTING swarm interface and does NOT rewrite the swarm 
 
   backend="swarm"  -> reuse `pipeline.agent_io.run_task(...)` against the OpenAI-compatible
                       endpoint the swarm/pipeline coders talk to (Atlas :8888 / $LLM_BASE).
-  backend="local"  -> reuse `prismpath.llm_local.generate(...)` (a local 7B/27B), so a run still
+  backend="local"  -> reuse `prismpath.routing.llm_local.generate(...)` (a local 7B/27B), so a run still
                       proceeds when no serving backend is up.
   backend="auto"   -> probe the swarm endpoint; use it if it answers, else fall back to local.
 

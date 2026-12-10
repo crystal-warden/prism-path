@@ -64,7 +64,7 @@ class LockedEmbeddingRouter(EmbeddingRouter):
     instead of embedding them live - so the condition side of every decision is bit-for-bit
     reproducible across machines, installs, and embedder versions. The outcome is still embedded by
     the local embedder (which the lock's fingerprint verifies), and the recorded `margin`/`score`
-    therefore reproduce exactly whenever the embedder matches the lock. See `prismpath.lockfile`."""
+    therefore reproduce exactly whenever the embedder matches the lock. See `prismpath.routing.lockfile`."""
     def __init__(self, conditions: Dict[str, Any]):
         super().__init__()
         self._locked = conditions      # {condition_text: unit-normalized np.ndarray}

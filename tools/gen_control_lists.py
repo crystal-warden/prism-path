@@ -3,7 +3,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Regenerate the lists of the agent's control paths in SPEC.md, the Dictionary and the governed agent guide.
 
-The classifier decides which names are control paths (prismpath/agent/classifier.py), and prismpath/agent/control_list.py
+The classifier decides which names are control paths (prismpath/reading/classifier.py), and prismpath/reading/control_list.py
 turns those constants into prose lists. This tool writes each list between marker comments inside the sentence that
 names it, in the three documents that say the paths in words. The marker comments do not show when a document is
 rendered, and the prose around a list is written by hand and never touched. prismpath/tests/test_control_lists.py fails
@@ -45,7 +45,7 @@ def splice(text, path, name, made):
 
 def build(text, path=""):
     """`text` with every control list written from the classifier's constants. The document must carry all of them."""
-    from prismpath.agent import control_list
+    from prismpath.reading import control_list
     for name, write in control_list.SPANS.items():
         text = splice(text, path, name, write())
     return text

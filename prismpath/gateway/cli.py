@@ -128,7 +128,7 @@ def init(home: Path, policy: Optional[str], out=None) -> int:
     else:
         image = path.read_bytes()
     image = image[:-1] if image.endswith(b"\n") else image
-    from prismpath.gateway import reading
+    from prismpath.reading import http_request
     from prismpath.gateway import target as gateway_target
     problems = gateway_target.check(image)
     if problems:
@@ -136,9 +136,9 @@ def init(home: Path, policy: Optional[str], out=None) -> int:
             message if where is None else f"{'rule ' + str(where + 1) if isinstance(where, int) else where}: {message}"
             for where, message in problems))
     checked = onion_home.policy_of("gateway", image)
-    if not reading.fields_ok(checked.fields):
+    if not http_request.fields_ok(checked.fields):
         raise onion_home.AgentError(f"{path} defines the fields {checked.fields}, not the gateway reading's "
-                                  f"{sorted(reading.FIELDS)}, with or without {' and '.join(reading.OPTIONAL)}")
+                                  f"{sorted(http_request.FIELDS)}, with or without {' and '.join(http_request.OPTIONAL)}")
     onion_home.make_dir(home)
     keys = {role: onion_home.ensure_key(home, role) for role in onion_home.KEY_ROLES}
     for name, data in ((onion_home.POLICY_FILE, image), (onion_home.ATTESTATION_FILE,
@@ -156,7 +156,7 @@ def init(home: Path, policy: Optional[str], out=None) -> int:
 
 def serve(args) -> int:
     from prismpath.gateway.proxy import Gateway, make_server
-    from prismpath.gateway.reading import Routes
+    from prismpath.reading.http_request import Routes
     if not args.upstream:
         raise SystemExit("prismpath gateway: name the service with --upstream URL")
     host, _, port = args.listen.rpartition(":")
@@ -303,8 +303,8 @@ def grant(home: Path, path_classes, method_classes, ttl: int, as_json: bool, out
 
 
 def grants_header() -> str:
-    from prismpath.gateway import reading
-    return reading.GRANT_HEADER
+    from prismpath.reading import http_request
+    return http_request.GRANT_HEADER
 
 
 def revoke(home: Path, grant_id: Optional[str], out=None) -> int:

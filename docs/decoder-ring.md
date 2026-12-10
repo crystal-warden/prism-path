@@ -549,7 +549,7 @@ evaluator); [`docs/SYSTEM_MAP.md`](SYSTEM_MAP.md) is the map by persona.
 
 The package is grouped this way on disk since September 2026 (`prismpath/kernel/`, `routing/`,
 `safety/`, `hotswap/`, `ledgers/`, `workers/`, `orchestration/`, `evals/`, `telemetry/`); every old
-flat name such as `prismpath.engine` still imports and is the same module.
+flat name such as `prismpath.kernel.engine` is gone, and each module is imported from its package.
 
 **Kernel**: [`parser.py`](../prismpath/kernel/parser.py) · [`engine.py`](../prismpath/kernel/engine.py) ·
 [`predicates.py`](../prismpath/kernel/predicates.py) · [`analysis.py`](../prismpath/kernel/analysis.py) ·

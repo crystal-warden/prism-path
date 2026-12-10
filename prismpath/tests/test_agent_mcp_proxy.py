@@ -16,8 +16,10 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import classifier, mcp_map, mcp_proxy, policy as policymod  # noqa: E402
-from prismpath.agent.run import RunStore  # noqa: E402
+from prismpath.agent import mcp_proxy, policy as policymod  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
+from prismpath.reading import mcp_map  # noqa: E402
+from prismpath.ledgers.run_store import RunStore  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 FAKE = Path(__file__).resolve().parent / "fixtures" / "mcp_fake_server.py"

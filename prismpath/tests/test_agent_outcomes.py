@@ -21,7 +21,8 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import commands, hook_client, rules, run as run_module  # noqa: E402
+from prismpath.agent import commands, hook_client, rules  # noqa: E402
+from prismpath.ledgers import run_store as run_module  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]

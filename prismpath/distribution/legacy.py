@@ -10,9 +10,8 @@ keeps its hash.
 
 L3. A reader still accepts an older form where L2 does not refuse it, as one branch on the
 first bytes it reads, and writes a `legacy_form` audit event on every successful read. The event names the form,
-the reader, the SHA-256 of the bytes the older form signed and the key id that signed them, and says from which
-version the form is refused (`refused_from`). `record` appends it to an `AuditLog` a reader holds, and `record_at`
-to the log file of a home that holds no open log, under a lock, since several hook processes may read at once.
+the reader, the SHA-256 of the bytes the older form signed and the key id that signed them. `record` appends it to an `AuditLog` a reader holds, and
+`record_at` to the log file of a home that holds no open log, under a lock, since several hook processes may read at once.
 """
 from __future__ import annotations
 
@@ -23,7 +22,6 @@ from typing import Any, Dict, Iterable, Optional
 
 EVENT = "legacy_form"
 ACTOR = "distribution"
-REFUSED_FROM = "0.4.0"                             # L3: from 0.4.0 every older form is `dist:legacy-refused`
 LOCAL_STREAM = "local"                             # the stream of an envelope its owner seals for its own use
 LOCAL_LIFETIME = 10 * 365 * 24 * 3600              # ten years: an older form never expired
 AUDIT_FILE = "audit.log"                           # a home's own log, beside its keys
@@ -44,7 +42,7 @@ def event(form: str, *, reader: str, sha256: str, key_id: Optional[str]) -> Dict
     """The members of one `legacy_form` event."""
     if form not in FORMS:
         raise ValueError(f"{form!r} is not an older signed form")
-    return {"form": form, "reader": reader, "sha256": sha256, "key_id": key_id, "refused_from": REFUSED_FROM}
+    return {"form": form, "reader": reader, "sha256": sha256, "key_id": key_id}
 
 
 def record(audit, form: str, *, reader: str, sha256: str, key_id: Optional[str]) -> dict:

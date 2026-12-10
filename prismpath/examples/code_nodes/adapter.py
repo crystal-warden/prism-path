@@ -4,7 +4,7 @@
 
 PrismPath governs the routing (the `->` edges in pipeline.md); the code node just returns fields.
 `extract` is a pure function, so it runs via `in_process_runner`; untrusted or effectful code should
-use `prismpath.sandbox.SandboxRunner` instead — the same agent, governed at runtime by the envelope.
+use `prismpath.workers.sandbox.SandboxRunner` instead — the same agent, governed at runtime by the envelope.
 
     python prismpath/examples/code_nodes/adapter.py
 """

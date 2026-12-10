@@ -9,7 +9,9 @@ import pytest
 
 pytest.importorskip("cryptography")
 
-from prismpath.agent import classifier, evidence, policy  # noqa: E402
+from prismpath.agent import policy  # noqa: E402
+from prismpath.reading import classifier  # noqa: E402
+from prismpath.ledgers import evidence  # noqa: E402
 
 
 def test_policy_files_sit_beside_the_package_and_agree():
@@ -22,7 +24,7 @@ def test_policy_files_sit_beside_the_package_and_agree():
 
 
 def test_the_core_modules_need_no_research_path():
-    for name in ("prismpath.agent.classifier", "prismpath.agent.policy", "prismpath.agent.evidence"):
+    for name in ("prismpath.reading.classifier", "prismpath.agent.policy", "prismpath.ledgers.evidence"):
         assert name in sys.modules
     for module in (classifier, policy, evidence):
         assert "sys.path" not in Path(module.__file__).read_text()

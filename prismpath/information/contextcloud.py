@@ -729,7 +729,7 @@ class ContextCloudZones:
     restrictive = {"zone_reach": "unknown", "zone_contract": "unknown", "cc_certainty": "unknown",
                    "cc_engine_agreement": 0, "cc_engine_disagreement": MAX_ENGINES}
     # what each evidence field means and the classifier version it entered the reading at (prismpath.information.catalog);
-    # zone_reach and zone_contract are declared with the classifier's fields (prismpath/agent/fields.py)
+    # zone_reach and zone_contract are declared with the classifier's fields (prismpath/reading/fields.py)
     meanings = {"cc_certainty": "Context Cloud's own answer about the change before the policy's requirements are applied",
                 "cc_engine_agreement": "how many engines other than Context Cloud agree with its answer",
                 "cc_engine_disagreement": "how many engines disagree with Context Cloud's answer"}

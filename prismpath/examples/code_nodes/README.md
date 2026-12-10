@@ -16,14 +16,14 @@ the `->` edges, never inside the code.
 ## The capability envelope
 
 Every code node declares what it may touch: `@code(net=false, fs=none, timeout_s=5, mem_mb=128)`. That
-declaration is *flow data*; statically checkable by any kernel (`prismpath.code_nodes.check_code_nodes`),
+declaration is *flow data*; statically checkable by any kernel (`prismpath.workers.code_nodes.check_code_nodes`),
 exactly like Level M membership. Execution is **fail-closed**: `code_agent` refuses a handler on a node
 that isn't declared `@code`, refuses an invalid envelope, and refuses to run with no runner.
 
 ## Runners
 
 - `in_process_runner`; trusted, pure code (this example). No enforcement.
-- `prismpath.sandbox.SandboxRunner`; untrusted/effectful code: runs the function in a sandbox whose
+- `prismpath.workers.sandbox.SandboxRunner`; untrusted/effectful code: runs the function in a sandbox whose
   profile is derived from the envelope (bwrap). Same agent, governed at runtime.
 
 ## Scope

@@ -64,9 +64,8 @@ refuses with `RunError` rather than run unlocked.
 
 The session fold. The validated-prefix record can also keep the session counts of the lines it covers, so a caller
 that reads a session's history reads only the lines since. What those counts are is the target kind's, not the
-journal's: a run is given its kind's fold (`ports.receipts.SessionFold`, the agent's is `agent.session_state.FOLD`),
-and a run given none keeps no counts, which only means `session_counts` cannot be asked of it. This module moved
-here from `prismpath.agent.run`, which stays importable as the same module object.
+journal's: a run is given its kind's fold (`ports.receipts.SessionFold`, the agent's is `reading.session_state.FOLD`),
+and a run given none keeps no counts, which only means `session_counts` cannot be asked of it.
 """
 from __future__ import annotations
 
@@ -754,7 +753,7 @@ class Run:
         """`(count, entries)`: how many receipts the run holds and every journal line, each validated against its
         reading and the image, read under the lock. A run with no journal and none of the files only a journal leaves
         has none; one that has such a file and no journal is `RunCorrupt`. What a decision that depends on the session's
-        history reads (prismpath/agent/session_state.py)."""
+        history reads (prismpath/reading/session_state.py)."""
         with _locked(self.dir / LOCK):
             if not (self.dir / IMAGE).exists():
                 raise RunError(f"no run for session {self.session}")

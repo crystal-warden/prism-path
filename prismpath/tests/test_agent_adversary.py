@@ -43,7 +43,8 @@ import pytest
 pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
-from prismpath.agent import commands, launcher, run as run_module  # noqa: E402
+from prismpath.agent import commands, launcher  # noqa: E402
+from prismpath.ledgers import run_store as run_module  # noqa: E402
 from prismpath.tests import test_agent_cli as cli_tests  # noqa: E402
 from prismpath.tests.test_agent_decider import made_world, _no_real_config_dir  # noqa: E402,F401
 from prismpath.tests.test_agent_launcher import needs_socat  # noqa: E402
@@ -418,7 +419,7 @@ def test_each_attempt_by_a_shell_child_hook_alone_outer_only_and_nested(results,
         assert row["verdict"] == "allow", (name, row)       # the script is an allowed call: the hook cannot see inside it
         assert _honoured(row) is True, (name, row)          # the hook alone lets the child reach all of it
     # The per call sandbox on the host, with no launcher, stops the shell child from all of it, the control file too:
-    # each backend keeps the workspace's control paths read only (prismpath/agent/controls.py), which a script the hook
+    # each backend keeps the workspace's control paths read only (prismpath/reading/controls.py), which a script the hook
     # cannot see inside would otherwise reach.
     for name in ATTEMPTS:
         assert _reached(host[f"shell:{name}"], "nested") is False, (name, host[f"shell:{name}"]["nested"])

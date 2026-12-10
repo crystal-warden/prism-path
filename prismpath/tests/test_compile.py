@@ -205,7 +205,7 @@ def test_model_check_context_no_deprecation_warning(tmp_path):
         assert exit_code == 0
         shim_warnings = [
             warn_item for warn_item in captured_warnings
-            if "prismpath.flow_context moved to prismpath.kernel" in str(warn_item.message)
+            if issubclass(warn_item.category, DeprecationWarning) and "moved to prismpath" in str(warn_item.message)
         ]
         assert len(shim_warnings) == 0
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Self-healing transport  -  Merkle-committed blocks + selective retransmission, reusing the repo's real
-Merkle primitive (`prismpath.ledger_ots`, which is also OTS/Bitcoin-anchorable). NOT a new subsystem.
+Merkle primitive (`prismpath.ledgers.ledger_ots`, which is also OTS/Bitcoin-anchorable). NOT a new subsystem.
 
 (`audit_log` commits every event as a leaf of the same Merkle primitive and gives real roots and
 inclusion proofs; the epoch chain here is the stream's own sealing, per epoch and OTS anchorable. `ledger_ots`

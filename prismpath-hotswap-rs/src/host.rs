@@ -1084,7 +1084,6 @@ impl PolicyHost {
                     ("reader", json!("policy_host.swap")),
                     ("sha256", json!(to_hash)),
                     ("key_id", verified.get("key_id").cloned().unwrap_or(Value::Null)),
-                    ("refused_from", json!("0.4.0")),
                 ],
             )?;
             let (ok, reasons) = check_envelope(&verified, &image, &self.envelope);

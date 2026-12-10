@@ -1,15 +1,18 @@
 """The agent's control paths are written once, from the classifier's constants, and every prose copy agrees.
 
 The classifier decides which names are control paths. SPEC.md, the Dictionary's control file entry and the governed
-agent guide list them in sentences, and the docstring of prismpath/agent/controls.py lists them again. Each list is
-the one prismpath/agent/control_list.py writes from the constants, so a name added to the classifier changes every
+agent guide list them in sentences, and the docstring of prismpath/reading/controls.py lists them again. Each list is
+the one prismpath/reading/control_list.py writes from the constants, so a name added to the classifier changes every
 document or fails here."""
 import importlib.util
 import re
 
 import pytest
 
-from prismpath.agent import classifier, control_list, controls, fields
+from prismpath.reading import classifier
+from prismpath.reading import control_list
+from prismpath.reading import controls
+from prismpath.reading import fields
 from prismpath.tests._repo import REPO_ROOT, repo_file
 
 TOOL = REPO_ROOT / "tools" / "gen_control_lists.py"

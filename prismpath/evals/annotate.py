@@ -8,7 +8,7 @@ Output is benchmark-shaped (`{flow, node, outcome, label, stratum}`) so two anno
 `prismpath kappa` directly and the adjudicated gold is a drop-in `reproduce.py` dataset.
 
 Resumable (skips cases already in the output file) and I/O-injectable (input_fn/print_fn) so the loop
-is unit-testable without a TTY. See `prismpath.kappa` for the agreement math.
+is unit-testable without a TTY. See `prismpath.evals.kappa` for the agreement math.
 """
 from __future__ import annotations
 

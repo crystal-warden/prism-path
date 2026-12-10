@@ -3,7 +3,7 @@
 A single flow (`alert_router.md`) that mixes both worker kinds and runs entirely on the box:
 
 - **`parse`, `decide`**: `@code` nodes, executed in the **bwrap sandbox**
-  (`prismpath.sandbox.SandboxRunner`), each under its declared `@code(net=false, fs=none, …)` envelope.
+  (`prismpath.workers.sandbox.SandboxRunner`), each under its declared `@code(net=false, fs=none, …)` envelope.
 - **`triage`**: a Markdown node, executed by a **local served Gemma** endpoint (`chat_agent`).
 
 The discipline the example demonstrates: **PrismPath governs the routing; Gemma advises** (the `urgent`
