@@ -142,7 +142,9 @@ def _seal_floor_receipts(home: Path) -> None:
     from prismpath.ledgers import root_statement
     key = Path(home) / "instance.key"
     if key.is_file():
-        agent_home.floor_receipts(home).seal(root_statement.InstanceKey.load(str(key)))
+        held, _installed = onion_home.held_floor(home)
+        agent_home.floor_receipts(home).seal(root_statement.InstanceKey.load(str(key)),
+                                             held.policy_sha256 if held is not None else None)
 
 
 def floor_session(session: str) -> str:
