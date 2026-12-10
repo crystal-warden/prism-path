@@ -806,6 +806,13 @@ Normatively, as follows.
     of project code. A name of a project module the index does not hold. A text that spells a dotted name of the index.
     A `no` whose digest of every indexed file (`index_digest`) is not the index's own, or while any indexed file
     changed on the disk, or beside a Python file of the project's packages the index does not hold. A write whose text the point is not handed, a write that names no path, and a local git write or mutation (`git_op` `local_write` or `mutating`) when a zone information point is set, which reads `zone_reach` `unknown` with reason `git_writes_unnamed_paths` without computing changed paths so the starters ask (leaving behaviour unchanged with no zone declared and for read-only git, `local_read`).
+  - The index carries a schema version that Context Cloud stamps with SQLite's `PRAGMA user_version`, and the zone
+    information point reads it before it reads anything else from the index. A version this PrismPath does not know
+    (`KNOWN_SCHEMA_VERSIONS` in `prismpath/information/indexstatement.py`, one place) reads `unknown` for every field
+    the point reports, never `none`, with reason `unknown_index_schema`. An index with no stamp reads as the current
+    known version only when every table the point reads is declared in that module and present with the columns read,
+    and otherwise reads `unknown` the same way. A test fails when the point reads a table the declaration does not
+    list. The version is read again for each path, since Context Cloud rebuilds its index.
   - When every question those rules put is answered `no` while every file the answers rest on is the version the index
     holds, that is Context Cloud's general reading of `no`. Data flow, outside code that keeps a value and calls it
     later, outside code that imports project code on its own, a function held under a field named like a method of a

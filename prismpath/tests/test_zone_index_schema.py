@@ -66,10 +66,10 @@ def test_an_index_that_lacks_a_required_table_reads_unknown_whatever_it_is_stamp
 
 
 def test_an_index_that_lacks_a_required_column_reads_unknown(world):
-    world.db.execute("DROP TABLE symbols")
-    world.db.execute("CREATE TABLE symbols (file TEXT, tier TEXT, symbol TEXT)")
+    world.add("pkg/a.py", "def f(): pass\n", ["f"])
+    world.db.execute("ALTER TABLE symbols DROP COLUMN symbol_kind")
     world.db.commit()
-    readings, _ = _readings_of_a_clean_file(world)
+    readings = _readings(_facts(world.information_point(), world.config()))
     assert readings == _everything_unknown()
 
 
@@ -78,7 +78,7 @@ def test_the_schema_problem_says_nothing_for_a_complete_index_and_something_for_
     assert indexstatement.schema_problem(str(tmp_path / "absent.sqlite")) != ""
 
 
-def _tables_the_point_reads():
+def _tables_the_information_point_reads():
     """Every table named after FROM or JOIN in a SQL string of the information point."""
     tree = ast.parse(Path(contextcloud.__file__).read_text())
     found = set()
@@ -88,13 +88,13 @@ def _tables_the_point_reads():
     return found
 
 
-def test_every_table_the_point_reads_is_declared():
+def test_every_table_the_information_point_reads_is_declared():
     declared = set(indexstatement.REQUIRED_TABLES) | set(indexstatement.OPTIONAL_TABLES)
-    read = _tables_the_point_reads()
+    read = _tables_the_information_point_reads()
     assert read, "the scan found no SQL, so it checks nothing"
     assert read <= declared, f"the point reads {sorted(read - declared)}, which indexstatement does not declare"
 
 
-def test_the_declaration_lists_no_table_the_point_never_reads():
+def test_the_declaration_lists_no_table_the_information_point_never_reads():
     declared = set(indexstatement.REQUIRED_TABLES) | set(indexstatement.OPTIONAL_TABLES)
-    assert declared <= _tables_the_point_reads()
+    assert declared <= _tables_the_information_point_reads()
