@@ -12,8 +12,8 @@ Nine things fail the build, each with the file, the line and what to do. The fir
     the test that pins the warning) and outside certified paths, which never move;
   * vocabulary drift: a term named in docs/vocabulary.json with no entry in docs/DICTIONARY.md, or a
     domain the dictionary does not name, so the two files cannot part ways silently;
-  * a banned bare word in an identifier (`bare_words` of docs/vocabulary.json): a Python name, attribute, parameter,
-    keyword, function or class one of whose words is the banned word with no qualifier the entry allows just before it,
+  * a banned bare word in an identifier (`bare_words` of docs/vocabulary.json): a Python or Rust name, attribute, parameter,
+    keyword, function, class or type one of whose words is the banned word with no qualifier the entry allows just before it,
     outside the paths that use the word in another field's sense and outside certified paths (Dictionary rule 15
     bans a bare `point`, so `point` and `points` must be `information_point` or `enforcement_point`);
   * a production file that is in no layer, or in two, or a declared one that is gone (S1);
@@ -46,10 +46,9 @@ import subprocess
 import sys
 
 try:                                              # run as a script (tools/ on the path) or imported as a package
-    import arch_baseline_file
-    import arch_kind_names
+    import arch_baseline_file, arch_kind_names, arch_rust_words
 except ImportError:
-    from tools import arch_baseline_file, arch_kind_names
+    from tools import arch_baseline_file, arch_kind_names, arch_rust_words
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -1096,7 +1095,7 @@ def run(root, config_path, baseline=None, branch=None):
     bare = [{"file": path, "line": line_number, "word": word, "identifier": identifier,
              "fix": f"qualify the word: {' or '.join(qualified_names(word, vocabulary))}; a file that uses the word in another field's sense is "
                     f"listed under allowed_paths of the word in docs/vocabulary.json with the reason"}
-            for (path, line_number, word, identifier) in scan_bare_words(root, config.get("scan_roots", [config["package_dir"]]), vocabulary)]
+            for (path, line_number, word, identifier) in scan_bare_words(root, config.get("scan_roots", [config["package_dir"]]), vocabulary) + arch_rust_words.scan_bare_words_in_rust(root, config.get("rust_scan_roots", []), vocabulary, bare_word_in, path_is_under)]
     drift = vocabulary_drift(vocabulary, dictionary_path)
 
     core_loc = sum(loc(os.path.join(package_directory, module)) for module in core if os.path.exists(os.path.join(package_directory, module)))

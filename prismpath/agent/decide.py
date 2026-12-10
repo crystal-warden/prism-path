@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
@@ -30,6 +31,7 @@ from prismpath.onion.home import (RUNS_DIR, AgentError, Committed, config_dir, h
 HOOK_ERROR = "agent:hook-error"
 SANDBOX_ERROR = "agent:sandbox-unavailable"
 OUTCOME_EVENTS = ("PostToolUse", "PostToolUseFailure")
+HOOK_DEADLINE_S = 120.0    # the same bound the hook client of `agent run` keeps; Claude Code's own is 600 and fails open
 STATE_ATTEMPTS = 8      # how often a decision is made again when a parallel call appended a receipt first
 
 home_detail = onion_home.detail
@@ -490,6 +492,34 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             return {"systemMessage": f"PrismPath could not record this outcome ({home_detail(exc)}). Nothing was changed."}
         return _annotate_floor_unable(deny_answer(home_detail(exc)),
                                       floor_unable_notice or getattr(exc, "floor_unable", None))
+
+
+def hook_within(raw: bytes, deadline_s: Optional[float] = None, decide=None) -> Dict[str, Any]:
+    """`hook(raw)`, or the answer that stands in for it when it takes longer than `deadline_s` seconds.
+
+    Claude Code cancels a command hook that outlives its timeout and lets a tool call go on, so the hook keeps its own
+    deadline and answers before that. A call that was not decided is a deny with the hook error cause, the same as any
+    other failure. An event that only reports what already happened gets the answer its failure path gives. The slow
+    decision keeps running on a daemon thread, which the process leaving ends. `decide` is for tests."""
+    decide = decide or hook
+    deadline_s = HOOK_DEADLINE_S if deadline_s is None else deadline_s
+    result: List[Dict[str, Any]] = []
+    worker = threading.Thread(target=lambda: result.append(decide(raw)), daemon=True)
+    worker.start()
+    worker.join(deadline_s)
+    if result:
+        return result[0]
+    detail = f"the decision took longer than {deadline_s:g} seconds"
+    try:
+        event = json.loads(raw.decode("utf-8")).get("hook_event_name")
+    except (ValueError, AttributeError):
+        event = None
+    if event == "SessionEnd":
+        return {"systemMessage": f"PrismPath could not seal this session's run: cause {HOOK_ERROR} ({detail}). "
+                                 f"`prismpath agent verify` seals it later."}
+    if event in OUTCOME_EVENTS:
+        return {"systemMessage": f"PrismPath could not record this outcome ({detail}). Nothing was changed."}
+    return deny_answer(detail)
 
 
 def _run_dir(session: str) -> str:

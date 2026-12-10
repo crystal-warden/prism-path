@@ -12,7 +12,7 @@ Where things live. Everything the commands keep is in one directory of the user'
                                  chose (`strict`, `default`, `review` or `session`), `default` (agent_default) unless told
   policy.attestation.json        its sealed `policy.core` distribution envelope on the stream `local`, signed
                                  with the authority key (L1 of spec-policy-distribution.md). A home recorded
-                                 before 0.3.0 holds the older `prismpath.core-image/1` attestation here, which
+                                 before distribution envelopes holds the older `prismpath.core-image/1` attestation here, which
                                  is still read, with a `legacy_form` event in audit.log, until `init` runs again
   audit.log                      the home's own audit log (`legacy_form` events, signed by the instance key)
   runs/<session>                 one run per Claude Code session (`prismpath.agent.run`)
@@ -47,8 +47,9 @@ from prismpath.onion.home import (AGENT_DIR, ATTESTATION_FILE, KEY_ROLES, LOCAL_
 
 # The decision use case lives in prismpath/agent/decide.py and the settings entries in prismpath/agent/hook_settings.py.
 # The names stay here for every caller that reads them from the agent's commands.
-from prismpath.agent.decide import (FLOOR_RUN, HOOK_ERROR, OUTCOME_EVENTS, SANDBOX_ERROR, STATE_ATTEMPTS, deny_answer,  # noqa: F401
-                                    failure_class, floor_decide, floor_run, floor_session, floor_session_of, hook,
+from prismpath.agent.decide import (FLOOR_RUN, HOOK_DEADLINE_S, HOOK_ERROR, OUTCOME_EVENTS, SANDBOX_ERROR,  # noqa: F401
+                                    STATE_ATTEMPTS, deny_answer, failure_class, floor_decide, floor_run, floor_session,
+                                    floor_session_of, hook, hook_within,
                                     load_checked, observation_answer, outcome_answer, receipt_id)
 from prismpath.agent.hook_settings import HOOK_EVENTS, is_ours, merged_settings, settings_text  # noqa: F401
 
@@ -471,7 +472,7 @@ def init(project: Path, yes: bool, as_json: bool, confirm=None, out=None, policy
             raise AgentError(f"the policy loosens the recorded terms {detail}; nothing was changed. "
                              f"Pass `{flags}` to record it")
         named = terms.manifest_sha256 if terms is not None else ""
-        # a home recorded before 0.3.0 keeps its policy and has its older attestation sealed again as an envelope (L1)
+        # a home recorded before distribution envelopes keeps its policy and has its older attestation sealed again as an envelope (L1)
         older = (home / ATTESTATION_FILE).is_file() and not _is_sealed((home / ATTESTATION_FILE).read_bytes())
         try:
             attested_now = onion_home.attested_state(home) if recorded is not None and not older else None
@@ -567,7 +568,7 @@ def hook_main() -> int:
     except BaseException as exc:  # noqa: BLE001
         answer = deny_answer(home_detail(exc))
     else:
-        answer = hook(raw)
+        answer = hook_within(raw)
     try:
         sys.stdout.write(json.dumps(answer) + "\n")
         sys.stdout.flush()

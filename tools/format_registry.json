@@ -128,7 +128,7 @@
     "integrations/governed_population/evidence.py",
     "integrations/governed_population/k8s/webhook.py",
     "prismpath-hotswap-rs/examples/core_evidence.rs",
-    "prismpath/distribution/gemara.py",
+    "prismpath/exports/gemara.py",
     "prismpath/ledgers/evidence.py",
     "prismpath/ledgers/run_store.py",
     "prismpath/ports/receipts.py"
@@ -194,7 +194,7 @@
     "prismpath-hotswap-rs/examples/core_evidence.rs",
     "prismpath/agent/mcp_proxy.py",
     "prismpath/agent/policy.py",
-    "prismpath/distribution/gemara.py",
+    "prismpath/exports/gemara.py",
     "prismpath/kernel/core_render.py",
     "prismpath/kernel/decision.py",
     "prismpath/kernel/policy_source.py",
@@ -219,7 +219,7 @@
   {
    "name": "prismpath.dist-active",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_release.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -339,7 +339,7 @@
   {
    "name": "prismpath.dist-counter",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_release.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -353,7 +353,7 @@
   {
    "name": "prismpath.dist-floor",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_release.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -367,7 +367,7 @@
   {
    "name": "prismpath.dist-fresh",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_release.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -427,7 +427,7 @@
   {
    "name": "prismpath.dist-install-pending",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_provision.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -450,7 +450,7 @@
   {
    "name": "prismpath.dist-install-staged",
    "version": 1,
-   "owner": "prismpath/distribution/install.py",
+   "owner": "prismpath/distribution/install_record.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -477,7 +477,7 @@
   {
    "name": "prismpath.dist-install-zones",
    "version": 1,
-   "owner": "prismpath/distribution/install.py",
+   "owner": "prismpath/distribution/install_record.py",
    "readers": [],
    "held_by": [
     "prismpath/tests/_dist.py",
@@ -489,7 +489,7 @@
   {
    "name": "prismpath.dist-install",
    "version": 1,
-   "owner": "prismpath/distribution/install.py",
+   "owner": "prismpath/distribution/install_record.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/install.rs",
     "prismpath-hotswap-rs/src/dist/mod.rs"
@@ -504,7 +504,7 @@
   {
    "name": "prismpath.dist-layout",
    "version": 1,
-   "owner": "prismpath/distribution/floor.py",
+   "owner": "prismpath/distribution/floor_vocabulary.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -518,7 +518,7 @@
   {
    "name": "prismpath.dist-marks",
    "version": 1,
-   "owner": "prismpath/distribution/install.py",
+   "owner": "prismpath/distribution/install_record.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -532,7 +532,7 @@
   {
    "name": "prismpath.dist-pending",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_release.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -546,7 +546,7 @@
   {
    "name": "prismpath.dist-rates",
    "version": 1,
-   "owner": "prismpath/distribution/floor.py",
+   "owner": "prismpath/distribution/floor_vocabulary.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -560,9 +560,9 @@
   {
    "name": "prismpath.dist-receipt",
    "version": 1,
-   "owner": "prismpath/distribution/floor.py",
+   "owner": "prismpath/distribution/floor_vocabulary.py",
    "readers": [
-    "prismpath/distribution/gemara.py"
+    "prismpath/exports/gemara.py"
    ],
    "held_by": [
     "prismpath/tests/test_distribution_gemara.py"
@@ -614,7 +614,7 @@
   {
    "name": "prismpath.dist-setting",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_release.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -628,7 +628,7 @@
   {
    "name": "prismpath.dist-staged",
    "version": 1,
-   "owner": "prismpath/distribution/pep.py",
+   "owner": "prismpath/distribution/pep_release.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -705,7 +705,7 @@
   {
    "name": "prismpath.dist-witness",
    "version": 1,
-   "owner": "prismpath/distribution/install.py",
+   "owner": "prismpath/distribution/install_record.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -785,7 +785,7 @@
   {
    "name": "prismpath.gemara-people",
    "version": 1,
-   "owner": "prismpath/distribution/gemara.py",
+   "owner": "prismpath/exports/gemara.py",
    "readers": [],
    "held_by": [
     "prismpath/tests/test_distribution_gemara.py"

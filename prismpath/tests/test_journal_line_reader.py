@@ -17,7 +17,7 @@ pytest.importorskip("cryptography")
 pytest.importorskip("fcntl")
 
 from prismpath.agent import classifier, commands, policy as agent_policy, zones  # noqa: E402
-from prismpath.distribution import gemara  # noqa: E402
+from prismpath.exports import gemara  # noqa: E402
 from prismpath.kernel import canon2  # noqa: E402
 from prismpath.ledgers import core_evidence, journal_reader  # noqa: E402
 from prismpath.ledgers.run_store import Extras, RunCorrupt, RunStore  # noqa: E402
@@ -214,7 +214,7 @@ def _is_docstring_or_message(tree, constant):
 
 def test_no_module_but_the_known_readers_opens_the_journal_file():
     # distribution/cli.py only names the file in a help string and opens nothing
-    allowed = {"ledgers/run_store.py", "distribution/gemara.py", "agent/rules.py", "distribution/cli.py"}
+    allowed = {"ledgers/run_store.py", "exports/gemara.py", "agent/rules.py", "distribution/cli.py"}
     assert _modules_naming_the_journal_file() <= allowed, (
         "a module that opens journal.jsonl reads its lines through prismpath.ledgers.journal_reader")
 

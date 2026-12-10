@@ -14,17 +14,16 @@ OpenSSF Gemara artifact types (schema version 1.1.0):
     for every zone or information point reading and policy evaluation carried in
     the receipts, with inline reading evidence and referenced canonical receipt
     digests.
-  * `#Policy` (experimental upstream): one per signed release, built from the verified manifest, its image and its
-    side files, with the people read from an owner written file beside the manifest. Its id is the policy
-    reference id the logs cite, and it declares one enforcement method for every method id a log of a receipt
-    decided under that image can name.
+  * `#Policy` (experimental upstream): built from one signed release's verified manifest, its image and its side
+    files, with the people read from an owner written file beside the manifest. Its id names the rules image and not
+    the release, so releases that share an image share it, and the manifest hash is the release's identity. It
+    declares one enforcement method for every method id a log of a receipt decided under that image can name.
   * `#MappingDocument` (experimental upstream): cause code to NIST SP 800-53 Rev 5
     control mappings from `docs/standards/cause-crosswalk.json`, preserving
     `supports` versus `no-match` and the crosswalk's `does_not_satisfy` remarks.
 
-Read only contract. Every file read by this module is opened in read only mode.
-It never acquires a write lock, never seals or truncates a journal, never writes
-a prefix shortcut, and never modifies a run directory or floor log.
+Read only contract. Every file read by this module is opened in read only mode. It never acquires a write lock,
+never seals or truncates a journal, never writes a prefix shortcut, and never modifies a run directory or floor log.
 
 Verification contract. A run or a floor log is verified before anything is exported (`verify_run`,
 `verify_floor_log`): the sealed run under pinned keys with every receipt replayed, the journal's receipts equal to
@@ -55,7 +54,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 from prismpath.distribution import floor
-from prismpath.distribution.gemara_information_points import (
+from prismpath.exports import gemara_journal_binding, gemara_statements
+from prismpath.exports.gemara_information_points import (
     InformationPointAssessment, absence_message, absent_fields_read_restrictive, evidence_information_point_assessments)
 from prismpath.information import catalog
 from prismpath.information.contextcloud import ContextCloudZones
@@ -779,10 +779,11 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
     """Check a run directory the way `prismpath agent verify` does, read only, and return what was checked.
 
     The sealed files are checked by `core_evidence.verify` under the keys pinned in `keys`, with every receipt replayed
-    through the reference kernel. The journal, when the run has one, must check line by line and its receipts must be
-    the sealed receipts byte for byte. The outcomes file, when there is one, must hold its hash chain and each bound
-    line must name a journal receipt it fits (`run_store.check_outcomes`). Any failure raises
-    `UnverifiedEvidenceError` naming it. Nothing is locked, sealed or written."""
+    through the reference kernel. The journal, when the run has one, must check line by line, its receipts must be the
+    sealed receipts byte for byte, and its hash must be the one the signed manifest names, which binds every mark. The
+    outcomes file, when there is one, must hold its hash chain and each bound line must name a journal receipt it fits
+    (`run_store.check_outcomes`). Any failure raises `UnverifiedEvidenceError` naming it. Nothing is locked, sealed or
+    written."""
     directory = Path(run_dir)
     if not directory.is_dir():
         raise GemaraExportError(f"run directory does not exist: {directory}")
@@ -795,6 +796,7 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
         cases = core_evidence.read_cases(directory / "cases.jsonl")
         sealed = (directory / "receipts.jsonl").read_bytes()
         entries: List[Dict[str, Any]] = []
+        outcomes = 0
         if (directory / run_store.JOURNAL).exists():
             if len(cases) != 1:
                 raise UnverifiedEvidenceError("a run with a journal seals one case, and this one seals another count")
@@ -802,15 +804,13 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
             entries = run_store.read_journal(directory, session)
             if run_store.journal_receipt_bytes(entries) != sealed:
                 raise UnverifiedEvidenceError("the journal's receipts are not the sealed receipts")
+            gemara_journal_binding.journal_is_covered(directory)
             outcomes_path = directory / run_store.OUTCOMES
-            outcomes = 0
             if outcomes_path.exists():
                 outcomes = run_store.check_outcomes(
                     run_store.outcome_lines(outcomes_path.read_bytes(), session), entries, session)
         elif (directory / run_store.OUTCOMES).exists():
             raise UnverifiedEvidenceError("the run has outcome lines and no journal to bind them to")
-        else:
-            outcomes = 0
     except UnverifiedEvidenceError as error:
         raise UnverifiedEvidenceError(f"{directory} does not verify: {error}") from None
     except core_evidence.Bad as error:
@@ -1169,7 +1169,7 @@ def _extract_information_point_assessments(rec: DecisionRecord) -> List[Informat
         if rec.zone is not None:
             steps.append("prismpath.distribution.floor:ask")
         if asked:
-            steps.append("prismpath.information.contextcloud:zone_reach")
+            steps.append("prismpath.information.contextcloud:ContextCloudZones.reach")
         if reach == "unknown" or certainty == "unknown":
             res = "Unknown"
             msg = (
@@ -1287,12 +1287,12 @@ def _action_steps_for(rec: DecisionRecord) -> List[str]:
     held = {"gateway": ["prismpath.gateway.proxy:Gateway.decide"],
             "mcp-proxy": ["prismpath.agent.mcp_proxy:Governor.decide"]}.get(rec.held_at or "", [])
     if rec.basis == "operator":
-        return ["prismpath.distribution.pep:_apply_answer"]
+        return ["prismpath.distribution.pep:Pep._apply_answer"]
     if rec.basis == "floor":
         return ["prismpath.distribution.floor:ask"]
     if rec.decider == "python":
         return held + ["prismpath.kernel.core_reference:python_reading"]
-    return held + [f"prismpath.decider:{rec.decider}"]
+    return held + ["prismpath.ledgers.core_evidence:produce"]  # another decider has no code here, only its record
 
 
 def _method_for(rec: DecisionRecord, policy_ref_id: str) -> Dict[str, Any]:
@@ -1350,8 +1350,8 @@ def _reading_summary(reading: Mapping[str, Any]) -> str:
 def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
     """Return `(gemara_result, message)` for the policy decision itself.
 
-    The assessment is of the call against the PrismPath policy rule that decided it, so a refusal is the rule
-    holding and is Passed. Failed is never written for a refusal: the session that asked was governed correctly."""
+    The assessment is of the call against the PrismPath policy rule that decided it, so a refused call is Failed, the
+    finding the Enforced action answers as the EnforcementLog schema words it. The refusal is the rule holding."""
     rule_desc = (
         f"rule {rec.policy_rule_index} (when {_format_when(rec.policy_rule.get('when'))} -> {rec.target})"
         if rec.policy_rule_index is not None and rec.policy_rule is not None
@@ -1373,7 +1373,7 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
             )
         if rec.decision_kind == "refuse":
             return (
-                "Passed",
+                "Failed",
                 f"Operator answer {rec.operator_answer_id or 'unnamed'} refused escalated receipt "
                 f"{rec.answered_receipt_sha256 or 'unnamed'} ({reading_desc}).",
             )
@@ -1392,7 +1392,7 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
         if rec.decision_kind == "escalate":
             return ("Needs Review", f"Action floor escalated via {rule_desc} ({cause_desc}; {reading_desc}).")
         if rec.decision_kind == "refuse":
-            return ("Passed", f"Action floor refused via {rule_desc} ({cause_desc}; {reading_desc}); the refusal is "
+            return ("Failed", f"Action floor refused via {rule_desc} ({cause_desc}; {reading_desc}); the refusal is "
                               "the rule holding.")
         return ("Unknown", f"Action floor outcome could not be determined ({reading_desc}).")
 
@@ -1402,7 +1402,7 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
             extra += f", field={rec.field}"
         if rec.reason:
             extra += f", reason={rec.reason}"
-        return ("Passed", f"Policy refused via {rule_desc} with {cause_desc}{extra}; the refusal is the rule holding, "
+        return ("Failed", f"Policy refused via {rule_desc} with {cause_desc}{extra}; the refusal is the rule holding, "
                           f"and the EnforcementLog records it as Enforced; reading: {reading_desc}.")
 
     if rec.decision_kind == "escalate":
@@ -1633,10 +1633,10 @@ def export_records(
     if unverified_count:
         verification_note = (
             f" Not verified: {unverified_count} of {len(normalized)} receipt(s) were exported without verification, "
-            "and every entry from them opens with the word Unverified."
+            "and every entry from them opens with the word Unverified." + gemara_statements.NO_COMPLETENESS
         )
     else:
-        verification_note = " Every receipt was verified before export."
+        verification_note = gemara_statements.VERIFIED_NOTE
 
     for rec in normalized:
         policy_ref_id, policy_ref = _policy_ref_for(rec, attested)
@@ -1865,7 +1865,7 @@ def export_records(
         "gemara-version": GEMARA_VERSION,
         "description": (
             f"Gemara EvaluationLog exported read only from PrismPath evidence for {target_id} "
-            f"({len(normalized)} receipt(s))." + verification_note
+            f"({len(normalized)} receipt(s))." + verification_note + gemara_statements.EVALUATION_LOG_TERMS
         ),
         "author": _author(),
         "mapping-references": [eval_refs[k] for k in sorted(eval_refs)],
@@ -2243,5 +2243,5 @@ def export_policy(
             "evaluation-timeline": {"start": not_before, "end": expires, "notes": window_notes},
             "enforcement-timeline": {"start": not_before, "end": expires, "notes": window_notes},
         },
-        "adherence": {"enforcement-methods": _policy_methods(policy_doc)},
+        "adherence": gemara_statements.adherence(_policy_methods(policy_doc)),
     }

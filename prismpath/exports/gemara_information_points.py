@@ -4,7 +4,7 @@
 
 The fields each information point supplies come from the point's own declaration (prismpath/information/catalog.py),
 the classifier's from prismpath/agent/fields.py, and a field the reading lacks is reported the way the decision reads it
-(`absent_fields_read_restrictive`). The zone point's assessment stays with the exporter (prismpath/distribution/gemara.py),
+(`absent_fields_read_restrictive`). The zone point's assessment stays with the exporter (prismpath/exports/gemara.py),
 which keeps the receipt's zone and engine facts.
 """
 from __future__ import annotations
@@ -95,7 +95,7 @@ def evidence_information_point_assessments(index: int, reading: Mapping[str, Any
             description="Evaluate whether the edit touches or adds references to protected symbols.",
             result=res,
             message=msg,
-            steps=("prismpath.information.protectedfacts:facts",),
+            steps=("prismpath.information.protectedfacts:ProtectedFacts.facts",),
             confidence_level=None,
             payload=pf_fields,
         ))
@@ -131,7 +131,7 @@ def evidence_information_point_assessments(index: int, reading: Mapping[str, Any
             description="Classify the syntactic edit kind and whether it is behaviour preserving.",
             result=res,
             message=msg,
-            steps=("prismpath.information.parsefacts:facts",),
+            steps=("prismpath.information.parsefacts:ParseFacts.facts",),
             confidence_level=None,
             payload=parse_fields,
         ))
@@ -156,7 +156,7 @@ def evidence_information_point_assessments(index: int, reading: Mapping[str, Any
             description="Report whether the project's test suite passed on the proposed change.",
             result=res,
             message=msg,
-            steps=("prismpath.information.projecttests:facts",),
+            steps=("prismpath.information.projecttests:ProjectTests.facts",),
             confidence_level=None,
             payload=pt_fields,
         ))

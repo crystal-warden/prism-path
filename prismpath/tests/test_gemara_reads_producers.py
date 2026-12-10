@@ -10,7 +10,8 @@ from __future__ import annotations
 from typing import Any, Dict, Tuple
 
 from prismpath.agent import fields as classifier_fields
-from prismpath.distribution import floor, gemara
+from prismpath.distribution import floor
+from prismpath.exports import gemara
 from prismpath.information import catalog
 from prismpath.ledgers import core_evidence, run_store
 from prismpath.information.contextcloud import ContextCloudZones
