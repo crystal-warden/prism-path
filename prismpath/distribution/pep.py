@@ -1787,8 +1787,9 @@ class Pep:
         return self.outbox[-1] if len(self.outbox) > before else None
 
     def _enter_contained(self) -> bytes:
-        """Persist contained state, emit the timeout transition record under status 4, and clean up reconciling state."""
+        """Persist contained state, write the contained audit event, emit status 4, and clean up reconciling state."""
         previous_reconciling = self.reconciling
+        errors = list(self.reconcile_errors)
         self.store.write("contained.json", _CONTAINED, {"cause": RECONCILE_TIMEOUT, "since": self.time()})
         self.contained = True
         self.reconciling = None
@@ -1798,17 +1799,31 @@ class Pep:
             self.reconciling = previous_reconciling
             self.contained = False
             raise
+        self.audit.append("distribution", "contained", {
+            "cause": RECONCILE_TIMEOUT,
+            "errors": errors,
+            "result": "contained",
+        })
         self._cleanup()
         return record
 
     def _handle_reconcile_timeout(self) -> Optional[bytes]:
-        """Lapse any held release at the reconcile deadline and run the target kind's runtime reset."""
+        """Lapse any held release at the reconcile deadline, audit the timeout, and run the target kind's reset."""
         state = self.reconciling
         if state is None:
             return None
         if not self.reconcile_timed_out:
+            deadline_seconds, _defaulted = self.reconcile_deadline()
+            elapsed = self.time() - self.reconcile_since if self.reconcile_since is not None else deadline_seconds
             self.reconcile_timed_out = True
             self._save_reconcile()
+            self.audit.append("distribution", "reconcile-timeout", {
+                "cause": RECONCILE_TIMEOUT,
+                "deadline": deadline_seconds,
+                "elapsed": elapsed,
+                "errors": list(self.reconcile_errors),
+                "result": "reconcile-timeout",
+            })
             if self.active is not None:
                 self._held_falls(RECONCILE_TIMEOUT, True)
             else:

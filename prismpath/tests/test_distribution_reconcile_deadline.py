@@ -932,3 +932,124 @@ def test_contained_leaves_only_by_widened_commit_from_empty_or_provisioning(tmp_
     assert pep_prov.state() == "no-policy"
 
 
+def test_audit_events_reconcile_timeout_and_contained_carry_runtime_errors(tmp_path):
+    """The audit ledger records reconcile-timeout and contained events carrying the runtime errors."""
+    from prismpath.distribution.pep import Pep, RECONCILE_TIMEOUT
+
+    key = _dist.instance_key("audit-reconcile")
+    clock = _dist.Clock()
+    state_dir = tmp_path / "audit_reconcile"
+    attempts = {"count": 0}
+
+    def fail_once_then_reset(old_host, held_floor, fallback_release, cause):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise RuntimeError("reset attempt one failed")
+        return old_host
+
+    anchor_src = _table_host(tmp_path, "audit_src", key=key)
+    adapter = FailingHostAdapter.build(state_dir, key, restart_runtime=fail_once_then_reset)
+    pep = Pep(str(state_dir), adapter, key, clock)
+    pep.confirm(pep.provision(anchor_src.anchor()))
+    for sealed, body in _ceiling_pairs(anchor_src, 1, RELEASE_TABLE, FLOOR_TABLE):
+        pep.stage(sealed, body)
+    for sealed, body in _floor_pairs(anchor_src, 1, reconcile=60, widens=True):
+        pep.stage(sealed, body)
+
+    rel_id = env.release_id([("policy.ppt", canon.sha256_hex(RELEASE_TABLE))])
+    widening_empty = canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-widening/1", "from": []})
+    pep.stage(_dist.seal("trust.widening", widening_empty, stream=STREAM, seq=1, targets=["host"],
+                         not_before=NOT_BEFORE, expires=0, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=rel_id, widens=True), widening_empty)
+    pep.stage(_dist.seal("policy.ppt", RELEASE_TABLE, stream=STREAM, seq=1, targets=["host"],
+                         not_before=NOT_BEFORE, expires=_dist.EXPIRES, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=rel_id, widens=True, meta=GEN.image_meta(RELEASE_TABLE)), RELEASE_TABLE)
+    assert state_record.read(pep.commit(STREAM, 1, canon.sha256_hex(RELEASE_TABLE)), key.public_raw).event == "committed"
+
+    adapter.fail_deactivate = True
+    pep.lapse("dist:expired")
+    clock.now += 60
+    pep.tick()
+    clock.now += 60
+    contained_record = state_record.read(pep.tick(), key.public_raw)
+    assert contained_record.state == "contained"
+
+    timeout_events = [event for event in pep.audit.events if event["action"] == "reconcile-timeout"]
+    contained_events = [event for event in pep.audit.events if event["action"] == "contained"]
+    assert len(timeout_events) == 1
+    assert timeout_events[0]["data"]["cause"] == RECONCILE_TIMEOUT
+    assert timeout_events[0]["data"]["deadline"] == 60
+    assert timeout_events[0]["data"]["elapsed"] == 60
+    assert "injected host deactivate failure" in timeout_events[0]["data"]["errors"]
+
+    assert len(contained_events) == 1
+    assert contained_events[0]["data"]["cause"] == RECONCILE_TIMEOUT
+    assert "injected host deactivate failure" in contained_events[0]["data"]["errors"]
+    assert "reset attempt one failed" in contained_events[0]["data"]["errors"]
+
+
+def test_controller_files_reconcile_timeout_while_status_4_lasts(tmp_path):
+    """The controller files dist:reconcile-timeout for as long as status 4 lasts and clears it when contained ends."""
+    from prismpath.distribution.pep import Pep, RECONCILE_TIMEOUT
+
+    key = _dist.instance_key("ctrl-contained")
+    clock = _dist.Clock()
+    state_dir = tmp_path / "ctrl_contained"
+    anchor_src = _table_host(tmp_path, "ctrl_contained_src", key=key)
+    adapter = FailingHostAdapter.build(state_dir, key)
+    pep = Pep(str(state_dir), adapter, key, clock)
+    pep.confirm(pep.provision(anchor_src.anchor()))
+    for sealed, body in _ceiling_pairs(anchor_src, 1, RELEASE_TABLE, FLOOR_TABLE):
+        pep.stage(sealed, body)
+    for sealed, body in _floor_pairs(anchor_src, 1, reconcile=30, widens=True):
+        pep.stage(sealed, body)
+
+    rel_id = env.release_id([("policy.ppt", canon.sha256_hex(RELEASE_TABLE))])
+    widening_empty = canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-widening/1", "from": []})
+    pep.stage(_dist.seal("trust.widening", widening_empty, stream=STREAM, seq=1, targets=["host"],
+                         not_before=NOT_BEFORE, expires=0, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=rel_id, widens=True), widening_empty)
+    pep.stage(_dist.seal("policy.ppt", RELEASE_TABLE, stream=STREAM, seq=1, targets=["host"],
+                         not_before=NOT_BEFORE, expires=_dist.EXPIRES, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=rel_id, widens=True, meta=GEN.image_meta(RELEASE_TABLE)), RELEASE_TABLE)
+    pep.commit(STREAM, 1, canon.sha256_hex(RELEASE_TABLE))
+    pep.drain()
+
+    controller = controller_module.Controller(str(tmp_path / "ctrl"), _dist.instance_key("C-ctrl"), clock=clock)
+    controller.add_anchor(anchor_src.anchor(), qualification=adapter.qualification, layout=LAYOUT)
+    controller.enroll(key.public_raw, kind="host", stream=STREAM, group="fleet")
+
+    adapter.fail_deactivate = True
+    reconciling_raw = pep.lapse("dist:expired")
+    controller.receive(reconciling_raw)
+    assert RECONCILE_TIMEOUT not in controller.fleet()["peps"][0]["findings"]
+
+    clock.now += 30
+    contained_raw = pep.tick()
+    controller.receive(contained_raw)
+    fleet_contained = controller.fleet()["peps"][0]
+    assert fleet_contained["reported"]["state"] == "contained"
+    assert RECONCILE_TIMEOUT in fleet_contained["findings"]
+
+    # Another heartbeat while status 4 lasts keeps the finding open.
+    clock.now += 30
+    beat_raw = pep.record("beat")
+    controller.receive(beat_raw)
+    assert RECONCILE_TIMEOUT in controller.fleet()["peps"][0]["findings"]
+
+    # Leaving contained via a commit widened from empty clears the controller finding.
+    adapter.fail_deactivate = False
+    pep.stage(_dist.seal("trust.widening", widening_empty, stream=STREAM, seq=2, targets=["host"],
+                         not_before=NOT_BEFORE, expires=0, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=rel_id, widens=True), widening_empty)
+    pep.stage(_dist.seal("policy.ppt", RELEASE_TABLE, stream=STREAM, seq=2, targets=["host"],
+                         not_before=NOT_BEFORE, expires=_dist.EXPIRES, policy_sha256=canon.sha256_hex(RELEASE_TABLE),
+                         release=rel_id, widens=True, meta=GEN.image_meta(RELEASE_TABLE)), RELEASE_TABLE)
+    committed_raw = pep.commit(STREAM, 2, canon.sha256_hex(RELEASE_TABLE))
+    controller.receive(committed_raw)
+    fleet_after = controller.fleet()["peps"][0]
+    assert fleet_after["reported"]["state"] == "active"
+    assert RECONCILE_TIMEOUT not in fleet_after["findings"]
+
+
+

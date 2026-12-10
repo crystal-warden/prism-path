@@ -53,6 +53,7 @@ from prismpath.distribution.controller_install import FALLBACK_FINDING, WIDENED,
 from prismpath.distribution.kinds import Refused
 from prismpath.distribution.trust import TrustStore, check_drops, read_anchor
 from prismpath.distribution.verify import PepView, verify
+from prismpath.kernel import causes
 from prismpath.ledgers.audit_log import AuditLog
 from prismpath.onion.dir_store import DirStore
 from prismpath.ports.store import StateStore
@@ -70,6 +71,7 @@ SILENT_AFTER = 3                                   # H7: intervals with no accep
 STATE_INVALID, STATE_REPLAY, POLICY_MISMATCH, SILENT, HELD, RECONCILING, FLOOR_UNABLE = (
     "fleet:state-invalid", "fleet:state-replay", "fleet:policy-mismatch", "fleet:silent", "dist:held",
     "dist:reconciling", "dist:floor-unable")
+RECONCILE_TIMEOUT = causes.name(causes.DIST_RECONCILE_TIMEOUT)
 MAX_UNKNOWN = 64                                   # the senders of records from no enrolled PEP that are kept
 MAX_RECORD = (144 + 2 + state_record.MAX_BODY + 2 + state_record.MAX_EXTENSIONS
               + state_record.SIGNATURE_SIZE)       # the longest record that reads, so longer bytes are not kept
@@ -979,6 +981,10 @@ class Controller(InstallDesk):
             self._file(member, FALLBACK_FINDING, "deciding under its fallback policy")
         else:
             self._clear(member, FALLBACK_FINDING)
+        if record.state == "contained":
+            self._file(member, RECONCILE_TIMEOUT, "contained after reconcile deadline")
+        else:
+            self._clear(member, RECONCILE_TIMEOUT)
         about_install = self.install_progress(member, record)             # IS8, H12, H13
         if not about_install:
             self._progress(member, record)
