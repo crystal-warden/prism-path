@@ -1145,6 +1145,7 @@ tools/__init__.py
 tools/acceptance.sh
 tools/arch_baseline_file.py
 tools/arch_kind_names.py
+tools/arch_rust_words.py
 tools/check_boundary.py
 tools/check_compatibility.py
 tools/end_to_end.py

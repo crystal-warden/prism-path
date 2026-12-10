@@ -395,12 +395,12 @@ pub fn anchor2_checked(authorities: &[&str], controller: &str, part: Option<Part
 
 // ------------------------------------------------------------------ the bounds of a host built with the layout (IS3)
 
-/// The action floor a bounded point built with the layout holds: command 9, which no test asks.
+/// The action floor a bounded enforcement point built with the layout holds: command 9, which no test asks.
 pub fn bound_floor_table() -> Vec<u8> {
     floor_of(9)
 }
 
-/// IS3: what a bounded point on `stream` built with the layout is provisioned with, signed by BK at install sequence
+/// IS3: what a bounded enforcement point on `stream` built with the layout is provisioned with, signed by BK at install sequence
 /// 1: a ceiling listing every table of `bound_tables` and the floor's, then the action floor `bound_floor_table`.
 pub fn bound_layout_sets_on(stream: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut tables = bound_tables();

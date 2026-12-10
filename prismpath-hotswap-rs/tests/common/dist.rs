@@ -3,7 +3,7 @@
 //! What the Rust enforcement point tests share, `prismpath/tests/_dist.py` in Rust: the corpus generator's
 //! fixed keys, times and image, read from the shipped corpus so nothing here runs the generator, a signer that
 //! seals releases and trust statements, and a provisioned host PEP over a scratch directory. A PEP takes no release
-//! until it holds its bounds (IS3), so a point is provisioned from a `/2` anchor whose install part names the key BK
+//! until it holds its bounds (IS3), so an enforcement point is provisioned from a `/2` anchor whose install part names the key BK
 //! and with a ceiling listing every table a test stages, which a host built with no layout needs alone.
 #![allow(dead_code)]
 
@@ -86,12 +86,12 @@ pub fn release_of(body: &[u8]) -> Hex64 {
     env::release_id(&[(ArtifactKind::PolicyPpt, h(body))]).unwrap()
 }
 
-// ------------------------------------------------------------------ the bounds a point is provisioned with (IS3)
+// ------------------------------------------------------------------ the bounds an enforcement point is provisioned with (IS3)
 
-/// The install key of a point provisioned with its bounds.
+/// The install key of an enforcement point provisioned with its bounds.
 pub const BOUND_KEYS: [&str; 1] = ["BK"];
 
-/// IS3, CL1: the tables the ceiling of a bounded point lists, every `image(n)` a test stages.
+/// IS3, CL1: the tables the ceiling of a bounded enforcement point lists, every `image(n)` a test stages.
 pub fn bound_tables() -> Vec<Vec<u8>> {
     (0..=20).chain([25, 50, 99, 100]).map(image).collect()
 }
@@ -101,12 +101,12 @@ pub fn bound_domain() -> Hex64 {
     install::domain_sha256(Some(&qualification()))
 }
 
-/// The install part of a bounded point's anchor: BK at threshold 1, no operators, install trust sequence 0.
+/// The install part of a bounded enforcement point's anchor: BK at threshold 1, no operators, install trust sequence 0.
 pub fn bound_part() -> install::AnchorPart {
     install::anchor_part(&[public(BOUND_KEYS[0])], 1, &[], 0, &bound_domain())
 }
 
-/// IS3: the ceiling a bounded point on `stream` is provisioned with, a policy list of `bound_tables` at install
+/// IS3: the ceiling a bounded enforcement point on `stream` is provisioned with, a policy list of `bound_tables` at install
 /// sequence 1 signed by BK, as the (sealed, body) pairs provisioning brings.
 pub fn bound_sets_on(stream: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
     let tables = bound_tables();
@@ -136,7 +136,7 @@ pub fn bound_sets() -> Vec<(Vec<u8>, Vec<u8>)> {
     bound_sets_on(STREAM)
 }
 
-/// Whether `anchor` is a bounded point's, a `/2` anchor whose install part names BK alone, and the stream it names.
+/// Whether `anchor` is a bounded enforcement point's, a `/2` anchor whose install part names BK alone, and the stream it names.
 fn bounded_stream(anchor: &[u8]) -> Option<String> {
     let read = prismpath_hotswap_rs::dist::trust::read_anchor(anchor).ok()?;
     let part = read.install.as_ref()?;
@@ -145,7 +145,7 @@ fn bounded_stream(anchor: &[u8]) -> Option<String> {
 
 /// What `seal` writes besides the body, each defaulting to a one artifact `policy.ppt` release at seq 1 that
 /// replaces nothing and says it widens, which every release but a renewal of the active table does on `host`
-/// (W2, W6). `Point::stage` and the reconciling rig stage the owner's widening statement before such a release
+/// (W2, W6). `EnforcementPoint::stage` and the reconciling rig stage the owner's widening statement before such a release
 /// (W3), and `renewal` is the release that goes in on its signature alone.
 #[derive(Clone)]
 pub struct Args {
@@ -369,7 +369,7 @@ pub fn trust_statement(artifact: ArtifactKind, body: &[u8], seq: i64, signers: &
 
 /// A provisioned host PEP over a scratch directory, with its clock, its instance key and the authority keys
 /// its anchor trusts. A restart is `open`, a fresh PEP over the same directory.
-pub struct Point {
+pub struct EnforcementPoint {
     pub scratch: Scratch,
     pub now: Rc<Cell<i64>>,
     pub key: SigningKey,
@@ -380,26 +380,26 @@ pub struct Point {
     pub pep: Pep<HostAdapter>,
 }
 
-impl Point {
-    pub fn new(tag: &str) -> Point {
-        Point::with(tag, test_key("I"), &["A"], REFUSE).unwrap()
+impl EnforcementPoint {
+    pub fn new(tag: &str) -> EnforcementPoint {
+        EnforcementPoint::with(tag, test_key("I"), &["A"], REFUSE).unwrap()
     }
 
     /// A host PEP provisioned from a `/1` anchor trusting `authorities`, which names no controller key and has no
     /// install part, so it holds no bounds and takes no release (IS3).
-    pub fn first_form(tag: &str, authorities: &[&'static str]) -> Point {
-        Point::anchored(tag, test_key("I"), authorities, anchor_of(authorities), REFUSE, true).unwrap()
+    pub fn first_form(tag: &str, authorities: &[&'static str]) -> EnforcementPoint {
+        EnforcementPoint::anchored(tag, test_key("I"), authorities, anchor_of(authorities), REFUSE, true).unwrap()
     }
 
     /// A bounded host PEP whose anchor trusts `authorities`, with the test key C as its controller key (IS3).
-    pub fn with(tag: &str, key: SigningKey, authorities: &[&'static str], expiry: &'static str) -> Result<Point, PepError> {
-        Point::anchored(tag, key, authorities, anchor2_of(authorities, "C", 0), expiry, true)
+    pub fn with(tag: &str, key: SigningKey, authorities: &[&'static str], expiry: &'static str) -> Result<EnforcementPoint, PepError> {
+        EnforcementPoint::anchored(tag, key, authorities, anchor2_of(authorities, "C", 0), expiry, true)
     }
 
     /// A host PEP provisioned from a `/2` anchor whose controller key is the test key `controller`, with `fresh`
     /// (P4, K6, H16), and with a clock or none (T2).
-    pub fn controlled(tag: &str, controller: &str, fresh: i64, has_clock: bool) -> Point {
-        Point::anchored(tag, test_key("I"), &["A"], anchor2_of(&["A"], controller, fresh), REFUSE, has_clock).unwrap()
+    pub fn controlled(tag: &str, controller: &str, fresh: i64, has_clock: bool) -> EnforcementPoint {
+        EnforcementPoint::anchored(tag, test_key("I"), &["A"], anchor2_of(&["A"], controller, fresh), REFUSE, has_clock).unwrap()
     }
 
     pub fn anchored(
@@ -409,18 +409,18 @@ impl Point {
         anchor: Vec<u8>,
         expiry: &'static str,
         has_clock: bool,
-    ) -> Result<Point, PepError> {
+    ) -> Result<EnforcementPoint, PepError> {
         let scratch = Scratch::new(&format!("dist_pep_{tag}"));
         let now = Rc::new(Cell::new(NOW));
         let pep = open_anchored(&scratch.join("host"), &now, &key, Some(&anchor), expiry, has_clock)?;
-        Ok(Point { scratch, now, key, authorities: authorities.to_vec(), expiry, has_clock, anchor, pep })
+        Ok(EnforcementPoint { scratch, now, key, authorities: authorities.to_vec(), expiry, has_clock, anchor, pep })
     }
 
     /// A host PEP for a `commits` entry of the corpus, provisioned from the entry's own anchor, whose install part
     /// names the corpus install keys, so the entry's first step brings the ceiling (IS3).
-    pub fn for_entry(tag: &str, entry: &Value) -> Point {
+    pub fn for_entry(tag: &str, entry: &Value) -> EnforcementPoint {
         let anchor = hex::decode(entry["anchor"].as_str().expect("a commits entry names its anchor")).unwrap();
-        Point::anchored(tag, test_key("I"), &["A"], anchor, REFUSE, true).unwrap()
+        EnforcementPoint::anchored(tag, test_key("I"), &["A"], anchor, REFUSE, true).unwrap()
     }
 
     pub fn state_dir(&self) -> PathBuf {
@@ -551,7 +551,7 @@ pub fn open_pep(
 }
 
 /// A host PEP over `dir`, provisioned with `anchor` on its first open when one is given, and with the bounds of
-/// `bound_sets_on` when the anchor is a bounded point's (IS3).
+/// `bound_sets_on` when the anchor is a bounded enforcement point's (IS3).
 pub fn open_anchored(
     dir: &std::path::Path,
     now: &Rc<Cell<i64>>,
