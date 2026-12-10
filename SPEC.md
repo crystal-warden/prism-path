@@ -513,8 +513,10 @@ reader that asks (`verify --ask-witness`) checks it under the pinned key and ref
 whose first that many receipts do not have its root. Over HTTP a witness answers `POST /witness/v1/cosign` with a JSON request
 `{"format": "prismpath-witness-request/1", "statement", "proof", "run"}` and a JSON answer
 `{"format": "prismpath-witness-answer/1"}` holding `cosignature`, or `refused` and `cause`. A seal that cannot get a
-cosignature is still a seal, and the run carries the cause. A witness shows a cut or a fork made
-after it saw a root. It does not show a decision left out before the first root it saw, or anything a witness that
+cosignature is still a seal, and the run carries the cause. The record alone shows a cut or a fork
+made after the witness saw a root, except a return of the whole run directory to an earlier seal the witness also
+cosigned, which is a complete witnessed record of its own and needs no key. Asking the witness (`verify
+--ask-witness`) shows that too. It does not show a decision left out before the first root it saw, or anything a witness that
 colludes with the key holder signs. A cosignature's `time_us` is the witness's own claim until the statement hash it
 names is anchored (`prismpath ledger anchor --cosignatures`, or an RFC 3161 request with `prismpath ledger rfc3161
 --cosignatures`).

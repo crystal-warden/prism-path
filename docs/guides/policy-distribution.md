@@ -446,11 +446,13 @@ release here, so `--pub` is not needed, and the run's own policy image is the cr
 - Retention is not stated. No Policy carries a retention obligation yet, so no evidence item names one, and the summary
   says so.
 - The summary states what the record cannot show. A run is witnessed when the reader pins a witness key as
-  `witness.pub` beside the other keys and a cosignature in `receipts.roots.witness.jsonl` covers the run's root
-  statement. Then the summary says a cut after the witness saw the root would show. A cosignature the run does not hold
-  makes the run fail to verify. Otherwise the summary says a cut together with its seal files is not detectable from
-  this record. In both cases the record holds only what reached a receipt, and the witness is a library no command
-  runs yet, so a run is witnessed only when the owner arranged it.
+  `witness.pub` beside the other keys and the run verifies under it as `agent verify` reads it, with a cosignature in
+  `receipts.roots.witness.jsonl` under the run's own name. Then the summary says a cut after the witness saw a root
+  shows in this record, except a return of the whole run to an earlier seal the witness also cosigned, which shows only
+  by asking the witness with `prismpath agent verify --ask-witness`. A run the witness does not let verify exports
+  nothing. With no witness pinned the summary says a cut together with its seal files is not detectable from this
+  record. In both cases the record holds only what reached a receipt. Every seal asks the witness a home names in
+  `witness.url` (`prismpath witness serve`), so a run is witnessed when its home names a witness that answered.
 
 The AuditLog's date and every evidence time are the run's seal time, since a receipt carries no clock of its own, and
 the author is whoever the owner wrote. It does not say the audit was independent, because the schema has no field for

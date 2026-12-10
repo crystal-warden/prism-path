@@ -1590,7 +1590,7 @@ def test_the_summary_says_retention_is_not_stated_and_what_verified(tmp_path: Pa
 
 def test_the_completeness_sentence_follows_the_witness_status(tmp_path: Path):
     cut = "a cut together with its seal files is not detectable from this record"
-    seen = "a cut after the witness saw the root would show"
+    seen = "a cut after the witness saw a root shows in this record"
     plain, run_dir = _audit_bundle(tmp_path)
     assert cut in plain["audit_log"]["summary"] and seen not in plain["audit_log"]["summary"]
     assert gemara_audit.check_run(run_dir, _keys_of(tmp_path, "probe"))["witness"] == "not pinned"

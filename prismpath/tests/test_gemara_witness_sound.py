@@ -213,3 +213,35 @@ def test_a_run_with_no_cosignature_under_a_pinned_witness_exports_no_log(tmp_pat
     assert not run.verify(keys, seal=False)["witness"]["ok"]
     with pytest.raises(gemara.UnverifiedEvidenceError, match="no cosigned roots file"):
         gemara.export_run(run.dir, keys=keys)
+
+
+# ------------------------------------------------------------------ a return to an earlier cosigned seal
+
+def test_a_run_put_back_to_an_earlier_cosigned_seal_shows_only_by_asking_the_witness(tmp_path: Path,
+                                                                                     live_witness: dict):
+    """The review's probe four. The record alone reads witnessed, which is the stated limit, the AuditLog says so in
+    the same words, and asking the witness names the cut."""
+    import shutil
+    from prismpath.exports import gemara_audit
+    keys = live_witness["keys"]
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    run = Run.open(tmp_path / "runs", "sess-r", gemara_tests._default_policy_image())
+    _append(run, workspace, _read_calls(workspace, 0, 2))
+    run.seal(keys, time_us=gemara_tests.SEAL_TIME_US)
+    snapshot = tmp_path / "snapshot"
+    shutil.copytree(run.dir, snapshot)
+    _append(run, workspace, _read_calls(workspace, 2, 5))
+    run.seal(keys, time_us=gemara_tests.SEAL_TIME_US + 1_000_000)
+    shutil.rmtree(run.dir)
+    shutil.copytree(snapshot, run.dir)
+    run = Run.open(tmp_path / "runs", "sess-r", gemara_tests._default_policy_image())
+    alone = run.verify(keys, seal=False)
+    assert alone["receipts"] == 2 and alone["witness"]["status"] == "witnessed" and alone["witness"]["ok"]
+    summary = gemara_audit.export_run(run.dir, keys=keys,
+                                      people_path=gemara_tests._audit_people(tmp_path))["audit_log"]["summary"]
+    assert "except a return of the whole run to an earlier seal the witness also cosigned" in summary
+    assert "prismpath agent verify --ask-witness" in summary
+    asked = run.verify(keys, seal=False, ask_witness=live_witness["url"])
+    assert not asked["witness"]["ok"]
+    assert "5 receipts of this run and the record holds 2" in asked["witness"]["cause"]

@@ -36,8 +36,10 @@ _DISPOSITION_PHRASES = {
     "Undetermined": "not settled, such as an escalation with no recorded outcome",
 }
 COMPLETENESS_WITNESSED = (
-    "The record holds only what reached a receipt. A witness the reader pinned cosigned this run's root statement, so "
-    "a cut after the witness saw the root would show.")
+    "The record holds only what reached a receipt. A witness the reader pinned cosigned this run's root statement "
+    "under the run's name, so a cut after the witness saw a root shows in this record, except a return of the whole "
+    "run to an earlier seal the witness also cosigned, which shows only by asking the witness for the last root it "
+    "cosigned (prismpath agent verify --ask-witness).")
 COMPLETENESS_UNWITNESSED = (
     "The record holds only what reached a receipt. No witness the reader pinned cosigned this run's root statement, "
     "so a cut together with its seal files is not detectable from this record.")
