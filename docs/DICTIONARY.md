@@ -80,7 +80,7 @@ assessment).
 
 ## Entries
 
-180 entries, alphabetical. Each is written from the decision's point of view. `Layer` is one of
+181 entries, alphabetical. Each is written from the decision's point of view. `Layer` is one of
 flow authoring, kernel evaluation, wire and transport, substrate execution, governance, evidence and receipts,
 surface, tooling, GRC. A term with no `Also called (deprecated)` line has no losing synonym today.
 
@@ -182,7 +182,9 @@ surface, tooling, GRC. A term with no `Also called (deprecated)` line has no los
 
 **datagram**: the delivery unit of the transport a Facet stream is bound to, and the boundary at which a concentrated stream fails closed. Layer: wire and transport. Not to be confused with: codeword, record, reading. Also called (deprecated): packet, when the Facet sense is meant.
 
-**decider**: the process that makes the action decision on each hook call of a sandboxed agent under `prismpath agent run`, outside the sandbox, over a unix socket the launcher binds into it (`prismpath.agent.decider`). The thin hook client inside sends one hook input per connection and reads one answer, and the decision is the same code the stdin hook runs. Layer: governance. Not to be confused with: the governor (the class the decider's receipt is written through), PEP (which says which policy is in force), the hook client (which decides nothing).
+**decide**: the use case of making one action decision on one call of a governed agent: load the checked policy, ask the action floor first in every state, classify the call, decide it under the signed policy, write its receipt and answer, failing closed on anything that goes wrong (`prismpath.agent.decide`, `hook`, `floor_decide`, `load_checked`). The hook, the decider, the MCP proxy, the launcher and the zone tools all reach it there, and the command line only calls it. It decides the action kind of decision, never a route. Layer: governance. Not to be confused with: the decider (the process that calls it for a sandboxed agent), the governor (the class its receipt is written through), the decision (the act, of which this is the one entry point for an agent call).
+
+**decider**: the process that makes the action decision on each hook call of a sandboxed agent under `prismpath agent run`, outside the sandbox, over a unix socket the launcher binds into it (`prismpath.agent.decider`). The thin hook client inside sends one hook input per connection and reads one answer, and the decision is the same code the stdin hook runs (`prismpath.agent.decide`). Layer: governance. Not to be confused with: the governor (the class the decider's receipt is written through), PEP (which says which policy is in force), the hook client (which decides nothing).
 
 **decision**: the act of ruling on what happens next, one word for two kinds. A **route decision** picks which edge a run takes next, inside the space the action decision allows. An **action decision** allows, refuses or escalates a proposed action under the signed policy, over a reading, with a cause when it does not allow. Always say which kind when it matters, and name the kind wherever both are in scope. The centre of this dictionary: every other term is defined by its position relative to one of these. The durable record of a decision is the receipt, not the decision itself, so the act and its record are two terms, never one. Layer: all. Not to be confused with: outcome (the worker's return, which is an *input* to a route decision), receipt (the record of the decision, not the act itself), action (what an action decision rules on), reading (what a decision is made over). Also called (deprecated): verdict, in all its senses.
 

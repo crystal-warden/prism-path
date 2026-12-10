@@ -266,15 +266,15 @@ def find_program(exe: str, home: Path, run=subprocess.run) -> Dict[str, str]:
 
 def sign(home: Path, doc: Dict[str, Any]) -> None:
     """Record `doc` in the agent's config directory, signed with the authority key that signed the policy."""
-    from prismpath.agent import commands
+    from prismpath.onion import home as onion_home
     from prismpath.onion import keys as onion_keys
     from prismpath.kernel import canon2
-    key_path = commands.key_paths(home, "authority")[0]
+    key_path = onion_home.key_paths(home, "authority")[0]
     if not key_path.is_file():
         raise ZoneError(f"no authority key at {key_path}; run `prismpath agent init`")
     data = canon2.dumps(doc) + b"\n"
     signer = onion_keys.load_signer(str(key_path))
-    statement = canon2.dumps({"format": ATTESTATION_FORMAT, "key_id": commands.key_id(home, "authority"),
+    statement = canon2.dumps({"format": ATTESTATION_FORMAT, "key_id": onion_home.key_id(home, "authority"),
                               "sig": signer.sign(ZONE_DOMAIN + data).hex(), "zones_sha256": _sha256(data)}) + b"\n"
     for name, content in ((ZONES_FILE, data), (ATTESTATION_FILE, statement)):
         target = home / name
@@ -289,7 +289,6 @@ def load(home: Path, policy_image: bytes, workspace: Optional[Path] = None) -> O
     """The verified zone document, None when no zone file exists, ZoneError when one exists and cannot be trusted:
     the signature does not verify under the authority key, it is bound to another policy, or (when `workspace` is
     given) to another project."""
-    from prismpath.agent import commands
     from prismpath.onion import home as onion_home
     from prismpath.hotswap import policy_pack
     from prismpath.kernel import canon2
@@ -301,7 +300,7 @@ def load(home: Path, policy_image: bytes, workspace: Optional[Path] = None) -> O
     try:
         data = path.read_bytes()
         statement = canon2.loads(attestation.read_bytes().rstrip(b"\n"))
-        authority, authority_id = policy_pack.load_public(str(commands.key_paths(home, "authority")[1]))
+        authority, authority_id = policy_pack.load_public(str(onion_home.key_paths(home, "authority")[1]))
         if (not isinstance(statement, dict) or statement.get("format") != ATTESTATION_FORMAT
                 or statement.get("key_id") != authority_id or statement.get("zones_sha256") != _sha256(data)):
             raise ZoneError("the zone file's attestation does not name this file and the authority key")
@@ -353,11 +352,11 @@ def _load_distributed(home: Path, policy_image: bytes, workspace: Optional[Path]
     are the home's own setting in `zones.local.json`, else the workspace and its default index. No zone artifact
     is no zone. The index stays a control path (`control_paths_of`)."""
     import json
-    from prismpath.agent import commands
+    from prismpath.onion import home as onion_home
     from prismpath.distribution import kinds
     try:
-        policy, bodies = commands.load_distributed(home)
-    except commands.AgentError as exc:
+        policy, bodies = onion_home.load_distributed(home)
+    except onion_home.AgentError as exc:
         raise ZoneError(str(exc)) from None
     if policy.image != bytes(policy_image):
         raise ZoneError("the committed release holds another policy than the one deciding")
