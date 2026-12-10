@@ -82,7 +82,7 @@ def test_a_fresh_init_reports_everything_ok(setup):
     assert report["ok"] and all(r["status"] == "ok" for r in rows)
     assert set(_by(report)) == {"config-dir", "key-files", "authority-key", "instance-key", "policy", "policy-control",
                                 "hook-PreToolUse", "hook-SessionEnd", "hook-PostToolUse", "hook-PostToolUseFailure", "hook-dry-run", "runs", "disk",
-                                "shell-confinement"}
+                                "hook-errors", "shell-confinement"}
     assert all(r["fix"] is None for r in rows)
 
 
@@ -117,7 +117,7 @@ def test_the_cli_exits_0_when_nothing_fails_and_prints_a_line_per_check(setup):
     assert done.returncode == 0, text + done.stderr.decode()
     # one line per check plus the summary; a WARN adds an indented fix line under its check, which is not a check
     checks = [line for line in text.splitlines() if line.startswith(("OK ", "WARN ", "FAIL "))]
-    assert len(checks) == 14 and text.splitlines()[-1].endswith("0 fail"), text
+    assert len(checks) == 15 and text.splitlines()[-1].endswith("0 fail"), text
     assert "budget" in text and "150 ms" in text
 
 

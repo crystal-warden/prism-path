@@ -21,7 +21,8 @@ times; past that the outcome is a refusal and nothing was written.
 `decide` is the whole sequence for a reading. `govern` is the same sequence for a caller whose decision is more
 than one policy call (the hook reads the call, the sandbox profile depends on the decision), so the caller proposes
 the reading bytes, the decision and the extras, and the governor appends them and retries as above. Exceptions a
-caller's own `propose` or `state` raises are the caller's and pass through unchanged.
+caller's own `propose` or `state` raises are the caller's and pass through unchanged. A proposal with no `state` is one
+policy call, so the governor makes that call again on the proposed bytes and refuses a decision that differs.
 """
 from __future__ import annotations
 
@@ -111,11 +112,27 @@ class Governor:
         for _attempt in range(self.attempts if state is not None else 1):
             fields, held = state() if state is not None else (None, None)
             proposal = propose(fields)
+            if state is None and self.policy is not None:
+                disagreement = self._disagreement(proposal)
+                if disagreement is not None:
+                    return refused(disagreement)
             try:
                 return self._record(proposal, held, stale=True)
             except RunStale:
                 continue
         return refused(f"the session's journal changed under {self.attempts} decisions in a row, so none was made")
+
+    def _disagreement(self, proposal: Proposal) -> Optional[str]:
+        """Why the proposed decision is not the policy's own on the proposed bytes, or None when it is. A decision that
+        read no session history is one policy call, so the governor makes that call again and refuses a receipt whose
+        decision was made on other bytes. A decision that read the history is more than one call and is the caller's."""
+        try:
+            again = self.policy.decide(proposal.reading)
+        except Exception as exc:   # noqa: BLE001 - what cannot be decided again is not receipted
+            return f"the proposed decision could not be checked ({type(exc).__name__}: {exc})"
+        if again != proposal.decision:
+            return "the proposed decision is not the policy's decision on the proposed reading, so no receipt was written"
+        return None
 
     def _record(self, proposal: Proposal, expect: Optional[int], stale: bool = False) -> Outcome:
         """Append the receipt of `proposal` and return the outcome, or a refusal when it cannot be written. With

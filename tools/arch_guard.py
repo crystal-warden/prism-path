@@ -25,7 +25,7 @@ Nine things fail the build, each with the file, the line and what to do. The fir
     line that is not there fails, and so does a line there that is gone (--shrink-baseline deletes, nothing adds);
   * a target kind name written as a string literal in the generic enforcement point machinery, since every such
     literal is knowledge of one kind that belongs in that kind's row of the kind table (`kind_names`, one numbered
-    line per site, tools/arch_kind_names.py);
+    line per site, tools/arch_kind_names.py), and a model call no guard routes (`model_calls`, tools/arch_model_calls.py);
   * on a branch named refactor-*, a path of tools/frozen_paths.txt that is modified, deleted or renamed against
     the merge base with main (G8).
 
@@ -46,9 +46,9 @@ import subprocess
 import sys
 
 try:                                              # run as a script (tools/ on the path) or imported as a package
-    import arch_baseline_file, arch_concepts, arch_kind_names, arch_rust_words
+    import arch_baseline_file, arch_concepts, arch_kind_names, arch_model_calls, arch_rust_words
 except ImportError:
-    from tools import arch_baseline_file, arch_concepts, arch_kind_names, arch_rust_words
+    from tools import arch_baseline_file, arch_concepts, arch_kind_names, arch_model_calls, arch_rust_words
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -1017,11 +1017,11 @@ def layer_findings(root, config):
             private.append(f"{key} #{counts[key]}")
         if layer not in ("onion", "tooling") and decides_outside_onion(tree):
             deciders.add(path)
-    flows = decision_flow_lines(decision_flows(trees, resolver, table))
     kind_lines, kind_problems = arch_kind_names.kind_name_sites(package_directory, config)
+    model_lines, model_problems = arch_model_calls.model_call_sites(package_directory, config)
     return {"import_direction": sorted(imports), "private_use": sorted(private),
-            "decides_outside_onion": sorted(deciders), "decision_flow": flows,
-            "kind_names": sorted(kind_lines)}, problems + kind_problems
+            "decides_outside_onion": sorted(deciders), "decision_flow": decision_flow_lines(decision_flows(trees, resolver, table)),
+            "kind_names": sorted(kind_lines), "model_calls": model_lines}, problems + kind_problems + model_problems
 
 
 FROZEN_BRANCH = re.compile(r"^refactor-")

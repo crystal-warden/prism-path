@@ -234,9 +234,11 @@ Writing into the root or a holder keeps the verdict it had before the control ru
 allow, `pytest .` and `cp x .` ask under `default`, as on the commit before it). In the scan, which cannot tell a
 source from a destination, `mv x .` in a command outside the grammar counts as a move of `.`.
 
-Not covered, on purpose: a command that changes a control file through an interpreter or a build tool; a `cd` followed
-by a relative path in a command outside the grammar; a hard link to a `CLAUDE.md` below the first 20,000 entries; a
-control file that does not exist yet and is hard linked after the call (the sandbox's job).
+The classifier reads what the text shows. What a program does once it runs is held by the sandbox, which binds every
+existing control file read only. So the classifier does not read a command that changes a control file through an
+interpreter or a build tool, a `cd` followed by a relative path in a command outside the grammar, a hard link to a
+`CLAUDE.md` below the first 20,000 entries, or a control file that does not exist yet and is hard linked after the
+call.
 
 ### 4.4 The network (`net_dest`, `proc_class`, cause 130)
 

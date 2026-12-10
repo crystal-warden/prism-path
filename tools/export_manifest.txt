@@ -212,6 +212,7 @@ prismpath-telemetry-rs/tests/test_zeckendorf.rs
 prismpath/__init__.py
 prismpath/__main__.py
 prismpath/agent/__init__.py
+prismpath/agent/appeared_paths.py
 prismpath/agent/classifier.py
 prismpath/reading/__init__.py
 prismpath/reading/classifier.py
@@ -227,6 +228,7 @@ prismpath/agent/egress.py
 prismpath/agent/egress_policy.py
 prismpath/reading/fields.py
 prismpath/agent/hook_client.py
+prismpath/agent/hook_errors.py
 prismpath/agent/hook_settings.py
 prismpath/agent/landlock.py
 prismpath/agent/launcher.py
@@ -235,6 +237,7 @@ prismpath/agent/manifest_home.py
 prismpath/reading/mcp_map.py
 prismpath/agent/mcp_proxy.py
 prismpath/agent/observe.py
+prismpath/agent/outcome_text.py
 prismpath/agent/policy.py
 prismpath/agent/policy/agent_default.core.json
 prismpath/agent/policy/agent_default.policy.md
@@ -294,6 +297,9 @@ prismpath/exports/gemara_audit.py
 prismpath/exports/gemara_sources.py
 prismpath/exports/gemara_journal_binding.py
 prismpath/exports/gemara_holding_enforcement_points.py
+prismpath/exports/gemara_journal_marks.py
+prismpath/exports/gemara_refused_reported.py
+prismpath/exports/gemara_witness.py
 prismpath/exports/gemara_statements.py
 prismpath/exports/gemara_information_points.py
 prismpath/distribution/heartbeat.py
@@ -450,6 +456,8 @@ prismpath/ledgers/ledger_ots.py
 prismpath/ledgers/ledger_runner.py
 prismpath/ledgers/otel.py
 prismpath/ledgers/root_statement.py
+prismpath/ledgers/run_outcome_report.py
+prismpath/ledgers/run_seal_files.py
 prismpath/ledgers/run_store.py
 prismpath/ledgers/signer_daemon.py
 prismpath/ledgers/witness.py
@@ -889,6 +897,8 @@ prismpath/tests/test_distribution_frames.py
 prismpath/tests/test_distribution_gateway.py
 prismpath/tests/test_distribution_gemara.py
 prismpath/tests/test_gemara_reads_producers.py
+prismpath/tests/test_gemara_witness_sound.py
+prismpath/tests/test_floor_log_seal.py
 prismpath/tests/test_distribution_hatches.py
 prismpath/tests/test_distribution_heartbeat.py
 prismpath/tests/test_distribution_http.py
@@ -1039,6 +1049,7 @@ prismpath/tests/test_reading_fields.py
 prismpath/tests/test_reading_preconditions.py
 prismpath/tests/test_receipt_vectors.py
 prismpath/tests/test_refactor_golden.py
+prismpath/tests/test_refused_run_visible.py
 prismpath/tests/test_regulatory_mapping.py
 prismpath/tests/test_review_fixes.py
 prismpath/tests/test_root_statement.py
@@ -1054,6 +1065,7 @@ prismpath/tests/test_sandbox_envleak.py
 prismpath/tests/test_sandbox_exec.py
 prismpath/tests/test_sandbox_fd_inheritance.py
 prismpath/tests/test_sandbox_hook.py
+prismpath/tests/test_sandbox_link_and_shadow.py
 prismpath/tests/test_sandbox_net.py
 prismpath/tests/test_sandbox_port.py
 prismpath/tests/test_scheduler.py
@@ -1099,6 +1111,7 @@ tools/acceptance.sh
 tools/arch_baseline_file.py
 tools/arch_concepts.py
 tools/arch_kind_names.py
+tools/arch_model_calls.py
 tools/arch_rust_words.py
 tools/check_boundary.py
 tools/check_compatibility.py

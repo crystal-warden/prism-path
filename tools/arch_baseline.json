@@ -1,5 +1,5 @@
 {
-  "_doc": "The ratchet. One line per offending import pair, per private use and per file that decides outside the onion, per decision flow and per kind name literal. A line that is not here fails tools/arch_guard.py, and so does a line here that no longer exists. The file only loses lines. Delete them with python tools/arch_guard.py --shrink-baseline.",
+  "_doc": "The ratchet. One line per offending import pair, per private use and per file that decides outside the onion, per decision flow, per kind name literal and per model call no guard routes. A line that is not here fails tools/arch_guard.py, and so does a line here that no longer exists. The file only loses lines. Delete them with python tools/arch_guard.py --shrink-baseline.",
   "import_direction": [
     "kernel/engine.py -> routing/router.py (kernel -> adapter)"
   ],
@@ -20,5 +20,13 @@
     "agent/target.py :: counterexample :: decides #1",
     "agent/target.py :: counterexample :: decides #2"
   ],
-  "kind_names": []
+  "kind_names": [],
+  "model_calls": [
+    "benchmark/hybrid_sweep.py :: <module> #1",
+    "evals/eval_hybrid_served.py :: served_generate #1",
+    "orchestration/orchestrator.py :: _llm #1",
+    "orchestration/run_sprint.py :: chat #1",
+    "orchestration/swarm_runner.py :: agent #1",
+    "orchestration/swarm_runner.py :: agent #2"
+  ]
 }

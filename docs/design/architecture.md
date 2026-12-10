@@ -222,8 +222,10 @@ How it is called.
   receipt is written, so a session that decides nothing leaves no run behind.
 - `decide(reading)` is the whole sequence for a reading. In `govern(propose, state=...)` the caller makes the
   decision, which may be more than one policy call, and returns a `Proposal` of the reading bytes, the decision and
-  the extras the journal line keeps. The governor appends the receipt and retries. It does not check that the
-  decision was made on those bytes.
+  the extras the journal line keeps. The governor appends the receipt and retries. When the caller
+  reads no session history the decision is one policy call, so the governor makes that call again on the
+  proposed bytes and refuses a proposal whose decision differs. A decision that read the history is more than one
+  call and rests on the caller.
 - The answer is an `Outcome` of `allow`, `refuse` or `escalate`, with the cause and the receipt's index. When the
   receipt cannot be written the outcome is a refusal with `failure` set and no receipt. `decide` answers the same
   way when the reading cannot be decided. In `govern` an exception from the caller's own `propose` or `state`

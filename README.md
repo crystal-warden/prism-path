@@ -216,8 +216,9 @@ index](docs/README.md)**; the **[decoder ring](docs/decoder-ring.md)** is the gl
 Contribute via **[CONTRIBUTING.md](CONTRIBUTING.md)** (DCO sign off, not a CLA). Run the tests with
 `python -m pytest prismpath/tests -q`.
 
-This repo is a curated export of an active research control plane, and its `v0.1.0` release is
-OpenTimestamps anchored in Bitcoin block 961224 (2026-08-06):
+This repo is a curated export of an active research control plane, and its `v0.1.0` tag is
+OpenTimestamps anchored in Bitcoin block 961224 (2026-08-06). The 0.1.0 archive on PyPI was not built at that tag,
+so the checksum and proof below describe the tag and not the files on PyPI (see [RELEASING.md](RELEASING.md)):
 
 ```bash
 git archive --format=tar.gz --prefix=prismpath-0.1.0/ v0.1.0 | sha256sum

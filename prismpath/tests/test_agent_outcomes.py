@@ -220,8 +220,9 @@ def test_a_refused_call_has_no_outcome_and_a_forged_one_is_unbound(project):
     (entry,) = _outcomes(home, "s")
     assert entry["outcome"] == "unbound" and entry["reason"] == "receipt-was-a-refusal" and "receipt" not in entry
     counts = _status(home)["runs"][0]["outcomes"]
-    assert counts["refused"] == 1 and counts["unbound"] == 1 and counts["allowed_ran"] == counts["asked_approved"] == 0
-    assert _verify(home)[0] == 0
+    assert counts["refused"] == 1 and counts["refused_reported_run"] == 1 and counts["unbound"] == 0
+    assert counts["allowed_ran"] == counts["asked_approved"] == 0
+    assert _verify(home)[0] == 1                                                     # the host says it ran what was refused
 
 
 def test_outcomes_that_cannot_be_bound_are_recorded_unbound_and_change_nothing(project):
@@ -359,7 +360,7 @@ def test_verify_says_how_many_outcome_entries_it_checked(project):
     home, path = _two_outcomes(project)
     _cli(home, "agent", "verify")                 # seals the open run now
     done = _cli(home, "agent", "verify")
-    assert done.returncode == 0 and "2 outcome entries chained and bound to their receipts" in done.stdout.decode()
+    assert done.returncode == 0 and "2 outcome entries chained, 2 bound to their receipts" in done.stdout.decode()
 
 
 def test_an_unfinished_outcome_line_is_refused(project):

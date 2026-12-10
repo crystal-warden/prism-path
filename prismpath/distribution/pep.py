@@ -251,6 +251,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
                 self.pending = {"op": "unknown", "release": None}
         self.reconcile_since, self.reconcile_timed_out, self.reconcile_errors, self.contained = (
             reconcile.load_state(self.store))
+        self.contained = reconcile.finish_leaving_contained(self.store, self.contained, self.active is not None)
         self.kept = self._read_fresh()
 
     def _check_setting(self) -> None:
@@ -344,7 +345,10 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
             self._run_tests(never_ran=False)      # C10: the tests come before the step, as in every try
             state, self.reconciling = self.reconciling, None
             owed, running, withdrawn = (state["owed"], state["cause"]), state["running"], state["withdrawn"]
-        if self.reconcile_timed_out and not self.locked:
+        # C14: a start is a try (C9), and a try past the saved deadline is the timeout. Testing only the flag a
+        # timeout sets would let a PEP that died reconciling and starts after its deadline leave the state by a
+        # runtime step that now works, which moves the deadline to never.
+        if not self.locked and self._deadline_reached():
             self.reconciling = self._state((self._lapse_event(), RECONCILE_TIMEOUT), running, withdrawn)
             self._handle_reconcile_timeout()
             return

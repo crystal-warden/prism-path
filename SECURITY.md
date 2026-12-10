@@ -69,16 +69,18 @@ vulnerability we want to hear about **at highest priority**:
 
 - **Malicious or compromised workers in the flow engine.** Flow workers (including CLI workers) are arbitrary
   code you chose to run; the trust boundary is documented in AUTHORING §3 and GETTING_STARTED. The
-  flow engine's sandbox claim covers the *routing* layer only. A worker governed by the agent, gateway or
+  flow engine's sandbox claim covers the *routing* layer only. A worker is code you chose to run, and PrismPath proves
+  the routing and governs the worker through the agent, the gateway or a code node's sandbox. A worker governed by the agent, gateway or
   distribution machinery is in scope under items 10 to 13.
 - **Resource exhaustion via authored flows you control** (e.g. `max_steps`-bound loops in your
   own document): that's an authoring lint concern, not a vulnerability.
 - **The git Flow-Ledger *without external anchoring* against an adversary with filesystem
-  access**: an unanchored ledger's tamper evidence is explicitly scoped to *accident*. Once
+  access**: an unanchored ledger detects accident, and anchoring it detects a writer. Once
   anchored via OpenTimestamps / RFC-3161 (`ledger_ots.py`, shipped), this exclusion no longer
   applies; see in-scope item 8.
-- Findings in the flow engine requiring a hostile local user on the operator's own machine. The agent's
-  claims are about a misbehaving worker on that machine and are in scope.
+- Findings in the flow engine requiring a hostile local user on the operator's own machine, when both the user
+  and what they reach are outside PrismPath. A local user or process that reaches a governed resource, such as a run
+  record, an agent home or a ledger, is in scope, and so is a misbehaving worker on that machine.
 
 ## Hardening notes for deployers
 

@@ -120,6 +120,7 @@ def test_case_337_the_floor_receipts_are_chained_and_sealed(tmp_path, monkeypatc
     log = agent_home.floor_receipts(home_dir)
     assert [one["index"] for one in _floor_receipts(home_dir)] == [0, 1, 2]
     assert log.verify()["problems"] == [] and log.verify()["sealed"] == 3
+    assert log.verify()["policy_sha256"] == _floor_receipts(home_dir)[0]["policy_sha256"]     # the seal names the floor
     path = home_dir / "dist" / "install" / agent_home.FLOOR_RECEIPTS
     good = path.read_bytes()
     lines = good.splitlines(keepends=True)

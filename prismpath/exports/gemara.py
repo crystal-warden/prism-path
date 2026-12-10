@@ -54,7 +54,9 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 from prismpath.distribution import floor
-from prismpath.exports import gemara_holding_enforcement_points, gemara_journal_binding, gemara_statements
+from prismpath.exports import (
+    gemara_holding_enforcement_points, gemara_journal_binding, gemara_journal_marks, gemara_refused_reported,
+    gemara_statements, gemara_witness)
 from prismpath.exports.gemara_information_points import (
     InformationPointAssessment, absence_message, absent_fields_read_restrictive, evidence_information_point_assessments)
 from prismpath.information import catalog
@@ -143,8 +145,6 @@ class DecisionRecord:
     uncovered: Tuple[str, ...]
     engine_disagreements: Tuple[Dict[str, Any], ...]
     tool_use_id: Optional[str]
-    sandbox: Optional[Dict[str, Any]]
-    grant: Optional[Dict[str, str]]
     source_coordinate: str
     timestamp: Optional[str]
     timestamp_source: Optional[str]
@@ -162,6 +162,10 @@ class DecisionRecord:
     receipt_doc: Optional[Dict[str, Any]] = None
     # the journal line's `broker` extra: the agent, route class and secrets by name, never a secret's value
     broker: Optional[Dict[str, Any]] = None
+    # the marks the journal line holds beside the receipt (`gemara_journal_marks.ENFORCEMENT_MARKS`), as recorded, and
+    # whether the seal covers them through the journal's hash (None when the export did not check)
+    marks: Optional[Dict[str, Any]] = None
+    marks_covered: Optional[bool] = None
 
 
 def _prismpath_version() -> Optional[str]:
@@ -606,6 +610,7 @@ def _normalize_core_receipt(
     timestamp_source: Optional[str] = None,
     verified: bool = False,
     image_attested: bool = False,
+    marks_covered: Optional[bool] = None,
 ) -> DecisionRecord:
     canonical = canon2.dumps(dict(receipt))
     kind, target, cause_name, cause_code = _decision_from_core_receipt(receipt)
@@ -645,8 +650,6 @@ def _normalize_core_receipt(
         uncovered=uncovered,
         engine_disagreements=disagreements,
         tool_use_id=ex.get("tool_use_id") if isinstance(ex.get("tool_use_id"), str) else None,
-        sandbox=dict(ex["sandbox"]) if isinstance(ex.get("sandbox"), Mapping) else None,
-        grant=dict(ex["grant"]) if isinstance(ex.get("grant"), Mapping) else None,
         source_coordinate=source_coordinate,
         timestamp=timestamp,
         timestamp_source=timestamp_source,
@@ -657,6 +660,8 @@ def _normalize_core_receipt(
         held_at=gemara_holding_enforcement_points.holding_enforcement_point(ex),
         receipt_doc=dict(receipt),
         broker=dict(ex["broker"]) if isinstance(ex.get("broker"), Mapping) else None,
+        marks=gemara_journal_marks.enforcement_marks(ex),
+        marks_covered=marks_covered,
     )
 
 
@@ -735,8 +740,6 @@ def _normalize_dist_receipt(
         uncovered=(),
         engine_disagreements=(),
         tool_use_id=None,
-        sandbox=None,
-        grant=None,
         source_coordinate=source_coordinate,
         timestamp=ts,
         timestamp_source=ts_src,
@@ -770,8 +773,8 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
     through the reference kernel. The journal, when the run has one, must check line by line, its receipts must be the
     sealed receipts byte for byte, and its hash must be the one the signed manifest names, which binds every mark. The
     outcomes file, when there is one, must hold its hash chain and each bound line must name a journal receipt it fits
-    (`run_store.check_outcomes`). Any failure raises `UnverifiedEvidenceError` naming it. Nothing is locked, sealed or
-    written."""
+    (`run_store.check_outcomes`). A witness the keys pin or name must let the run verify (`gemara_witness`). Any
+    failure raises `UnverifiedEvidenceError` naming it. Nothing is locked, sealed or written."""
     directory = Path(run_dir)
     if not directory.is_dir():
         raise GemaraExportError(f"run directory does not exist: {directory}")
@@ -784,7 +787,7 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
         cases = core_evidence.read_cases(directory / "cases.jsonl")
         sealed = (directory / "receipts.jsonl").read_bytes()
         entries: List[Dict[str, Any]] = []
-        outcomes = 0
+        outcomes, covered = 0, None
         if (directory / run_store.JOURNAL).exists():
             if len(cases) != 1:
                 raise UnverifiedEvidenceError("a run with a journal seals one case, and this one seals another count")
@@ -792,28 +795,33 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
             entries = run_store.read_journal(directory, session)
             if run_store.journal_receipt_bytes(entries) != sealed:
                 raise UnverifiedEvidenceError("the journal's receipts are not the sealed receipts")
-            gemara_journal_binding.journal_is_covered(directory)
+            covered = gemara_journal_binding.journal_is_covered(directory)
             outcomes_path = directory / run_store.OUTCOMES
             if outcomes_path.exists():
                 outcomes = run_store.check_outcomes(
                     run_store.outcome_lines(outcomes_path.read_bytes(), session), entries, session)
         elif (directory / run_store.OUTCOMES).exists():
             raise UnverifiedEvidenceError("the run has outcome lines and no journal to bind them to")
+        witnessed = gemara_witness.witness_status(directory, cases, keys)
     except UnverifiedEvidenceError as error:
         raise UnverifiedEvidenceError(f"{directory} does not verify: {error}") from None
-    except core_evidence.Bad as error:
+    except (core_evidence.Bad, gemara_witness.WitnessRefusal) as error:
         raise UnverifiedEvidenceError(f"{directory} does not verify: {error}") from None
     except run_store.RunError as error:
         raise UnverifiedEvidenceError(f"{directory} does not verify: {error}") from None
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise UnverifiedEvidenceError(f"{directory} does not verify: {type(error).__name__}: {error}") from None
     return {"receipts": summary["receipts"], "replayed": summary.get("replayed"), "disagree": summary.get("disagree"),
-            "root_statement": summary["root_statement"], "journal": len(entries), "outcomes": outcomes}
+            "root_statement": summary["root_statement"], "journal": len(entries), "outcomes": outcomes,
+            "witness": witnessed, "journal_covered": covered}
 
 
 def verify_floor_log(path: Union[str, Path], keys: Union[str, Path]) -> Dict[str, Any]:
     """Check a floor receipt log, read only: its hash chain, and a seal signed by the instance key pinned in `keys`
-    whose count is every line of the file. Raises `UnverifiedEvidenceError` naming the first problem."""
+    whose count is every line of the file. Raises `UnverifiedEvidenceError` naming the first problem. An operator
+    answer a line names is not checked here. The PEP verified its signature when it applied it (`pep_staging`
+    `_apply_answer`), the line names the answer's envelope id under the seal, and the log does not hold the answer's
+    signed bytes, so the export cannot check the signature again."""
     from prismpath.ledgers.floor_log import FloorLog
     file_path = Path(path)
     if not file_path.is_file():
@@ -852,12 +860,12 @@ def load_run_records(
     directory = Path(run_dir)
     if not directory.is_dir():
         raise GemaraExportError(f"run directory does not exist: {directory}")
-    verified = False
+    verified, covered = False, None
     if not unverified:
         if keys is None:
             raise UnverifiedEvidenceError(_not_verified_hint(f"{directory} cannot be verified without pinned keys"))
         try:
-            verify_run(directory, keys)
+            covered = verify_run(directory, keys)["journal_covered"]
         except UnverifiedEvidenceError as error:
             raise UnverifiedEvidenceError(_not_verified_hint(str(error))) from None
         verified = True
@@ -884,7 +892,7 @@ def load_run_records(
                     policy_doc = loaded
             except Exception:
                 policy_doc = None
-        outcomes = _read_outcomes_ro(directory)
+        outcomes, reported = _read_outcomes_ro(directory), gemara_refused_reported.by_tool_use_id(directory)
         records: List[DecisionRecord] = []
         try:
             parsed = journal_reader.parse_lines(_read_lines_ro(journal_path))
@@ -899,12 +907,13 @@ def load_run_records(
                 reading=reading,
                 policy_doc=policy_doc,
                 source_coordinate=f"journal.jsonl#{line_idx}",
-                owner_outcome=outcomes.get(line_idx),
+                owner_outcome=outcomes.get(line_idx) or gemara_refused_reported.for_entry(entry, receipt, reported),
                 extras=entry,
                 timestamp=run_ts,
                 timestamp_source=run_ts_src,
                 verified=verified,
                 image_attested=verified,
+                marks_covered=covered,
             ))
         target_id = records[0].case_id if records else directory.name
         return target_id, records
@@ -1316,17 +1325,6 @@ def _method_for(rec: DecisionRecord, policy_ref_id: str) -> Dict[str, Any]:
     return method
 
 
-def _broker_summary(broker: Mapping[str, Any]) -> str:
-    """One line of a broker record: the agent, its attestation, the route class, each secret by name with its role,
-    and whether it was attached or why not. Never a value, which the record does not hold."""
-    bound = broker.get("bound") if isinstance(broker.get("bound"), list) else []
-    secrets = ", ".join(f"{one.get('secret')} for role {one.get('role')}" for one in bound if isinstance(one, Mapping))
-    outcome = "attached" if broker.get("attached") else f"not attached ({broker.get('refused') or 'none bound'})"
-    return (f"agent={broker.get('agent')} (check {broker.get('check')}, attestation "
-            f"{broker.get('attestation', 'none')}), route_class={broker.get('route_class')}, "
-            f"secrets=[{secrets}], {outcome}")
-
-
 def _reading_summary(reading: Mapping[str, Any]) -> str:
     if not reading:
         return "no decoded reading fields"
@@ -1629,6 +1627,8 @@ def export_records(
         )
     else:
         verification_note = gemara_statements.VERIFIED_NOTE
+    if any(rec.marks_covered is False for rec in normalized):
+        verification_note += gemara_statements.MARKS_NOT_COVERED
 
     for rec in normalized:
         policy_ref_id, policy_ref = _policy_ref_for(rec, attested)
@@ -1672,24 +1672,8 @@ def export_records(
                 },
             })
 
-        if rec.broker is not None:
-            base_broker = _register_evidence({
-                "id": f"ev-broker-{rec.index}",
-                "type": "prismpath.broker",
-                "collected-at": action_start,
-                "description": (
-                    f"The agent, route class and secrets by name for receipt {rec.index}: "
-                    + _broker_summary(rec.broker)
-                ),
-                "payload": dict(rec.broker),
-                "source": {
-                    "reference-id": source_ref_id,
-                    "coordinate": rec.source_coordinate,
-                    "media-type": "application/json",
-                },
-            })
-        else:
-            base_broker = None
+        line_evidence = [_register_evidence(item) for item in gemara_journal_marks.evidence_items(
+            rec.index, rec.broker, rec.marks, action_start, source_ref_id, rec.source_coordinate)]
 
         information_point_assessments = _extract_information_point_assessments(rec)
         policy_result, policy_message = _policy_assessment_result(rec)
@@ -1709,8 +1693,7 @@ def export_records(
         # rule that decided the call is cited once, as the action's enforcement method, and never as a plan.
 
         action_findings: List[Dict[str, Any]] = []
-        base_evidence = [receipt_ev] + ([reading_ev] if reading_ev is not None else []) \
-            + ([base_broker] if base_broker is not None else [])
+        base_evidence = [receipt_ev] + ([reading_ev] if reading_ev is not None else []) + line_evidence
 
         req_entry_id = f"receipt-{rec.index}:{method['entry-id']}"
         assess_log = {
@@ -1802,6 +1785,8 @@ def export_records(
             })
 
         disposition, exceptions, disp_note = _choose_disposition(rec, policy_result, information_point_assessments)
+        disposition, disp_note = gemara_refused_reported.disposition(rec.decision_kind, rec.owner_outcome, disposition,
+                                                                     disp_note)
         for exc in exceptions:
             ref_id = exc["reference-id"]
             if ref_id not in enf_refs:
@@ -1821,7 +1806,8 @@ def export_records(
             "disposition": disposition,
             "method": method,
             "message": _marked(rec, f"Receipt {rec.index}: {disp_note} ({_reading_summary(rec.reading)})"
-                               + (f" [broker: {_broker_summary(rec.broker)}]" if rec.broker is not None else "")
+                               + gemara_journal_marks.message_suffix(rec.decision_kind, rec.broker, rec.marks,
+                                                                     rec.owner_outcome)
                                + ts_note),
             "start": action_start,
             "steps": _action_steps_for(rec),
@@ -2235,5 +2221,5 @@ def export_policy(
             "evaluation-timeline": {"start": not_before, "end": expires, "notes": window_notes},
             "enforcement-timeline": {"start": not_before, "end": expires, "notes": window_notes},
         },
-        "adherence": gemara_statements.adherence(_policy_methods(policy_doc)),
+        "adherence": gemara_statements.adherence(_policy_methods(policy_doc), _author()),
     }
