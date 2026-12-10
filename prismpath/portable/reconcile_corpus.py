@@ -377,6 +377,7 @@ def case_321_steps() -> List[dict]:
 
 CASES = (
     (316, "316_host_withdrawal_fails_past_reconcile", case_316_steps),
+    (317, "317_reset_fails_then_works", case_317_steps),
     (320, "320_restart_midway_and_a_high_epoch", case_320_midway_steps),
     (320, "320_start_after_the_deadline", case_320_late_start_steps),
 )

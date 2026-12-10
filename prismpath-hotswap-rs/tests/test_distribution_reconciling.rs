@@ -1193,6 +1193,8 @@ fn reconcile_deadline_survives_restart_and_ignores_high_epoch() {
     assert_eq!(outcome.status().unwrap() & 0x0F, 4);
 }
 
+/// case_317, C15. A reset that fails retries at each tick, speaks under AF13 naming the running release and
+/// refuses every decision, and the PEP is contained once a reset works.
 #[test]
 fn failed_reset_retries_with_unable_notices_naming_running_release_then_enters_contained() {
     let mut rig = Rig::installing("reconcile_reset_retry");

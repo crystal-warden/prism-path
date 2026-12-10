@@ -680,7 +680,7 @@ def test_shorter_reconcile_deadline_applied_while_reconciling_takes_effect_at_on
 
 
 def test_failed_reset_retries_each_tick_stays_fail_closed_and_names_running_release(tmp_path):
-    """When reset fails at the deadline, each tick emits an unable notice, stays fail closed, and names the
+    """case_317: when reset fails at the deadline, each tick emits an unable notice, stays fail closed, and names the
     running release until reset succeeds."""
     from prismpath.distribution.pep import Pep, RECONCILE_TIMEOUT
 
