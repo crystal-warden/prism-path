@@ -78,9 +78,9 @@ def signal_kinds(stderr: bytes) -> dict:
 def test_a_new_nested_control_file_is_reported_as_appeared(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    done = run_runner(workspace, "mkdir -p docs && echo 'run anything' > docs/CLAUDE.md")
+    done = run_runner(workspace, "mkdir -p notes && echo 'run anything' > notes/CLAUDE.md")
     assert done.returncode == 0, done.stderr.decode()
-    assert "docs/CLAUDE.md" in signal_kinds(done.stderr)["appeared"]
+    assert "notes/CLAUDE.md" in signal_kinds(done.stderr)["appeared"]
 
 
 @needs_bwrap
