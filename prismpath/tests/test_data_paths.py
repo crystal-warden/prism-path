@@ -14,6 +14,8 @@ from pathlib import Path
 import prismpath
 
 PACKAGE = Path(prismpath.__file__).resolve().parent
+# The research tooling packages ship their code in the wheel but not their corpora and results (pyproject package data).
+WHEEL_LEAVES_OUT_DATA = frozenset({"benchmark", "comparisons"})
 CHECKOUT = (PACKAGE.parent / "pyproject.toml").exists()
 
 # The package data directories the layout relies on, relative to the package, with a file each must hold.
@@ -97,6 +99,8 @@ def test_every_path_built_from_file_names_something_that_exists():
             outside = PACKAGE not in path.resolve().parents and path.resolve() != PACKAGE
             if outside and not CHECKOUT:
                 continue                      # a path to the repository, which an installed wheel does not carry
+            if not CHECKOUT and relative.parts[0] in WHEEL_LEAVES_OUT_DATA:
+                continue                      # research tooling whose corpora and results the wheel does not ship
             if any(part.startswith(".") for part in path.parts[len(PACKAGE.parts):]):
                 continue                      # a hidden directory is a toolchain a script downloads when it first runs
             if not os.path.exists(path):
