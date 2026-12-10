@@ -352,3 +352,52 @@ def test_the_audit_log_says_its_people_are_unchecked_and_when_its_criterion_has_
             in audit["metadata"]["description"])
     assert ("A Policy document with this id exists only where a signed manifest of this image was exported"
             in audit["criteria"][0]["remarks"])
+
+
+# ------------------------------------------------------------------ a run sealed before the journal hash, the Policy
+
+def test_the_logs_of_a_run_sealed_before_the_journal_hash_say_its_marks_are_not_under_the_seal(tmp_path: Path):
+    """The review's layer 5 finding: `journal_is_covered` returned False and the logs were silent."""
+    from prismpath.kernel import canon2
+    from prismpath.ledgers import core_evidence, root_statement
+    run_dir = _one_call_run(tmp_path, "old", COMMAND, MARKS)
+    keys = gemara_tests._keys_of(tmp_path, "old")
+    covered = gemara.export_run(run_dir, keys=keys)
+    assert gemara.verify_run(run_dir, keys)["journal_covered"] is True
+    for log in ("evaluation_log", "enforcement_log"):
+        assert "not under the seal" not in covered[log]["metadata"]["description"]
+    # seal the run again the way a seal before the journal hash existed did, with run.json naming no journal hash
+    manifest = canon2.loads((run_dir / "run.json").read_bytes().rstrip(b"\n"))
+    del manifest["journal_sha256"]
+    manifest_bytes = canon2.dumps(manifest)
+    (run_dir / "run.json").write_bytes(manifest_bytes + b"\n")
+    instance = root_statement.InstanceKey.load(str(keys / "instance.key"))
+    leaves = [core_evidence.sha256_hex(line) for line in (run_dir / "receipts.jsonl").read_bytes().split(b"\n") if line]
+    statement = core_evidence.make_root_statement(instance, root_statement.merkle_root(leaves), len(leaves),
+                                                  manifest_bytes)
+    (run_dir / "receipts.roots.jsonl").write_bytes(canon2.dumps(statement) + b"\n")
+    assert gemara.verify_run(run_dir, keys)["journal_covered"] is False
+    old = gemara.export_run(run_dir, keys=keys)
+    for log in ("evaluation_log", "enforcement_log"):
+        assert "the marks a journal line holds beside its receipt" in old[log]["metadata"]["description"]
+        assert "are not under the seal" in old[log]["metadata"]["description"]
+
+
+def test_the_policy_names_what_follows_non_compliance_and_who_carries_out_each_method(tmp_path: Path):
+    """The review's layer 3 finding: `non-compliance` and each method's `executor` were empty where the code holds
+    the value. The Policy with both still validates."""
+    from prismpath.exports import gemara_audit, gemara_statements
+    manifest, pub = gemara_tests.signed_release(tmp_path / "rel")
+    policy = gemara_tests.policy_of(manifest, pub)
+    adherence = policy["adherence"]
+    assert adherence["non-compliance"] == gemara_statements.NON_COMPLIANCE
+    run_dir = gemara_tests._probe_run(tmp_path)
+    software = gemara.export_run(run_dir, keys=gemara_tests._keys_of(tmp_path, "probe"))[
+        "enforcement_log"]["metadata"]["author"]
+    for method in adherence["evaluation-methods"] + adherence["enforcement-methods"]:
+        assert method["executor"] == software
+    cue_bin, schemas_dir = gemara_tests._gemara_tools()
+    target = tmp_path / "policy.json"
+    target.write_bytes(gemara_audit.document_bytes(policy))
+    vetted = gemara_tests._cue_vet(cue_bin, schemas_dir, "#Policy", target)
+    assert vetted.returncode == 0, vetted.stderr

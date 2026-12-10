@@ -291,7 +291,7 @@ The verification has limits. It covers what the run's signature covers. Receipts
 its seal files leave a run that reads as never sealed, which exports only as unverified. The marks a journal line
 carries beside its receipt, such as the uncovered flags, the grant and the route table digest, are covered through the
 journal's hash in the signed manifest, so a run whose journal changed after the seal exports nothing. A run sealed before
-the manifest named that hash binds no mark. The outcomes file is chained and bound to the journal but is not under the
+the manifest named that hash binds no mark, and each log's description says so. The outcomes file is chained and bound to the journal but is not under the
 signed root, so a cut tail of it cannot be told from a file that never had more lines. Verification covers the
 receipts present and claims no completeness, since an older complete sealed set verifies and a receipt never written
 leaves no trace, and each log's description says so. The agent's hook answers a decision not made within its 30
@@ -382,7 +382,9 @@ hosts and the protected names of the zone file and of `policy.cc_protected`. It 
 method for each rule of the image (`rule:N`), for each refusal the kernel gives before any rule (`core-refusal:<cause>`),
 for each rule target (`target:<target>`, what the logs name when a decision cannot be put to a rule) and for
 `undetermined`, so every method a log of a run under that image names resolves to it. It also declares the kernel's
-decision as its one evaluation method, `kernel-decision`.
+decision as its one evaluation method, `kernel-decision`. Each method names the PrismPath software and its version as
+its executor, the same actor the logs name as their author, and the Policy's `non-compliance` says what follows a
+request that does not comply.
 
 A Policy needs people, and PrismPath holds keys and not people. The owner writes them in a file beside the manifest
 named `<name>.people.json` for the manifest `<name>.policy.md`. It is JSON with these members, and every one is

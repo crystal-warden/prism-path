@@ -161,8 +161,10 @@ class DecisionRecord:
     receipt_doc: Optional[Dict[str, Any]] = None
     # the journal line's `broker` extra: the agent, route class and secrets by name, never a secret's value
     broker: Optional[Dict[str, Any]] = None
-    # the marks the journal line holds beside the receipt (`gemara_journal_marks.ENFORCEMENT_MARKS`), as recorded
+    # the marks the journal line holds beside the receipt (`gemara_journal_marks.ENFORCEMENT_MARKS`), as recorded, and
+    # whether the seal covers them through the journal's hash (None when the export did not check)
     marks: Optional[Dict[str, Any]] = None
+    marks_covered: Optional[bool] = None
 
 
 def _prismpath_version() -> Optional[str]:
@@ -607,6 +609,7 @@ def _normalize_core_receipt(
     timestamp_source: Optional[str] = None,
     verified: bool = False,
     image_attested: bool = False,
+    marks_covered: Optional[bool] = None,
 ) -> DecisionRecord:
     canonical = canon2.dumps(dict(receipt))
     kind, target, cause_name, cause_code = _decision_from_core_receipt(receipt)
@@ -657,6 +660,7 @@ def _normalize_core_receipt(
         receipt_doc=dict(receipt),
         broker=dict(ex["broker"]) if isinstance(ex.get("broker"), Mapping) else None,
         marks=gemara_journal_marks.enforcement_marks(ex),
+        marks_covered=marks_covered,
     )
 
 
@@ -782,7 +786,7 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
         cases = core_evidence.read_cases(directory / "cases.jsonl")
         sealed = (directory / "receipts.jsonl").read_bytes()
         entries: List[Dict[str, Any]] = []
-        outcomes = 0
+        outcomes, covered = 0, None
         if (directory / run_store.JOURNAL).exists():
             if len(cases) != 1:
                 raise UnverifiedEvidenceError("a run with a journal seals one case, and this one seals another count")
@@ -790,7 +794,7 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
             entries = run_store.read_journal(directory, session)
             if run_store.journal_receipt_bytes(entries) != sealed:
                 raise UnverifiedEvidenceError("the journal's receipts are not the sealed receipts")
-            gemara_journal_binding.journal_is_covered(directory)
+            covered = gemara_journal_binding.journal_is_covered(directory)
             outcomes_path = directory / run_store.OUTCOMES
             if outcomes_path.exists():
                 outcomes = run_store.check_outcomes(
@@ -808,7 +812,7 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
         raise UnverifiedEvidenceError(f"{directory} does not verify: {type(error).__name__}: {error}") from None
     return {"receipts": summary["receipts"], "replayed": summary.get("replayed"), "disagree": summary.get("disagree"),
             "root_statement": summary["root_statement"], "journal": len(entries), "outcomes": outcomes,
-            "witness": witnessed}
+            "witness": witnessed, "journal_covered": covered}
 
 
 def verify_floor_log(path: Union[str, Path], keys: Union[str, Path]) -> Dict[str, Any]:
@@ -852,12 +856,12 @@ def load_run_records(
     directory = Path(run_dir)
     if not directory.is_dir():
         raise GemaraExportError(f"run directory does not exist: {directory}")
-    verified = False
+    verified, covered = False, None
     if not unverified:
         if keys is None:
             raise UnverifiedEvidenceError(_not_verified_hint(f"{directory} cannot be verified without pinned keys"))
         try:
-            verify_run(directory, keys)
+            covered = verify_run(directory, keys)["journal_covered"]
         except UnverifiedEvidenceError as error:
             raise UnverifiedEvidenceError(_not_verified_hint(str(error))) from None
         verified = True
@@ -905,6 +909,7 @@ def load_run_records(
                 timestamp_source=run_ts_src,
                 verified=verified,
                 image_attested=verified,
+                marks_covered=covered,
             ))
         target_id = records[0].case_id if records else directory.name
         return target_id, records
@@ -1618,6 +1623,8 @@ def export_records(
         )
     else:
         verification_note = gemara_statements.VERIFIED_NOTE
+    if any(rec.marks_covered is False for rec in normalized):
+        verification_note += gemara_statements.MARKS_NOT_COVERED
 
     for rec in normalized:
         policy_ref_id, policy_ref = _policy_ref_for(rec, attested)
@@ -2208,5 +2215,5 @@ def export_policy(
             "evaluation-timeline": {"start": not_before, "end": expires, "notes": window_notes},
             "enforcement-timeline": {"start": not_before, "end": expires, "notes": window_notes},
         },
-        "adherence": gemara_statements.adherence(_policy_methods(policy_doc)),
+        "adherence": gemara_statements.adherence(_policy_methods(policy_doc), _author()),
     }
