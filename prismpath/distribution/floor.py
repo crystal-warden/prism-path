@@ -55,6 +55,8 @@ ROLES = ("command", "parameter", "independent", "proposer")    # AF10
 ACTION = {"agent": "tool", "gateway": "path_class", "xdp": "net_dest"}
 CHANGES = frozenset({"write_file", "delete_path", "git"})
 ALLOW, ESCALATE, REFUSE = "allow", "escalate", "refuse"
+# the agent reading fields added after floors were first asked, each with the value a reading without it is read at
+AGENT_LATER_FIELDS = {"zone_contract": "unknown", "zone_hold": "linked"}
 
 
 # ------------------------------------------------------------------ AF10: the layout document
@@ -639,15 +641,18 @@ def ask(kind: str, bodies: Mapping[str, bytes], request: Mapping[str, Any], *, f
         image, name = bodies.get("policy.core"), "policy.core"
     if image is None:
         return SILENT
-    if kind == "agent" and "zone_contract" not in reading:
-        # a reading from a client that predates the field reads as one whose effect on a contract is not known, so a
-        # rule that asks on it still asks, rather than the core refusing to read it and the floor falling silent
+    missing = [name for name in AGENT_LATER_FIELDS if name not in reading] if kind == "agent" else []
+    if missing:
+        # a reading from a client that predates a field reads it at its restrictive value (a contract effect not known,
+        # a protected file the sandbox cannot hold), so a rule that asks on it still asks, rather than the core refusing
+        # to read it and the floor falling silent
         try:
-            declared = "zone_contract" in _policy(bytes(image)).doc["fields"]
+            declared = _policy(bytes(image)).doc["fields"]
         except Exception:  # noqa: BLE001 - an image that does not read is _ask_core's to answer
-            declared = False
-        if declared:
-            reading["zone_contract"] = "unknown"
+            declared = {}
+        for name in missing:
+            if name in declared:
+                reading[name] = AGENT_LATER_FIELDS[name]
     answer, rule = _ask_core(bytes(image), reading, name)
     if not floor or answer.outcome not in (ALLOW, ESCALATE):
         return answer
