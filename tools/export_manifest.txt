@@ -258,6 +258,7 @@ prismpath/agent/sandbox_exec.py
 prismpath/agent/sandbox_hook.py
 prismpath/reading/session_state.py
 prismpath/agent/target.py
+prismpath/agent/verify_findings.py
 prismpath/agent/zone_hold.py
 prismpath/agent/zones.py
 prismpath/canon.py

@@ -506,8 +506,11 @@ cosignature naming another run, is a finding, and a finding is `invalid`. With n
 current statement the run is `unwitnessed`, and a reader that pins a witness, or a home that names one, refuses an
 unwitnessed run, including one whose cosignature file is missing, with the cause the seal recorded when there is one.
 `unwitnessed` passes only where no witness is pinned. The readers that apply these rules are `prismpath agent verify`,
-`prismpath gateway verify` and the Gemara export (`dist export --format gemara`). `prismpath agent doctor`,
-`prismpath evidence verify`, the Mission Control auditing view and the in-toto export read no witness. A witness also answers `GET /witness/v1/head?signer=&format=&log=&run=`
+`prismpath gateway verify`, `prismpath agent doctor` and the Gemara export (`dist export --format gemara`). The doctor
+judges a sealed run as `agent verify` does with the witness the home pins and reports how many runs it counted as
+witnessed. It seals an open run only on a throwaway copy and never asks the witness about that copy, so an open run's
+witness is read at its next real seal. `prismpath evidence verify`, the Mission Control auditing view and the in-toto
+export read no witness. A witness also answers `GET /witness/v1/head?signer=&format=&log=&run=`
 with `{"format": "prismpath-witness-head/1", "cosignature"}`, the last cosignature it gave for that head or null, and a
 reader that asks (`verify --ask-witness`) checks it under the pinned key and refuses a record shorter than its root or
 whose first that many receipts do not have its root. Over HTTP a witness answers `POST /witness/v1/cosign` with a JSON request

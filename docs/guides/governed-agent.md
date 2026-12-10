@@ -157,7 +157,7 @@ The hazards are refused by all four. They are a path outside the project, a `..`
 
 ## Check your setup
 
-If a call you expected to be governed is not, or a hook feels slow, run `prismpath agent doctor --project .`. It checks the key files, the recorded policy, the hook entries and the interpreter they name, a timed dry run of the hook, your runs and free disk space. Each check says ok, warn or fail with one line and the command that fixes it, and the doctor changes nothing itself. The `policy-control` check warns when the recorded policy would let the agent change its own control files, as described under `status`; in `--json` its row carries `refuses_control_changes`.
+If a call you expected to be governed is not, or a hook feels slow, run `prismpath agent doctor --project .`. It checks the key files, the recorded policy, the hook entries and the interpreter they name, a timed dry run of the hook, your runs (each sealed run judged as `agent verify` judges it, with the witness the home pins) and free disk space. Each check says ok, warn or fail with one line and the command that fixes it, and the doctor changes nothing itself. The `policy-control` check warns when the recorded policy would let the agent change its own control files, as described under `status`; in `--json` its row carries `refuses_control_changes`.
 
 ## Run a witness on a second machine
 
