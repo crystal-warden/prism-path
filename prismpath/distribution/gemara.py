@@ -54,7 +54,15 @@ from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
+from prismpath.agent import fields as classifier_fields
+from prismpath.distribution import floor
+from prismpath.information import catalog
+from prismpath.information.contextcloud import ContextCloudZones
+from prismpath.information.parsefacts import ParseFacts
+from prismpath.information.projecttests import ProjectTests
+from prismpath.information.protectedfacts import ProtectedFacts
 from prismpath.kernel import canon2, causes, decision as kernel_decision
+from prismpath.ledgers import core_evidence, run_store
 
 GEMARA_VERSION = "1.1.0"
 POLICY_TYPE = "Policy"
@@ -66,15 +74,18 @@ AUTHOR_ID = "prismpath"
 AUTHOR_NAME = "PrismPath"
 AUTHOR_TYPE = "Software"
 
-CORE_RECEIPT_FORMAT = "prismpath.core-receipt/1"
-DIST_RECEIPT_FORMAT = "prismpath.dist-receipt/1"
-OUTCOME_FORMAT = "prismpath.outcome/1"
-ROOT_FORMAT = "prismpath.core-run-root/2"
+# The receipt and outcome formats are named by the modules that write them (`core_evidence.RECEIPT_FORMAT`,
+# `floor.RECEIPT_FORMAT`, `run_store.OUTCOME_FORMAT`), and this module reads those names.
 
-CONTEXTCLOUD_FIELDS = ("zone_reach", "cc_certainty", "cc_engine_agreement", "cc_engine_disagreement")
-PROTECTEDFACTS_FIELDS = ("touches_protected", "adds_protected_reference")
-PARSEFACTS_FIELDS = ("edit_kind", "behaviour_preserving")
-PROJECTTESTS_FIELDS = ("tests_pass",)
+# The fields each information point supplies, read from the point's own declaration (prismpath/information/catalog.py)
+# so a field a point gains is seen here without a second list to change. The zone point's fields include the two the
+# classifier also declares (`zone_reach`, `zone_contract`), which a test holds to prismpath/agent/fields.py.
+INFORMATION_POINT_FIELDS: Mapping[str, Tuple[str, ...]] = {
+    name: tuple(cls.fields) for name, cls in catalog.INFORMATION_POINTS.items()}
+CONTEXTCLOUD_FIELDS = INFORMATION_POINT_FIELDS[ContextCloudZones.name]
+PROTECTEDFACTS_FIELDS = INFORMATION_POINT_FIELDS[ProtectedFacts.name]
+PARSEFACTS_FIELDS = INFORMATION_POINT_FIELDS[ParseFacts.name]
+PROJECTTESTS_FIELDS = INFORMATION_POINT_FIELDS[ProjectTests.name]
 
 _RFC3339 = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$"
@@ -545,7 +556,7 @@ def _read_outcomes_ro(run_dir: Path) -> Dict[int, Dict[str, Any]]:
             doc = canon2.loads(line)
         except Exception:
             continue
-        if not isinstance(doc, dict) or doc.get("format") != OUTCOME_FORMAT:
+        if not isinstance(doc, dict) or doc.get("format") != run_store.OUTCOME_FORMAT:
             continue
         if doc.get("outcome") == "unbound":
             continue
@@ -605,7 +616,7 @@ def _normalize_core_receipt(
     uncovered = tuple(str(x) for x in uncovered_raw) if isinstance(uncovered_raw, list) else ()
     return DecisionRecord(
         index=index,
-        receipt_format=str(receipt.get("format", CORE_RECEIPT_FORMAT)),
+        receipt_format=str(receipt.get("format", core_evidence.RECEIPT_FORMAT)),
         case_id=str(receipt.get("case", "run")),
         decider=str(receipt.get("decider", "python")),
         basis=basis,
@@ -707,7 +718,7 @@ def _normalize_dist_receipt(
 
     return DecisionRecord(
         index=index,
-        receipt_format=str(receipt.get("format", DIST_RECEIPT_FORMAT)),
+        receipt_format=str(receipt.get("format", floor.RECEIPT_FORMAT)),
         case_id=str(receipt.get("session") or receipt.get("case") or f"dist-{basis}"),
         decider=basis if basis != "none" else "pep",
         basis=basis,
@@ -771,7 +782,6 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
     the sealed receipts byte for byte. The outcomes file, when there is one, must hold its hash chain and each bound
     line must name a journal receipt it fits (`run_store.check_outcomes`). Any failure raises
     `UnverifiedEvidenceError` naming it. Nothing is locked, sealed or written."""
-    from prismpath.ledgers import core_evidence, run_store
     directory = Path(run_dir)
     if not directory.is_dir():
         raise GemaraExportError(f"run directory does not exist: {directory}")
@@ -1008,7 +1018,7 @@ def load_receipt_jsonl(
                 timestamp_source=ts_src,
                 verified=verified,
             ))
-        elif doc.get("format") == CORE_RECEIPT_FORMAT:
+        elif doc.get("format") == core_evidence.RECEIPT_FORMAT:
             ts = _validate_rfc3339(fallback_timestamp) if fallback_timestamp else None
             ts_src = "caller.timestamp" if ts else None
             records.append(_normalize_core_receipt(
@@ -1021,7 +1031,7 @@ def load_receipt_jsonl(
                 timestamp_source=ts_src,
                 verified=verified,
             ))
-        elif doc.get("format") == DIST_RECEIPT_FORMAT or "basis" in doc or "outcome" in doc:
+        elif doc.get("format") == floor.RECEIPT_FORMAT or "basis" in doc or "outcome" in doc:
             records.append(_normalize_dist_receipt(
                 start_index + len(records),
                 doc,
@@ -1096,7 +1106,7 @@ def record_from_dict(
             timestamp=ts,
             timestamp_source=ts_src,
         )
-    if item.get("format") == CORE_RECEIPT_FORMAT:
+    if item.get("format") == core_evidence.RECEIPT_FORMAT:
         ts = _validate_rfc3339(fallback_timestamp) if fallback_timestamp else None
         ts_src = "caller.timestamp" if ts else None
         return _normalize_core_receipt(
@@ -1147,6 +1157,39 @@ def changes_files(reading: Mapping[str, Any]) -> bool:
         return True
     is_git = tool == "git" or (tool == "run_command" and reading.get("command_class") == "git")
     return is_git and reading.get("git_op") in ("local_write", "mutating")
+
+
+def absent_fields_read_restrictive(information_point: Any, reading: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """The fields the decision would have read from `reading` for one information point that the reading lacks, each with
+    the restrictive value the decision reads in its place and the absence rule its declaration gives.
+
+    The authorities are the declarations: `prismpath.agent.fields` for the classifier's fields (the zone point's
+    `classifier_fields`, which the classifier gives on every reading) and `prismpath.information.catalog` for the evidence
+    fields the point adds. A point's evidence fields count only when the reading carries one of them, since a policy
+    reads them only when it was built with the point, and the classifier's fields count whenever the point is reported.
+    No second absence rule is kept here. The value read is the declared restrictive one, and the declared absence text
+    travels with it, so a classifier field that declares absence as refused says so beside the value the floor reads for
+    an older reading (`floor.py` gives `zone_contract` the value `unknown` for a client that predates it)."""
+    own = tuple(getattr(information_point, "classifier_fields", ()))
+    evidence = tuple(name for name in information_point.fields if name not in own)
+    expected = own + (evidence if any(name in reading for name in evidence) else ())
+    classifier_declarations = classifier_fields.declarations()
+    evidence_declarations = catalog.evidence_fields()
+    absent: Dict[str, Dict[str, Any]] = {}
+    for name in expected:
+        if name in reading:
+            continue
+        declaration = classifier_declarations.get(name) or evidence_declarations[name]
+        absent[name] = {"read_as": declaration.restrictive, "declared_absence": declaration.absence}
+    return absent
+
+
+def _absence_message(absent: Mapping[str, Mapping[str, Any]]) -> str:
+    """The sentence an assessment adds when fields were absent and read restrictive."""
+    if not absent:
+        return ""
+    return " Read restrictive because the field was absent: " + ", ".join(
+        f"{name}={detail['read_as']!r}" for name, detail in absent.items()) + "."
 
 
 def _extract_information_point_assessments(rec: DecisionRecord) -> List[_InformationPointAssessment]:
@@ -1207,8 +1250,16 @@ def _extract_information_point_assessments(rec: DecisionRecord) -> List[_Informa
             msg = f"Zone information point reported unrecognized zone_reach={reach!r}."
         if not steps:
             steps.append("prismpath.agent.classifier:zone_reach")
+        contract = zone_fields.get("zone_contract")
+        if contract == "breaks" and res in ("Passed", "Not Applicable"):
+            res = "Needs Review"
+            msg += f" The change would break a contract statement the owner signed (zone_contract={contract!r})."
+        absent = absent_fields_read_restrictive(ContextCloudZones, reading)
+        msg += _absence_message(absent)
         confidence = _CC_CERTAINTY_TO_CONFIDENCE.get(certainty) if isinstance(certainty, str) else None
         payload: Dict[str, Any] = dict(zone_fields)
+        if absent:
+            payload["absent_read_restrictive"] = absent
         if rec.zone_questions is not None:
             payload["zone_questions"] = rec.zone_questions
         if rec.engine_disagreements:
@@ -1238,6 +1289,9 @@ def _extract_information_point_assessments(rec: DecisionRecord) -> List[_Informa
         else:
             res = "Unknown"
             msg = f"ProtectedFacts returned non-boolean value ({pf_fields})."
+        absent = absent_fields_read_restrictive(ProtectedFacts, reading)
+        msg += _absence_message(absent)
+        pf_fields = {**pf_fields, **({"absent_read_restrictive": absent} if absent else {})}
         out.append(_InformationPointAssessment(
             information_point_id="prismpath-ip-protectedfacts",
             information_point_title="PrismPath ProtectedFacts Information Point",
@@ -1271,6 +1325,9 @@ def _extract_information_point_assessments(rec: DecisionRecord) -> List[_Informa
         else:
             res = "Unknown"
             msg = f"ParseFacts returned unrecognized fields ({parse_fields})."
+        absent = absent_fields_read_restrictive(ParseFacts, reading)
+        msg += _absence_message(absent)
+        parse_fields = {**parse_fields, **({"absent_read_restrictive": absent} if absent else {})}
         out.append(_InformationPointAssessment(
             information_point_id="prismpath-ip-parsefacts",
             information_point_title="PrismPath ParseFacts Information Point",
