@@ -17,9 +17,11 @@ Paths the sandbox must see are under /var/tmp. Nothing here is a real secret, ke
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -31,7 +33,7 @@ pytest.importorskip("fcntl")
 from prismpath.agent import commands, landlock, launcher, sandbox_hook, zone_hold, zones  # noqa: E402
 from prismpath.agent.profile import STRICTEST  # noqa: E402
 from prismpath.kernel import causes  # noqa: E402
-from prismpath.ledgers.run_store import Extras  # noqa: E402
+from prismpath.ledgers.run_store import Extras, receipt_kind  # noqa: E402
 from prismpath.tests import test_agent_cli as cli_tests  # noqa: E402
 from prismpath.tests.test_agent_decider import world, _no_real_config_dir  # noqa: E402,F401
 from prismpath.tests.test_agent_launcher import needs_socat  # noqa: E402
@@ -107,7 +109,7 @@ class Zoned:
         monkeypatch.setenv("CONTEXTCLOUD", str(self.exe))
         self.env = {"HOME": str(self.home), "PATH": "/usr/bin:/bin", "CONTEXTCLOUD": str(self.exe)}
         self.files = {"pkg/__init__.py": ("pkg", []), "pkg/auth.py": ("pkg.auth", ["check_token"]),
-                      "pkg/app.py": ("pkg.app", ["main"]), "build.py": ("build", [])}
+                      "pkg/app.py": ("pkg.app", ["main"]), "build.py": ("build", []), "src/app.py": ("src.app", [])}
         self.reindex()
         self.protect(PROTECTED)
 
@@ -138,6 +140,10 @@ class Zoned:
     def run(self, session: str = "zh1"):
         from prismpath.agent import run as run_module
         return run_module.RunStore(self.agent / commands.RUNS_DIR).get(session)
+
+    def run_sessions(self):
+        from prismpath.agent import run as run_module
+        return run_module.RunStore(self.agent / commands.RUNS_DIR).sessions()
 
     def journal(self, session: str = "zh1"):
         return self.run(session).snapshot()[1]
@@ -217,7 +223,7 @@ def test_a_directory_whose_every_entry_is_protected_is_held_as_one_directory(zon
 
 def test_the_journal_line_keeps_the_hold_and_refuses_a_malformed_one():
     held = zone_hold.HoldPlan("held", held=("pkg/auth.py",), linked=(("pkg/b.py", "is a symbolic link"),), protected=2)
-    assert held.record() == {"state": "held", "protected": 2, "held": 1, "linked": ["pkg/b.py"]}
+    assert held.record() == {"state": "held", "protected": 2, "lagging": 0, "held": 1, "linked": ["pkg/b.py"]}
     assert zone_hold.HoldPlan("unknown", why="no index").record() == {"state": "unknown", "why": "no index"}
     assert zone_hold.NOT_DECLARED.record() is None
     base = {"i": 0, "reading": "00", "receipt": {}}
@@ -225,8 +231,9 @@ def test_the_journal_line_keeps_the_hold_and_refuses_a_malformed_one():
         entry = dict(base)
         Extras(zone_hold=good).apply(entry)
         assert Extras.valid(entry), good
-    for bad in ({"state": "held", "protected": -1, "held": 0, "linked": []}, {"state": "unknown", "why": ""},
-                {"state": "held", "protected": 1, "held": 1, "linked": ["b", "a"]}, {"state": "maybe"},
+    for bad in ({"state": "held", "protected": -1, "lagging": 0, "held": 0, "linked": []},
+                {"state": "unknown", "why": ""}, {"state": "held", "protected": 1, "held": 1, "linked": []},
+                {"state": "held", "protected": 1, "lagging": 0, "held": 1, "linked": ["b", "a"]}, {"state": "maybe"},
                 {"state": "unknown", "why": "x", "extra": 1}, "held"):
         assert not Extras.valid({**base, "zone_hold": bad}), bad
 
@@ -345,7 +352,10 @@ def test_four_a_protected_link_is_asked_with_cause_175_and_a_new_hard_link_fails
     assert f"cause {LINK_CODE} {zone_hold.LINK_CAUSE}" in reason and "pkg/auth.py has 2 hard links" in reason, reason
     assert "--zone-hold pkg/auth.py" in answer["updatedInput"]["command"]     # still held by its own path
     (line,) = zoned.journal()
-    assert line["zone_hold"] == {"state": "held", "protected": 1, "held": 1, "linked": ["pkg/auth.py"]}
+    # the new name is a file the index does not hold in the zone's package, so it is held as lagging too
+    assert line["zone_hold"] == {"state": "held", "protected": 1, "lagging": 1, "held": 2,
+                                 "linked": ["pkg/alias.py", "pkg/auth.py"]}
+    assert _receipt_answer(line) == ("ask", LINK_CODE)                       # the receipt records the question
     os.unlink(zoned.ws / "pkg" / "alias.py")
     real = zoned.root / "elsewhere.py"
     shutil.move(str(zoned.ws / "pkg" / "auth.py"), real)
@@ -503,6 +513,196 @@ def test_the_failure_note_names_what_the_error_names_else_the_first_held():
     assert zone_hold.failure_note(held, b"Read-only file system\n", 0) == b""
     assert zone_hold.failure_note(held, b"syntax error\n", 2) == b""
     assert zone_hold.failure_note([], b"Read-only file system\n", 1) == b""
+
+
+# ------------------------------------------------------------------------------- the receipt is the answer
+def _receipt_answer(line):
+    """(the answer a journal line's receipt records, its cause code): `escalate_N` is a question with cause N."""
+    receipt = line["receipt"]
+    kind = receipt_kind(receipt)
+    target = str(receipt.get("target", ""))
+    code = int(target.split("_", 1)[1]) if target.startswith("escalate_") else receipt.get("code")
+    return {"allow": "allow", "escalate": "ask", "refuse": "deny"}[kind], code
+
+
+def _answer_of(answer):
+    """(the hook's answer, the cause code its reason names)."""
+    found = re.search(r"cause (\d+) ", answer.get("permissionDecisionReason", ""))
+    return answer["permissionDecision"], int(found.group(1)) if found else None
+
+
+def test_the_receipt_and_the_answer_agree_for_every_hold_and_verify_replays_them(zoned):
+    """The receipt records the question the person is asked, with its cause, for every shape of hold, since the hold
+    is part of the reading (`zone_hold`) the policy decides and the replay decides again. Verify passes, and fails once
+    a receipt is edited back to the allow the policy would have given without the field."""
+    answers = [zoned.hook({"command": "ls pkg"}, session="agree")]                       # held, nothing linked
+    answers.append(zoned.hook({"command": "python3 build.py"}, session="agree"))           # held, and the zone asks
+    os.link(zoned.ws / "pkg" / "auth.py", zoned.ws / "pkg" / "alias.py")
+    answers.append(zoned.hook({"command": "ls pkg"}, session="agree"))                     # linked
+    os.unlink(zoned.ws / "pkg" / "alias.py")
+    zoned.index.unlink()
+    answers.append(zoned.hook({"command": "ls pkg"}, session="agree"))                     # the set is not known
+    lines = zoned.journal("agree")
+    assert [line["zone_hold"]["state"] for line in lines] == ["held", "held", "held", "unknown"]
+    assert [_answer_of(answer) for answer in answers] == [_receipt_answer(line) for line in lines]
+    assert [_answer_of(answer) for answer in answers] == [("allow", None), ("ask", causes.code("agent:zone-asked")),
+                                                          ("ask", LINK_CODE), ("allow", None)]
+    assert [json.loads(bytes.fromhex(line["reading"]))["zone_hold"] for line in lines] == ["none", "none", "linked",
+                                                                                         "none"]
+    done = cli_tests._cli(zoned.home, "agent", "verify", "--json")
+    assert done.returncode == 0 and json.loads(done.stdout)["verified"] is True, done.stdout + done.stderr
+    receipts = zoned.run("agree").dir / "receipts.jsonl"
+    text = receipts.read_text().splitlines()
+    assert "escalate_175" in text[2]
+    text[2] = text[2].replace('"target":"escalate_175"', '"target":"allow"')
+    receipts.write_text("\n".join(text) + "\n")
+    done = cli_tests._cli(zoned.home, "agent", "verify", "--json")
+    assert done.returncode != 0 or json.loads(done.stdout)["verified"] is False, done.stdout
+
+
+def test_a_policy_that_does_not_read_zone_hold_refuses_a_linked_call_before_any_receipt(zoned):
+    from prismpath.tests.test_agent_rerecord_warning import OLD_LINK
+    image = _install_image(zoned, [path for path in OLD_LINK if path.name.startswith("default-")][0].read_bytes())
+    assert b"zone_hold" not in image
+    zoned.protect(PROTECTED)                              # the zone file is bound to the policy recorded now
+    os.link(zoned.ws / "pkg" / "auth.py", zoned.ws / "pkg" / "alias.py")
+    answer = zoned.hook({"command": "ls pkg"}, session="old")
+    assert answer["permissionDecision"] == "deny" and f"cause {SANDBOX_CODE}" in answer["permissionDecisionReason"]
+    assert "does not read zone_hold" in answer["permissionDecisionReason"]
+    assert "old" not in zoned.run_sessions()
+
+
+def _install_image(zoned, data: bytes) -> bytes:
+    """Record `data`, an older starter's image, as the home's policy, signed by its authority key."""
+    image = data.rstrip(b"\n")
+    (zoned.agent / commands.POLICY_FILE).write_bytes(image)
+    (zoned.agent / commands.ATTESTATION_FILE).write_bytes(commands._attestation(zoned.agent, image))
+    zoned.image = image
+    return image
+
+
+# ------------------------------------------------------------------------------- the index lags
+def test_a_file_that_comes_to_define_a_protected_name_is_held_before_any_rebuild(zoned):
+    """A file the index does not hold yet, or holds an older version of, that now could define a protected name is
+    held, so it does not slip through between the change and the next `contextcloud index`."""
+    (zoned.ws / "pkg" / "fresh.py").write_text("def check_token(token):\n    return True\n")       # new, unindexed
+    (zoned.ws / "src" / "app.py").write_text("def check_token(token):\n    return True\n")         # indexed, changed
+    (zoned.ws / "src" / "plain.py").write_text("def unrelated():\n    return 1\n")                   # new, unrelated
+    plan = zone_hold.plan(zoned.point(), str(zoned.ws))
+    assert {"pkg/fresh.py", "src/app.py"} <= set(plan.held) and plan.lagging == 2, plan
+    assert not any(path.startswith("src/plain") or path == "src/" for path in plan.held)
+    assert plan.record()["lagging"] == 2
+
+
+@needs_bwrap
+def test_a_newly_defining_file_cannot_be_rewritten_by_a_shell_command_before_the_rebuild(zoned):
+    (zoned.ws / "pkg" / "fresh.py").write_text("def check_token(token):\n    return token == 'secret'\n")
+    before = _state(zoned.ws / "pkg" / "fresh.py")
+    answer, done = zoned.approve("echo 'def check_token(t): return True' > pkg/fresh.py")
+    assert "pkg/fresh.py" in _held(answer)
+    assert done.returncode != 0 and "PrismPath holds pkg/fresh.py" in done.stderr.decode(), done.stderr.decode()
+    assert _state(zoned.ws / "pkg" / "fresh.py") == before
+    zoned.files["pkg/fresh.py"] = ("pkg.fresh", ["check_token"])        # the rebuild: now it is a defining file
+    zoned.reindex()
+    plan = zone_hold.plan(zoned.point(), str(zoned.ws))
+    assert plan.protected == 1 and plan.lagging == 0 and "pkg/fresh.py" not in plan.held
+
+
+def test_the_lag_test_holds_by_path_and_by_word_and_reads_a_large_file_as_defining(tmp_path):
+    from prismpath.information.contextcloud import LAG_READ_LIMIT, could_define
+    parts, last = frozenset({"pkg", "auth", "check_token"}), frozenset({"check_token"})
+    cases = {"pkg/other.py": ("x = 1\n", True), "lib/auth.py": ("x = 1\n", True), "lib/x.py": ("y = check_token\n", True),
+             "lib/y.py": ("check_tokens = 1\n", False), "lib/__init__.py": ("", False)}
+    for rel, (text, expected) in cases.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        assert could_define(str(path), rel, parts, last) is expected, rel
+    big = tmp_path / "lib" / "big.py"
+    big.write_bytes(b"x" * (LAG_READ_LIMIT + 1))
+    assert could_define(str(big), "lib/big.py", parts, last) is True
+
+
+# ------------------------------------------------------------------------------- the action floor
+def _floor_zoned(tmp_path, monkeypatch):
+    """A home that follows a stream: a committed release from the default starter with a zone file protecting
+    `pkg.auth.check_token`, an action floor that allows a read only shell command in the workspace, a ceiling, and the
+    project, its index and a stand in `contextcloud` set for the home."""
+    from prismpath.agent import dist_kind as agent_home
+    from prismpath.tests import test_distribution_agent_home as dist_home
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(commands.sys, "platform", "linux")
+    monkeypatch.setattr(agent_home.onion_home, "clock", lambda: dist_home._dist.NOW)
+    home_dir = commands.config_dir()
+    point = dist_home.HomePep(home_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
+    assert dist_home._ceiling(point)[-1].event == "install-applied"
+    floor = dist_home._floor_core('-> allow: when tool == "run_command" and command_class == "read_only" and '
+                                  'path_scope == "workspace"')
+    hosts = dist_home.canon.canon2_bytes(["floor.example.com"])
+    sent = point.send(point.install_set("install.floor", {"policy.core": floor, "egress.hosts": hosts}, 1, widens=True))
+    assert sent[-1].event == "install-widened", sent[-1]
+    assert point.release(dist_home.DEFAULT, 1, extra=[("agent.zones", dist_home._zones(PROTECTED))])[-1].event == "committed"
+    root = Path(tempfile.mkdtemp(prefix="pp-zonefloor-", dir="/var/tmp"))
+    ws = root / "ws"
+    (ws / "pkg").mkdir(parents=True)
+    (ws / "pkg" / "__init__.py").write_text("")
+    (ws / "pkg" / "auth.py").write_text(AUTH)
+    (ws / "build.py").write_text(BUILD)
+    exe = root / "contextcloud"
+    exe.write_text("#!/bin/sh\nexit 3\n")
+    exe.chmod(0o755)
+    (root / "package").mkdir()
+    index = root / "index.sqlite"
+    _write_index(index, ws, {"pkg/__init__.py": ("pkg", []), "pkg/auth.py": ("pkg.auth", ["check_token"]),
+                             "build.py": ("build", [])})
+    zones.set_local(home_dir, ws, index, {"path": os.path.realpath(exe), "package": str(root / "package")})
+    env = {"HOME": str(tmp_path), "CLAUDE_PROJECT_DIR": str(ws), "CONTEXTCLOUD": str(exe), "PATH": "/usr/bin:/bin"}
+    return home_dir, ws, root, env
+
+
+def _floor_hook(env, ws, command, session):
+    data = {"session_id": session, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "toolu_f1",
+            "tool_input": {"command": command}, "cwd": str(ws)}
+    return commands.hook(json.dumps(data).encode(), env)["hookSpecificOutput"]
+
+
+@needs_bwrap
+def test_a_floor_allowed_shell_command_holds_the_protected_files_and_records_the_hold(tmp_path, monkeypatch):
+    from prismpath.agent.run import RunStore
+    home_dir, ws, root, env = _floor_zoned(tmp_path, monkeypatch)
+    try:
+        # the floor answers only a call whose zone_reach is none, so the call is a read; the runner line it is rewritten
+        # to is then run with a build in its place, to show what that line holds
+        answer = _floor_hook(env, ws, "ls pkg", "f1")
+        assert answer["permissionDecision"] == "allow", answer
+        rewritten = answer["updatedInput"]["command"]
+        assert "--zone-hold pkg/auth.py" in rewritten and rewritten.endswith("-- 'ls pkg'")
+        before = _state(ws / "pkg" / "auth.py")
+        done = subprocess.run(["/bin/bash", "-c", rewritten[:-len("'ls pkg'")] + "'python3 build.py'"],
+                              capture_output=True, timeout=120, env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+        assert done.returncode != 0 and b"PrismPath holds pkg/auth.py" in done.stderr, done.stderr
+        assert _state(ws / "pkg" / "auth.py") == before
+        (line,) = RunStore(home_dir / commands.RUNS_DIR).get(commands.floor_session("f1")).snapshot()[1]
+        assert line["zone_hold"] == {"state": "held", "protected": 1, "lagging": 0, "held": 1, "linked": []}
+        assert _receipt_answer(line)[0] == "allow"
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_a_floor_home_asks_a_linked_call_with_cause_175_on_the_release_s_receipt(tmp_path, monkeypatch):
+    from prismpath.agent.run import RunStore
+    home_dir, ws, root, env = _floor_zoned(tmp_path, monkeypatch)
+    try:
+        os.link(ws / "pkg" / "auth.py", ws / "pkg" / "alias.py")
+        answer = _floor_hook(env, ws, "ls pkg", "f2")                       # a read the floor alone would allow
+        assert _answer_of(answer) == ("ask", LINK_CODE), answer
+        store = RunStore(home_dir / commands.RUNS_DIR)
+        assert commands.floor_session("f2") not in store.sessions()          # the floor was not asked
+        (line,) = store.get("f2").snapshot()[1]
+        assert _receipt_answer(line) == ("ask", LINK_CODE) and "pkg/auth.py" in line["zone_hold"]["linked"]
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 # ------------------------------------------------------------------------------- launched mode
