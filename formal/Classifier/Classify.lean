@@ -162,7 +162,14 @@ def installerFetches (base : Str) (args : List Str) : Bool :=
 
 def isInstaller (base : Str) : Bool := INSTALLERS.any (fun p => p.1 == base)
 
-/-- `command_class` of a non empty argv. -/
+/-- `option_pattern`: a word before `--` that starts with a pattern character. The shell expands it on the disk, so
+a file named `-r` or `-delete` turns it into an option word the reading never saw. -/
+def optionPattern : List Str → Bool
+  | [] => false
+  | a :: rest => if a == lit "--" then false else (a.head?.any isGlobChar) || optionPattern rest
+
+/-- `command_class` of a non empty argv. A `find` whose arguments hold a pattern, and a read only program with a word
+that `optionPattern` finds, change files as far as the reading can tell. -/
 def commandClass : List Str → CmdClass
   | [] => .unknown
   | first :: args =>
@@ -175,7 +182,8 @@ def commandClass : List Str → CmdClass
       else if installerFetches base args then .network
       else if (base == lit "python" || base == lit "python3") && args.take 2 == [lit "-m", lit "pip"] then .network
       else if base == lit "find" && args.any (fun a => FIND_EFFECTS.contains a) then .mutating
-      else if READ_ONLY.contains base then .read_only
+      else if base == lit "find" && args.any isGlob then .mutating
+      else if READ_ONLY.contains base then (if optionPattern args then .mutating else .read_only)
       else if MUTATING.contains base || isInstaller base then .mutating
       else .unknown
 

@@ -83,6 +83,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from prismpath.ports.information import InformationPoint
+from prismpath.reading.argv_reading import command_class
 
 CLASSIFIER_VERSION = 3
 MOUNT = "/workspace"          # where the sandbox mounts the workspace, and the path the model is told
@@ -886,33 +887,6 @@ def kill_by_pattern(argv: List[str]) -> bool:
                 if word == "kill" and not _kill_args_by_pid(words[at + 1:]):
                     return True
     return False
-
-
-def command_class(argv: List[str]) -> str:
-    first = argv[0]
-    if first.startswith("/") and os.path.dirname(first) in ("/usr/bin", "/bin", "/usr/sbin", "/sbin"):
-        base = os.path.basename(first)
-    elif "/" in first:
-        return "mutating"          # a program of the workspace: the classifier cannot see what it does
-    else:
-        base = first
-    if not base or base in PRIVILEGE:
-        return "unknown"
-    if base == "git":
-        return "git"               # git_facts reads what it does, a URL included
-    if base in NETWORK or any(URL.search(arg) for arg in argv[1:]):
-        return "network"
-    if base in INSTALLERS and any(arg in INSTALLERS[base] for arg in argv[1:2]):
-        return "network"
-    if base in ("python", "python3") and argv[1:3] == ["-m", "pip"]:
-        return "network"
-    if base == "find" and any(arg in FIND_EFFECTS for arg in argv[1:]):
-        return "mutating"
-    if base in READ_ONLY:
-        return "read_only"
-    if base in MUTATING or base in INSTALLERS:
-        return "mutating"
-    return "unknown"
 
 
 def proc_class(argv: List[str]) -> str:

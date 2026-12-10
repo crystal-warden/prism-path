@@ -11,7 +11,8 @@ disk observations can take; the Python is held to the model by the differential 
 
 * Determinism and locality: `classify_local`, `hookCallIn_local`.
 * The Bash grammar: `bashArgv_operator`, `splitPlain_outside`, `hook_bash_unknown`, `classify_unknownCall`.
-* Read only: `commandClass_read_only`, `classify_read_only`.
+* Read only: `commandClass_read_only`, `classify_read_only`, `option_pattern_not_read_only`,
+  `find_pattern_not_read_only`.
 * Paths: `classify_traversal`, `classify_glob`, `path_tool_plan`, `run_command_plan`, `pathLike_mem`.
 * Kill by pattern: `kill_pkill`, `kill_not_by_pid`, `kill_xargs`, `kill_wrapped`, `killArgsByPid_sound`,
   `classify_kill`.
@@ -408,6 +409,10 @@ theorem commandClass_read_only {argv : List Str} (h : commandClass argv = .read_
       · simp only [h6, if_true] at h; cases h
       simp only [Bool.not_eq_true] at h6
       simp only [h6, Bool.false_eq_true, if_false] at h
+      by_cases h6' : (base == lit "find" && args.any isGlob) = true
+      · simp only [h6', if_true] at h; cases h
+      simp only [Bool.not_eq_true] at h6'
+      simp only [h6', Bool.false_eq_true, if_false] at h
       by_cases h7 : READ_ONLY.contains base = true
       · simp only [Bool.or_eq_false_iff] at h1 h3
         exact ⟨h7, h3.1, h1.2, fun e => by simp [e] at h2, h3.2⟩
@@ -466,6 +471,25 @@ theorem workspace_program_mutating {first : Str} {args : List Str} (hslash : fir
   have : program first = none := by
     simp only [program, hc, Bool.false_eq_true, if_false, hslash, if_true]
   simp only [commandClass, this]
+
+/-- **A pattern that could become an option is never read only.** A word before `--` that starts with a pattern
+character can expand on the disk into an option word, so a command that holds one is not `read_only`, whatever the
+program. -/
+theorem option_pattern_not_read_only {first : Str} {args : List Str} (ho : optionPattern args = true) :
+    commandClass (first :: args) ≠ .read_only := by
+  intro h
+  simp only [commandClass] at h
+  repeat' split at h
+  all_goals simp_all
+
+/-- **A `find` whose arguments hold a pattern is never read only.** The shell expands the pattern on the disk, and a
+file named after an action (`-delete`) turns it into that action. -/
+theorem find_pattern_not_read_only {first : Str} {args : List Str} (hp : program first = some (lit "find"))
+    (hg : args.any isGlob = true) : commandClass (first :: args) ≠ .read_only := by
+  intro h
+  simp only [commandClass, hp, hg] at h
+  repeat' split at h
+  all_goals simp_all
 
 /-! ## Paths -/
 

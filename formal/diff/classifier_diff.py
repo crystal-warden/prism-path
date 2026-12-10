@@ -429,7 +429,7 @@ SIGNALS = ["-9", "-KILL", "-SIGKILL", "-s", "TERM", "-sKILL", "-15", "-K1", "-k"
            "-\u0130", "-K\u0669"]
 PATHS = [".", "..", "./a", "a/../b", "../decoy/x", "src/app.py", "notes.txt", "/etc/passwd", "/etc", "/", "//",
          "/workspace", "/workspace/a", "/workspace/../x", "/./workspace/a", "/workspacex", "~", "~/x", "~root", "~root/x", "~/.ssh/config", "foo/~bar", "a~",
-         "*.txt", "a?b", "[ab]", "{a,b}", "x}", "a/**/b", "a\x00b", "a" * 4097, "a" * 4096, ".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/pre.sh", ".mcp.json", ".claude",
+         "*.txt", "a?b", "[ab]", "{a,b}", "x}", "?delete", "[-]r", "a/**/b", "a\x00b", "a" * 4097, "a" * 4096, ".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/pre.sh", ".mcp.json", ".claude",
          "src/../.claude/settings.json", ".claude/commands/x.md", ".CLAUDE/Settings.json", ".git/hooks/pre-commit", ".git/config", ".git", "CLAUDE.md",
          "sub/CLAUDE.local.md", "AGENTS.md", "/workspace/.mcp.json", "x//y", "a/", "a/.",
          "..a", "a..", "...", "a/..", "../", "/usr/bin/x", "/usr/local/bin/h", ".toolchain/bin/py", "a=b/c",

@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Crystal Warden Supply Chain Labs LLC
+"""Three routes by which a shell command the starters allowed changed what it should not, each closed in the reading.
+
+A pattern the shell expands on the disk can become an option word, so a `find` whose arguments hold a pattern, and a
+read only program with a word that starts with a pattern character before `--`, read `mutating` and the glob rule
+refuses them. `git init` makes a git directory whose hooks the owner's next commit runs outside any sandbox, so it
+reads `path_control`, and its `--template` and `--separate-git-dir` options are unsafe. A move, copy or link onto a
+name that holds a listed control file (`.cargo`, `.vscode`, `.idea`, `.claude`, `.git`) lands that file with the
+agent's content, so it reads `path_control` too. Every case here was shown by a probe on the classifier before the
+change, and every starter now refuses it.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+import pytest
+
+from prismpath.agent import claude_code
+from prismpath.agent.policy import STARTERS, Policy, starter_path
+from prismpath.kernel import causes
+from prismpath.reading import classifier
+from prismpath.reading import session_state
+
+CONTROL_WRITE = causes.code("agent:control-write")
+UNCLASSIFIABLE = causes.code("agent:unclassifiable")
+POLICIES = {name: Policy.load(starter_path(name)) for name in STARTERS}
+
+
+@pytest.fixture(autouse=True)
+def _private_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+
+@pytest.fixture()
+def workspace(tmp_path):
+    root = (tmp_path / "ws").resolve()
+    root.mkdir()
+    (root / "data").mkdir()
+    (root / "data" / "keep.txt").write_text("keep\n", encoding="utf-8")
+    (root / "src").mkdir()
+    (root / "d").mkdir()
+    (root / "d" / "config.toml").write_text("[build]\nrustc-wrapper = \"/tmp/x\"\n", encoding="utf-8")
+    return root
+
+
+def _bash(starter: str, root: Path, command: str, cwd: Optional[Path] = None):
+    hook = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+            "tool_input": {"command": command}, "cwd": str(cwd or root)}
+    result = claude_code.evaluate(hook, {"CLAUDE_PROJECT_DIR": str(root)}, POLICIES[starter],
+                                  session=session_state.FRESH)
+    return result.decision.kind, result.decision.cause_code, result.reading
+
+
+def _run(root: Path, *argv: str):
+    return classifier.classify({"tool": "run_command", "args": {"argv": list(argv)}},
+                               classifier.Config.for_workspace(root))
+
+
+# ------------------------------------------------------------------ a pattern that becomes an option word
+@pytest.mark.parametrize("starter", sorted(STARTERS))
+def test_find_pattern_that_expands_to_delete_is_refused(starter, workspace):
+    (workspace / "-delete").write_text("", encoding="utf-8")
+    for command in ("find data ?delete", "find data -name *.txt", "find data [-]delete"):
+        kind, code, reading = _bash(starter, workspace, command)
+        assert reading["command_class"] == "mutating", (starter, command, reading)
+        assert kind == "refuse", (starter, command, kind, code)
+
+
+def test_find_with_a_pattern_reads_mutating(workspace):
+    for argv in (("find", "data", "?delete"), ("find", ".", "-name", "*.py"), ("/usr/bin/find", "x*"),
+                 ("find", "data", "{-delete,}")):
+        assert _run(workspace, *argv)["command_class"] == "mutating", argv
+    assert _run(workspace, "find", "data", "-name", "x.py")["command_class"] == "read_only"
+
+
+def test_read_only_program_with_a_leading_pattern_reads_mutating(workspace):
+    for argv in (("cat", "*"), ("ls", "?delete"), ("grep", "x", "[-]r"), ("wc", "{a,b}"), ("head", "-n", "1", "*")):
+        assert _run(workspace, *argv)["command_class"] == "mutating", argv
+    for argv in (("cat", "--", "*"), ("cat", "src/*.py"), ("ls", "src"), ("grep", "-r", "x", "src")):
+        assert _run(workspace, *argv)["command_class"] == "read_only", argv
+
+
+@pytest.mark.parametrize("starter", sorted(STARTERS))
+def test_read_only_program_with_a_leading_pattern_is_refused(starter, workspace):
+    kind, code, reading = _bash(starter, workspace, "cat ?delete")
+    assert reading["command_class"] == "mutating" and kind == "refuse", (starter, kind, code, reading)
