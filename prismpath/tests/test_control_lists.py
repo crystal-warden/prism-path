@@ -10,14 +10,15 @@ import re
 import pytest
 
 from prismpath.agent import classifier, control_list, controls, fields
-from prismpath.tests._repo import REPO_ROOT
+from prismpath.tests._repo import REPO_ROOT, repo_file
 
 TOOL = REPO_ROOT / "tools" / "gen_control_lists.py"
 DOCUMENTS = ("SPEC.md", "docs/DICTIONARY.md", "docs/guides/governed-agent.md")
 
 
 def _text(relative):
-    return (REPO_ROOT / relative).read_text(encoding="utf-8")
+    """A document of the repo. An installed wheel carries none of them, so a test that reads one skips there."""
+    return repo_file(relative).read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("relative", DOCUMENTS)
