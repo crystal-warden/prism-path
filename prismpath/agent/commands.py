@@ -632,24 +632,6 @@ def deny_answer(detail: str, name: str = HOOK_ERROR) -> Dict[str, Any]:
                                     f"No receipt was written for it."}}
 
 
-def ask_for_linked(answer: Dict[str, Any], hold) -> Dict[str, Any]:
-    """The hook's answer turned into a question to the person when a protected file is a link a hold by path does
-    not cover (zone_hold.py), so such a shell command never runs silently. The cause names each such file and why,
-    and a question the policy already asked keeps its own reason after it. The receipt placeholder stays for
-    `fill_receipt`."""
-    from prismpath.agent import claude_code, zone_hold
-    output = dict(answer["hookSpecificOutput"])
-    code = _cause_code(zone_hold.LINK_CAUSE)
-    cause = f"{code} {zone_hold.LINK_CAUSE}" if code is not None else zone_hold.LINK_CAUSE
-    reason = (f"PrismPath asks you to decide this call: cause {cause} ({hold.link_detail()}). The sandbox cannot keep a "
-              f"shell command from changing these protected files. Receipt {claude_code.RECEIPT_PLACEHOLDER}. If you "
-              "approve it, it runs inside the PrismPath sandbox with the other protected files held.")
-    if output.get("permissionDecision") == "ask" and output.get("permissionDecisionReason"):
-        reason += " " + output["permissionDecisionReason"]
-    output.update(permissionDecision="ask", permissionDecisionReason=reason)
-    return {"hookSpecificOutput": output}
-
-
 def receipt_id(session: str, index: int) -> str:
     return f"{index} of session {session}"
 
@@ -828,13 +810,29 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
                 uncovered: Tuple[str, ...] = ()) -> Optional[Dict[str, Any]]:
     """AF1: the hook of a home that follows a stream asks its action floor first, in every state. When the floor
     answers, its decision is the answer, written as a receipt of the floor's own run, and an allowed shell command
-    runs under the profile of the policy in force and the floor together. None when the floor is silent."""
-    from prismpath.agent import claude_code, sandbox_hook
+    runs under the profile of the policy in force and the floor together, holding the owner's protected files as the
+    release's own shell commands do (zone_hold.py). None when the floor is silent, and None too, before the floor is
+    asked, for a shell command run while a protected file is a link: the floor only allows or asks and reads no
+    `zone_hold`, so the release decides that call, and its reading asks with cause 175 or the hook refuses it before
+    any receipt."""
+    from prismpath.agent import claude_code, sandbox_hook, zone_hold, zones as zone_module
     from prismpath.agent import dist_kind as agent_home
     try:
         in_force = load_distributed(home)[0].image
     except AgentError:
         in_force = None
+    hold = None
+    if data.get("tool_name") == "Bash" and sandbox_hook.supported():
+        workspace = claude_code.hook_call(data, env).workspace
+        point = zone_module.information_point(home, in_force, Path(workspace), env) if in_force is not None \
+            else zone_module.unusable("no release or fallback policy decides, so no zone can be read")
+        hold = zone_hold.plan(point, workspace)
+        if hold.linked:
+            return None
+        try:
+            zone_hold.check_runnable(hold, ())      # before the floor is asked, so no floor receipt says otherwise
+        except sandbox_hook.SandboxRefused as exc:
+            return deny_answer(home_detail(exc), SANDBOX_ERROR)
     floored = floor_decide(home, None, claude_code.hook_call(data, env).workspace, env=env, policy_image=in_force,
                            session=session, hook_input=data)
     if floored is None:
@@ -857,7 +855,8 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
         updated = sandbox_hook.sandbox_input(data, hc.workspace, profile, backend=nested.backend if nested else "bwrap",
                                              python=nested.python if nested else None,
                                              runner=nested.runner if nested else None,
-                                             control_paths=_runtime_control_paths(home, hc.workspace)) if profile is not None else None
+                                             control_paths=_runtime_control_paths(home, hc.workspace),
+                                             held=hold.held if hold is not None else ()) if profile is not None else None
         return claude_code.fill_receipt(claude_code.hook_answer(decision, updated),
                                         f"floor receipt {answered['receipt_sha256']}")
     from prismpath.agent import run as run_module
@@ -865,7 +864,8 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
     outcome = Governor(None, run).govern(lambda _state: Proposal(raw, decision, run_module.Extras(
         sandbox_profile=profile.hash() if profile is not None else None,
         sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
-        tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None)))
+        tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None,
+        zone_hold=hold.record() if hold is not None and profile is not None else None)))
     if outcome.failure is not None:         # no receipt, so the hook denies (its caller answers the exception)
         raise outcome.error if outcome.error is not None else AgentError(outcome.failure)
     index = outcome.receipt
@@ -882,7 +882,8 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
                                              python=nested.python if nested else None,
                                              runner=nested.runner if nested else None,
                                              backend=nested.backend if nested else "bwrap",
-                                             control_paths=_runtime_control_paths(home, hc.workspace))
+                                             control_paths=_runtime_control_paths(home, hc.workspace),
+                                             held=hold.held if hold is not None else ())
         answer = claude_code.hook_answer(decision, updated)
     return claude_code.fill_receipt(answer, receipt_id(run.session, index))
 
@@ -968,7 +969,8 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
             def point_for(ws):
                 points.append(zone_module.information_point(home, policy.image, Path(ws), env))
                 return points[-1]
-            result = claude_code.evaluate(data, env, policy, point_for, session=state, home=home)
+            result = claude_code.evaluate(data, env, policy, point_for, session=state, home=home,
+                                          hold_files=data.get("tool_name") == "Bash" and sandbox_hook.supported())
             profile = None
             has_command = isinstance(data.get("tool_input"), dict) and isinstance(data["tool_input"].get("command"), str)
             if (result.decision.kind == "allow" or (result.decision.kind == "escalate" and has_command)) \
@@ -978,15 +980,9 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                 from prismpath.agent import dist_kind as agent_home
                 profile = sandbox_hook.sandbox_profile_for_call(data, home, policy.image, nested,
                                                                 floor=agent_home.floor_image(home))
-            hold = None
-            if profile is not None:
-                # the owner's protected files are held read only for the command, whatever it is (zone_hold.py)
-                hold = zone_hold.plan(points[-1] if points else None, result.workspace)
-                if zone_hold.held_text_size(hold.held) > zone_hold.MAX_HELD_TEXT:
-                    raise sandbox_hook.SandboxRefused(
-                        f"the owner's zone protects {len(hold.held)} files and directories, more than a shell command "
-                        "can name to the per call sandbox, so the command was not run; protect whole modules or "
-                        "packages so they are held as directories")
+            hold = result.hold if profile is not None else None
+            if hold is not None:
+                zone_hold.check_runnable(hold, policy.doc["fields"])        # raises SandboxRefused, before any receipt
             made.update(result=result, profile=profile, points=points, hold=hold)
             return Proposal(policy.reading_bytes(result.reading), result.decision, run_module.Extras(
                 sandbox_profile=profile.hash() if profile is not None else None,
@@ -1023,8 +1019,8 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                                                  backend=nested.backend if nested else "bwrap",
                                                  control_paths=extra_controls, held=hold.held)
             answer = claude_code.hook_answer(result.decision, updated)
-            if hold.linked:
-                answer = ask_for_linked(answer, hold)
+            if hold.linked and result.decision.cause == zone_hold.LINK_CAUSE:
+                answer = zone_hold.name_linked(answer, hold)
         answer = claude_code.fill_receipt(answer, receipt_id(session, index))
         return answer
     except BaseException as exc:  # noqa: BLE001 - fail closed on everything, never allow

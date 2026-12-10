@@ -30,6 +30,7 @@ declares:
   proc_class          none | single | tree | unknown            (what a run_command needs of the process table)
   zone_reach          none | protected | unknown                (a call that changes files, against the owner's zones)
   zone_contract       none | breaks | unknown                   (a call that changes files, against the zone's contract)
+  zone_hold           none | linked                             (a shell command, against the hold on protected files)
 
 `zone_reach` is read off an information point (`Config.zones`, prismpath/agent/zones.py), an observation like the
 disk's and outside the proof. A call that changes files (the write and delete tools and a mutating command) asks the
@@ -46,6 +47,11 @@ when the change would break a contract statement that holds (a statement the own
 protected names, which Context Cloud checks, information/contracts.py), `unknown` when the point cannot read the change
 for it, else `none`. A point with no contract, and a call with no point or no path it asks about, read `none`, since no
 statement holds that the change could break; `zone_reach` reads `unknown` for the last two all the same.
+
+`zone_hold` is not read here. The classifier gives every reading `none`, and the hook sets `linked` for a shell
+command it would rewrite while a file the owner's zone protects is a link the per call sandbox cannot hold by its
+path (prismpath/agent/zone_hold.py, claude_code.evaluate). The value is part of the reading, so the receipt records
+the decision taken on it and a replay decides it again from the same bytes.
 
 A `connect` is a connection the sandboxed agent asks the egress proxy to open. Its call is
 `{"tool": "connect", "args": {"host": str, "port": int}}` (the port a true `int`, not a bool), and nothing in the
@@ -327,7 +333,8 @@ def base_reading() -> Dict[str, Any]:
     return {"classifier_version": CLASSIFIER_VERSION, "tool": "unknown", "path_scope": "none",
             "path_in_toolchain": False, "path_control": False, "path_glob": False, "path_traversal": False, "path_symlink": False,
             "command_class": "none", "kill_by_pattern": False, "git_op": "none", "remote_class": "none",
-            "net_dest": "none", "proc_class": "none", "zone_reach": "none", "zone_contract": "none"}
+            "net_dest": "none", "proc_class": "none", "zone_reach": "none", "zone_contract": "none",
+            "zone_hold": "none"}
 
 
 def unknown_reading() -> Dict[str, Any]:

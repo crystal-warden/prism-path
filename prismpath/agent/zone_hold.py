@@ -60,12 +60,14 @@ class HoldPlan:
     """What one shell command holds. `state` is `none` (no zone is declared, nothing to hold), `held` (the set is
     known) or `unknown` (the point cannot name it, `why`). `held` are workspace relative paths, a directory with a
     trailing slash. `linked` are protected files a hold by path does not cover, each with its reason. `protected`
-    is how many protected files the point named."""
+    is how many files the index says define protected code, and `lagging` how many more files are held because the
+    index may not describe them as they are now and they could define a protected name."""
     state: str
     held: Tuple[str, ...] = ()
     linked: Tuple[Tuple[str, str], ...] = ()
     protected: int = 0
     why: str = ""
+    lagging: int = 0
 
     def record(self) -> Optional[Dict[str, Any]]:
         """The journal line's `zone_hold`, or None for no zone, so a line with no zone is what it was before."""
@@ -73,7 +75,7 @@ class HoldPlan:
             return None
         if self.state == "unknown":
             return {"state": "unknown", "why": " ".join(self.why.split())[:MAX_WHY] or "the set is not known"}
-        return {"state": "held", "protected": self.protected, "held": len(self.held),
+        return {"state": "held", "protected": self.protected, "lagging": self.lagging, "held": len(self.held),
                 "linked": sorted(path for path, _reason in self.linked)[:MAX_LINKED_RECORDED]}
 
     def link_detail(self) -> str:
@@ -99,10 +101,13 @@ def plan(point: Any, workspace: str) -> HoldPlan:
         return HoldPlan("unknown", why=f"the zone point failed to name its protected files ({type(exc).__name__})")
     if files is None:
         return HoldPlan("unknown", why=why)
+    lagging = _lagging(point)
+    if lagging is None:
+        return HoldPlan("unknown", why="the zone point could not tell which files the index lags behind")
     root = os.path.realpath(workspace)
     present: Set[str] = set()
     linked: List[Tuple[str, str]] = []
-    for rel in sorted(files):
+    for rel in sorted(files | lagging):
         reason = link_problem(root, rel)
         if reason == "absent":
             continue
@@ -111,7 +116,46 @@ def plan(point: Any, workspace: str) -> HoldPlan:
         if not reason or reason.startswith(HARD_LINKED):     # a hard linked file is still held by its own path
             present.add(rel)
     unlinked = present - {path for path, _reason in linked}
-    return HoldPlan("held", held=tuple(collapse(root, present, unlinked)), linked=tuple(linked), protected=len(files))
+    return HoldPlan("held", held=tuple(collapse(root, present, unlinked)), linked=tuple(linked), protected=len(files),
+                    lagging=len(lagging - files))
+
+
+def _lagging(point: Any) -> Optional[frozenset]:
+    """The files the point's index may not describe as they are now and that could define a protected name, an empty
+    set for a point that has no index to lag (a fixed answer names no file at all), None when it cannot tell."""
+    reader = getattr(point, "lagging_files", None)
+    if reader is None:
+        return frozenset()
+    try:
+        files, _why = reader()
+    except Exception:   # noqa: BLE001 - a point that fails cannot say which files lag, which holds nothing it can trust
+        return None
+    return files
+
+
+def name_linked(answer: Dict[str, Any], hold: HoldPlan) -> Dict[str, Any]:
+    """The hook's question with the protected files that are links named after the cause, so the person sees which
+    file the sandbox cannot hold. The decision and its cause stay the policy's, as the receipt records them."""
+    output = dict(answer["hookSpecificOutput"])
+    reason = output.get("permissionDecisionReason", "")
+    output["permissionDecisionReason"] = (f"{reason} The sandbox cannot hold these protected files read only: "
+                                          f"{hold.link_detail()}.")
+    return {"hookSpecificOutput": output}
+
+
+def check_runnable(hold: HoldPlan, fields: Iterable[str]) -> None:
+    """Raise SandboxRefused, before any receipt is written, when a shell command cannot run with this hold: the held
+    paths are too many to name on the command line, or a protected file is a link and the policy in force does not read
+    `zone_hold`, so it cannot ask about it and the command would run with that file unheld."""
+    from prismpath.agent.sandbox_hook import SandboxRefused
+    if held_text_size(hold.held) > MAX_HELD_TEXT:
+        raise SandboxRefused(f"the owner's zone protects {len(hold.held)} files and directories, more than a shell "
+                             "command can name to the per call sandbox, so the command was not run; protect whole "
+                             "modules or packages so they are held as directories")
+    if hold.linked and "zone_hold" not in fields:
+        raise SandboxRefused(f"a protected file cannot be held read only ({hold.link_detail()}) and the recorded "
+                             "policy does not read zone_hold, so it cannot ask about it; the command was not run. "
+                             "Record a current starter or add the zone_hold rule")
 
 
 def link_problem(root: str, rel: str) -> str:

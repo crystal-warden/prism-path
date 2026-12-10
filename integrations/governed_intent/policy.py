@@ -109,12 +109,13 @@ def build_calls(thresholds: Dict[str, Any], lock: str) -> Dict[str, Any]:
     floor = policy_source.compile_full(FLOOR_SOURCE.read_text(encoding="utf-8"), str(FLOOR_SOURCE)).doc
     rules = floor["rules"]
     assert all(rule["target"].startswith("refuse_") for rule in rules[:FLOOR_REFUSALS])
-    assert [rule["target"] for rule in rules[FLOOR_REFUSALS:]] == ["escalate_174", "escalate_132", "escalate_174", "allow",
-                                                                    "escalate_113", "allow", "allow", "allow", "allow"]
-    # the floor's zone and contract questions (causes 132 and 174) come before its allows, so a call the floor allows is
-    # one that reads no zone and breaks no contract statement
-    zone_asked = ["or", *[copy.deepcopy(rule["when"]) for rule in rules[FLOOR_REFUSALS:FLOOR_REFUSALS + 3]]]
-    allow_push, allow_rest = rules[FLOOR_REFUSALS + 3]["when"], [rule["when"] for rule in rules[FLOOR_REFUSALS + 5:]]
+    assert [rule["target"] for rule in rules[FLOOR_REFUSALS:]] == ["escalate_175", "escalate_174", "escalate_132",
+                                                                    "escalate_174", "allow", "escalate_113", "allow",
+                                                                    "allow", "allow", "allow"]
+    # the floor's link, zone and contract questions (causes 175, 132 and 174) come before its allows, so a call the
+    # floor allows is one that holds every protected file, reads no zone and breaks no contract statement
+    zone_asked = ["or", *[copy.deepcopy(rule["when"]) for rule in rules[FLOOR_REFUSALS:FLOOR_REFUSALS + 4]]]
+    allow_push, allow_rest = rules[FLOOR_REFUSALS + 4]["when"], [rule["when"] for rule in rules[FLOOR_REFUSALS + 6:]]
     floor_allows = ["and", ["not", zone_asked],
                     ["or", copy.deepcopy(allow_push),
                      ["and", _cmp("git_op", "!=", _s("push")), ["or", *copy.deepcopy(allow_rest)]]]]
@@ -184,7 +185,7 @@ def load_responses() -> Policy:
 
 FLOOR_FIELDS = ("classifier_version", "tool", "path_scope", "path_in_toolchain", "path_control", "path_glob", "path_traversal",
                 "path_symlink", "command_class", "kill_by_pattern", "git_op", "remote_class", "net_dest", "proc_class", "zone_reach",
-                "zone_contract")
+                "zone_contract", "zone_hold")
 
 
 def zeroed(reading: Dict[str, Any]) -> Dict[str, Any]:

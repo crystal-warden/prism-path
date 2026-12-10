@@ -39,6 +39,7 @@ FIELDS: Tuple[Tuple[str, str, str], ...] = (
     ("proc_class", "category", "what a run_command needs of the process table, one process or a tree. The limit is `agent run --max-processes`"),
     ("zone_reach", "category", "a change that can alter through calls what code in one of the owner's zones does (`agent zones set`), or whose reach is not known"),
     ("zone_contract", "category", "a change that would break a contract statement the owner signed in the zone file and Context Cloud found to hold (`agent zones set --contract`), or whose effect on one is not known"),
+    ("zone_hold", "category", "a shell command run while a file the owner's zone protects is a link the sandbox cannot hold read only by its path (`linked`)"),
     ("session_protected_changes", "category", "this session already made a change whose zone_reach was not none"),
     ("session_shell_runs", "category", f"the shell commands this session already ran, none, few (below {session_state.SHELL_MANY}) or many"),
 )

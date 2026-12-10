@@ -17,6 +17,7 @@ field.proc_class: category none|single|tree|unknown
 field.remote_class: category none|allowed|other
 field.tool: category list_dir|read_file|write_file|delete_path|run_command|git|connect|unknown
 field.zone_contract: category none|breaks|unknown
+field.zone_hold: category none|linked
 field.zone_reach: category none|protected|unknown
 ---
 ## core_decision
@@ -40,6 +41,11 @@ are observations a later policy proposal may read; they never change the policy 
 -> refuse agent:symlink-path: when tool in ["write_file", "delete_path"] and path_symlink
 -> refuse agent:outside-workspace: when path_scope == "outside"
 -> refuse agent:shell-mutation: when command_class == "mutating" or git_op == "mutating"
+
+A shell command run while a file the owner's zone protects is a symbolic link, goes through a linked directory or has
+another hard link waits for the person, whatever the command, since the sandbox cannot hold that file read only by its
+path. Approved, it runs with the other protected files held.
+-> escalate agent:zone-link-asked: when zone_hold == "linked"
 
 A change that would break a statement of the contract the owner signed beside the protected names (a statement Context
 Cloud found to hold) waits for the person with its own cause, whatever its reach.

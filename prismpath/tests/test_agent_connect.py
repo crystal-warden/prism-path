@@ -158,5 +158,6 @@ def test_existing_readings_keep_their_verdicts_under_the_new_starters():
                        "remote_class": remote, **hazards}
             was = _decide(before, {"classifier_version": 1, **reading})
             now = _decide(after, {"classifier_version": 3, "net_dest": "none", "zone_reach": "none", "zone_contract": "none",
+                                  "zone_hold": "none",
                                   "proc_class": rng.choice(("none", "single", "tree", "unknown")), **reading})
             assert (now.kind, now.cause) == (was.kind, was.cause), (name, reading)

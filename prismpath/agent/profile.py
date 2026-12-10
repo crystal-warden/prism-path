@@ -84,6 +84,7 @@ AGENT_DOMAIN = ReadingDomain(
         "proc_class": ("none", "single", "tree", "unknown"),
         "zone_reach": ("none", "protected", "unknown"),
         "zone_contract": ("none", "breaks", "unknown"),
+        "zone_hold": ("none", "linked"),
         "session_protected_changes": ("none", "some"),
         "session_shell_runs": ("none", "few", "many"),
     },

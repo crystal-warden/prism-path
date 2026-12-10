@@ -178,6 +178,7 @@ elab "#assert_standard_axioms " id:ident : command => do
 #assert_standard_axioms Classifier.connect_unreadable_refused
 #assert_standard_axioms Classifier.zone_mem
 #assert_standard_axioms Classifier.zonecontract_mem
+#assert_standard_axioms Classifier.zonehold_mem
 #assert_standard_axioms Classifier.zoneJoin_eq_none
 #assert_standard_axioms Classifier.zoneJoin_protected
 #assert_standard_axioms Classifier.zoneOf_gitChanging

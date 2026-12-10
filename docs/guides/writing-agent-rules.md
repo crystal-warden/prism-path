@@ -206,6 +206,7 @@ last column says where it is set.
 | `proc_class` | category | `none`, `single`, `tree`, `unknown` | what a run_command needs of the process table, one process or a tree. The limit is `agent run --max-processes` |
 | `zone_reach` | category | `none`, `protected`, `unknown` | a change that can alter through calls what code in one of the owner's zones does (`agent zones set`), or whose reach is not known |
 | `zone_contract` | category | `none`, `breaks`, `unknown` | a change that would break a contract statement the owner signed in the zone file and Context Cloud found to hold (`agent zones set --contract`), or whose effect on one is not known |
+| `zone_hold` | category | `none`, `linked` | a shell command run while a file the owner's zone protects is a link the sandbox cannot hold read only by its path (`linked`) |
 | `session_protected_changes` | category | `none`, `some` | this session already made a change whose zone_reach was not none |
 | `session_shell_runs` | category | `none`, `few`, `many` | the shell commands this session already ran, none, few (below 20) or many |
 <!-- fields:end -->

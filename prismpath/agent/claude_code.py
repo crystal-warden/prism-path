@@ -565,6 +565,7 @@ class HookResult:
     zone_unknown: Tuple[Dict[str, Any], ...] = ()
     zone_questions: Optional[int] = None
     zone_contracts: Tuple[Dict[str, Any], ...] = ()
+    hold: Any = None        # what a shell command the hook rewrites holds of the owner's protected files (zone_hold.py)
 
 
 def zone_questions(point: Any, reading: Mapping[str, Any]) -> Optional[int]:
@@ -598,13 +599,16 @@ def zone_contracts(point: Any, reading: Mapping[str, Any]) -> Tuple[Dict[str, An
 
 def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: Optional[Policy] = None,
              zones: Any = None, session: Optional[Mapping[str, str]] = None,
-             home: Optional[Any] = None) -> HookResult:
+             home: Optional[Any] = None, hold_files: bool = False) -> HookResult:
     """Classify one hook input, decide it under `policy` (agent_default when None) and write the hook answer.
     `zones` is the zone information point (prismpath/agent/zones.py), or a function of the workspace that gives it;
     None declares no zone, so nothing is protected. `session` is the session's state (`session_state.read`), which a
     policy that defines the session fields reads as part of the reading; a policy that does not define them never sees
     it, and one that does and is given none reads the most restrictive state. `home` is the PrismPath home directory
-    (defaults to `config_dir(env)`), whose paths are always control paths and never inside the workspace."""
+    (defaults to `config_dir(env)`), whose paths are always control paths and never inside the workspace.
+    `hold_files` is set where a Bash call is rewritten into the per call sandbox: the hold on the owner's protected
+    files is then planned before the decision (zone_hold.py), and the reading's `zone_hold` reads `linked` when a
+    protected file is a link the sandbox cannot hold, so the policy decides on it and the receipt records that."""
     from prismpath.onion import home as onion_home
     policy = policy or load_default_policy()
     hc = hook_call(hook_input, env)
@@ -629,12 +633,17 @@ def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: O
         contracts = zone_contracts(point, reading)
     finally:
         release_edits(point)
+    hold = None
+    if hold_files and isinstance(hook_input, dict) and hook_input.get("tool_name") == "Bash":
+        from prismpath.agent import zone_hold
+        hold = zone_hold.plan(point, hc.workspace)
+        reading = {**reading, "zone_hold": "linked" if hold.linked else "none"}
     if policy.stateful:
         reading = {**reading, **({name: session[name] for name in session_state.FIELDS} if session is not None
                                  else session_state.RESTRICTIVE)}
     decision = policy.decide(policy.reading_bytes(reading))
     return HookResult(decision, reading, hc.call, hc.workspace, hook_answer(decision), disagreements, unknown,
-                      questions, contracts)
+                      questions, contracts, hold)
 
 
 _KIND_TO_PERMISSION = {"allow": "allow", "refuse": "deny", "escalate": "ask"}

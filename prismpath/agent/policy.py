@@ -131,6 +131,17 @@ OLDER_STARTERS = {
                                    "does not ask about a local git write when a zone is declared"),
     "22f00d72c5a0d57a": ("session", "the agent_session from before the local git write zone rule (cause 132), which "
                                     "does not ask about a local git write when a zone is declared"),
+    # The four recorded by `init` from the local git write zone rule until the link rule shipped. They have no
+    # `zone_hold` field, so a shell command run while a protected file is a link is not asked about with its own cause,
+    # and the hook refuses such a command under them rather than run it with that file unheld.
+    "eeee1890b7f51d48": ("default", "the agent_default from before the link rule (cause 175), which does not ask about "
+                                    "a shell command run while a protected file is a link"),
+    "0396c4ac57eae72d": ("review", "the agent_review from before the link rule (cause 175), which does not ask about "
+                                   "a shell command run while a protected file is a link"),
+    "5a49f2b69979703d": ("strict", "the agent_rules from before the link rule (cause 175), which does not ask about "
+                                   "a shell command run while a protected file is a link"),
+    "4cd977199fa2dea0": ("session", "the agent_session from before the link rule (cause 175), which does not ask about "
+                                    "a shell command run while a protected file is a link"),
 }
 RULE_DATE = "2026-11-19"          # the day the control-file rule shipped: the first four older images are "from before" it
 NET_RULE_DATE = "2026-11-20"      # the day the connect rule and classifier version 2 shipped: the next three are "from before" it
@@ -143,6 +154,8 @@ CONTRACT_RULE_DATE = "2026-12-06"   # the day the contract rule shipped: the fou
 _CONTRACT_OLDER = ("89bf2fa786fb0b80", "f9f2f086b2e7bbf3", "2c549ba28d366228", "0348bd85473386cc")
 GIT_ZONE_RULE_DATE = "2026-12-09"   # the day local git writes began asking the zone: the four after the contract rule are "from before" it
 _GIT_ZONE_OLDER = ("0c92bccd88e1f485", "959787f641906c7a", "c8c6f4906b3b65f1", "22f00d72c5a0d57a")
+LINK_RULE_DATE = "2026-12-09"       # the day the link rule shipped: the four after the git zone rule are "from before" it
+_LINK_OLDER = ("eeee1890b7f51d48", "0396c4ac57eae72d", "5a49f2b69979703d", "4cd977199fa2dea0")
 
 
 def older_starter_of(image: bytes) -> Optional[Tuple[str, str]]:
@@ -152,10 +165,12 @@ def older_starter_of(image: bytes) -> Optional[Tuple[str, str]]:
 
 def older_date(image: bytes) -> Optional[str]:
     """The day the shipped rule an older starter image lacks was added (`RULE_DATE`, `NET_RULE_DATE`, `ZONE_RULE_DATE`,
-    `CONTRACT_RULE_DATE` or `GIT_ZONE_RULE_DATE`), or None."""
+    `CONTRACT_RULE_DATE`, `GIT_ZONE_RULE_DATE` or `LINK_RULE_DATE`), or None."""
     key = hashlib.sha256(image).hexdigest()[:16]
     if key not in OLDER_STARTERS:
         return None
+    if key in _LINK_OLDER:
+        return LINK_RULE_DATE
     if key in _GIT_ZONE_OLDER:
         return GIT_ZONE_RULE_DATE
     if key in _CONTRACT_OLDER:
@@ -248,6 +263,8 @@ def _base_reading(policy: "Policy") -> Dict[str, Any]:
         base["zone_reach"] = "none"
     if "zone_contract" in fields:
         base["zone_contract"] = "none"
+    if "zone_hold" in fields:
+        base["zone_hold"] = "none"
     return base
 
 

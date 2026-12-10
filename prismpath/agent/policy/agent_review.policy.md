@@ -6,9 +6,9 @@ policy.stream: agent-review
 policy.seq: 1
 policy.targets: agent
 policy.rules: agent_review.rules.md
-policy.rules_sha256: 5f1146b1de64aa406ea9969cb691be8660f9506ce88487e7f98c88245b0dba7a
+policy.rules_sha256: aaed0dab15a51f9d846809570efc6380d0ca35f9c68f2828a513a1760d4cb22e
 policy.image: agent_review.core.json
-policy.image_sha256: 0396c4ac57eae72dfb95d91d0f139d8fe6d666c2629c9c88eaf59cbf241f04e0
+policy.image_sha256: a6d8523097d3c73feecb53b9e37b945986eea4da17f2a769ebe1c21ab75658de
 policy.widens: yes
 policy.valid_days: 90
 policy.cc_required_certainty: likely
