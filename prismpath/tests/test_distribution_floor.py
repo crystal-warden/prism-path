@@ -1703,3 +1703,15 @@ def test_ceiling_triggered_ledger_records_witness_without_state_record_leak(tmp_
     events = [event for event in AuditLog(str(enforcement_point.state_dir / "dist" / "audit.log")).events
               if event["action"] == "ceiling-triggered"]
     assert len(events) >= 2 and events[-1]["data"]["trigger"] == "lapse" and events[-1]["data"]["witness"] is not None
+
+
+def test_a_floor_answer_names_its_rule_by_the_image_even_when_the_reading_lacks_a_later_field():
+    """A reading from a client that predates `zone_hold` and `zone_contract` reads them at their restrictive values, and
+    the answer still names the rule by its image, `policy.core:N`. A loop over the absent fields once reused the image's
+    name and labelled the rule `zone_hold:N`, so the floor's receipt and its unable notice named a rule that is not."""
+    fields = (*FIELDS, "zone_contract", "zone_hold")
+    image = core(LIST, fields=fields)
+    assert "zone_hold" not in ASK["reading"] and "zone_contract" not in ASK["reading"]
+    answer = floor.ask("agent", {"policy.core": image}, ASK, floor=True)
+    assert answer.outcome == "allow"
+    assert answer.rule == "policy.core:0"
