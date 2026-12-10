@@ -31,6 +31,10 @@ def test_the_images_are_what_the_limits_generate_and_canonical():
 
 
 def test_the_lean_port_accepts_both_images_and_every_target_names_a_registered_cause():
+    import sys
+    # core_policy is the Lean port's Python reference in formal/diff, which this test names itself rather than
+    # rely on another integration's test having put it on the path first.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "formal" / "diff"))
     import core_policy
     seen = set()
     for pol in (pp.admission(), pp.evaluation()):

@@ -224,7 +224,7 @@ def test_a_rewritten_call_runs_nested_and_the_inner_layer_stops_and_records_what
 @needs_per_call_backend
 def test_the_bash_profile_is_compiled_before_the_agent_starts_so_no_call_waits_on_it(arena, monkeypatch):
     """The first allowed shell call reads the profile the launcher cached and compiles nothing in the decider. Compiled
-    there, on a host under load, it took longer than the hook client waits (`hook_client.TIMEOUT_S`, 30 s), and the call
+    there, on a host under load, it took longer than the hook client waits (`hook_client.TIMEOUT_S`), and the call
     was denied with cause 126 (`the decider did not answer`)."""
     import threading
     from prismpath.agent import profile as profile_module

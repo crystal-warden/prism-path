@@ -42,6 +42,10 @@ def test_the_floor_is_copied_verbatim(images):
 
 
 def test_every_target_names_a_registered_cause(images):
+    import sys
+    # core_policy is the Lean port's Python reference in formal/diff, which this test names itself rather than
+    # rely on another integration's test having put it on the path first.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "formal" / "diff"))
     import core_policy
     for image in images:
         assert core_policy.load_policy(image.image) is None

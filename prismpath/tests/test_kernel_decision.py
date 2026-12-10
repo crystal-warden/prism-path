@@ -95,14 +95,16 @@ def test_holds_is_eval_condition_with_the_parse_kept():
 
 
 def test_the_trust_path_decides_through_the_kernel_and_imports_no_agent_module():
+    # The action floor is split across floor.py and its floor_*.py siblings, so it is judged as one group.
+    groups = {"floor.py": sorted((PACKAGE / "distribution").glob("floor*.py"))}
     for name in ("floor.py", "heartbeat.py", "kinds.py", "widening.py"):
-        tree = ast.parse((PACKAGE / "distribution" / name).read_text(encoding="utf-8"))
         imported = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module:
-                imported.add(node.module)
-            elif isinstance(node, ast.Import):
-                imported.update(alias.name for alias in node.names)
+        for path in groups.get(name, [PACKAGE / "distribution" / name]):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    imported.add(node.module)
+                elif isinstance(node, ast.Import):
+                    imported.update(alias.name for alias in node.names)
         assert not {module for module in imported if module.startswith(("prismpath.agent.policy",
                                                                          "prismpath.agent.profile"))}, name
         assert "prismpath.kernel.decision" in imported, name
