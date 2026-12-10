@@ -30,6 +30,7 @@ docs/guides/tour.md
 docs/guides/workers.md
 docs/guides/writing-agent-rules.md
 docs/standards/cause-crosswalk.json
+docs/standards/cause-description-pin.json
 docs/standards/crosswalks/prismpath_evidence__eu_ai_act.json
 docs/standards/crosswalks/prismpath_evidence__nist_800_53_r5.json
 docs/standards/crosswalks/prismpath_evidence__nist_ai_600_1.json
@@ -859,6 +860,7 @@ prismpath/tests/test_canon_nonfinite.py
 prismpath/tests/test_canonicalize.py
 prismpath/tests/test_capability_conformance.py
 prismpath/tests/test_cause_crosswalk.py
+prismpath/tests/test_cause_description_pin.py
 prismpath/tests/test_cause_literals.py
 prismpath/tests/test_cause_numbers_in_go_and_ebpf.py
 prismpath/tests/test_cause_receipts.py
@@ -962,6 +964,7 @@ prismpath/tests/test_flow_authority_callers.py
 prismpath/tests/test_flow_authority_console.py
 prismpath/tests/test_flow_context.py
 prismpath/tests/test_flow_test.py
+prismpath/tests/test_format_registry.py
 prismpath/tests/test_gates_behavioral_findings.py
 prismpath/tests/test_gates_infra_error.py
 prismpath/tests/test_gateway.py
