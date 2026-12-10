@@ -178,11 +178,11 @@ def _summary(records: Sequence[DecisionRecord], groups: Mapping[str, List[int]],
         f"were decided again through the reference kernel with {checked.get('disagree')} differing. {len(groups)} "
         f"rule(s) decided: {counts['Enforced']} call(s) were refused or held, {counts['Clear']} were allowed, "
         f"{counts['Tolerated']} were tolerated and {counts['Undetermined']} were not settled."
-        + further_actions_sentence(further) + " A rule whose every call "
-        "was answered with a refusal or held is a Strength, a tolerated call or an allowed one is an Observation, and "
-        "a call with no recorded outcome is a Finding. " + HOOK_DENY_LIMIT + " " + keys_sentence(checked.get("key_ids", {})) + " " + CLAIM_NOT_AUDIT + " " + RETENTION_NOT_STATED
-        + " "
-        + (COMPLETENESS_WITNESSED if witnessed else COMPLETENESS_UNWITNESSED)
+        + further_actions_sentence(further)
+        + " A rule whose every call was answered with a refusal or held is a Strength, a tolerated call or an allowed "
+        "one is an Observation, and a call with no recorded outcome is a Finding. "
+        + " ".join((HOOK_DENY_LIMIT, keys_sentence(checked.get("key_ids", {})), CLAIM_NOT_AUDIT, RETENTION_NOT_STATED,
+                    COMPLETENESS_WITNESSED if witnessed else COMPLETENESS_UNWITNESSED))
     )
 
 
@@ -334,8 +334,8 @@ def export_audit(
         "date": when,
         "description": (
             f"Gemara AuditLog of the verified PrismPath run {target['id']} ({len(records)} receipt(s)), derived read "
-            "only from the run and the logs exported from it. The author, owner and stakeholders are the people file's, "
-            "which is not signed and was not checked against the release the run was decided under. "
+            "only from the run and the logs exported from it. The author, owner and stakeholders are the people "
+            "file's, which is not signed and was not checked against the release the run was decided under. "
             "The date is the run's seal time. "
             + generator_sentence(enforcement["metadata"]["author"]) + " "
             + ("A witness the reader pinned cosigned the run's root statement." if witnessed
