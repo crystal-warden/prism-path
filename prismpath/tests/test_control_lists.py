@@ -4,13 +4,15 @@ The classifier decides which names are control paths. SPEC.md, the Dictionary's 
 agent guide list them in sentences, and the docstring of prismpath/agent/controls.py lists them again. Each list is
 the one prismpath/agent/control_list.py writes from the constants, so a name added to the classifier changes every
 document or fails here."""
+import importlib.util
 import re
 
 import pytest
 
-from prismpath.agent import classifier, control_list, controls
+from prismpath.agent import classifier, control_list, controls, fields
 from prismpath.tests._repo import REPO_ROOT
 
+TOOL = REPO_ROOT / "tools" / "gen_control_lists.py"
 DOCUMENTS = ("SPEC.md", "docs/DICTIONARY.md", "docs/guides/governed-agent.md")
 
 
@@ -45,3 +47,37 @@ def test_the_controls_docstring_names_every_path_the_classifier_does():
     names = (classifier.GIT_CONTROL_FILES + tuple(f"{tree}/" for tree in classifier.GIT_CONTROL_TREES)
              + classifier.TOOL_CONTROL_NAMES + classifier.TOOL_CONTROL_FILES + classifier.CONTROL_NAMES)
     assert [name for name in names if name not in docstring] == []
+
+
+def _tool():
+    spec = importlib.util.spec_from_file_location("gen_control_lists", TOOL)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.skipif(not TOOL.is_file(), reason="tools/gen_control_lists.py is not in this tree")
+def test_the_generated_lists_in_the_documents_are_what_the_generator_writes_from_the_classifier():
+    tool = _tool()
+    assert tool.documents()
+    for path in tool.documents():
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        assert tool.build(text, path) == text, f"{path} is out of date: run python -m tools.gen_control_lists"
+    assert tool.main(["--check"]) == 0
+
+
+@pytest.mark.skipif(not TOOL.is_file(), reason="tools/gen_control_lists.py is not in this tree")
+def test_the_generator_refuses_a_document_that_lacks_a_list_or_holds_it_twice():
+    tool = _tool()
+    with pytest.raises(SystemExit):
+        tool.build("a document with no list\n", "planted.md")
+    begin, end = tool.markers("control-git-paths")
+    with pytest.raises(SystemExit):
+        tool.build((begin + "x" + end) * 2, "planted.md")
+
+
+def test_the_path_control_meaning_in_the_field_table_is_written_from_the_same_lists():
+    meaning = next(field.meaning for field in fields.FIELDS if field.name == "path_control")
+    for write in (control_list.git_paths, control_list.tool_files, control_list.dependency_trees):
+        assert write(quote=False) in meaning

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, NamedTuple, Optional, Tuple
 
-from prismpath.agent import profile, session_state
+from prismpath.agent import control_list, profile, session_state
 
 # The producers of the agent's reading. The classifier reads a call in two halves (prismpath/agent/classifier.py): the
 # syntactic half off the call's text, which the Lean model holds, and the disk half off the workspace as it is. The zone
@@ -75,7 +75,7 @@ FIELDS: Tuple[ReadingField, ...] = (
     _field("tool", "category", "the tool the call uses", SYNTACTIC, "unknown", 1),
     _field("path_scope", "category", "the worst path the call names, which is none, inside the workspace, outside it, or not read", DISK, "unknown", 1),
     _field("path_in_toolchain", "bool", "a named path resolves into a toolchain directory (/usr, /opt, /etc and the language toolchains under the home directory)", DISK, True, 1),
-    _field("path_control", "bool", "a named path is one of the agent's own controls (.claude/, .mcp.json, .git as a file, .gitmodules, git control paths under .git/, .git/worktrees/*/ and .git/modules/*/ such as config, config.worktree, commondir, gitdir, hooks/, info/, branches/, remotes/, objects/info/alternates, objects/info/http-alternates, refs/replace/ and shallow, workspace tool configuration files at any depth such as .npmrc, .yarnrc, .yarnrc.yml, .pnpmfile.cjs, .cargo/config, .cargo/config.toml, .vscode/{settings,tasks,launch,extensions}.json, .envrc, .pre-commit-config.yaml, pip.conf, pip.ini, .pypirc, pyvenv.cfg, .idea/workspace.xml, uv.toml, rust-toolchain, rust-toolchain.toml, .gdbinit, .gdbearlyinit, .vimrc, .exrc, .gvimrc, sitecustomize.py and usercustomize.py, direct Write or Edit targets inside workspace dependency trees node_modules/, .venv/, venv/, site-packages/ and target/, CLAUDE.md, CLAUDE.local.md, AGENTS.md, the program its hook runs, or a directory that holds one)", DISK, True, 1),
+    _field("path_control", "bool", "a named path is one of the agent's own controls (.claude/, .mcp.json, .git as a file, .gitmodules, git control paths under .git/, .git/worktrees/*/ and .git/modules/*/ such as " + control_list.git_paths(quote=False) + ", workspace tool configuration files at any depth such as " + control_list.tool_files(quote=False) + ", direct Write or Edit targets inside workspace dependency trees " + control_list.dependency_trees(quote=False) + ", CLAUDE.md, CLAUDE.local.md, AGENTS.md, the program its hook runs, or a directory that holds one)", DISK, True, 1),
     _field("path_glob", "bool", "a named path is a pattern (* ? [ ] { }), not one exact path", SYNTACTIC, True, 1),
     _field("path_traversal", "bool", "a named path has a .. component", SYNTACTIC, True, 1),
     _field("path_symlink", "bool", "a named path passes through, or ends at, a symbolic link", DISK, True, 1),
