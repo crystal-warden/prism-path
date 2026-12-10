@@ -2091,8 +2091,7 @@ _EMAIL = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 # The refusals the reference kernel gives before any rule of the image (prismpath/kernel/core_reference.py): a
 # reading that does not read, one that is not an object, one outside the fields' contract, and one no rule matches.
 # A test holds this list to the kernel's source.
-KERNEL_REFUSALS = ("reading:not-canonical", "reading:unreadable", "reading:not-object", "route:contract-violation",
-                   "route:no-matching-edge")
+KERNEL_REFUSALS = tuple(causes.name(code) for code in (102, 99, 100, 37, 32))
 
 
 class PeopleFileError(GemaraExportError):
