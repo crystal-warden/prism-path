@@ -32,7 +32,7 @@ from prismpath.reading import classifier
 from prismpath.agent.policy import Policy
 
 HERE = Path(__file__).parent
-POLICY_DIR = Path(classifier.__file__).parent / "policy"
+POLICY_DIR = Path(claude_code.__file__).parent / "policy"     # the agent starters, which stay in the agent package
 STARTERS = ("agent_default", "agent_review", "agent_rules")
 FIXTURES = json.loads((HERE / "fixtures" / "claude_code_hooks.json").read_text(encoding="utf-8"))
 
