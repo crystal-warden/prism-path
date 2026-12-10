@@ -158,8 +158,18 @@ def _audit_people(people: Mapping[str, Any]) -> Dict[str, Any]:
                                              "assignments": people["assignments"]}}
 
 
+def further_actions_sentence(further: int) -> str:
+    """What the summary says of the actions in the cited EnforcementLog that are not the run's: a floor log exported in
+    the same command adds its floor decisions and operator answers, the acts of a person an audit most wants, and no
+    result of this AuditLog covers them."""
+    if further <= 0:
+        return ""
+    return (f" The cited EnforcementLog also holds {further} action(s) of the floor log exported in the same command, "
+            "such as floor overrides and operator answers, and no result here covers them.")
+
+
 def _summary(records: Sequence[DecisionRecord], groups: Mapping[str, List[int]], dispositions: Sequence[str],
-             image_sha: str, checked: Mapping[str, Any]) -> str:
+             image_sha: str, checked: Mapping[str, Any], further: int) -> str:
     counts = {name: sum(1 for one in dispositions if one == name) for name in _DISPOSITION_PHRASES}
     witnessed = checked.get("witness") == witness.WITNESSED
     return (
@@ -167,7 +177,8 @@ def _summary(records: Sequence[DecisionRecord], groups: Mapping[str, List[int]],
         f"run verified under the pinned keys: its root statement is signed, and {checked.get('replayed')} receipt(s) "
         f"were decided again through the reference kernel with {checked.get('disagree')} differing. {len(groups)} "
         f"rule(s) decided: {counts['Enforced']} call(s) were refused or held, {counts['Clear']} were allowed, "
-        f"{counts['Tolerated']} were tolerated and {counts['Undetermined']} were not settled. A rule whose every call "
+        f"{counts['Tolerated']} were tolerated and {counts['Undetermined']} were not settled."
+        + further_actions_sentence(further) + " A rule whose every call "
         "was answered with a refusal or held is a Strength, a tolerated call or an allowed one is an Observation, and "
         "a call with no recorded outcome is a Finding. " + HOOK_DENY_LIMIT + " " + keys_sentence(checked.get("key_ids", {})) + " " + CLAIM_NOT_AUDIT + " " + RETENTION_NOT_STATED
         + " "
@@ -336,7 +347,8 @@ def export_audit(
         "target": target,
         "owner": parties["owner"],
         "stakeholders": parties["stakeholders"],
-        "summary": _summary(records, groups, dispositions, image_sha, checked),
+        "summary": _summary(records, groups, dispositions, image_sha, checked,
+                            len(enforcement["actions"]) - len(records)),
         "criteria": [{"reference-id": policy_ref_id,
                       "remarks": f"The signed policy image {image_sha}, whose authority signature the export checked "
                                  "under the pinned key"}],

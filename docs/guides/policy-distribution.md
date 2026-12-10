@@ -449,7 +449,8 @@ release here, so `--pub` is not needed, and the run's own policy image is the cr
   the export writes for each log (indented JSON, sorted keys, a closing newline), so an AuditLog cites the files `--out`
   writes in the same command and no other copy. A log exported later, under another PrismPath version or without the
   same floor log, has other bytes and does not match. When a floor log is exported in the same command, the logs hold its
-  actions too, and the digests cover them.
+  actions too, and the digests cover them. No result covers those floor decisions and operator answers, and the
+  summary says how many there are.
 - The summary names the keys the run verified under, the instance key, the authority key or trust anchor and, for a
   witnessed run, the witness key, each by the SHA-256 of its public bytes. A run directory carries its own public
   keys, so `--keys` naming the run directory itself, or any copy taken from it, proves nothing. The reader's own

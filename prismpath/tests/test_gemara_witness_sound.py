@@ -325,3 +325,19 @@ def test_a_strength_on_a_hook_deny_carries_the_hook_limit_and_the_maker_is_named
     assert software["name"] == gemara.AUTHOR_NAME
     assert (f"{software['name']}{' ' + software['version'] if software.get('version') else ''} generated this "
             "document and typed each result by a fixed rule") in audit["metadata"]["description"]
+
+
+def test_the_summary_counts_the_floor_and_operator_actions_no_result_covers(tmp_path: Path):
+    """The review's probe one: nine actions in the EnforcementLog, results over five, and the summary silent."""
+    from prismpath.exports import gemara_audit
+    run_dir = gemara_tests._probe_run(tmp_path)
+    keys = gemara_tests._keys_of(tmp_path, "probe")
+    floor_log = gemara_tests._build_real_floor_log(tmp_path, keys)
+    bundle = gemara_audit.export_run(run_dir, keys=keys, people_path=gemara_tests._audit_people(tmp_path),
+                                     floor_log=floor_log)
+    further = len(bundle["enforcement_log"]["actions"]) - 5
+    assert further == 4
+    assert (f"The cited EnforcementLog also holds {further} action(s) of the floor log exported in the same command"
+            in bundle["audit_log"]["summary"])
+    alone = gemara_audit.export_run(run_dir, keys=keys, people_path=gemara_tests._audit_people(tmp_path))
+    assert "The cited EnforcementLog also holds" not in alone["audit_log"]["summary"]
