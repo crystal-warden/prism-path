@@ -4,7 +4,7 @@
 
 The fields each information point supplies come from the point's own declaration (prismpath/information/catalog.py),
 the classifier's from prismpath/agent/fields.py, and a field the reading lacks is reported the way the decision reads it
-(`absent_fields_read_restrictive`). The zone point's assessment stays with the exporter (prismpath/distribution/gemara.py),
+(`absent_fields_read_restrictive`). The zone point's assessment stays with the exporter (prismpath/exports/gemara.py),
 which keeps the receipt's zone and engine facts.
 """
 from __future__ import annotations

@@ -22,9 +22,8 @@ OpenSSF Gemara artifact types (schema version 1.1.0):
     control mappings from `docs/standards/cause-crosswalk.json`, preserving
     `supports` versus `no-match` and the crosswalk's `does_not_satisfy` remarks.
 
-Read only contract. Every file read by this module is opened in read only mode.
-It never acquires a write lock, never seals or truncates a journal, never writes
-a prefix shortcut, and never modifies a run directory or floor log.
+Read only contract. Every file read by this module is opened in read only mode. It never acquires a write lock,
+never seals or truncates a journal, never writes a prefix shortcut, and never modifies a run directory or floor log.
 
 Verification contract. A run or a floor log is verified before anything is exported (`verify_run`,
 `verify_floor_log`): the sealed run under pinned keys with every receipt replayed, the journal's receipts equal to
@@ -54,8 +53,9 @@ from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from prismpath.distribution import floor, gemara_journal_binding, gemara_statements
-from prismpath.distribution.gemara_information_points import (
+from prismpath.distribution import floor
+from prismpath.exports import gemara_journal_binding, gemara_statements
+from prismpath.exports.gemara_information_points import (
     InformationPointAssessment, absence_message, absent_fields_read_restrictive, evidence_information_point_assessments)
 from prismpath.information import catalog
 from prismpath.information.contextcloud import ContextCloudZones

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""The OCSF export (prismpath/distribution/export.py) against the OCSF 1.10.0 schema. The fixture
+"""The OCSF export (prismpath/exports/records.py) against the OCSF 1.10.0 schema. The fixture
 fixtures/ocsf/ocsf-1.10.0-subset.json holds the classes 5019 and 2004 and every object they reach, compiled from
 the OCSF schema release 1.10 with each class's and object's `extends` and `$include` applied, and for each attribute
 its requirement, type, array flag and enum values. Every exported event has each required attribute, no attribute
@@ -13,7 +13,7 @@ import pytest
 
 pytest.importorskip("cryptography")
 
-from prismpath.distribution import export
+from prismpath.exports import records
 from prismpath.tests.test_distribution_export import _committed, _lapse
 
 SCHEMA = json.loads((Path(__file__).parent / "fixtures" / "ocsf" / "ocsf-1.10.0-subset.json").read_text())
@@ -58,13 +58,13 @@ def _check(event):
 
 
 def test_the_fixture_is_ocsf_1_10_0():
-    assert SCHEMA["ocsf_version"] == export.OCSF_VERSION == "1.10.0"
+    assert SCHEMA["ocsf_version"] == records.OCSF_VERSION == "1.10.0"
 
 
 def test_each_exported_commit_lapse_and_finding_is_valid_ocsf_1_10_0(tmp_path):
     fleet = _committed(tmp_path)
     _lapse(fleet)
-    events = export.ocsf_events(fleet.controller)
+    events = records.ocsf_events(fleet.controller)
     assert {event["class_uid"] for event in events} == {5019, 2004}
     assert [problem for event in events for problem in _check(event)] == []
 
@@ -72,7 +72,7 @@ def test_each_exported_commit_lapse_and_finding_is_valid_ocsf_1_10_0(tmp_path):
 def test_the_check_refuses_a_missing_required_attribute_an_unknown_one_and_a_value_outside_its_enum(tmp_path):
     fleet = _committed(tmp_path)
     _lapse(fleet)
-    events = export.ocsf_events(fleet.controller)
+    events = records.ocsf_events(fleet.controller)
     state = next(event for event in events if event["class_uid"] == 5019)
     finding = next(event for event in events if event["class_uid"] == 2004)
     assert _check({k: v for k, v in state.items() if k != "device"})

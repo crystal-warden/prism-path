@@ -344,12 +344,13 @@
       "deferral.py",
       "distribution/adapters/host.py",
       "distribution/adapters/mesh.py",
-      "distribution/export.py",
-      "distribution/gemara.py",
-      "distribution/gemara_information_points.py",
-      "distribution/gemara_journal_binding.py",
-      "distribution/gemara_statements.py",
       "distribution/http.py",
+      "exports/__init__.py",
+      "exports/gemara.py",
+      "exports/gemara_information_points.py",
+      "exports/gemara_journal_binding.py",
+      "exports/gemara_statements.py",
+      "exports/records.py",
       "embedder.py",
       "gateway/__init__.py",
       "gateway/agents.py",
@@ -630,6 +631,22 @@
     ],
     [
       "distribution",
+      "information"
+    ],
+    [
+      "distribution",
+      "exports"
+    ],
+    [
+      "exports",
+      "agent"
+    ],
+    [
+      "exports",
+      "distribution"
+    ],
+    [
+      "exports",
       "information"
     ]
   ],

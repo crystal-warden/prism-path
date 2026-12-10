@@ -1184,9 +1184,9 @@ def fleet_cmd(args) -> int:
     with controller.locked():
         ingest(controller)
         if getattr(args, "export", None):
-            from prismpath.distribution import export
+            from prismpath.exports import records
             controller.tick()
-            for doc in export.export(controller, args.export):
+            for doc in records.export(controller, args.export):
                 print(json.dumps(doc, sort_keys=True))
             return 0
         _print(controller.fleet())
@@ -1196,7 +1196,7 @@ def fleet_cmd(args) -> int:
 def export_cmd(args) -> int:
     """Read only export of PrismPath decision receipts and readings, and of a signed release's Policy, as OpenSSF Gemara
     JSON documents."""
-    from prismpath.distribution import gemara
+    from prismpath.exports import gemara
     has_source = bool(args.run or args.floor_log or args.receipts)
 
     def emit(named: list, skipped: dict) -> int:

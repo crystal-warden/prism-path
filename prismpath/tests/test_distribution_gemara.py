@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""Tests for the read only OpenSSF Gemara exporter (prismpath/distribution/gemara.py).
+"""Tests for the read only OpenSSF Gemara exporter (prismpath/exports/gemara.py).
 
 Unit tests run in CI with no external `cue` binary. The schema validation test runs
 `cue vet -c` against the cloned Gemara schemas when both GEMARA_CUE and GEMARA_SCHEMAS
@@ -19,7 +19,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import pytest
 
 from prismpath.agent import classifier, policy as agent_policy, zones
-from prismpath.distribution import floor, gemara
+from prismpath.distribution import floor
+from prismpath.exports import gemara
 from prismpath.kernel import canon2, causes
 from prismpath.ledgers import core_evidence, root_statement
 from prismpath.ledgers.floor_log import FloorLog
@@ -859,7 +860,7 @@ def _resolve_by_import(reference: str) -> object:
 
 
 def test_every_step_the_exporter_can_emit_resolves_to_code_by_import(tmp_path: Path):
-    from prismpath.distribution import gemara_information_points
+    from prismpath.exports import gemara_information_points
     # the literals in the two exporting modules, and the steps a real export of every kind of receipt carries
     references = set(_step_strings_in_source(gemara)) | set(_step_strings_in_source(gemara_information_points))
     bundle = _probe_bundle(tmp_path)

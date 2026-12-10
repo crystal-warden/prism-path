@@ -10,13 +10,13 @@ on:
     paths: ["formal/**", "prismpath/telemetry/conformance/**", "prismpath/portable/conformance/**",
             "prismpath/telemetry/quantizer.py", "prismpath/kernel/**", "prismpath/agent/**",
             "integrations/governed_harness/**", "prismpath/tests/fixtures/claude_code_hooks.json",
-            "prismpath/distribution/**", "prismpath/tests/_explore.py", "prismpath/tests/_dist.py",
+            "prismpath/distribution/**", "prismpath/exports/**", "prismpath/tests/_explore.py", "prismpath/tests/_dist.py",
             ".github/workflows/formal.yml"]
   pull_request:
     paths: ["formal/**", "prismpath/telemetry/conformance/**", "prismpath/portable/conformance/**",
             "prismpath/telemetry/quantizer.py", "prismpath/kernel/**", "prismpath/agent/**",
             "integrations/governed_harness/**", "prismpath/tests/fixtures/claude_code_hooks.json",
-            "prismpath/distribution/**", "prismpath/tests/_explore.py", "prismpath/tests/_dist.py",
+            "prismpath/distribution/**", "prismpath/exports/**", "prismpath/tests/_explore.py", "prismpath/tests/_dist.py",
             ".github/workflows/formal.yml"]
   workflow_dispatch:
   schedule:
