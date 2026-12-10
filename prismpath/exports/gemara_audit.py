@@ -58,7 +58,7 @@ RUN_FILES = (
 )
 
 _DISPOSITION_PHRASES = {
-    "Enforced": "refused or held, so the rule held",
+    "Enforced": "answered with a refusal, or held, by the point that decided it",
     "Clear": "allowed, with every cited assessment passed",
     "Tolerated": "tolerated, which the EnforcementLog explains for each action, such as an escalation that ran with "
                  "an approval inferred from its outcome line",
@@ -72,6 +72,10 @@ COMPLETENESS_WITNESSED = (
 COMPLETENESS_UNWITNESSED = (
     "The record holds only what reached a receipt. No witness the reader pinned cosigned this run's root statement, "
     "so a cut together with its seal files is not detectable from this record.")
+HOOK_DENY_LIMIT = (
+    "A refusal on a receipt of the agent's hook means the hook answered deny and Claude Code is trusted to obey that "
+    "answer, a stated limit no test closes. Under prismpath agent run the sandbox also holds what it confines, and "
+    "the EnforcementLog names the sandbox profile of each call whose journal line records one.")
 RETENTION_NOT_STATED = ("Retention is not stated, because no Policy carries a retention obligation yet, so no "
                         "evidence item names one.")
 CLAIM_NOT_AUDIT = ("This AuditLog supplies evidence for an audit and does not perform one: it says which entries and "
@@ -163,12 +167,20 @@ def _summary(records: Sequence[DecisionRecord], groups: Mapping[str, List[int]],
         f"run verified under the pinned keys: its root statement is signed, and {checked.get('replayed')} receipt(s) "
         f"were decided again through the reference kernel with {checked.get('disagree')} differing. {len(groups)} "
         f"rule(s) decided: {counts['Enforced']} call(s) were refused or held, {counts['Clear']} were allowed, "
-        f"{counts['Tolerated']} were tolerated and {counts['Undetermined']} were not settled. A refusal is a "
-        "Strength, a tolerated call or an allowed one is an Observation, and a call with no recorded outcome is a "
-        "Finding. " + keys_sentence(checked.get("key_ids", {})) + " " + CLAIM_NOT_AUDIT + " " + RETENTION_NOT_STATED
+        f"{counts['Tolerated']} were tolerated and {counts['Undetermined']} were not settled. A rule whose every call "
+        "was answered with a refusal or held is a Strength, a tolerated call or an allowed one is an Observation, and "
+        "a call with no recorded outcome is a Finding. " + HOOK_DENY_LIMIT + " " + keys_sentence(checked.get("key_ids", {})) + " " + CLAIM_NOT_AUDIT + " " + RETENTION_NOT_STATED
         + " "
         + (COMPLETENESS_WITNESSED if witnessed else COMPLETENESS_UNWITNESSED)
     )
+
+
+def generator_sentence(software: Mapping[str, Any]) -> str:
+    """Which software made the AuditLog, read from the author the exported logs name, and that it typed each result by
+    a fixed rule and not by anyone's judgement."""
+    version = f" {software['version']}" if software.get("version") else ""
+    return (f"{software.get('name')}{version} generated this document and typed each result by a fixed rule from the "
+            "dispositions of the EnforcementLog, not by the author's judgement.")
 
 
 def _result_type(dispositions_here: Sequence[str]) -> str:
@@ -313,6 +325,7 @@ def export_audit(
             f"Gemara AuditLog of the verified PrismPath run {target['id']} ({len(records)} receipt(s)), derived read "
             "only from the run and the logs exported from it. The author, owner and stakeholders are the people file's. "
             "The date is the run's seal time. "
+            + generator_sentence(enforcement["metadata"]["author"]) + " "
             + ("A witness the reader pinned cosigned the run's root statement." if witnessed
                else "No witness the reader pinned cosigned the run's root statement.")),
         "author": dict(people["author"]),

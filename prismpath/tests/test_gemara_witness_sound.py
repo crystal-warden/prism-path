@@ -309,3 +309,19 @@ def test_the_audit_log_names_the_keys_it_verified_under_and_cites_the_files_its_
     target.write_bytes(gemara_audit.document_bytes(audit))
     vetted = gemara_tests._cue_vet(cue_bin, schemas_dir, "#AuditLog", target)
     assert vetted.returncode == 0, vetted.stderr
+
+
+# ------------------------------------------------------------------ what a Strength claims and who made the AuditLog
+
+def test_a_strength_on_a_hook_deny_carries_the_hook_limit_and_the_maker_is_named(tmp_path: Path):
+    """The review's probe one: `receipt 0: refused or held, so the rule held` on a hook receipt, with no limit."""
+    bundle, _run = gemara_tests._audit_bundle(tmp_path)
+    audit = bundle["audit_log"]
+    strength = next(result for result in audit["results"] if result["type"] == "Strength")
+    assert "so the rule held" not in strength["description"]
+    assert "answered with a refusal, or held, by the point that decided it" in strength["description"]
+    assert "the hook answered deny and Claude Code is trusted to obey that answer" in audit["summary"]
+    software = bundle["enforcement_log"]["metadata"]["author"]
+    assert software["name"] == gemara.AUTHOR_NAME
+    assert (f"{software['name']}{' ' + software['version'] if software.get('version') else ''} generated this "
+            "document and typed each result by a fixed rule") in audit["metadata"]["description"]

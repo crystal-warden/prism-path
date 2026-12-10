@@ -1494,7 +1494,7 @@ def test_results_are_typed_by_what_happened_to_each_call(tmp_path: Path):
     assert seen == expected
     assert set(seen.values()) == {"Strength", "Observation", "Finding"}
     refusal = next(r for r in bundle["audit_log"]["results"] if r["type"] == "Strength")
-    assert "refused" in refusal["description"] and "receipt 0" in refusal["description"]
+    assert "refusal" in refusal["description"] and "receipt 0" in refusal["description"]
 
 
 def test_an_unverified_run_produces_no_audit_log(tmp_path: Path, capsys: pytest.CaptureFixture[str]):

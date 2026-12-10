@@ -434,7 +434,9 @@ release here, so `--pub` is not needed, and the run's own policy image is the cr
   first 16 hex digits of the image hash). The reference has a url only if the Policy has one, and the Policy has none,
   so the AuditLog has none either, and a reader finds the image by its hash.
 - One result is made for each rule that decided in the run (`rule:N`, or the kernel refusal or target a decision
-  could not be put to a rule under). A rule whose calls were all refused or held is a Strength, because the rule held.
+  could not be put to a rule under). A rule whose calls were all answered with a refusal or held is a Strength. On a
+  receipt of the agent's hook that refusal is the hook's deny, which Claude Code is trusted to obey, and the summary
+  repeats that limit.
   A rule that decided any allowed or tolerated call, which includes an escalation that ran after an approval inferred
   from its outcome line, is an Observation. A rule with any call that was not settled, such as an escalation with no
   recorded outcome, is a Finding, and a Finding outranks an Observation. Allowed calls are Observations by the
@@ -464,7 +466,9 @@ release here, so `--pub` is not needed, and the run's own policy image is the cr
   `witness.url` (`prismpath witness serve`), so a run is witnessed when its home names a witness that answered.
 
 The AuditLog's date and every evidence time are the run's seal time, since a receipt carries no clock of its own, and
-the author is whoever the owner wrote. It does not say the audit was independent, because the schema has no field for
+the author is whoever the owner wrote. Its description names PrismPath and its version as the software that generated
+it and says each result was typed by a fixed rule from the dispositions. An owner who wants the author to say so too
+can give the author the type `Software Assisted`. It does not say the audit was independent, because the schema has no field for
 independence. The CI Gemara job runs `cue vet -c -d '#AuditLog'` on an AuditLog emitted from a test run and a test
 people file, beside the Policy check, and the local test does the same when `GEMARA_CUE` and `GEMARA_SCHEMAS` are set.
 The people file still needs the same members as for a Policy, and an `auditor` role besides.
