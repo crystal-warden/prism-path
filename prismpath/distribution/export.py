@@ -99,7 +99,7 @@ def record_fields(record: state_record.StateRecord) -> dict[str, Any]:
     if entry is not None:
         out.update({"install.id": bytes(entry.install_id).hex(), "install.trust_seq": entry.trust_seq,
                     "install.subject": entry.subject, "install.floor_answers": entry.answers,
-                    "install.floor_overrides": entry.overrides})
+                    "install.floor_overrides": entry.overrides, "install.floor_unable": entry.unable})
     running = record.reconciling
     if running is not None:
         out.update({"reconciling.owed": running.owed, "reconciling.running_policy": bytes(running.running_policy).hex(),

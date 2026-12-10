@@ -2725,3 +2725,145 @@ fn case_345_a_pair_by_install_provisioning_is_applied_whole_and_a_ceiling_alone_
 fn h_set(set: &[(Vec<u8>, Vec<u8>)]) -> Hex64 {
     set_id_of(&set.to_vec())
 }
+
+#[test]
+fn floor_unable_stale_and_absent_independent_field_reports_cause_and_throttles_event() {
+    let independent = table(&[vec![(0, EQ, 3), (1, GE, 2), (1, LE, 5), (2, EQ, 1)]]);
+    let mut point = Installer::new("floor_voice_stale", 2);
+    point.send(&ceiling_set(&[&independent, &image(5)], &SetArgs { widens: false, ..seq(1) }));
+    point.send(&floor_set(
+        &independent,
+        &SetArgs { purpose: Some(json!({"policy.ppt:0": "safe"})), ..seq(1) },
+    ));
+    assert_eq!(point.commit(&image(5), &at(1)).event, "committed");
+    point.pep.drain();
+
+    // Ten stale requests inside one heartbeat interval count all ten and emit one floor-unable record.
+    let mut stale = request([3, 4, 1, 0]);
+    stale.ages.insert(2, 31);
+    for _ in 0..10 {
+        let decision = point.pep.decide_request(Some(&stale), || "release").unwrap();
+        assert_eq!(decision.basis, Some("release"));
+        let unable = decision.floor_unable.expect("unable notice");
+        assert_eq!(unable.cause, "dist:floor-unable");
+        assert_eq!(unable.code, 171);
+        assert_eq!(unable.rule, "policy.ppt:0");
+        assert_eq!(unable.reason, "independent_field_stale");
+        assert_eq!(unable.purpose.as_deref(), Some("safe"));
+    }
+    let drained: Vec<_> = point.pep.drain().iter().map(|raw| point.read(raw)).collect();
+    let unable_events: Vec<_> = drained.iter().filter(|record| record.event == "floor-unable").collect();
+    assert_eq!(unable_events.len(), 1);
+    assert_eq!(unable_events[0].cause.as_deref(), Some("dist:floor-unable"));
+    let raw_beat = point.pep.record("beat", None).unwrap();
+    let beat = point.read(&raw_beat);
+    assert_eq!(Installer::entry(&beat).unable, 10);
+
+    // Advance past the heartbeat interval and send a request with the independent register absent.
+    point.now.set(point.now.get() + 30);
+    let absent = request([3, 4, 1, 0]);
+    let decision = point.pep.decide_request(Some(&absent), || "release").unwrap();
+    assert_eq!(decision.basis, Some("release"));
+    assert_eq!(decision.floor_unable.expect("unable").reason, "independent_field_stale");
+    let next_events: Vec<_> = point.pep.drain().iter().map(|raw| point.read(raw)).filter(|record| record.event == "floor-unable").collect();
+    assert_eq!(next_events.len(), 1);
+    assert_eq!(Installer::entry(&next_events[0]).unable, 11);
+}
+
+#[test]
+fn floor_unable_rate_spent_and_purpose_carried_on_floor_answer() {
+    let mut point = Installer::new("floor_voice_rate", 2);
+    point.send(&ceiling_set(&[&good_table(), &image(5)], &SetArgs { widens: false, ..seq(1) }));
+    point.send(&floor_set(
+        &good_table(),
+        &SetArgs {
+            rate: Some((1, 600)),
+            purpose: Some(json!({"policy.ppt:0": "recover"})),
+            ..seq(1)
+        },
+    ));
+    assert_eq!(point.commit(&image(5), &at(1)).event, "committed");
+    point.pep.drain();
+
+    let first = point.pep.decide_request(Some(&request([3, 4, 1, 0])), || "release").unwrap();
+    assert_eq!(first.basis, Some("floor"));
+    assert_eq!(first.floor.expect("floor answer").purpose.as_deref(), Some("recover"));
+
+    let second = point.pep.decide_request(Some(&request([3, 4, 1, 0])), || "release").unwrap();
+    assert_eq!(second.basis, Some("release"));
+    let unable = second.floor_unable.expect("rate spent unable");
+    assert_eq!(unable.cause, "dist:floor-unable");
+    assert_eq!(unable.reason, "rate_spent");
+    assert_eq!(unable.purpose.as_deref(), Some("recover"));
+    let records: Vec<_> = point.pep.drain().iter().map(|raw| point.read(raw)).collect();
+    assert!(records.iter().any(|record| record.event == "floor-unable" && Installer::entry(record).unable == 1));
+}
+
+#[test]
+fn floor_unable_save_failed_stays_fail_closed() {
+    let mut point = Installer::new("floor_voice_save", 2);
+    point.send(&ceiling_set(&[&good_table(), &image(5)], &SetArgs { widens: false, ..seq(1) }));
+    point.send(&floor_set(
+        &good_table(),
+        &SetArgs {
+            rate: Some((2, 600)),
+            purpose: Some(json!({"policy.ppt:0": "safe"})),
+            ..seq(1)
+        },
+    ));
+    point.pep.drain();
+    // Place a directory where rates.json lives so saving the rate count fails.
+    std::fs::create_dir_all(point.dist().join("install/rates.json")).unwrap();
+    let decision = point.pep.decide_request(Some(&request([3, 4, 1, 0])), || "release").unwrap();
+    assert_eq!(decision.decision, None);
+    assert_eq!(decision.cause, Some("dist:policy-lapsed"));
+    let unable = decision.floor_unable.expect("save failed unable");
+    assert_eq!(unable.cause, "dist:floor-unable");
+    assert_eq!(unable.reason, "save_failed");
+    let _ = std::fs::remove_dir_all(point.dist().join("install/rates.json"));
+}
+
+#[test]
+fn ceiling_triggered_audit_event_records_witness_without_state_record_leak() {
+    let mut point = Installer::new("ceiling_ledger", 2);
+    point.send(&ceiling_set(&[&good_table(), &image(5)], &SetArgs { widens: false, ..seq(1) }));
+    point.send(&floor_set(&good_table(), &seq(1)));
+    assert_eq!(point.commit(&image(5), &at(1)).event, "committed");
+    point.pep.drain();
+
+    // Stage an unlisted table; the state record refuses with dist:above-ceiling and carries no witness, while the
+    // local audit log records ceiling-triggered with the stopped release, ceiling set id, and body hash witness.
+    let unlisted = image(7);
+    let refused_raw = point.pep.stage(&ppt(&unlisted, &at(2)), &unlisted).unwrap();
+    let refused = point.read(&refused_raw);
+    assert_eq!(refused.event, "refused");
+    assert_eq!(refused.cause.as_deref(), Some("dist:above-ceiling"));
+    let unlisted_hash = h(&unlisted).to_string();
+    assert!(!refused_raw.windows(unlisted_hash.len()).any(|slice| slice == unlisted_hash.as_bytes()));
+
+    let log_text = std::fs::read_to_string(point.dist().join("audit.log")).unwrap();
+    let triggers: Vec<serde_json::Value> = log_text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|event| event["action"] == "ceiling-triggered")
+        .collect();
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0]["data"]["trigger"], "stage");
+    assert_eq!(triggers[0]["data"]["witness"]["body_sha256"], unlisted_hash);
+
+    // Narrow the ceiling to drop the active release; the lapse also writes a ceiling-triggered ledger entry.
+    let current_ceiling = point.held(CEILING).unwrap();
+    point.send(&ceiling_set(
+        &[&good_table()],
+        &SetArgs { widens: false, replaces: Some(current_ceiling), ..seq(2) },
+    ));
+    let log_text = std::fs::read_to_string(point.dist().join("audit.log")).unwrap();
+    let triggers: Vec<serde_json::Value> = log_text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|event| event["action"] == "ceiling-triggered")
+        .collect();
+    assert!(triggers.len() >= 2);
+    assert_eq!(triggers.last().unwrap()["data"]["trigger"], "lapse");
+    assert_eq!(triggers.last().unwrap()["data"]["witness"]["body_sha256"], h(&image(5)).to_string());
+}

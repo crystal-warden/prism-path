@@ -769,7 +769,7 @@ def test_a_state_record_writes_the_counter_alone_and_the_durable_state_fits_its_
     total, writes, largest = (int(value) for value in out[4].split()[1:])
     assert largest < 8 * 1024 and total < 24 * 1024
     total, writes, largest = (int(value) for value in out[-1].split()[1:])
-    assert (total, writes, largest) == (20 * 500, 500, 20)
+    assert (total, writes, largest) == (24 * 500, 500, 24)
 
 
 def test_a_widening_statement_holds_at_most_64_hashes(host_check):
@@ -1085,7 +1085,7 @@ LAYOUT = hashlib.sha256(b"the layout document of the node").hexdigest()
 COMMAND, PARAMETER, INDEPENDENT, PROPOSER = range(4)
 # AF10: register 0 the command, 1 its parameter, 2 a reading the PEP takes itself (5 s), 3 the proposer's reading
 FIELDS = [(0, COMMAND, -1000, 1000, 0), (1, PARAMETER, 0, 100, 0), (2, INDEPENDENT, 0, 1, 5), (3, PROPOSER, 0, 1, 0)]
-EVENTS21 = [*state_record.EVENTS, "fallback", "install-applied", "install-widened", "answered"]
+EVENTS21 = list(state_record.EVENTS)
 SUBJECT = {"install.floor": 1, "install.fallback": 2, "install.ceiling": 3, "install.trust": 4}
 ALLOW, REFUSE = 1, 2
 BASIS = {0: None, 1: "release", 2: "floor", 3: "fallback", 4: "operator"}
@@ -1280,9 +1280,10 @@ def _read21(item: str) -> dict:
            "trust_seq": int.from_bytes(raw[136:144], "little"), "size": len(raw), "entries": x}
     if x:
         entry = raw[148:148 + x]
-        assert (entry[0], int.from_bytes(entry[1:3], "little"), x) == (3, 27, 30)   # H10: type 3 alone, 27 bytes
+        assert (entry[0], int.from_bytes(entry[1:3], "little"), x) == (3, 31, 34)
         out.update(install_id=entry[3:19].hex(), trust_low=int.from_bytes(entry[19:21], "little"), subject=entry[21],
-                   answers=int.from_bytes(entry[22:26], "little"), overrides=int.from_bytes(entry[26:30], "little"))
+                   answers=int.from_bytes(entry[22:26], "little"), overrides=int.from_bytes(entry[26:30], "little"),
+                   unable=int.from_bytes(entry[30:34], "little"))
     return out
 
 
@@ -1303,7 +1304,8 @@ def _ask(line: str) -> dict:
             "would": int(words[6]), "would_cause": causes.name(int(words[7])) if int(words[7]) else None,
             "would_policy": None if words[8] == "-" else words[8], "override": words[9] == "1",
             "counted": words[10] == "1", "rule": int(words[11]), "window": int(words[12]), "count": int(words[13]),
-            "rate_escalated": words[14] == "1", "decided_rule": int(words[15]), "would_rule": int(words[16])}
+            "rate_escalated": words[14] == "1", "decided_rule": int(words[15]), "would_rule": int(words[16]),
+            "floor_unable": int(words[17]), "floor_unable_purpose": int(words[18]), "floor_unable_rule": int(words[19])}
 
 
 def _stage(statement, now=N) -> str:
@@ -2846,8 +2848,8 @@ def test_case_210_a_record_carries_the_install_entry_in_one_frame(host_check):
     assert applied["install_id"] == _install_id(floor=(renewal[0], 2), ceiling=(ceiling[0], 1), trust_seq=1,
                                                 trust_id=_envelope_id(trust[0]))
     every = [one for line in out if line.startswith("records") for one in _recs(line)]
-    assert {one["size"] for one in every} == {242} and all(one["entries"] == 30 for one in every)
-    assert 4 + 242 <= 250                                                   # B10: a state frame of 246 bytes
+    assert {one["size"] for one in every} == {246} and all(one["entries"] == 34 for one in every)
+    assert 4 + 246 <= 250
 
 
 def test_case_215_183_a_lost_ceiling_freezes_and_a_lost_set_or_record_is_reported(host_check):
@@ -4109,3 +4111,155 @@ def test_case_345_one_pair_member_or_a_pair_off_a_floor_and_a_ceiling_is_bad_for
     out = _run_pair(host_check, [*(_stage(one) for one in cases), "held"])
     assert _causes_of(out[:5]) == ["dist:bad-format"] * 5
     assert _held_ids(out[5]) == _ids(*_old_held())
+
+
+def test_c_floor_unable_stale_absent_rate_spent_throttle_and_ceiling_event(host_check):
+    """On the C core, a matched floor rule whose independent register is stale or absent or whose rate is spent sets
+    floor_unable, raises the four byte unable count, sets the mesh status flag, throttles event 15 to once per
+    heartbeat interval, and records ceiling trigger witnesses without putting them in state records."""
+    indep = _floor_table((3,), low=2, high=5, extra=((2, EQ, INT, 1),))
+    ceiling = _install("install.ceiling", _ceiling(BODIES[0], indep), seq=1, widens=False)
+    floor_meta = {"as": "policy.ppt", "layout": LAYOUT, "command": 0, "purpose": {"policy.ppt:0": "safe"},
+                  "rate": {"allows": 1, "window": 600}}
+    floor_st = _install("install.floor", indep, seq=1, widens=True, meta=floor_meta)
+    req_fresh = _regs(3, 4, 1, 0)
+    # Ten stale requests in one 30s interval emit one event 15 while counting all ten.
+    stale_steps = [f"ask {N} {req_fresh} -,-,31,-", "outbox"] * 10
+    out = _run21(host_check, [
+        *_node(), *_anchor(bring=[ceiling, floor_st]), f"provision {S} {N}",
+        *_release_steps21(BODIES[0], 1),
+        *stale_steps,
+        "floor_flag",
+        f"record 0 {N}",
+        # Next interval with absent independent age emits a second event 15.
+        f"ask {N + 30} {req_fresh} -,-,-,-",
+        "outbox",
+        # Fresh request allowed once, then second hits rate_spent on mesh.
+        f"ask {N + 60} {req_fresh} -,-,1,-",
+        f"ask {N + 60} {req_fresh} -,-,1,-",
+        "outbox",
+        # Unlisted release triggers ceiling event with witness hash, without leaking hash into state record.
+        f"stage {_sealed(1, 2)} {BODIES[1].hex()} {N + 60}",
+        "ceiling_event",
+    ])
+    stale_asks = [_ask(line) for line in out if line.startswith("ask ")][:10]
+    assert all(one["basis"] == "release" and one["floor_unable"] == 1 and one["floor_unable_purpose"] == 1
+               and one["floor_unable_rule"] == 0 for one in stale_asks)
+    stale_outboxes = [line for line in out if line.startswith("records")][3:13]
+    stale_events = [rec for line in stale_outboxes for rec in _recs(line) if rec["event"] == "floor-unable"]
+    assert len(stale_events) == 1 and stale_events[0]["cause"] == "dist:floor-unable"
+    flag_line = next(line for line in out if line.startswith("floor_flag "))
+    assert flag_line == "floor_flag 1 10"
+    beat_idx = out.index(flag_line) + 1
+    assert _last(out[beat_idx])["unable"] == 10
+    absent_ask = _ask(out[beat_idx + 1])
+    assert absent_ask["floor_unable"] == 1 and absent_ask["floor_unable_rule"] == 0
+    absent_events = [rec for rec in _recs(out[beat_idx + 2]) if rec["event"] == "floor-unable"]
+    assert len(absent_events) == 1 and absent_events[0]["unable"] == 11
+    allowed_ask = _ask(out[beat_idx + 3])
+    spent_ask = _ask(out[beat_idx + 4])
+    assert allowed_ask["basis"] == "floor" and allowed_ask["outcome"] == ALLOW
+    assert spent_ask["basis"] == "release" and spent_ask["floor_unable"] == 2
+    spent_events = [rec for rec in _recs(out[beat_idx + 5]) if rec["event"] == "floor-unable"]
+    assert len(spent_events) == 1 and spent_events[0]["unable"] == 12
+    refused_line = out[beat_idx + 6]
+    assert _last(refused_line)["cause"] == "dist:above-ceiling"
+    assert H[1] not in refused_line
+    ce_parts = out[beat_idx + 7].split()
+    assert ce_parts[0] == "ceiling_event" and ce_parts[1] == "1" and ce_parts[5] != "0" * 64 and ce_parts[6] == H[1]
+
+
+FLOOR_VOICE = [entry for entry in CORPUS.get("floor_voice", []) if "C" in entry["runs_on"]]
+
+
+def test_every_floor_voice_case_of_the_corpus_replays_on_the_c_core(host_check):
+    """Every mesh floor voice and ceiling trigger case in distribution.json replays on the C core with identical
+    decisions, unable counts, event 15 counts, and ceiling trigger witnesses."""
+    assert {entry["case"] for entry in FLOOR_VOICE} == {313, 315}
+    reasons = {0: None, 1: "independent_field_stale", 2: "rate_spent", 3: "save_failed",
+               4: "zone_reach_unknown", 5: "runtime_floor_mismatch", 6: "escalation_unanswered"}
+    purposes = {0: None, 1: "safe", 2: "recover"}
+    for entry in FLOOR_VOICE:
+        assert entry["kind"] == "mesh"
+        layout_doc = json.loads(bytes.fromhex(entry["layout"]).decode("utf-8"))
+        anchor_doc = json.loads(bytes.fromhex(entry["anchor"]).decode("utf-8"))
+        role_map = {"command": COMMAND, "parameter": PARAMETER, "independent": INDEPENDENT, "proposer": PROPOSER}
+        seed_hex = hashlib.sha256(b"prismpath.dist test key I").hexdigest()
+        script = [
+            f"machine 0 1 {seed_hex}",
+            f"domain {anchor_doc['install']['domain']}",
+            f"layout {canon.sha256_hex(bytes.fromhex(entry['layout']))}",
+        ]
+        for field in layout_doc["fields"]:
+            script.append(f"field {field['register']} {role_map[field['role']]} {field['min']} {field['max']} {field['stale']}")
+        script.extend(["anchor_clear", f"anchor_doc {entry['anchor']}", f"provision {S} {entry['now']}"])
+        step_tags = []
+        current_time = entry["now"]
+        for step in entry["steps"]:
+            current_time = step.get("at", current_time)
+            op = step["op"]
+            if op == "stage":
+                script.append(f"stage {step['sealed']} {step['body']} {current_time}")
+                step_tags.append("records")
+            elif op == "commit":
+                script.append(f"commit {S} {step['seq']} {step['policy_sha256']} 0 0 {current_time}")
+                step_tags.append("records")
+            elif op == "ask":
+                ages_list = [str(step["ages"][str(idx)]) if str(idx) in step["ages"] else "-" for idx in range(4)]
+                script.append(f"ask {current_time} {step['regs']} {','.join(ages_list)}")
+                script.append("outbox")
+                step_tags.extend(["ask", "records"])
+        script.extend([f"record 0 {current_time}", "ceiling_event"])
+        out = _run21(host_check, script)
+        # Skip anchor_doc status line and provision records line.
+        idx = 2
+        last_basis = None
+        last_unable_cause = None
+        last_unable_reason = None
+        last_unable_purpose = None
+        unable_events = 0
+        lapse_event = None
+        lapse_cause = None
+        all_raw_lines = []
+        pub = _dist.GEN.public_raw(_dist.GEN.test_key("I"))
+        for tag in step_tags:
+            line = out[idx]
+            idx += 1
+            if tag == "ask":
+                parsed_ask = _ask(line)
+                last_basis = parsed_ask["basis"]
+                if parsed_ask["floor_unable"]:
+                    last_unable_cause = "dist:floor-unable"
+                    last_unable_reason = reasons[parsed_ask["floor_unable"]]
+                    last_unable_purpose = purposes[parsed_ask["floor_unable_purpose"]]
+                else:
+                    last_unable_cause = last_unable_reason = last_unable_purpose = None
+            else:
+                all_raw_lines.append(line)
+                for item in line.split()[1:]:
+                    rec = state_record.read(bytes.fromhex(item), pub)
+                    if rec.event == "floor-unable":
+                        unable_events += 1
+                    if rec.event == "lapsed":
+                        lapse_event = rec.event
+                        lapse_cause = rec.cause
+        beat_rec = state_record.read(bytes.fromhex(out[idx].split()[-1]), pub)
+        unable_count = beat_rec.install.unable if beat_rec.install is not None else 0
+        ce_parts = out[idx + 1].split()
+        ceiling_triggered = ce_parts[1] == "1"
+        witness_hash = ce_parts[6] if ceiling_triggered else None
+        witness_in_state = bool(witness_hash and any(witness_hash in raw for raw in all_raw_lines))
+        got = {
+            "last_basis": last_basis,
+            "floor_unable_cause": last_unable_cause,
+            "floor_unable_reason": last_unable_reason,
+            "floor_unable_purpose": last_unable_purpose,
+            "unable_events": unable_events,
+            "unable_count": unable_count,
+            "lapse_event": lapse_event,
+            "lapse_cause": lapse_cause,
+            "ceiling_triggered": ceiling_triggered,
+            "witness_body_sha256": witness_hash,
+            "witness_in_state_record": witness_in_state,
+        }
+        assert got == entry["expect"], entry["name"]

@@ -362,7 +362,8 @@ int main(void) {
             }
             pp_decision d;
             mesh_node_ask(&nodes[i].node, regs, n, given, uptime_us(&nodes[i]), &d);
-            printf("ask %d %u %u %u %d\n", i, d.outcome, d.cause, d.basis, d.held_mark);
+            printf("ask %d %u %u %u %d %u %d\n", i, d.outcome, d.cause, d.basis, d.held_mark, d.floor_unable,
+                   d.floor_unable_rule);
         } else if (strcmp(word, "status") == 0) {
             if (sscanf(rest, "%d %lld", &i, &ms) != 2 || i < 0 || i >= NODES || !nodes[i].up) return 2;
             now_ms = ms;
@@ -370,7 +371,7 @@ int main(void) {
             printf("status %d %s %d %lld %llu ", i, mesh_node_state(&s->node), s->pep.held,
                    s->pep.d.has_active ? s->pep.d.active.seq : 0LL, (unsigned long long)s->pep.epoch);
             print_hex(s->pep.instance_public, 32);
-            printf("\n");
+            printf(" floor_unable=%d\n", s->pep.floor_unable_flag);
         } else if (strcmp(word, "nvs") == 0) {
             i = atoi(rest);
             if (i < 0 || i >= NODES) return 2;

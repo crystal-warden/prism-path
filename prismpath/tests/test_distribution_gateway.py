@@ -398,3 +398,55 @@ def test_case_203_a_release_that_drops_a_route_is_held_at_its_paths_to_the_ceili
                            {"target": "allow", "when": ["always"]})
     assert enforcement_point.release(held, 3, routes=FEWER, froms=[H(GUARD)])[-1].event == "committed"
     assert enforcement_point.pep.active.bodies["gateway.routes"] == FEWER
+
+
+def test_gateway_reports_unable_floor_problem_body_and_header(tmp_path, monkeypatch):
+    """When a matched gateway action floor rule cannot answer because its save failed, the HTTP response carries an
+    RFC 9457 application/problem+json body and PrismPath-Floor: unable header naming only purpose and reason."""
+    import http.client
+    import threading
+    from prismpath.distribution import floor
+    monkeypatch.setattr(agent_home.onion_home, "clock", lambda: NOW)
+    enforcement_point = GatewayHome(tmp_path / "gateway", install_keys=["N1", "N2"], install_threshold=2)
+    ledger = rd.Routes.from_doc({"routes": [{"match": "/admin/*", "class": "admin"},
+                                            {"match": "/api/orders/*", "class": "orders"},
+                                            {"match": "/ledger/today", "class": "ledger"}]}).canonical()
+    assert enforcement_point.send(enforcement_point.install_set("install.ceiling", ceiling_bodies(ledger), 1))[-1].event == "install-applied"
+    fields = canon2.loads(DEMO)["fields"]
+    allow = {"target": "allow", "when": ["and", ["cmp", "path_class", "==", ["str", "ledger"]],
+                                         ["cmp", "method_class", "==", ["str", "read"]]]}
+    floor_policy = canon2.dumps({"fields": fields, "format": "prismpath.core/1", "rules": [allow]})
+    floor_routes = rd.Routes.from_doc({"routes": [{"match": "/ledger/today", "class": "ledger"}]}).canonical()
+    sent = enforcement_point.send(enforcement_point.install_set("install.floor", {"policy.core": floor_policy, "gateway.routes": floor_routes},
+                                        1, widens=True, rate={"allows": 1, "window": 600},
+                                        answer_rate={"allows": 2, "window": 600},
+                                        purpose={"policy.core:0": "recover"}))
+    assert sent[-1].event == "install-widened"
+    assert enforcement_point.release(DEMO, 1, routes=ledger)[-1].event == "committed"
+
+    def broken_save(self):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(floor.Book, "save", broken_save)
+    gateway = proxy.Gateway("http://127.0.0.1:9", None, enforcement_point.state_dir)
+    server = proxy.make_server(gateway, "127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/ledger/today")
+        response = conn.getresponse()
+        body = json.loads(response.read().decode("utf-8"))
+        assert response.status == 403
+        assert response.getheader("PrismPath-Floor") == "unable"
+        assert response.getheader("Content-Type") == "application/problem+json"
+        assert body["type"] == "urn:prismpath:cause:dist:floor-unable"
+        assert body["floor_purpose"] == "recover"
+        assert body["floor_reason"] == "save_failed"
+        assert "policy.core:0" not in json.dumps(body)
+        conn.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+    enforcement_point.pep.tick()
+    assert enforcement_point.pep.installed.record.unable == 1

@@ -509,8 +509,9 @@ int main(int argc, char **argv)
             PP_AppDist_Propose(&Dist, &Io, bytes, n, &command,
                                strcmp(b, "-") == 0 ? PP_AGE_NONE : (uint32_t)strtoul(b, NULL, 10), now, &d);
             PrintStep();
-            printf("decision %u %u %d %u %d %d %llu %d %d %d\n", d.Kind, d.Cause, d.Rule, d.Basis, d.Held, d.Receipted,
-                   (unsigned long long)d.Receipt, d.NotEnacted, d.RecordError, d.Escalated);
+            printf("decision %u %u %d %u %d %d %llu %d %d %d %u %u %d\n", d.Kind, d.Cause, d.Rule, d.Basis, d.Held,
+                   d.Receipted, (unsigned long long)d.Receipt, d.NotEnacted, d.RecordError, d.Escalated,
+                   d.FloorUnable, d.FloorUnablePurpose, d.FloorUnableRule);
             if (d.Escalated)
             {
                 int i;

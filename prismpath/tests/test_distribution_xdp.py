@@ -776,3 +776,15 @@ def test_case_164_each_kind_takes_its_three_sets_in_its_own_form(tmp_path, monke
     by_name = {meta_as(sealed): (sealed, body) for sealed, body in another}
     sent = gateway.send([one[1], by_name["gateway.routes"]])
     assert sent[-1].cause == "dist:incomplete" and gateway.pep.installed.held(FLOOR).seq == 1
+
+
+def test_xdp_loader_failure_raises_floor_unable_count(tmp_path):
+    """When the edge loader fails while an action floor is held, it logs a warning and reports an unable floor
+    event so the PEP raises its floor unable count and emits event 15."""
+    point = EdgePep(tmp_path / "edge")
+    point.pep.drain()
+    point.loader.rc = 2
+    point.release(DEFAULT, 1)
+    records = [_read(point, raw) for raw in point.pep.drain()]
+    assert point.pep.installed.record.unable >= 1
+    assert any(record.event == "floor-unable" and record.cause == "dist:floor-unable" for record in records)

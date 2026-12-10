@@ -63,6 +63,14 @@ class GatewayHomeAdapter(Adapter):
         """The readings the gateway decided since the last call, oldest first, taken off the spool (H5)."""
         return onion_home.take_readings(self.home)
 
+    def floor_counts(self):
+        """Floor answers and overrides spooled by the gateway since the last state record."""
+        return onion_home.take_floor_counts(self.home)
+
+    def floor_unable_events(self) -> list:
+        """Unable floor events spooled by the gateway since the last state record."""
+        return onion_home.take_floor_unable(self.home)
+
     def activate(self, release) -> None:
         self.running = release.policy_sha256
 

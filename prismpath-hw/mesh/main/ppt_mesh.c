@@ -218,11 +218,11 @@ static void status(void) {
     nvs_get_stats(NVS_DEFAULT_PART_NAME, &stats[0]);
     nvs_get_stats(COPY_PARTITION, &stats[1]);
     emit("N mac=%02x:%02x:%02x:%02x:%02x:%02x state=%s held=%d seq=%lld epoch=%llu cause=%u hold=%d nvs_used=%u "
-         "nvs_free=%u copy_used=%u copy_free=%u nvs_written=%u nvs_failures=%u\r\n",
+         "nvs_free=%u copy_used=%u copy_free=%u nvs_written=%u nvs_failures=%u floor_unable=%d\r\n",
          mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], mesh_node_state(&node), held,
          pep->d.has_active ? pep->d.active.seq : 0LL, (unsigned long long)pep->epoch, cause, EXPIRY_HOLD,
          (unsigned)stats[0].used_entries, (unsigned)stats[0].free_entries, (unsigned)stats[1].used_entries,
-         (unsigned)stats[1].free_entries, (unsigned)node.bytes_written, node.write_failures);
+         (unsigned)stats[1].free_entries, (unsigned)node.bytes_written, node.write_failures, pep->floor_unable_flag);
 }
 
 void app_main(void) {

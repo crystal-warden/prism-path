@@ -767,9 +767,12 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
         reading = classifier.classify(call, config)
         reach, name = classifier.zone_of(call, reading, config)
     request = {"reading": {**reading, "zone_reach": reach, "zone_name": name}}
-    answered = agent_home.ask_floor(Path(home), request, session=session, tool=request["reading"].get("tool"))
+    answered = agent_home.ask_floor(Path(home), request, session=session, tool=request["reading"].get("tool"),
+                                    report_unable=True)
     if answered is None:
         return None
+    if answered.get("decision") == "unable":
+        return None, b"", answered
     floor = Policy(image)
     raw = floor.reading_bytes(request["reading"])
     decision = floor.decide(raw)
@@ -806,11 +809,26 @@ def _runtime_control_paths(home: Path, workspace: str) -> Tuple[str, ...]:
     return tuple(out)
 
 
+def _annotate_floor_unable(answer: Dict[str, Any], notice: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Append the unable action floor notice to a refusal or escalation text, naming only purpose and reason."""
+    if notice is None or not isinstance(answer, dict):
+        return answer
+    output = answer.get("hookSpecificOutput")
+    if not isinstance(output, dict) or output.get("permissionDecision") not in ("deny", "ask"):
+        return answer
+    reason = notice.get("reason", "unknown")
+    purpose = notice.get("purpose")
+    note = (f" Action floor unable (purpose: {purpose}, reason: {reason})." if purpose
+            else f" Action floor unable (reason: {reason}).")
+    updated = dict(output)
+    updated["permissionDecisionReason"] = str(updated.get("permissionDecisionReason") or "") + note
+    return {**answer, "hookSpecificOutput": updated}
+
+
 def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
-                uncovered: Tuple[str, ...] = ()) -> Optional[Dict[str, Any]]:
-    """AF1: the hook of a home that follows a stream asks its action floor first, in every state. When the floor
-    answers, its decision is the answer, written as a receipt of the floor's own run, and an allowed shell command
-    runs under the profile of the policy in force and the floor together. None when the floor is silent."""
+                uncovered: Tuple[str, ...] = ()) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Ask the home action floor first in every state. Returns (hook_answer, unable_notice); when the floor is
+    unable, hook_answer is None so the release still decides and unable_notice names only purpose and reason."""
     from prismpath.agent import claude_code, sandbox_hook
     from prismpath.agent import dist_kind as agent_home
     try:
@@ -820,8 +838,10 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
     floored = floor_decide(home, None, claude_code.hook_call(data, env).workspace, env=env, policy_image=in_force,
                            session=session, hook_input=data)
     if floored is None:
-        return None
+        return None, None
     decision, raw, answered = floored
+    if decision is None and answered.get("decision") == "unable":
+        return None, answered.get("floor_unable")
     run = floor_run(home, session)
     profile = None
     has_command = isinstance(data.get("tool_input"), dict) and isinstance(data["tool_input"].get("command"), str)
@@ -831,7 +851,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
             profile = sandbox_hook.sandbox_profile_for_call(data, home, in_force or agent_home.floor_image(home), nested,
                                                             floor=agent_home.floor_image(home))
         except sandbox_hook.SandboxRefused as exc:
-            return deny_answer(home_detail(exc), SANDBOX_ERROR)
+            return deny_answer(home_detail(exc), SANDBOX_ERROR), None
     hc = claude_code.hook_call(data, env)
     if answered["cause"] == "dist:floor-rate":
         # past the signed rate (AF8): its receipt is the floor's own, which an operator's answer names (OP2), and the
@@ -841,7 +861,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
                                              runner=nested.runner if nested else None,
                                              control_paths=_runtime_control_paths(home, hc.workspace)) if profile is not None else None
         return claude_code.fill_receipt(claude_code.hook_answer(decision, updated),
-                                        f"floor receipt {answered['receipt_sha256']}")
+                                        f"floor receipt {answered['receipt_sha256']}"), None
     from prismpath.agent import run as run_module
     from prismpath.onion.governor import Governor, Proposal
     outcome = Governor(None, run).govern(lambda _state: Proposal(raw, decision, run_module.Extras(
@@ -866,7 +886,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
                                              backend=nested.backend if nested else "bwrap",
                                              control_paths=_runtime_control_paths(home, hc.workspace))
         answer = claude_code.hook_answer(decision, updated)
-    return claude_code.fill_receipt(answer, receipt_id(run.session, index))
+    return claude_code.fill_receipt(answer, receipt_id(run.session, index)), None
 
 
 def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
@@ -887,6 +907,8 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
     run passes, and every receipt written is marked with them (`Extras.uncovered`). A receipt with none is unmarked, and
     its journal line is byte for byte what it was before the mark existed."""
     event = None
+    # Set before the try, so an input that fails to parse still reaches the fail closed answer below.
+    floor_unable_notice: Optional[Dict[str, Any]] = None
     try:
         data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
@@ -899,7 +921,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
         if event == "PreToolUse":
             from prismpath.agent import dist_kind as agent_home
             if agent_home.floor_image(home) is not None:
-                floored = _floor_hook(data, env, home, session, nested, uncovered)   # AF1: asked first, in every state
+                floored, floor_unable_notice = _floor_hook(data, env, home, session, nested, uncovered)
                 if floored is not None:
                     return floored
         policy, store = load_checked(home)
@@ -995,14 +1017,15 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                                                  control_paths=extra_controls)
             answer = claude_code.hook_answer(result.decision, updated)
         answer = claude_code.fill_receipt(answer, receipt_id(session, index))
-        return answer
+        return _annotate_floor_unable(answer, floor_unable_notice)
     except BaseException as exc:  # noqa: BLE001 - fail closed on everything, never allow
         if event == "SessionEnd":
             return {"systemMessage": f"PrismPath could not seal this session's run: cause {HOOK_ERROR} "
                                      f"({home_detail(exc)}). `prismpath agent verify` seals it later."}
         if event in OUTCOME_EVENTS:     # the call already ran: there is nothing to deny, and nothing changes
             return {"systemMessage": f"PrismPath could not record this outcome ({home_detail(exc)}). Nothing was changed."}
-        return deny_answer(home_detail(exc))
+        return _annotate_floor_unable(deny_answer(home_detail(exc)),
+                                      floor_unable_notice or getattr(exc, "floor_unable", None))
 
 
 def hook_main() -> int:

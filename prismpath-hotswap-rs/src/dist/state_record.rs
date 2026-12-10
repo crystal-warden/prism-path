@@ -17,9 +17,9 @@ pub const MAGIC: &[u8; 4] = b"PPSR";
 pub const VERSION: u8 = 1;
 pub const PAYLOAD_TYPE: &str = "application/vnd.prismpath.dist-state";
 /// H1 `event`, by its code. Event 13, `answered`, is the operator's (OP4), which a `host` PEP never sends.
-pub const EVENTS: [&str; 15] = [
+pub const EVENTS: [&str; 16] = [
     "beat", "staged", "refused", "committed", "aborted", "trust-applied", "lapsed", "rolled-back", "provisioned", "held",
-    "fallback", "install-applied", "install-widened", "answered", "reconciling",
+    "fallback", "install-applied", "install-widened", "answered", "reconciling", "floor-unable",
 ];
 /// H1 `status`, its low bits.
 pub const STATES: [&str; 4] = ["no-policy", "active", "locked", "reconciling"];
@@ -39,7 +39,7 @@ pub const RECONCILING_SIZE: usize = 58;
 
 /// H10: the extension type of the install entry and its length.
 pub const INSTALL_TYPE: u8 = 3;
-pub const INSTALL_SIZE: usize = 27;
+pub const INSTALL_SIZE: usize = 31;
 /// H10: what an event of `staged`, `refused`, `answered`, `install-applied` or `install-widened` is about.
 pub const SUBJECTS: [&str; 6] = ["none", "install.floor", "install.fallback", "install.ceiling", "install.trust", "operator.answer"];
 
@@ -52,10 +52,11 @@ pub struct InstallEntry {
     pub subject: &'static str,
     pub answers: u32,
     pub overrides: u32,
+    pub unable: u32,
 }
 
 impl InstallEntry {
-    /// The entry as one extension of H10: its type, its two byte length and its 27 bytes.
+    /// The entry as one install extension: its type, two byte length, and 31 bytes including the unable count.
     pub fn extension(&self) -> Vec<u8> {
         let subject = SUBJECTS.iter().position(|name| *name == self.subject).expect("a PEP names only the subjects of H10");
         let mut out = vec![INSTALL_TYPE];
@@ -65,6 +66,7 @@ impl InstallEntry {
         out.push(subject as u8);
         out.extend_from_slice(&self.answers.to_le_bytes());
         out.extend_from_slice(&self.overrides.to_le_bytes());
+        out.extend_from_slice(&self.unable.to_le_bytes());
         out
     }
 
@@ -79,6 +81,7 @@ impl InstallEntry {
             subject: SUBJECTS[usize::from(data[18])],
             answers: u32_at(19),
             overrides: u32_at(23),
+            unable: u32_at(27),
         })
     }
 }

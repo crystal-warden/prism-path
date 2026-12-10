@@ -36,5 +36,6 @@
 #define PRISMPATH_APP_NOT_ENACTED_EID     37 /* AF8: an escalation past the floor's rate, refused unreceipted */
 #define PRISMPATH_APP_ESCALATION_EID      38 /* OP3: an escalation of the action floor is open, by its receipt hash */
 #define PRISMPATH_APP_ANSWERED_EID        39 /* OP3, OP4: an operator's signed answer to an open escalation applied */
+#define PRISMPATH_APP_FLOOR_UNABLE_EID    40 /* matched action floor rule could not answer, fault response event */
 
 #endif

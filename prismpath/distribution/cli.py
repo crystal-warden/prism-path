@@ -173,6 +173,8 @@ def add_parser(subparsers) -> None:
     inst.add_argument('--layout', default=None, metavar='FILE', help="a table floor's layout document (AF10)")
     inst.add_argument('--command', dest='command_register', type=int, default=None,
                       help="a table floor's command register (AF9)")
+    inst.add_argument('--purpose', action='append', default=[], metavar='RULE=WORD',
+                      help="signed purpose for each action floor rule, RULE=safe or RULE=recover, or one word for all")
     inst.add_argument('--out', required=True, metavar='DIR', help='where each <as>.sealed and <as>.body is written')
     inst.set_defaults(func=install_cmd)
 
@@ -998,11 +1000,25 @@ def install_cmd(args) -> int:
             if not _said_yes(args, "sign this ceiling with the install keys? [y/N] "):
                 print(CEILING_NOT_CONFIRMED, file=sys.stderr)
                 return 1
+        purpose_map = None
+        if kind == install.FLOOR and args.purpose:
+            purpose_map = {}
+            for item in args.purpose:
+                if "=" in item:
+                    rule_key, _, word = item.partition("=")
+                    if word not in floor.PURPOSES or not rule_key:
+                        return _fail(kinds.BAD_FORMAT, "purpose must be RULE=safe or RULE=recover")
+                    purpose_map[rule_key] = word
+                elif item in floor.PURPOSES:
+                    purpose_map.update(floor.default_purposes(args.target, bodies, item))
+                else:
+                    return _fail(kinds.BAD_FORMAT, "purpose must be safe or recover")
         pairs = install.seal_set(kind, bodies, stream=args.stream, seq=args.seq, target=args.target,
                                  signers=_authority(args.key),
                                  replaces=follows.policy_sha256 if follows and not follows.empty else "",
                                  widens=bool(args.widens), metas=metas,
-                                 not_before=args.not_before or int(time.time()), layout=layout, **rates)
+                                 not_before=args.not_before or int(time.time()), layout=layout,
+                                 purpose=purpose_map, **rates)
         statement = install.seal_change(pairs[0][0], _authority(args.key)) if change else None
     except Refused as refused:
         return _fail(refused.cause, str(refused))

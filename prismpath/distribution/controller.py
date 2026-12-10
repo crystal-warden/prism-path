@@ -67,9 +67,9 @@ MESH_STAGE_WINDOW = 0.5
 COMMIT_WINDOW = 120.0
 MESH_COMMIT_SLACK = 2.0                            # F3: on the mesh the commit window is the delay plus 2 seconds
 SILENT_AFTER = 3                                   # H7: intervals with no accepted record
-STATE_INVALID, STATE_REPLAY, POLICY_MISMATCH, SILENT, HELD, RECONCILING = (
+STATE_INVALID, STATE_REPLAY, POLICY_MISMATCH, SILENT, HELD, RECONCILING, FLOOR_UNABLE = (
     "fleet:state-invalid", "fleet:state-replay", "fleet:policy-mismatch", "fleet:silent", "dist:held",
-    "dist:reconciling")
+    "dist:reconciling", "dist:floor-unable")
 MAX_UNKNOWN = 64                                   # the senders of records from no enrolled PEP that are kept
 MAX_RECORD = (144 + 2 + state_record.MAX_BODY + 2 + state_record.MAX_EXTENSIONS
               + state_record.SIGNATURE_SIZE)       # the longest record that reads, so longer bytes are not kept
@@ -205,6 +205,8 @@ class Member:
                                                                   # record of each event, which every export carries
     evidence: Dict[str, str] = field(default_factory=dict)        # an open finding's code -> the signed bytes, in
                                                                   # hex, of the record it was filed on
+    floor_unable_count: int = 0
+    floor_unable_moved_at: Optional[float] = None
 
     def document(self) -> dict:
         return {"pep": self.pep, "public": self.public, "kind": self.kind, "stream": self.stream, "group": self.group,
@@ -212,7 +214,8 @@ class Member:
                 "findings": dict(self.findings), "reconciling_since": self.reconciling_since,
                 "install": self.install, "install_previous": self.install_previous,
                 "install_refused": list(self.install_refused), "install_enrolled": self.install_enrolled,
-                "answered": list(self.answered), "records": dict(self.records), "evidence": dict(self.evidence)}
+                "answered": list(self.answered), "records": dict(self.records), "evidence": dict(self.evidence),
+                "floor_unable_count": self.floor_unable_count, "floor_unable_moved_at": self.floor_unable_moved_at}
 
     @classmethod
     def from_document(cls, doc: dict) -> "Member":
@@ -222,7 +225,9 @@ class Member:
                    install=doc.get("install"), install_previous=doc.get("install_previous"),
                    install_refused=list(doc.get("install_refused", [])), install_enrolled=doc.get("install_enrolled"),
                    answered=list(doc.get("answered", [])), records=dict(doc.get("records", {})),
-                   evidence=dict(doc.get("evidence", {})))
+                   evidence=dict(doc.get("evidence", {})),
+                   floor_unable_count=doc.get("floor_unable_count", 0),
+                   floor_unable_moved_at=doc.get("floor_unable_moved_at"))
 
 
 # F4: what a rollout does to the scope a PEP allows, as the controller computes it. A widening is a release that
@@ -1078,7 +1083,8 @@ class Controller(InstallDesk):
             elif (state == "committing" and record.state == "active" and record.active_release == release
                   and record.active_seq == rollout.seq):                 # H14: never from a reconciling record
                 rollout.members[member.pep] = "committed"
-                for cause in [code for code in member.findings if not code.startswith("fleet:") and code != HELD]:
+                for cause in [code for code in member.findings
+                              if not code.startswith("fleet:") and code not in (HELD, FLOOR_UNABLE)]:
                     self._clear(member, cause)
             elif state == "aborting" and not (record.staged and record.staged_release == release):
                 rollout.members[member.pep] = "aborted"
