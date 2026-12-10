@@ -319,7 +319,10 @@ jobs:
           git -C /tmp/gemara checkout -q FETCH_HEAD
           test "$(git -C /tmp/gemara rev-parse HEAD)" = "${GEMARA_COMMIT}"
           test "$(cd /tmp/gemara && ls *.cue | sort | xargs cat cue.mod/module.cue | sha256sum | cut -d' ' -f1)" = "${GEMARA_CUE_SHA256}"
-      - name: The exported Gemara documents validate against the schemas, and the validation may not be skipped
+      # The test file runs `cue vet -c` with `-d '#EnforcementLog'`, `'#EvaluationLog'`, `'#MappingDocument'` and
+      # `'#Policy'`, the last on the Policy of a test release signed in the test with a test people file, and holds
+      # the stated gemara-version to the pinned schemas' examples.
+      - name: The exported Gemara documents and the Policy validate against the schemas, and the validation may not be skipped
         env:
           GEMARA_CUE: /tmp/cue/cue
           GEMARA_SCHEMAS: /tmp/gemara
@@ -328,6 +331,16 @@ jobs:
           set -o pipefail
           python -m pytest -q -rs prismpath/tests/test_distribution_gemara.py | tee /tmp/gemara-tests.txt
           ! grep -q "SKIPPED" /tmp/gemara-tests.txt
+      - name: A Policy emitted from a test release and a test people file passes cue vet -c -d '#Policy'
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, pathlib, tempfile
+          from prismpath.tests.test_distribution_gemara import policy_of, signed_release
+          manifest, pub = signed_release(pathlib.Path(tempfile.mkdtemp()))
+          pathlib.Path("/tmp/policy.json").write_text(json.dumps(policy_of(manifest, pub), indent=2))
+          PY
+          cd /tmp/gemara && /tmp/cue/cue vet -c -d '#Policy' . /tmp/policy.json
 
   # The bounded adapters (adapters/*) are additive and arch-guard-isolated, each shipping its own test
   # suite. They are ordinary packages under the repository root now, imported by package path, so the
