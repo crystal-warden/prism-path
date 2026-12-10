@@ -1124,11 +1124,15 @@ Claude Code's search tool follows symlinks, which is a stated limit (under `pris
 workspace are not mounted in the sandbox). A
 recorded Claude Code run whose transcript shows that a denied call never ran is future work.
 
-**The hook's time bound.** Under `prismpath agent run` the hook client times out after 30 seconds and denies the call,
-whereas a direct hook entry writes no `timeout` field and has no outer timer beyond the zone point's 0.1 second per
-path budget, so Claude Code applies its own default command hook timeout of 600 seconds. In installed Claude Code
-2.1.326 a command hook that exceeds its timeout is cancelled without blocking the tool call unless the hook entry sets
-`onFailure` to `"block"`, so a hook that times out is not a decision and writes no receipt.
+**The hook's time bound.** The hook keeps its own deadline of 30 seconds in every mode. A decision that is not made by
+then is answered with a deny and the registered cause 126 `agent:hook-error`, and no receipt is written for it. Under
+`prismpath agent run` the hook client also times out after 30 seconds and denies, and the direct hook entry
+`prismpath agent init` installs does the same inside the hook process. The entry for the event that decides a call
+also carries `timeout` set to 35 seconds, a little above that deadline, and `onFailure` set to `"block"`, so that in
+Claude Code 2.1.295 and later a hook that crashes or is cancelled at its timeout stops the tool call as well. Without
+those fields Claude Code applies its default command hook timeout of 600 seconds and lets a call whose hook timed out
+go on, so the deadline inside the hook is what holds on a Claude Code that ignores them. The zone point's budget of
+0.1 second per path is separate.
 
 **Secrets inside the workspace.** A secret stored inside the workspace (such as a `.env` file or a token in a remote URL
 in `.git/config`) is readable by the hook's allowed read tools, the per call sandbox and the launched agent, and the

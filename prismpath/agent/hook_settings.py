@@ -10,6 +10,13 @@ from typing import Any, Dict
 
 from prismpath.onion.home import AgentError
 
+# Claude Code's own bound on a hook entry, in seconds, a little above the 30 second deadline the hook keeps inside itself
+# (decide.hook_within), so the hook's deny comes first. With `onFailure` set to `block` (Claude Code 2.1.295 and later) a
+# hook that crashes or is cancelled at this bound stops the tool call instead of letting it go on. Only the event that
+# decides a call gets them; the other events report what already happened, and SessionEnd has its own short budget.
+ENTRY_TIMEOUT_S = 35
+FAIL_CLOSED_FIELDS = {"timeout": ENTRY_TIMEOUT_S, "onFailure": "block"}
+
 # (event, matcher) of the entries init writes. PreToolUse decides. The two Post events only record what became of a call
 # whose receipt is already written (Run.outcome_of_hook); they cannot block anything and decide nothing.
 HOOK_EVENTS = (("PreToolUse", "*"), ("SessionEnd", None), ("PostToolUse", "*"), ("PostToolUseFailure", "*"))
@@ -41,8 +48,13 @@ def merged_settings(settings: Dict[str, Any], command: str) -> Dict[str, Any]:
             for hook in (group.get("hooks") if isinstance(group, dict) and isinstance(group.get("hooks"), list) else []):
                 if isinstance(hook, dict) and is_ours(hook.get("command")):
                     hook["command"], hook["type"], found = command, "command", True
+                    if event == "PreToolUse":
+                        hook.update(FAIL_CLOSED_FIELDS)
         if not found:
-            entry: Dict[str, Any] = {"hooks": [{"type": "command", "command": command}]}
+            handler: Dict[str, Any] = {"type": "command", "command": command}
+            if event == "PreToolUse":
+                handler.update(FAIL_CLOSED_FIELDS)
+            entry: Dict[str, Any] = {"hooks": [handler]}
             if matcher is not None:
                 entry = {"matcher": matcher, **entry}
             groups.append(entry)

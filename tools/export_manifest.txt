@@ -1170,3 +1170,4 @@ tools/tests/test_size_ratchet.py
 tools/tree.py
 prismpath/tests/test_test_shards.py
 tools/gen_control_lists.py
+prismpath/tests/test_agent_hook_deadline.py

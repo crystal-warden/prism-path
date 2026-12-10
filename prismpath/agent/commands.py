@@ -47,8 +47,9 @@ from prismpath.onion.home import (AGENT_DIR, ATTESTATION_FILE, KEY_ROLES, LOCAL_
 
 # The decision use case lives in prismpath/agent/decide.py and the settings entries in prismpath/agent/hook_settings.py.
 # The names stay here for every caller that reads them from the agent's commands.
-from prismpath.agent.decide import (FLOOR_RUN, HOOK_ERROR, OUTCOME_EVENTS, SANDBOX_ERROR, STATE_ATTEMPTS, deny_answer,  # noqa: F401
-                                    failure_class, floor_decide, floor_run, floor_session, floor_session_of, hook,
+from prismpath.agent.decide import (FLOOR_RUN, HOOK_DEADLINE_S, HOOK_ERROR, OUTCOME_EVENTS, SANDBOX_ERROR,  # noqa: F401
+                                    STATE_ATTEMPTS, deny_answer, failure_class, floor_decide, floor_run, floor_session,
+                                    floor_session_of, hook, hook_within,
                                     load_checked, observation_answer, outcome_answer, receipt_id)
 from prismpath.agent.hook_settings import HOOK_EVENTS, is_ours, merged_settings, settings_text  # noqa: F401
 
@@ -567,7 +568,7 @@ def hook_main() -> int:
     except BaseException as exc:  # noqa: BLE001
         answer = deny_answer(home_detail(exc))
     else:
-        answer = hook(raw)
+        answer = hook_within(raw)
     try:
         sys.stdout.write(json.dumps(answer) + "\n")
         sys.stdout.flush()
