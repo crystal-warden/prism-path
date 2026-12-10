@@ -38,6 +38,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from prismpath.agent import dist_kind  # noqa: F401 - registers the agent kind for every reader of a home
 from prismpath.onion import home as onion_home
+from prismpath.reading import session_state
 # The home, its keys and its attestation live in the onion (prismpath/onion/home.py), which the gateway reads too.
 # The names stay here for every caller that reads them from the agent's commands.
 from prismpath.onion.home import (AGENT_DIR, ATTESTATION_FILE, KEY_ROLES, LOCAL_KINDS, POLICY_CASE,  # noqa: F401
@@ -580,7 +581,6 @@ def hook_main() -> int:
 # ------------------------------------------------------------------------------------------ verify, status
 def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Optional[str] = None,
            ask_witness: Optional[str] = None) -> int:
-    from prismpath.reading import session_state
     from prismpath.ledgers import run_store, witness_service
     out = out or sys.stdout
     home = config_dir()
@@ -899,7 +899,6 @@ def outcome_line(c: Dict[str, int]) -> str:
 
 def status(project: Path, as_json: bool, out=None) -> int:
     from prismpath.agent.policy import STARTERS, control_check, older_date, older_starter_of, starter_of
-    from prismpath.reading import session_state
     out = out or sys.stdout
     home = config_dir()
     keys = {role: {"present": all(p.is_file() for p in key_paths(home, role)), "id": key_id(home, role)}
