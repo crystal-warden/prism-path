@@ -32,7 +32,8 @@ command string under the profile and exits with the command's status. This is wh
 rewrites an allowed Bash call into (prismpath/agent/commands.py). A sandbox that cannot start exits 126 with
 the reason on standard error and the command is not run. With `--observe-*` flags it also records what a
 finished command's exit status and standard error show (prismpath/agent/observe.py), bound to the receipt of the
-call; that record changes no output, no exit status and no decision.
+call; that record changes no output, no exit status and no decision. Before and after the command it lists the control
+names and the names that would shadow a held module, and says on standard error which appeared (appeared_paths.py).
 """
 from __future__ import annotations
 
@@ -49,7 +50,7 @@ from typing import List, Optional, Sequence, Tuple
 if __name__ == "__main__":      # run by path under `python -I`, which puts nothing on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from prismpath.agent import landlock, zone_hold                # noqa: E402
+from prismpath.agent import appeared_paths, landlock, zone_hold                # noqa: E402
 from prismpath.reading import controls                # noqa: E402
 from prismpath.agent.landlock import LandlockSandbox, landlock_refusal, run_landlock     # noqa: E402,F401 - the Landlock backend, named here as before
 from prismpath.agent.profile import Profile, ProfileError      # noqa: E402
@@ -334,6 +335,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if rel == ".." or rel.startswith("../"):
             raise ValueError("the working directory is outside the workspace")
         held = zone_hold.control_paths(workspace, args.zone_hold)
+        before = appeared_paths.snapshot(workspace, args.zone_hold)
         done = run_backend(args.backend, args.command, Path(workspace), profile, stdin=b"", mount=workspace,
                            cwd="" if rel == "." else rel, proxy_socket=args.proxy_socket,
                            control_paths=[*args.control_path, *held])
@@ -347,6 +349,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if note:        # a hold refused the command, and the agent, the person and the observation are told which file
         sys.stderr.buffer.write(note)
         done = dataclasses.replace(done, stderr=done.stderr + note)
+    seen = appeared_paths.note(appeared_paths.appeared(before, appeared_paths.snapshot(workspace, args.zone_hold)))
+    if seen:        # what the command made that nothing held while it ran is shown, and the observation records it
+        sys.stderr.buffer.write(seen)
+        done = dataclasses.replace(done, stderr=done.stderr + seen)
     sys.stderr.flush()
     _observe(args, done)
     if done.timed_out:

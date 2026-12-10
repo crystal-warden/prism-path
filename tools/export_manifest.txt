@@ -212,6 +212,7 @@ prismpath-telemetry-rs/tests/test_zeckendorf.rs
 prismpath/__init__.py
 prismpath/__main__.py
 prismpath/agent/__init__.py
+prismpath/agent/appeared_paths.py
 prismpath/agent/classifier.py
 prismpath/reading/__init__.py
 prismpath/reading/classifier.py
@@ -1064,6 +1065,7 @@ prismpath/tests/test_sandbox_envleak.py
 prismpath/tests/test_sandbox_exec.py
 prismpath/tests/test_sandbox_fd_inheritance.py
 prismpath/tests/test_sandbox_hook.py
+prismpath/tests/test_sandbox_link_and_shadow.py
 prismpath/tests/test_sandbox_net.py
 prismpath/tests/test_sandbox_port.py
 prismpath/tests/test_scheduler.py

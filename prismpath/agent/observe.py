@@ -44,6 +44,7 @@ MAX_TEXT = 200
 # (kind, pattern over one line of standard error). `path-absent` is deliberately not called a refusal.
 _PATTERNS = (
     ("zone-held", re.compile(r"^PrismPath holds .+ read only for shell commands")),     # the runner's note, zone_hold.py
+    ("appeared", re.compile(r"^PrismPath saw this command create ")),        # appeared_paths.NOTE_START, checked by a test
     ("access-denied", re.compile(r"Permission denied|Operation not permitted")),
     ("write-refused", re.compile(r"Read-only file system")),
     ("path-absent", re.compile(r"No such file or directory")),

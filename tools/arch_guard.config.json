@@ -286,6 +286,7 @@
     ],
     "adapter": [
       "agent/__init__.py",
+      "agent/appeared_paths.py",
       "agent/claude_code.py",
       "agent/decide.py",
       "agent/decider.py",
