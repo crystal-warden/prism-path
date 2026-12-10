@@ -275,3 +275,37 @@ def test_kind_audit_with_out_writes_every_log_the_audit_log_cites_by_digest(tmp_
     captured = capsys.readouterr()
     assert json.loads(captured.out) == audit
     assert "no file was written, so name --out" in captured.err
+
+
+# ------------------------------------------------------------------ the AuditLog names its keys and cites its files
+
+def test_the_audit_log_names_the_keys_it_verified_under_and_cites_the_files_its_dispositions_read(
+        tmp_path: Path, live_witness: dict):
+    """The review's probe three, part three: no key id appeared anywhere in the AuditLog, and the journal, outcomes,
+    manifest and witness files were not cited."""
+    import hashlib
+    from prismpath.exports import gemara_audit
+    from prismpath.kernel import canon2
+    from prismpath.ledgers import root_statement
+    keys = live_witness["keys"]
+    run = _twice_sealed(tmp_path, keys)
+    audit = gemara_audit.export_run(run.dir, keys=keys,
+                                    people_path=gemara_tests._audit_people(tmp_path))["audit_log"]
+    manifest = canon2.loads((run.dir / "run.json").read_bytes().rstrip(b"\n"))
+    witness_id = root_statement.key_id_of((keys / "witness.pub").read_bytes())
+    for key_id in (manifest["instance_key_id"], manifest["authority_key_id"], witness_id):
+        assert key_id in audit["summary"]
+    assert "a check that pinned those proves nothing" in audit["summary"]
+    cited = {item["source"]["coordinate"]: item["source"]["digest"] for result in audit["results"]
+             for item in result["evidence"]}
+    for name in ("receipts.jsonl", "receipts.roots.jsonl", "run.json", "journal.jsonl",
+                 "receipts.roots.witness.jsonl"):
+        assert cited[name] == "sha256:" + hashlib.sha256((run.dir / name).read_bytes()).hexdigest(), name
+    # a run with no outcomes file cites none
+    assert not (run.dir / "outcomes.jsonl").exists() and "outcomes.jsonl" not in cited
+    # the witnessed AuditLog, with every file it cites, is still a valid AuditLog
+    cue_bin, schemas_dir = gemara_tests._gemara_tools()
+    target = tmp_path / "audit-log.json"
+    target.write_bytes(gemara_audit.document_bytes(audit))
+    vetted = gemara_tests._cue_vet(cue_bin, schemas_dir, "#AuditLog", target)
+    assert vetted.returncode == 0, vetted.stderr

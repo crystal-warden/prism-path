@@ -19,7 +19,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from prismpath.exports import gemara
 from prismpath.exports.gemara import DecisionRecord
-from prismpath.ledgers import core_evidence, witness
+from prismpath.kernel import canon2
+from prismpath.ledgers import core_evidence, journal_reader, root_statement, run_store, witness
 
 AUDIT_LOG_TYPE = "AuditLog"
 NO_UNVERIFIED_AUDIT = ("no AuditLog is made from evidence that was not verified; name the pinned keys with --keys and "
@@ -27,6 +28,34 @@ NO_UNVERIFIED_AUDIT = ("no AuditLog is made from evidence that was not verified;
 AUDITOR_ROLE = "auditor"
 RECEIPTS_FILE = "receipts.jsonl"
 ROOTS_FILE = "receipts.roots.jsonl"
+WITNESS_FILE = Path(witness.witness_path_for(ROOTS_FILE)).name
+WITNESS_PIN = "witness.pub"                         # witness_service.PIN, the reader's pinned witness key
+
+# The run's own files every result cites, each by the digest of the whole file, as (key, evidence id, reference id
+# prefix, evidence type, title, description). A file the run does not hold, such as an outcomes file or a witness
+# file, is not cited. The receipts and the root statement are what the signature covers. The manifest binds the keys,
+# the images and the journal's hash to it. The journal's marks decide Enforced against Undetermined and Clear against
+# Tolerated, the outcome lines decide Tolerated against Undetermined, and the witness file is what the witnessed
+# sentence rests on.
+RUN_FILES = (
+    ("receipts", "ev-receipts", "prismpath-run-receipts", core_evidence.RECEIPT_FORMAT, RECEIPTS_FILE,
+     "PrismPath sealed receipts", "The whole receipts.jsonl of the verified run, one receipt per line"),
+    ("roots", "ev-root-statement", "prismpath-run-root", core_evidence.ROOT_FORMAT, ROOTS_FILE,
+     "PrismPath signed root statement",
+     "The whole receipts.roots.jsonl, the signed root statement over the receipts' Merkle tree"),
+    ("manifest", "ev-run-manifest", "prismpath-run-manifest", core_evidence.RUN_FORMAT, "run.json",
+     "PrismPath run manifest",
+     "The whole run.json, which binds the keys, the policy images and the journal's hash to the signed root"),
+    ("journal", "ev-journal", "prismpath-run-journal", journal_reader.JOURNAL_LINE_FORMAT, run_store.JOURNAL,
+     "PrismPath run journal",
+     "The whole journal.jsonl, whose marks beside each receipt the dispositions read"),
+    ("outcomes", "ev-outcomes", "prismpath-run-outcomes", run_store.OUTCOME_FORMAT, run_store.OUTCOMES,
+     "PrismPath outcome lines",
+     "The whole outcomes.jsonl, chained and bound to the journal and not under the signed root"),
+    ("witness", "ev-witness", "prismpath-run-witness", witness.FORMAT, WITNESS_FILE,
+     "PrismPath witness cosignatures",
+     "The whole receipts.roots.witness.jsonl, the witness's cosignatures, which are not under the signed root"),
+)
 
 _DISPOSITION_PHRASES = {
     "Enforced": "refused or held, so the rule held",
@@ -81,8 +110,25 @@ def _slug(raw: str) -> str:
 
 def check_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, Any]:
     """What `gemara.verify_run` returns for the run. Its `witness` is the run's standing as `agent verify` reads it
-    (`gemara_witness`), `witnessed` or `not pinned`, since a run the witness does not let verify raises."""
-    return dict(gemara.verify_run(run_dir, keys))
+    (`gemara_witness`), `witnessed` or `not pinned`, since a run the witness does not let verify raises. `key_ids` adds
+    the ids of the keys the run verified under, which `run.json` names and the check held equal to the pinned keys,
+    and of the pinned witness key when the run is witnessed."""
+    checked = dict(gemara.verify_run(run_dir, keys))
+    manifest = canon2.loads((Path(run_dir) / "run.json").read_bytes().rstrip(b"\n"))
+    checked["key_ids"] = {"instance": manifest["instance_key_id"], "authority": manifest["authority_key_id"]}
+    if checked.get("witness") == witness.WITNESSED:
+        checked["key_ids"]["witness"] = root_statement.key_id_of((Path(keys) / WITNESS_PIN).read_bytes())
+    return checked
+
+
+def keys_sentence(key_ids: Mapping[str, str]) -> str:
+    """The summary's sentence naming the keys, so an assessor compares them with keys held apart. A run directory
+    carries its own public keys, so a check that pinned the copies inside the run proves nothing."""
+    witness_part = f", and the witness key {key_ids['witness']}" if "witness" in key_ids else ""
+    return (f"The run verified under the instance key {key_ids.get('instance')} and the authority key or trust anchor "
+            f"{key_ids.get('authority')}{witness_part}, each named by the SHA-256 of its public bytes. A reader "
+            "compares these with keys it holds apart, since a run carries its own public keys and a check that pinned "
+            "those proves nothing.")
 
 
 def _audit_people(people: Mapping[str, Any]) -> Dict[str, Any]:
@@ -119,7 +165,8 @@ def _summary(records: Sequence[DecisionRecord], groups: Mapping[str, List[int]],
         f"rule(s) decided: {counts['Enforced']} call(s) were refused or held, {counts['Clear']} were allowed, "
         f"{counts['Tolerated']} were tolerated and {counts['Undetermined']} were not settled. A refusal is a "
         "Strength, a tolerated call or an allowed one is an Observation, and a call with no recorded outcome is a "
-        "Finding. " + CLAIM_NOT_AUDIT + " " + RETENTION_NOT_STATED + " "
+        "Finding. " + keys_sentence(checked.get("key_ids", {})) + " " + CLAIM_NOT_AUDIT + " " + RETENTION_NOT_STATED
+        + " "
         + (COMPLETENESS_WITNESSED if witnessed else COMPLETENESS_UNWITNESSED)
     )
 
@@ -150,7 +197,7 @@ def _result_for(entry: str, indexes: Sequence[int], dispositions: Sequence[str],
         if here:
             said.append(f"receipt {', '.join(str(index) for index in here)}: {phrase}")
     slug = _slug(entry)
-    evaluation, enforcement, receipts, roots = (items[key] for key in ("evaluation", "enforcement", "receipts", "roots"))
+    evaluation, enforcement = items["evaluation"], items["enforcement"]
     return {
         "id": f"result-{slug}",
         "title": f"{entry} decided {len(indexes)} call(s)",
@@ -170,35 +217,33 @@ def _result_for(entry: str, indexes: Sequence[int], dispositions: Sequence[str],
                 f"ev-enforcement-log-{slug}", gemara.ENFORCEMENT_LOG_TYPE, enforcement["reference"],
                 f"The whole EnforcementLog; entry {entry} selects the actions whose method is {entry}",
                 "enforcement-log.json", enforcement["digest"], enforcement["size"], collected_at, entry),
-            _evidence_item(
-                "ev-receipts", core_evidence.RECEIPT_FORMAT, receipts["reference"],
-                "The whole receipts.jsonl of the verified run, one receipt per line", RECEIPTS_FILE,
-                receipts["digest"], receipts["size"], collected_at),
-            _evidence_item(
-                "ev-root-statement", core_evidence.ROOT_FORMAT, roots["reference"],
-                "The whole receipts.roots.jsonl, the signed root statement over the receipts' Merkle tree",
-                ROOTS_FILE, roots["digest"], roots["size"], collected_at),
-        ],
+        ] + [_evidence_item(ident, kind, items[key]["reference"], description, filename, items[key]["digest"],
+                            items[key]["size"], collected_at)
+             for key, ident, _prefix, kind, filename, _title, description in RUN_FILES if key in items],
     }
 
 
 def _cited_files(directory: Path, evaluation: Mapping[str, Any], enforcement: Mapping[str, Any],
                  target_id: str) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     """(what each result cites by key, the mapping references that name the cited files). The two logs are cited by the
-    digest of the bytes the export writes, and the run's two sealed files by the digest of the files on disk."""
+    digest of the bytes the export writes, and the run's own files (`RUN_FILES`) by the digest of the files on disk."""
     safe = _slug(target_id)
-    receipts_raw = (directory / RECEIPTS_FILE).read_bytes()
-    roots_raw = (directory / ROOTS_FILE).read_bytes()
     evaluation_raw, enforcement_raw = document_bytes(evaluation), document_bytes(enforcement)
     items = {
         "evaluation": {"reference": evaluation["metadata"]["id"], "digest": _digest(evaluation_raw),
                        "size": len(evaluation_raw)},
         "enforcement": {"reference": enforcement["metadata"]["id"], "digest": _digest(enforcement_raw),
                         "size": len(enforcement_raw)},
-        "receipts": {"reference": f"prismpath-run-receipts-{safe}", "digest": _digest(receipts_raw),
-                     "size": len(receipts_raw)},
-        "roots": {"reference": f"prismpath-run-root-{safe}", "digest": _digest(roots_raw), "size": len(roots_raw)},
     }
+    run_references = {}
+    for key, _ident, prefix, kind, filename, title, description in RUN_FILES:
+        if not (directory / filename).is_file():
+            continue
+        raw = (directory / filename).read_bytes()
+        items[key] = {"reference": f"{prefix}-{safe}", "digest": _digest(raw), "size": len(raw)}
+        run_references[items[key]["reference"]] = {
+            "id": items[key]["reference"], "title": f"{title} ({target_id})", "version": kind,
+            "description": f"{description}, as the verified run holds it"}
     references = {
         evaluation["metadata"]["id"]: {
             "id": evaluation["metadata"]["id"], "title": f"PrismPath Gemara EvaluationLog ({target_id})",
@@ -206,14 +251,7 @@ def _cited_files(directory: Path, evaluation: Mapping[str, Any], enforcement: Ma
         enforcement["metadata"]["id"]: {
             "id": enforcement["metadata"]["id"], "title": f"PrismPath Gemara EnforcementLog ({target_id})",
             "version": enforcement["metadata"].get("date", gemara.GEMARA_VERSION)},
-        items["receipts"]["reference"]: {
-            "id": items["receipts"]["reference"], "title": f"PrismPath sealed receipts ({target_id})",
-            "version": core_evidence.RECEIPT_FORMAT,
-            "description": "The run's receipts.jsonl, as the verified run holds it"},
-        items["roots"]["reference"]: {
-            "id": items["roots"]["reference"], "title": f"PrismPath signed root statement ({target_id})",
-            "version": core_evidence.ROOT_FORMAT,
-            "description": "The run's receipts.roots.jsonl, the root statement the instance key signed"},
+        **run_references,
     }
     return items, references
 

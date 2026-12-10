@@ -439,13 +439,19 @@ release here, so `--pub` is not needed, and the run's own policy image is the cr
   from its outcome line, is an Observation. A rule with any call that was not settled, such as an escalation with no
   recorded outcome, is a Finding, and a Finding outranks an Observation. Allowed calls are Observations by the
   exporter's own reading, since the owner's defaults name only the other three. No result is a Gap.
-- Each result cites four things, each as evidence by the digest of the whole file and its size. It cites the
-  EvaluationLog and the EnforcementLog with the entry id of the rule, which selects the control or the actions of that
-  rule, and it cites the run's `receipts.jsonl` and `receipts.roots.jsonl`. The log digests are over the bytes
+- Each result cites the files its statements rest on, each as evidence by the digest of the whole file and its size.
+  It cites the EvaluationLog and the EnforcementLog with the entry id of the rule, which selects the control or the
+  actions of that rule. It cites the run's `receipts.jsonl` and `receipts.roots.jsonl`, which the signature covers,
+  `run.json`, which binds the keys and the journal's hash to it, `journal.jsonl`, whose marks the dispositions read,
+  and, when the run holds them, `outcomes.jsonl` and `receipts.roots.witness.jsonl`. The log digests are over the bytes
   the export writes for each log (indented JSON, sorted keys, a closing newline), so an AuditLog cites the files `--out`
   writes in the same command and no other copy. A log exported later, under another PrismPath version or without the
   same floor log, has other bytes and does not match. When a floor log is exported in the same command, the logs hold its
   actions too, and the digests cover them.
+- The summary names the keys the run verified under, the instance key, the authority key or trust anchor and, for a
+  witnessed run, the witness key, each by the SHA-256 of its public bytes. A run directory carries its own public
+  keys, so `--keys` naming the run directory itself, or any copy taken from it, proves nothing. The reader's own
+  copies, held apart from the run, are the ones that count, and the reader compares the ids in the summary with them.
 - Retention is not stated. No Policy carries a retention obligation yet, so no evidence item names one, and the summary
   says so.
 - The summary states what the record cannot show. A run is witnessed when the reader pins a witness key as

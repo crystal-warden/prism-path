@@ -1450,6 +1450,9 @@ def test_every_entry_an_audit_log_cites_resolves_to_an_entry_in_the_logs(tmp_pat
         "EnforcementLog": gemara_audit.document_bytes(enforcement),
         "prismpath.core-receipt/1": (run_dir / "receipts.jsonl").read_bytes(),
         "prismpath.core-run-root/2": (run_dir / "receipts.roots.jsonl").read_bytes(),
+        "prismpath.core-run/1": (run_dir / "run.json").read_bytes(),
+        "prismpath.journal-line/1": (run_dir / "journal.jsonl").read_bytes(),
+        "prismpath.outcome/1": (run_dir / "outcomes.jsonl").read_bytes(),
     }
     cited = {"EvaluationLog": 0, "EnforcementLog": 0}
     for result in audit["results"]:
