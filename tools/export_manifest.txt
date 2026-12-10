@@ -297,6 +297,14 @@ prismpath/distribution/devbuild.py
 prismpath/distribution/envelope.py
 prismpath/distribution/export.py
 prismpath/distribution/floor.py
+prismpath/distribution/floor_ask.py
+prismpath/distribution/floor_book.py
+prismpath/distribution/floor_image.py
+prismpath/distribution/floor_layout.py
+prismpath/distribution/floor_match.py
+prismpath/distribution/floor_narrow.py
+prismpath/distribution/floor_purpose.py
+prismpath/distribution/floor_vocabulary.py
 prismpath/distribution/frames.py
 prismpath/distribution/gemara.py
 prismpath/distribution/gemara_information_points.py

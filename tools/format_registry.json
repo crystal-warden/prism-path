@@ -504,7 +504,7 @@
   {
    "name": "prismpath.dist-layout",
    "version": 1,
-   "owner": "prismpath/distribution/floor.py",
+   "owner": "prismpath/distribution/floor_vocabulary.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -546,7 +546,7 @@
   {
    "name": "prismpath.dist-rates",
    "version": 1,
-   "owner": "prismpath/distribution/floor.py",
+   "owner": "prismpath/distribution/floor_vocabulary.py",
    "readers": [
     "prismpath-hotswap-rs/src/dist/mod.rs"
    ],
@@ -560,7 +560,7 @@
   {
    "name": "prismpath.dist-receipt",
    "version": 1,
-   "owner": "prismpath/distribution/floor.py",
+   "owner": "prismpath/distribution/floor_vocabulary.py",
    "readers": [
     "prismpath/distribution/gemara.py"
    ],
