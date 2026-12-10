@@ -54,7 +54,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 from prismpath.distribution import floor
-from prismpath.exports import gemara_holding_enforcement_points, gemara_journal_binding, gemara_statements
+from prismpath.exports import (
+    gemara_holding_enforcement_points, gemara_journal_binding, gemara_journal_marks, gemara_statements)
 from prismpath.exports.gemara_information_points import (
     InformationPointAssessment, absence_message, absent_fields_read_restrictive, evidence_information_point_assessments)
 from prismpath.information import catalog
@@ -143,8 +144,6 @@ class DecisionRecord:
     uncovered: Tuple[str, ...]
     engine_disagreements: Tuple[Dict[str, Any], ...]
     tool_use_id: Optional[str]
-    sandbox: Optional[Dict[str, Any]]
-    grant: Optional[Dict[str, str]]
     source_coordinate: str
     timestamp: Optional[str]
     timestamp_source: Optional[str]
@@ -162,6 +161,8 @@ class DecisionRecord:
     receipt_doc: Optional[Dict[str, Any]] = None
     # the journal line's `broker` extra: the agent, route class and secrets by name, never a secret's value
     broker: Optional[Dict[str, Any]] = None
+    # the marks the journal line holds beside the receipt (`gemara_journal_marks.ENFORCEMENT_MARKS`), as recorded
+    marks: Optional[Dict[str, Any]] = None
 
 
 def _prismpath_version() -> Optional[str]:
@@ -645,8 +646,6 @@ def _normalize_core_receipt(
         uncovered=uncovered,
         engine_disagreements=disagreements,
         tool_use_id=ex.get("tool_use_id") if isinstance(ex.get("tool_use_id"), str) else None,
-        sandbox=dict(ex["sandbox"]) if isinstance(ex.get("sandbox"), Mapping) else None,
-        grant=dict(ex["grant"]) if isinstance(ex.get("grant"), Mapping) else None,
         source_coordinate=source_coordinate,
         timestamp=timestamp,
         timestamp_source=timestamp_source,
@@ -657,6 +656,7 @@ def _normalize_core_receipt(
         held_at=gemara_holding_enforcement_points.holding_enforcement_point(ex),
         receipt_doc=dict(receipt),
         broker=dict(ex["broker"]) if isinstance(ex.get("broker"), Mapping) else None,
+        marks=gemara_journal_marks.enforcement_marks(ex),
     )
 
 
@@ -735,8 +735,6 @@ def _normalize_dist_receipt(
         uncovered=(),
         engine_disagreements=(),
         tool_use_id=None,
-        sandbox=None,
-        grant=None,
         source_coordinate=source_coordinate,
         timestamp=ts,
         timestamp_source=ts_src,
@@ -1316,17 +1314,6 @@ def _method_for(rec: DecisionRecord, policy_ref_id: str) -> Dict[str, Any]:
     return method
 
 
-def _broker_summary(broker: Mapping[str, Any]) -> str:
-    """One line of a broker record: the agent, its attestation, the route class, each secret by name with its role,
-    and whether it was attached or why not. Never a value, which the record does not hold."""
-    bound = broker.get("bound") if isinstance(broker.get("bound"), list) else []
-    secrets = ", ".join(f"{one.get('secret')} for role {one.get('role')}" for one in bound if isinstance(one, Mapping))
-    outcome = "attached" if broker.get("attached") else f"not attached ({broker.get('refused') or 'none bound'})"
-    return (f"agent={broker.get('agent')} (check {broker.get('check')}, attestation "
-            f"{broker.get('attestation', 'none')}), route_class={broker.get('route_class')}, "
-            f"secrets=[{secrets}], {outcome}")
-
-
 def _reading_summary(reading: Mapping[str, Any]) -> str:
     if not reading:
         return "no decoded reading fields"
@@ -1672,24 +1659,8 @@ def export_records(
                 },
             })
 
-        if rec.broker is not None:
-            base_broker = _register_evidence({
-                "id": f"ev-broker-{rec.index}",
-                "type": "prismpath.broker",
-                "collected-at": action_start,
-                "description": (
-                    f"The agent, route class and secrets by name for receipt {rec.index}: "
-                    + _broker_summary(rec.broker)
-                ),
-                "payload": dict(rec.broker),
-                "source": {
-                    "reference-id": source_ref_id,
-                    "coordinate": rec.source_coordinate,
-                    "media-type": "application/json",
-                },
-            })
-        else:
-            base_broker = None
+        line_evidence = [_register_evidence(item) for item in gemara_journal_marks.evidence_items(
+            rec.index, rec.broker, rec.marks, action_start, source_ref_id, rec.source_coordinate)]
 
         information_point_assessments = _extract_information_point_assessments(rec)
         policy_result, policy_message = _policy_assessment_result(rec)
@@ -1709,8 +1680,7 @@ def export_records(
         # rule that decided the call is cited once, as the action's enforcement method, and never as a plan.
 
         action_findings: List[Dict[str, Any]] = []
-        base_evidence = [receipt_ev] + ([reading_ev] if reading_ev is not None else []) \
-            + ([base_broker] if base_broker is not None else [])
+        base_evidence = [receipt_ev] + ([reading_ev] if reading_ev is not None else []) + line_evidence
 
         req_entry_id = f"receipt-{rec.index}:{method['entry-id']}"
         assess_log = {
@@ -1821,7 +1791,8 @@ def export_records(
             "disposition": disposition,
             "method": method,
             "message": _marked(rec, f"Receipt {rec.index}: {disp_note} ({_reading_summary(rec.reading)})"
-                               + (f" [broker: {_broker_summary(rec.broker)}]" if rec.broker is not None else "")
+                               + gemara_journal_marks.message_suffix(rec.decision_kind, rec.broker, rec.marks,
+                                                                     rec.owner_outcome)
                                + ts_note),
             "start": action_start,
             "steps": _action_steps_for(rec),
