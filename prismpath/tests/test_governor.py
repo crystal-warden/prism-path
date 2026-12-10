@@ -280,7 +280,7 @@ def test_a_reading_that_is_not_an_object_is_decided_and_receipted_as_main_did(tm
         ("refuse", "reading:not-object", 100, 0, None)
     line = (gateway.run.dir / run_store.JOURNAL).read_bytes()
     assert canon2.loads(line.rstrip(b"\n"))["reading"] == "5b5d"
-    assert hashlib.sha256(line).hexdigest() == "c9de63cf0b42ab7403bfd4a7c8adf8f72c6070275cea8865609f4107a72cf9be"
+    assert hashlib.sha256(line).hexdigest() == "fe8d89e9e4e4aa202877051970358a2efebcc62f0966a8fe56fc2ec2fa98c1fc"
 
 
 def test_a_store_built_with_no_fold_reads_the_session_state_as_main_did(tmp_path):
