@@ -541,7 +541,7 @@ def test_agent_reset_kills_stuck_sessions_past_deadline(tmp_path):
 
 @pytest.mark.parametrize("floor_attach_fails,expected_mode", [(False, "floor"), (True, "drop-all")])
 def test_xdp_reset_attaches_pinned_floor_or_drop_all_and_never_detaches(tmp_path, floor_attach_fails, expected_mode):
-    """When XDP swap and withdrawal fail past the deadline, reset attaches the pinned floor program or falls
+    """case_319: when XDP swap and withdrawal fail past the deadline, reset attaches the pinned floor program or falls
     back to drop all without detaching."""
     import subprocess
     from pathlib import Path
