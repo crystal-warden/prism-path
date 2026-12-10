@@ -19,14 +19,12 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from prismpath.exports import gemara
 from prismpath.exports.gemara import DecisionRecord
-from prismpath.kernel import canon2
 from prismpath.ledgers import core_evidence, witness
 
 AUDIT_LOG_TYPE = "AuditLog"
 NO_UNVERIFIED_AUDIT = ("no AuditLog is made from evidence that was not verified; name the pinned keys with --keys and "
                        "leave out --unverified")
 AUDITOR_ROLE = "auditor"
-WITNESS_PIN = "witness.pub"
 RECEIPTS_FILE = "receipts.jsonl"
 ROOTS_FILE = "receipts.roots.jsonl"
 
@@ -64,28 +62,10 @@ def _slug(raw: str) -> str:
     return "".join(ch if ch.isalnum() or ch in "._-" else "-" for ch in str(raw)).strip("-") or "unnamed"
 
 
-def witness_status(run_dir: Union[str, Path], keys: Union[str, Path]) -> str:
-    """`witnessed` when the reader pinned a witness key (`witness.pub` beside the other pinned keys) and a cosignature
-    under it covers the last root statement of the run, and `unwitnessed` otherwise. A cosignature that is malformed,
-    does not verify or names a statement the run does not hold means the run does not verify."""
-    pin = Path(keys) / WITNESS_PIN
-    if not pin.is_file():
-        return witness.UNWITNESSED
-    roots = Path(run_dir) / ROOTS_FILE
-    statements = [canon2.loads(line) for line in roots.read_bytes().split(b"\n") if line]
-    cosignatures, findings = witness.read(witness.witness_path_for(str(roots)))
-    report = witness.verify(statements, cosignatures, [pin.read_bytes()], findings)
-    if report["status"] == witness.INVALID:
-        raise gemara.UnverifiedEvidenceError(
-            "the witness's cosignatures do not hold: " + "; ".join(str(f.get("finding")) for f in report["findings"]))
-    return report["status"]
-
-
 def check_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, Any]:
-    """What `gemara.verify_run` returns for the run, with the run's witness status added as `witness`."""
-    checked = dict(gemara.verify_run(run_dir, keys))
-    checked["witness"] = witness_status(run_dir, keys)
-    return checked
+    """What `gemara.verify_run` returns for the run. Its `witness` is the run's standing as `agent verify` reads it
+    (`gemara_witness`), `witnessed` or `not pinned`, since a run the witness does not let verify raises."""
+    return dict(gemara.verify_run(run_dir, keys))
 
 
 def _audit_people(people: Mapping[str, Any]) -> Dict[str, Any]:

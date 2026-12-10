@@ -100,3 +100,116 @@ def test_an_allowed_call_names_the_outcome_line_bound_to_it(tmp_path: Path):
     assert "the outcome line bound to it says ran (source hook)" in actions[0]["message"]
     assert "the outcome line bound to it says failed (source hook)" in actions[1]["message"]
     assert "outcome line" not in actions[2]["message"]
+
+
+# ------------------------------------------------------------------ the export reads the witness as agent verify does
+
+@pytest.fixture()
+def live_witness(tmp_path: Path) -> Iterator[dict]:
+    """A witness home served on loopback, its key pinned and its address named in a reader's keys directory."""
+    import threading
+    from prismpath.ledgers import core_evidence, witness_service
+    keys = tmp_path / "keys"
+    core_evidence.ensure_keys(keys)
+    witness_home = tmp_path / "witness"
+    witness_service.init(witness_home, [(keys / "instance.pub").read_bytes()])
+    server = witness_service.serve(witness_home, ("127.0.0.1", 0))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    (keys / "witness.pub").write_bytes((witness_home / "witness.pub").read_bytes())
+    (keys / "witness.url").write_text(url + "\n")
+    try:
+        yield {"keys": keys, "url": url}
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def _read_calls(workspace: Path, first: int, last: int) -> List[dict]:
+    return [{"tool": "read_file", "args": {"path": str(workspace / f"f{number}.py")}} for number in range(first, last)]
+
+
+def _append(run: Run, workspace: Path, calls: List[dict]) -> None:
+    decider = agent_policy.Policy(gemara_tests._default_policy_image())
+    config = classifier.Config.for_workspace(workspace, zones=fixed_points.NO_ZONES)
+    for call in calls:
+        raw = decider.reading_bytes(classifier.classify(call, config))
+        run.append(raw, decider.decide(raw).verdict, extras=Extras())
+
+
+def _twice_sealed(tmp_path: Path, keys: Path, session: str = "sess-a") -> Run:
+    """A run sealed at two receipts and again at five, each seal cosigned by the witness the keys name."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir(exist_ok=True)
+    run = Run.open(tmp_path / "runs", session, gemara_tests._default_policy_image())
+    _append(run, workspace, _read_calls(workspace, 0, 2))
+    run.seal(keys, time_us=gemara_tests.SEAL_TIME_US)
+    _append(run, workspace, _read_calls(workspace, 2, 5))
+    run.seal(keys, time_us=gemara_tests.SEAL_TIME_US + 1_000_000)
+    return run
+
+
+def test_a_run_sealed_twice_and_witnessed_each_time_exports_as_witnessed(tmp_path: Path, live_witness: dict):
+    """The review's probe two, part one: the chain reader refused this run with statement_missing."""
+    from prismpath.exports import gemara_audit
+    from prismpath.kernel import canon2
+    keys = live_witness["keys"]
+    run = _twice_sealed(tmp_path, keys)
+    cosignatures = [canon2.loads(line) for line in
+                    (run.dir / "receipts.roots.witness.jsonl").read_bytes().split(b"\n") if line]
+    assert [(one["leaves"], one.get("run")) for one in cosignatures] == [(2, "sess-a"), (5, "sess-a")]
+    assert run.verify(keys, seal=False)["witness"]["ok"]
+    bundle = gemara_audit.export_run(run.dir, keys=keys, people_path=gemara_tests._audit_people(tmp_path))
+    assert gemara_audit.check_run(run.dir, keys)["witness"] == "witnessed"
+    assert "A witness the reader pinned cosigned" in bundle["audit_log"]["metadata"]["description"]
+
+
+def _cut_and_cosigned_as(tmp_path: Path, live_witness: dict, name) -> Path:
+    """The key holder cuts the twice sealed run to its first three receipts and seals it away from the witness, then
+    gets the honest witness to cosign the cut root under `name` (None for no run name)."""
+    import shutil
+    from prismpath.kernel import canon2
+    from prismpath.ledgers import witness_service
+    keys = live_witness["keys"]
+    _twice_sealed(tmp_path, keys)
+    offline = tmp_path / "keys-offline"
+    shutil.copytree(keys, offline)
+    (offline / "witness.url").unlink()
+    (offline / "witness.pub").unlink()
+    workspace = tmp_path / "ws"
+    cut = Run.open(tmp_path / "runs-cut", "sess-a", gemara_tests._default_policy_image())
+    _append(cut, workspace, _read_calls(workspace, 0, 3))
+    cut.seal(offline, time_us=gemara_tests.SEAL_TIME_US + 2_000_000)
+    statement = canon2.loads((cut.dir / "receipts.roots.jsonl").read_bytes().rstrip(b"\n"))
+    refused = witness_service.ask(live_witness["url"], witness_service.request(statement, [], "sess-a"))
+    assert refused.get("refused") == "truncated"
+    answer = witness_service.ask(live_witness["url"], witness_service.request(statement, [], name))
+    assert "cosignature" in answer
+    (cut.dir / "receipts.roots.witness.jsonl").write_bytes(canon2.dumps(answer["cosignature"]) + b"\n")
+    return cut.dir
+
+
+@pytest.mark.parametrize("name,said", [(None, "witness unwitnessed"), ("sess-zz", "other_run")])
+def test_a_cut_run_cosigned_under_no_run_name_or_another_runs_name_exports_nothing(
+        tmp_path: Path, live_witness: dict, name, said):
+    """The review's probe two, part two: the AuditLog called this cut run witnessed."""
+    from prismpath.exports import gemara_audit
+    cut = _cut_and_cosigned_as(tmp_path, live_witness, name)
+    keys = live_witness["keys"]
+    with pytest.raises(gemara.UnverifiedEvidenceError, match=said):
+        gemara_audit.export_run(cut, keys=keys, people_path=gemara_tests._audit_people(tmp_path))
+    with pytest.raises(gemara.UnverifiedEvidenceError, match=said):
+        gemara.export_run(cut, keys=keys)
+
+
+def test_a_run_with_no_cosignature_under_a_pinned_witness_exports_no_log(tmp_path: Path, live_witness: dict):
+    """The review's probe two, part three: the EvaluationLog and EnforcementLog said verified of a run `agent verify`
+    refuses."""
+    keys = live_witness["keys"]
+    run = _twice_sealed(tmp_path, keys)
+    (run.dir / "receipts.roots.witness.jsonl").unlink()
+    assert not run.verify(keys, seal=False)["witness"]["ok"]
+    with pytest.raises(gemara.UnverifiedEvidenceError, match="no cosigned roots file"):
+        gemara.export_run(run.dir, keys=keys)

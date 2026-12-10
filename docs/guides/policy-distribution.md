@@ -276,7 +276,9 @@ reader's own copies of the public keys, `instance.pub` and `authority.pub`, or `
 check `prismpath agent verify` makes, with the root statement signed by the pinned instance key, the policy image
 signed by the pinned authority key, and every receipt replayed through the reference kernel. The journal's receipts
 must be the sealed receipts byte for byte, and every line of the outcomes file must hold its hash chain and fit the
-receipt it names. A floor log must hold its hash chain and carry a seal by the pinned instance key over every line.
+receipt it names. When the keys directory pins a witness as `witness.pub` or names one in `witness.url`, the run must
+also be witnessed as `agent verify` reads it, with a cosignature under the run's own name, so a run `agent verify`
+refuses exports nothing. A floor log must hold its hash chain and carry a seal by the pinned instance key over every line.
 Evidence that fails any check exports nothing, and the command exits 1 and names the check. A rewritten journal is
 never exported as Clear, and a forged outcome line is never exported as an approval.
 
