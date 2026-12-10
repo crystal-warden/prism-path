@@ -257,9 +257,26 @@ def cause_class(code_or_name) -> Optional[str]:
 
 def registry_sha256() -> str:
     """A stable hash over (code, name, class) triples — the frozen-value anchor the tests pin.
-    Descriptions may be edited for clarity; codes, names, and classes may not."""
+    Codes, names, and classes may not change. Descriptions are not in this hash, because a description may be
+    reworded without moving the registry. They have their own hash, `descriptions_sha256`, so that a change in what a
+    cause means is a visible step that the crosswalk review follows."""
     blob = "\n".join(f"{cause_code}|{canonical_name}|{class_name}"
                      for cause_code, canonical_name, class_name, _d in REGISTRY).encode()
+    return hashlib.sha256(blob).hexdigest()
+
+
+def description_sha256(cause_code: int) -> Optional[str]:
+    """The hash of one cause's description, or None for a code that is not registered."""
+    entry = CODES.get(cause_code)
+    return hashlib.sha256(entry[2].encode()).hexdigest() if entry else None
+
+
+def descriptions_sha256() -> str:
+    """A stable hash over every (code, description) pair, the second anchor beside `registry_sha256`. It moves when
+    any description is edited, and tests/test_cause_description_pin.py then asks for a dated crosswalk review of each
+    cause whose description changed. The authority for what a cause means is the description in REGISTRY."""
+    blob = "\n".join(f"{cause_code}|{description}"
+                     for cause_code, _name, _class, description in REGISTRY).encode()
     return hashlib.sha256(blob).hexdigest()
 
 # The old private names stay importable. Patching one of them does not reach this module's own readers.
