@@ -16,9 +16,9 @@ the hash of its reading domain.
 | `main/tables.h` | Written by `gen_mesh_tables.py`: the anchor (authority key, controller key, `fresh`, stream, an install member when given), the layout and the domain |
 | `main/Kconfig.projbuild` | `CONFIG_PPT_MESH_EXPIRY_HOLD`, the expiry response (X6). Off is REFUSE |
 | `gen_mesh_tables.py` | The anchor, the layout, policies A and B and an action floor, and `Signer`, which seals releases, widening statements, trust statements, controller statements and install floors and ceilings |
-| `mesh_checks.py` | The seven checks, written once over a fleet of nodes |
+| `mesh_checks.py` | The eight checks, written once over a fleet of nodes |
 | `host/mesh_sim.c`, `host/sim_fleet.py` | `mesh_node.c` built for the host: three simulated nodes, each with two in-memory NVS media, on one in-memory radio, and their Python driver |
-| `board_run.py` | The seven checks on the boards, called by `../fleet/run.py` |
+| `board_run.py` | The eight checks on the boards, called by `../fleet/run.py` |
 | `partitions.csv` | `nvs` of 128 kB and `nvs_copy` of 64 kB for the durable state |
 
 ## The layout and the policies
@@ -32,12 +32,14 @@ otherwise than the layout.
 
 ## The checks
 
-`mesh_checks.run_checks` runs the seven checks of the plan's PR 17 on any fleet: one build on every node, each with
+`mesh_checks.run_checks` runs the seven checks of the plan's PR 17 and an eighth on any fleet: one build on every node, each with
 its own instance key; release B staged and committed on all three, which flip together; a bad signature refused
 with `sig:invalid`; a replay of A refused with `dist:seq-replay` before and after a reset; A after B without a
 widening statement refused with `dist:widening-unsigned`; a revocation applied and the revoked release refused;
 and an expired release refused by default while a node built with HOLD keeps deciding with the hold bit set and
-drops to no policy on the revocation. The checks first deliver a floor and a ceiling under the two install keys,
+drops to no policy on the revocation. The eighth, `nvs_within_partition`, has each node refuse one release and reads the
+node's status line, which reports `nvs_written`, `nvs_failures` and the entries used and free on both partitions: the
+record wrote exactly the 24 bytes of its counter part, no write failed and neither partition is full. The checks first deliver a floor and a ceiling under the two install keys,
 which `gen_mesh_tables.py` bakes into the anchor at threshold 2.
 
 `prismpath/tests/test_mesh_firmware.py` runs them on the simulated mesh, with no board and no ESP-IDF, and adds

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""The seven checks of the mesh (mesh_checks.py) on every ESP32 the fleet harness finds, for the board validation pass.
+"""The eight checks of the mesh (mesh_checks.py) on every ESP32 the fleet harness finds, for the board validation pass.
 It flashes nothing itself: `fleet/run.py` builds, flashes and calls `run_checks`, and running this file runs the
 harness. The same checks run on the simulated mesh (host/sim_fleet.py) under prismpath/tests/test_mesh_firmware.py.
 
@@ -242,13 +242,25 @@ class BoardFleet:
         self._until(lambda node: len(node.answers) > marks[node.mac], 2.0)
         return {node.mac: node.answers[-1] if len(node.answers) > marks[node.mac] else None for node in self.nodes}
 
+    def nvs(self, node_id: str) -> Dict[str, int]:
+        """The node's durable store as its status line reports it, which the node prints each second, so the line
+        read is the one printed after the second this call waits."""
+        self.pump(1.5)
+        status = self._node(node_id).status
+        try:
+            return {"nvs_written": int(status["nvs_written"]), "nvs_failures": int(status["nvs_failures"]),
+                    "used": int(status["nvs_used"]), "free": int(status["nvs_free"]),
+                    "copy_used": int(status["copy_used"]), "copy_free": int(status["copy_free"])}
+        except KeyError as missing:
+            raise RuntimeError(f"{node_id} printed no status line with {missing}") from None
+
     def time(self) -> int:
         """The latest time any node reported, the nodes' common time floor plus what they counted since."""
         return max(record.time for node in self.nodes for record in node.records)
 
 
 def run_checks(boards, family, reflash: Callable) -> dict:
-    """The seven checks of mesh_checks.py on every board attached, by MAC. Returns {check: {passed, boards, detail}}."""
+    """The eight checks of mesh_checks.py on every board attached, by MAC. Returns {check: {passed, boards, detail}}."""
     nodes = [Node(board) for board in boards]
     for node in nodes:
         node.reset()

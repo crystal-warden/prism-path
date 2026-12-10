@@ -32,15 +32,15 @@
  *   beat <i> <ms>                          a beat record
  *   ask <i> <ms> <regs hex> <ages, comma separated, - for none, or ->
  *   status <i> <ms>
- *   nvs <i>                                the bytes node i's store holds on each medium, and its largest blob
+ *   nvs <i>                                the bytes node i's store holds on each medium, its largest blob and each blob's size
  *   bounds                                 each durable part packed at the largest the core allows
  *   sync                                   prints "sync", the end of a batch
  *   done
  *
  * prints, as each happens: "rec <i> <record hex>" for each state record node i signs, "heard <i> <n>" once per
  * step for the state frames node i heard from the others, "drop <i> <transfer> <cause>", "ask <i> <outcome>
- * <cause> <basis> <held mark>", "status <i> <state> <held> <active seq> <epoch> <instance key hex>",
- * "nvs <i> <main bytes> <copy bytes> <largest>", "bounds <part> <bytes>", "stopped <i>". */
+ * <cause> <basis> <held mark>", "status <i> <state> <held> <active seq> <epoch> <instance key hex> floor_unable=<n> nvs_written=<bytes> nvs_failures=<n>",
+ * "nvs <i> <main bytes> <copy bytes> <largest> main=<sizes> copy=<sizes>", "bounds <part> <bytes>", "stopped <i>". */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -371,7 +371,9 @@ int main(void) {
             printf("status %d %s %d %lld %llu ", i, mesh_node_state(&s->node), s->pep.held,
                    s->pep.d.has_active ? s->pep.d.active.seq : 0LL, (unsigned long long)s->pep.epoch);
             print_hex(s->pep.instance_public, 32);
-            printf(" floor_unable=%d\n", s->pep.floor_unable_flag);
+            /* what the board's status line reports of its durable writes, so a check reads the same two numbers */
+            printf(" floor_unable=%d nvs_written=%zu nvs_failures=%u\n", s->pep.floor_unable_flag,
+                   s->node.bytes_written, s->node.write_failures);
         } else if (strcmp(word, "nvs") == 0) {
             i = atoi(rest);
             if (i < 0 || i >= NODES) return 2;
@@ -381,7 +383,13 @@ int main(void) {
                     bytes[m] += nodes[i].media[m].blobs[k].len;
                     if (nodes[i].media[m].blobs[k].len > largest) largest = nodes[i].media[m].blobs[k].len;
                 }
-            printf("nvs %d %zu %zu %zu\n", i, bytes[0], bytes[1], largest);
+            printf("nvs %d %zu %zu %zu", i, bytes[0], bytes[1], largest);
+            for (int m = 0; m < 2; m++) { /* the size of each blob, so the host counts the entries NVS would use */
+                printf(" %s=", m == 0 ? "main" : "copy");
+                for (size_t k = 0; k < nodes[i].media[m].n; k++)
+                    printf("%s%zu", k ? "," : "", nodes[i].media[m].blobs[k].len);
+            }
+            printf("\n");
         } else if (strcmp(word, "bounds") == 0) {
             bounds();
         } else {
