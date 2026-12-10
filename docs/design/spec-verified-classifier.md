@@ -414,7 +414,10 @@ label turned off.
 
     cd formal && lake build                                     # the model, the theorems, the audit, the oracle
     python formal/diff/classifier_diff.py --cases 20000 --seed 1
-    python -m pytest prismpath/tests/test_classifier_diff.py    # the CI size run
+    python -m pytest prismpath/tests/test_classifier_diff.py prismpath/tests/test_classifier_session_diff.py   # the CI size run
+
+The script alone runs everything. CI runs the two test files, which hold the recorded inputs, the policy checks and the
+session check, and the script with `--generated-only`, which holds the generated run, so no check runs twice.
 
 The formal workflow builds and runs both, and `tools/reproduce.sh` has the step `classifier-diff`.
 
