@@ -379,8 +379,9 @@ def _verify_install(envelope, entries, message: bytes, body: bytes, trust: Trust
                     envelope.policy_sha256, envelope.release, envelope.replaces, envelope.widens):
                 return Verdict("dist:incomplete", envelope)
             first = next(iter(staged.envelopes.values()), None)
-            if first is not None and (first.meta.get("rate"), first.meta.get("answer_rate")) != (
-                    envelope.meta.get("rate"), envelope.meta.get("answer_rate")):
+            if first is not None and (first.meta.get("rate"), first.meta.get("answer_rate"),
+                                      first.meta.get("reconcile")) != (
+                    envelope.meta.get("rate"), envelope.meta.get("answer_rate"), envelope.meta.get("reconcile")):
                 return Verdict("dist:incomplete", envelope)
             if first is not None and kinds.pair_of(artifact, first.meta) != kinds.pair_of(artifact, envelope.meta):
                 return Verdict("dist:incomplete", envelope)                     # IS16: one pair a set

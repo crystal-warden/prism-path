@@ -70,6 +70,7 @@ from prismpath.onion.dir_store import DirStore
 from prismpath.ports.store import StateStore
 
 REFUSE, HOLD = "refuse", "hold"
+RECONCILING_KINDS = frozenset({"host", "agent", "xdp"})
 RECONCILING, POLICY_LAPSED, FLOOR_LOST, EXPIRED, REVOKED = (
     "dist:reconciling", "dist:policy-lapsed", "dist:floor-lost", "dist:expired", "dist:revoked")
 _FRESH = "prismpath.dist-fresh/1"
@@ -636,17 +637,35 @@ class Pep:
             return FLOOR_LOST
         return None if self.active is not None and self.trust.readable else POLICY_LAPSED
 
+    def reconcile_deadline(self) -> Tuple[int, bool]:
+        """Return the reconcile deadline in seconds and whether it was defaulted because the floor omitted it."""
+        held = self.floor_set()
+        if held is None:
+            return install.DEFAULT_RECONCILE_SECONDS, True
+        return install.effective_reconcile(held.envelopes)
+
+    def reconcile_deadline_entry(self) -> bytes:
+        """Encode the reconcile deadline extension for reconciling target kinds that hold an install record."""
+        if self.adapter.kind not in RECONCILING_KINDS:
+            return b""
+        if self.installed.record is None and not self.installed.record_lost:
+            return b""
+        seconds, defaulted = self.reconcile_deadline()
+        return state_record.ReconcileDeadlineEntry(seconds=seconds, defaulted=defaulted).extension()
+
     def install_status(self) -> dict:
         """SI7: what the install part holds and whether it froze the PEP, for status."""
         installed = self.installed
         lost = sorted(set(self.lost) | ({install.CEILING} if installed.ceiling_lost else set())
                       | ({install.FLOOR} if installed.floor_lost else set()))
         record = installed.record
+        deadline, defaulted = self.reconcile_deadline()
         return {"frozen": bool(installed.record_lost or installed.ceiling_lost or installed.floor_lost),
                 "bounds_missing": self._bounds_refusal() == install.BOUNDS_MISSING,     # IS3: bounds never held
                 "record_lost": installed.record_lost,
                 "ceiling_lost": installed.ceiling_lost, "lost": lost, "witness_lost": installed.witness_lost,
                 "exposed": list(self.exposed),
+                "reconcile": deadline, "reconcile_defaulted": defaulted,
                 "install_id": record.install_id().hex() if record is not None and not installed.record_lost else None}
 
     def running(self) -> Optional[Release]:
@@ -724,7 +743,9 @@ class Pep:
             staged_seq=staged.seq if staged else 0, trust_seq=self.trust.trust_seq if self.trust.readable else 0,
             staged=staged is not None, dev_build=devbuild.is_dev_build(), held=self.held,
             fallback=self.fallback_decides(), body=body,
-            extensions=self.install_entry(event, subject) + (entry.extension() if entry is not None else b""))
+            extensions=(self.install_entry(event, subject)
+                        + (entry.extension() if entry is not None else b"")
+                        + self.reconcile_deadline_entry()))
         signed = state_record.build(record, self.instance_key)
         self.outbox.append(signed)
         return signed

@@ -175,6 +175,8 @@ def add_parser(subparsers) -> None:
                       help="a table floor's command register (AF9)")
     inst.add_argument('--purpose', action='append', default=[], metavar='RULE=WORD',
                       help="signed purpose for each action floor rule, RULE=safe or RULE=recover, or one word for all")
+    inst.add_argument('--reconcile', type=int, default=None, metavar='SECONDS',
+                      help="action floor reconcile deadline in seconds before containment (default 300)")
     inst.add_argument('--out', required=True, metavar='DIR', help='where each <as>.sealed and <as>.body is written')
     inst.set_defaults(func=install_cmd)
 
@@ -966,6 +968,13 @@ def install_cmd(args) -> int:
                                                                   whole=kind != install.FLOOR):
             return _fail(install.ABOVE_CEILING, "the set is above the held ceiling (CL3)")
         rates = {name: _rate(getattr(args, name)) for name in ("rate", "answer_rate")}
+        reconcile_seconds = args.reconcile
+        if reconcile_seconds is not None:
+            if kind != install.FLOOR:
+                return _fail(kinds.BAD_FORMAT, "reconcile deadline belongs only on an action floor")
+            if not kinds.is_int(reconcile_seconds, 1, kinds.MAX_SEQ):
+                return _fail(kinds.BAD_FORMAT, "reconcile deadline must be a positive whole number of seconds")
+        floor_options = {**rates, **({"reconcile": reconcile_seconds} if reconcile_seconds is not None else {})}
         layout = _read(args.layout) if args.layout else None
         if kind == install.FLOOR and layout is not None:
             floor.read_layout(layout)                 # AF10: a staleness bound of 0 is refused here
@@ -978,13 +987,13 @@ def install_cmd(args) -> int:
         if partner is not None:
             for name in bodies:                       # IS16: every statement names the other set of the pair
                 metas.setdefault(name, {}).update(pair_seq=partner.seq, pair_release=partner.release)
-        larger = install.set_larger(args.target, kind, follows, bodies, _rated(kind, rates))
+        larger = install.set_larger(args.target, kind, follows, bodies, _rated(kind, floor_options))
         if larger is None:                          # H13: a cfs table, by the core image inside it
             larger = widening.compare_release(dict(follows.bodies), real) != widening.NOT_LARGER
         comparison = _install_comparison(args.target, kind, follows, bodies, metas)
         change = (larger and not args.widens and comparison is not None and comparison.answer == widening.NOT_LARGER
                   and not install.set_larger(args.target, kind, follows, bodies,
-                                             _as_sealed(kind, rates, metas, layout), change=True))
+                                             _as_sealed(kind, floor_options, metas, layout), change=True))
         if comparison is not None:
             print(json.dumps({"comparison": comparison.document()}, indent=2, sort_keys=True), file=sys.stderr)
         if change and not _confirmed(args, comparison, follows.policy_sha256, keys="the install keys"):
@@ -1018,7 +1027,7 @@ def install_cmd(args) -> int:
                                  replaces=follows.policy_sha256 if follows and not follows.empty else "",
                                  widens=bool(args.widens), metas=metas,
                                  not_before=args.not_before or int(time.time()), layout=layout,
-                                 purpose=purpose_map, **rates)
+                                 purpose=purpose_map, reconcile=reconcile_seconds, **rates)
         statement = install.seal_change(pairs[0][0], _authority(args.key)) if change else None
     except Refused as refused:
         return _fail(refused.cause, str(refused))
@@ -1409,10 +1418,12 @@ def warn_bounds(pep, out=None) -> Optional[str]:
 
 def _status(pep) -> dict:
     record = state_record.read(pep.record("beat"), pep.instance_key.public_raw)
+    deadline, defaulted = pep.reconcile_deadline()
     return {"state": record.state, "stream": pep.stream, "active_seq": record.active_seq,
             "active_policy": pep.active.policy_sha256 if pep.active else None, "floor": record.floor,
             "staged_seq": record.staged_seq if record.staged else None, "trust_seq": record.trust_seq,
             "held": record.held, "pep_id": record.pep_id.hex(), "refusal": pep.refusal(),
+            "reconcile": deadline, "reconcile_defaulted": defaulted,
             "install": pep.install_status()}
 
 

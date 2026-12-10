@@ -913,6 +913,7 @@ prismpath/tests/test_distribution_legacy.py
 prismpath/tests/test_distribution_ocsf_schema.py
 prismpath/tests/test_distribution_parity.py
 prismpath/tests/test_distribution_pep.py
+prismpath/tests/test_distribution_reconcile_deadline.py
 prismpath/tests/test_distribution_reconciling.py
 prismpath/tests/test_distribution_revocation.py
 prismpath/tests/test_distribution_rotation.py

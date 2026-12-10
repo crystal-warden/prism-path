@@ -183,6 +183,7 @@ FORMS: Dict[str, Callable[[Any], bool]] = {
     "command": lambda value: is_int(value, 0, 255),
     "layout": lambda value: is_hex64(value),
     "purpose": _purpose,
+    "reconcile": lambda value: is_int(value, 1, MAX_SEQ),
     "pair_seq": lambda value: is_int(value, 1, MAX_SEQ),
     "pair_release": lambda value: is_hex64(value),
     "manifest_sha256": lambda value: is_hex64(value),
@@ -540,7 +541,7 @@ INSTALL_SETS = frozenset({"install.floor", "install.fallback", "install.ceiling"
 INSTALL_CHANGE = "install.change"                   # IS14: an install change statement, signed by the install keys
 INSTALL_ARTIFACTS = INSTALL_SETS | {"install.trust", INSTALL_CHANGE}
 POLICY_LIST, NONE = "policy.list", "none"           # CL1: the list of a ceiling; IS1: the empty set
-FLOOR_META = frozenset({"rate", "answer_rate", "command", "layout", "purpose"})
+FLOOR_META = frozenset({"rate", "answer_rate", "command", "layout", "purpose", "reconcile"})
 PAIR_META = frozenset({"pair_seq", "pair_release"})  # IS16: on the action floor and the ceiling of a bound pair
 PAIR_SETS = frozenset({"install.floor", "install.ceiling"})
 READ_ALWAYS = frozenset({"as"}) | FLOOR_META | PAIR_META   # IS1: every reader reads these, the E9 scanners too

@@ -27,6 +27,8 @@ EVENTS = ("beat", "staged", "refused", "committed", "aborted", "trust-applied", 
 STATES = ("no-policy", "active", "locked", "reconciling")
 RECONCILING_ENTRY = 4                              # H10, H14: the extension type of the reconciling entry
 ENTRY_SIZE = 58
+RECONCILE_DEADLINE_ENTRY = 5
+RECONCILE_DEADLINE_SIZE = 9
 OWED = {"beat": 0, "committed": 3, "lapsed": 6, "rolled-back": 7, "fallback": 10, "install-applied": 11,
         "install-widened": 12}                     # H14: what a transition owes, 0 for none
 STAGED_BIT, DEV_BUILD_BIT, HELD_BIT, FALLBACK_BIT = 0x80, 0x40, 0x20, 0x10
@@ -43,6 +45,30 @@ _ENTRY = struct.Struct("<BB16s16sQ16s")
 assert _ENTRY.size == ENTRY_SIZE
 _INSTALL = struct.Struct("<16sHBIII")
 assert _INSTALL.size == INSTALL_SIZE
+_RECONCILE_DEADLINE = struct.Struct("<QB")
+assert _RECONCILE_DEADLINE.size == RECONCILE_DEADLINE_SIZE
+
+
+@dataclass(frozen=True)
+class ReconcileDeadlineEntry:
+    """Extension carrying the reconcile deadline in force in seconds and whether it was defaulted."""
+    seconds: int
+    defaulted: bool
+
+    def extension(self) -> bytes:
+        if self.seconds < 1 or self.seconds > (2 ** 64 - 1):
+            raise ValueError("reconcile deadline seconds must fit an unsigned 64 bit positive integer")
+        return (struct.pack("<BH", RECONCILE_DEADLINE_ENTRY, RECONCILE_DEADLINE_SIZE)
+                + _RECONCILE_DEADLINE.pack(self.seconds, 1 if self.defaulted else 0))
+
+    @classmethod
+    def from_bytes(cls, raw: bytes) -> "ReconcileDeadlineEntry":
+        if len(raw) != RECONCILE_DEADLINE_SIZE:
+            raise Refused(INVALID, f"a reconcile deadline entry of {len(raw)} bytes")
+        seconds, defaulted_flag = _RECONCILE_DEADLINE.unpack(bytes(raw))
+        if seconds < 1 or defaulted_flag not in (0, 1):
+            raise Refused(INVALID, "a reconcile deadline entry whose seconds or defaulted flag does not read")
+        return cls(seconds=seconds, defaulted=bool(defaulted_flag))
 
 
 @dataclass(frozen=True)
@@ -182,6 +208,14 @@ class StateRecord:
         return None
 
     @property
+    def reconcile_deadline(self) -> Optional[ReconcileDeadlineEntry]:
+        """The reconcile deadline entry the record carries, or None."""
+        for kind, value in extension_entries(self.extensions):
+            if kind == RECONCILE_DEADLINE_ENTRY:
+                return ReconcileDeadlineEntry.from_bytes(value)
+        return None
+
+    @property
     def status(self) -> int:
         return (STATES.index(self.state) | (STAGED_BIT if self.staged else 0) | (DEV_BUILD_BIT if self.dev_build else 0)
                 | (HELD_BIT if self.held else 0) | (FALLBACK_BIT if self.fallback else 0))
@@ -267,6 +301,11 @@ def read(data: bytes, instance_public: bytes) -> StateRecord:
         raise Refused(INVALID, "more than one install entry")
     for value in installs:
         InstallEntry.from_bytes(value)
+    deadlines = [value for kind, value in extension_entries(record.extensions) if kind == RECONCILE_DEADLINE_ENTRY]
+    if len(deadlines) > 1:
+        raise Refused(INVALID, "more than one reconcile deadline entry")
+    for value in deadlines:
+        ReconcileDeadlineEntry.from_bytes(value)
     return record
 
 
