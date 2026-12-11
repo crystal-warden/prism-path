@@ -774,7 +774,9 @@ Normatively, as follows.
   that is absent has no value here. The grammar applies no default, a default belongs to the target that reads the
   key. The grammar reads every value key, and the sealing tool refuses each one no target carries yet (below). An agent
   home that records a manifest (below) holds `policy.max_processes` and `policy.local_model` as the process limit and
-  the local model route of `prismpath agent run`, and refuses the other values.
+  the local model route of `prismpath agent run`, and refuses the other values. The per call sandbox applies the
+  process limit as the user's process count at the start of the command plus `policy.max_processes`, through the
+  kernel's per user limit, so when other processes of the same user end during the command it can start that many more.
 - **Context Cloud.** `policy.cc_protected` (list of names as `agent.zones` holds them: 1 to 512 characters of `[A-Za-z0-9_.:@-]`, no `/`, at most 10,000), `policy.cc_index` with `policy.cc_index_sha256`,
   `policy.cc_freshness_s` (1 and up, the oldest index a reading may use), `policy.cc_required_certainty` (`certain`
   or `likely`) and `policy.cc_engine_agreement` (1 to 64, the engines that must agree, Context Cloud's own answer counting as one). The grammar reads them. What

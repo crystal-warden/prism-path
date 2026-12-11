@@ -377,7 +377,7 @@ def test_a_background_process_does_not_outlive_a_command_that_returns(arena):
 
 @needs_landlock
 def test_the_process_limit_stops_a_fork_past_it(arena):
-    done = sandbox_exec.run_landlock("for i in $(seq 40); do sleep 5 & done; wait", arena["ws"],
+    done = sandbox_exec.run_landlock("for i in $(seq 300); do sleep 5 & done; wait", arena["ws"],
                                      Profile(max_processes=8, timeout_s=30), stdin=b"")
     assert b"retry" in done.stderr or b"Resource temporarily unavailable" in done.stderr or b"Cannot fork" in done.stderr
 
