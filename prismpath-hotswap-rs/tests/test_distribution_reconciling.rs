@@ -372,6 +372,31 @@ fn case_242_a_reconciling_pep_refuses_a_commit_and_a_rollback_and_keeps_the_stag
     assert_eq!(rig.switches.tries(), tries, "no call but a tick tries the runtime");
 }
 
+/// B8 with C8: a PEP that goes reconciling while a delayed commit is waiting answers it `dist:reconciling` when it
+/// falls due, at a tick, and forgets it. Nothing becomes active, and the tick itself is what makes the commit, before
+/// it tries the runtime.
+#[test]
+fn a_delayed_commit_that_falls_due_on_a_reconciling_pep_is_refused_and_forgotten() {
+    let mut rig = Rig::new("delay_reconciling");
+    rig.commit_at(&old(), 1);
+    rig.commit_at(&new(), 2);
+    let monotonic = Rc::new(Cell::new(100.0));
+    let reading = monotonic.clone();
+    rig.pep.set_monotonic(Box::new(move || reading.get()));
+    rig.stage(&ppt(&newer(), &at(3)), &newer());
+    rig.pep.commit(STREAM, 3, &h(&newer()), 500).unwrap();
+    assert!(rig.pep.has_due());
+    rig.switches.set(true, true);
+    assert_eq!(read(&rig.pep.lapse("dist:expired").unwrap()).event, "reconciling");
+    assert!(rig.pep.has_due(), "going reconciling is not a reason to forget it");
+    monotonic.set(101.0);
+    rig.pep.drain();
+    rig.pep.tick().unwrap();
+    assert!(!rig.pep.has_due());
+    assert_ne!(rig.pep.active().map_or(0, |release| release.seq), 3);
+    assert!(rig.records().iter().any(|record| record.event == "refused" && record.cause.as_deref() == Some("dist:reconciling")));
+}
+
 /// case_243: C8, C9, G2, A1, R3. A reconciling PEP stages a new release with a stage ack that names it, replaces it
 /// with a higher one, aborts, applies a revocation, takes an anchor to confirm and takes the epoch id of a controller
 /// statement, and none of these tries the runtime. The PEP gained its controller key by a `trust.controller` (K7).
