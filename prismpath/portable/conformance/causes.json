@@ -1,7 +1,7 @@
 {
  "version": 1,
  "comment": "FROZEN. The cause registry of prismpath.kernel.causes: every row, its hash, the engine stop mapping and the lookups a consumer must answer. prismpath-rs/src/causes.rs is generated from the same registry and prismpath-rs/tests/test_causes.rs replays this file. Appending a row regenerates it.",
- "registry_sha256": "e473f7a0d227c7386fbe29d13443c36ae1beade7c4db7405bc0df57ab82400b5",
+ "registry_sha256": "5b251b6aa1cc7140511538743c2b3b2b619c530900c55e74bb554066c3d2d1c6",
  "registry": [
   {
    "code": 1,
@@ -860,6 +860,18 @@
    "name": "agent:home-emptied",
    "class": "state",
    "description": "an agent home that holds no floor and the first generation, initialised again, while its outside witness holds a later generation for it, so the home was emptied of its floor, attestation and manifest copy; every call is refused and a write that would record the first generation is refused, unless the owner signed a reset"
+  },
+  {
+   "code": 178,
+   "name": "dist:below-threshold",
+   "class": "authority",
+   "description": "a distribution envelope with at least one counting authority signature and fewer than the threshold the trust store names, refused and nothing staged; no counting signature at all keeps the cause it had before the threshold went above one"
+  },
+  {
+   "code": 179,
+   "name": "agent:unreceipted-run",
+   "class": "state",
+   "description": "a governed agent run whose per call sandbox runner reported running a shell command that no receipt in the run's journal allowed (no receipt, a receipt that refused it, another tool use id or another command digest, or a gap in the runner's reports), found by `prismpath agent verify` and `doctor`, so the run is not complete; it shows a command the runner ran without a receipt and cannot show one run outside the runner"
   }
  ],
  "engine_stop_to_cause": {

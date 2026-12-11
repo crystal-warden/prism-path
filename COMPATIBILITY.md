@@ -35,7 +35,7 @@ execute it are not carried.
 
 | Item | Value | Where it is checked |
 |---|---|---|
-| Cause registry | sha256 `e473f7a0d227c7386fbe29d13443c36ae1beade7c4db7405bc0df57ab82400b5` over the registry, every identifier and meaning frozen | `prismpath/tests/test_causes.py` |
+| Cause registry | sha256 `5b251b6aa1cc7140511538743c2b3b2b619c530900c55e74bb554066c3d2d1c6` over the registry, every identifier and meaning frozen | `prismpath/tests/test_causes.py` |
 | Pack format | `ppt-pack/1` | `prismpath/tests/test_policy_pack.py` |
 | Signing suites | the crypto agility registry | `prismpath/tests/test_crypto_registry.py`, `test_crypto_agility.py` |
 | Wire framing | Facet/1 packed records, epochs, receipts | `prismpath/telemetry/tests` and `prismpath-telemetry-rs/tests` |
@@ -65,7 +65,7 @@ Adopted byte for byte. Each crate carries the files its tests read as byte ident
 | `prismpath/portable/conformance/reach.json` | `98f00afc250f68dc8b552905236fdca221e0e4ee31bc306644c290cd017ff9d6` |
 | `prismpath/portable/conformance/safety.json` | `c1a5c7e5bbe3ada30a275d9c803572497bf9c8f2a0f240a0e8aea208ef6febe1` |
 | `prismpath/portable/conformance/canon2.json` | `d7586e08b0553c6c43c96ce4ceb28f848220b5847c11514b914c5c19347120f9` |
-| `prismpath/portable/conformance/causes.json` | `81dbfbaa69f5079e24daf44f440ad286e7e57f95a906f81b5490e4b5f56dbc17` |
+| `prismpath/portable/conformance/causes.json` | `b18881654515cc11e419795f06ed3b9e7f5686affbf6735483cf4ad85641b6da` |
 | `prismpath/portable/conformance/contract.json` | `4870c09d492e8b284c295f711b069b336b524e9397e7cb8a97609a25a3aabf7c` |
 | `prismpath/portable/conformance/host_trace.json` | `53625303ef67ee43ef399fde53342da9045a17fd6d60f21a2081e535f1e20915` |
 | `prismpath/portable/conformance/parse_limits.json` | `d8ab4b07445cb0feb0babdfdaf3ad76fefd4873f8a4e2d09b5aeeee51ac16bf2` |
@@ -79,7 +79,7 @@ Adopted byte for byte. Each crate carries the files its tests read as byte ident
 | `prismpath/telemetry/conformance/spiral.json` | `050b031bf5c55cbf0fbd88a562ad80a58446b1466a10d1126fc974bb9a0dc444` |
 | `prismpath/telemetry/conformance/refresh.json` | `354097ed1289233787789718baeb2f03367f56e303d6fac213621571dd9f0194` |
 | `prismpath/telemetry/conformance/replay.json` | `8cc5617e2e08c36fcdaf8c577360384d0f6eb1fc73e2877f59b434cf94890bdd` |
-| `prismpath/telemetry/conformance/receipt_stream.json` | `858b26905582193db13b3051ad1760802d24f7716a7e5c14c70b01a1e25aa43a` |
+| `prismpath/telemetry/conformance/receipt_stream.json` | `cf8c1d21e0f884eb78a2d26d5f5ba129d5d730e1b14c01c108635dce8f99d25c` |
 | `prismpath/telemetry/conformance/concentrator.json` | `3e8730d0ec208c7ccba34df20b597105bffade447f73249d8cb50c956885f706` |
 
 `prismpath/portable/conformance/flows.json` and `locked_flows.json` are regenerated, in research as well: every `expect` carries `cause`, the registry code `RunResult.cause` holds when the run stops (0 for `terminal` and `waiting`, 37 `route:contract-violation`, 36 `route:stuck`, 35 `route:max-steps`, 34 `route:needs-human`, 33 `route:below-human-floor`), and `prismpath-rs`'s conformance binary compares it. `flows.json` also holds 80 cases after the 27 frozen ones (107 in all; the product's earlier 45 were extended with the error kinds, the guard records and the refusal of a negative `max_transcript`) (`prismpath/portable/engine_surface_fixtures.py`) for the engine options the frozen cases leave out: each has `opts` (`type_gate`, `max_transcript`) and expects the `contract_violation` stop with its `violations`, and the persisted `transcript` and `state_dropped` after a `@state_bound`; a malformed `@state_bound` expects the error. A kernel that does not implement the options skips a case that has `opts`, and the 27 frozen cases and their order are unchanged. Their adopted hashes above are research's.

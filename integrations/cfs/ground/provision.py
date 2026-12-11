@@ -26,9 +26,9 @@ controller key the anchor names (K6), and two install keys, `install1` and `inst
                      provisioned app reads its record from its file and carries on)
 
 `--threshold K` makes the anchor trust K authority keys (`authority`, then `authority2` to `authorityK`, made when absent) and
-require K of them on every release, as `prismpath dist anchor --threshold` does. Only `authority` signs the boot release
-and the bounds here, so at K above 1 they are below the threshold until the other authority keys co-sign them, and the
-tool says so. K is 1 to 4.
+require K of them on every release, as `prismpath dist anchor --threshold` does. All K sign the boot release, so a fleet
+provisioned at K above 1 admits it at once. The bounds are signed by the install keys, whose threshold is the install
+threshold and not this one. K is 1 to 4.
 
 and signs `cf/pp_app_policy.tbl` in place (integrations/cfs/ground/table.py), which the app no longer loads at start.
 The ground keeps `KEYS`, and pins its `authority.pub` and `instance.pub` when it verifies a downlinked run.
@@ -110,15 +110,16 @@ def public_raw(private) -> bytes:
     return private.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
 
 
-def boot_release(data: bytes, authority_key: Path, *, seq: int = 1, stream: str = table.STREAM, now: int = None,
+def boot_release(data: bytes, authority_keys, *, seq: int = 1, stream: str = table.STREAM, now: int = None,
                  days: int = 365) -> list:
     """The statement files of a first release of the table `data`: its widening statement, then its envelope with the
-    table's image attestation. Its `not_before` is 0, so a vehicle whose clock has not been set yet (a cFE that
-    counts from its epoch) still admits it, and it expires `days` after the ground's `now`."""
+    table's image attestation. Both are signed by every key in `authority_keys` (S4, as many as the anchor's
+    threshold needs). Its `not_before` is 0, so a vehicle whose clock has not been set yet (a cFE that counts from its
+    epoch) still admits it, and it expires `days` after the ground's `now`."""
     import time
     from prismpath.hotswap import policy_pack
     now = int(time.time()) if now is None else now
-    sealed = table.seal_table(data, [policy_pack._load_private(str(authority_key))], seq=seq, stream=stream,
+    sealed = table.seal_table(data, [policy_pack._load_private(str(key)) for key in authority_keys], seq=seq, stream=stream,
                               not_before=0, expires=now + 86400 * days, widens=True, froms=[])
     return [table.statement_file(*sealed[0]), table.statement_file(*sealed[1], table.image_sig(data))]
 
@@ -184,6 +185,7 @@ def provision(exe_dir: Path, keys: Path, *, stream: str = table.STREAM, monitor_
     for name in extra_authorities:
         if not (keys / f"{name}.pub").exists():
             root_statement.keygen(str(keys), name)
+    authority_keys = [authority_key] + [keys / f"{name}.key" for name in extra_authorities]
     authority_publics = [authority_pub.read_bytes()] + [(keys / f"{name}.pub").read_bytes() for name in extra_authorities]
     cf = Path(exe_dir) / "cf"
     (cf / "pp_authority.pub").write_bytes(authority_pub.read_bytes())
@@ -194,10 +196,6 @@ def provision(exe_dir: Path, keys: Path, *, stream: str = table.STREAM, monitor_
                              stream=stream, install_publics=install_publics, threshold=len(INSTALL_KEYS),
                              operator_publics=operator_publics, domain=domain(monitor_stale),
                              authority_threshold=authority_threshold)
-    if authority_threshold > 1:
-        print(f"warning: the anchor requires {authority_threshold} authority signatures, and the boot release and the "
-              "bounds carry the signature of `authority` alone, so the app takes none of them until the other "
-              "authority keys co-sign", file=sys.stderr)
     (cf / "pp_trust.anchor").write_bytes(anchor)
     for old in cf.glob("pp_bring*.pps"):
         old.unlink()
@@ -214,7 +212,7 @@ def provision(exe_dir: Path, keys: Path, *, stream: str = table.STREAM, monitor_
     for k in range(2):
         (cf / f"pp_boot{k}.pps").unlink(missing_ok=True)
     if boot:
-        for k, data in enumerate(boot_release(table.split(tbl.read_bytes())[1], authority_key, stream=stream, now=now)):
+        for k, data in enumerate(boot_release(table.split(tbl.read_bytes())[1], authority_keys, stream=stream, now=now)):
             (cf / f"pp_boot{k}.pps").write_bytes(data)
     return {"authority": str(cf / "pp_authority.pub"), "instance": str(seed), "table": str(tbl),
             "anchor": str(cf / "pp_trust.anchor"), "bounds": brought}
