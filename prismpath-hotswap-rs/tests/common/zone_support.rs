@@ -234,6 +234,9 @@ pub fn apply_at(arena: &Arena, starter: &str, home: &Path, recipe: &Value) -> Ve
             std::fs::create_dir(&target).unwrap();
         } else if let Some(link) = entry.get("symlink").and_then(Value::as_str) {
             std::os::unix::fs::symlink(link, &target).unwrap();
+        } else if let Some(bytes) = entry.get("hex").and_then(Value::as_str) {
+            std::fs::write(&target, hex::decode(bytes).unwrap()).unwrap();
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(entry.get("mode").and_then(Value::as_u64).unwrap_or(0o644) as u32)).unwrap();
         } else {
             std::fs::write(&target, entry.get("text").and_then(Value::as_str).unwrap_or("")).unwrap();
             std::fs::set_permissions(&target, std::fs::Permissions::from_mode(entry.get("mode").and_then(Value::as_u64).unwrap_or(0o644) as u32)).unwrap();
@@ -271,8 +274,31 @@ pub fn zone_environment(arena: &Arena, starter: &str, environment: &Value) -> Zo
 /// What a case in a zone home is decided with: the home's zone file and the scripted adapter of the recipe.
 pub fn zone_setting(arena: &Arena, starter: &str, recipe: &Value, environment: &Value) -> ZoneSetting {
     let sha = image_sha256(arena, starter);
-    let adapter: Option<Arc<dyn ZoneAdapter>> = recipe.get("script").filter(|script| !script.is_null()).map(|script| Arc::new(ScriptedAdapter { script: expand(script, arena, starter, &sha) }) as Arc<dyn ZoneAdapter>);
-    ZoneSetting::FromHomeWith(ZoneContext { environment: zone_environment(arena, starter, environment), adapter })
+    let scripted: Option<Arc<dyn ZoneAdapter>> = recipe.get("script").filter(|script| !script.is_null()).map(|script| Arc::new(ScriptedAdapter { script: expand(script, arena, starter, &sha) }) as Arc<dyn ZoneAdapter>);
+    // a recipe that names the Context Cloud adapter runs the real one, over the index and the stand in program it writes
+    let adapter = match recipe.get("adapter").and_then(Value::as_str) {
+        Some("contextcloud") => real_adapter(),
+        Some(other) => panic!("no adapter named {other}"),
+        None => scripted,
+    };
+    let sandboxed = recipe.get("confined").and_then(Value::as_bool).unwrap_or(false);
+    ZoneSetting::FromHomeWith(ZoneContext { environment: zone_environment(arena, starter, environment), adapter, sandboxed })
+}
+
+#[cfg(target_os = "linux")]
+fn real_adapter() -> Option<Arc<dyn ZoneAdapter>> {
+    Some(Arc::new(prismpath_hotswap_rs::agent::contextcloud::ContextCloudAdapter))
+}
+
+/// The Context Cloud adapter is built on Linux only, so the cases that need it are not run elsewhere.
+#[cfg(not(target_os = "linux"))]
+fn real_adapter() -> Option<Arc<dyn ZoneAdapter>> {
+    None
+}
+
+/// Whether a case needs the Context Cloud adapter, which this platform may not have.
+pub fn needs_missing_adapter(recipe: &Value) -> bool {
+    recipe.get("adapter").is_some() && real_adapter().is_none()
 }
 
 /// `Arena::run_one` for a case in a zone home: the home written, the hook run with the scripted adapter, the home put back.

@@ -47,6 +47,14 @@ prismpath-hotswap-rs/Cargo.toml
 prismpath-hotswap-rs/README.md
 prismpath-hotswap-rs/src/agent_policy.rs
 prismpath-hotswap-rs/src/agent/answer.rs
+prismpath-hotswap-rs/src/agent/contextcloud/answer.rs
+prismpath-hotswap-rs/src/agent/contextcloud/cache.rs
+prismpath-hotswap-rs/src/agent/contextcloud/identity.rs
+prismpath-hotswap-rs/src/agent/contextcloud/index.rs
+prismpath-hotswap-rs/src/agent/contextcloud/mod.rs
+prismpath-hotswap-rs/src/agent/contextcloud/python_text.rs
+prismpath-hotswap-rs/src/agent/contextcloud/sqlite.rs
+prismpath-hotswap-rs/src/agent/contextcloud/trust.rs
 prismpath-hotswap-rs/src/agent/evaluate.rs
 prismpath-hotswap-rs/src/agent/floor.rs
 prismpath-hotswap-rs/src/agent/follower.rs
@@ -163,6 +171,7 @@ prismpath-hotswap-rs/tests/test_agent_proxies_cross_language.rs
 prismpath-hotswap-rs/tests/sandbox/behaviour.rs
 prismpath-hotswap-rs/tests/sandbox/corpus.rs
 prismpath-hotswap-rs/tests/test_cause_names.rs
+prismpath-hotswap-rs/tests/test_contextcloud_adapter_cross_language.rs
 prismpath-hotswap-rs/tests/test_core_image.rs
 prismpath-hotswap-rs/tests/test_policy_core_check.rs
 prismpath-hotswap-rs/tests/test_distribution_conformance.rs
@@ -924,6 +933,7 @@ prismpath/tests/_dist.py
 prismpath/tests/_explore.py
 prismpath/tests/_repo.py
 prismpath/tests/_sandbox_probes.py
+prismpath/tests/cc_adapter_probe.py
 prismpath/tests/cause_literal_allow_list.txt
 prismpath/tests/distribution_open_cases.json
 prismpath/tests/fixtures/agent_old_starters/default-1b114af.core.json
