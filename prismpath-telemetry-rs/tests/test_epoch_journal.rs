@@ -147,3 +147,39 @@ fn an_acknowledgment_beyond_the_canon_range_is_refused_before_anything_is_writte
     assert!(!directory.join("acks.json").exists());
     assert_eq!(journal.retained().len(), 1);
 }
+
+/// The Rust half of `prismpath/telemetry/tests/test_telemetry_tools_rust.py`. That test names a directory in
+/// `PRISMPATH_JOURNAL_CROSS_DIR` and a plan in `plan.json`. This test writes a journal for Python to open
+/// and opens the one Python wrote there. Without the variable there is nothing to cross with, and the test
+/// says so rather than pass for work it did not do.
+#[test]
+fn the_journal_python_wrote_opens_here_and_the_journal_rust_wrote_opens_in_python() {
+    let Ok(base) = std::env::var("PRISMPATH_JOURNAL_CROSS_DIR") else {
+        eprintln!("PRISMPATH_JOURNAL_CROSS_DIR is not set: the cross language journal test runs from Python");
+        return;
+    };
+    let base = PathBuf::from(base);
+    let plan: Value = serde_json::from_str(&std::fs::read_to_string(base.join("plan.json")).unwrap()).unwrap();
+    let secret = hex::decode(plan["secret_hex"].as_str().unwrap()).unwrap();
+    let block_bits = plan["block_bits"].as_u64().unwrap() as usize;
+
+    // Rust writes
+    let mut journal = EpochJournal::open(&base.join("rust").join("journal"), block_bits, 5, None).unwrap();
+    for bits in plan["bits"].as_array().unwrap() {
+        journal.seal(bits.as_str().unwrap()).unwrap();
+    }
+    let acked = journal.chain()[plan["ack_epoch"].as_u64().unwrap() as usize].clone();
+    let tag = prismpath_telemetry_rs::ackchannel::sign_ack(&secret, &acked, 1).unwrap();
+    assert!(DurableAckReceiver::new(&mut journal, &secret).on_ack(&acked, 1, &tag).unwrap().accepted);
+
+    // Rust opens what Python wrote
+    let opened = EpochJournal::open(&base.join("python").join("journal"), block_bits, 5, None).unwrap();
+    let expected: Value = serde_json::from_str(&std::fs::read_to_string(base.join("python").join("expected.json")).unwrap()).unwrap();
+    assert!(opened.recovery_report().is_empty(), "a journal Python wrote opens with no finding");
+    assert_eq!(json!(opened.chain()), expected["chain"]);
+    assert!(opened.verify_chain());
+    let retained: serde_json::Map<String, Value> = opened.retained().into_iter().map(|(id, blocks)| (id.to_string(), json!(blocks))).collect();
+    assert_eq!(Value::Object(retained), expected["retained"]);
+    assert_eq!(opened.last_seq, expected["last_seq"].as_i64().unwrap());
+    assert_eq!(json!(opened.acked_through), expected["acked_through"]);
+}

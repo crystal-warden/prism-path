@@ -127,162 +127,164 @@ fn sha256_hex(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
 }
 
+/// A reader of Python's `json.loads` grammar that builds no value: it says whether a line is complete JSON.
+struct JsonScanner<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+impl JsonScanner<'_> {
+    fn space(&mut self) {
+        while matches!(self.bytes.get(self.at), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.at += 1;
+        }
+    }
+    fn word(&mut self, word: &str) -> bool {
+        let found = self.bytes[self.at..].starts_with(word.as_bytes());
+        if found {
+            self.at += word.len();
+        }
+        found
+    }
+    fn digits(&mut self) -> usize {
+        let start = self.at;
+        while matches!(self.bytes.get(self.at), Some(b'0'..=b'9')) {
+            self.at += 1;
+        }
+        self.at - start
+    }
+    fn number(&mut self) -> bool {
+        if self.bytes.get(self.at) == Some(&b'-') {
+            self.at += 1;
+            if self.word("Infinity") {
+                return true;
+            }
+        }
+        match self.bytes.get(self.at) {
+            Some(b'0') => self.at += 1,
+            Some(b'1'..=b'9') => {
+                self.digits();
+            }
+            _ => return false,
+        }
+        if self.bytes.get(self.at) == Some(&b'.') {
+            self.at += 1;
+            if self.digits() == 0 {
+                return false;
+            }
+        }
+        if matches!(self.bytes.get(self.at), Some(b'e' | b'E')) {
+            self.at += 1;
+            if matches!(self.bytes.get(self.at), Some(b'+' | b'-')) {
+                self.at += 1;
+            }
+            if self.digits() == 0 {
+                return false;
+            }
+        }
+        true
+    }
+    fn string(&mut self) -> bool {
+        self.at += 1;
+        loop {
+            match self.bytes.get(self.at) {
+                None => return false,
+                Some(b'"') => {
+                    self.at += 1;
+                    return true;
+                }
+                Some(b'\\') => {
+                    self.at += 1;
+                    match self.bytes.get(self.at) {
+                        Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => self.at += 1,
+                        Some(b'u') => {
+                            let hex = self.bytes.get(self.at + 1..self.at + 5);
+                            if !hex.is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit)) {
+                                return false;
+                            }
+                            self.at += 5;
+                        }
+                        _ => return false,
+                    }
+                }
+                Some(byte) if *byte < 0x20 => return false,
+                Some(_) => self.at += 1,
+            }
+        }
+    }
+    fn value(&mut self, depth: usize) -> bool {
+        if depth > 900 {
+            return false;
+        }
+        self.space();
+        match self.bytes.get(self.at) {
+            Some(b'"') => self.string(),
+            Some(b'{') => self.members(depth),
+            Some(b'[') => self.items(depth),
+            Some(b'-' | b'0'..=b'9') => self.number(),
+            _ => self.word("true") || self.word("false") || self.word("null") || self.word("NaN") || self.word("Infinity"),
+        }
+    }
+    fn items(&mut self, depth: usize) -> bool {
+        self.at += 1;
+        self.space();
+        if self.bytes.get(self.at) == Some(&b']') {
+            self.at += 1;
+            return true;
+        }
+        loop {
+            if !self.value(depth + 1) {
+                return false;
+            }
+            self.space();
+            match self.bytes.get(self.at) {
+                Some(b',') => self.at += 1,
+                Some(b']') => {
+                    self.at += 1;
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+    }
+    fn members(&mut self, depth: usize) -> bool {
+        self.at += 1;
+        self.space();
+        if self.bytes.get(self.at) == Some(&b'}') {
+            self.at += 1;
+            return true;
+        }
+        loop {
+            self.space();
+            if self.bytes.get(self.at) != Some(&b'"') || !self.string() {
+                return false;
+            }
+            self.space();
+            if self.bytes.get(self.at) != Some(&b':') {
+                return false;
+            }
+            self.at += 1;
+            if !self.value(depth + 1) {
+                return false;
+            }
+            self.space();
+            match self.bytes.get(self.at) {
+                Some(b',') => self.at += 1,
+                Some(b'}') => {
+                    self.at += 1;
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+    }
+}
+
 /// Whether `line` is complete JSON of any kind by Python's `json.loads`, which reads `NaN`, `Infinity`,
 /// `-Infinity`, numbers of any size and lone surrogate escapes that a stricter reader refuses. A line that
 /// is not is a torn write. The grammar is checked here and no value is built, so an error means the line
 /// stops short or is not JSON at all.
 fn is_json(line: &str) -> bool {
-    struct Scanner<'a> {
-        bytes: &'a [u8],
-        at: usize,
-    }
-    impl Scanner<'_> {
-        fn space(&mut self) {
-            while matches!(self.bytes.get(self.at), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-                self.at += 1;
-            }
-        }
-        fn word(&mut self, word: &str) -> bool {
-            let found = self.bytes[self.at..].starts_with(word.as_bytes());
-            if found {
-                self.at += word.len();
-            }
-            found
-        }
-        fn digits(&mut self) -> usize {
-            let start = self.at;
-            while matches!(self.bytes.get(self.at), Some(b'0'..=b'9')) {
-                self.at += 1;
-            }
-            self.at - start
-        }
-        fn number(&mut self) -> bool {
-            if self.bytes.get(self.at) == Some(&b'-') {
-                self.at += 1;
-                if self.word("Infinity") {
-                    return true;
-                }
-            }
-            match self.bytes.get(self.at) {
-                Some(b'0') => self.at += 1,
-                Some(b'1'..=b'9') => {
-                    self.digits();
-                }
-                _ => return false,
-            }
-            if self.bytes.get(self.at) == Some(&b'.') {
-                self.at += 1;
-                if self.digits() == 0 {
-                    return false;
-                }
-            }
-            if matches!(self.bytes.get(self.at), Some(b'e' | b'E')) {
-                self.at += 1;
-                if matches!(self.bytes.get(self.at), Some(b'+' | b'-')) {
-                    self.at += 1;
-                }
-                if self.digits() == 0 {
-                    return false;
-                }
-            }
-            true
-        }
-        fn string(&mut self) -> bool {
-            self.at += 1;
-            loop {
-                match self.bytes.get(self.at) {
-                    None => return false,
-                    Some(b'"') => {
-                        self.at += 1;
-                        return true;
-                    }
-                    Some(b'\\') => {
-                        self.at += 1;
-                        match self.bytes.get(self.at) {
-                            Some(b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') => self.at += 1,
-                            Some(b'u') => {
-                                let hex = self.bytes.get(self.at + 1..self.at + 5);
-                                if !hex.is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit)) {
-                                    return false;
-                                }
-                                self.at += 5;
-                            }
-                            _ => return false,
-                        }
-                    }
-                    Some(byte) if *byte < 0x20 => return false,
-                    Some(_) => self.at += 1,
-                }
-            }
-        }
-        fn value(&mut self, depth: usize) -> bool {
-            if depth > 900 {
-                return false;
-            }
-            self.space();
-            match self.bytes.get(self.at) {
-                Some(b'"') => self.string(),
-                Some(b'{') => self.members(depth),
-                Some(b'[') => self.items(depth),
-                Some(b'-' | b'0'..=b'9') => self.number(),
-                _ => self.word("true") || self.word("false") || self.word("null") || self.word("NaN") || self.word("Infinity"),
-            }
-        }
-        fn items(&mut self, depth: usize) -> bool {
-            self.at += 1;
-            self.space();
-            if self.bytes.get(self.at) == Some(&b']') {
-                self.at += 1;
-                return true;
-            }
-            loop {
-                if !self.value(depth + 1) {
-                    return false;
-                }
-                self.space();
-                match self.bytes.get(self.at) {
-                    Some(b',') => self.at += 1,
-                    Some(b']') => {
-                        self.at += 1;
-                        return true;
-                    }
-                    _ => return false,
-                }
-            }
-        }
-        fn members(&mut self, depth: usize) -> bool {
-            self.at += 1;
-            self.space();
-            if self.bytes.get(self.at) == Some(&b'}') {
-                self.at += 1;
-                return true;
-            }
-            loop {
-                self.space();
-                if self.bytes.get(self.at) != Some(&b'"') || !self.string() {
-                    return false;
-                }
-                self.space();
-                if self.bytes.get(self.at) != Some(&b':') {
-                    return false;
-                }
-                self.at += 1;
-                if !self.value(depth + 1) {
-                    return false;
-                }
-                self.space();
-                match self.bytes.get(self.at) {
-                    Some(b',') => self.at += 1,
-                    Some(b'}') => {
-                        self.at += 1;
-                        return true;
-                    }
-                    _ => return false,
-                }
-            }
-        }
-    }
-    let mut scanner = Scanner { bytes: line.as_bytes(), at: 0 };
+    let mut scanner = JsonScanner { bytes: line.as_bytes(), at: 0 };
     let complete = scanner.value(0);
     scanner.space();
     complete && scanner.at == line.len()

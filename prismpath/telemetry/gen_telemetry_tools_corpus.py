@@ -420,6 +420,13 @@ def epoch_journal_cases():
     script.write("chain.jsonl", lines[0] + "\n\n" + lines[1] + "\n")
     cases.append(script.open().done())
 
+    cases.extend(_acknowledgment_histories())
+    cases.extend(_pressure_and_damage_histories())
+    return {"secret_hex": ACK_SECRET.hex(), "cases": cases}
+
+
+def _acknowledgment_histories():
+    cases = []
     script = _Script("an_acknowledgment_is_replayed_forged_and_checked_across_a_restart")
     script.open().seal(0).seal(1).seal(2).seal(3)
     script.ack(0, 1)
@@ -447,6 +454,11 @@ def epoch_journal_cases():
     script.ack(0, 1).open()
     cases.append(script.done())
 
+    return cases
+
+
+def _pressure_and_damage_histories():
+    cases = []
     script = _Script("the_retention_cap_records_each_gap_before_the_bytes_go", max_data_epochs=2)
     script.open().seal(0).seal(1).seal(2).seal(3)
     script.ack(1, 1)
@@ -493,7 +505,7 @@ def epoch_journal_cases():
 
     script = _Script("a_smaller_cap_on_a_later_open_trims_the_retained_data").open().seal(0).seal(1).seal(2)
     cases.append(script.open(max_data_epochs=1).done())
-    return {"secret_hex": ACK_SECRET.hex(), "cases": cases}
+    return cases
 
 
 # ------------------------------------------------------------------------------------------ canary

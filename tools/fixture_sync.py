@@ -27,7 +27,8 @@ COPIES = {
                                                     "predicates", "reach", "rules_source"]),
     "prismpath-hotswap-rs/tests/fixtures": (KERNEL_CORPUS, ["distribution", "host_trace", "hotswap", "install_larger", "receipts"]),
     "prismpath-telemetry-rs/tests/fixtures": (WIRE_CORPUS, ["boundary", "concentrator", "decisions", "defined_wire", "inputs",
-                                                            "policy_forms", "receipt_stream", "receipts", "refresh", "replay", "spiral"]),
+                                                            "policy_forms", "receipt_stream", "receipts", "refresh", "replay", "spiral", "telemetry_tools"]),
+    "prismpath-preflight/tests/fixtures": (WIRE_CORPUS, ["telemetry_tools"]),
 }
 # A copy a crate reads from the other corpus: the wire crate's defined fields tests replay the kernel's
 # field definitions corpus, the same file the kernel crate copies.
