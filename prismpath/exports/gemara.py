@@ -419,79 +419,22 @@ def export_cause_mapping(
 
 # ------------------------------------------------------------------ pure policy rule matching
 
-def _const_value(node: Any) -> Tuple[bool, Any]:
-    if isinstance(node, list) and len(node) == 2 and node[0] in ("str", "bool"):
-        return True, node[1]
-    if (isinstance(node, list) and len(node) == 2 and node[0] == "num"
-            and isinstance(node[1], int) and not isinstance(node[1], bool)):
-        return True, node[1]
-    return False, None
-
-
-def _eval_when(condition: Any, reading: Mapping[str, Any]) -> Optional[bool]:
-    """Pure evaluator of a `prismpath.core/1` rule `when` AST for rule attribution."""
-    if not isinstance(condition, list) or not condition:
-        return None
-    tag = condition[0]
-    if tag == "always":
-        return True
-    if tag == "never":
-        return False
-    if tag == "truthy" and len(condition) == 2:
-        value = reading.get(condition[1])
-        return None if value is None else bool(value)
-    if tag == "cmp" and len(condition) == 4:
-        known, value = _const_value(condition[3])
-        if not known or condition[1] not in reading:
-            return None
-        have = reading[condition[1]]
-        op = condition[2]
-        if op in ("==", "!="):
-            return (have == value and type(have) is type(value)) == (op == "==")
-        if not all(isinstance(one, int) and not isinstance(one, bool) for one in (have, value)):
-            return None
-        return {"<": have < value, "<=": have <= value, ">": have > value, ">=": have >= value}.get(op)
-    if tag in ("in", "not in") and len(condition) == 3 and isinstance(condition[2], list):
-        if condition[1] not in reading:
-            return None
-        values = [_const_value(one) for one in condition[2]]
-        if not all(known for known, _v in values):
-            return None
-        have = reading[condition[1]]
-        inside = any(have == value and type(have) is type(value) for _k, value in values)
-        return inside == (tag == "in")
-    if tag == "not" and len(condition) == 2:
-        inner = _eval_when(condition[1], reading)
-        return None if inner is None else not inner
-    if tag in ("and", "or"):
-        parts = [_eval_when(operand, reading) for operand in condition[1:]]
-        if tag == "and":
-            return False if False in parts else (None if None in parts else True)
-        return True if True in parts else (None if None in parts else False)
-    return None
-
-
 def _match_policy_rule(
     policy_doc: Optional[Mapping[str, Any]],
     reading: Mapping[str, Any],
     expected_target: Optional[str],
 ) -> Tuple[Optional[int], Optional[Dict[str, Any]]]:
+    """The rule of the policy image that answered, by the floor's own matcher, so the export cites the rule the floor
+    would. A rule whose target is not the receipt's, or one the matcher cannot tell, is no attribution."""
     if not isinstance(policy_doc, Mapping) or expected_target is None or not reading:
         return None, None
     rules = policy_doc.get("rules")
     if not isinstance(rules, list):
         return None, None
-    for idx, rule in enumerate(rules):
-        if not isinstance(rule, dict):
-            continue
-        held = _eval_when(rule.get("when"), reading)
-        if held is None:
-            return None, None
-        if held:
-            if rule.get("target") == expected_target:
-                return idx, rule
-            return None, None
-    return None, None
+    found = floor.deciding_core_rule(rules, reading)
+    if found is None or found[1].get("target") != expected_target:
+        return None, None
+    return found
 
 
 def _format_when(condition: Any) -> str:
@@ -504,11 +447,11 @@ def _format_when(condition: Any) -> str:
     if tag == "truthy" and len(condition) == 2:
         return str(condition[1])
     if tag == "cmp" and len(condition) == 4:
-        known, value = _const_value(condition[3])
+        known, value = floor.constant_value(condition[3])
         rhs = json.dumps(value) if known else str(condition[3])
         return f"{condition[1]} {condition[2]} {rhs}"
     if tag in ("in", "not in") and len(condition) == 3 and isinstance(condition[2], list):
-        items = [json.dumps(v) if k else str(raw) for raw, (k, v) in ((r, _const_value(r)) for r in condition[2])]
+        items = [json.dumps(v) if k else str(raw) for raw, (k, v) in ((r, floor.constant_value(r)) for r in condition[2])]
         return f"{condition[1]} {tag} [{', '.join(items)}]"
     if tag == "not" and len(condition) == 2:
         return f"not ({_format_when(condition[1])})"
@@ -552,6 +495,13 @@ def _read_root_time_us(run_dir: Path) -> Optional[int]:
     return None
 
 
+def _outcome_source_rank(source: Any) -> int:
+    """How strongly an outcome line's source speaks for a receipt, from the order `run_store.OUTCOME_SOURCES` declares
+    (strongest first). A source it does not name ranks below all of them."""
+    sources = run_store.OUTCOME_SOURCES
+    return len(sources) - 1 - sources.index(source) if source in sources else -1
+
+
 def _read_outcomes_ro(run_dir: Path) -> Dict[int, Dict[str, Any]]:
     """Read bound outcome lines from `outcomes.jsonl` without acquiring any write lock."""
     path = run_dir / "outcomes.jsonl"
@@ -572,8 +522,7 @@ def _read_outcomes_ro(run_dir: Path) -> Dict[int, Dict[str, Any]]:
             continue
         # Hook outcomes win over runner outcomes, and both win over session-end no-outcome lines.
         prev = by_receipt.get(receipt_idx)
-        rank = {"session-end": 0, "runner": 1, "hook": 2}
-        if prev is None or rank.get(doc.get("source", ""), -1) >= rank.get(prev.get("source", ""), -1):
+        if prev is None or _outcome_source_rank(doc.get("source")) >= _outcome_source_rank(prev.get("source")):
             by_receipt[receipt_idx] = doc
     return by_receipt
 

@@ -13,7 +13,7 @@ from prismpath.distribution import kinds
 from prismpath.distribution.floor_image import (
     condition_fields, conjunct_equality, read_table, rule_conjuncts, rule_target, tree_atoms)
 from prismpath.distribution.floor_layout import layout_fields_by, read_layout
-from prismpath.distribution.floor_match import condition_holds, core_unable_rule, table_unable_edge
+from prismpath.distribution.floor_match import core_unable_rule, deciding_core_rule, table_unable_edge
 from prismpath.distribution.floor_vocabulary import (
     ALLOW, ESCALATE, REFUSE, REQUEST_HOST, UNABLE, UNABLE_INDEPENDENT_STALE, UNABLE_ZONE_UNKNOWN)
 
@@ -54,14 +54,11 @@ def _ask_core(image: bytes, reading: Mapping[str, Any], name: str) -> Tuple[Answ
         decision = policy.decide(policy.reading_bytes(dict(reading)))
     except Exception:  # noqa: BLE001 - a request the policy cannot read is no answer
         return SILENT, None
-    for index, rule in enumerate(policy.doc["rules"]):
-        held = condition_holds(rule.get("when"), reading)
-        if held is None:
-            break
-        if held:
-            if rule_target(rule) == decision.kind and (decision.kind == ALLOW or decision.verdict.get("target") == rule.get("target")):
-                return Answer(decision.kind, decision.cause, f"{name}:{index}"), rule
-            break
+    found = deciding_core_rule(policy.doc["rules"], reading)
+    if found is not None:
+        index, rule = found
+        if rule_target(rule) == decision.kind and (decision.kind == ALLOW or decision.verdict.get("target") == rule.get("target")):
+            return Answer(decision.kind, decision.cause, f"{name}:{index}"), rule
     return Answer(decision.kind, decision.cause), None
 
 
