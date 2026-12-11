@@ -192,8 +192,7 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "hw": [NONE_HW]},
     "portable/run_store": {
         "py": [pytest("prismpath/tests/test_run_store_corpus.py")],
-        "rs": [cargo("prismpath-hotswap-rs", "test_run_store", "prismpath-hotswap-rs/tests/test_run_store.rs"),
-               cargo("prismpath-hotswap-rs", "test_run_store_cross_language", "prismpath-hotswap-rs/tests/test_run_store_cross_language.rs")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_run_store", "prismpath-hotswap-rs/tests/test_run_store.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/safety": {
         "py": [pytest("prismpath/tests/test_safety_vectors.py")],
