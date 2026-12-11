@@ -10,10 +10,22 @@ from typing import Any, Mapping, Callable, Dict, Optional, Tuple
 
 from prismpath.distribution import install, kinds
 from prismpath.distribution import floor as floors
+from prismpath.distribution.pep_service import PepInputs, PepServices
 
 
-class DecisionMixin:
+class Decision:
     """The decision and action floor half of the enforcement point."""
+
+    def __init__(self, inputs: PepInputs, services: "PepServices"):
+        self.services = services
+        self.adapter = inputs.adapter
+        self.audit = inputs.audit
+        self.floor_unable = inputs.floor_unable
+        self.installed = inputs.installed
+        self.receipt_writer = inputs.receipt_writer
+        self.reconciliation = inputs.reconciliation
+        self.releases = inputs.releases
+        self.standing = inputs.standing
 
     def receipt_mark(self) -> Optional[str]:
         """X7: `held` on every receipt written while the PEP holds an expired release, else None."""
@@ -30,23 +42,23 @@ class DecisionMixin:
         which the next state record carries in its Facet body when the active release has a `policy.core` (H5). A
         reading the Facet codec refuses is decided and not carried. A PEP that holds an install record names the
         basis and the policy hash of the set that decided on every receipt (RC1), and `receipt` is its bytes."""
-        self._check_active()
+        self.services.check_active()
         held = self.floor_set()
         unable: Optional[dict] = None
-        if held is not None and request is not None and self._ceiling_bound():   # IS3: a floor alone allows nothing
+        if held is not None and request is not None and self.services.ceiling_bound():   # IS3: a floor alone allows nothing
             answered, unable = self._ask_floor_with_voice(held, request)
             if answered is not None:
                 return answered
-        cause = self.refusal()
+        cause = self.services.refusal()
         if cause is not None:
-            if self.fallback_decides():                               # FB1: the runtime runs the fallback set
+            if self.services.fallback_decides():                               # FB1: the runtime runs the fallback set
                 return self.receipt_writer.receipted({"decision": under_release(), "cause": None, "mark": None, "basis": "fallback",
                                         "policy_sha256": self.installed.fallback.policy_sha256}, request, unable=unable)
             return self.receipt_writer.receipted({"decision": None, "cause": cause, "mark": None}, request, unable=unable)
         decision = under_release()
         image = self.releases.active.bodies.get("policy.core") if reading is not None else None
         if image is not None:
-            self._keep(image, reading)
+            self.services.keep_reading(image, reading)
         out = {"decision": decision, "cause": None, "mark": self.receipt_mark()}
         if self.installed.record is not None or self.installed.record_lost:
             out.update(basis="release", policy_sha256=self.releases.active.policy_sha256)
@@ -59,9 +71,9 @@ class DecisionMixin:
     def _would(self, request: Dict[str, Any]) -> Tuple["floors.Answer", Optional[str]]:
         """AF7: what the active release, or the fallback policy when that decides, answers the request, and the policy
         hash of the set it asked. None when no set would have decided."""
-        if self.refusal() is None:
+        if self.services.refusal() is None:
             return floors.ask(self.adapter.kind, self.releases.active.bodies, request), self.releases.active.policy_sha256
-        if self.fallback_decides():
+        if self.services.fallback_decides():
             fallback = self.installed.fallback
             return floors.ask(self.adapter.kind, fallback.bodies, request), fallback.policy_sha256
         return floors.SILENT, None
@@ -72,16 +84,16 @@ class DecisionMixin:
             return ()
         return tuple(kinds.read_zones(ceiling.bodies["agent.zones"])["protected"])
 
-    def _above_new_ceiling_bodies(self, new_ceiling: "install.HeldSet", record: "install.Record") -> Mapping[str, bytes]:
+    def above_new_ceiling_bodies(self, new_ceiling: "install.HeldSet", record: "install.Record") -> Mapping[str, bytes]:
         """Return the held floor or fallback bodies that exceed a proposed narrower ceiling."""
         for other in (install.FLOOR, install.FALLBACK):
-            held = self._held_in(record, other)
+            held = self.services.held_in(record, other)
             if held is not None and not held.empty and not install.inside(
                     self.adapter.kind, new_ceiling, held.bodies, whole=other != install.FLOOR):
                 return held.bodies
         return {}
 
-    def _audit_ceiling_triggered(self, *, trigger: str, stopped: dict, ceiling: Optional["install.HeldSet"],
+    def audit_ceiling_triggered(self, *, trigger: str, stopped: dict, ceiling: Optional["install.HeldSet"],
                                  bodies: Mapping[str, bytes], whole: bool = True) -> None:
         """Write a ceiling trigger ledger entry carrying the stopped release or set, the ceiling set id, and its
         witness. The witness stays in the ledger and is never placed in state records or user notices."""
@@ -97,13 +109,13 @@ class DecisionMixin:
             "result": "ceiling-triggered",
         })
 
-    def _expire_escalations(self) -> None:
+    def expire_escalations(self) -> None:
         """Close open floor escalations past the answer lifetime and report each as unable."""
         if (self.installed.record is None or self.installed.record_lost
                 or not kinds.floor_form(self.adapter.kind).escalates):
             return
         book = self.book()
-        expired = book.expire_unanswered(self.time())
+        expired = book.expire_unanswered(self.services.time())
         if not expired:
             return
         held = self.floor_set()
@@ -112,7 +124,7 @@ class DecisionMixin:
             rule = entry.get("rule") or "floor"
             self.floor_unable.record(rule, floors.UNABLE_ESCALATION_UNANSWERED, floors.rule_purpose(meta, rule))
 
-    def _drain_adapter_unable(self) -> None:
+    def drain_adapter_unable(self) -> None:
         """Consume unable floor events spooled by another process of the home or by the edge loader."""
         if self.installed.record is None or self.installed.record_lost:
             return
@@ -159,7 +171,7 @@ class DecisionMixin:
         book = self.book()
         if outcome == floors.ALLOW and override and meta.get("rate") is not None:
             try:
-                counted = book.spend(answer.rule, meta["rate"], self.time())
+                counted = book.spend(answer.rule, meta["rate"], self.services.time())
             except OSError:
                 return None, self.floor_unable.record(
                     answer.rule or "floor", floors.UNABLE_SAVE_FAILED, purpose)
@@ -186,7 +198,7 @@ class DecisionMixin:
         data, digest = floors.receipt(doc)
         if outcome == floors.ESCALATE:
             try:
-                book.escalated(digest, held.policy_sha256, self.time(), rule=answer.rule)
+                book.escalated(digest, held.policy_sha256, self.services.time(), rule=answer.rule)
             except OSError:
                 return None, self.floor_unable.record(
                     answer.rule or "floor", floors.UNABLE_SAVE_FAILED, purpose)
@@ -198,8 +210,7 @@ class DecisionMixin:
 
     def book(self) -> "floors.Book":
         """AF8, OP3, OP4: the rate counts and the open escalations, beside the install record in both copies."""
-        return floors.Book.load(self._book_paths())
+        return floors.Book.load(self.book_paths())
 
-    def _book_paths(self) -> Tuple[str, str]:
+    def book_paths(self) -> Tuple[str, str]:
         return os.path.join(self.installed.dir, "rates.json"), os.path.join(self.installed.copy, "rates.json")
-

@@ -538,7 +538,10 @@ prismpath/distribution/pep_fresh.py
 prismpath/distribution/pep_load.py
 prismpath/distribution/pep_provision.py
 prismpath/distribution/pep_receipts.py
+prismpath/distribution/pep_recorder.py
 prismpath/distribution/pep_release.py
+prismpath/distribution/pep_service.py
+prismpath/distribution/pep_start.py
 prismpath/distribution/pep_state.py
 prismpath/distribution/pep_staging.py
 prismpath/distribution/reconcile.py

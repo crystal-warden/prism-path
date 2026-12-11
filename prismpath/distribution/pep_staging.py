@@ -23,27 +23,44 @@ from prismpath.distribution.pep_release import (
     Release,
     change_subject_of,
 )
+from prismpath.distribution.pep_service import PepInputs, PepServices
 
 
-class StagingMixin:
-    """The staging half of the enforcement point. It reads and writes the state that `Pep` builds."""
+class Staging:
+    """Staging and applying releases and install statements."""
+
+    def __init__(self, inputs: PepInputs, services: "PepServices"):
+        self.services = services
+        self.adapter = inputs.adapter
+        self.audit = inputs.audit
+        self.clock = inputs.clock
+        self.freshness = inputs.freshness
+        self.has_clock = inputs.has_clock
+        self.installed = inputs.installed
+        self.instance_key = inputs.instance_key
+        self.receipt_writer = inputs.receipt_writer
+        self.reconciliation = inputs.reconciliation
+        self.releases = inputs.releases
+        self.reporting = inputs.reporting
+        self.standing = inputs.standing
+        self.store = inputs.store
+        self.target = inputs.target
 
     def needs(self, blob_sha256s: Iterable[str]) -> Tuple[str, ...]:
         """X5, B5: which of the offered blobs this PEP does not hold. An offer is a hint and changes nothing."""
         return tuple(name for name in blob_sha256s if self.store.get(name) is None)
 
-    # ------------------------------------------------------------------ G1, G2: stage
-    def _refuse(self, cause: str, subject: Optional[str] = None, **details) -> bytes:
+    def refuse(self, cause: str, subject: Optional[str] = None, **details) -> bytes:
         self.audit.append("distribution", "refused", {**details, "cause": cause, "result": "refused",
                                                       **({"subject": subject} if subject else {})})
-        return self._record("refused", cause, subject)
+        return self.services.write_record("refused", cause, subject)
 
     def refuse_fetched(self, cause: str, name: str) -> bytes:
         """B4, B9: the binding refused the blob `name` before anything was staged, for a hash that is not the
         one asked for or more bytes than were promised. The refusal is the PEP's own, in its audit log and its
         records, and nothing else changes."""
-        self._check_active()
-        return self._refuse(cause, blob=name)
+        self.services.check_active()
+        return self.refuse(cause, blob=name)
 
     def blob(self, name: str) -> Optional[bytes]:
         """X5: a blob the PEP already holds under its SHA-256, so a renewal fetches no body it has."""
@@ -52,16 +69,16 @@ class StagingMixin:
     def stage(self, sealed: bytes, body: bytes) -> bytes:
         """Verify one sealed envelope and its body and hold it (G1). Returns the stage-ack state record. A
         reconciling PEP stages as in any other state, and the widening rule compares with the held release (C8)."""
-        self._check_active()
+        self.services.check_active()
         if not self.standing.provisioned:
-            return self._refuse("dist:unknown-key")                 # P1, P2 step 4
+            return self.refuse("dist:unknown-key")                 # P1, P2 step 4
         if self.standing.locked and self.standing.stream is None:
-            return self._refuse("dist:floor-lost")
-        return self._stage(sealed, body, message=True)
+            return self.refuse("dist:floor-lost")
+        return self.stage_statement(sealed, body, message=True)
 
-    def _stage(self, sealed: bytes, body: bytes, *, message: bool) -> bytes:
+    def stage_statement(self, sealed: bytes, body: bytes, *, message: bool) -> bytes:
         """`stage` once the PEP is provisioned. `message` false is a statement brought by provisioning (IS4, IS13)."""
-        verdict = verify(sealed, body, trust=self.standing.trust, pep=self.view(message), now=int(self.clock()))
+        verdict = verify(sealed, body, trust=self.standing.trust, pep=self.services.view(message), now=int(self.clock()))
         envelope = verdict.envelope
         envelope_id = envelope.envelope_id if envelope is not None else None
         answer = envelope is not None and envelope.artifact == kinds.ANSWER
@@ -70,34 +87,34 @@ class StagingMixin:
         if subject == install.CHANGE:
             subject = change_subject_of(bytes(body))                  # H10: the set an install change statement carries
         if self.installed.record_lost and (envelope is None or envelope.artifact not in kinds.ON_TRUST_STREAM):
-            return self._refuse(install.INSTALL_LOST, envelope_id=envelope_id, subject=subject)   # IS10
+            return self.refuse(install.INSTALL_LOST, envelope_id=envelope_id, subject=subject)   # IS10
         if self.standing.locked and not (installing or answer):
-            return self._refuse("dist:floor-lost")                   # Q5: a locked PEP still takes install statements
+            return self.refuse("dist:floor-lost")                   # Q5: a locked PEP still takes install statements
         if (self.installed.ceiling_lost and envelope is not None and envelope.artifact not in kinds.ON_TRUST_STREAM
                 and envelope.artifact not in (install.CEILING, install.TRUST, kinds.ANSWER)):
-            return self._refuse(install.INSTALL_LOST, envelope_id=envelope_id, subject=subject)   # IS10: frozen
+            return self.refuse(install.INSTALL_LOST, envelope_id=envelope_id, subject=subject)   # IS10: frozen
         if (self.installed.floor_lost and envelope is not None and envelope.artifact not in kinds.ON_TRUST_STREAM
                 and envelope.artifact not in (install.FLOOR, install.CEILING, install.TRUST, kinds.ANSWER)):
-            return self._refuse(install.INSTALL_LOST, envelope_id=envelope_id, subject=subject)   # IS10: frozen
+            return self.refuse(install.INSTALL_LOST, envelope_id=envelope_id, subject=subject)   # IS10: frozen
         if verdict.time_floor is not None and self.standing.trust.readable and verdict.time_floor > self.standing.trust.time_floor:
             self.standing.trust = save_trust(self.store, replace(self.standing.trust, time_floor=verdict.time_floor))      # V13, T1
         if not verdict.ok:
             if verdict.cause == install.ABOVE_CEILING and envelope is not None:
                 artifact_key = envelope.meta.get("as", envelope.artifact) if installing else envelope.artifact
-                self._audit_ceiling_triggered(
+                self.services.audit_ceiling_triggered(
                     trigger="refusal",
                     stopped={"artifact": envelope.artifact, "seq": envelope.seq, "release": envelope.release,
                              "envelope_id": envelope_id, "policy_sha256": envelope.policy_sha256},
                     ceiling=self.installed.ceiling,
                     bodies={artifact_key: bytes(body)},
                     whole=not installing or envelope.artifact != install.FLOOR)
-            return self._refuse(verdict.cause, envelope_id=envelope_id, subject=subject)
+            return self.refuse(verdict.cause, envelope_id=envelope_id, subject=subject)
         if verdict.unchanged:
             if installing and envelope.artifact in self.installed.owed:
-                return self._report_owed(envelope.artifact)          # SI8: the resend makes the owed event
-            return self._record("beat")                               # Q3, R1, IS6: changes nothing, reports its state
-        if installing and subject == install.FALLBACK and not self._ceiling_bound():
-            return self._refuse(install.BOUNDS_MISSING, envelope_id=envelope_id, subject=subject)  # IS3: no ceiling
+                return self.report_owed(envelope.artifact)          # SI8: the resend makes the owed event
+            return self.services.write_record("beat")                               # Q3, R1, IS6: changes nothing, reports its state
+        if installing and subject == install.FALLBACK and not self.ceiling_bound():
+            return self.refuse(install.BOUNDS_MISSING, envelope_id=envelope_id, subject=subject)  # IS3: no ceiling
         if installing:
             return self._stage_install(envelope, bytes(sealed), bytes(body))
         if answer:
@@ -108,24 +125,24 @@ class StagingMixin:
             return self._apply_rotation(envelope, body)
         if envelope.artifact == "trust.controller":
             return self._apply_controller(envelope, body)
-        bounds = self._bounds_refusal()
+        bounds = self.bounds_refusal()
         if bounds is not None:
-            return self._refuse(bounds, envelope_id=envelope_id)    # IS3: no release until both bounds are held
+            return self.refuse(bounds, envelope_id=envelope_id)    # IS3: no release until both bounds are held
         staged = self.releases.staged
         if staged is not None and staged.stream == envelope.stream and envelope.seq < staged.seq:
-            return self._refuse("dist:seq-replay", envelope_id=envelope_id)   # G2
+            return self.refuse("dist:seq-replay", envelope_id=envelope_id)   # G2
         if envelope.artifact in kinds.STATEMENTS and staged is not None and staged.stream == envelope.stream \
                 and staged.seq == envelope.seq and (kinds.STATEMENTS - {envelope.artifact}) & set(staged.bodies):
-            return self._refuse(kinds.BAD_FORMAT, envelope_id=envelope_id)      # W11: one statement a release
+            return self.refuse(kinds.BAD_FORMAT, envelope_id=envelope_id)      # W11: one statement a release
         if envelope.artifact == "trust.change" and not widening.changes(bytes(body), self.releases.active and
                                                                         self.releases.active.policy_sha256):
-            return self._refuse(widening.UNSIGNED, envelope_id=envelope_id)    # W11: a first install widens
+            return self.refuse(widening.UNSIGNED, envelope_id=envelope_id)    # W11: a first install widens
         if envelope.artifact not in kinds.STATEMENTS:
             same = staged is not None and staged.stream == envelope.stream and staged.seq == envelope.seq
-            cause = self._widening(envelope.widens, envelope.replaces,
+            cause = self.widening(envelope.widens, envelope.replaces,
                                    {envelope.artifact: bytes(body)}, staged.bodies if same else {}, whole=False)
             if cause is not None:
-                return self._refuse(cause, envelope_id=envelope_id)           # V12
+                return self.refuse(cause, envelope_id=envelope_id)           # V12
         if staged is None or staged.seq != envelope.seq:
             staged = Release(envelope.stream, envelope.seq, envelope.policy_sha256, envelope.release,
                              envelope.replaces, envelope.widens)
@@ -137,13 +154,13 @@ class StagingMixin:
         staged.paths[envelope.artifact] = self.store.blob_path(names.body)
         self.store.write("staged.json", STAGED_RELEASE_FORMAT, {"release": staged.document()})
         self.releases.staged = staged
-        self._keep_blobs()                                           # a replaced release's blobs go (G2), not C11's
+        self.keep_blobs()                                           # a replaced release's blobs go (G2), not C11's
         self.audit.append("distribution", "staged", {"envelope_id": envelope_id, "artifact": envelope.artifact,
                                                      "seq": envelope.seq, "release": envelope.release,
                                                      "result": "staged"})
-        return self._record("staged")
+        return self.services.write_record("staged")
 
-    def _ceiling_bound(self) -> bool:
+    def ceiling_bound(self) -> bool:
         """IS3: the PEP holds a ceiling, or knows the one it held is lost (IS10). Until then a fallback set is refused,
         a fallback policy it holds does not decide and an action floor it holds allows nothing."""
         return self.installed.ceiling_bound
@@ -151,9 +168,9 @@ class StagingMixin:
     def bounds_missing(self) -> Optional[str]:
         """IS3: the cause every release is refused with while the PEP lacks a bound it needs, None when it holds them.
         What a setup command warns about after a provisioning."""
-        return self._bounds_refusal()
+        return self.bounds_refusal()
 
-    def _bounds_refusal(self) -> Optional[str]:
+    def bounds_refusal(self) -> Optional[str]:
         """IS3, IS10: the refusal of every release, at staging, at commit and at a rollback, while the PEP does not hold
         both an action floor and a ceiling. A lost record, ceiling or floor freezes it (`dist:install-lost`), and one
         that never held both refuses with `dist:bounds-missing`. A PEP whose layout labels no command field takes no
@@ -166,7 +183,7 @@ class StagingMixin:
             return install.BOUNDS_MISSING
         return None
 
-    def _widening(self, widens: bool, replaces: str, artifacts: Dict[str, bytes], staged: Dict[str, bytes], *,
+    def widening(self, widens: bool, replaces: str, artifacts: Dict[str, bytes], staged: Dict[str, bytes], *,
                   whole: bool) -> Optional[str]:
         """V12 against the active release. `artifacts` are the bodies being judged and `staged` what is already
         staged of the same release, where its widening statement is. A PEP that can decide compares one artifact
@@ -190,7 +207,6 @@ class StagingMixin:
                               active_policy=active.policy_sha256 if active else None, answer=answer,
                               statement=staged.get("trust.widening"), change=staged.get("trust.change"))
 
-    # ------------------------------------------------------------------ IS4 to IS12: the install statements
     def _stage_install(self, envelope, sealed: bytes, body: bytes) -> bytes:
         """IS4: an `install.trust` is applied as soon as it verifies (IS11). A statement of a set is staged durably, as
         G1 stages an envelope, with event `staged`, a set at a higher `seq` replacing the staged one of its kind, and
@@ -214,7 +230,7 @@ class StagingMixin:
         self.audit.append("distribution", "staged", {"envelope_id": envelope.envelope_id, "artifact": kind,
                                                      "as": named, "seq": envelope.seq, "release": envelope.release,
                                                      "result": "staged"})
-        ack = self._record("staged", subject=kind)
+        ack = self.services.write_record("staged", subject=kind)
         if not staged.whole(self.adapter.kind):
             return ack
         if staged.pair() is None:
@@ -233,7 +249,7 @@ class StagingMixin:
         kind = kinds.read_install_change(body)["set"]
         held = self.installed.held(kind)
         if not install.changes_set(body, kind, held.policy_sha256 if held is not None else None):
-            return self._refuse(install.UNSIGNED, envelope_id=envelope.envelope_id, subject=kind)
+            return self.refuse(install.UNSIGNED, envelope_id=envelope.envelope_id, subject=kind)
         staged = self.installed.staged.get(kind)
         if staged is None or staged.seq != envelope.seq:
             staged = install.Staged(kind, envelope.seq, envelope.policy_sha256, envelope.release, envelope.replaces,
@@ -245,7 +261,7 @@ class StagingMixin:
         self.audit.append("distribution", "staged", {"envelope_id": envelope.envelope_id, "artifact": install.CHANGE,
                                                      "set": kind, "seq": envelope.seq, "release": envelope.release,
                                                      "result": "staged"})
-        return self._record("staged", subject=kind)
+        return self.services.write_record("staged", subject=kind)
 
     def _drop_install_staged(self, kind: str) -> None:
         self.installed.save_staged({one: staged for one, staged in self.installed.staged.items() if one != kind})
@@ -258,15 +274,15 @@ class StagingMixin:
         active release is above lapses it (CL3), and a fallback policy that now decides is run (FB8)."""
         kind, target = staged.kind, self.adapter.kind
         record = self.installed.record
-        refuse = lambda cause: (self._drop_install_staged(kind), self._refuse(cause, subject=kind, seq=staged.seq))[1]  # noqa: E731
-        cause, stands_out = self._set_refusal(staged, record, ceiling_lost=self.installed.ceiling_lost)
+        refuse = lambda cause: (self._drop_install_staged(kind), self.refuse(cause, subject=kind, seq=staged.seq))[1]  # noqa: E731
+        cause, stands_out = self.set_refusal(staged, record, ceiling_lost=self.installed.ceiling_lost)
         if cause is not None:
             if cause == install.ABOVE_CEILING:
-                ceiling_ref = staged.held() if kind == install.CEILING else self._held_in(record, install.CEILING)
+                ceiling_ref = staged.held() if kind == install.CEILING else self.held_in(record, install.CEILING)
                 bodies_checked = (
                     {name: body for name, body in staged.bodies.items() if name != kinds.NONE}
-                    if kind != install.CEILING else self._above_new_ceiling_bodies(staged.held(), record))
-                self._audit_ceiling_triggered(
+                    if kind != install.CEILING else self.services.above_new_ceiling_bodies(staged.held(), record))
+                self.services.audit_ceiling_triggered(
                     trigger="refusal",
                     stopped={"artifact": kind, "seq": staged.seq, "release": staged.release,
                              "policy_sha256": staged.policy_sha256},
@@ -276,12 +292,12 @@ class StagingMixin:
             return refuse(cause)
         bodies = {name: body for name, body in staged.bodies.items() if name != kinds.NONE}
         new = staged.held()
-        floor_before = self._held_in(record, install.FLOOR)
+        floor_before = self.held_in(record, install.FLOOR)
         floor_before = floor_before.set_id if floor_before is not None else ""
         # CL3: a ceiling that narrows below the active release is no widening; the release lapses and says so itself
         lapses = (kind == install.CEILING and self.releases.active is not None and bodies
                   and not install.inside(target, new, self.releases.active.bodies))
-        before, bound_before = self.fallback_decides(), self._ceiling_bound()
+        before, bound_before = self.services.fallback_decides(), self.ceiling_bound()
         self.installed.mark(install=True, **({"ceiling": True} if kind == install.CEILING and bodies else {}))
         self._keep_both(staged, new)
         sets, seqs = dict(record.sets), dict(record.seqs)
@@ -292,7 +308,7 @@ class StagingMixin:
             self.installed.ceiling_lost = False                      # IS10: the record that holds the ceiling is written
         self.installed.save_staged({one: held for one, held in self.installed.staged.items() if one != kind})
         if kind == install.FLOOR and bodies:
-            floors.Book.begin(self._book_paths())        # SI11: a book no copy of which reads later was lost
+            floors.Book.begin(self.services.book_paths())        # SI11: a book no copy of which reads later was lost
             self.adapter.pin_floor(new)
         detail = {"artifact": kind, "seq": staged.seq, "set_id": new.set_id,
                   "envelopes": self.installed.statement_ids(), "result": event}
@@ -301,9 +317,9 @@ class StagingMixin:
         self.audit.append("distribution", event, detail)
         owed = (event, install.WIDENED if stands_out else None, kind)
         if lapses:
-            applied = self._record(*owed)
+            applied = self.services.write_record(*owed)
             self.installed.settle(kind)
-            self.lapse(install.ABOVE_CEILING)                        # CL3, as under R5
+            self.services.lapse(install.ABOVE_CEILING)                        # CL3, as under R5
             return applied
         made = self._apply_runtime(kind, owed, before, floor_before, bound_before=bound_before)
         self.installed.settle(kind)                                  # SI8: the event is made
@@ -322,17 +338,17 @@ class StagingMixin:
         owed (SI4, SI8), so no cut leaves a floor outside its ceiling. The ceiling's event comes first, then the
         floor's, and a release the new ceiling is above lapses (CL3)."""
         target, record = self.adapter.kind, self.installed.record
-        cause, ceiling_out = self._set_refusal(ceiling, record, ceiling_lost=self.installed.ceiling_lost, paired=True)
+        cause, ceiling_out = self.set_refusal(ceiling, record, ceiling_lost=self.installed.ceiling_lost, paired=True)
         new_ceiling = ceiling.held()
         floor_out = False
         if cause is None and "policy.core" in floor.bodies:
             cause = install.out_of_scope(target, install.FLOOR, floor.bodies["policy.core"], new_ceiling)   # CL4
         if cause is None:
             under = replace(record, sets={**record.sets, install.CEILING: new_ceiling})
-            cause, floor_out = self._set_refusal(floor, under, ceiling_lost=False)
+            cause, floor_out = self.set_refusal(floor, under, ceiling_lost=False)
         if cause is not None:
             if cause == install.ABOVE_CEILING:
-                self._audit_ceiling_triggered(
+                self.services.audit_ceiling_triggered(
                     trigger="refusal",
                     stopped={"artifact": install.FLOOR, "seq": floor.seq, "release": floor.release,
                              "ceiling_seq": ceiling.seq, "ceiling_release": ceiling.release},
@@ -342,13 +358,13 @@ class StagingMixin:
             self._drop_install_staged(install.CEILING)
             self._drop_install_staged(install.FLOOR)
             for one in (ceiling, floor):
-                made = self._refuse(cause, subject=one.kind, seq=one.seq)
+                made = self.refuse(cause, subject=one.kind, seq=one.seq)
             return made
         new_floor = floor.held()
-        floor_before = self._held_in(record, install.FLOOR)
+        floor_before = self.held_in(record, install.FLOOR)
         floor_before = floor_before.set_id if floor_before is not None else ""
         lapses = self.releases.active is not None and not install.inside(target, new_ceiling, self.releases.active.bodies)
-        before, bound_before = self.fallback_decides(), self._ceiling_bound()
+        before, bound_before = self.services.fallback_decides(), self.ceiling_bound()
         self.installed.mark(install=True, ceiling=True)
         for staged, new in ((ceiling, new_ceiling), (floor, new_floor)):
             self._keep_both(staged, new)
@@ -360,7 +376,7 @@ class StagingMixin:
         self.installed.ceiling_lost = False
         self.installed.save_staged({one: held for one, held in self.installed.staged.items()
                                     if one not in (install.CEILING, install.FLOOR)})
-        floors.Book.begin(self._book_paths())                        # SI11: as for a floor applied alone
+        floors.Book.begin(self.services.book_paths())                        # SI11: as for a floor applied alone
         self.adapter.pin_floor(new_floor)
         for kind, staged, new in ((install.CEILING, ceiling, new_ceiling), (install.FLOOR, floor, new_floor)):
             detail = {"artifact": kind, "seq": staged.seq, "set_id": new.set_id,
@@ -370,21 +386,21 @@ class StagingMixin:
             self.audit.append("distribution", events[kind], detail)
         owed = {kind: (events[kind], install.WIDENED if events[kind] == "install-widened" else None, kind)
                 for kind in events}
-        self._record(*owed[install.CEILING])
+        self.services.write_record(*owed[install.CEILING])
         self.installed.settle(install.CEILING)
         if lapses:
-            applied = self._record(*owed[install.FLOOR])
+            applied = self.services.write_record(*owed[install.FLOOR])
             self.installed.settle(install.FLOOR)
-            self.lapse(install.ABOVE_CEILING)                        # CL3, as under R5
+            self.services.lapse(install.ABOVE_CEILING)                        # CL3, as under R5
             return applied
         made = self._apply_runtime(install.FLOOR, owed[install.FLOOR], before, floor_before, bound_before=bound_before)
         self.installed.settle(install.FLOOR)
         return made
 
-    def _report_owed(self, kind: str) -> bytes:
+    def report_owed(self, kind: str) -> bytes:
         """SI8: make the event owed for the set of `kind` in force, then clear it in the witness."""
         event = self.installed.owed[kind]
-        made = self._record(event, install.WIDENED if event == "install-widened" else None, kind)
+        made = self.services.write_record(event, install.WIDENED if event == "install-widened" else None, kind)
         self.installed.settle(kind)
         return made
 
@@ -394,32 +410,32 @@ class StagingMixin:
         `bound_before` false, lets a held action floor allow (IS3), so it runs the runtime step where the runtime holds
         the floor (`xdp`)."""
         floor_in_runtime = self.adapter.floor_in_runtime
-        bound_now = (not bound_before and floor_in_runtime and self._ceiling_bound()
-                     and self.floor_set() is not None)
+        bound_now = (not bound_before and floor_in_runtime and self.ceiling_bound()
+                     and self.services.floor_set() is not None)
         # FB8, C6: a set the runtime runs, a fallback policy, or an action floor where the runtime holds it (`xdp`)
         in_runtime = kind == install.FALLBACK or (kind == install.FLOOR and floor_in_runtime) or bound_now
         if in_runtime and self.reconciliation.reconciling is not None:
             state = self.reconciliation.reconciling
             if state["withdrawn"]:                                   # C8: the withdrawn runtime runs the new set
                 try:
-                    self._withdraw(self._withdraw_cause())
+                    self.services.withdraw(self.services.withdraw_cause())
                 except Exception:  # noqa: BLE001 - not withdrawn after all; the next tick tries again (C9)
                     state["withdrawn"] = False
             if kind == install.FLOOR and not state["withdrawn"] and state["running_floor"] is None:
                 state["running_floor"] = floor_before                # C10, H14: the runtime may hold the floor before
-            return self._record(*owed)
-        if kind == install.FALLBACK and (before or self.fallback_decides()):
-            return self._runtime_step(owed, None)                    # FB8: the new fallback set decides at once
+            return self.services.write_record(*owed)
+        if kind == install.FALLBACK and (before or self.services.fallback_decides()):
+            return self.services.runtime_step(owed, None)                    # FB8: the new fallback set decides at once
         if in_runtime and (kind == install.FLOOR or bound_now):
-            return self._runtime_step(owed, self.releases.active, floor_before=floor_before)   # C6, AF1: the runtime loads it
-        return self._record(*owed)
+            return self.services.runtime_step(owed, self.releases.active, floor_before=floor_before)   # C6, AF1: the runtime loads it
+        return self.services.write_record(*owed)
 
     @staticmethod
-    def _held_in(record: "install.Record", kind: str) -> Optional["install.HeldSet"]:
+    def held_in(record: "install.Record", kind: str) -> Optional["install.HeldSet"]:
         held = record.sets[kind]
         return None if held is None or held.empty else held
 
-    def _set_refusal(self, staged: "install.Staged", record: "install.Record", *,
+    def set_refusal(self, staged: "install.Staged", record: "install.Record", *,
                      ceiling_lost: bool, paired: bool = False) -> Tuple[Optional[str], bool]:
         """IS4, IS6, IS12, CL3: what applying the whole set `staged` over `record` meets, (cause or None, whether it
         stands out). It is held to its `seq` again, to the kind's own checks over the whole set, to the ceiling
@@ -438,12 +454,12 @@ class StagingMixin:
                 if cause is not None:
                     return cause, False
         new = staged.held()
-        if kind != install.CEILING and bodies and not install.inside(target, self._held_in(record, install.CEILING),
+        if kind != install.CEILING and bodies and not install.inside(target, self.held_in(record, install.CEILING),
                                                                      bodies, whole=kind != install.FLOOR):
             return install.ABOVE_CEILING, False                      # CL3, IS4: the ceiling held at apply
         if kind == install.CEILING and bodies:
             for other in ((install.FALLBACK,) if paired else (install.FLOOR, install.FALLBACK)):
-                held = self._held_in(record, other)
+                held = self.held_in(record, other)
                 if held is not None and not install.inside(target, new, held.bodies, whole=other != install.FLOOR):
                     return install.ABOVE_CEILING, False              # CL3: the engineer narrows those first
         lost = kind == install.CEILING and ceiling_lost                      # IS10, IS12: a ceiling after a lost one
@@ -461,9 +477,8 @@ class StagingMixin:
         event = "install-widened" if widened else "install-applied"
         self.audit.append("distribution", event, {"artifact": install.TRUST, "seq": envelope.seq,
                                                   "envelope_id": envelope.envelope_id, "result": event})
-        return self._record(event, install.WIDENED if widened else None, install.TRUST)
+        return self.services.write_record(event, install.WIDENED if widened else None, install.TRUST)
 
-    # ------------------------------------------------------------------ OP1 to OP4: the operator's answer
     def _apply_answer(self, envelope, sealed: bytes, body: bytes) -> bytes:
         """OP2 to OP4: an answer that verified names this PEP's id and an open escalation the action floor made under
         the floor it still holds, `dist:answer-unbound` otherwise. An `allow` past the signed `answer_rate` is
@@ -474,33 +489,33 @@ class StagingMixin:
         PEP sends `answered` with subject 5. An `allow` lets the one request of that escalation through once,
         uncounted by AF8, and a `refuse` keeps it refused."""
         doc = kinds.read_answer(body)
-        held = self.floor_set()
-        book = self.book()
-        now = self.time()
+        held = self.services.floor_set()
+        book = self.services.book()
+        now = self.services.time()
         own = state_record.pep_id(self.instance_key.public_raw).hex()
         bound = (doc["pep"] == own and held is not None and held.policy_sha256 == envelope.policy_sha256)
         open_one = book.find(doc["receipt"], held.policy_sha256, now) if bound else None
         if open_one is None:
-            return self._refuse(floors.UNBOUND, subject=kinds.ANSWER, envelope_id=envelope.envelope_id)
+            return self.refuse(floors.UNBOUND, subject=kinds.ANSWER, envelope_id=envelope.envelope_id)
         if doc["answer"] == floors.ALLOW:
             meta = next(iter(held.envelopes.values())).meta if held.envelopes else {}
             rate = meta.get("answer_rate")
             if rate is None or book.spend_answer(rate, now) is None:
-                return self._refuse(floors.RATE, subject=kinds.ANSWER, envelope_id=envelope.envelope_id)   # OP4
+                return self.refuse(floors.RATE, subject=kinds.ANSWER, envelope_id=envelope.envelope_id)   # OP4
         log = self._floor_log()
         with self._floor_log_lock():
             log.keep_answer(envelope.envelope_id, sealed, body)      # before any receipt names it
             book.answered(open_one)                                  # OP3: before the PEP acts on it
             data, digest = log.append({"basis": "operator", "outcome": doc["answer"], "answer": envelope.envelope_id,
                                        "answers": doc["receipt"], "policy_sha256": held.policy_sha256, "kept": True,
-                                       "mark": self.receipt_mark(), **self.receipt_writer.place(None)}, floors.receipt)
+                                       "mark": self.services.receipt_mark(), **self.receipt_writer.place(None)}, floors.receipt)
             log.seal(self.instance_key, held.policy_sha256)
         self.reporting.operator_receipts.append({"decision": doc["answer"], "basis": "operator",
                                        "answer": envelope.envelope_id, "answers": doc["receipt"],
                                        "policy_sha256": held.policy_sha256, "receipt": data, "receipt_sha256": digest})
         self.audit.append("distribution", "answered", {"envelope_id": envelope.envelope_id, "answer": doc["answer"],
                                                       "receipt": doc["receipt"], "result": "answered"})
-        return self._record("answered", None, kinds.ANSWER)
+        return self.services.write_record("answered", None, kinds.ANSWER)
 
     def _floor_log(self):
         """SI11: the floor log beside the install record, the one a home's deciders write its floor receipts into."""
@@ -523,7 +538,6 @@ class StagingMixin:
             fcntl.flock(lock, fcntl.LOCK_EX)
             yield
 
-    # ------------------------------------------------------------------ B2: the trust statements
     def _adopt(self, envelope, store: TrustStore) -> None:
         """Make the store a verified trust statement leaves durable before anything reports it (B2, R3)."""
         self.standing.trust = save_trust(self.store, store)
@@ -535,51 +549,50 @@ class StagingMixin:
         revocation removed the ground they stand on (R5). A held PEP lapses the same way, which ends the hold
         (X8). A reconciling PEP holds both its releases to the test (C10) and tries no runtime."""
         self._adopt(envelope, self.standing.trust.apply_revocation(envelope, body, self.standing.stream))
-        self._drop_fallen_staged()
-        self._check_active()
-        return self._record("trust-applied")
+        self.drop_fallen_staged()
+        self.services.check_active()
+        return self.services.write_record("trust-applied")
 
     def _apply_rotation(self, envelope, body: bytes) -> bytes:
         """Apply a verified rotation at once (O3). A release active under a key it retires stays active until it
         expires or is replaced, and a staged one that no longer has a counting signature is dropped (S5)."""
         self._adopt(envelope, self.standing.trust.apply_rotation(envelope, body))
-        self._drop_fallen_staged()
-        self._check_active()
-        return self._record("trust-applied")
+        self.drop_fallen_staged()
+        self.services.check_active()
+        return self.services.write_record("trust-applied")
 
     def _apply_controller(self, envelope, body: bytes) -> bytes:
         """Apply a verified `trust.controller` at once (K7). The epoch id starts again at 0 (H15), so the next
         statement under the new key sequence is taken whatever id it carries."""
         self._adopt(envelope, self.standing.trust.apply_controller(envelope, body))
         self.freshness.epoch = 0
-        self._check_active()
-        return self._record("trust-applied")
+        self.services.check_active()
+        return self.services.write_record("trust-applied")
 
-    def _drop_fallen_staged(self) -> None:
+    def drop_fallen_staged(self) -> None:
         """R5: a staged release that no longer stands is dropped."""
         if self.releases.staged is not None and self.standing.trust.readable and not self._stands(self.releases.staged, active=False):
-            self._drop_staged()
+            self.drop_staged()
 
     def _stands(self, release: Release, *, active: bool = True) -> bool:
         """R5 for `release` under the store as it is now (`stands`)."""
         return stands(self.standing.trust, release, self.store.get, active=active)
 
-    # ------------------------------------------------------------------ C1 to C5: commit
-    def _drop_staged(self) -> None:
+    def drop_staged(self) -> None:
         self.store.remove("staged.json")          # the file first, so a removal that fails leaves the PEP as it was
         self.releases.staged = None
-        self._keep_blobs()
+        self.keep_blobs()
 
-    def _keep_blobs(self) -> None:
+    def keep_blobs(self) -> None:
         """The blobs of the active, the kept and the staged release stay, and those of the running release until
         the withdrawal works (C11). Every other blob goes."""
-        held = [release for release in (self.releases.active, self.releases.previous, self.releases.staged, self.running()) if release is not None]
+        held = [release for release in (self.releases.active, self.releases.previous, self.releases.staged, self.services.running()) if release is not None]
         self.store.keep_only(name for release in held for one in release.held.values() for name in (one.sealed, one.body))
 
-    def _still_valid(self, release: Release, *, early: bool) -> Optional[str]:
+    def still_valid(self, release: Release, *, early: bool) -> Optional[str]:
         """C3, RB2: time (T3 when `early`, T4) and revocation (V7) again for every envelope of `release`, and at a
         commit (`early`) a counting signature again (V3), since a rotation may have retired its key."""
-        time = self.time()
+        time = self.services.time()
         for artifact, envelope in release.envelopes.items():
             if early:
                 sealed = self.store.get(release.held[artifact].sealed)
@@ -595,4 +608,3 @@ class StagingMixin:
                     or envelope.policy_sha256 in self.standing.trust.revoked_policies):
                 return "dist:revoked"
         return None
-

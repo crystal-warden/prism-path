@@ -27,40 +27,58 @@ from prismpath.distribution.pep_release import (
     PepRefused,
     Release,
 )
+from prismpath.distribution.pep_service import PepInputs, PepServices
 
 
-class ProvisionMixin:
-    """The rollback and provisioning half of the enforcement point."""
+class Provision:
+    """Provisioning, confirming and rolling back an enforcement point."""
 
-    # ------------------------------------------------------------------ RB1, RB2, X9: rollback
+    def __init__(self, inputs: PepInputs, services: "PepServices"):
+        self.services = services
+        self.adapter = inputs.adapter
+        self.audit = inputs.audit
+        self.clock = inputs.clock
+        self.dir = inputs.dir
+        self.expiry_response = inputs.expiry_response
+        self.freshness = inputs.freshness
+        self.has_clock = inputs.has_clock
+        self.health = inputs.health
+        self.installed = inputs.installed
+        self.instance_key = inputs.instance_key
+        self.reconciliation = inputs.reconciliation
+        self.releases = inputs.releases
+        self.reporting = inputs.reporting
+        self.standing = inputs.standing
+        self.store = inputs.store
+
     def rollback(self) -> bytes:
         """Return to the release the active one replaced (RB1), never lowering the floor. Refused while held
         (X9), while reconciling (C8), when an envelope of the kept release has expired, is revoked, has no counting
         signature or is below a floor a revocation raised, each with that check's own cause (RB2), and when the
         kept release may allow more than the active one without a widening statement that covers it (RB3). With
         no release kept there is nothing to return to, and `PepRefused` says so."""
-        self._check_active()
+        self.services.check_active()
         if self.standing.held:
-            return self._refuse("dist:held")
+            return self.services.refuse("dist:held")
         if self.standing.locked:
-            return self._refuse("dist:floor-lost")
+            return self.services.refuse("dist:floor-lost")
         if self.reconciliation.reconciling is not None:
-            return self._refuse(RECONCILING)
+            return self.services.refuse(RECONCILING)
         if self.reconciliation.contained:
-            return self._refuse(RECONCILE_TIMEOUT)
-        bounds = self._bounds_refusal()
+            return self.services.refuse(RECONCILE_TIMEOUT)
+        bounds = self.services.bounds_refusal()
         if bounds is not None:
-            return self._refuse(bounds)                                # IS3, IS10
+            return self.services.refuse(bounds)                                # IS3, IS10
         if not self.standing.trust.readable:
-            return self._refuse("dist:unknown-key")
+            return self.services.refuse("dist:unknown-key")
         kept = self.releases.previous
         if kept is None:
             raise PepRefused("no release is kept to roll back to (RB1)")
-        cause = self._still_valid(kept, early=True)                  # RB2: what a commit checks, as it is active anew
+        cause = self.services.still_valid(kept, early=True)                  # RB2: what a commit checks, as it is active anew
         if cause is None and kept.seq < self.standing.trust.floors.get(kept.stream, 0):
             cause = "dist:seq-replay"                                 # R4: below a floor a revocation raised
         if cause is None and not install.inside(self.adapter.kind, self.installed.ceiling, kept.bodies):
-            self._audit_ceiling_triggered(
+            self.services.audit_ceiling_triggered(
                 trigger="refusal",
                 stopped={"release": kept.release, "seq": kept.seq, "policy_sha256": kept.policy_sha256},
                 ceiling=self.installed.ceiling,
@@ -69,13 +87,13 @@ class ProvisionMixin:
             self.store.write("active.json", ACTIVE_RECORD_FORMAT, {"release": self.releases.active.document() if self.releases.active else None,
                                                      "previous": None})
             self.releases.previous = None                                      # CL2: the kept release is dropped, once written
-            self._keep_blobs()
-            return self._refuse(install.ABOVE_CEILING, seq=kept.seq)
+            self.services.keep_blobs()
+            return self.services.refuse(install.ABOVE_CEILING, seq=kept.seq)
         if cause is not None:
-            return self._refuse(cause, seq=kept.seq)
+            return self.services.refuse(cause, seq=kept.seq)
         if not self._covers(kept):
-            return self._refuse("dist:widening-unsigned", seq=kept.seq)
-        return self._flip("rollback", kept, previous=None, floor=self.standing.floor)
+            return self.services.refuse("dist:widening-unsigned", seq=kept.seq)
+        return self.services.flip("rollback", kept, previous=None, floor=self.standing.floor)
 
     def _covers(self, kept: Release) -> bool:
         """RB3: a rollback to `kept` falls under W1 to W7 as a release staged against the active one would. A
@@ -87,9 +105,8 @@ class ProvisionMixin:
         active = self.releases.active
         if active is not None and kept.release == active.release:
             return True
-        return self._widening(kept.widens, kept.replaces, kept.bodies, kept.bodies, whole=True) is None
+        return self.services.widening(kept.widens, kept.replaces, kept.bodies, kept.bodies, whole=True) is None
 
-    # ------------------------------------------------------------------ P2, P3, P5: provisioning
     def provision(self, anchor: bytes, statements: Iterable[Tuple[bytes, bytes]] = ()) -> str:
         """P2 step 3: receive a trust anchor, and any install statements the engineer brings with it, and return its
         fingerprint for the operator to compare. The PEP follows no stream until `confirm` is given that fingerprint
@@ -100,7 +117,7 @@ class ProvisionMixin:
         read = read_anchor(anchor)
         if read.target != self.adapter.kind:
             raise PepRefused(f"the anchor is for a {read.target} PEP, not a {self.adapter.kind} one")
-        self._check_separation(read.store())
+        self.services.check_separation(read.store())
         self._check_roles(read)
         self._provisioned_record(read)                               # IS6: refused here, the PEP left as it was
         pairs = [(bytes(sealed), bytes(body)) for sealed, body in statements]
@@ -189,7 +206,7 @@ class ProvisionMixin:
         if fingerprint != read.fingerprint:
             raise PepRefused("the fingerprint is not the waiting anchor's")
         store = read.store()
-        self._check_separation(store)
+        self.services.check_separation(store)
         self._check_roles(read)
         new_record = self._provisioned_record(read)
         try:
@@ -224,7 +241,7 @@ class ProvisionMixin:
         self.freshness.fresh, self.freshness.kept, self.freshness.epoch, self.freshness.time_taken = read.fresh, None, 0, False      # P3, H15, H16
         self.releases.active = self.releases.previous = self.releases.staged = None
         self.reporting.recent.clear()                                          # H5: no policy made what the ring holds
-        self._keep_blobs()
+        self.services.keep_blobs()
         if new_record is None:
             self.installed.clear()
         else:
@@ -243,7 +260,7 @@ class ProvisionMixin:
                     self.installed.ceiling_lost = ceiling_lost
         sent = len(self.reporting.outbox)
         for sealed, body in brought:
-            self._stage(sealed, body, message=False)
+            self.services.stage_statement(sealed, body, message=False)
         applied = [state_record.read(one, self.instance_key.public_raw) for one in self.reporting.outbox[sent:]]
         # P3: provisioning reports as its own event, and a statement it brought that was refused keeps its record
         self.reporting.outbox[sent:] = [raw for raw, one in zip(self.reporting.outbox[sent:], applied) if one.event == "refused"]
@@ -251,12 +268,12 @@ class ProvisionMixin:
         self.audit.append("distribution", "provisioned", {"fingerprint": read.fingerprint, "stream": read.stream,
                                                           "install": self.installed.statement_ids(),
                                                           "result": "provisioned"})
-        record = self._record("provisioned", install.WIDENED if widened else None)
-        if self.fallback_decides():
+        record = self.services.write_record("provisioned", install.WIDENED if widened else None)
+        if self.services.fallback_decides():
             try:
-                self._step()
+                self.services.step()
             except Exception as error:  # noqa: BLE001 - a failed runtime step after the record is durable (C6)
-                self._enter(("beat", None), None, error)
+                self.services.enter(("beat", None), None, error)
         return record
 
     def _precheck(self, read, store: TrustStore, record, brought) -> None:
@@ -290,7 +307,7 @@ class ProvisionMixin:
                            body_bound=self.adapter.body_bound, has_clock=self.has_clock,
                            instance_key_id=self.instance_key.key_id,
                            install=InstallView(record=record, staged=dict(staged),
-                                               ceiling=self._held_in(record, install.CEILING), message=False,
+                                               ceiling=self.services.held_in(record, install.CEILING), message=False,
                                                layout=self.adapter.floor_layout, lost=lost))
             verdict = verify(sealed, body, trust=trust, pep=view, now=int(self.clock()))
             envelope = verdict.envelope
@@ -308,7 +325,7 @@ class ProvisionMixin:
                 continue
             if envelope.artifact == install.CHANGE:
                 kind = kinds.read_install_change(body)["set"]
-                held = self._held_in(record, kind)
+                held = self.services.held_in(record, kind)
                 if not install.changes_set(body, kind, held.policy_sha256 if held is not None else None):
                     raise refused(install.UNSIGNED)                   # IS15
                 one = staging(envelope, kind)
@@ -329,13 +346,13 @@ class ProvisionMixin:
                     continue
                 ceiling, floor_set = (one, partner) if kind == install.CEILING else (partner, one)
                 del staged[install.CEILING], staged[install.FLOOR]
-                cause, _stands_out = self._set_refusal(ceiling, record, ceiling_lost=lost_ceiling, paired=True)
+                cause, _stands_out = self.services.set_refusal(ceiling, record, ceiling_lost=lost_ceiling, paired=True)
                 under = replace(record, sets={**record.sets, install.CEILING: ceiling.held()})
                 if cause is None and "policy.core" in floor_set.bodies:
                     cause = install.out_of_scope(self.adapter.kind, install.FLOOR, floor_set.bodies["policy.core"],
                                                  ceiling.held())
                 if cause is None:
-                    cause, _stands_out = self._set_refusal(floor_set, under, ceiling_lost=False)
+                    cause, _stands_out = self.services.set_refusal(floor_set, under, ceiling_lost=False)
                 if cause is not None:
                     raise refused(cause)
                 record = replace(record, sets={**record.sets, install.CEILING: ceiling.held(),
@@ -344,7 +361,7 @@ class ProvisionMixin:
                 continue
             del staged[kind]
             # IS10: the provisioning keeps a lost ceiling lost while the record it leaves still names it lost
-            cause, _stands_out = self._set_refusal(one, record, ceiling_lost=lost_ceiling)
+            cause, _stands_out = self.services.set_refusal(one, record, ceiling_lost=lost_ceiling)
             if cause == "dist:seq-replay":
                 continue
             if cause is not None:
@@ -360,8 +377,7 @@ class ProvisionMixin:
             raise PepRefused("an install provisioning reaches a PEP that holds an install record (IS13)")
         sent = len(self.reporting.outbox)
         for sealed, body in statements:
-            self._stage(bytes(sealed), bytes(body), message=False)
+            self.services.stage_statement(bytes(sealed), bytes(body), message=False)
         self.audit.append("distribution", "install-provisioned", {"install": self.installed.statement_ids(),
                                                                   "result": "provisioned"})
         return list(self.reporting.outbox[sent:])
-

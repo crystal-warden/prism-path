@@ -53,15 +53,11 @@ from __future__ import annotations
 
 import os
 import time as _time
-from dataclasses import replace
-from typing import Any, Callable, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Optional, Tuple
 
-from prismpath.distribution import devbuild, heartbeat, install, kinds, reconcile, state_record
-from prismpath.distribution import envelope as env
+from prismpath.distribution import install, kinds, state_record
 from prismpath.distribution import floor as floors  # the floor module stays reachable as `pep.floors`
-from prismpath.distribution.kinds import Refused
-from prismpath.distribution.trust import TrustStore
-from prismpath.distribution.verify import InstallView, PepView, Staged
+from prismpath.distribution.verify import PepView
 from prismpath.ledgers.audit_log import AuditLog
 from prismpath.onion.dir_store import DirStore
 from prismpath.ports.store import StateStore
@@ -105,14 +101,17 @@ from prismpath.distribution.pep_fresh import FreshStatements
 from prismpath.distribution.pep_load import load_state
 from prismpath.distribution.pep_receipts import DecisionReceipts, FloorUnable
 from prismpath.distribution.pep_state import (
-    Freshness, InstallHealth, Reconciliation, Releases, Reporting, Standing, Through, current_time)
-from prismpath.distribution.pep_staging import StagingMixin
-from prismpath.distribution.pep_commit import CommitMixin
-from prismpath.distribution.pep_decision import DecisionMixin
-from prismpath.distribution.pep_provision import ProvisionMixin
+    Freshness, InstallHealth, Reconciliation, Releases, Reporting, Standing, Through)
+from prismpath.distribution.pep_commit import Commit
+from prismpath.distribution.pep_decision import Decision
+from prismpath.distribution.pep_provision import Provision
+from prismpath.distribution.pep_recorder import Recorder
+from prismpath.distribution.pep_service import PepInputs, PepServices
+from prismpath.distribution.pep_staging import Staging
+from prismpath.distribution.pep_start import Startup
 
 
-class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
+class Pep:
     """One enforcement point following one stream. `adapter` is the target's, `instance_key` the PEP's own
     `root_statement.InstanceKey`, `clock` a function answering Unix seconds. `has_clock` False is a PEP with
     no real time clock (T2, T3). `expiry_response` is the deployment's setting (X6), `refuse` unless the
@@ -185,423 +184,173 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
                                                            if isinstance(one, str)], self.installed.dir,
                                                self.installed.copy, os.path.join(self.installed.dir, "blobs"),
                                                os.path.join(self.installed.copy, "blobs")])
-        self.receipt_writer = DecisionReceipts(self.installed, adapter.kind, self.releases, self.reporting,
-                                               time=self.time)
-        self.floor_unable = FloorUnable(self.installed, self.audit, adapter.kind, self.reporting, time=self.time,
-                                        send_record=self._record)
-        self.fresh_statements = FreshStatements(self.standing, self.freshness, self.store, time=self.time,
-                                                reported_floor=self.reported_floor, has_clock=has_clock)
+        inputs = PepInputs(
+            adapter=adapter, target=target, instance_key=instance_key, clock=self._read_clock,
+            monotonic=self._read_monotonic,
+            has_clock=has_clock, expiry_response=expiry_response, dir=self.dir, store=self.store, audit=self.audit,
+            installed=self.installed, standing=self.standing, releases=self.releases, freshness=self.freshness,
+            reconciliation=self.reconciliation, reporting=self.reporting, health=self.health)
+        self.services = PepServices(inputs)
+        # The parts are built over the same inputs and each is given the services, never another part
+        inputs.receipt_writer = self.receipt_writer = DecisionReceipts(
+            self.installed, adapter.kind, self.releases, self.reporting, time=self.services.time)
+        inputs.floor_unable = self.floor_unable = FloorUnable(
+            self.installed, self.audit, adapter.kind, self.reporting, time=self.services.time,
+            send_record=self.services.write_record)
+        inputs.fresh_statements = self.fresh_statements = FreshStatements(
+            self.standing, self.freshness, self.store, time=self.services.time,
+            reported_floor=self.services.reported_floor, has_clock=has_clock)
+        self.services.bind(pep=self, receipt_writer=self.receipt_writer, floor_unable=self.floor_unable,
+                           fresh_statements=self.fresh_statements)
+        self.committing, self.deciding = Commit(inputs, self.services), Decision(inputs, self.services)
+        self.provisioning, self.staging = Provision(inputs, self.services), Staging(inputs, self.services)
+        self.recording, self.starting = Recorder(inputs, self.services), Startup(inputs, self.services)
+        self.services.bind(committing=self.committing, deciding=self.deciding, provisioning=self.provisioning,
+                           staging=self.staging, recording=self.recording, starting=self.starting)
         load_state(store=self.store, directory=self.dir, installed=self.installed, adapter=adapter, audit=self.audit,
                    clock=clock, reads_meta=target.reads_meta, standing=self.standing, releases=self.releases,
                    freshness=self.freshness, reconciliation=self.reconciliation, health=self.health,
                    fresh_statements=self.fresh_statements)
-        self._check_setting()
-        if self.health.exposed:                                      # SI6: locked, and the install record lost
-            self.standing.locked = True
-            self.installed.lose_all()
-            self.health.lost = []
-        self._check_separation(self.standing.trust)
-        if starts and not self.health.exposed:
-            # SI4, CL4: a start the checks above did not refuse, over a store it can believe, finishes the write of
-            # the record a cut ended after its first copy, then forgets on disk the sets a record of another domain
-            # held, so no later start reads them again. Only the PEP starting does this, never a command that reads
-            # its state (`status`)
-            self.installed.settle_copies()
-            self.installed.forget_domain()
-        self._recover()
-        for kind in self.health.lost:                                       # IS10: a set no copy of which reads
-            self._refuse(install.INSTALL_LOST, subject=kind)
-        if self.installed.record_lost:
-            self._refuse(install.INSTALL_LOST)
-        elif self.installed.ceiling_lost and install.CEILING not in self.health.lost:
-            self._refuse(install.INSTALL_LOST, subject=install.CEILING)   # SI7, case 322: a ceiling lost by its mark
-        if self.installed.floor_lost and install.FLOOR not in self.health.lost:
-            self._refuse(install.INSTALL_LOST, subject=install.FLOOR)     # SI7, IS10: a floor lost by its sequence
-        for kind in sorted(self.installed.owed):                    # SI8: a set in force whose event is owed
-            self._report_owed(kind)
+        self.starting.run(starts)
 
-    # ------------------------------------------------------------------ the durable state
-    def _check_setting(self) -> None:
-        """X10: the expiry response is fixed at provisioning. A start with another one is refused, and one that
-        cannot be read locks the PEP."""
-        if not self.standing.provisioned:
-            return
-        try:
-            provisioned = self.store.read("setting.json", SETTING_RECORD_FORMAT)["expiry"]
-        except (Refused, KeyError):
-            self.standing.locked = True
-            return
-        if provisioned != self.expiry_response:
-            raise PepRefused(f"this PEP was provisioned to {provisioned} at expiry, not to {self.expiry_response} (X10)")
+    def _read_clock(self) -> int:
+        """The clock the parts read, looked up at each call so a clock set on the PEP afterwards is the one read."""
+        return self.clock()
 
-    def _release(self, doc: Optional[dict]) -> Optional[Release]:
-        """A release document read back with every blob it names (`read_release`)."""
-        return read_release(self.store, self.standing.trust, self.target.reads_meta, doc)
-
-    def _check_separation(self, trust: TrustStore) -> None:
-        """K2, K4: the instance key is never a key the store holds in any role, and the home holds no private half
-        of a trusted authority key."""
-        if self.instance_key.key_id in trust.keys:
-            raise PepRefused("the instance key is also a key the trust store holds (K2, K4)")
-        home = self.adapter.home
-        if not home or not trust.keys or not os.path.isdir(home):
-            return
-        from prismpath.onion import keys
-        keys.require()
-        looked = 0
-        for directory, subdirectories, files in os.walk(home):
-            # the scan is bounded: not the PEP's own store, not the runs a home keeps, no deeper than two levels,
-            # and at most K2_SCAN files, since a private key is a small file among the home's own
-            depth = os.path.relpath(directory, home).count(os.sep) + (directory != home)
-            subdirectories[:] = [] if depth >= 2 else [
-                name for name in subdirectories
-                if os.path.join(directory, name) != self.dir and name not in K2_SKIP]
-            for name in files:
-                looked += 1
-                if looked > K2_SCAN:
-                    return
-                path = os.path.join(directory, name)
-                try:
-                    if os.path.getsize(path) > 16384:
-                        continue
-                    with open(path, "rb") as handle:
-                        head = handle.read(64)
-                    if not (head.startswith(b"-----BEGIN") and b"PRIVATE KEY" in head):
-                        continue
-                    public = keys.FileKey.load(path).public_raw
-                except (OSError, ValueError, TypeError, AttributeError):
-                    continue
-                if env.key_id(public) in trust.keys:
-                    raise PepRefused(f"{path} holds the private half of a trusted authority key (K2)")
-
-    def _recover(self) -> None:
-        """A start: finish or report an interrupted transition (C4, C7), hold the staged and the active release to
-        the revocation test again (R5) and check expiry (X1), then make the runtime run what the active record
-        names. A transition the intent record shows durable is owed its record, which goes once the runtime step
-        works, and the intent record with it (C12). A held release that fell while the PEP was down is never
-        installed (C10). A start whose runtime step fails still starts, `reconciling` (C6)."""
-        owed: Tuple[str, Optional[str]] = ("beat", None)
-        running = self.releases.active                     # C7: with no intent record the held release may still run
-        withdrawn = False
-        if self.releases.pending is not None:              # a locked PEP read no intent record: provisioning removes it
-            intent, self.releases.pending = self.releases.pending, None
-            op, target = intent.get("op"), intent.get("release")
-            if op in ("commit", "rollback"):
-                flipped = self.releases.active is not None and target is not None and self.releases.active.document() == target
-            else:
-                flipped = op == "lapse" and self.releases.active is None and target is None
-            if flipped:
-                owed = ({"commit": "committed", "rollback": "rolled-back"}.get(op, self._lapse_event()),
-                        (intent.get("cause") or POLICY_LAPSED) if op == "lapse" else None)
-                withdrawn = intent.get("withdrawn") is True
-                running = None if withdrawn else self._running_of(intent.get("running"))
-            else:
-                self.audit.append("distribution", "commit_incomplete", {"op": op, "result": "incomplete"})
-                self.store.remove("pending.json")
-        if (self.releases.staged is not None and self.releases.active is not None and self.releases.staged.stream == self.releases.active.stream
-                and self.releases.staged.seq <= self.releases.active.seq):
-            self._drop_staged()                   # a flip that died before its clean up: the staged release is done
-        self._drop_fallen_staged()
-        if owed[0] == "beat":
-            before = self.releases.active
-            self._check_ground()
-            if before is not None and self.releases.active is None or self.reconciliation.reconciling is not None:
-                return                            # a lapse made its own runtime step
-        else:
-            self.reconciliation.reconciling = self._state(owed, running, withdrawn)
-            self._run_tests(never_ran=False)      # C10: the tests come before the step, as in every try
-            state, self.reconciliation.reconciling = self.reconciliation.reconciling, None
-            owed, running, withdrawn = (state["owed"], state["cause"]), state["running"], state["withdrawn"]
-        # C14: a start is a try (C9), and a try past the saved deadline is the timeout. Testing only the flag a
-        # timeout sets would let a PEP that died reconciling and starts after its deadline leave the state by a
-        # runtime step that now works, which moves the deadline to never.
-        if not self.standing.locked and self._deadline_reached():
-            self.reconciliation.reconciling = self._state((self._lapse_event(), RECONCILE_TIMEOUT), running, withdrawn)
-            self._handle_reconcile_timeout()
-            return
-        try:
-            self._step(owed[1])
-        except Exception as error:  # noqa: BLE001 - any failure of the runtime is a failed runtime step (C6)
-            self._enter(owed, running, error)       # withdrawn again: a runtime may restore what it ran
-            return
-        self._clear_reconcile()
-        if owed[0] != "beat":
-            self._settle(owed)
-        elif self.fallback_decides():               # FB3: a start with nothing committed goes to its fallback policy
-            start_cause = FLOOR_LOST if self.standing.locked else (RECONCILE_TIMEOUT if self.reconciliation.contained else "dist:fallback")
-            self._record("fallback", start_cause)
-
-    def _running_of(self, doc: Optional[dict]) -> Optional[Release]:
-        """C7: the release the intent record says the runtime ran. Its blobs are read when they still are, and it is
-        still named when they are not (C11)."""
-        if doc is None:
-            return None
-        try:
-            return self._release(doc)
-        except (Refused, KeyError, TypeError):
-            return Release(doc["stream"], doc["seq"], doc["policy_sha256"], doc["release"], doc["replaces"],
-                           doc["widens"], held={artifact: Held(one["envelope_id"], one["sealed"], one["body"])
-                                                for artifact, one in doc["held"].items()})
-
-    @staticmethod
-    def _state(owed: Tuple[str, Optional[str]], running: Optional[Release], withdrawn: bool) -> dict:
-        return {"owed": owed[0], "cause": owed[1], "running": None if withdrawn else running,
-                "withdrawn": withdrawn, "running_fell": None, "running_floor": None}
-
-    def _step(self, cause: Optional[str] = None) -> None:
-        """The runtime step: run the held release, or the fallback set or nothing when none is held or the PEP is
-        locked (X3, C13, FB1). Raises whatever the runtime raised."""
-        refusal = self.own_refusal()
-        if refusal is None:
-            self.adapter.activate(self.releases.active)
-        else:
-            self._withdraw(cause or refusal)
-
-    def _withdraw(self, cause: str) -> None:
-        """C10, FB1: make the runtime run no release: the fallback set where the PEP holds one that may decide, else
-        nothing. A fallback policy held on a PEP that holds no ceiling, or under a hold, is never run (IS3, FB6)."""
-        fallback = self.installed.fallback if self._fallback_may_decide() else None
-        if fallback is None:
-            self.adapter.deactivate(cause)
-        else:
-            self.adapter.withdraw_to(self.installed.release_of(fallback), cause)
-
-    def _lapse_event(self) -> str:
-        """FB3: a PEP that goes to its fallback policy reports `fallback` in place of `lapsed`."""
-        return "fallback" if self.installed.fallback is not None and not self.installed.record_lost else "lapsed"
-
-    def _fallback_may_decide(self) -> bool:
-        """FB6, IS3: the PEP holds a fallback policy that may decide once no release does: its record reads, no hold is
-        on and it holds its ceiling or knows the one it held is lost."""
-        return (self.installed.fallback is not None and not self.installed.record_lost and not self.standing.held
-                and self._ceiling_bound())
+    def _read_monotonic(self) -> float:
+        """The monotonic clock the parts read, looked up at each call for the same reason."""
+        return self.monotonic()
 
     def fallback_decides(self) -> bool:
-        """FB1, FB2, C8: the fallback policy decides while no release does, in `no-policy`, in `locked` and while
-        reconciling once the runtime is withdrawn, and never under a hold (FB6)."""
-        if not self._fallback_may_decide():
-            return False                                              # IS3: no fallback policy decides unbounded
-        if self.reconciliation.reconciling is not None:
-            return bool(self.reconciliation.reconciling["withdrawn"])
-        return self.own_refusal() is not None
+        """FB1, FB2, C8: the fallback policy decides while no release does, in `no-policy`, in `locked` and while reconciling once the runtime is withdrawn, and never under a hold (FB6)."""
+        return self.services.fallback_decides()
 
     def fallback_reported(self) -> bool:
-        """H1: the fallback bit of a state record. A contained PEP whose runtime reset attached the floor alone (C15,
-        `xdp`) does not report the fallback policy, because the runtime does not run it."""
-        if self.reconciliation.contained and not self.adapter.reset_runs_fallback:
-            return False
-        return self.fallback_decides()
+        """H1: the fallback bit of a state record. A contained PEP whose runtime reset attached the floor alone (C15, `xdp`) does not report the fallback policy, because the runtime does not run it."""
+        return self.services.fallback_reported()
 
-    # ------------------------------------------------------------------ what the PEP is
     def state(self) -> str:
-        if self.standing.locked:
-            return "locked"
-        if self.reconciliation.reconciling is not None:
-            return "reconciling"
-        if self.reconciliation.contained:
-            return "contained"
-        return "active" if self.releases.active is not None and self.standing.trust.readable else "no-policy"
+        return self.services.state()
 
     def refusal(self) -> Optional[str]:
         """X3, C8: None while a release decides, else the cause every decision is refused with."""
-        if not self.standing.locked and self.reconciliation.reconciling is not None:
-            return RECONCILING
-        return self.own_refusal()
+        return self.services.refusal()
 
     def own_refusal(self) -> Optional[str]:
         """The refusal of what the PEP holds, whatever its runtime runs: what the runtime step makes it do."""
-        if self.standing.locked:
-            return FLOOR_LOST
-        return None if self.releases.active is not None and self.standing.trust.readable else POLICY_LAPSED
+        return self.services.own_refusal()
 
     def reconcile_deadline(self) -> Tuple[int, bool]:
         """Return the reconcile deadline in seconds and whether it was defaulted because the floor omitted it."""
-        held = self.floor_set()
-        return reconcile.effective_reconcile(held.envelopes if held is not None else None)
+        return self.services.reconcile_deadline()
 
     def reconcile_deadline_entry(self) -> bytes:
         """Encode the reconcile deadline extension for reconciling target kinds that hold an install record."""
-        seconds, defaulted = self.reconcile_deadline()
-        return reconcile.deadline_extension(self.adapter.kind, self.installed, seconds, defaulted)
+        return self.services.reconcile_deadline_entry()
 
     def install_status(self) -> dict:
         """SI7: what the install part holds and whether it froze the PEP, for status."""
-        installed = self.installed
-        lost = sorted(set(self.health.lost) | ({install.CEILING} if installed.ceiling_lost else set())
-                      | ({install.FLOOR} if installed.floor_lost else set()))
-        record = installed.record
-        deadline, defaulted = self.reconcile_deadline()
-        return {"frozen": bool(installed.record_lost or installed.ceiling_lost or installed.floor_lost),
-                "bounds_missing": self._bounds_refusal() == install.BOUNDS_MISSING,     # IS3: bounds never held
-                "record_lost": installed.record_lost,
-                "ceiling_lost": installed.ceiling_lost, "lost": lost, "witness_lost": installed.witness_lost,
-                "exposed": list(self.health.exposed),
-                "reconcile": deadline, "reconcile_defaulted": defaulted,
-                "install_id": record.install_id().hex() if record is not None and not installed.record_lost else None}
+        return self.services.install_status()
 
     def running(self) -> Optional[Release]:
         """C10: the release the runtime may still run while the withdrawal has not worked, else None."""
-        state = self.reconciliation.reconciling
-        return None if state is None or state["withdrawn"] else state["running"]
+        return self.services.running()
 
     def time(self) -> int:
         """T1: the larger of the clock and the time floor."""
-        return current_time(self.clock, self.standing.trust)
+        return self.services.time()
 
     def view(self, message: bool = True) -> PepView:
-        staged = self.releases.staged
-        return PepView(kind=self.adapter.kind, stream=self.standing.stream, floor=self.standing.floor,
-                       active=self.releases.active.policy_sha256 if self.releases.active else None,
-                       staged=None if staged is None else Staged(staged.stream, staged.seq, staged.policy_sha256,
-                                                                 staged.release, staged.replaces, staged.widens),
-                       qualification=self.adapter.qualification, body_bound=self.adapter.body_bound,
-                       has_clock=self.has_clock, instance_key_id=self.instance_key.key_id,
-                       install=InstallView(record=self.installed.record, staged=dict(self.installed.staged),
-                                           ceiling=self.installed.ceiling, message=message,
-                                           layout=self.adapter.floor_layout,
-                                           lost=self.installed.lost_ids()))
+        return self.services.view(message)
 
     def record(self, event: str, cause: Optional[str] = None) -> bytes:
-        """A signed state record of the PEP as it is now (H1), after the expiry check every report comes
-        after (X1)."""
-        self._check_active()
-        return self._record(event, cause)
+        """A signed state record of the PEP as it is now (H1), after the expiry check every report comes after (X1)."""
+        return self.recording.record(event, cause)
 
     def drain(self) -> list:
-        """Every state record made since the last drain, oldest first: what the PEP sends (H4). A transition
-        found on the way into a call, such as a lapse, is in it before the call's own record."""
-        sent, self.reporting.outbox = self.reporting.outbox, []
-        return sent
-
-    def _record(self, event: str, cause: Optional[str] = None, subject: Optional[str] = None) -> bytes:
-        """Make one record, its counter durable first (H3), and put it in the outbox. The active fields name the
-        held release in every state, and a reconciling PEP's record carries the entry of H14. A beat of a frozen PEP
-        carries `dist:install-lost` and the lost kind, and one of a locked PEP its lock cause (SI7)."""
-        if event == "beat" and cause is None:
-            if self.standing.locked:
-                cause = FLOOR_LOST
-            elif self.installed.record_lost:
-                cause, subject = install.INSTALL_LOST, None
-            elif self.installed.ceiling_lost:
-                cause, subject = install.INSTALL_LOST, install.CEILING
-            elif self.installed.floor_lost:
-                cause, subject = install.INSTALL_LOST, install.FLOOR
-            elif self.standing.provisioned and self._bounds_refusal() == install.BOUNDS_MISSING:
-                cause = install.BOUNDS_MISSING                         # IS3, SI7: bounds never held, so no release
-        self.standing.counter += 1
-        if self.standing.provisioned:
-            self.store.write("counter.json", COUNTER_RECORD_FORMAT, {"counter": self.standing.counter})
-        active, staged = self.releases.active, self.releases.staged
-        image = active.bodies.get("policy.core") if active is not None and self.state() == "active" else None
-        if image is not None:
-            for reading in self.adapter.readings():                   # decided in another process of the home
-                self._keep(image, reading)
-        try:
-            body = heartbeat.body(image, self.reporting.recent) if image is not None else b""
-        except (ValueError, KeyError, TypeError, AttributeError):
-            self.reporting.bad_readings += len(self.reporting.recent)                     # never a ring that stops every record
-            body = b""
-        self.reporting.recent.clear()
-        entry = self.reconciling_entry()
-        record = state_record.StateRecord(
-            event=event, state=self.state(), cause=cause, pep_id=state_record.pep_id(self.instance_key.public_raw),
-            counter=self.standing.counter, time=self.time(), epoch=self.freshness.epoch,
-            stream=state_record.stream_prefix(self.standing.stream or ""),
-            active_policy=state_record.prefix(active.policy_sha256 if active else None),
-            active_release=state_record.prefix(active.release if active else None),
-            active_seq=active.seq if active else 0, floor=self.reported_floor(),
-            staged_release=state_record.prefix(staged.release if staged else None),
-            staged_seq=staged.seq if staged else 0, trust_seq=self.standing.trust.trust_seq if self.standing.trust.readable else 0,
-            staged=staged is not None, dev_build=devbuild.is_dev_build(), held=self.standing.held,
-            fallback=self.fallback_reported(), body=body,
-            extensions=(self.install_entry(event, subject)
-                        + (entry.extension() if entry is not None else b"")
-                        + self.reconcile_deadline_entry()))
-        signed = state_record.build(record, self.instance_key)
-        self.reporting.outbox.append(signed)
-        return signed
+        """Every state record made since the last drain, oldest first: what the PEP sends (H4). A transition found on the way into a call, such as a lapse, is in it before the call's own record."""
+        return self.recording.drain()
 
     def install_entry(self, event: str, subject: Optional[str]) -> bytes:
-        """H10: the install entry of a PEP that holds an install record, empty otherwise. The subject names what an
-        event of `staged`, `refused`, `answered`, `install-applied` or `install-widened` is about."""
-        record = self.installed.record
-        if record is None and not self.installed.record_lost:
-            return b""
-        if self.installed.record_lost:
-            # IS10, H10: a record that is lost, or of another domain (P4), names no set and no install trust state, and
-            # the counts it held go on, since a lost record loses nothing
-            return state_record.InstallEntry(
-                install_id=b"\x00" * 16, trust_seq=0,
-                subject=(subject if event in ("staged", "refused", "answered", "install-applied", "install-widened",
-                                              "beat") else None) or "none",
-                answers=record.answers if record is not None else 0,
-                overrides=record.overrides if record is not None else 0,
-                unable=record.unable if record is not None else 0).extension()
-        if record is not None:
-            answers, overrides = self.adapter.floor_counts()         # AF7: answered in another process of the home
-            if answers:
-                record = replace(record, answers=min(record.answers + answers, 2 ** 32 - 1),
-                                 overrides=min(record.overrides + overrides, 2 ** 32 - 1))
-                self.installed.save(record)
-        about = subject if event in ("staged", "refused", "answered", "install-applied", "install-widened", "beat") \
-            else None
-        return state_record.InstallEntry(
-            install_id=record.install_id() if record is not None else b"\x00" * 16,
-            trust_seq=record.trust_seq if record is not None else 0, subject=about or "none",
-            answers=record.answers if record is not None else 0,
-            overrides=record.overrides if record is not None else 0,
-            unable=record.unable if record is not None else 0).extension()
+        """H10: the install entry of a PEP that holds an install record, empty otherwise. The subject names what an event of `staged`, `refused`, `answered`, `install-applied` or `install-widened` is about."""
+        return self.recording.install_entry(event, subject)
 
     def reconciling_entry(self) -> Optional[state_record.ReconcilingEntry]:
-        """H14: the reconciling entry, or None outside the state. A locked PEP names `dist:floor-lost` and no
-        running release (C13). The floor field is the set id of the action floor the runtime holds, zeros for none.
-        That is the floor the PEP holds and asks, except on a runtime that loads the floor (`xdp`) after a step that
-        installs a new floor fails and the withdrawal fails too. The runtime may still hold the floor before (C10)."""
-        state = self.reconciliation.reconciling
-        if state is None:
-            return None
-        running = self.running()
-        cause = FLOOR_LOST if self.standing.locked else (state["cause"] or state["running_fell"])
-        return state_record.ReconcilingEntry(
-            owed=state["owed"], cause=cause,
-            running_policy=state_record.prefix(running.policy_sha256 if running else None),
-            running_release=state_record.prefix(running.release if running else None),
-            running_seq=running.seq if running else 0, floor=self._runtime_floor(state))
-
-    def _runtime_floor(self, state: dict) -> bytes:
-        """H14, C10: the first 16 bytes of the set id of the action floor the runtime holds, zeros for none."""
-        floor_id = state["running_floor"]
-        if floor_id is None:
-            held = self.floor_set()
-            floor_id = held.set_id if held is not None else ""
-        return bytes.fromhex(floor_id)[:16] if floor_id else b"\x00" * 16
-
-    def _keep(self, image: bytes, reading: Any) -> bool:
-        """H5: put `reading` in the ring when the Facet codec of `image` encodes it, as `decide` and the readings
-        another process of the home noted are both held. A reading it refuses is counted in `bad_readings` and
-        not carried."""
-        from prismpath.telemetry.spiral_groups import TIER_BAND
-        try:
-            if not isinstance(reading, dict):
-                raise TypeError("a reading is an object")
-            heartbeat.facet(image).encode_reading(reading, TIER_BAND)
-        except (ValueError, KeyError, TypeError, AttributeError):
-            self.reporting.bad_readings += 1
-            return False
-        self.reporting.recent.append(dict(reading))
-        return True
+        """H14: the reconciling entry, or None outside the state. A locked PEP names `dist:floor-lost` and no running release (C13). The floor field is the set id of the action floor the runtime holds, zeros for none. That is the floor the PEP holds and asks, except on a runtime that loads the floor (`xdp`) after a step that installs a new floor fails and the withdrawal fails too. The runtime may still hold the floor before (C10)."""
+        return self.recording.reconciling_entry()
 
     def reported_floor(self) -> int:
         """H1, R4: the floor V8 holds, the larger of the committed floor and the one a revocation raised."""
-        raised = self.standing.trust.floors.get(self.standing.stream, 0) if self.standing.trust.readable and self.standing.stream else 0
-        return max(self.standing.floor.seq, raised)
+        return self.recording.reported_floor()
 
-    # ------------------------------------------------------------------ H9, H15, H16: the controller statement
     def take_statement(self, data: bytes) -> bool:
-        """H9, H16: take the epoch id and the freshness of a controller statement (`pep_fresh`). Returns whether the
-        epoch id was taken."""
+        """H9, H16: take the epoch id and the freshness of a controller statement (`pep_fresh`)."""
         return self.fresh_statements.take(data)
 
-    def _stale(self) -> bool:
-        """H16: freshness is on and the PEP's time passed the kept statement's `expires` plus SKEW."""
-        return self.fresh_statements.stale()
+    def commit(self, stream: str, seq: int, policy_sha256: str, delay_ms: int = 0) -> bytes:
+        """Make the staged release named by `stream`, `seq` and `policy_sha256` active (C1 to C5). With a delay it becomes active at the PEP's own monotonic time plus the delay and not before (B8), so a group flips together with no shared clock: the checks run now, and again when it falls due. A reconciling PEP answers `refused` with `dist:reconciling`, now and when a delay falls due, and keeps the staged release (C8)."""
+        return self.committing.commit(stream, seq, policy_sha256, delay_ms)
+
+    def abort(self, stream: str, seq: int, policy_sha256: str) -> bytes:
+        """Drop the staged release when the abort names it, and change nothing otherwise (A1)."""
+        return self.committing.abort(stream, seq, policy_sha256)
+
+    def tick(self) -> Optional[bytes]:
+        """X1: check the active release's expiry, at least once a minute. It lapses to `no-policy`, or under HOLD is held (X7). Returns the state record of a transition, None when nothing changed. A tick is one of the two calls that try the runtime again (C9), and the one that tries again the failed runtime step of a renewal (C10)."""
+        return self.committing.tick()
+
+    def lapse(self, cause: str) -> bytes:
+        """X1, R5: go to `no-policy` with `cause`, durably in the order of C7, and make the runtime run nothing. A reconciling PEP lapses its held release as C10 does one that fell."""
+        return self.committing.lapse(cause)
+
+    def receipt_mark(self) -> Optional[str]:
+        """X7: `held` on every receipt written while the PEP holds an expired release, else None."""
+        return self.deciding.receipt_mark()
+
+    def decide(self, under_release: Callable[[], Any], reading: Optional[Dict[str, Any]] = None, *, request: Optional[Dict[str, Any]] = None) -> dict:
+        """One decision through the PEP, after the expiry check (X1). A PEP that holds an action floor asks it first on `request`, the reading of the request in the form of its kind (`floors.ask`), in every state (AF1): when the floor allows or escalates, nothing else decides (`_floor_answer`). Otherwise, with no active release, locked or reconciling, it is refused with the cause of X3 or C8 and `under_release` is not called, unless the fallback policy decides (FB1), and no decision tries the runtime. Otherwise its answer is the decision, and the receipt carries the hold mark while the PEP is held (X7). The adapter hands the `reading` it decided, which the next state record carries in its Facet body when the active release has a `policy.core` (H5). A reading the Facet codec refuses is decided and not carried. A PEP that holds an install record names the basis and the policy hash of the set that decided on every receipt (RC1), and `receipt` is its bytes."""
+        return self.deciding.decide(under_release, reading, request=request)
+
+    def floor_set(self) -> Optional['install.HeldSet']:
+        """The action floor the PEP asks, None when it holds none or its install record is lost (IS10)."""
+        return self.deciding.floor_set()
+
+    def book(self) -> 'floors.Book':
+        """AF8, OP3, OP4: the rate counts and the open escalations, beside the install record in both copies."""
+        return self.deciding.book()
+
+    def rollback(self) -> bytes:
+        """Return to the release the active one replaced (RB1), never lowering the floor. Refused while held (X9), while reconciling (C8), when an envelope of the kept release has expired, is revoked, has no counting signature or is below a floor a revocation raised, each with that check's own cause (RB2), and when the kept release may allow more than the active one without a widening statement that covers it (RB3). With no release kept there is nothing to return to, and `PepRefused` says so."""
+        return self.provisioning.rollback()
+
+    def provision(self, anchor: bytes, statements: Iterable[Tuple[bytes, bytes]] = ()) -> str:
+        """P2 step 3: receive a trust anchor, and any install statements the engineer brings with it, and return its fingerprint for the operator to compare. The PEP follows no stream until `confirm` is given that fingerprint (P2 step 4). An anchor whose keys are not apart from each other, from the instance key and from what the PEP holds in another role, or whose `domain` is not the hash of the domain the PEP was built with, is refused and leaves the PEP as it was (K4, P4). `printed` is what the PEP prints: the fingerprint, and the envelope id of each install statement beside it (IS8)."""
+        return self.provisioning.provision(anchor, statements)
+
+    def confirm(self, fingerprint: str) -> bytes:
+        """P2 step 4, P3, P5: the operator confirmed `fingerprint`. The runtime is withdrawn first, and when it does not withdraw provisioning is refused and nothing changes. Then the trust store, the floor, the time floor and the epoch id start again from the anchor, whatever was held before, a locked PEP is unlocked, and a reconciling one leaves the state with its intent record gone and the record it owed not sent. The install part follows IS6 and P4, the install statements brought with the anchor are applied (any that does not verify refuses the provisioning), and the `provisioned` record carries `dist:install-widened` when a set it brought stands out (H13)."""
+        return self.provisioning.confirm(fingerprint)
+
+    def provision_install(self, statements: Iterable[Tuple[bytes, bytes]]) -> list:
+        """IS13: an install provisioning brings install statements and no anchor, by the channel of P2 step 3. Each is held to IS5 and IS6 as any install statement is, with no message rule, and reported with the event IS12 gives its set. The trust store, the floors, the time floor, the epoch id and the PEP's state stay as they were, and a locked PEP stays locked. Returns the records it made."""
+        return self.provisioning.provision_install(statements)
+
+    def needs(self, blob_sha256s: Iterable[str]) -> Tuple[str, ...]:
+        """X5, B5: which of the offered blobs this PEP does not hold. An offer is a hint and changes nothing."""
+        return self.staging.needs(blob_sha256s)
+
+    def refuse_fetched(self, cause: str, name: str) -> bytes:
+        """B4, B9: the binding refused the blob `name` before anything was staged, for a hash that is not the one asked for or more bytes than were promised. The refusal is the PEP's own, in its audit log and its records, and nothing else changes."""
+        return self.staging.refuse_fetched(cause, name)
+
+    def blob(self, name: str) -> Optional[bytes]:
+        """X5: a blob the PEP already holds under its SHA-256, so a renewal fetches no body it has."""
+        return self.staging.blob(name)
+
+    def stage(self, sealed: bytes, body: bytes) -> bytes:
+        """Verify one sealed envelope and its body and hold it (G1). Returns the stage-ack state record. A reconciling PEP stages as in any other state, and the widening rule compares with the held release (C8)."""
+        return self.staging.stage(sealed, body)
+
+    def bounds_missing(self) -> Optional[str]:
+        """IS3: the cause every release is refused with while the PEP lacks a bound it needs, None when it holds them. What a setup command warns about after a provisioning."""
+        return self.staging.bounds_missing()
