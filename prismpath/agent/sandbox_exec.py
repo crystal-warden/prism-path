@@ -14,11 +14,13 @@ write when `host_write` is set, with `/tmp`, `/proc`, `/dev` and the workspace o
 system prefix has nothing else), `network`, `max_processes` and `timeout_s`. `rw_path` is a role (the
 workspace); the caller says where it is mounted.
 
-`max_processes` is enforced inside the sandbox by `ulimit -u` (RLIMIT_NPROC) in a small `bash` (dash has no `ulimit -u`) that then
-`exec`s the command, because bwrap has no process limit of its own. The sandbox is a new user namespace, so
-the count is of the processes started inside it, not of the host user's, and every capability is dropped, so
-the limit cannot be raised again. `run_sandboxed` applies it; `bwrap_argv` stays the bare bwrap line (the
-governed harness builds its own command around it). A fork past the limit fails with EAGAIN.
+`max_processes` is held by a cgroup `pids.max` or a systemd scope's `TasksMax` when the host allows either, which counts
+exactly the command's tasks (prismpath/agent/process_limit.py says which and when). When neither is there it is held
+inside the sandbox by `ulimit -u` (RLIMIT_NPROC) in a small `bash` (dash has no `ulimit -u`) that then `exec`s the
+command, because bwrap has no process limit of its own. The sandbox is a new user namespace, so the count is of the
+processes started inside it, not of the host user's, and every capability is dropped, so the limit cannot be raised
+again. `run_sandboxed` applies it; `bwrap_argv` stays the bare bwrap line (the governed harness builds its own command
+around it). A fork past the limit fails with EAGAIN.
 
 It fails closed. A missing bwrap, or a bwrap that cannot set up its namespaces, raises `SandboxUnavailable`.
 The command is never run without the sandbox.
@@ -50,7 +52,7 @@ from typing import List, Optional, Sequence, Tuple
 if __name__ == "__main__":      # run by path under `python -I`, which puts nothing on sys.path
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from prismpath.agent import appeared_paths, landlock, zone_hold                # noqa: E402
+from prismpath.agent import appeared_paths, landlock, process_limit, zone_hold                # noqa: E402
 from prismpath.reading import controls                # noqa: E402
 from prismpath.agent.landlock import LandlockSandbox, landlock_refusal, run_landlock     # noqa: E402,F401 - the Landlock backend, named here as before
 from prismpath.agent.profile import Profile, ProfileError      # noqa: E402
@@ -65,6 +67,7 @@ PROXY_SOCKET_IN = "/tmp/.pp-egress.sock"    # where the proxy's unix socket appe
 RELAY = "/usr/bin/socat"
 SHELL = "/usr/bin/bash"
 BACKENDS = ("bwrap", "landlock")        # in the order the runner prefers them
+BWRAP_WRAPPER_TASKS = 2                 # bwrap itself and the init it forks for the sandbox's PID namespace, both in the command's cgroup
 
 
 def available() -> bool:
@@ -169,31 +172,39 @@ def with_relay(command: Sequence[str], model_port: int = 0) -> List[str]:
 
 def run_sandboxed(command: Sequence[str], workspace: Path, profile: Optional[Profile] = None,
                   stdin: Optional[bytes] = None, mount: str = MOUNT, cwd: str = "",
-                  proxy_socket: str = "", control_binds: Sequence[str] = (), control_dirs: Sequence[str] = ()) -> SandboxResult:
+                  proxy_socket: str = "", control_binds: Sequence[str] = (), control_dirs: Sequence[str] = (),
+                  limit_methods: Sequence[str] = process_limit.METHODS) -> SandboxResult:
     """Run `command` (an argv list) in the sandbox and return what it did. A command that fails is a
-    result. A sandbox that cannot start is `SandboxUnavailable`."""
+    result. A sandbox that cannot start is `SandboxUnavailable`. `limit_methods` are the ways to hold the process limit
+    that may be tried, in order (the tests narrow it to show each way on its own)."""
     profile = profile or Profile()
     if not command:
         raise ValueError("an empty command")
-    inner = limited(command, profile.max_processes)
-    if profile.net != "none":
-        inner = limited(with_relay(command), profile.max_processes)
-    argv = bwrap_argv(workspace, profile, inner, Mounts(mount=mount, control_binds=control_binds, control_dirs=control_dirs), cwd=cwd, proxy_socket=proxy_socket)
-    return _run(argv, profile.timeout_s, stdin)
+    limit = process_limit.acquire(profile.max_processes, BWRAP_WRAPPER_TASKS, limit_methods)
+    try:
+        inner = with_relay(command) if profile.net != "none" else list(command)
+        if limit.uses_rlimit:
+            inner = limited(inner, profile.max_processes)
+        argv = bwrap_argv(workspace, profile, inner, Mounts(mount=mount, control_binds=control_binds, control_dirs=control_dirs), cwd=cwd, proxy_socket=proxy_socket)
+        return _run(argv, profile.timeout_s, stdin, limit)
+    finally:
+        limit.close()
 
 
-def _run(argv: List[str], timeout_s: int, stdin: Optional[bytes]) -> SandboxResult:
+def _run(argv: List[str], timeout_s: int, stdin: Optional[bytes], limit: Optional[process_limit.ProcessLimit] = None) -> SandboxResult:
     """Run a built bwrap line. `--info-fd` makes bwrap write a line once its sandbox exists, so a start
     failure (no user namespaces, a bad mount) is told apart from the command failing. bwrap itself runs with an
-    empty environment so nothing the caller holds appears in `/proc/1/environ` inside."""
+    empty environment so nothing the caller holds appears in `/proc/1/environ` inside. A line that carries its own
+    `ulimit` (the launcher's) is run with no `limit` of ours."""
+    limit = limit or process_limit.ProcessLimit(process_limit.METHOD_RLIMIT, 0)
     if not os.access(BWRAP, os.X_OK):
         raise SandboxUnavailable(f"{BWRAP} is missing or not executable, so the command was not run")
     read_fd, write_fd = os.pipe()
-    argv = [argv[0], "--info-fd", str(write_fd), *argv[1:]]
+    argv = [*limit.prefix(join_in_shell=True, clear_environment=True), argv[0], "--info-fd", str(write_fd), *argv[1:]]
     try:
         try:
             done = subprocess.run(argv, input=stdin, capture_output=True, timeout=timeout_s, pass_fds=(write_fd,),
-                                  env=empty_env())
+                                  env=limit.environment(empty_env()))
             timed_out, returncode, out, err = False, done.returncode, done.stdout, done.stderr
         except subprocess.TimeoutExpired as expired:
             timed_out, returncode, out, err = True, -9, expired.stdout or b"", expired.stderr or b""
@@ -210,7 +221,7 @@ def _run(argv: List[str], timeout_s: int, stdin: Optional[bytes]) -> SandboxResu
         started = False
     if not started:
         raise SandboxUnavailable("bwrap did not start the sandbox: " + err.decode("utf-8", "replace")[:500])
-    return SandboxResult(returncode, out, err, timed_out)
+    return SandboxResult(returncode, out, err, timed_out, limit_method=limit.method)
 
 
 # ------------------------------------------------------------------------------------------ the Landlock child
@@ -227,8 +238,11 @@ def _landlock_child(job_text: str) -> None:
         os.chdir(job["cwd"])
         rules = [landlock.Rule(path, int(access)) for path, access in job["rules"]]
         layers = job["layers"]
+        if job["cgroup_procs"]:         # joined before the confinement, which forbids opening the file, and before any task is made
+            with open(job["cgroup_procs"], "w", encoding="utf-8") as procs:
+                procs.write("0")
         landlock.enforce(rules, job["abi"], net_rules=bool(layers["net_rules"]), seccomp=bool(layers["seccomp"]),
-                         scope_rules=bool(layers["scope_rules"]), nproc=int(job["nproc"]))
+                         scope_rules=bool(layers["scope_rules"]), nproc=job["nproc"])
         os.execve(SHELL, [SHELL, "-c", job["command"]], job["env"])
     except BaseException as exc:    # noqa: BLE001
         try:
@@ -370,10 +384,10 @@ def _observe(args, done: SandboxResult) -> None:
         from prismpath.agent import observe
         if args.observe_socket is not None:     # nested: the run directory is outside, the decider records it
             observe.send(args.observe_socket, args.observe_session, int(args.observe_receipt), args.observe_image,
-                         args.observe_profile, done.returncode, done.stderr, done.timed_out, done.backend)
+                         args.observe_profile, done.returncode, done.stderr, done.timed_out, done.backend, done.limit_method)
             return
         observe.record(args.observe_run, args.observe_session, int(args.observe_receipt), args.observe_image,
-                       args.observe_profile, done.returncode, done.stderr, done.timed_out, done.backend)
+                       args.observe_profile, done.returncode, done.stderr, done.timed_out, done.backend, done.limit_method)
     except Exception as exc:    # noqa: BLE001 - the command ran; the record is best effort and says so
         sys.stderr.write(f"PrismPath could not record an observation ({' '.join(str(exc).split())[:120]})\n")
 

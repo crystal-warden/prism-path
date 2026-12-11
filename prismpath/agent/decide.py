@@ -90,7 +90,8 @@ def observation_answer(data: Dict[str, Any], home: Path, store) -> Dict[str, Any
     stderr = data.get("stderr")
     returncode, timed_out = int(data["returncode"]), bool(data.get("timed_out"))
     body = observe.observed(returncode, stderr.encode("utf-8", "replace")[-observe.MAX_STDERR:] if isinstance(stderr, str) else b"",
-                            timed_out, str(data.get("backend") or "") or None)
+                            timed_out, str(data.get("backend") or "") or None,
+                            str(data.get("limit_method") or "") or None)
     if not (store.root / _run_dir(session)).exists():
         raise AgentError(f"session {session} has no run to record an observation in")
     receipt, image, profile = data.get("receipt"), str(data.get("image_sha256")), str(data.get("profile_sha256"))

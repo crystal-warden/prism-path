@@ -35,6 +35,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Sequence
 
+from prismpath.agent import process_limit
+
 FORMAT = "prismpath.observation/1"
 FILE = "observations.jsonl"
 METHOD = "stderr-pattern"
@@ -71,20 +73,25 @@ def signals(stderr: bytes, timed_out: bool = False) -> List[Dict[str, str]]:
     return found
 
 
-def observed(returncode: int, stderr: bytes, timed_out: bool = False, backend: Optional[str] = None) -> Optional[Dict[str, Any]]:
+def observed(returncode: int, stderr: bytes, timed_out: bool = False, backend: Optional[str] = None,
+             limit_method: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """The `observed` body for one finished sandboxed command, or None when its stderr shows nothing. `backend` is
-    the per call sandbox that ran the command (`bwrap` or `landlock`)."""
+    the per call sandbox that ran the command (`bwrap` or `landlock`) and `limit_method` the way it held the process
+    limit (`cgroup`, `systemd-scope` or `rlimit`, prismpath/agent/process_limit.py), kept only when it is one of those."""
     found = signals(stderr, timed_out)
     if not found:
         return None
     body = {"method": METHOD, "exit_status": int(returncode), "timed_out": bool(timed_out), "signals": found}
     if backend:
         body["backend"] = str(backend)[:16]
+    if limit_method in process_limit.METHODS:
+        body["limit_method"] = limit_method
     return body
 
 
 def record(run_dir: str, session: str, receipt: int, image_sha256: str, profile_sha256: str,
-           returncode: int, stderr: bytes, timed_out: bool = False, backend: Optional[str] = None) -> Optional[int]:
+           returncode: int, stderr: bytes, timed_out: bool = False, backend: Optional[str] = None,
+           limit_method: Optional[str] = None) -> Optional[int]:
     """Record the observation of one finished command on the run, bound to the receipt `receipt` of the allowed
     call, and the fact that the runner finished it as an outcome of that receipt (Run.outcome_of_runner, which is
     read only like an observation). Returns the observation's sequence number, or None when there was nothing to
@@ -92,7 +99,7 @@ def record(run_dir: str, session: str, receipt: int, image_sha256: str, profile_
     from pathlib import Path
     from prismpath.reading import session_state
     run = session_state.run_at(Path(run_dir), session)
-    body = observed(returncode, stderr, timed_out, backend)
+    body = observed(returncode, stderr, timed_out, backend, limit_method)
     number = run.observe(receipt, image_sha256, profile_sha256, body) if body is not None else None
     run.outcome_of_runner(receipt, image_sha256, profile_sha256, returncode, timed_out)
     return number
@@ -117,7 +124,8 @@ def socket_argv(socket_path: str, session: str, receipt: int, image_sha256: str,
 
 
 def send(socket_path: str, session: str, receipt: int, image_sha256: str, profile_sha256: str,
-         returncode: int, stderr: bytes, timed_out: bool = False, backend: Optional[str] = None) -> None:
+         returncode: int, stderr: bytes, timed_out: bool = False, backend: Optional[str] = None,
+         limit_method: Optional[str] = None) -> None:
     """Ask the decider to record the observation of one finished command (standard library only). The decider
     reads the error texts itself, from the tail of `stderr`, and refuses a receipt or a hash that is not the
     call's. What a caller inside the sandbox sends is a claim, and it can only add knowledge, never widen anything."""
@@ -126,7 +134,8 @@ def send(socket_path: str, session: str, receipt: int, image_sha256: str, profil
     text = stderr[-MAX_STDERR:].decode("utf-8", "replace")
     body = json.dumps({"hook_event_name": EVENT, "session_id": session, "receipt": int(receipt),
                        "image_sha256": image_sha256, "profile_sha256": profile_sha256, "returncode": int(returncode),
-                       "timed_out": bool(timed_out), "stderr": text, "backend": backend or ""}).encode("utf-8")
+                       "timed_out": bool(timed_out), "stderr": text, "backend": backend or "",
+                       "limit_method": limit_method or ""}).encode("utf-8")
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         sock.settimeout(SOCKET_TIMEOUT_S)

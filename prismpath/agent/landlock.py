@@ -28,8 +28,10 @@ What the child gets, for a profile with no network (the only kind the per call l
   * a small seccomp filter, justified by the line above and by the processes the outer sandbox does share with the
     child (no PID namespace here): `ptrace`, `process_vm_readv` and `process_vm_writev` are refused, and so are the
     System V shared memory, semaphore and message queue calls (the outer sandbox's IPC namespace is shared).
-  * processes: `RLIMIT_NPROC`. Unlike inside bwrap's namespace the count is of every task of this user in the outer
-    sandbox, so the limit is the tasks there now plus the profile's `max_processes`.
+  * processes: a cgroup `pids.max` or a systemd scope's `TasksMax` where the host allows either, which counts exactly the
+    command's tasks (prismpath/agent/process_limit.py). Otherwise `RLIMIT_NPROC`, where unlike inside bwrap's namespace
+    the count is of every task of this user in the outer sandbox, so the limit is the tasks there now plus the profile's
+    `max_processes`, and it is a soft cap: tasks of the user that end during the command let it start that many more.
   * signals: from ABI 6 the child's Landlock domain cannot signal a process outside it. Before ABI 6 it can signal
     another process of the same user in the outer sandbox (the agent itself). That is a gap bubblewrap does not have,
     reported by `describe()` and left open: there is no seccomp rule that tells the agent's pid from the child's own.
@@ -59,10 +61,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
+from prismpath.agent import process_limit
 from prismpath.reading import controls
 from prismpath.agent.profile import Profile
 from prismpath.ports.sandbox import SandboxResult, SandboxUnavailable
 
+LANDLOCK_WRAPPER_TASKS = 0      # the child execs into the command, so the cgroup holds the command's tasks and nothing else
 RUNNER = Path(__file__).resolve().parent / "sandbox_exec.py"     # runs the confined child (`--landlock-child`)
 
 # ---- syscall numbers (the same on x86_64 and aarch64 for the three Landlock calls)
@@ -418,10 +422,11 @@ def _end_descendants(group: int, keep: int = 0) -> None:
 
 def run_landlock(command: str, workspace: Path, profile: Optional[Profile] = None, stdin: Optional[bytes] = None,
                  cwd: str = "", net_rules: bool = True, seccomp: bool = True, scope_rules: bool = True,
-                 control_paths: Sequence[str] = ()) -> SandboxResult:
+                 control_paths: Sequence[str] = (), limit_methods: Sequence[str] = process_limit.METHODS) -> SandboxResult:
     """Run one shell command string with the Landlock backend (prismpath/agent/landlock.py): fork, confine the child,
     exec `bash -c`. The same inputs as `run_sandboxed` for a no network profile, and the same result. The three
     switches turn one layer off and exist for the tests that show each layer stops what it should on its own.
+    `limit_methods` are the ways to hold the process limit that may be tried, in order.
     A host or a profile that cannot be confined is `SandboxUnavailable`, and the command is not run."""
     profile = profile or Profile()
     workspace = Path(os.path.realpath(workspace))
@@ -432,18 +437,32 @@ def run_landlock(command: str, workspace: Path, profile: Optional[Profile] = Non
     where = workspace / cwd.strip("/") if cwd.strip("/") else workspace
     if not where.is_dir():
         raise SandboxUnavailable(f"the working directory {where} is not a directory, so the command was not run")
+    limit = process_limit.acquire(int(profile.max_processes), LANDLOCK_WRAPPER_TASKS, limit_methods)
     scratch = None
     try:
-        scratch = tempfile.mkdtemp(prefix="pp-call-", dir="/tmp" if os.access("/tmp", os.W_OK) else None)
-    except OSError:
-        scratch = None
-    env = {"PATH": "/usr/bin:/bin", "HOME": scratch or "/nonexistent", "LANG": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1",
-           "GIT_AUTHOR_NAME": "agent", "GIT_AUTHOR_EMAIL": "agent@workspace.invalid",
-           "GIT_COMMITTER_NAME": "agent", "GIT_COMMITTER_EMAIL": "agent@workspace.invalid"}
-    if scratch:
-        env["TMPDIR"] = scratch
-    rules = rules_for(profile.ro_mounts, profile.host_write, str(workspace), scratch, holes=_holes(workspace, control_paths))
-    nproc = _task_count() + int(profile.max_processes)
+        try:
+            scratch = tempfile.mkdtemp(prefix="pp-call-", dir="/tmp" if os.access("/tmp", os.W_OK) else None)
+        except OSError:
+            scratch = None
+        env = {"PATH": "/usr/bin:/bin", "HOME": scratch or "/nonexistent", "LANG": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_AUTHOR_NAME": "agent", "GIT_AUTHOR_EMAIL": "agent@workspace.invalid",
+               "GIT_COMMITTER_NAME": "agent", "GIT_COMMITTER_EMAIL": "agent@workspace.invalid"}
+        if scratch:
+            env["TMPDIR"] = scratch
+        rules = rules_for(profile.ro_mounts, profile.host_write, str(workspace), scratch, holes=_holes(workspace, control_paths))
+        return _run_confined(command, where, profile, stdin, rules, env, abi, limit, net_rules, seccomp, scope_rules)
+    finally:
+        limit.close()
+        if scratch:
+            import shutil
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _run_confined(command: str, where: Path, profile: Profile, stdin: Optional[bytes], rules: List[Rule], env: dict,
+                  abi: int, limit: process_limit.ProcessLimit, net_rules: bool, seccomp: bool,
+                  scope_rules: bool) -> SandboxResult:
+    """Start the confined child under `limit` and wait for it. The caller removes the limit and the scratch directory."""
+    nproc = _task_count() + int(profile.max_processes) if limit.uses_rlimit else None     # the other methods count the command's tasks themselves
     out, err, feed = tempfile.TemporaryFile(), tempfile.TemporaryFile(), None
     try:
         if stdin:
@@ -452,14 +471,14 @@ def run_landlock(command: str, workspace: Path, profile: Optional[Profile] = Non
             feed.seek(0)
         set_subreaper()
         err_r, err_w = os.pipe()
-        job = json.dumps({"command": command, "cwd": str(where), "env": env, "abi": abi, "nproc": nproc, "errfd": err_w,
+        job = json.dumps({"command": command, "cwd": str(where), "env": env, "abi": abi, "nproc": nproc, "errfd": err_w, "cgroup_procs": limit.procs_file,
                           "rules": [[r.path, r.access] for r in rules],
                           "layers": {"net_rules": net_rules, "seccomp": seccomp, "scope_rules": scope_rules}})
         try:
             # a fresh interpreter applies the confinement and execs, so no thread of this process is forked mid lock
-            proc = subprocess.Popen([sys.executable, "-I", str(RUNNER), "--landlock-child", job],
+            proc = subprocess.Popen([*limit.prefix(join_in_shell=False), sys.executable, "-I", str(RUNNER), "--landlock-child", job],
                                     stdin=feed if feed is not None else subprocess.DEVNULL, stdout=out, stderr=err,
-                                    pass_fds=(err_w,), start_new_session=True)
+                                    pass_fds=(err_w,), start_new_session=True, env=limit.environment(dict(os.environ)))
         except OSError as exc:
             os.close(err_r)
             raise SandboxUnavailable(f"the Landlock sandbox could not be started: {exc}") from exc
@@ -484,17 +503,12 @@ def run_landlock(command: str, workspace: Path, profile: Optional[Profile] = Non
         _end_descendants(proc.pid, proc.pid)
         out.seek(0)
         err.seek(0)
-        return SandboxResult(returncode, out.read(), err.read(), timed_out, backend="landlock")
+        return SandboxResult(returncode, out.read(), err.read(), timed_out, backend="landlock", limit_method=limit.method)
     finally:
         out.close()
         err.close()
         if feed is not None:
             feed.close()
-        if scratch:
-            import shutil
-            shutil.rmtree(scratch, ignore_errors=True)
-
-
 
 
 class LandlockSandbox:
