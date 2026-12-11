@@ -67,6 +67,19 @@ def _rust_verify(rust, run, *pins):
     return subprocess.run([str(rust), "verify", str(run), "--sample", "all", *pins], capture_output=True, text=True)
 
 
+def test_the_rust_run_keys_are_the_pem_files_the_python_tools_write(runs):
+    """The Rust producer writes `authority.key` and `instance.key` as PKCS8 PEM, as `swap keygen` and `ledger keygen`
+    do, so the Python loader takes them and the public half it works out is the `.pub` the run was pinned to."""
+    base, _rust = runs
+    for name in ("authority", "instance"):
+        key_file = base / "keys-rs" / f"{name}.key"
+        assert key_file.read_bytes().startswith(b"-----BEGIN PRIVATE KEY-----\n"), name
+        assert (key_file.stat().st_mode & 0o777) == 0o600
+    from prismpath.ledgers import root_statement
+    instance = root_statement.InstanceKey.load(str(base / "keys-rs" / "instance.key"))
+    assert instance.public_raw == (base / "keys-rs" / "instance.pub").read_bytes()
+
+
 def test_each_verifies_its_own_and_the_others_run(runs):
     base, rust = runs
     for run, keys in (("run-py", "keys-py"), ("run-rs", "keys-rs")):

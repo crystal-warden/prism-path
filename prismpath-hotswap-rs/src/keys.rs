@@ -63,7 +63,7 @@ impl From<std::io::Error> for KeyError {
 
 /// Whatever signs: `prismpath.ports.keys.Signer`. A file key signs in this process, a daemon key asks a
 /// daemon, and the caller cannot tell which.
-pub trait Signer {
+pub trait Signer: Send {
     /// The 32 raw bytes of the public key.
     fn public_raw(&self) -> [u8; 32];
     /// The Ed25519 signature of `message`, 64 bytes.

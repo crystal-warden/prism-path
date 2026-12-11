@@ -346,8 +346,8 @@ fn case_241_a_rollback_a_lapse_and_a_start_reconcile_and_report_what_they_owed()
 }
 
 /// case_242: C8. A commit for the staged release and a rollback are each answered `refused` with dist:reconciling,
-/// nothing changes and the staged release stays staged. A commit with a delay is refused before any state, since
-/// this crate does not build the frame binding (B8, DIVERGENCES.md).
+/// nothing changes and the staged release stays staged. A commit with a delay is refused the same way and sets
+/// nothing due (B8).
 #[test]
 fn case_242_a_reconciling_pep_refuses_a_commit_and_a_rollback_and_keeps_the_staged_release() {
     let mut rig = Rig::new("242");
@@ -364,10 +364,37 @@ fn case_242_a_reconciling_pep_refuses_a_commit_and_a_rollback_and_keeps_the_stag
         assert_eq!((record.event, record.cause.as_deref(), record.state), ("refused", Some("dist:reconciling"), "reconciling"));
         assert_eq!((record.active_seq, record.staged, record.staged_seq), (2, true, 3));
     }
-    assert!(rig.pep.commit(STREAM, 3, &h(&newer()), 500).is_err());
+    let delayed = read(&rig.pep.commit(STREAM, 3, &h(&newer()), 500).unwrap());
+    assert_eq!((delayed.event, delayed.cause.as_deref()), ("refused", Some("dist:reconciling")));
+    assert!(!rig.pep.has_due());
     assert_eq!(rig.pep.staged().unwrap().seq, 3);
     assert_eq!((rig.pep.active().unwrap().seq, rig.pep.floor().seq), (2, 2));
     assert_eq!(rig.switches.tries(), tries, "no call but a tick tries the runtime");
+}
+
+/// B8 with C8: a PEP that goes reconciling while a delayed commit is waiting answers it `dist:reconciling` when it
+/// falls due, at a tick, and forgets it. Nothing becomes active, and the tick itself is what makes the commit, before
+/// it tries the runtime.
+#[test]
+fn a_delayed_commit_that_falls_due_on_a_reconciling_pep_is_refused_and_forgotten() {
+    let mut rig = Rig::new("delay_reconciling");
+    rig.commit_at(&old(), 1);
+    rig.commit_at(&new(), 2);
+    let monotonic = Rc::new(Cell::new(100.0));
+    let reading = monotonic.clone();
+    rig.pep.set_monotonic(Box::new(move || reading.get()));
+    rig.stage(&ppt(&newer(), &at(3)), &newer());
+    rig.pep.commit(STREAM, 3, &h(&newer()), 500).unwrap();
+    assert!(rig.pep.has_due());
+    rig.switches.set(true, true);
+    assert_eq!(read(&rig.pep.lapse("dist:expired").unwrap()).event, "reconciling");
+    assert!(rig.pep.has_due(), "going reconciling is not a reason to forget it");
+    monotonic.set(101.0);
+    rig.pep.drain();
+    rig.pep.tick().unwrap();
+    assert!(!rig.pep.has_due());
+    assert_ne!(rig.pep.active().map_or(0, |release| release.seq), 3);
+    assert!(rig.records().iter().any(|record| record.event == "refused" && record.cause.as_deref() == Some("dist:reconciling")));
 }
 
 /// case_243: C8, C9, G2, A1, R3. A reconciling PEP stages a new release with a stage ack that names it, replaces it

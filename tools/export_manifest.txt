@@ -61,6 +61,8 @@ prismpath-hotswap-rs/src/core_image/evidence/scope.rs
 prismpath-hotswap-rs/src/core_image/evidence/verify.rs
 prismpath-hotswap-rs/src/core_image/mod.rs
 prismpath-hotswap-rs/src/core_image/policy.rs
+prismpath-hotswap-rs/src/core_image/run_port.rs
+prismpath-hotswap-rs/src/core_image/scope.rs
 prismpath-hotswap-rs/src/dist/envelope.rs
 prismpath-hotswap-rs/src/dist/floor.rs
 prismpath-hotswap-rs/src/dist/install.rs
@@ -121,6 +123,7 @@ prismpath-hotswap-rs/tests/sandbox/behaviour.rs
 prismpath-hotswap-rs/tests/sandbox/corpus.rs
 prismpath-hotswap-rs/tests/test_cause_names.rs
 prismpath-hotswap-rs/tests/test_core_image.rs
+prismpath-hotswap-rs/tests/test_policy_core_check.rs
 prismpath-hotswap-rs/tests/test_distribution_conformance.rs
 prismpath-hotswap-rs/tests/test_distribution_cross_language.rs
 prismpath-hotswap-rs/tests/test_distribution_install.rs
@@ -1304,3 +1307,20 @@ prismpath/tests/test_agent_hook_deadline.py
 prismpath-preflight/tests/fixtures/telemetry_tools.json
 prismpath/tests/test_reading_rs.py
 prismpath/tests/test_verify_proofs_corpus.py
+prismpath-hotswap-rs/src/dist/widen.rs
+prismpath-hotswap-rs/src/dist/artifact_checks.rs
+prismpath-hotswap-rs/tests/fixtures/widening_compare.json
+prismpath-hotswap-rs/tests/test_widening_compare.rs
+prismpath/portable/conformance/widening_compare.json
+prismpath/portable/gen_widening_fixtures.py
+prismpath/tests/test_widening_corpus.py
+prismpath-hotswap-rs/src/floor_log.rs
+prismpath-hotswap-rs/src/trail.rs
+prismpath-hotswap-rs/tests/fixtures/floor_trail.json
+prismpath-hotswap-rs/tests/test_floor_trail.rs
+prismpath-hotswap-rs/tests/test_floor_trail_cross_language.rs
+prismpath/portable/conformance/floor_trail.json
+prismpath/portable/gen_floor_trail_fixtures.py
+prismpath/tests/test_floor_trail_corpus.py
+prismpath-hotswap-rs/src/dist/delay.rs
+prismpath/portable/delay_corpus.py

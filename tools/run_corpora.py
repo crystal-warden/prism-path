@@ -163,6 +163,10 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "py": [pytest("prismpath/tests/test_core_image_corpus.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_core_image", "prismpath-hotswap-rs/tests/test_core_image.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/widening_compare": {
+        "py": [pytest("prismpath/tests/test_widening_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_widening_compare", "prismpath-hotswap-rs/tests/test_widening_compare.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/merkle_consistency": {
         "py": [pytest("prismpath/tests/test_merkle_consistency.py")],
         "rs": [cargo("prismpath-rs", "test_merkle_consistency", "prismpath-rs/tests/test_merkle_consistency.rs"),
@@ -215,6 +219,10 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "js": [("node", "run_vectors.mjs", "prismpath/portable/run_vectors.mjs")],
         "go": [("go", "prismpath-go/conformance_test.go")],
         "hw": [NONE_HW]},
+    "portable/floor_trail": {
+        "py": [pytest("prismpath/tests/test_floor_trail_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_floor_trail", "prismpath-hotswap-rs/tests/test_floor_trail.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/run_store": {
         "py": [pytest("prismpath/tests/test_run_store_corpus.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_run_store", "prismpath-hotswap-rs/tests/test_run_store.rs")],

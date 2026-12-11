@@ -19,7 +19,7 @@
 
 use crate::keys::Signer;
 use crate::merkle::{merkle_root, verify_leaf, PathStep};
-use crate::pyval::py_int;
+use crate::pyval::{py_int, py_strip};
 use crate::root_signer::{now_us, RootSigner, SignerError};
 use crate::root_statement::{
     authority_key_ids_in, read_statements_text, statements_path_for, verify_chain, ChainOptions, ChainReport, LOG_AUDIT,
@@ -196,7 +196,7 @@ impl AuditLog {
                     log.skipped.push(index + 1);
                     continue;
                 };
-                if line.trim().is_empty() {
+                if py_strip(line).is_empty() {
                     continue;
                 }
                 match durable::read_document(line).ok().and_then(|event| leaf_of(&event).ok().map(|leaf| (event, leaf))) {
@@ -360,7 +360,7 @@ impl AuditLog {
         let mut on_disk = Vec::new();
         for line in bytes.split(|byte| *byte == b'\n') {
             let Ok(line) = std::str::from_utf8(line) else { return false };
-            if line.trim().is_empty() {
+            if py_strip(line).is_empty() {
                 continue;
             }
             match durable::read_document(line).ok().and_then(|event| leaf_of(&event).ok()) {

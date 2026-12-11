@@ -91,14 +91,15 @@ enum Cond {
     All(Vec<Cond>),
 }
 
-struct Def {
-    name: String,
-    kind: &'static str,
-    scale: i128,
-    rounding: &'static str,
-    lo: i128,
-    hi: i128,
-    absent_ok: bool,
+/// One field definition as the core reads it (`core_policy.parse_def`).
+pub(crate) struct Def {
+    pub(crate) name: String,
+    pub(crate) kind: &'static str,
+    pub(crate) scale: i128,
+    pub(crate) rounding: &'static str,
+    pub(crate) lo: i128,
+    pub(crate) hi: i128,
+    pub(crate) absent_ok: bool,
 }
 
 fn is_alpha(c: char) -> bool {
@@ -390,7 +391,7 @@ fn options_of(kind: &str) -> &'static [&'static str] {
 }
 
 /// `parseDef`.
-fn parse_def(name: &str, text: &str) -> Pe<Def> {
+pub(crate) fn parse_def(name: &str, text: &str) -> Pe<Def> {
     let bad = |reason: &str| refuse("policy:definition", Some(name), Some(reason));
     if !is_ident(name) {
         return bad("name");

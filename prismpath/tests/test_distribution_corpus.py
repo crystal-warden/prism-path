@@ -102,8 +102,18 @@ def test_every_case_names_its_inputs_and_one_result():
     for entry in CORPUS["commits"]:
         assert set(entry) == {"case", "name", "runs_on", "kind", "now", "anchor", "steps", "expect"}
         assert set(entry["expect"]) == {"cause", "active_seq"}
-        assert all(step["op"] in ("stage", "commit") for step in entry["steps"])
+        assert all(step["op"] in ("stage", "commit", "tick") for step in entry["steps"])
     for entry in CORPUS["frames"]:
         assert set(entry) == {"case", "name", "runs_on", "trust", "pep", "now", "limit", "ordered", "steps", "expect"}
         assert {entry["case"] for entry in CORPUS["frames"]} == {35, 36, 37, 120, 121}
         assert all(set(step) == {"at", "frame"} for step in entry["steps"])
+
+
+def test_case_370_a_delayed_commit_is_active_at_the_peps_time_plus_the_delay_and_not_before():
+    """B8, C3 on the Python PEP: the five delayed commit entries of the corpus replay to their recorded result, which
+    the Rust PEP replays too (case_370 in prismpath-hotswap-rs/tests/test_distribution_pep.rs)."""
+    entries = [entry for entry in CORPUS["commits"] if entry["case"] == 370]
+    assert len(entries) == 5 and all(entry["runs_on"] == ["P", "R"] and entry["kind"] == "host" for entry in entries)
+    assert {entry["expect"]["active_seq"] for entry in entries} == {1, 2}
+    for entry in entries:
+        assert GEN.replay_commits(entry) == entry["expect"], entry["name"]

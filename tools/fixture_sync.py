@@ -22,14 +22,20 @@ REPO_ROOT = tree.REPO_ROOT
 KERNEL_CORPUS = "prismpath/portable/conformance"
 WIRE_CORPUS = "prismpath/telemetry/conformance"
 COPIES = {
-    "prismpath-rs/tests/fixtures": (KERNEL_CORPUS, ["canon2", "capability", "causes", "connector", "context", "contract", "crypto_agility",
-                                                    "crypto_migration", "disk", "durable", "field_definitions", "flows", "guard", "level_m", "locked_flows",
-                                                    "merkle_consistency", "merkle_stream", "parse_limits", "predicates", "reach", "reading",
-                                                    "rules_source", "safety"]),
-    "prismpath-hotswap-rs/tests/fixtures": (KERNEL_CORPUS, ["core_image", "distribution", "host_trace", "hotswap", "install_larger",
-                                                            "merkle_consistency", "merkle_stream", "receipts", "run_store", "sandbox", "verify_proofs"]),
-    "prismpath-telemetry-rs/tests/fixtures": (WIRE_CORPUS, ["boundary", "concentrator", "decisions", "defined_wire", "inputs",
-                                                            "policy_forms", "receipt_stream", "receipts", "refresh", "replay", "spiral", "telemetry_tools"]),
+    "prismpath-rs/tests/fixtures": (KERNEL_CORPUS, ["canon2", "capability", "causes", "connector", "context",
+                                                    "contract", "crypto_agility", "crypto_migration", "disk",
+                                                    "durable", "field_definitions", "flows", "guard", "level_m",
+                                                    "locked_flows", "merkle_consistency", "merkle_stream",
+                                                    "parse_limits", "predicates", "reach", "reading", "rules_source",
+                                                    "safety"]),
+    "prismpath-hotswap-rs/tests/fixtures": (KERNEL_CORPUS, ["core_image", "distribution", "floor_trail",
+                                                            "host_trace", "hotswap", "install_larger",
+                                                            "merkle_consistency", "merkle_stream", "receipts",
+                                                            "run_store", "sandbox", "verify_proofs",
+                                                            "widening_compare"]),
+    "prismpath-telemetry-rs/tests/fixtures": (WIRE_CORPUS, ["boundary", "concentrator", "decisions", "defined_wire",
+                                                            "inputs", "policy_forms", "receipt_stream", "receipts",
+                                                            "refresh", "replay", "spiral", "telemetry_tools"]),
     "prismpath-preflight/tests/fixtures": (WIRE_CORPUS, ["telemetry_tools"]),
 }
 # A copy a crate reads from the other corpus: the wire crate's defined fields tests replay the kernel's
