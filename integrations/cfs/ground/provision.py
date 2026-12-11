@@ -149,6 +149,7 @@ def bounds(keys: Path, ceiling_tables, floor: bytes, *, stream: str = table.STRE
     """IS3, CL1, AF10: the statement files of a ceiling that lists the table bodies `ceiling_tables` and `floor`, and of
     the action floor `floor`, a `cfs.table` body that names the app's layout and command register, each at install
     sequence `seq` and signed by both install keys in `keys`. Their `not_before` is 0, as the boot release's is."""
+    from integrations.cfs import dist_kind  # noqa: F401  (registers the cfs kind, whose table floor is read to name its purposes)
     from prismpath.distribution import floor as floors, install, kinds
     from prismpath.hotswap import policy_pack
     signers = [policy_pack._load_private(str(Path(keys) / f"{name}.key")) for name in INSTALL_KEYS]
