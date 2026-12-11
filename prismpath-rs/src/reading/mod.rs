@@ -20,9 +20,11 @@ pub mod batch;
 pub mod classify;
 pub mod git;
 pub mod hook;
+pub mod http;
 pub mod mcp;
 pub mod pystr;
 pub mod scan;
+pub mod session;
 pub mod tables;
 
 use serde_json::{json, Map, Value};
@@ -70,7 +72,7 @@ pub enum Zones {
     /// The workspace declared no zone, so a changing git call reads `none`.
     NoneDeclared,
     /// An information point answers through [`Facts::zone`].
-    Point,
+    Asked,
 }
 
 /// What the classifier is told about the world beyond the call.

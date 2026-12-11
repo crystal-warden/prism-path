@@ -14,7 +14,9 @@ use serde_json::{json, Map, Value};
 
 use super::classify::classify;
 use super::hook::{hook_call, hook_reading};
+use super::http;
 use super::mcp;
+use super::session;
 use super::{Config, DiskFacts, Facts, Reading, Zones};
 
 /// The facts of one case, answered from the recorded tables and remembering which ones were asked and not found.
@@ -128,7 +130,7 @@ fn recorded_tables(doc: &Value) -> Recorded {
 /// The remotes and hosts a case allows. The hosts ride in the same list with a `-host:` prefix, as the Lean oracle reads them.
 fn config_of(doc: &Value, is_hook: bool) -> Config {
     let mut config = Config::bare();
-    config.zones = Zones::Point;
+    config.zones = Zones::Asked;
     if is_hook {
         return config;
     }
@@ -156,6 +158,44 @@ fn missing_answer(id: &Value, tables: &Recorded) -> Option<Value> {
         "exists": tables.missing_exists, "zone": tables.missing_zone}}))
 }
 
+/// The reading of an HTTP request case: `{"method", "target", "headers", "body_length", "routes", "workload", "agent"}`.
+/// A route table that does not load answers `{"route_error": true}`.
+fn http_result(input: &Value) -> Value {
+    let null = Value::Null;
+    let routes = match http::Routes::from_doc(input.get("routes").unwrap_or(&null)) {
+        Ok(routes) => routes,
+        Err(_) => return json!({"route_error": true}),
+    };
+    let body_length = input.get("body_length").and_then(Value::as_u64);
+    let headers = input.get("headers").unwrap_or(&null);
+    let values = |name: &str| headers.get(name).and_then(Value::as_array).map(|list| list.iter().filter_map(Value::as_str).collect::<Vec<_>>()).unwrap_or_default();
+    let reading = http::read(
+        input.get("method").unwrap_or(&null),
+        input.get("target").unwrap_or(&null),
+        headers,
+        &routes,
+        body_length,
+        input.get("workload").and_then(Value::as_str),
+        input.get("agent").and_then(Value::as_str),
+    );
+    let declared = http::declared_length(&values("content-length"), &values("transfer-encoding"));
+    json!({"reading": reading, "declared_length": declared})
+}
+
+/// One journal line folded into a session's counts: `{"counts": {"changes", "shell"}, "refused", "reading"}`.
+fn session_result(input: &Value) -> Value {
+    let null = Value::Null;
+    let counts = input.get("counts").unwrap_or(&null);
+    let before = session::Counts {
+        changes: counts.get("changes").and_then(Value::as_u64).map_or(0, |changes| u8::from(changes != 0)),
+        shell: counts.get("shell").and_then(Value::as_u64).unwrap_or(0),
+    };
+    let refused = input.get("refused").and_then(Value::as_bool).unwrap_or(false);
+    let after = session::step(before, refused, input.get("reading").unwrap_or(&null));
+    let (changes, shell) = session::fields(after);
+    json!({"counts": {"changes": after.changes, "shell": after.shell}, "session_protected_changes": changes, "session_shell_runs": shell})
+}
+
 /// The answer to one case line: the call and workspace where the kind makes one, and the reading, or the facts missing.
 pub fn answer_line(line: &str) -> Value {
     let doc: Value = match serde_json::from_str(line) {
@@ -169,6 +209,10 @@ pub fn answer_line(line: &str) -> Value {
     let proc_cwd = doc.get("proc_cwd").and_then(Value::as_str).unwrap_or("");
     let server_cwd = doc.get("server_cwd").and_then(Value::as_str).unwrap_or("");
     let project_dir = doc.get("project_dir").and_then(Value::as_str);
+    if kind == "http" || kind == "session" {
+        let result = if kind == "http" { http_result(&input) } else { session_result(&input) };
+        return json!({"id": id, "result": result});
+    }
     let config = config_of(&doc, kind == "hook");
     let mut tables = recorded_tables(&doc);
     let mut answer = Map::new();
@@ -189,6 +233,12 @@ pub fn answer_line(line: &str) -> Value {
                 reading = hook_reading(&input, &hook, &config, &mut tables);
                 answer.insert("call".to_string(), hook.call);
                 answer.insert("workspace".to_string(), json!(hook.workspace));
+            }
+            "request" => {
+                let method = input.get("method").unwrap_or(&Value::Null);
+                let call = mcp::request_call(method, input.get("params").unwrap_or(&Value::Null), server_cwd);
+                reading = classify(&call, &config, &mut tables);
+                answer.insert("call".to_string(), call);
             }
             "mcp" => {
                 let call = mcp::classifier_call(&input, server_cwd);

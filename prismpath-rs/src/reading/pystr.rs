@@ -75,8 +75,8 @@ pub fn contains_url(text: &str) -> bool {
     let mut search_from = 0;
     while let Some(offset) = text[search_from..].find("://") {
         let at = search_from + offset;
-        let run = text[..at].chars().rev().take_while(|character| character.is_ascii_alphanumeric() || matches!(character, '+' | '.' | '-'));
-        if run.into_iter().any(|character| character.is_ascii_alphabetic()) {
+        let mut run = text[..at].chars().rev().take_while(|character| character.is_ascii_alphanumeric() || matches!(character, '+' | '.' | '-'));
+        if run.any(|character| character.is_ascii_alphabetic()) {
             return true;
         }
         search_from = at + 1;
@@ -91,8 +91,8 @@ pub fn contains_kill_word(text: &str) -> bool {
         while let Some(offset) = text[search_from..].find(word) {
             let start = search_from + offset;
             let end = start + word.len();
-            let before_ok = text[..start].chars().next_back().map_or(true, |character| !is_ascii_word(character));
-            let after_ok = text[end..].chars().next().map_or(true, |character| !is_ascii_word(character));
+            let before_ok = text[..start].chars().next_back().is_none_or(|character| !is_ascii_word(character));
+            let after_ok = text[end..].chars().next().is_none_or(|character| !is_ascii_word(character));
             if before_ok && after_ok {
                 return true;
             }

@@ -317,7 +317,7 @@ fn zone_fact(raw: &str, config: &Config, facts: &mut dyn Facts) -> &'static str 
     match config.zones {
         Zones::Unset => "unknown",
         Zones::NoneDeclared => "none",
-        Zones::Point => {
+        Zones::Asked => {
             let answer = facts.zone(raw);
             ZONE_ANSWERS.iter().find(|known| **known == answer).copied().unwrap_or("unknown")
         }
@@ -333,7 +333,7 @@ fn contract_rank(answer: &str) -> u8 {
 }
 
 fn zone_contract_fact(raw: &str, config: &Config, facts: &mut dyn Facts) -> &'static str {
-    if config.zones != Zones::Point {
+    if config.zones != Zones::Asked {
         return "none";
     }
     match facts.contract(raw).as_deref() {

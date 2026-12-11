@@ -98,6 +98,7 @@ prismpath-preflight/tests/e2e.rs
 prismpath-rs/CONFORMANCE.md
 prismpath-rs/Cargo.toml
 prismpath-rs/README.md
+prismpath-rs/src/bin/classifier_batch.rs
 prismpath-rs/src/bin/conformance.rs
 prismpath-rs/src/canon2.rs
 prismpath-rs/src/canon2/codec.rs
@@ -115,6 +116,18 @@ prismpath-rs/src/lib.rs
 prismpath-rs/src/merkle.rs
 prismpath-rs/src/parser.rs
 prismpath-rs/src/reach.rs
+prismpath-rs/src/reading/argv.rs
+prismpath-rs/src/reading/batch.rs
+prismpath-rs/src/reading/classify.rs
+prismpath-rs/src/reading/git.rs
+prismpath-rs/src/reading/hook.rs
+prismpath-rs/src/reading/http.rs
+prismpath-rs/src/reading/mcp.rs
+prismpath-rs/src/reading/mod.rs
+prismpath-rs/src/reading/pystr.rs
+prismpath-rs/src/reading/scan.rs
+prismpath-rs/src/reading/session.rs
+prismpath-rs/src/reading/tables.rs
 prismpath-rs/src/value.rs
 prismpath-rs/tests/common/mod.rs
 prismpath-rs/tests/fixtures/canon2.json
@@ -135,6 +148,7 @@ prismpath-rs/tests/fixtures/merkle_stream.json
 prismpath-rs/tests/fixtures/parse_limits.json
 prismpath-rs/tests/fixtures/predicates.json
 prismpath-rs/tests/fixtures/reach.json
+prismpath-rs/tests/fixtures/reading.json
 prismpath-rs/tests/fixtures/rules_source.json
 prismpath-rs/tests/support/engine_oracle.py
 prismpath-rs/tests/test_canon2.rs
@@ -153,6 +167,7 @@ prismpath-rs/tests/test_merkle_stream.rs
 prismpath-rs/tests/test_overflow_refused.rs
 prismpath-rs/tests/test_parse_limits.rs
 prismpath-rs/tests/test_proof.rs
+prismpath-rs/tests/test_reading.rs
 prismpath-rs/tests/test_rules_source.rs
 prismpath-telemetry-rs/Cargo.toml
 prismpath-telemetry-rs/PORT_SPEC.md
@@ -584,6 +599,7 @@ prismpath/portable/conformance/merkle_stream.json
 prismpath/portable/conformance/parse_limits.json
 prismpath/portable/conformance/predicates.json
 prismpath/portable/conformance/reach.json
+prismpath/portable/conformance/reading.json
 prismpath/portable/conformance/receipts.json
 prismpath/portable/conformance/rules_source.json
 prismpath/portable/conformance/safety.json
@@ -610,10 +626,13 @@ prismpath/portable/gen_merkle_stream_fixtures.py
 prismpath/portable/gen_p1_conformance.py
 prismpath/portable/gen_parse_limits_fixtures.py
 prismpath/portable/gen_reach.py
+prismpath/portable/gen_reading_corpus.py
+prismpath/portable/gen_reading_rs.py
 prismpath/portable/gen_receipt_fixtures.py
 prismpath/portable/gen_rules_source_fixtures.py
 prismpath/portable/gen_safety_conformance.py
 prismpath/portable/merkle.mjs
+prismpath/portable/reading_answers.py
 prismpath/portable/reconcile_corpus.py
 prismpath/portable/transparency_dev_consistency.json
 prismpath/ports/__init__.py
@@ -1151,3 +1170,4 @@ tools/tree.py
 prismpath/tests/test_test_shards.py
 tools/gen_control_lists.py
 prismpath/tests/test_agent_hook_deadline.py
+prismpath/tests/test_reading_rs.py

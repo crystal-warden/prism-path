@@ -178,6 +178,10 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "rs": [cargo("prismpath-rs", "test_proof", "prismpath-rs/tests/test_proof.rs")],
         "js": [("node", "run_reach.mjs", "prismpath/portable/run_reach.mjs")],
         "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/reading": {
+        "py": [pytest("prismpath/tests/test_reading_rs.py")],
+        "rs": [cargo("prismpath-rs", "test_reading", "prismpath-rs/tests/test_reading.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/receipts": {
         "py": [pytest("prismpath/tests/test_receipt_vectors.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_receipt_verify", "prismpath-hotswap-rs/tests/test_receipt_verify.rs"),
