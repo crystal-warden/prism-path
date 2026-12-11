@@ -14,14 +14,13 @@
 use prismpath_hotswap_rs::gateway::decide::{FixedState, State};
 use prismpath_hotswap_rs::gateway::grants::Verifier;
 use prismpath_hotswap_rs::gateway::identity::{Identity, Setting};
-use prismpath_hotswap_rs::gateway::kind::read_routes;
 use prismpath_hotswap_rs::gateway::proxy::{serve, Gateway, Options};
 use prismpath_hotswap_rs::gateway::{secret_store, upstream_socket};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::Arc;
 
-fn arguments() -> Result<(BTreeMap<String, Vec<String>>, Vec<String>), String> {
+fn arguments() -> Result<BTreeMap<String, Vec<String>>, String> {
     let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut raw = std::env::args().skip(1);
     while let Some(name) = raw.next() {
@@ -29,11 +28,11 @@ fn arguments() -> Result<(BTreeMap<String, Vec<String>>, Vec<String>), String> {
         let value = raw.next().ok_or_else(|| format!("--{name} needs a value"))?;
         found.entry(name).or_default().push(value);
     }
-    Ok((found, Vec::new()))
+    Ok(found)
 }
 
 fn run() -> Result<(), String> {
-    let (given, _) = arguments()?;
+    let given = arguments()?;
     let one = |name: &str| given.get(name).and_then(|values| values.last()).cloned();
     if let Some(path) = one("check-socket") {
         println!("{}", upstream_socket::refusal_reason(&path, secret_store::effective_user()).unwrap_or_else(|| "none".to_string()));
@@ -56,7 +55,6 @@ fn run() -> Result<(), String> {
     let routes_text = std::fs::read(need("routes")?).map_err(|error| error.to_string())?;
     let routes_document: serde_json::Value = serde_json::from_slice(&routes_text).map_err(|error| error.to_string())?;
     let routes = prismpath_rs::reading::http::Routes::from_doc(&routes_document)?;
-    let _ = read_routes; // the canonical table is what the gateway holds, whatever the file's spelling
     let verifier = Verifier::local(authority, &prismpath_hotswap_rs::sha256_hex(image_without_line_feed), Some(home.join("grants.revoked")), clock_fn(), None);
     let identity = match (one("identity-bundle"), one("identity-map"), one("client-cert-header")) {
         (Some(bundle), Some(map), Some(header)) => {

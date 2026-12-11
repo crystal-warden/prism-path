@@ -219,10 +219,7 @@ pub fn check_policy_core(body: &[u8], policy_sha256: &str) -> Option<String> {
     if crate::sha256_hex(body) != policy_sha256 {
         return Some("image:sha256-mismatch".to_string());
     }
-    let declared = canon2::read(body).ok().and_then(|doc| match doc.to_json()["fields"].as_object() {
-        Some(fields) => Some(fields.keys().cloned().collect::<Vec<String>>()),
-        None => None,
-    });
+    let declared = canon2::read(body).ok().and_then(|doc| doc.to_json()["fields"].as_object().map(|fields| fields.keys().cloned().collect::<Vec<String>>()));
     match declared {
         Some(fields) if fields_ok(&fields) => None,
         _ => Some("policy:out-of-domain".to_string()),

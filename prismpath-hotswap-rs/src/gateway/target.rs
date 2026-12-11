@@ -135,7 +135,7 @@ pub fn compile_checks(image: &[u8], values: &BTreeMap<String, Vec<String>>) -> V
 }
 
 /// A gateway reads no information point, so one a manifest names in `policy.points` is refused.
-pub fn compile_checks_with_points(image: &[u8], values: &BTreeMap<String, Vec<String>>, information_points: &[String]) -> Vec<Finding> {
+pub fn compile_checks_for_sources(image: &[u8], values: &BTreeMap<String, Vec<String>>, information_points: &[String]) -> Vec<Finding> {
     if !information_points.is_empty() {
         return vec![(Where::Policy, "a gateway reads no information point, so `policy.points` does not apply to it".to_string())];
     }

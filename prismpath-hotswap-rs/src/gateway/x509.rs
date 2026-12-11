@@ -325,8 +325,8 @@ impl Certificate {
     /// Whether `issuer`'s key signed this certificate. A key or an algorithm this module does not verify is false.
     pub fn signed_by(&self, issuer: &Certificate) -> bool {
         match (&issuer.public_key, self.signature_algorithm.as_slice()) {
-            (PublicKey::P256(point), algorithm) if algorithm_is(algorithm, OID_ECDSA_SHA256) => {
-                let (Ok(key), Ok(signature)) = (p256::ecdsa::VerifyingKey::from_sec1_bytes(point), p256::ecdsa::Signature::from_der(&self.signature)) else {
+            (PublicKey::P256(key_bytes), algorithm) if algorithm_is(algorithm, OID_ECDSA_SHA256) => {
+                let (Ok(key), Ok(signature)) = (p256::ecdsa::VerifyingKey::from_sec1_bytes(key_bytes), p256::ecdsa::Signature::from_der(&self.signature)) else {
                     return false;
                 };
                 key.verify(&self.to_be_signed, &signature).is_ok()

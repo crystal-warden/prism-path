@@ -738,7 +738,13 @@ impl Gateway {
                 break (status, lines);
             }
         };
-        let pairs = parse_header_lines(&lines);
+        self.read_answer(&mut reader, head, status, &lines, attach)
+    }
+
+    /// The upstream's answer after its status line: the headers it keeps, the body within the bound, and the check that no
+    /// attached secret comes back to the client.
+    fn read_answer(&self, reader: &mut BufReader<Box<dyn Wire>>, head: &Head, status: u16, lines: &[String], attach: &BTreeMap<String, String>) -> Result<Forwarded, String> {
+        let pairs = parse_header_lines(lines);
         let named = |name: &str| -> Vec<&str> { pairs.iter().filter(|(held, _)| held.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str()).collect() };
         let chunked = named("transfer-encoding").iter().any(|value| value.trim().eq_ignore_ascii_case("chunked"));
         let no_body = head.method == "HEAD" || status == 204 || status == 304 || (100..200).contains(&status);

@@ -46,6 +46,7 @@ docs/standards/taxonomies/owasp_agentic_top10.json
 prismpath-hotswap-rs/Cargo.toml
 prismpath-hotswap-rs/README.md
 prismpath-hotswap-rs/src/audit_log.rs
+prismpath-hotswap-rs/src/bin/gateway_proxy.rs
 prismpath-hotswap-rs/src/core_image/core_policy.rs
 prismpath-hotswap-rs/src/core_image/core_render.rs
 prismpath-hotswap-rs/src/core_image/decision.rs
@@ -72,6 +73,18 @@ prismpath-hotswap-rs/src/dist/statement.rs
 prismpath-hotswap-rs/src/dist/trust.rs
 prismpath-hotswap-rs/src/dist/verify.rs
 prismpath-hotswap-rs/src/flow_authority.rs
+prismpath-hotswap-rs/src/gateway/agents.rs
+prismpath-hotswap-rs/src/gateway/base64.rs
+prismpath-hotswap-rs/src/gateway/decide.rs
+prismpath-hotswap-rs/src/gateway/grants.rs
+prismpath-hotswap-rs/src/gateway/identity.rs
+prismpath-hotswap-rs/src/gateway/kind.rs
+prismpath-hotswap-rs/src/gateway/mod.rs
+prismpath-hotswap-rs/src/gateway/proxy.rs
+prismpath-hotswap-rs/src/gateway/secret_store.rs
+prismpath-hotswap-rs/src/gateway/target.rs
+prismpath-hotswap-rs/src/gateway/upstream_socket.rs
+prismpath-hotswap-rs/src/gateway/x509.rs
 prismpath-hotswap-rs/src/governor.rs
 prismpath-hotswap-rs/src/host.rs
 prismpath-hotswap-rs/src/host_fresh.rs
@@ -105,6 +118,7 @@ prismpath-hotswap-rs/tests/common/run_store_support.rs
 prismpath-hotswap-rs/tests/explore_replay.rs
 prismpath-hotswap-rs/tests/fixtures/core_image.json
 prismpath-hotswap-rs/tests/fixtures/distribution.json
+prismpath-hotswap-rs/tests/fixtures/gateway.json
 prismpath-hotswap-rs/tests/fixtures/host_trace.json
 prismpath-hotswap-rs/tests/fixtures/hotswap.json
 prismpath-hotswap-rs/tests/fixtures/install_larger.json
@@ -129,6 +143,7 @@ prismpath-hotswap-rs/tests/test_distribution_pep.rs
 prismpath-hotswap-rs/tests/test_distribution_reconciling.rs
 prismpath-hotswap-rs/tests/test_distribution_state_integrity.rs
 prismpath-hotswap-rs/tests/test_distribution_statement.rs
+prismpath-hotswap-rs/tests/test_gateway.rs
 prismpath-hotswap-rs/tests/test_host_corners.rs
 prismpath-hotswap-rs/tests/test_host_crash.rs
 prismpath-hotswap-rs/tests/test_host_cross_language.rs
@@ -695,6 +710,7 @@ prismpath/portable/conformance/distribution.json
 prismpath/portable/conformance/durable.json
 prismpath/portable/conformance/field_definitions.json
 prismpath/portable/conformance/flows.json
+prismpath/portable/conformance/gateway.json
 prismpath/portable/conformance/hook_io.json
 prismpath/portable/conformance/guard.json
 prismpath/portable/conformance/host_trace.json
@@ -716,6 +732,12 @@ prismpath/portable/conformance/verify_proofs.json
 prismpath/portable/disk_answers.py
 prismpath/portable/engine_surface_fixtures.py
 prismpath/portable/flow_fixtures.py
+prismpath/portable/gateway_corpus_agents.py
+prismpath/portable/gateway_corpus_common.py
+prismpath/portable/gateway_corpus_grants.py
+prismpath/portable/gateway_corpus_identity.py
+prismpath/portable/gateway_corpus_kind.py
+prismpath/portable/gateway_corpus_sessions.py
 prismpath/portable/gen_canon2_fixtures.py
 prismpath/portable/gen_capability.py
 prismpath/portable/gen_causes_rs.py
@@ -729,6 +751,7 @@ prismpath/portable/gen_disk_corpus.py
 prismpath/portable/gen_distribution_corpus.py
 prismpath/portable/gen_durable_fixtures.py
 prismpath/portable/gen_field_definitions.py
+prismpath/portable/gen_gateway_corpus.py
 prismpath/portable/gen_hook_io_fixtures.py
 prismpath/portable/gen_guard_conformance.py
 prismpath/portable/gen_guard_tables_rs.py
@@ -1301,6 +1324,7 @@ tools/tree.py
 prismpath/tests/test_test_shards.py
 tools/gen_control_lists.py
 prismpath/tests/test_agent_hook_deadline.py
+prismpath/tests/test_gateway_rs.py
 prismpath-preflight/tests/fixtures/telemetry_tools.json
 prismpath/tests/test_reading_rs.py
 prismpath/tests/test_verify_proofs_corpus.py

@@ -35,7 +35,7 @@ const MAX_AGENTS: usize = 1000;
 const MAX_REVOKED: usize = 10000;
 const MAX_ROLES: usize = 256;
 const MAX_SECRETS: usize = 256;
-const POINT: usize = 65;
+const KEY_BYTES: usize = 65;
 const MAX_TIME: i64 = (1 << 53) - 1;
 /// The headers a binding may not attach a secret in: those the gateway reads or passes on for another purpose.
 const HELD_HEADERS: [&str; 11] = [
@@ -61,23 +61,23 @@ fn fail<T>(text: impl Into<String>) -> Result<T, AgentError> {
 
 // ------------------------------------------------------------------ the key
 
-/// The id of a public key: the SHA-256 hex of its 65 byte uncompressed point.
-pub fn key_id(point: &[u8]) -> String {
-    crate::sha256_hex(point)
+/// The id of a public key: the SHA-256 hex of its 65 byte uncompressed encoding.
+pub fn key_id(key_bytes: &[u8]) -> String {
+    crate::sha256_hex(key_bytes)
 }
 
-/// The P-256 public key of an uncompressed point.
-pub fn read_point(point: &[u8]) -> Result<p256::ecdsa::VerifyingKey, AgentError> {
-    if point.len() != POINT || point[0] != 4 {
-        return fail("an agent key is the 65 byte uncompressed P-256 point");
+/// The P-256 public key of a 65 byte uncompressed encoding.
+pub fn read_public_key(key_bytes: &[u8]) -> Result<p256::ecdsa::VerifyingKey, AgentError> {
+    if key_bytes.len() != KEY_BYTES || key_bytes[0] != 4 {
+        return fail("an agent key is the 65 byte uncompressed P-256 key");
     }
-    p256::ecdsa::VerifyingKey::from_sec1_bytes(point).or_else(|_| fail("an agent key is not a point of P-256"))
+    p256::ecdsa::VerifyingKey::from_sec1_bytes(key_bytes).or_else(|_| fail("an agent key is not a key of P-256"))
 }
 
 /// Whether `signature`, 64 bytes r then s, is the key's ECDSA P-256 SHA-256 signature of `message`.
-pub fn verify_signature(point: &[u8], message: &[u8], signature: &[u8]) -> bool {
+pub fn verify_signature(key_bytes: &[u8], message: &[u8], signature: &[u8]) -> bool {
     let Ok(signature) = <&[u8; 64]>::try_from(signature).map(|raw| p256::ecdsa::Signature::from_slice(raw)) else { return false };
-    let (Ok(signature), Ok(key)) = (signature, read_point(point)) else { return false };
+    let (Ok(signature), Ok(key)) = (signature, read_public_key(key_bytes)) else { return false };
     key.verify(message, &signature).is_ok()
 }
 
@@ -97,8 +97,8 @@ pub fn signature_base(method: &str, target: &str, body: &[u8], key_identifier: &
 
 /// The value of the signature header for this request, signed by `key` at time `created`.
 pub fn sign_request(key: &p256::ecdsa::SigningKey, method: &str, target: &str, body: &[u8], created: i64, nonce: &str) -> String {
-    let point = key.verifying_key().to_encoded_point(false);
-    let key_identifier = key_id(point.as_bytes());
+    let encoded = key.verifying_key().to_encoded_point(false);
+    let key_identifier = key_id(encoded.as_bytes());
     let signature: p256::ecdsa::Signature = key.sign(&signature_base(method, target, body, &key_identifier, created, nonce));
     format!("keyid=\"{key_identifier}\";created={created};nonce=\"{nonce}\";alg=\"{ALGORITHM}\";sig=:{}:", base64::encode_standard(&signature.to_bytes()))
 }
@@ -213,10 +213,10 @@ pub fn enrollment_doc(doc: &Value) -> Result<Enrollment, AgentError> {
             return fail("an enrolled key's `expires` is a time in unix seconds");
         };
         let text = row["key"].as_str().unwrap_or("");
-        let Some(point) = base64::decode_standard(text).filter(|point| !point.is_empty()) else { return fail("an enrolled key is the canonical base64 of its point") };
-        read_point(&point)?;
+        let Some(key_bytes) = base64::decode_standard(text).filter(|key_bytes| !key_bytes.is_empty()) else { return fail("an enrolled key is the canonical base64 of its encoding") };
+        read_public_key(&key_bytes)?;
         texts.push((name.clone(), text.to_string()));
-        agents.push(Enrolled { name, key: point, expires, attestation: ATTESTATION_NONE.to_string() });
+        agents.push(Enrolled { name, key: key_bytes, expires, attestation: ATTESTATION_NONE.to_string() });
     }
     let mut sorted = texts.clone();
     sorted.sort();

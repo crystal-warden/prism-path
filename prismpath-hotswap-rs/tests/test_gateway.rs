@@ -385,12 +385,12 @@ fn every_release_derived_in_the_corpus_is_what_python_derived() {
 /// the same words as Python.
 #[test]
 fn every_compile_check_of_the_corpus_says_what_python_said() {
-    use prismpath_hotswap_rs::gateway::target::{compile_checks_with_points, Where};
+    use prismpath_hotswap_rs::gateway::target::{compile_checks_for_sources, Where};
     for case in corpus()["kind"]["compile"].as_array().unwrap() {
         let values: std::collections::BTreeMap<String, Vec<String>> =
             case["values"].as_object().unwrap().iter().map(|(name, list)| (name.clone(), list.as_array().unwrap().iter().map(|item| text(item).to_string()).collect())).collect();
-        let points: Vec<String> = case["points"].as_array().unwrap().iter().map(|item| text(item).to_string()).collect();
-        let found: Vec<Value> = compile_checks_with_points(&bytes(&case["image"]), &values, &points)
+        let information_points: Vec<String> = case["information_points"].as_array().unwrap().iter().map(|item| text(item).to_string()).collect();
+        let found: Vec<Value> = compile_checks_for_sources(&bytes(&case["image"]), &values, &information_points)
             .into_iter()
             .map(|(place, message)| match place {
                 Where::Policy => serde_json::json!(["policy", null, message]),

@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -37,6 +38,16 @@ def _generator():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _toolkit():
+    """What the generator's modules give the cross language test: the demo policy and routes, the fixed keys, the
+    scripted service and client, and the home with the corpus' keys."""
+    _generator()
+    from prismpath.portable import gateway_corpus_common as common, gateway_corpus_sessions as sessions
+    return SimpleNamespace(policy_image=common.policy_image, DIST=common.DIST, START=common.START, demo_routes=common.demo_routes,
+                           POLICY_DIR=common.POLICY_DIR, b64url=common.b64url, Service=sessions.Service, talk=sessions.talk,
+                           without_date=sessions.without_date, fixed_home=sessions.fixed_home)
 
 
 def test_the_committed_corpus_is_what_the_reference_does_now(tmp_path, monkeypatch):
@@ -129,7 +140,7 @@ def _requests(generator, seed: int, count: int) -> list:
         raw = env.build("grant", body, stream=grants.LOCAL_STREAM, seq=1, policy_sha256=policy,
                         release=env.release_id([("grant", hashlib.sha256(body).hexdigest())]), targets=("gateway",),
                         not_before=start, expires=start + ttl)
-        return grants._b64(env.seal(raw, [authority])) + "." + grants._b64(body)
+        return generator.b64url(env.seal(raw, [authority])) + "." + generator.b64url(body)
 
     grant_values = [grant(["admin"], ["read"], generator.START, 7200), grant(["orders", "admin"], ["write", "read"], generator.START, 7200),
                     grant(["admin"], ["read"], generator.START - 9999, 100), "garbage", ""]
@@ -183,7 +194,7 @@ def _python_gateway(generator, directory: Path, upstream: str):
     from prismpath.gateway import proxy
     home = directory / "python"
     generator.fixed_home(home)
-    gateway = proxy.Gateway(upstream, generator._routes(), home, session="cross")
+    gateway = proxy.Gateway(upstream, generator.demo_routes(), home, session="cross")
     assert gateway.failure is None, gateway.failure
     gateway.grants.clock = lambda: _NOW
     server = proxy.make_server(gateway, "127.0.0.1", 0)
@@ -192,7 +203,7 @@ def _python_gateway(generator, directory: Path, upstream: str):
 
 
 def _run_both(rust_gateway, seed: int, count: int):
-    generator = _generator()
+    generator = _toolkit()
     requests = _requests(generator, seed, count)
     answers = _answers(random.Random(seed + 1000), count)
     with tempfile.TemporaryDirectory() as scratch:
