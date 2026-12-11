@@ -78,6 +78,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from prismpath import canon
 from prismpath.kernel import canon2
 from prismpath.ledgers import core_evidence, journal_reader, run_outcome_report, run_seal_files
 from prismpath.ports.receipts import SessionFold
@@ -491,25 +492,6 @@ def _locked(path: Path):
             os.close(fd)                # releases a flock too
 
 
-def _fsync_dir(path: Path) -> None:
-    if os.name == "nt":                 # pragma: no cover
-        return
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def _write_durable(path: Path, data: bytes) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "wb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
-
-
 def journal_line(line: bytes, n: int, session: str, image_sha256: str) -> Dict[str, Any]:
     """Journal line `n` parsed and checked, or RunCorrupt: its canonical canon/2 spelling, its index, a receipt of
     `session` for its own reading under the image `image_sha256`, and well formed extras (`Extras.valid`). The one
@@ -637,8 +619,8 @@ class Run:
                 if path.read_bytes() != image:
                     raise RunError(f"session {session}: the run was begun with another policy image")
             else:
-                _write_durable(path, image)
-                _fsync_dir(run.dir)
+                canon.atomic_write_bytes(path, image)
+                canon.fsync_dir(run.dir)
         return run
 
     @classmethod
@@ -849,7 +831,7 @@ class Run:
             finally:
                 os.close(fd)
             if new:
-                _fsync_dir(self.dir)
+                canon.fsync_dir(self.dir)
             if counts is not None:
                 try:
                     counts = self.fold.step(counts, entry)
@@ -889,7 +871,7 @@ class Run:
             finally:
                 os.close(fd)
             if new:
-                _fsync_dir(self.dir)
+                canon.fsync_dir(self.dir)
             return entry["i"]
 
     @staticmethod
@@ -982,7 +964,7 @@ class Run:
         finally:
             os.close(fd)
         if new:
-            _fsync_dir(self.dir)
+            canon.fsync_dir(self.dir)
         lines.append(entry)
         return entry
 
@@ -1204,9 +1186,9 @@ class Run:
             out["receipts.roots.jsonl"] = canon2.dumps(statement) + b"\n"
             for name in core_evidence.FILES:         # the root statement is last in FILES' order of writing below
                 if name != "receipts.roots.jsonl":
-                    _write_durable(self.dir / name, out[name])
-            _write_durable(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
-            _fsync_dir(self.dir)
+                    canon.atomic_write_bytes(self.dir / name, out[name])
+            canon.atomic_write_bytes(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
+            canon.fsync_dir(self.dir)
             self._ask_witness(Path(keys), statement, leaves, asks)
             return manifest
 
@@ -1248,9 +1230,9 @@ class Run:
         out["receipts.roots.jsonl"] = canon2.dumps(statement) + b"\n"
         for name in core_evidence.STREAM_FILES:
             if name != "receipts.roots.jsonl":
-                _write_durable(self.dir / name, out[name])
-        _write_durable(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
-        _fsync_dir(self.dir)
+                canon.atomic_write_bytes(self.dir / name, out[name])
+        canon.atomic_write_bytes(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
+        canon.fsync_dir(self.dir)
         self._ask_witness(home, statement, leaves, asks)
         return manifest
 

@@ -385,6 +385,14 @@ def atomic_write_bytes(path, data: bytes, mode: Optional[int] = None) -> None:
     os.replace(tmp, path)
 
 
+def durable_write_bytes(path, data: bytes, mode: Optional[int] = None) -> None:
+    """The one durable write for a file that must survive a power cut: the file is fsynced, renamed into place, and the
+    directory that holds the name is fsynced, so the new name never outlives its data. `mode` is as in
+    `atomic_write_bytes`."""
+    atomic_write_bytes(path, data, mode)
+    fsync_dir(os.path.dirname(os.path.abspath(os.fspath(path))))
+
+
 def fsync_dir(directory) -> None:
     """Make a rename or a removal in `directory` durable. Windows cannot open a directory, and its rename is
     not covered by this call."""

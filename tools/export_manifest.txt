@@ -1197,6 +1197,7 @@ prismpath/tests/test_distribution_widening.py
 prismpath/tests/test_distribution_write_order.py
 prismpath/tests/test_distribution_xdp.py
 prismpath/tests/test_distribution_zone_reach.py
+prismpath/tests/test_durable_writes.py
 prismpath/tests/test_doc_references.py
 prismpath/tests/test_doc_snippets.py
 prismpath/tests/test_egress_policy.py
