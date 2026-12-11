@@ -12,6 +12,8 @@ mod common;
 #[path = "common/run_store_support.rs"]
 mod support;
 
+use prismpath_hotswap_rs::core_image::run_port::CoreImageLibrary;
+use prismpath_hotswap_rs::run_seal::CoreImage;
 use prismpath_hotswap_rs::governor::{Decision, ExtrasOf, Governor, GovernorPolicy, PolicyFailure, Proposal, ReceiptJournal, STATE_ATTEMPTS};
 use prismpath_hotswap_rs::run_extras::Extras;
 use prismpath_hotswap_rs::run_store::{run_dir_name, Run, RunError, RunStore};
@@ -37,6 +39,8 @@ fn option_map(line: Option<Map<String, Value>>) -> Value {
 struct Harness<'a> {
     corpus: &'a Value,
     image: CorpusImage,
+    /// The core image code the seal and the replay use: the corpus's own, or the library's.
+    api: Box<dyn CoreImage>,
     root: PathBuf,
     keys: PathBuf,
     store: RunStore,
@@ -46,8 +50,9 @@ struct Harness<'a> {
 }
 
 impl Harness<'_> {
-    fn new<'a>(corpus: &'a Value, spec: &Value, work: &std::path::Path) -> Harness<'a> {
+    fn new<'a>(corpus: &'a Value, spec: &Value, work: &std::path::Path, library: bool) -> Harness<'a> {
         let image = CorpusImage::new(corpus);
+        let api: Box<dyn CoreImage> = if library { Box::new(CoreImageLibrary) } else { Box::new(CorpusImage::new(corpus)) };
         let root = work.join("runs");
         let keys = work.join("keys");
         write_corpus_keys(corpus, &keys);
@@ -56,7 +61,7 @@ impl Harness<'_> {
         let session = spec["session"].as_str().unwrap().to_string();
         let run = store.open(&session, &image.image).unwrap_or_else(|error| panic!("{session:?}: {error}")).with_decider("python");
         let other = hex::decode(corpus["other_image_hex"].as_str().unwrap()).unwrap();
-        Harness { corpus, image, root, keys, store, run, session, other }
+        Harness { corpus, image, api, root, keys, store, run, session, other }
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -129,9 +134,9 @@ impl Harness<'_> {
             "summary" => self.run.summary().map(Value::Object),
             "is_open" => self.run.is_open().map(|open| json!(open)),
             "bound_digests" => self.run.bound_digests().map(Value::Object),
-            "seal" => self.run.seal(&self.keys, Some(seal_time), "python", &self.image).map(Value::Object),
+            "seal" => self.run.seal(&self.keys, Some(seal_time), "python", &*self.api).map(Value::Object),
             "verify" => {
-                let result = self.run.verify(&self.keys, &self.image, op.get("seal").and_then(Value::as_bool).unwrap_or(true), true, Some(seal_time))?;
+                let result = self.run.verify(&self.keys, &*self.api, op.get("seal").and_then(Value::as_bool).unwrap_or(true), true, Some(seal_time))?;
                 let kept = ["cases", "excluded", "receipts", "root", "root_statement", "images", "observations", "outcomes", "sealed_now", "marks", "bound"];
                 Ok(Value::Object(kept.iter().map(|key| (key.to_string(), result[*key].clone())).collect()))
             }
@@ -180,11 +185,22 @@ fn expected_bytes(view: &Value) -> Vec<u8> {
 
 #[test]
 fn every_run_case_does_what_python_did() {
+    replay_run_cases(false);
+}
+
+/// The same cases with the core image library behind the port in place of the corpus's recorded flow and verdicts:
+/// the manifest's flow is the one Python rendered, and every replayed receipt is decided again as the oracle did.
+#[test]
+fn every_run_case_does_what_python_did_with_the_core_image_library() {
+    replay_run_cases(true);
+}
+
+fn replay_run_cases(library: bool) {
     let corpus = run_store_corpus();
     let mut failures = Vec::new();
     for case in corpus["cases"].as_array().unwrap() {
         let work = common::Scratch::new("run_store_case");
-        let mut harness = Harness::new(&corpus, case, &work);
+        let mut harness = Harness::new(&corpus, case, &work, library);
         let results: Vec<Value> = case["ops"].as_array().unwrap().iter().map(|op| recorded(harness.operate(op))).collect();
         let expected = case["expect"]["results"].as_array().unwrap();
         for (index, (got, want)) in results.iter().zip(expected).enumerate() {
@@ -369,4 +385,35 @@ fn every_governor_case_answers_as_python_did() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The governor's own policy, the library's `Policy` under the agent's reading domain, decides every reading of the
+/// corpus as Python's reference did, and the verdict it hands the journal is the oracle's.
+#[test]
+fn the_core_image_library_decides_the_corpus_readings_as_the_reference_did() {
+    use prismpath_hotswap_rs::core_image::run_port::GovernedPolicy;
+    use prismpath_hotswap_rs::core_image::{Policy, ReadingDomain};
+    let corpus = run_store_corpus();
+    let image = CorpusImage::new(&corpus).image;
+    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(format!("{}/tests/fixtures/core_image.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+    let domain = ReadingDomain::from_json(&fixture["domains"]["agent"]).unwrap();
+    let policy = GovernedPolicy::new(Policy::new(&image, domain).expect("the corpus image is the agent's policy"));
+    let library = CoreImageLibrary;
+    assert_eq!(Some(corpus["image"]["flow"].as_str().unwrap().to_string()), library.flow_of(&image));
+    for (name, reading) in corpus["readings"].as_object().unwrap() {
+        let bytes = hex::decode(reading["hex"].as_str().unwrap()).unwrap();
+        let decision = policy.decide(&bytes).unwrap();
+        assert_eq!(decision.verdict, reading["verdict"], "{name}");
+        let target = reading["verdict"]["target"].as_str().unwrap();
+        assert_eq!(decision.kind, target.split('_').next().unwrap(), "{name}: the kind a target names");
+        assert_eq!(decision.cause.is_some(), target != "allow", "{name}");
+        assert_eq!(library.decide(&image, &bytes).unwrap(), reading["verdict"], "{name}");
+    }
+    // a reading the core cannot read is the core's refusal, in the oracle's shape, and a value outside the
+    // domain is the policy's, with its detail and no code
+    let unreadable = library.decide(&image, b"not canon").unwrap();
+    assert_eq!(unreadable["verdict"], "refuse");
+    assert!(unreadable["code"].is_i64(), "{unreadable}");
+    assert!(policy.reading_bytes(&json!({"tool": "list_dir"})).is_ok());
+    assert_eq!(policy.reading_bytes(&json!({"tool": 1.5})).unwrap_err().kind, "Canon2Error");
 }
