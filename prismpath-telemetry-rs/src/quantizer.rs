@@ -572,8 +572,12 @@ fn atom_constant(value: &Value) -> Result<AtomConst, String> {
 pub fn extract_flow_atoms(graph: &Graph) -> Result<HashMap<String, Vec<Atom>>, String> {
     let mut fields: HashMap<String, Vec<Atom>> = HashMap::new();
     let mut outside: Vec<String> = Vec::new();
-    let mut names: Vec<&String> = graph.nodes.keys().collect();
-    names.sort();
+    // Document order, the order the reference reads the flow in: the atoms of a field, and so the cells of
+    // a categorical field, follow the order the nodes were written in, never the order of their names.
+    let mut names: Vec<&String> = graph.order.iter().filter(|name| graph.nodes.contains_key(*name)).collect();
+    let mut unlisted: Vec<&String> = graph.nodes.keys().filter(|name| !graph.order.contains(*name)).collect();
+    unlisted.sort();
+    names.extend(unlisted);
     for name in names {
         for (_target, cond) in &graph.nodes[name].edges {
             if !prismpath_rs::is_deterministic(cond) || prismpath_rs::is_semantic(cond) {
