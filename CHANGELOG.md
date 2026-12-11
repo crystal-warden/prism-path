@@ -8,6 +8,42 @@ spec stable.
 
 ## [Unreleased]
 
+## [0.2.0] (2026-12-11)
+
+The first release since 0.1.0, and the first through Trusted Publishing. 0.1.1, 0.1.2 and 0.1.3 were tagged or
+staged but never uploaded, so this release carries everything listed under them below as well as the entries that
+follow. It is built from the product repository's `main`, exported from research `main`.
+
+What changed since 0.1.0, in short:
+
+- **One command puts a governed agent under a policy.** `prismpath agent init` sets up a Claude Code project with
+  keys, a starter policy and the hooks; `agent hook` decides each tool call and writes a signed receipt;
+  `agent verify`, `status` and `doctor` check the result. Three starter policies ship (`strict`, `default`,
+  `review`).
+- **Rules are readable.** A policy is written as a `*.rules.md` file and compiled to the verified core's image, with
+  `policy compile`, `render` and `skeleton`.
+- **Mission Control** is one console with three interfaces, for the process owner, the operator and the assessor,
+  and serves only its own page over its own host with a session token.
+- **Receipts leave PrismPath as in-toto statements** in DSSE envelopes, for any tool that reads those.
+- **Causes map to outside taxonomies.** The cause crosswalk relates every registered cause to OWASP Top 10 for
+  Agentic Applications, MITRE ATLAS and CWE, and the regulatory mapping relates them to the frameworks it names.
+- **OpenTelemetry decision attributes.** A proposal and a producer (`prismpath.agent.otel`) for the outcome, the cause
+  and the receipt of a governed tool call on its span.
+- **The classifier's readings are proven given its lists.** Its reading of a call is defined in Lean and held to the
+  Python over the recorded inputs, the adversary probes and 20,000 generated calls, and a proven hazard scan keeps
+  hazards refused when a command falls outside its grammar.
+- **Every Merkle tree is RFC 6962's**, with consistency proofs, a streaming root in Python, Rust and C, and strict
+  canon/2 readers. These are breaking changes and are listed below.
+- **Policy distribution.** A policy reaches every enforcement point in a signed distribution envelope, with a
+  floor, a ceiling, revocation and key rotation, decided the same way by the Python host, the Rust host, the C core,
+  the cFS app and the ESP32 mesh.
+- **Gemara exports.** A run's receipts export as Gemara evaluation and enforcement logs that a verifier checks
+  against the signed evidence they name.
+- **Native crates.** The four Rust crates (kernel, Facet telemetry wire, policy hot swap, preflight) are held to the
+  Python reference by the frozen corpora.
+
+The detailed entries follow.
+
 ### Changed: journal lines carry their format (2026-12-09)
 
 - **Each journal line a run writes names `prismpath.journal-line/1`.** This changes the bytes of every new journal, and
@@ -588,37 +624,6 @@ spec stable.
   reading can reach (decided from the policy alone over every combination of field values). It takes `--json` and
   `--since`, and writes nothing.
 
-## [0.2.0] (2026-11-17)
-
-The first release since 0.1.0, and the first through Trusted Publishing. 0.1.1, 0.1.2 and 0.1.3 were tagged or
-staged but never uploaded, so this release carries everything listed under them below as well as the entries that
-follow. It is built from the product repository's `main`, exported from research `main`.
-
-What changed since 0.1.0, in short:
-
-- **One command puts a governed agent under a policy.** `prismpath agent init` sets up a Claude Code project with
-  keys, a starter policy and the hooks; `agent hook` decides each tool call and writes a signed receipt;
-  `agent verify`, `status` and `doctor` check the result. Three starter policies ship (`strict`, `default`,
-  `review`).
-- **Rules are readable.** A policy is written as a `*.rules.md` file and compiled to the verified core's image, with
-  `policy compile`, `render` and `skeleton`.
-- **Mission Control** is one console with three interfaces, for the process owner, the operator and the assessor,
-  and serves only its own page over its own host with a session token.
-- **Receipts leave PrismPath as in-toto statements** in DSSE envelopes, for any tool that reads those.
-- **Causes map to outside taxonomies.** The cause crosswalk relates every registered cause to OWASP Top 10 for
-  Agentic Applications, MITRE ATLAS and CWE, and the regulatory mapping relates them to the frameworks it names.
-- **OpenTelemetry decision attributes.** A proposal and a producer (`prismpath.agent.otel`) for the outcome, the cause
-  and the receipt of a governed tool call on its span.
-- **The classifier's readings are proven given its lists.** Its reading of a call is defined in Lean and held to the
-  Python over the recorded inputs, the adversary probes and 20,000 generated calls, and a proven hazard scan keeps
-  hazards refused when a command falls outside its grammar. This was worded "The classifier is proven" in 0.2.0,
-  which overstated it: see the Unreleased fix below.
-- **Every Merkle tree is RFC 6962's**, with consistency proofs, a streaming root in Python, Rust and C, and strict
-  canon/2 readers. These are breaking changes and are listed below.
-- **Native crates.** The four Rust crates (kernel, Facet telemetry wire, policy hot swap, preflight) are held to the
-  Python reference by the frozen corpora.
-
-The detailed entries follow.
 
 ### Changed: the hazard scan reads git, installers, globs and long paths (2026-11-17)
 
@@ -1499,7 +1504,7 @@ record, and some of them predate the upload.
   (`prismpath-telemetry-rs`), the eBPF receipt sealing (`prismpath-ebpf/seal_receipts.c`), the mesh
   firmware receipts (`prismpath-hw/mesh/`), and the Rust, Go and JavaScript kernels and compiled bundles
   write or carry receipts and roots without root statements, and none of them checks a flow manifest.
-  Their roots can still be anchored as before. *Since this note was written (Unreleased, above):*
+  Their roots can still be anchored as before. *Since this note was written (0.2.0, above):*
   `prismpath-hotswap-rs` now verifies root statements, audit trails, receipt bundles and flow manifests
   the Python engine produces, against frozen vectors; none of the ports writes a root statement or
   signs a flow manifest, and the other ports still neither verify nor check them.
