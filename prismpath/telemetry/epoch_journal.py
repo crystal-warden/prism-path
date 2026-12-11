@@ -98,7 +98,49 @@ def _is_json(line: str) -> bool:
 
 
 class JournalCorrupt(RuntimeError):
-    """The chain has a hole that is not a torn final line; the journal refuses to open."""
+    """The chain has a hole that is not a torn final line, or a file holds something the writer never wrote; the
+    journal refuses to open."""
+
+
+def _corrupt(path: str, reason: str) -> JournalCorrupt:
+    return JournalCorrupt(f"{path}: {reason}")
+
+
+def _whole_number(value) -> bool:
+    """True for a non-negative integer that is not a boolean, which is all an epoch id or a length can be."""
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 1 << 64
+
+
+def _member(record, name: str, path: str):
+    """A member a chain or gap line must hold. A line that is canon/2 and is not an object, or lacks the member,
+    is not what the writer wrote, and the chain line's hash cannot vouch for a shape."""
+    if not isinstance(record, dict) or name not in record:
+        raise _corrupt(path, f"a record has no `{name}`")
+    return record[name]
+
+
+def _text_member(record, name: str, path: str) -> str:
+    value = _member(record, name, path)
+    if not isinstance(value, str):
+        raise _corrupt(path, f"`{name}` is not text")
+    return value
+
+
+def _epoch_id_of(record, path: str) -> int:
+    value = _member(record, "epoch_id", path)
+    if not _whole_number(value):
+        raise _corrupt(path, "`epoch_id` is not a whole number")
+    return value
+
+
+def _epoch_number(stem: str) -> Optional[int]:
+    """The epoch a data file's name stands for: ASCII digits, or None. Python's `int` also reads other scripts and
+    spaces, which no epoch file is named with."""
+    digits = stem[1:] if stem.startswith("+") else stem
+    if not (digits.isascii() and digits.isdigit()):
+        return None
+    number = int(digits)
+    return number if number < 1 << 64 else None
 
 
 class EpochJournal:
@@ -134,8 +176,11 @@ class EpochJournal:
     def _read_jsonl(self, path: str, torn_finding: str) -> List[dict]:
         if not os.path.exists(path):
             return []
-        with open(path, "r", encoding="utf-8", newline="") as handle:
-            raw_lines = handle.read().split("\n")
+        try:
+            with open(path, "r", encoding="utf-8", newline="") as handle:
+                raw_lines = handle.read().split("\n")
+        except UnicodeDecodeError as error:
+            raise _corrupt(path, "is not UTF-8") from error
         if raw_lines and raw_lines[-1] == "":
             raw_lines.pop()
         records = []
@@ -144,12 +189,12 @@ class EpochJournal:
                 records.append(canon.loads_document(line))
             except ValueError as error:
                 if _is_json(line):
-                    raise JournalCorrupt(f"{path}: line {index + 1} is not a canon/2 document: {error}") from error
+                    raise _corrupt(path, f"line {index + 1} is not a canon/2 document: {error}") from error
                 if index == len(raw_lines) - 1:
                     self._recovery.append({"finding": torn_finding, "file": os.path.basename(path), "line": index + 1})
                     self._truncate_to(path, raw_lines[:-1])
                     break
-                raise JournalCorrupt(f"{path}: line {index + 1} is not JSON and is not the last line")
+                raise _corrupt(path, f"line {index + 1} is not JSON and is not the last line")
         return records
 
     def _truncate_to(self, path: str, lines: List[str]) -> None:
@@ -158,43 +203,47 @@ class EpochJournal:
     def _recover(self) -> None:
         self._recovery = []
         chain = self._read_jsonl(self._chain_path(), "interrupted_seal")
-        acks = {}
-        if os.path.exists(self._acks_path()):
-            try:
-                acks = canon.loads_document(open(self._acks_path(), encoding="utf-8", newline="").read())
-            except ValueError as error:
-                # atomic_write means a torn acks.json cannot exist; a corrupt one is a real fault
-                raise JournalCorrupt(f"{self._acks_path()} is not a canon/2 document: {error}")
-        gaps = {record["epoch_id"] for record in self._read_jsonl(self._gaps_path(), "interrupted_gap_record")}
+        last_seq, acked_through = self._read_acks()
+        gaps_path = self._gaps_path()
+        gaps = {_epoch_id_of(record, gaps_path) for record in self._read_jsonl(gaps_path, "interrupted_gap_record")}
 
         expected_prev = ""
+        chain_path = self._chain_path()
+        named = set()
         for record in chain:
-            epoch_id = record["epoch_id"]
-            if epoch_module.chain_root(expected_prev, record["merkle_root"]) != record["chained_root"]:
-                raise JournalCorrupt(f"chain link broken at epoch {epoch_id}")
-            expected_prev = record["chained_root"]
+            epoch_id = _epoch_id_of(record, chain_path)
+            merkle_root = _text_member(record, "merkle_root", chain_path)
+            chained_root = _text_member(record, "chained_root", chain_path)
+            if epoch_module.chain_root(expected_prev, merkle_root) != chained_root:
+                raise _corrupt(chain_path, f"chain link broken at epoch {epoch_id}")
+            expected_prev = chained_root
+            named.add(epoch_id)
             blocks = None
             data_path = self._data_path(epoch_id)
             if os.path.exists(data_path):
-                data = open(data_path, "rb").read()
-                if len(data) != record["data_length"] or _sha256(data) != record["data_sha256"]:
+                with open(data_path, "rb") as handle:
+                    data = handle.read()
+                if self._data_is_damaged(record, data, chain_path):
                     self._recovery.append({"finding": "corrupt_data", "epoch_id": epoch_id, "lost": True})
                     _append_line(self._gaps_path(), {"epoch_id": epoch_id, "reason": "corrupt_data"})
                     gaps.add(epoch_id)
                     os.remove(data_path)
                 else:
-                    from prismpath.kernel import canon2
-                    blocks = canon2.loads(data)
-            epoch = epoch_module.Epoch(epoch_id, blocks, record["merkle_root"], record["chained_root"])
-            self.store.epochs.append(epoch)
-        named = {record["epoch_id"] for record in chain}
-        for name in sorted(os.listdir(os.path.join(self.directory, EPOCH_DIRECTORY))):
-            if name.endswith(".json") and int(name[:-5]) not in named:
-                self._recovery.append({"finding": "orphan_data", "epoch_id": int(name[:-5]), "lost": True})
-                os.remove(os.path.join(self.directory, EPOCH_DIRECTORY, name))
+                    blocks = self._read_blocks(data, data_path)
+            self.store.epochs.append(epoch_module.Epoch(epoch_id, blocks, merkle_root, chained_root))
+        directory = os.path.join(self.directory, EPOCH_DIRECTORY)
+        for name in sorted(os.listdir(directory)):
+            if not name.endswith(".json"):
+                continue
+            epoch_id = _epoch_number(name[:-5])
+            if epoch_id is None:
+                raise _corrupt(os.path.join(directory, name), "is not named for an epoch")
+            if epoch_id not in named:
+                self._recovery.append({"finding": "orphan_data", "epoch_id": epoch_id, "lost": True})
+                os.remove(os.path.join(directory, name))
 
-        self.last_seq = int(acks.get("last_seq", -1))
-        self.acked_through = acks.get("acked_through")
+        self.last_seq = last_seq
+        self.acked_through = acked_through
         if self.acked_through is not None:
             completed = self._apply_ack_to_files(self.acked_through)
             if completed:
@@ -207,6 +256,53 @@ class EpochJournal:
                     epoch.blocks = None
                     self._remove_data(epoch.id)
         self._enforce_caps()
+
+    def _read_acks(self):
+        """`last_seq` and `acked_through` of acks.json. The file is written atomically, so one that does not read
+        or holds the wrong types is a real fault."""
+        path = self._acks_path()
+        if not os.path.exists(path):
+            return -1, None
+        try:
+            with open(path, encoding="utf-8", newline="") as handle:
+                text = handle.read()
+        except UnicodeDecodeError as error:
+            raise _corrupt(path, "is not UTF-8") from error
+        try:
+            acks = canon.loads_document(text)
+        except ValueError as error:
+            raise _corrupt(path, f"is not a canon/2 document: {error}") from error
+        if not isinstance(acks, dict):
+            raise _corrupt(path, "is not an object")
+        last_seq = acks.get("last_seq", -1)
+        if not isinstance(last_seq, int) or isinstance(last_seq, bool) or not -(1 << 63) <= last_seq < 1 << 63:
+            raise _corrupt(path, "`last_seq` is not a whole number")
+        acked_through = acks.get("acked_through")
+        if acked_through is not None and not isinstance(acked_through, str):
+            raise _corrupt(path, "`acked_through` is not text")
+        return last_seq, acked_through
+
+    @staticmethod
+    def _data_is_damaged(record, data: bytes, chain_path: str) -> bool:
+        """True when the data file's length or hash differs from its chain line. The hash member is read only when
+        the length matches, as the length is the cheaper test."""
+        if _member(record, "data_length", chain_path) != len(data) or isinstance(record["data_length"], bool):
+            return True
+        return _sha256(data) != _text_member(record, "data_sha256", chain_path)
+
+    @staticmethod
+    def _read_blocks(data: bytes, data_path: str) -> List[str]:
+        """The blocks of a data file whose hash matched: a canon/2 list of strings, or corrupt."""
+        from prismpath.kernel import canon2
+        try:
+            blocks = canon2.loads(data)
+        except Exception as error:  # noqa: BLE001 - any failure to read means the file is not canon/2
+            raise _corrupt(data_path, f"is not canon/2: {error}") from error
+        if not isinstance(blocks, list):
+            raise _corrupt(data_path, "is not a list of blocks")
+        if not all(isinstance(block, str) for block in blocks):
+            raise _corrupt(data_path, "a block is not text")
+        return blocks
 
     def recovery_report(self) -> List[dict]:
         """Every finding of the last recovery; empty when the journal was found complete."""

@@ -112,9 +112,9 @@ UNBOUND_REASONS = ("no-tool-use-id", "no-receipt", run_outcome_report.REFUSED_RE
 _BOUND_KEYS = {"format", "i", "source", "event", "tool", "outcome", "decision", "receipt", "receipt_sha256", "prev", "sha256"}
 _UNBOUND_KEYS = {"format", "i", "source", "event", "tool", "outcome", "reason", "prev", "sha256"}
 _OPTIONAL_OUTCOME_KEYS = {"tool_use_id", "failure"}
-_TOOL_USE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_TOOL_USE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 LOCK = "lock"
-_SAFE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
 
@@ -410,7 +410,7 @@ def observe_format() -> str:
 
 def valid_tool_use_id(value: Any) -> bool:
     """Whether `value` is shaped like a Claude Code tool_use_id (`toolu_01ABC...`): 1 to 128 of letters, digits, `_`, `-`."""
-    return isinstance(value, str) and _TOOL_USE_ID.match(value) is not None
+    return isinstance(value, str) and _TOOL_USE_ID.fullmatch(value) is not None
 
 
 def receipt_kind(receipt: Dict[str, Any]) -> str:
@@ -462,7 +462,7 @@ def outcome_counts(entries: List[Dict[str, Any]], lines: List[Dict[str, Any]]) -
 
 def run_dir_name(session: str) -> str:
     """The directory of a session: the id itself when it is a safe file name, else a digest of it."""
-    return session if _SAFE.match(session) and session not in (".", "..") else "x-" + hashlib.sha256(session.encode()).hexdigest()[:32]
+    return session if _SAFE.fullmatch(session) and session not in (".", "..") else "x-" + hashlib.sha256(session.encode()).hexdigest()[:32]
 
 
 @contextmanager
@@ -518,8 +518,8 @@ def journal_line(line: bytes, n: int, session: str, image_sha256: str) -> Dict[s
         entry = journal_reader.parse_line(line)
         reading = journal_reader.reading_bytes(entry)
         receipt = journal_reader.receipt_of(entry)
-        ok = (canon2.dumps(entry) == line and entry["i"] == n and receipt["idx"] == n
-              and receipt["case"] == session and receipt["reading"] == n
+        ok = (canon2.dumps(entry) == line and journal_reader.is_index(entry["i"], n) and journal_reader.is_index(receipt["idx"], n)
+              and receipt["case"] == session and journal_reader.is_index(receipt["reading"], n)
               and receipt["reading_sha256"] == core_evidence.sha256_hex(reading)
               and receipt["image_sha256"] == image_sha256
               and Extras.valid(entry))
@@ -564,7 +564,7 @@ def outcome_lines(data: bytes, session: str) -> List[Dict[str, Any]]:
             keys = set(entry)
             bound = entry["outcome"] != "unbound"
             required = _BOUND_KEYS if bound else _UNBOUND_KEYS
-            ok = (canon2.dumps(entry) == line and entry["format"] == OUTCOME_FORMAT and entry["i"] == n
+            ok = (canon2.dumps(entry) == line and entry["format"] == OUTCOME_FORMAT and journal_reader.is_index(entry["i"], n)
                   and entry["prev"] == prev and entry["sha256"] == core_evidence.sha256_hex(canon2.dumps(body))
                   and required <= keys <= required | _OPTIONAL_OUTCOME_KEYS
                   and entry["source"] in OUTCOME_SOURCES and entry["outcome"] in OUTCOME_CLASSES + ("unbound",)
@@ -918,7 +918,7 @@ class Run:
             try:
                 entry = canon2.loads(line)
                 body = {k: v for k, v in entry.items() if k != "sha256"}
-                ok = (canon2.dumps(entry) == line and entry["format"] == observe_format() and entry["i"] == n
+                ok = (canon2.dumps(entry) == line and entry["format"] == observe_format() and journal_reader.is_index(entry["i"], n)
                       and entry["prev"] == prev and entry["sha256"] == core_evidence.sha256_hex(canon2.dumps(body))
                       and set(entry) == {"format", "i", "receipt", "receipt_sha256", "image_sha256", "profile_sha256",
                                          "observed", "prev", "sha256"})

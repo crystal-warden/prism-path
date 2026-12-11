@@ -97,6 +97,10 @@ pub struct PepView {
     /// The PEP's install part (section 21), or None for one that holds none.
     #[serde(skip)]
     pub install: Option<InstallView>,
+    /// What the PEP's kind builds its policy under, which the `policy.core` check reads. None for a kind that
+    /// builds no policy of its own.
+    #[serde(skip)]
+    pub domain: Option<super::DomainOf>,
 }
 
 /// What the verifier needs of a PEP's install part (section 21): the install record, the staged install sets by
@@ -133,6 +137,7 @@ impl PepView {
             has_clock: true,
             instance_key_id: None,
             install: None,
+            domain: None,
         })
     }
 }

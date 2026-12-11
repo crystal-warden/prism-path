@@ -55,10 +55,12 @@
 //! The event line is the event's canon/2 bytes, so the file is byte for byte what Python writes for the
 //! same event. The intent record and the active policy record are canon/2 documents too.
 
+use crate::audit_log::AuditOptions;
+use crate::keys::Signer;
+use crate::pyval::py_strip;
 use crate::{check_envelope, read_ppt_header, sha256_hex, validate_image, verify_pack};
 use prismpath_rs::durable;
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -379,11 +381,6 @@ fn errno_text(error: &std::io::Error) -> String {
     error.raw_os_error().map_or_else(|| "None".to_string(), |code| code.to_string())
 }
 
-/// Python's `str.strip()`: Unicode white space and the four information separators.
-fn py_strip(text: &str) -> &str {
-    text.trim_matches(|ch: char| ch.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&ch))
-}
-
 /// `int(text.strip() or "0")` for the digits a version file can hold, or `None` where Python raises
 /// `ValueError`. A value beyond 128 bits saturates, so a floor too large to compare refuses everything
 /// instead of nothing.
@@ -462,17 +459,13 @@ impl Proof {
 /// The data of one event in insertion order, which is the order the line is written in.
 pub type Fields = Vec<(&'static str, Value)>;
 
-struct AuditState {
-    events: Vec<Value>,
-    leaves: Vec<String>,
-    skipped: Vec<usize>,
-}
-
-/// Append-only JSONL audit log with Merkle-leaf commitment per event. `append` persists the event and
-/// only then commits it to the tree, so an event the file does not hold never has a leaf.
+/// Append-only JSONL audit log with Merkle-leaf commitment per event, the host's face of
+/// `audit_log::AuditLog`. `append` persists the event and only then commits it to the tree, so an event the
+/// file does not hold never has a leaf. With an instance key it also signs a root statement after every
+/// append, beside the log.
 pub struct AuditLog {
     pub path: String,
-    state: Mutex<AuditState>,
+    inner: Mutex<crate::audit_log::AuditLog>,
     clock: Clock,
 }
 
@@ -483,17 +476,14 @@ fn canonical_record(record: &Value) -> Result<Vec<u8>, HostError> {
     durable::canon2_bytes(&durable::tagged(record.clone())).map_err(|error| HostError::Canonical(error.to_string()))
 }
 
-/// Every event reaching here was read by `durable::read_document` or was built by `append` from canon/2
-/// checked parts, so it has a form under the encoding it names.
-fn leaf_hex(ev: &Value) -> String {
-    hex::encode(Sha256::digest(durable::document_bytes(ev).expect("an event read or built under its encoding")))
-}
-
-/// The lines of a text file the way Python's universal newline iteration yields them.
-/// The lines of a JSON Lines file of documents: the text split at each line feed and nothing else, so a
-/// carriage return stays in its line and the strict reader refuses it (`prismpath.ledgers.audit_log`).
-fn document_lines(text: &str) -> Vec<&str> {
-    text.split('\n').collect()
+/// The file's text, or `None` when there is no file. A file that cannot be read, or is not UTF-8, is an
+/// error, as in the reference.
+fn read_log_text(path: &str) -> Result<Option<String>, HostError> {
+    if path.is_empty() || !std::path::Path::new(path).exists() {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(path).map_err(|error| HostError::Io(io_text(path, &error)))?;
+    String::from_utf8(bytes).map(Some).map_err(|error| HostError::Io(format!("{path}: not valid UTF-8: {error}")))
 }
 
 impl AuditLog {
@@ -505,133 +495,89 @@ impl AuditLog {
     /// an event: its number is recorded in `skipped` and the log no longer verifies. A file that
     /// cannot be read, or is not UTF-8, is an error, as in the reference.
     pub fn open_with(path: &str, clock: Clock) -> Result<AuditLog, HostError> {
-        let mut state = AuditState { events: Vec::new(), leaves: Vec::new(), skipped: Vec::new() };
-        if !path.is_empty() && std::path::Path::new(path).exists() {
-            let bytes = std::fs::read(path).map_err(|error| HostError::Io(io_text(path, &error)))?;
-            let text = String::from_utf8(bytes)
-                .map_err(|error| HostError::Io(format!("{path}: not valid UTF-8: {error}")))?;
-            for (offset, line) in document_lines(&text).into_iter().enumerate() {
-                if py_strip(line).is_empty() {
-                    continue;
-                }
-                match durable::read_document(line) {
-                    Ok(event) => {
-                        state.leaves.push(leaf_hex(&event));
-                        state.events.push(event);
-                    }
-                    Err(_) => state.skipped.push(offset + 1),
-                }
-            }
-        }
-        Ok(AuditLog { path: path.to_string(), state: Mutex::new(state), clock })
+        AuditLog::open_signing(path, clock, None)
+    }
+
+    /// `open_with` where every append is followed by a root statement signed by `instance_key`, in the file
+    /// beside the log (`root_statement::statements_path_for`).
+    pub fn open_signing(path: &str, clock: Clock, instance_key: Option<Box<dyn Signer>>) -> Result<AuditLog, HostError> {
+        read_log_text(path)?;
+        let options = AuditOptions { sign_appends: instance_key.is_some(), instance_key, ..AuditOptions::default() };
+        let inner = if path.is_empty() {
+            crate::audit_log::AuditLog::in_memory(options)
+        } else {
+            crate::audit_log::AuditLog::open(path, options).map_err(|error| HostError::Io(error.to_string()))?
+        };
+        Ok(AuditLog { path: path.to_string(), inner: Mutex::new(inner), clock })
     }
 
     pub fn events(&self) -> Vec<Value> {
-        locked(&self.state).events.clone()
+        locked(&self.inner).events().to_vec()
     }
 
     /// The last event, without a copy of the rest.
     pub fn last_event(&self) -> Option<Value> {
-        locked(&self.state).events.last().cloned()
+        locked(&self.inner).events().last().cloned()
     }
 
     pub fn leaves(&self) -> Vec<String> {
-        locked(&self.state).leaves.clone()
+        locked(&self.inner).leaves().to_vec()
     }
 
     /// Line numbers of the lines that were not events.
     pub fn skipped(&self) -> Vec<usize> {
-        locked(&self.state).skipped.clone()
+        locked(&self.inner).skipped_lines().to_vec()
     }
 
-    /// Persist the event, then commit it to the tree. Returns `AuditWriteError`, with the log
-    /// unchanged, when the file cannot take it. The line is flushed and fsynced before the leaf exists.
+    /// Persist the event, then commit it to the tree, then sign when the log signs. Returns
+    /// `AuditWriteError` with the log unchanged when the file cannot take the event. When only the
+    /// statement after it could not be written the event is in the log and the error is still returned, so
+    /// the caller does not act on it.
     pub fn append(&self, actor: &str, action: &str, data: Fields) -> Result<Value, AuditWriteError> {
-        let mut state = locked(&self.state);
-        let index = state.events.len();
-        let ts_us = (self.clock.epoch)();
         let mut data_map = Map::new();
         for (key, value) in &data {
             data_map.insert((*key).to_string(), value.clone());
         }
-        let event = json!({
-            "idx": index, "id": index.to_string(), "ts_us": ts_us,
-            "actor": actor, "action": action, "data": Value::Object(data_map), "encoding": durable::CANON2,
-        });
-        // canon/2: a float, an out of range integer or nesting too deep is refused before anything is written
-        let mut line = durable::canon2_bytes(&event)
-            .map_err(|error| AuditWriteError(format!("audit event has no canonical JSON form: {error}")))?;
-        let leaf = hex::encode(Sha256::digest(&line));
-        line.push(b'\n');
-        if !self.path.is_empty() {
-            let failed = |error: std::io::Error| {
-                AuditWriteError(format!("audit event not persisted to {}: {error}", self.path))
-            };
-            let absolute = abspath(&self.path);
-            if let Some(dir) = std::path::Path::new(&absolute).parent() {
-                std::fs::create_dir_all(dir).map_err(failed)?;
-            }
-            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&self.path).map_err(failed)?;
-            file.write_all(&line).map_err(failed)?;
-            file.flush().map_err(failed)?;
-            file.sync_all().map_err(failed)?;
-        }
-        state.leaves.push(leaf);
-        state.events.push(event.clone());
-        Ok(event)
+        let ts_us = (self.clock.epoch)();
+        locked(&self.inner)
+            .append_at(actor, action, Value::Object(data_map), ts_us)
+            .map_err(|error| AuditWriteError(error.to_string()))
     }
 
     /// True when the file holds exactly the events in memory, line for line. A log with no path is
     /// never persisted and answers false, so an in memory log cannot be mistaken for evidence. A file
     /// that cannot be read, or is not UTF-8, is an error and not a false, as in the reference.
     pub fn verify_persisted(&self) -> Result<bool, HostError> {
-        if self.path.is_empty() || !std::path::Path::new(&self.path).exists() {
+        if read_log_text(&self.path)?.is_none() {
             return Ok(false);
         }
-        let state = locked(&self.state);
-        let bytes = std::fs::read(&self.path).map_err(|error| HostError::Io(io_text(&self.path, &error)))?;
-        let text = String::from_utf8(bytes)
-            .map_err(|error| HostError::Io(format!("{}: not valid UTF-8: {error}", self.path)))?;
-        let mut on_disk = Vec::new();
-        for line in document_lines(&text) {
-            if py_strip(line).is_empty() {
-                continue;
-            }
-            match durable::read_document(line) {
-                Ok(event) => on_disk.push(leaf_hex(&event)),
-                Err(_) => return Ok(false),
-            }
-        }
-        Ok(on_disk == state.leaves)
+        Ok(locked(&self.inner).verify_persisted())
     }
 
     /// The Merkle root over all event leaves (hex); empty string for an empty log.
     pub fn current_root(&self) -> String {
-        merkle_root(&locked(&self.state).leaves).unwrap_or_default()
+        locked(&self.inner).current_root()
     }
 
     /// Every leaf's inclusion proof verifies against the current root: structural integrity of what
     /// is in memory, and nothing about the file. A log with a line that was not an event does not
     /// verify. `verify_persisted` answers the persistence question.
     pub fn verify_log(&self) -> bool {
-        let state = locked(&self.state);
-        if !state.skipped.is_empty() {
-            return false;
-        }
-        if state.leaves.is_empty() {
-            return true;
-        }
-        let (root, paths) = merkle_root_and_paths(&state.leaves);
-        let root = root.unwrap_or_default();
-        state.leaves.iter().zip(&paths).all(|(leaf, path)| verify_leaf(leaf, path, &root))
+        locked(&self.inner).verify_log()
     }
 
     /// Inclusion proof for event `leaf_index`; `None` when the index is out of range (an `IndexError`).
     pub fn prove(&self, leaf_index: i64) -> Option<Proof> {
-        let state = locked(&self.state);
-        let (root, mut paths) = merkle_root_and_paths(&state.leaves);
-        let index = usize::try_from(leaf_index).ok().filter(|index| *index < paths.len())?;
-        Some(Proof { path: paths.swap_remove(index), peaks: root.into_iter().collect() })
+        let index = usize::try_from(leaf_index).ok()?;
+        let proof = locked(&self.inner).prove(index).ok()?;
+        let path = proof.path.into_iter().filter_map(|(side, sibling)| Some((side.chars().next()?, sibling))).collect();
+        Some(Proof { path, peaks: proof.peaks.into_iter().next().into_iter().collect() })
+    }
+
+    /// The root statements this log has signed so far, checked against the log (status, findings), for the
+    /// keys given as pinned. An unsigned log answers `unsigned`.
+    pub fn verify_statements(&self, pinned: &[Vec<u8>]) -> Result<crate::root_statement::ChainReport, AuditWriteError> {
+        locked(&self.inner).verify_statements(pinned).map_err(|error| AuditWriteError(error.to_string()))
     }
 }
 

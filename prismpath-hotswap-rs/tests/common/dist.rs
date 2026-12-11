@@ -569,3 +569,41 @@ pub fn open_anchored(
     }
     Ok(pep)
 }
+
+/// Runs one `commits` entry of the corpus on a host PEP provisioned from the entry's anchor, as the Python replay does:
+/// each `stage`, `commit` and `tick` step, after the step's own `now` and `mono` (the PEP's monotonic clock, in
+/// seconds, which starts at 100) are set. A commit carries its `delay_ms` (B8). A tick that sends no record leaves
+/// the last record as it was. The cause of the last state record and the seq of the release active after it.
+pub fn replay_commit_steps(enforcement_point: &mut EnforcementPoint, entry: &Value) -> (Option<String>, i64) {
+    assert_eq!(entry["kind"], "host", "{}", entry["name"]);
+    enforcement_point.now.set(entry["now"].as_i64().unwrap());
+    let monotonic = Rc::new(Cell::new(100.0));
+    let reading = monotonic.clone();
+    enforcement_point.pep.set_monotonic(Box::new(move || reading.get()));
+    let mut last = None;
+    for step in entry["steps"].as_array().unwrap() {
+        if let Some(now) = step["now"].as_i64() {
+            enforcement_point.now.set(now);
+        }
+        if let Some(mono) = step["mono"].as_f64() {
+            monotonic.set(mono);
+        }
+        let signed = match step["op"].as_str().unwrap() {
+            "stage" => {
+                let bytes = |key: &str| hex::decode(step[key].as_str().unwrap()).unwrap();
+                Some(enforcement_point.pep.stage(&bytes("sealed"), &bytes("body")).unwrap())
+            }
+            "tick" => enforcement_point.pep.tick().unwrap(),
+            "commit" => {
+                let policy = Hex64::try_from(step["policy_sha256"].as_str().unwrap().to_string()).unwrap();
+                let delay = u16::try_from(step["delay_ms"].as_u64().unwrap_or(0)).unwrap();
+                Some(enforcement_point.pep.commit(STREAM, step["seq"].as_i64().unwrap(), &policy, delay).unwrap())
+            }
+            other => panic!("a commits entry has no step {other}"),
+        };
+        if let Some(signed) = signed {
+            last = Some(enforcement_point.read(&signed));
+        }
+    }
+    (last.unwrap().cause, enforcement_point.pep.active().map_or(0, |release| release.seq))
+}

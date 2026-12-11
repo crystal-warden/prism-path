@@ -67,6 +67,12 @@ NONE_HW = ("none", "the C target certifies the declared subset of the predicate 
 NONE_REPRO = ("none", "recorded Python bytes are the reference: the Rust test reads this corpus, Python writes it")
 
 CONSUMERS: dict[str, dict[str, list[tuple]]] = {
+    "portable/agent_proxies": {
+        "py": [pytest("prismpath/tests/test_agent_proxies_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_agent_proxies", "prismpath-hotswap-rs/tests/test_agent_proxies.rs"),
+               cargo("prismpath-hotswap-rs", "test_agent_proxies_cross_language",
+                     "prismpath-hotswap-rs/tests/test_agent_proxies_cross_language.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/canon2": {
         "py": [pytest("prismpath/tests/test_canon2.py")],
         "rs": [cargo("prismpath-rs", "test_canon2", "prismpath-rs/tests/test_canon2.rs")],
@@ -89,6 +95,18 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
     "portable/context": {
         "py": [("generator", "prismpath/portable/gen_context_fixtures.py")],
         "rs": [cargo("prismpath-rs", "test_context", "prismpath-rs/tests/test_context.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/profile": {
+        "py": [pytest("prismpath/tests/test_profile_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_profile_corpus", "prismpath-hotswap-rs/tests/test_profile_corpus.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/zones": {
+        "py": [pytest("prismpath/tests/test_zones_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_zones_corpus", "prismpath-hotswap-rs/tests/test_zones_corpus.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/zone_hold": {
+        "py": [pytest("prismpath/tests/test_zone_hold_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_zone_hold_corpus", "prismpath-hotswap-rs/tests/test_zone_hold_corpus.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/sandbox": {
         "py": [pytest("prismpath/tests/test_sandbox_corpus.py")],
@@ -132,7 +150,9 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "hw": [("make", "prismpath-hw/run_vectors.py")]},
     "portable/hook_io": {
         "py": [pytest("prismpath/tests/test_hook_io_corpus.py")],
-        "rs": [("none", "the Rust agent enforcement point does not exist yet: this corpus is the target it will be held to")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_hook_io", "prismpath-hotswap-rs/tests/test_hook_io.rs"),
+               cargo("prismpath-hotswap-rs", "test_hook_homes", "prismpath-hotswap-rs/tests/test_hook_homes.rs"),
+               cargo("prismpath-hotswap-rs", "test_hook_followers", "prismpath-hotswap-rs/tests/test_hook_followers.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/host_trace": {
         "py": [pytest("prismpath/tests/test_host_trace_corpus.py")],
@@ -162,6 +182,10 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
     "portable/core_image": {
         "py": [pytest("prismpath/tests/test_core_image_corpus.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_core_image", "prismpath-hotswap-rs/tests/test_core_image.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/widening_compare": {
+        "py": [pytest("prismpath/tests/test_widening_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_widening_compare", "prismpath-hotswap-rs/tests/test_widening_compare.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/merkle_consistency": {
         "py": [pytest("prismpath/tests/test_merkle_consistency.py")],
@@ -215,6 +239,10 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "js": [("node", "run_vectors.mjs", "prismpath/portable/run_vectors.mjs")],
         "go": [("go", "prismpath-go/conformance_test.go")],
         "hw": [NONE_HW]},
+    "portable/floor_trail": {
+        "py": [pytest("prismpath/tests/test_floor_trail_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_floor_trail", "prismpath-hotswap-rs/tests/test_floor_trail.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/run_store": {
         "py": [pytest("prismpath/tests/test_run_store_corpus.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_run_store", "prismpath-hotswap-rs/tests/test_run_store.rs")],

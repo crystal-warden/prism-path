@@ -15,7 +15,7 @@
 //! the journal to the last complete line. A damaged line anywhere else is `RunError::Corrupt` and nothing is
 //! dropped silently.
 
-use crate::run_extras::{python_dollar_match, Extras, FORMAT_MEMBER, JOURNAL_LINE_FORMAT};
+use crate::run_extras::{full_match, Extras, FORMAT_MEMBER, JOURNAL_LINE_FORMAT};
 use crate::sha256_hex;
 use prismpath_rs::canon2;
 use serde_json::{json, Map, Value};
@@ -107,9 +107,9 @@ fn safe_name_rest(character: char) -> bool {
 }
 
 /// The directory of a session: the id itself when it is a safe file name, else a digest of it. Python's pattern
-/// is `re.match` with a closing `$`, so one final line feed passes too (see `python_dollar_match`).
+/// is `re.fullmatch`, so an id with a trailing line feed is hashed and never names a directory (see `full_match`).
 pub fn run_dir_name(session: &str) -> String {
-    if python_dollar_match(session, safe_name_start, safe_name_rest, 128) && session != "." && session != ".." {
+    if full_match(session, safe_name_start, safe_name_rest, 128) && session != "." && session != ".." {
         session.to_string()
     } else {
         format!("x-{}", &sha256_hex(session.as_bytes())[..32])
@@ -176,13 +176,9 @@ pub(crate) fn append_durable(directory: &Path, name: &str, data: &[u8]) -> Resul
     Ok(length)
 }
 
-/// `a == n` as Python reads it for a journal line's members, where `True == 1` and `False == 0`.
+/// Whether a journal line's member is the integer `index`. A boolean is not one, though Python's `True == 1`.
 pub(crate) fn equals_index(value: Option<&Value>, index: usize) -> bool {
-    match value {
-        Some(Value::Bool(flag)) => usize::from(*flag) == index,
-        Some(other) => other.as_u64() == Some(index as u64),
-        None => false,
-    }
+    value.is_some_and(|member| !member.is_boolean() && member.as_u64() == Some(index as u64))
 }
 
 /// A journal line parsed and checked, or `Corrupt`: its canonical spelling, its index, a receipt of `session` for

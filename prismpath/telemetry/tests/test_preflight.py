@@ -230,3 +230,29 @@ def test_a_defined_flow_is_judged_by_its_definitions(tmp_path):
     assert not report.get("missing_by_field")
     assert report["encoded"] == 4 and report["route_mismatches"] == []
     assert report["ready"] is False
+
+
+_ABSENT_NUMBER_FLOW = """---
+name: absent_number
+start: classify
+field.load: fixed scale=100 unit=ratio rounding=floor min=0 max=100 absent=allowed
+---
+## classify
+-> unread: when load == None
+-> critical: when load >= 0.9
+-> ok: else
+## unread
+## critical
+## ok
+"""
+
+
+def test_the_privacy_audit_refuses_a_numeric_field_that_allows_absence(tmp_path):
+    flow, sample = _setup(tmp_path, [{"load": 95}, {"load": 10}])
+    flow.write_text(_ABSENT_NUMBER_FLOW)
+    audited = _run(flow, sample, "--privacy")
+    assert audited.returncode == 1 and "Traceback" not in audited.stderr
+    assert "the privacy audit cannot measure field `load`: its absent cell has no bounds" in audited.stdout
+    plain = _run(flow, sample)
+    assert plain.returncode == 0, plain.stdout + plain.stderr
+    assert "[-inf..+inf]" in plain.stdout

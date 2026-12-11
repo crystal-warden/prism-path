@@ -94,7 +94,7 @@ def test_the_spec_has_289_numbered_cases_each_naming_rules_and_implementations()
     # in the record's own domain after a start in another (CL4), and 360 to 363, 366 and 367 the contract statements
     # test_roots and no_rebinding keep (AF1); 354 to 359 are the negative certificates' and 364, 365, 368 and 369 the
     # statements not built yet
-    assert sorted(SPEC) == [*range(1, 144), *range(161, 354), *range(360, 364), 366, 367]
+    assert sorted(SPEC) == [*range(1, 144), *range(161, 354), *range(360, 364), 366, 367, 370]
     assert all(case["rules"].strip() and case["runs_on"] for case in SPEC.values())
 
 

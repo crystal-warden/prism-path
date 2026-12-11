@@ -9,7 +9,8 @@ use crate::core_image::evidence::cases::{flow_problem, read_cases, Case};
 use crate::core_image::evidence::root::make_root_statement;
 use crate::core_image::evidence::scope::outside_core;
 use crate::core_image::evidence::{IMAGE_DOMAIN, IMAGE_FORMAT, RECEIPT_FORMAT, RUN_FORMAT};
-use crate::{keygen, load_private, sha256_hex};
+use crate::keys::{keygen, FileKey, Replace};
+use crate::sha256_hex;
 use ed25519_dalek::{Signer, SigningKey};
 use prismpath_rs::canon2::{self, Doc};
 use prismpath_rs::parse;
@@ -38,15 +39,16 @@ struct RunKeys {
 }
 
 fn load_keys(keys: &Path) -> Result<RunKeys, String> {
-    let keys_dir = keys.to_str().ok_or("a key directory path that is UTF-8")?;
+    // as `swap keygen` and `ledger keygen` write them: PKCS8 PEM, the authority key replaced and the instance key never
     if !keys.join("authority.key").exists() {
-        keygen(keys_dir, "authority")?;
+        keygen(keys, "authority", Replace::Yes).map_err(|error| error.to_string())?;
     }
     if !keys.join("instance.key").exists() {
-        keygen(keys_dir, "instance")?;
+        keygen(keys, "instance", Replace::Never).map_err(|error| error.to_string())?;
     }
-    let authority = load_private(keys.join("authority.key").to_str().ok_or("UTF-8 path")?)?;
-    let instance = load_private(keys.join("instance.key").to_str().ok_or("UTF-8 path")?)?;
+    let load = |name: &str| FileKey::load(keys.join(name)).map(|key| key.signing_key().clone()).map_err(|error| error.to_string());
+    let authority = load("authority.key")?;
+    let instance = load("instance.key")?;
     if sha256_hex(&authority.verifying_key().to_bytes()) == sha256_hex(&instance.verifying_key().to_bytes()) {
         return Err("the instance key is also the authority key".to_string());
     }

@@ -26,11 +26,18 @@ exact standard output text, the exit code and the lines the hook left in the ses
              UTF-8), `environment` (CLAUDE_PROJECT_DIR when set) and, for the recorded zone cases, `zone`, the answer
              of a fixed zone information point (a real zone answer needs Context Cloud). `results` maps a starter to
              `{"stdout", "exit_code", "journal", "outcomes"}`.
+  zone_home  a case may carry `zone_home`, a home with a zone file written from data (`zone_homes.py`) and a scripted
+             stand in for the Context Cloud adapter, and `environment` then names the Context Cloud program stub or
+             gives an empty PATH. The Rust tests write the same home from the same recipe.
   sequences  one session under each starter, step by step, for what depends on the calls before it: the session
              starter's counters, an outcome bound to the receipt of an earlier call, an outcome with nothing to bind
              to, and the end of the session. A step may carry `zone`, the fixed zone answer for that call alone, and
              `results` holds for each starter the answers of the steps in order, each with the journal and outcome
              lines that step added.
+
+  manifest_homes   homes that recorded a policy manifest, each with the files the hook reads and its answers (below).
+  follower_homes   homes that follow a stream, each with its `dist/` and the answers of the hook that asks its action floor
+                   first (`gen_hook_io_followers.py`). Both kinds of home are read at the one moment `home.clock` names.
 
 The journal line is `{"format", "i", "reading", "receipt", "tool_use_id"}` with `reading` written as an object, whose
 bytes in the journal are its keys sorted, no spaces and characters as they are (the generator checks that). An outcome line is the file's own line. Neither holds a time or a key.
@@ -62,10 +69,13 @@ sys.path.insert(0, str(HERE.parent.parent))
 from cryptography.hazmat.primitives import serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 
-from prismpath.agent import commands, sandbox_hook, zones as zone_module  # noqa: E402
+from prismpath.agent import commands, manifest_home, sandbox_hook, zones as zone_module  # noqa: E402
 from prismpath.agent.policy import STARTERS, starter_path  # noqa: E402
 from prismpath.information import fixed as fixed_points  # noqa: E402
 from prismpath.ledgers import run_store  # noqa: E402
+from prismpath.portable import gen_hook_io_followers as followers  # noqa: E402
+from prismpath.portable import gen_hook_io_zones as zones  # noqa: E402
+from prismpath.portable import zone_homes  # noqa: E402
 
 OUT = HERE / "conformance" / "hook_io.json"
 FIXTURES = HERE.parent / "tests" / "fixtures"
@@ -426,6 +436,23 @@ def session_input(session: str, tool_name: str, tool_input: Dict[str, Any], tool
     return {"json": hook_input(session, tool_name, tool_input, WORKSPACE_TOKEN, event, tool_use_id, **extra)}
 
 
+def zone_sequence() -> Dict[str, Any]:
+    """A session in a zone home: the session starter counts the protected changes and the shell runs it sees."""
+    session = "sequence-zone-home"
+    recipe, environment = zones.zone_recipes()["reaches"]
+
+    def step(tool_name: str, tool_input: Dict[str, Any], tool_use_id: str) -> Dict[str, Any]:
+        return {**session_input(session, tool_name, tool_input, tool_use_id), "zone_home": recipe, "environment": environment}
+
+    return {"name": session, "steps": [
+        step("Write", {"file_path": "README.md", "content": "x"}, "toolu_clear"),
+        step("Write", {"file_path": "src/app.py", "content": "x"}, "toolu_protected"),
+        step("Write", {"file_path": "README.md", "content": "y"}, "toolu_after"),
+        step("Bash", {"command": "rm src/app.py"}, "toolu_rm"),
+        step("Bash", {"command": "git add ."}, "toolu_add"),
+        step("Bash", {"command": "git push origin main"}, "toolu_push")]}
+
+
 def sequence_definitions() -> List[Dict[str, Any]]:
     """Each sequence is one session, in order. A step names the starter policies it is run under."""
     def calls(session: str, count: int, tool_name: str, make_input) -> List[Dict[str, Any]]:
@@ -469,10 +496,313 @@ def sequence_definitions() -> List[Dict[str, Any]]:
         session_input(session, "Read", {"file_path": "README.md"}, "toolu_first"),
         {"json": {"session_id": session, "hook_event_name": "SessionEnd", "reason": "other"}},
         session_input(session, "Read", {"file_path": "README.md"}, "toolu_after")]})
+    sequences.append(zone_sequence())
     return sequences
 
 
+# ------------------------------------------------------------------------------------------------ homes with a manifest
+# What the recorded policy manifest adds (SPEC.md section 10, prismpath/agent/manifest_home.py): a home that recorded
+# one holds its signed copy, a signed floor and an attestation that names both, and every load of the home checks all
+# four again. Each home below is made by the real `prismpath agent init --policy NAME.policy.md` with the seeded keys
+# and then, for the homes that show a refusal, changed as a person or a crash would change it, with the real functions
+# of `manifest_home` wherever a record is written. A home holds the files the hook reads. Its attestation is not one of
+# them, since it carries times: the runner writes it from `attestation`, the manifest it names and its generation.
+FAR_FUTURE = 4102444800            # 2100-01-01: a release that ends then, so no answer depends on the day it is read
+CLOCK_NOW = (2026, 12, 11)         # the moment a flow manifest is signed at, so the same bytes are written every time
+STARTER_SOURCE = Path(__file__).resolve().parent.parent / "agent" / "policy"
+HOME_SESSION = "manifest-home-session"
+HOME_UNSEEN = ("authority.key", "authority.pub", "instance.key", "instance.pub", "policy.attestation.json")
+
+
+def home_inputs() -> List[Dict[str, Any]]:
+    return [session_input(HOME_SESSION, "Read", {"file_path": "README.md"}, "toolu_read"),
+            session_input(HOME_SESSION, "Bash", {"command": "ls"}, "toolu_ls"),
+            session_input(HOME_SESSION, "Write", {"file_path": "src/new.py", "content": "x"}, "toolu_write"),
+            session_input(HOME_SESSION, "Read", {"file_path": "src/app.py"}, "toolu_app"),
+            {"json": {"session_id": HOME_SESSION, "hook_event_name": "SessionEnd", "reason": "other"}}]
+
+
+@contextmanager
+def fixed_signing_time() -> Iterator[None]:
+    """`sign_flow` writes the time it signs at into the manifest; the same time every run keeps the bytes the same."""
+    from datetime import datetime, timezone
+    from prismpath.hotswap import flow_authority
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(*CLOCK_NOW, tzinfo=tz or timezone.utc)
+
+    original = flow_authority.datetime
+    flow_authority.datetime = Clock
+    try:
+        yield
+    finally:
+        flow_authority.datetime = original
+
+
+def manifest_source(directory: Path, *, seq: int = 1, expires: Optional[int] = FAR_FUTURE, extra: Tuple[str, ...] = (),
+                    side: Optional[Dict[str, bytes]] = None, base: str = "agent_default", valid_days: int = 0) -> Path:
+    """A copy of a starter's manifest, rules and image in `directory` that ends at `expires` (the starters count
+    `valid_days` from the day they are signed), with `extra` front matter lines and the side files `side`."""
+    directory.mkdir(parents=True, exist_ok=True)
+    text = (STARTER_SOURCE / f"{base}.policy.md").read_text(encoding="utf-8")
+    text = re.sub(r"policy\.valid_days: \d+", f"policy.valid_days: {valid_days}" if valid_days else f"policy.expires: {expires}", text)
+    text = re.sub(r"policy\.seq: \d+", f"policy.seq: {seq}", text)
+    lines = list(extra)
+    for key, data in sorted((side or {}).items()):
+        (directory / f"{key}.dat").write_bytes(data)
+        lines += [f"policy.{key}: {key}.dat", f"policy.{key}_sha256: {hashlib.sha256(data).hexdigest()}"]
+    text = text.replace("\n---\n## manifest", "\n" + "".join(line + "\n" for line in lines) + "---\n## manifest", 1) \
+        if lines else text
+    for name in (f"{base}.rules.md", f"{base}.core.json"):
+        shutil.copyfile(STARTER_SOURCE / name, directory / name)
+    path = directory / f"{base}.policy.md"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def zones_body(*names: str) -> bytes:
+    from prismpath import canon
+    from prismpath.distribution import kinds
+    return canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": kinds.ZONES_FORMAT, "protected": sorted(names)})
+
+
+def hosts_body(*names: str) -> bytes:
+    from prismpath.kernel import canon2
+    return canon2.dumps(sorted(names))
+
+
+class ManifestHome:
+    """One home with a manifest as the corpus builds it: the agent directory and what was done to it."""
+
+    def __init__(self, arena: Arena, name: str) -> None:
+        self.arena, self.name = arena, name
+        self.home = arena.root / f"home-{name}"
+        self.home.mkdir()
+        self.agent_dir = self.home / ".config" / "prismpath" / "agent"
+        write_seeded_keys(self.agent_dir)
+        arena.homes[name] = self.home
+
+    def init(self, policy: Any) -> None:
+        with process_environment(self.home), fixed_signing_time():
+            commands.init(self.arena.root / "project", True, True, out=io.StringIO(), policy=str(policy))
+
+    def record(self, edit, *, files: Optional[Dict[str, bytes]] = None, seq: int = 1, generation: int = 2,
+               floor_seq: Optional[int] = None) -> None:
+        """Change the recorded copy as a person who held the authority key could, and write the records that follow it
+        with the real functions: the text edited, signed again, the attestation naming it and the floor that agrees."""
+        path = manifest_home.recorded_path(self.agent_dir)
+        path.write_text(edit(path.read_text(encoding="utf-8")), encoding="utf-8")
+        for name, data in (files or {}).items():
+            (path.parent / name).write_bytes(data)
+        priv, pub = self.agent_dir / "authority.key", self.agent_dir / "authority.pub"
+        with fixed_signing_time():
+            from prismpath.hotswap import flow_authority
+            flow_authority.sign_flow(str(path), seq, str(priv), str(pub))
+        sha = hashlib.sha256(path.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
+        image = (self.agent_dir / "policy.core.json").read_bytes()
+        with process_environment(self.home):
+            manifest_home.attest(self.agent_dir, image, sha, generation)
+            manifest_home.write_floor(self.agent_dir, sha, generation, "agent-default",
+                                      floor_seq if floor_seq is not None else seq, None)
+
+    def files(self) -> Dict[str, str]:
+        found = {}
+        for path in sorted(self.agent_dir.rglob("*")):
+            relative = path.relative_to(self.agent_dir).as_posix()
+            if path.is_file() and relative not in HOME_UNSEEN and not relative.startswith("runs/") \
+                    and not relative.startswith("hook-errors"):
+                found[relative] = path.read_bytes().hex()
+        return found
+
+    def attestation(self) -> Dict[str, Any]:
+        """What the runner writes the attestation from: the manifest it names and its generation, or, for a home
+        that reads the older `prismpath.core-image/1` form, the bytes of that statement, which hold no time."""
+        from prismpath.onion import home as onion_home
+        with process_environment(self.home):
+            named, generation = onion_home.attested_state(self.agent_dir)
+        row: Dict[str, Any] = {"manifest_sha256": named, "generation": generation}
+        record = (self.agent_dir / onion_home.ATTESTATION_FILE).read_bytes()
+        if not onion_home.is_sealed(record):
+            row["legacy"] = record.hex()
+        return row
+
+    def older_attestation(self, *, key_id: Optional[str] = None, image_sha256: Optional[str] = None, flip: bool = False) -> None:
+        """Write the home's attestation in the older form (L3), signed with the authority key, naming `key_id` and
+        `image_sha256` where the test wants another than the home's."""
+        from prismpath.kernel import canon2
+        from prismpath.ledgers import core_evidence
+        from prismpath.onion import home as onion_home, keys as onion_keys
+        image = (self.agent_dir / onion_home.POLICY_FILE).read_bytes()
+        signer = onion_keys.load_signer(str(self.agent_dir / "authority.key"))
+        signature = signer.sign(core_evidence.IMAGE_DOMAIN + image).hex()
+        if flip:
+            signature = signature[:-1] + ("0" if signature[-1] != "0" else "1")
+        statement = canon2.dumps({"format": core_evidence.IMAGE_FORMAT, "case": "agent_default",
+                                  "image_sha256": image_sha256 or hashlib.sha256(image).hexdigest(),
+                                  "key_id": key_id or hashlib.sha256((self.agent_dir / "authority.pub").read_bytes()).hexdigest(),
+                                  "sig": signature}) + b"\n"
+        (self.agent_dir / onion_home.ATTESTATION_FILE).write_bytes(statement)
+
+
+def manifest_home_definitions(arena: Arena) -> List[Tuple[str, str, Any]]:
+    """(name, what it shows, how it is built from a fresh ManifestHome)."""
+    source = lambda name, **kwargs: manifest_source(arena.root / f"source-{name}", **kwargs)   # noqa: E731
+    default = "agent_default.policy.md"
+
+    def held(home: ManifestHome, **kwargs: Any) -> Path:
+        path = source(home.name, **kwargs)
+        home.init(path)
+        return manifest_home.recorded_path(home.agent_dir)
+
+    def one(edit_text, **kwargs):
+        def build(home):
+            held(home)
+            home.record(edit_text, **kwargs)
+        return build
+
+    def mutate(change):
+        def build(home):
+            copy = held(home)
+            change(home, copy)
+        return build
+
+    def terms(home):
+        held(home, extra=("policy.cc_protected: ledger|vault", "policy.max_processes: 64", "policy.local_model: local:model"),
+             side={"egress_hosts": hosts_body("api.example.com", "files.example.com"), "zones": zones_body("secrets", "vault")})
+
+    def put_back_floor(home):
+        held(home)
+        old = (home.agent_dir / manifest_home.FLOOR_FILE).read_bytes()
+        home.init(manifest_source(arena.root / "source-second", seq=2))
+        (home.agent_dir / manifest_home.FLOOR_FILE).write_bytes(old)
+
+    def left(home):
+        held(home)
+        home.init("default")
+
+    def attested_as(sha, generation):
+        def change(home, copy):
+            named = home.attestation()["manifest_sha256"] if sha is None else sha
+            manifest_home.attest(home.agent_dir, (home.agent_dir / "policy.core.json").read_bytes(), named, generation)
+        return mutate(change)
+
+    def flip_hex(text):
+        return text[:-3] + ("1" if text[-3] != "1" else "2") + text[-2:]
+
+    def remove(name):
+        return lambda home, copy: (copy.parent / name).unlink()
+
+    def floor_edit(edit):
+        def change(home, copy):
+            path = home.agent_dir / manifest_home.FLOOR_FILE
+            path.write_text(edit(path.read_text(encoding="utf-8")), encoding="utf-8")
+        return mutate(change)
+
+    def second_copy(home, copy):
+        shutil.copyfile(copy, copy.parent / "other.policy.md")
+
+    def older(**kwargs):
+        def build(home):
+            home.init("default")
+            home.older_attestation(**kwargs)
+        return build
+
+    def older_beside_floor(home):
+        held(home)
+        home.older_attestation()
+
+    return [
+        ("legacy-held", "a home whose policy is attested in the older prismpath.core-image/1 form", older()),
+        ("legacy-other-key", "an older attestation that names another authority key", older(key_id="0" * 64)),
+        ("legacy-other-image", "an older attestation that names another image", older(image_sha256="1" * 64)),
+        ("legacy-bad-signature", "an older attestation whose signature does not verify", older(flip=True)),
+        ("legacy-beside-a-floor", "an older attestation in a home that holds a manifest floor", older_beside_floor),
+        ("manifest-held", "a home that recorded the default starter's manifest", mutate(lambda home, copy: None)),
+        ("manifest-valid-days", "a release that counts its days from the time it was signed, as the starter manifests do", lambda home: held(
+            home, valid_days=3650)),
+        ("manifest-terms", "a manifest with an egress host list, a zone file and protected names, so every zone reads unknown", terms),
+        ("manifest-left", "a home that left its manifest for a starter: the floor stays and names none in force", left),
+        ("manifest-edited", "the recorded copy changed after it was signed", mutate(lambda home, copy: copy.write_text(copy.read_text(encoding="utf-8") + "\n", encoding="utf-8"))),
+        ("manifest-unsigned", "the signature of the recorded copy is gone", mutate(remove(f"{default}.manifest.sig"))),
+        ("manifest-another-signer", "the recorded copy signed by a key that is not the home's authority", mutate(
+            lambda home, copy: sign_with_other_key(home, copy))),
+        ("manifest-missing-copy", "the attestation names a manifest and the copy is gone", mutate(lambda home, copy: shutil.rmtree(copy.parent))),
+        ("manifest-two-copies", "two manifests in the home's manifest directory", mutate(second_copy)),
+        ("manifest-side-file-changed", "a side file that is not the one its hash says", lambda home: (terms(home), (
+            manifest_home.recorded_path(home.agent_dir).parent / "zones.dat").write_bytes(zones_body("other")))),
+        ("floor-missing", "a home whose attestation goes with a floor that is gone", mutate(
+            lambda home, copy: (home.agent_dir / manifest_home.FLOOR_FILE).unlink())),
+        ("floor-edited", "a floor whose generation was changed after it was signed", floor_edit(lambda text: text.replace('"generation":2', '"generation":9'))),
+        ("floor-damaged", "a floor that does not read", floor_edit(lambda text: text[:20])),
+        ("floor-not-hex", "a floor whose signature is not hexadecimal", floor_edit(lambda text: re.sub(r'"sig":"[0-9a-f]{2}', '"sig":"zz', text))),
+        ("floor-put-back", "a floor from before the last record put back", put_back_floor),
+        ("attestation-names-none", "an attestation that names no manifest beside a floor", attested_as("", 1)),
+        ("attestation-other-generation", "an attestation of another generation than the floor", attested_as(None, 5)),
+        ("attestation-other-manifest", "an attestation that names another manifest than the floor says is in force", attested_as("0" * 64, 2)),
+        ("release-ended", "a release that ended", one(lambda text: re.sub(r"policy\.expires: \d+", "policy.expires: 1000000000", text))),
+        ("release-not-begun", "a release that has not begun", one(lambda text: text.replace(
+            f"policy.expires: {FAR_FUTURE}", f"policy.not_before: {FAR_FUTURE}\npolicy.expires: {FAR_FUTURE + 86400}"))),
+        ("manifest-another-image", "a manifest that names another image than the recorded one", one(lambda text: re.sub(
+            r"policy\.image_sha256: [0-9a-f]{64}", "policy.image_sha256: " + "1" * 64, text))),
+        ("floor-another-seq", "a floor that records another seq for the stream than the copy holds", one(lambda text: text, floor_seq=2)),
+        ("manifest-names-points", "a manifest that names an information point the rules do not read", one(
+            lambda text: text.replace("policy.cc_engine_agreement: 1", "policy.cc_engine_agreement: 1\npolicy.points: contextcloud-zones"))),
+        ("manifest-unheld-value", "a manifest that carries a value no reader of an agent home holds", one(
+            lambda text: text.replace("policy.cc_engine_agreement: 1", "policy.cc_engine_agreement: 1\npolicy.timeout_s: 30"))),
+        ("manifest-unheld-file", "a manifest that names a side file no reader of an agent home holds", lambda home: (
+            held(home), home.record(lambda text: text.replace("policy.cc_engine_agreement: 1",
+                                                                "policy.cc_engine_agreement: 1\npolicy.routes: routes.dat\npolicy.routes_sha256: "
+                                                                + hashlib.sha256(b"{}").hexdigest()), files={"routes.dat": b"{}"}))),
+        ("manifest-unknown-key", "a manifest with a key the format does not have", one(
+            lambda text: text.replace("policy.cc_engine_agreement: 1", "policy.cc_engine_agreement: 1\npolicy.nonsense: 1"))),
+        ("manifest-bad-text", "a recorded copy that is signed and is not a manifest", one(lambda text: text.replace("policy.seq: 1", "policy.seq: one"))),
+        ("manifest-bad-hosts", "a side file that is signed and does not read as a host list", lambda home: (
+            held(home), home.record(lambda text: text.replace("policy.cc_engine_agreement: 1", "policy.cc_engine_agreement: 1\npolicy.egress_hosts: egress_hosts.dat\npolicy.egress_hosts_sha256: "
+                                                                + hashlib.sha256(hosts_body("Api.Example.com")).hexdigest()),
+                                    files={"egress_hosts.dat": hosts_body("Api.Example.com")}))),
+    ]
+
+
+def sign_with_other_key(home: ManifestHome, copy: Path) -> None:
+    """Sign the recorded copy with a key that is not the home's authority and put the matching floor and attestation back."""
+    from prismpath.hotswap import flow_authority
+    other = hashlib.sha256(f"{KEY_SEED_LABEL}/other".encode()).digest()
+    private = Ed25519PrivateKey.from_private_bytes(other)
+    folder = home.agent_dir / "other-key"
+    folder.mkdir()
+    key_path, public_path = folder / "other.key", folder / "other.pub"
+    key_path.write_bytes(private.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    public_path.write_bytes(private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+    with fixed_signing_time():
+        flow_authority.sign_flow(str(copy), 1, str(key_path), str(public_path))
+    shutil.rmtree(folder)
+
+
+def manifest_home_cases(arena: Arena) -> List[Dict[str, Any]]:
+    rows = []
+    for name, doc, build in manifest_home_definitions(arena):
+        home = ManifestHome(arena, name)
+        build(home)
+        files, attestation = home.files(), home.attestation()        # before any call, which leaves its own files in the home
+        steps, seen_journal, seen_outcomes = [], 0, 0
+        for step in home_inputs():
+            steps.append(record_result(arena, name, step, {}, (seen_journal, seen_outcomes)))
+            full = journal_of(home.agent_dir, HOME_SESSION)
+            seen_journal, seen_outcomes = len(full[0]), len(full[1])
+        rows.append({"name": name, "doc": doc, "world": "standard", "files": files, "attestation": attestation,
+                     "inputs": home_inputs(), "results": steps})
+    return rows
+
+
 # ------------------------------------------------------------------------------------------------ the corpus
+def _dist_now() -> int:
+    """The moment the homes with a manifest and the homes that follow a stream are read at (`tests/_dist.NOW`)."""
+    from prismpath.tests import _dist
+    return _dist.NOW
+
+
 def policy_table() -> Dict[str, Dict[str, str]]:
     return {starter: {"image": STARTERS[starter], "sha256": hashlib.sha256(starter_path(starter).read_bytes()[:-1]).hexdigest()}
             for starter in STARTER_ORDER}
@@ -481,26 +811,33 @@ def policy_table() -> Dict[str, Dict[str, str]]:
 def generate() -> Dict[str, Any]:
     arena = Arena()
     try:
-        cases = recorded_cases() + generated_cases()
+        cases = recorded_cases() + generated_cases() + zones.zone_home_cases(hook_input)
         with no_sandbox():
             for case in cases:
                 with fixed_zone_answer(case.get("zone")):
-                    case["results"] = {starter: record_result(arena, starter, case["stdin"], case["environment"])
-                                       for starter in STARTER_ORDER}
+                    case["results"] = {}
+                    for starter in STARTER_ORDER:
+                        with zone_homes.installed(arena, starter, case.get("zone_home")):
+                            case["results"][starter] = record_result(arena, starter, case["stdin"], case["environment"])
             sequences = []
             for definition in sequence_definitions():
                 runs = {}
                 for starter in STARTER_ORDER:
                     steps, seen_journal, seen_outcomes = [], 0, 0
                     for step in definition["steps"]:
-                        with fixed_zone_answer(step.get("zone")):
-                            result = record_result(arena, starter, step, {}, (seen_journal, seen_outcomes))
+                        with fixed_zone_answer(step.get("zone")), zone_homes.installed(arena, starter, step.get("zone_home")):
+                            result = record_result(arena, starter, step, step.get("environment", {}),
+                                                   (seen_journal, seen_outcomes))
                         full = journal_of(arena.homes[starter] / ".config" / "prismpath" / "agent", definition["name"])
                         seen_journal, seen_outcomes = len(full[0]), len(full[1])
                         steps.append(result)
                     runs[starter] = steps
                 sequences.append({"name": definition["name"], "world": "standard",
                                   "inputs": [step for step in definition["steps"]], "results": runs})
+            from prismpath.tests import _dist
+            with followers.fixed_clock(_dist.NOW):
+                manifest_homes = manifest_home_cases(arena)
+            follower_homes = followers.follower_home_cases(arena, sys.modules[__name__])
     finally:
         arena.close()
     return {
@@ -510,11 +847,14 @@ def generate() -> Dict[str, Any]:
         "worlds": WORLDS,
         "home": {"key_seed_label": KEY_SEED_LABEL,
                  "key_derivation": "the private key of a role is sha256 of the text `<key_seed_label>/<role>` (authority, instance)",
-                 "sandbox": "off"},
+                 "sandbox": "off",
+                 "clock": _dist_now()},
         "policies": policy_table(),
         "masked": MASKED,
         "cases": cases,
         "sequences": sequences,
+        "manifest_homes": manifest_homes,
+        "follower_homes": follower_homes,
     }
 
 
@@ -522,7 +862,7 @@ def render(doc: Dict[str, Any]) -> str:
     """The small tables indented, and each case and sequence on one line of its own, so a change shows as one line."""
     parts = []
     for key in sorted(doc):
-        if key in ("cases", "sequences"):
+        if key in ("cases", "sequences", "manifest_homes", "follower_homes"):
             rows = ",\n".join("  " + json.dumps(row, sort_keys=True, ensure_ascii=False) for row in doc[key])
             parts.append(f" {json.dumps(key)}: [\n{rows}\n ]")
         else:

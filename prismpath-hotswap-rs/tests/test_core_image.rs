@@ -56,11 +56,10 @@ fn verdict_json(verdict: &Verdict) -> Value {
     match verdict {
         Verdict::Route { target } => json!({"verdict": "route", "target": target}),
         Verdict::Refuse(refusal) => {
-            let mut out = json!({"verdict": "refuse", "cause": refusal.cause});
-            // the out of domain refusal is the policy's own and carries a sentence in place of a code
-            match &refusal.detail {
-                Some(detail) => out["detail"] = json!(detail),
-                None => out["code"] = json!(refusal.code),
+            let mut out = json!({"verdict": "refuse", "cause": refusal.cause, "code": refusal.code});
+            // the out of domain refusal is the policy's own and carries a sentence beside its code
+            if let Some(detail) = &refusal.detail {
+                out["detail"] = json!(detail);
             }
             if let Some(field) = &refusal.field {
                 out["field"] = json!(field);
@@ -157,12 +156,7 @@ fn every_image_is_built_or_refused_as_the_reference_does() {
         assert_eq!(policy_cause(&image, domain), cause, "{name}");
         let doc = canon2::read(&image).unwrap();
         let outside = outside_domain(&doc, domain);
-        if case["outside_domain"].get("crash").is_some() {
-            // the reference raises on a list as a constant; the port names it outside the domain (DIVERGENCES.md)
-            assert!(outside.is_some(), "{name} outside_domain");
-        } else {
-            assert_eq!(outside.map(Value::from), Some(case["outside_domain"].clone()).filter(|value| !value.is_null()), "{name} outside_domain");
-        }
+        assert_eq!(outside.map(Value::from), Some(case["outside_domain"].clone()).filter(|value| !value.is_null()), "{name} outside_domain");
         let Doc::Obj(top) = &doc else { panic!("an image is an object") };
         let Some((_, Doc::Obj(fields))) = top.iter().find(|(key, _)| key == "fields") else { panic!("an image has fields") };
         for probe in case["reading_outside"].as_array().unwrap() {
@@ -214,10 +208,6 @@ fn the_reading_domain_walk_is_the_references() {
         let expected = &walk["result"];
         if let Some(message) = expected.get("error") {
             assert_eq!(got.err().map(|error| json!(error.0)), Some(message.clone()), "{name}");
-            refused += 1;
-        } else if expected.get("crash").is_some() {
-            // the reference raises where the port refuses (DIVERGENCES.md)
-            assert!(got.is_err(), "{name}");
             refused += 1;
         } else {
             let got = got.unwrap_or_else(|error| panic!("{name}: {error}"));

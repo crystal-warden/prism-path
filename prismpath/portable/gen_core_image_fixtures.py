@@ -321,7 +321,7 @@ def image_case(rng, domain_name, domain, number):
     else:
         entry["build"] = {"result": kind, "detail": detail}
     doc = canon2.loads(image)
-    entry["outside_domain"] = _outside(doc, domain)
+    entry["outside_domain"] = kernel_domain.outside_domain(doc, domain)
     entry["reading_outside"] = []
     for _ in range(3):
         reading = builder.reading(document)
@@ -329,21 +329,11 @@ def image_case(rng, domain_name, domain, number):
     return entry, doc
 
 
-def _outside(doc, domain):
-    """The sentence of `outside_domain`, None, or {"crash"} where the reference raises (a list as a constant)."""
-    try:
-        return kernel_domain.outside_domain(doc, domain)
-    except Exception as error:  # noqa: BLE001 - the reference raises where a port refuses (DIVERGENCES.md)
-        return {"crash": type(error).__name__}
-
-
 def _walk(docs, domain, boundary):
     try:
         names, constant, groups = kernel_domain.domain_classes(docs, domain, boundary_ints=boundary)
     except DomainError as error:
         return {"error": str(error)}
-    except Exception as error:  # noqa: BLE001 - the reference raises where a port refuses (DIVERGENCES.md)
-        return {"crash": type(error).__name__}
     # whether the first combinations of classes, in order, are ones the producer of readings never gives
     combinations = itertools.islice(itertools.product(*groups), UNPRODUCED_SAMPLE)
     flags = [kernel_domain.unproduced(names, combination, domain) for combination in combinations]
@@ -438,7 +428,7 @@ def build():
                 kind, _detail = _build(image, named[name])
                 cases.append({"id": number, "domain": name, "image": image.hex(), "walks": [],
                               "build": {"result": "accepted" if kind == "ok" else kind}, "readings": [],
-                              "outside_domain": _outside(doc, named[name]), "reading_outside": []})
+                              "outside_domain": kernel_domain.outside_domain(doc, named[name]), "reading_outside": []})
                 image_numbers.append(number)
             walks.append({"images": image_numbers, "domain": name, "boundary_ints": False, "result": _walk(pair, named[name], False)})
     for case in cases:

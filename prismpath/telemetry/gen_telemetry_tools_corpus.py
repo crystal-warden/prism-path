@@ -206,6 +206,35 @@ packing: spiral
 ## ok
 """
 
+SPIRAL_ABSENT_FLOW = """---
+name: absent_cells
+start: decide
+packing: spiral
+field.load: fixed scale=100 unit=ratio rounding=floor min=0 max=100 absent=allowed
+---
+## decide
+-> bad: when load == None
+-> hot: when load >= 0.9
+-> ok: else
+## bad
+## hot
+## ok
+"""
+
+SPIRAL_WIDE_BOUND_FLOW = """---
+name: wide_bound
+start: decide
+packing: spiral
+---
+## decide
+-> hot: when level >= 3000000000
+-> ok: else
+## hot
+## ok
+"""
+
+SPIRAL_LONG_NAME_FLOW = SPIRAL_WIDE_BOUND_FLOW.replace("level", "f" * 300)
+
 SPIRAL_UNPACKED_FLOW = SPIRAL_FUSION_FLOW.replace("packing: spiral\n", "")
 
 SPIRAL_NO_FIELDS_FLOW = """---
@@ -234,7 +263,10 @@ def spiral_pack_cases():
              ("two_nodes", SPIRAL_TWO_NODE_FLOW, None), ("two_nodes_chosen_order", SPIRAL_TWO_NODE_FLOW, ["second", "first"]),
              ("signed_cells", SPIRAL_NEGATIVE_FLOW, None),
              ("category_refused", SPIRAL_CATEGORY_FLOW, None), ("not_declared", SPIRAL_UNPACKED_FLOW, None),
-             ("no_packable_node", SPIRAL_NO_FIELDS_FLOW, None))
+             ("no_packable_node", SPIRAL_NO_FIELDS_FLOW, None),
+             ("absent_numeric_refused", SPIRAL_ABSENT_FLOW, None),
+             ("bound_beyond_32_bits_refused", SPIRAL_WIDE_BOUND_FLOW, None),
+             ("name_over_255_bytes_refused", SPIRAL_LONG_NAME_FLOW, None))
     for name, text, nodes in bakes:
         graph = parse(text)
         case = {"name": name, "flow": text, "nodes": nodes, "lint_errors": _lint_errors(graph)}
@@ -398,6 +430,45 @@ def _a_chain_line_with(script, index, **changes):
     return "".join(line + "\n" for line in lines)
 
 
+def _vouched_data(script, epoch, text):
+    """Write `text` as an epoch's data file and give its chain line the file's hash and length, so only the shape of
+    what the file holds is wrong."""
+    data = text.encode("utf-8")
+    script.write(f"epochs/{epoch}.json", text)
+    script.write("chain.jsonl", _a_chain_line_with(script, epoch, data_sha256=hashlib.sha256(data).hexdigest(),
+                                                   data_length=len(data)))
+    return script
+
+
+def _a_journal_whose_files_are_not_what_the_writer_wrote():
+    cases = []
+    for name, text in (("a_data_file_that_is_not_a_list_of_blocks_is_corrupt", '{"a":1}'),
+                       ("a_data_file_with_a_block_that_is_not_text_is_corrupt", '["0101",7]'),
+                       ("a_data_file_that_is_not_canon_2_is_corrupt", '["0101", "1100"]')):
+        script = _Script(name).open().seal(0).seal(1)
+        cases.append(_vouched_data(script, 1, text).open().done())
+    script = _Script("a_file_in_the_epochs_directory_not_named_for_an_epoch_is_corrupt").open().seal(0)
+    script.write("epochs/notes.json", "[]")
+    cases.append(script.open().done())
+    script = _Script("an_acknowledgment_state_of_the_wrong_type_is_corrupt").open().seal(0)
+    script.write("acks.json", canon.canon2_bytes(canon.tagged({"acked_through": 5, "last_seq": 1})).decode())
+    cases.append(script.open().done())
+    script = _Script("a_sequence_that_is_a_boolean_is_corrupt").open().seal(0)
+    script.write("acks.json", canon.canon2_bytes(canon.tagged({"acked_through": None, "last_seq": True})).decode())
+    cases.append(script.open().done())
+    script = _Script("a_gap_line_with_no_epoch_is_corrupt").open().seal(0)
+    script.write("gaps.jsonl", _chain_line({"reason": "pressure"}))
+    cases.append(script.open().done())
+    script = _Script("a_chain_line_with_no_chained_root_is_corrupt").open().seal(0).seal(1)
+    lines = script.read("chain.jsonl").splitlines()
+    record = canon.loads_document(lines[1])
+    record.pop("encoding")
+    record.pop("chained_root")
+    script.write("chain.jsonl", lines[0] + "\n" + _chain_line(record))
+    cases.append(script.open().done())
+    return cases
+
+
 def epoch_journal_cases():
     cases = []
     cases.append(_Script("a_restart_keeps_everything").open().seal(0).seal(1).seal(2).open().done())
@@ -448,6 +519,7 @@ def epoch_journal_cases():
 
     cases.extend(_acknowledgment_histories())
     cases.extend(_pressure_and_damage_histories())
+    cases.extend(_a_journal_whose_files_are_not_what_the_writer_wrote())
     return {"secret_hex": ACK_SECRET.hex(), "cases": cases}
 
 
@@ -643,7 +715,34 @@ def canary_cases():
              "decoded.ndjson": _ndjson(_decoded(CANARY_ROUTES)) + "{broken\n"}
     out.append(_canary_case("unparseable_lines", ["flow.md", "--raw", "raw.ndjson", "--decoded", "decoded.ndjson",
                                                   "--route-node", "classify", "--json", "report.json"], dirty))
+    out.extend(_canary_refusals())
     return {"flow": CANARY_FLOW, "cases": out}
+
+
+CANARY_UNCARRIED_FLOW = """---
+name: uncarried
+start: classify
+---
+## classify
+-> unread: when temp == None
+-> ok: else
+## unread
+## ok
+"""
+
+
+def _canary_refusals():
+    """Input the tool cannot compare. It prints the reason and exits 1, where it once ended in a traceback."""
+    argv = ["flow.md", "--raw", "raw.ndjson", "--decoded", "decoded.ndjson", "--route-node", "classify"]
+    legs = {"raw.ndjson": _ndjson(CANARY_RAW), "decoded.ndjson": _ndjson(_decoded(CANARY_ROUTES))}
+    listed = [{"temp": 95, "armed": True, "id": ["a"]}, *CANARY_RAW[1:]]
+    return [
+        _canary_case("a_raw_capture_that_is_not_there", argv, {"flow.md": CANARY_FLOW, "decoded.ndjson": legs["decoded.ndjson"]}),
+        _canary_case("a_flow_that_is_not_there", argv, dict(legs)),
+        _canary_case("a_flow_the_codec_cannot_carry", argv, {"flow.md": CANARY_UNCARRIED_FLOW, **legs}),
+        _canary_case("an_identity_that_is_a_list_has_none_to_compare", argv + ["--id-field", "id"],
+                     {"flow.md": CANARY_FLOW, "raw.ndjson": _ndjson(listed), "decoded.ndjson": legs["decoded.ndjson"]}),
+    ]
 
 
 def _canary_case(name, argv, files):
@@ -728,6 +827,21 @@ field.zone: category absent=allowed
 """
 
 
+PREFLIGHT_ABSENT_NUMBER_FLOW = """---
+name: absent_number
+start: classify
+field.load: fixed scale=100 unit=ratio rounding=floor min=0 max=100 absent=allowed
+---
+## classify
+-> unread: when load == None
+-> critical: when load >= 0.9
+-> ok: else
+## unread
+## critical
+## ok
+"""
+
+
 def _large_flow():
     names = [f"f{index:02d}" for index in range(10)]
     edges = "".join(f"-> n{index}: when {name} >= 10 and {name} >= 20 or {name} >= 30\n" for index, name in enumerate(names))
@@ -763,6 +877,10 @@ def preflight_cases():
         _preflight_case("privacy_with_nothing_encoded", PREFLIGHT_FLOW, [{"temp": "hot", "armed": True}], ["--privacy"]),
         _preflight_case("privacy_on_a_defined_flow_with_an_absent_category", PREFLIGHT_DEFINED_FLOW,
                         [{"load": 95, "zone": "a"}, {"load": 60}, {"load": 10, "zone": "b"}], ["--privacy"]),
+        _preflight_case("privacy_on_a_numeric_field_that_allows_absence_is_refused", PREFLIGHT_ABSENT_NUMBER_FLOW,
+                        [{"load": 95}, {"load": 10}], ["--privacy"]),
+        _preflight_case("a_numeric_field_that_allows_absence_without_privacy", PREFLIGHT_ABSENT_NUMBER_FLOW,
+                        [{"load": 95}, {"load": 10}]),
         _preflight_case("a_limit_and_a_map_with_privacy", PREFLIGHT_FLOW,
                         [{"sensor": {"temp": 95}, "armed": True}, {"sensor": {"temp": 5}, "armed": False},
                          {"sensor": {"temp": 70}, "armed": True}], ["--privacy", "--map", "temp=sensor.temp", "--limit", "2"]),

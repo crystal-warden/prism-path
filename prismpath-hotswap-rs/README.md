@@ -36,8 +36,33 @@ other new dependency. `tests/fixtures/sandbox.json` freezes the pure data (the s
 tree, every bubblewrap line, the rewritten commands), and `tests/test_sandbox_cross_language.rs` runs the same commands
 over the same trees under the Python runner and the Rust one and compares the disk, the output and the exit status. It
 needs Landlock for its Landlock legs (`PRISMPATH_REQUIRE_LANDLOCK=1` makes a missing one a failure) and skips the
-bubblewrap legs where the host forbids user namespaces. The control path lists, the zone hold and the profile compiler
-are not here, so a caller passes the control paths it found.
+bubblewrap legs where the host forbids user namespaces. The control path lists are not here, so a caller passes the
+control paths it found. The profile compiler and the zone hold plan are in `agent::profile` and `agent::zone_hold`.
+
+## The proxies of `agent run` (Linux only)
+
+`src/agent_mcp` is the stdio MCP proxy (`prismpath/agent/mcp_proxy.py`): it decides each client request through the
+readings of `prismpath-rs`, the core image `Policy` and the governor, and writes the receipt before it forwards.
+`src/agent_egress` is the HTTP CONNECT proxy on a unix socket (`prismpath/agent/egress.py`) with the policy gate
+(`egress_policy.py`). Both use threads, blocking IO and `libc::poll`, with no async runtime and no HTTP crate, and
+neither reaches past loopback and unix sockets in its tests. `tests/fixtures/agent_proxies.json` freezes what Python's
+proxies answer, and `tests/test_agent_proxies_cross_language.rs` runs the same scripted server and client through the
+Python proxy and `examples/agent_proxies.rs`. Both decide under a policy image and a runs directory, with no agent home
+(see DIVERGENCES.md).
+## The agent hook
+`prismpath_hotswap_rs::agent` is the Claude Code hook in Rust, and `prismpath-agent-hook` (`src/bin`) is the program Claude Code runs. It
+reads one hook input from standard input and answers with one JSON line, as `prismpath agent hook` does. Given the same
+input, workspace and agent home it gives the same standard output, exit code, journal lines and outcome lines, which
+`tests/test_hook_io.rs` holds to `hook_io.json` under all four starter policies. A run it writes verifies in Python
+(`tests/test_hook_io_cross_language.rs`). It reads the home's keys, recorded policy and sealed attestation itself and
+also verifies a home's recorded policy manifest and its signed floor, and the older attestation form (`tests/test_hook_homes.rs`) and the home of a stream follower with its action floor (`tests/test_hook_followers.rs`), and denies anything it does not read. It reads the home's signed zone file (`agent::zones`) and holds the protected files and the index directory it names, but it has no Context Cloud adapter, so a zone file whose program and index are there reads `unknown` for every path unless a caller supplies an adapter. On Linux an allowed shell
+command, or one the person approves, is rewritten to run in the per call sandbox the policy compiles to (`agent::profile`
+walks the policy's reading domain to the profile, `agent::zone_hold` plans the protected files the runner holds read
+only, `agent::rewrite` makes `updatedInput`), under the interpreter and runner named in `PRISMPATH_SANDBOX_PYTHON` and
+`PRISMPATH_SANDBOX_RUNNER`. `tests/fixtures/profile.json` and `tests/fixtures/zone_hold.json` freeze the compile and the
+hold, `tests/fixtures/zones.json` freezes the zone file reader, and `tests/test_hook_sandbox_cross_language.rs` and
+`tests/test_hook_zones_cross_language.rs` have the Python hook and this one decide the same calls and compare
+the answers whole. Each thing it does not read is a row of the root `DIVERGENCES.md`.
 
 ## Verifying receipts the Python engine produced
 

@@ -81,6 +81,20 @@ prismpath-ebpf/net_dist.py | name | dist:derived-mismatch | the eBPF tooling nam
 prismpath-ebpf/net_from_policy.py | name | flow:sha256-not-signed | an audit reason the owner chose to rename out of the cause pattern, kept because test_net_from_policy compares it byte for byte
 prismpath-ebpf/net_from_policy.py | name | image:not-the-source | an audit reason the owner chose to rename out of the cause pattern, kept because test_net_from_policy compares it byte for byte
 prismpath-ebpf/net_swap.py | name | envelope:missing | the eBPF tooling names the cause its refusal reports, outside the generated header
+prismpath-hotswap-rs/src/agent/answer.rs | name | agent:hook-error | the Rust agent hook words its answer and the causes of a home that does not verify as the Python hook does, and holds each word against the hook corpus
+prismpath-hotswap-rs/src/agent/answer.rs | name | agent:sandbox-unavailable | the Rust agent hook words its answer and the causes of a home that does not verify as the Python hook does, and holds each word against the hook corpus
+prismpath-hotswap-rs/src/agent/home.rs | name | dist:expired | the Rust agent hook words its answer and the causes of a home that does not verify as the Python hook does, and holds each word against the hook corpus
+prismpath-hotswap-rs/src/agent/home.rs | name | dist:not-yet-valid | the Rust agent hook words its answer and the causes of a home that does not verify as the Python hook does, and holds each word against the hook corpus
+prismpath-hotswap-rs/src/agent/home.rs | name | image:sha256-mismatch | the Rust agent hook words its answer and the causes of a home that does not verify as the Python hook does, and holds each word against the hook corpus
+prismpath-hotswap-rs/src/agent/home.rs | name | sig:invalid | the Rust agent hook words its answer and the causes of a home that does not verify as the Python hook does, and holds each word against the hook corpus
+prismpath-hotswap-rs/src/agent/floor.rs | name | dist:floor-allowed | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
+prismpath-hotswap-rs/src/agent/floor.rs | name | dist:floor-rate | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
+prismpath-hotswap-rs/src/agent/floor.rs | name | dist:floor-unable | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
+prismpath-hotswap-rs/src/agent/follower.rs | name | dist:expired | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
+prismpath-hotswap-rs/src/agent/follower.rs | name | dist:floor-lost | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
+prismpath-hotswap-rs/src/agent/follower.rs | name | dist:policy-lapsed | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
+prismpath-hotswap-rs/src/agent/follower.rs | name | dist:revoked | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
+prismpath-hotswap-rs/src/agent/follower.rs | name | dist:unknown-key | the Rust agent hook words the causes of a home that follows a stream, and of the action floor's answers, as the Python hook does, and holds each word against the hook corpus
 prismpath-hotswap-rs/src/core_image/core_policy.rs | name | image:field-index-oob | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
 prismpath-hotswap-rs/src/core_image/core_policy.rs | name | image:unknown-op | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
 prismpath-hotswap-rs/src/core_image/core_policy.rs | name | image:unknown-type | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
@@ -134,9 +148,7 @@ prismpath-hotswap-rs/src/dist/mod.rs | name | dist:too-large | the Rust enforcem
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:trust-replay | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:unknown-key | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:widening-unsigned | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
-prismpath-hotswap-rs/src/dist/mod.rs | name | envelope:missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | fleet:state-invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
-prismpath-hotswap-rs/src/dist/mod.rs | name | packing:unknown-profile | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | sig:invalid | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | sig:revoked-key | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | spiral:sidecar-hash-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
@@ -448,3 +460,10 @@ prismpath/telemetry/receipts.py | name | wire:no-terminator | a telemetry codec 
 prismpath/telemetry/replay.py | name | replay-duplicate | a telemetry codec or corpus module that names the cause it reports
 prismpath/telemetry/replay.py | name | replay-stale | a telemetry codec or corpus module that names the cause it reports
 prismpath/telemetry/wire.py | name | wire:codebook-mismatch | a telemetry codec or corpus module that names the cause it reports
+prismpath-hotswap-rs/src/dist/artifact_checks.rs | name | envelope:missing | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/artifact_checks.rs | name | image:sha256-mismatch | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/artifact_checks.rs | name | packing:unknown-profile | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath-hotswap-rs/src/dist/artifact_checks.rs | name | policy:out-of-domain | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
+prismpath/portable/delay_corpus.py | name | dist:not-staged | the corpus generator spells the cause its recorded case expects
+prismpath/portable/delay_corpus.py | name | dist:seq-replay | the corpus generator spells the cause its recorded case expects
+prismpath/portable/gen_floor_trail_fixtures.py | name | envelope:bad | the corpus generator spells the cause its recorded case expects

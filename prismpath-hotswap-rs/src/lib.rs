@@ -25,9 +25,17 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+#[cfg(target_os = "linux")]
+pub mod agent_egress;
+#[cfg(target_os = "linux")]
+pub mod agent_mcp;
+pub mod agent_policy;
+#[cfg(unix)]
+pub mod agent;
 pub mod audit_log;
 pub mod core_image;
 pub mod dist;
+pub mod floor_log;
 pub mod flow_authority;
 pub mod governor;
 pub mod host;
@@ -44,6 +52,7 @@ pub mod run_extras;
 pub mod run_outcomes;
 pub mod run_seal;
 pub mod run_store;
+pub mod trail;
 pub mod witness_verify;
 #[cfg(target_os = "linux")]
 pub mod sandbox;

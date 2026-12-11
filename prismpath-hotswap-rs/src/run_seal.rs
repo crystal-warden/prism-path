@@ -136,8 +136,14 @@ fn ensure_keys(keys: &Path) -> Result<(), RunError> {
 }
 
 impl Run {
+    /// The files this run holds once sealed: a stream home's when it carries an anchor and no authority key
+    /// (`core_evidence.files_of`).
+    fn files_of(&self) -> &'static [&'static str; 7] {
+        if self.dir.join("anchor.json").exists() && !self.dir.join("authority.pub").exists() { &STREAM_FILES } else { &FILES }
+    }
+
     fn sealed_files_exist(&self) -> Vec<bool> {
-        FILES.iter().map(|name| self.dir.join(name).exists()).collect()
+        self.files_of().iter().map(|name| self.dir.join(name).exists()).collect()
     }
 
     fn sealed_matches(&self, entries: &[Map<String, Value>]) -> Result<bool, RunError> {
@@ -225,7 +231,7 @@ impl Run {
         }
         let image = std::fs::read(self.dir.join(crate::run_store::IMAGE))?;
         if keys.join("dist").join("anchor.json").is_file() && !keys.join("authority.key").exists() {
-            return Err(error(format!("session {}: sealing the run of a home that follows a stream is not done by this crate", self.session)));
+            return self.seal_stream(keys, &entries, &image, time_us, decider, image_api);
         }
         ensure_keys(keys)?;
         let authority_public = std::fs::read(keys.join("authority.pub"))?;
@@ -258,6 +264,63 @@ impl Run {
             ("receipts.jsonl", receipts),
             ("authority.pub", authority_public),
             ("instance.pub", std::fs::read(keys.join("instance.pub"))?),
+        ];
+        for (name, data) in &files {
+            write_durable(&self.dir.join(name), data)?;
+        }
+        write_durable(&self.dir.join("receipts.roots.jsonl"), &line_of(&statement)?)?;
+        fsync_directory(&self.dir)?;
+        manifest.as_object().cloned().ok_or_else(|| error("the manifest is an object"))
+    }
+}
+
+/// The files a run of a home that follows a stream holds (`core_evidence.STREAM_FILES`): its trust anchor in place of
+/// an authority key.
+pub const STREAM_FILES: [&str; 7] = ["run.json", "cases.jsonl", "images.jsonl", "receipts.jsonl", "receipts.roots.jsonl", "anchor.json", "instance.pub"];
+const RELEASE_IMAGE_FORMAT: &str = "prismpath.core-image-release/1";
+const INSTALL_IMAGE_FORMAT: &str = "prismpath.core-image-install/1";
+
+impl Run {
+    /// SI10: seal a run of a home that follows a stream, which holds no authority key. The root statement is signed by
+    /// the home's instance key, and the image attestation is the sealed `policy.core` envelope of the release whose body
+    /// is the run's image, read from the home's PEP store, or for a floor answered run the action floor's install
+    /// statement. A run whose image no envelope there holds stays open, since nothing the anchor signed can attest it.
+    /// The witness is never asked (DIVERGENCES.md).
+    fn seal_stream(&self, home: &Path, entries: &[Map<String, Value>], image: &[u8], time_us: Option<i64>, decider: &str, image_api: &dyn CoreImage) -> Result<Map<String, Value>, RunError> {
+        let (sealed, install) = match crate::agent::follower::sealed_policy_core(home, image) {
+            Some(sealed) => (sealed, false),
+            None => match crate::agent::follower::sealed_floor(home, image) {
+                Some(sealed) => (sealed, true),
+                None => {
+                    return Err(error(format!("session {}: no release the home holds names this run's image, so the run stays open", self.session)));
+                }
+            },
+        };
+        let instance = FileKey::load(home.join("instance.key")).map_err(key_failure)?;
+        let anchor = std::fs::read(home.join("dist").join("anchor.json"))?;
+        let receipts = journal_receipt_bytes(entries)?;
+        let readings: Vec<Vec<u8>> = entries.iter().map(|entry| entry["reading"].as_str().and_then(crate::pyval::from_hex).unwrap_or_default()).collect();
+        let cases = line_of(&json!({"case": self.session, "image": hex::encode(image), "flow": image_api.flow_of(image),
+            "readings": readings.iter().map(hex::encode).collect::<Vec<_>>()}))?;
+        let images = line_of(&json!({"format": if install { INSTALL_IMAGE_FORMAT } else { RELEASE_IMAGE_FORMAT }, "case": self.session,
+            "image_sha256": sha256_hex(image), "sealed": hex::encode(&sealed)}))?;
+        let leaves: Vec<String> = complete_lines(&receipts).into_iter().map(sha256_hex).collect();
+        let mut manifest = json!({"format": RUN_FORMAT, "decider": decider, "cases": 1, "receipts": leaves.len(), "excluded": [],
+            "cases_sha256": sha256_hex(&cases), "images_sha256": sha256_hex(&images), "authority_key_id": sha256_hex(&anchor),
+            "instance_key_id": instance.key_id(), "journal_sha256": self.journal_sha256()?});
+        manifest.as_object_mut().ok_or_else(|| error("the manifest is an object"))?.extend(seal_members(&self.dir));
+        let manifest_bytes = dumps(&manifest)?;
+        let root = merkle_root(&leaves).map_err(error)?;
+        let statement = make_root_statement(&instance, &root, leaves.len(), &manifest_bytes, time_us.unwrap_or_else(now_us))?;
+        let mut run_json = manifest_bytes;
+        run_json.push(b'\n');
+        let files: [(&str, Vec<u8>); 6] = [
+            ("run.json", run_json),
+            ("cases.jsonl", cases),
+            ("images.jsonl", images),
+            ("receipts.jsonl", receipts),
+            ("anchor.json", anchor),
+            ("instance.pub", std::fs::read(home.join("instance.pub"))?),
         ];
         for (name, data) in &files {
             write_durable(&self.dir.join(name), data)?;

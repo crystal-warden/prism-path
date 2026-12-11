@@ -18,6 +18,7 @@
 //! the machine, not by this table.
 
 pub mod envelope;
+pub mod artifact_checks;
 pub mod floor;
 pub mod install;
 pub mod pep;
@@ -25,6 +26,9 @@ pub mod state_record;
 pub mod statement;
 pub mod trust;
 pub mod verify;
+pub mod widen;
+
+pub use artifact_checks::{check_policy_core, check_policy_ppt, check_policy_spiral, DomainFn, DomainOf, IMAGE_SHA_MISMATCH, OUT_OF_DOMAIN};
 
 use self::envelope::Envelope;
 use self::verify::PepView;
@@ -599,7 +603,7 @@ impl ArtifactKind {
             },
             InstallChange => Artifact { check: Some(install::check_install_change), role: INSTALL, ..PLAIN },
             OperatorAnswer => Artifact { role: OPERATOR, ..PLAIN },
-            PolicyCore => Artifact { meta: |doc| codec::from_doc(doc).map(Meta::PolicyCore), ..PLAIN },
+            PolicyCore => Artifact { meta: |doc| codec::from_doc(doc).map(Meta::PolicyCore), check: Some(check_policy_core), ..PLAIN },
             EgressHosts | GatewayRoutes | IdentityBundle | IdentityMap => {
                 Artifact { meta: |doc| codec::from_doc(doc).map(Meta::SealedSide), ..PLAIN }
             }
@@ -860,47 +864,6 @@ impl Meta {
 }
 
 // ------------------------------------------------------------------ the artifact checks (V11)
-
-fn first_cause(reasons: &[String]) -> Option<String> {
-    reasons.first().map(|reason| crate::reason_name(reason).to_string())
-}
-
-/// `policy.ppt` on a target that reads `meta` (V11): `validate_image`, the signed counts, the recomputed
-/// WCET, the packing profile, and the qualification envelope gate the PEP holds, each with its existing
-/// cause. The members' forms were read at V4 (E11), so no check here meets another form.
-pub fn check_policy_ppt(envelope: &Envelope, body: &[u8], pep: &PepView) -> Option<String> {
-    let Meta::PolicyPpt(ppt) = envelope.form().artifact_form() else {
-        return Some(BAD_FORMAT.to_string());
-    };
-    let meta = serde_json::to_value(ppt).expect("a policy.ppt meta is a JSON object");
-    let (ok, reasons) = crate::validate_image(body, None);
-    if !ok {
-        return first_cause(&reasons);
-    }
-    if let Some(cause) = first_cause(&crate::check_counts(&meta, body)) {
-        return Some(cause);
-    }
-    if ppt.packing.as_ref().is_some_and(|packing| packing.profile.as_str() != "spiral") {
-        return Some("packing:unknown-profile".to_string());
-    }
-    let Some(qualification) = &pep.qualification else {
-        return Some("envelope:missing".to_string());
-    };
-    let signed = serde_json::json!({"envelope_id": meta["qualification"], "fields": meta["fields"]});
-    let (ok, reasons) = crate::check_envelope(&signed, body, qualification);
-    if ok {
-        None
-    } else {
-        first_cause(&reasons)
-    }
-}
-
-/// `policy.spiral` has no check of its own when it is verified. Its SHA-256 is held against the
-/// `sidecar_sha256` of the staged `policy.ppt` envelope's `meta.packing` when the release commits (C2),
-/// with `spiral:sidecar-missing` and `spiral:sidecar-hash-mismatch`, by the host.
-pub fn check_policy_spiral(_envelope: &Envelope, _body: &[u8], _pep: &PepView) -> Option<String> {
-    None
-}
 
 /// Section 10: a revocation list. `envelopes`, `keys` and `policies` are sorted hash lists without
 /// repeats, and `floors` maps a stream name to a `seq`.

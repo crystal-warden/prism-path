@@ -74,11 +74,11 @@ fn is_hex(value: Option<&Value>, size: usize) -> bool {
         .is_some_and(|text| text.len() == 2 * size && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
 }
 
-/// `witness.valid_run_name`: Python's `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, whose `$` also matches before one
-/// final line feed, so a name with a line feed after it is valid there and here.
+/// `witness.valid_run_name`: Python's full match of `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`, so a name with a line feed
+/// after it is refused there and here.
 fn valid_run_name(value: &Value) -> bool {
     let Some(name) = value.as_str() else { return false };
-    let body = name.strip_suffix('\n').unwrap_or(name);
+    let body = name;
     let mut characters = body.chars();
     let first_ok = characters.next().is_some_and(|first| first.is_ascii_alphanumeric());
     first_ok
@@ -511,11 +511,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_run_name_is_the_pattern_python_has_with_its_line_feed_quirk() {
-        for good in ["run-a", "a", "A.b_c-d", "run-a\n"] {
+    fn a_run_name_is_the_pattern_python_has_and_no_trailing_line_feed() {
+        for good in ["run-a", "a", "A.b_c-d"] {
             assert!(valid_run_name(&json!(good)), "{good:?}");
         }
-        for bad in ["", ".", "..", "-a", "../up", "a b", "run-a\n\n", "é"] {
+        for bad in ["", ".", "..", "-a", "../up", "a b", "run-a\n", "run-a\n\n", "é"] {
             assert!(!valid_run_name(&json!(bad)), "{bad:?}");
         }
         assert!(valid_run_name(&json!("a".repeat(128))) && !valid_run_name(&json!("a".repeat(129))));
