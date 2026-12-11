@@ -160,6 +160,9 @@ class Builder:
 
     def constant(self, name, value):
         kind = self.kind[name]
+        if self.rng.random() < 0.04:
+            # a constant of another kind than the field's: the core refuses the image, but the walk still reads it
+            return self.rng.choice([["num", 3], ["str", "x"], ["bool", True], ["none"], ["num", "1.5"], ["list", ["str", "a"]]])
         if kind == "bool":
             return ["bool", bool(value)]
         if kind == "int" or kind == "fixed":
@@ -313,12 +316,20 @@ def image_case(rng, domain_name, domain, number):
     else:
         entry["build"] = {"result": kind, "detail": detail}
     doc = canon2.loads(image)
-    entry["outside_domain"] = kernel_domain.outside_domain(doc, domain)
+    entry["outside_domain"] = _outside(doc, domain)
     entry["reading_outside"] = []
     for _ in range(3):
         reading = builder.reading(document)
         entry["reading_outside"].append({"reading": reading, "result": kernel_domain.reading_outside_domain(doc["fields"], reading, domain)})
     return entry, doc
+
+
+def _outside(doc, domain):
+    """The sentence of `outside_domain`, None, or {"crash"} where the reference raises (a list as a constant)."""
+    try:
+        return kernel_domain.outside_domain(doc, domain)
+    except Exception as error:  # noqa: BLE001 - the reference raises where a port refuses (DIVERGENCES.md)
+        return {"crash": type(error).__name__}
 
 
 def _walk(docs, domain, boundary):
@@ -422,7 +433,7 @@ def build():
                 kind, _detail = _build(image, named[name])
                 cases.append({"id": number, "domain": name, "image": image.hex(), "walks": [],
                               "build": {"result": "accepted" if kind == "ok" else kind}, "readings": [],
-                              "outside_domain": kernel_domain.outside_domain(doc, named[name]), "reading_outside": []})
+                              "outside_domain": _outside(doc, named[name]), "reading_outside": []})
                 image_numbers.append(number)
             walks.append({"images": image_numbers, "domain": name, "boundary_ints": False, "result": _walk(pair, named[name], False)})
     for case in cases:
