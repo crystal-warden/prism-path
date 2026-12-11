@@ -448,6 +448,18 @@ def root_statement_cases(state_dir: Path) -> list:
                                                             intoto.ROOT_STATEMENT_PREDICATE_TYPE), OTHER_INSTANCE)
                           for envelope in envelopes]
     torn = text + text.splitlines()[0][:40]
+
+    def wrapped(statement, subject=None, signer=INSTANCE):
+        """An envelope of `statement` as `export_root_statements` makes one, with the subject changed if asked."""
+        named = [{"name": f"{statement['log']}/{statement['seq']}", "digest": {"sha256": rs.statement_hash(statement)}}]
+        return envelope_of({"_type": intoto.STATEMENT_TYPE, "subject": subject or named,
+                            "predicateType": intoto.ROOT_STATEMENT_PREDICATE_TYPE, "predicate": statement}, signer)
+
+    mangled = dict(statements[1], sig=flip(statements[1]["sig"]))
+    mangled_text = text.replace(statements[1]["sig"], mangled["sig"])
+    other_subject = [{"name": "audit-log/9", "digest": {"sha256": rs.statement_hash(statements[1])}}]
+    other_digest = [{"name": "audit-log/1", "digest": {"sha256": rs.statement_hash(statements[0])}}]
+    two_subjects = other_subject + other_digest
     cases = [
         ("every envelope matches", text, envelopes, []),
         ("pinned to the signing key", text, envelopes, pins(INSTANCE)),
@@ -464,6 +476,15 @@ def root_statement_cases(state_dir: Path) -> list:
         ("a statements file that is empty", "", envelopes, []),
         ("a statement whose signature changed", text.replace(statements[1]["sig"], flip(statements[1]["sig"])),
          envelopes, []),
+        ("an envelope that wraps the statement whose signature changed", mangled_text,
+         [envelopes[0], wrapped(mangled), envelopes[2]], []),
+        ("an envelope whose subject names another statement", text,
+         [envelopes[0], wrapped(statements[1], other_subject), envelopes[2]], []),
+        ("an envelope whose subject holds another hash", text,
+         [envelopes[0], wrapped(statements[1], other_digest), envelopes[2]], []),
+        ("an envelope with two subjects", text, [envelopes[0], wrapped(statements[1], two_subjects), envelopes[2]], []),
+        ("an envelope signed by another key over the right statement", text,
+         [envelopes[0], wrapped(statements[1], signer=OTHER_INSTANCE), envelopes[2]], []),
     ]
     out = []
     for name, statements_text, given, pinned in cases:
