@@ -523,6 +523,7 @@
       "portable/gen_distribution_corpus.py",
       "portable/gen_durable_fixtures.py",
       "portable/gen_field_definitions.py",
+      "portable/gen_hook_io_fixtures.py",
       "portable/gen_host_trace_fixtures.py",
       "portable/gen_hotswap_fixtures.py",
       "portable/gen_install_larger_fixtures.py",

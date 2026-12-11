@@ -126,6 +126,10 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "js": [("node", "run_vectors.mjs", "prismpath/portable/run_vectors.mjs")],
         "go": [("go", "prismpath-go/conformance_test.go")],
         "hw": [("make", "prismpath-hw/run_vectors.py")]},
+    "portable/hook_io": {
+        "py": [pytest("prismpath/tests/test_hook_io_corpus.py")],
+        "rs": [("none", "the Rust agent enforcement point does not exist yet: this corpus is the target it will be held to")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/host_trace": {
         "py": [pytest("prismpath/tests/test_host_trace_corpus.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_host_trace", "prismpath-hotswap-rs/tests/test_host_trace.rs")],
