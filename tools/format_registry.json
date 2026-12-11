@@ -1148,6 +1148,16 @@
     "prismpath-hotswap-rs/tests/fixtures/run_store.json",
     "prismpath/portable/conformance/run_store.json"
    ]
+  },
+  {
+   "name": "prismpath.agent-proxies-corpus",
+   "version": 1,
+   "owner": "prismpath/portable/gen_agent_proxies_fixtures.py",
+   "readers": [],
+   "held_by": [
+    "prismpath-hotswap-rs/tests/fixtures/agent_proxies.json",
+    "prismpath/portable/conformance/agent_proxies.json"
+   ]
   }
  ]
 }

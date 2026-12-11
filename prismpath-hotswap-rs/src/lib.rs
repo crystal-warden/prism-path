@@ -25,6 +25,11 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+#[cfg(target_os = "linux")]
+pub mod agent_egress;
+#[cfg(target_os = "linux")]
+pub mod agent_mcp;
+pub mod agent_policy;
 pub mod audit_log;
 pub mod core_image;
 pub mod dist;

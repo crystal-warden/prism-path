@@ -67,6 +67,12 @@ NONE_HW = ("none", "the C target certifies the declared subset of the predicate 
 NONE_REPRO = ("none", "recorded Python bytes are the reference: the Rust test reads this corpus, Python writes it")
 
 CONSUMERS: dict[str, dict[str, list[tuple]]] = {
+    "portable/agent_proxies": {
+        "py": [pytest("prismpath/tests/test_agent_proxies_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_agent_proxies", "prismpath-hotswap-rs/tests/test_agent_proxies.rs"),
+               cargo("prismpath-hotswap-rs", "test_agent_proxies_cross_language",
+                     "prismpath-hotswap-rs/tests/test_agent_proxies_cross_language.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/canon2": {
         "py": [pytest("prismpath/tests/test_canon2.py")],
         "rs": [cargo("prismpath-rs", "test_canon2", "prismpath-rs/tests/test_canon2.rs")],
