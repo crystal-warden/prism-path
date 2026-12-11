@@ -139,3 +139,14 @@ are the real engine and should be attempted only once 1 to 3 are green.
 `evaluate_condition` collapses errors with `unwrap_or(false)`; correct at run time (a rejected edge is
 non-matching, never a crash) but it hides the distinction the corpus checks. No evaluator logic was
 changed; the crate's behaviour is reported as-is.
+
+## The guard onion (feature `guard`)
+
+The guard is not part of the portable kernel. `src/guard` is a second implementation of `prismpath/safety/guard.py`,
+`guard_semantic.py` and `guard_ledger.py`, a module of its own behind the `guard` feature, held to the frozen corpora:
+`safety.json` (the floor's verdict, rule, policy and citation on every case), and `guard.json` (the folding and its hash,
+the leftmost match of 274 policy pattern cases, what parsing a document yields and refuses, the benign and bypass corpora
+under the shipped floor, the semantic layer under a scripted embedder, and the bytes and Merkle root of the verdict
+ledger). `tests/test_guard_safety.rs`, `tests/test_guard_conformance.rs` and `tests/test_guard_pattern.rs` replay them,
+and `prismpath/tests/test_guard_rust_parity.py` has each runtime read the ledger the other wrote. Where Rust answers
+differently on purpose, DIVERGENCES.md says so.

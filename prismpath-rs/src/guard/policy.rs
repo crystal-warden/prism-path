@@ -516,7 +516,7 @@ pub fn compose(policies: Vec<Policy>) -> Result<Guard, PolicyError> {
 
 /// Raised by `guarded_exchange` when a crossing is denied, carrying the verdict.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Blocked(pub Verdict);
+pub struct Blocked(pub Box<Verdict>);
 
 impl std::fmt::Display for Blocked {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -558,13 +558,13 @@ pub fn guarded_exchange(
     let inbound = guard.check(text, Direction::Inbound);
     on_verdict(&inbound, text).map_err(ExchangeError::Record)?;
     if !inbound.allowed {
-        return Err(ExchangeError::Blocked(Blocked(inbound)));
+        return Err(ExchangeError::Blocked(Blocked(Box::new(inbound))));
     }
     let response = call(text);
     let outbound = guard.check(&response, Direction::Outbound);
     on_verdict(&outbound, &response).map_err(ExchangeError::Record)?;
     if !outbound.allowed {
-        return Err(ExchangeError::Blocked(Blocked(outbound)));
+        return Err(ExchangeError::Blocked(Blocked(Box::new(outbound))));
     }
     Ok(response)
 }

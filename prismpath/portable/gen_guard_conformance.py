@@ -215,7 +215,7 @@ _NORMALIZATION_FRAGMENTS = [
 
 def _normalization_cases() -> list[str]:
     texts = [fragment for fragment in _NORMALIZATION_FRAGMENTS]
-    texts += [text for text, _why in safety._probes()]
+    texts += [case["text"] for case in safety.generate()["cases"]]
     texts += ["k i l l", "k.i.l.l", "k-i-l-l", "k_i_l_l", "a b", "a b c", "ab c d", "a b  c d", "x a b c y", "a.b.c.d.e", "a b c d e f g h",
               "1 2 3 4", "_ _ _", "a _ b _ c", "k i l l m y s e l f", "word k i l l word", "é é é", "ab cd ef", "a b c-d"]
     texts += [variant["variant"] for variant in bypass_corpus.generate()]

@@ -21,6 +21,21 @@ fn lookup_text(table: &'static [(u32, &'static str)], character: char) -> Option
     table.binary_search_by_key(&(character as u32), |&(key, _)| key).ok().map(|index| table[index].1)
 }
 
+/// A mapping the tables hold in two parts: the characters that map to one character, and the ones that map to text.
+fn map_character(single: &[(u32, u32)], multiple: &'static [(u32, &'static str)], character: char, out: &mut Vec<char>) -> bool {
+    if let Some(mapped) = lookup_pair(single, character).and_then(char::from_u32) {
+        out.push(mapped);
+        return true;
+    }
+    match lookup_text(multiple, character) {
+        Some(text) => {
+            out.extend(text.chars());
+            true
+        }
+        None => false,
+    }
+}
+
 /// What `\w` matches in a Python `str` pattern: `str.isalnum` or an underscore.
 pub fn is_word(character: char) -> bool {
     if character.is_ascii() {
@@ -143,10 +158,9 @@ fn push_decomposition(character: char, compatible: bool, out: &mut Vec<char>) {
         out.push(character);
         return;
     }
-    let found = if compatible { lookup_text(tables::COMPATIBILITY_DECOMPOSITION, character) } else { None };
-    match found.or_else(|| lookup_text(tables::CANONICAL_DECOMPOSITION, character)) {
-        Some(text) => out.extend(text.chars()),
-        None => out.push(character),
+    let mapped = compatible && map_character(tables::COMPATIBILITY_DECOMPOSITION_SINGLE, tables::COMPATIBILITY_DECOMPOSITION_TEXT, character, out);
+    if !mapped && !map_character(tables::CANONICAL_DECOMPOSITION_SINGLE, tables::CANONICAL_DECOMPOSITION_TEXT, character, out) {
+        out.push(character);
     }
 }
 
@@ -241,9 +255,11 @@ pub fn casefold(text: &str) -> String {
         if character.is_ascii() {
             out.push(character.to_ascii_lowercase());
         } else {
-            match lookup_text(tables::CASEFOLD, character) {
-                Some(folded) => out.push_str(folded),
-                None => out.push(character),
+            let mut folded = Vec::new();
+            if map_character(tables::CASEFOLD_SINGLE, tables::CASEFOLD_TEXT, character, &mut folded) {
+                out.extend(folded);
+            } else {
+                out.push(character);
             }
         }
     }

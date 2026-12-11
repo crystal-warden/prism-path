@@ -273,7 +273,7 @@ fn the_audit_trail_is_the_bytes_python_froze() {
     let frozen = &corpus["ledger"];
     let guard = floor_guard();
     let secret = hex::decode(text(&frozen["secret_hex"])).unwrap();
-    let recorder = VerdictRecorder::new(&guard, Some(secret), text(&frozen["actor"]), Some(text(&frozen["gate_id"])).map(str::to_string));
+    let recorder = VerdictRecorder::new(&guard, Some(secret), text(&frozen["actor"]), Some(text(&frozen["gate_id"]).to_string()));
     let clock = SteppingClock::new(frozen["start_us"].as_i64().unwrap(), frozen["step_us"].as_i64().unwrap());
     let mut ledger = AuditLedger::in_memory(Box::new(clock));
     for crossing in frozen["crossings"].as_array().unwrap() {

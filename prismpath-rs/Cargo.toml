@@ -29,3 +29,7 @@ serde_json = { version = "1.0", features = ["arbitrary_precision", "float_roundt
 sha2 = { version = "0.10", optional = true }
 hmac = { version = "0.12", optional = true }
 hex = { version = "0.4", optional = true }
+
+[[example]]
+name = "guard_ledger_diff"
+required-features = ["guard"]
