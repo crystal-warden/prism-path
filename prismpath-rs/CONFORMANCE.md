@@ -47,12 +47,12 @@ integral floats must serialize as integers or the spawn fixture fails on notatio
 ## Scope boundary
 
 Kernel conformance ≠ the guard. `safety.json` in the corpus dir belongs to the P0 **guard**
-(`guard.py` / Journeyman's `guard.ts`); an **optional** content floor, not a kernel feature. By design
-this crate implements **no content guard**: content safety is delegated to the model or an opt-in
-guardrail, while PrismPath owns provable routing and (where it runs code) governed execution (the
-code-node sandbox). Do not let "the Rust kernel is conformant" drift
-into a claim about content safety; a conformant kernel is not a content-guarded one. See
-`docs/design/spec-guard-onion.md` §1.5.
+(`guard.py` / Journeyman's `guard.ts`), an **optional** content floor and not a kernel feature. This crate
+carries a port of that guard in `src/guard`, behind the `guard` cargo feature (on by default, and a kernel
+build drops it with `default-features = false`). It is held to Python by `safety.json` and `guard.json`
+in `tests/test_guard_conformance.rs`. The kernel verdict above does not depend on it. Do not let "the Rust
+kernel is conformant" drift into a claim about content safety. A conformant kernel is not a content guarded
+one. See `docs/design/spec-guard-onion.md` §1.5.
 
 ---
 

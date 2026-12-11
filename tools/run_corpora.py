@@ -192,7 +192,11 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "hw": [NONE_HW]},
     "portable/safety": {
         "py": [pytest("prismpath/tests/test_safety_vectors.py")],
-        "rs": [("none", "the content guard is outside the kernel by design (prismpath-rs/CONFORMANCE.md, scope boundary)")],
+        "rs": [cargo("prismpath-rs", "test_guard_conformance", "prismpath-rs/tests/test_guard_conformance.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/guard": {
+        "py": [pytest("prismpath/tests/test_guard_rust_parity.py")],
+        "rs": [cargo("prismpath-rs", "test_guard_conformance", "prismpath-rs/tests/test_guard_conformance.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "telemetry/boundary": {
         "py": [pytest("prismpath/telemetry/tests/test_boundary_parity.py")],
