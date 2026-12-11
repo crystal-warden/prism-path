@@ -699,6 +699,9 @@ fn floor_reading(input: &Value, home: &Path, options: &Options, image: Option<&[
 pub enum Step {
     /// The floor answered: the hook's answer, which is the floor's.
     Answered(String),
+    /// The call would run in the per call sandbox, which this program cannot build from the release and the floor
+    /// together: the hook refuses it with the sandbox cause, and the string says why.
+    Sandbox(String),
     /// The floor did not answer, so the release decides, and the notice names an unable rule when there is one.
     Release(Option<Notice>),
 }
@@ -735,16 +738,20 @@ fn as_decision(decision: &CoreDecision) -> crate::governor::Decision {
     crate::governor::Decision { kind: decision.kind.name().to_string(), cause: decision.cause.clone(), cause_code: decision.cause_code, verdict: verdict_value(&decision.verdict) }
 }
 
+/// Why a shell command of a home that follows a stream is refused where the per call sandbox would confine it.
+pub const SANDBOX_REASON: &str = "the per call sandbox of a home that follows a stream is built from the release and the action floor together, which the Rust hook cannot build; decide with the Python hook";
+
+/// Whether an answer of allow, or a question the person approves, would run the shell command in the per call sandbox.
+pub fn runs_in_sandbox(data: &Map<String, Value>, decision: &CoreDecision, options: &Options) -> bool {
+    let has_command = data.get("tool_input").and_then(Value::as_object).is_some_and(|input| input.get("command").is_some_and(Value::is_string));
+    let runs = decision.kind == DecisionKind::Allow || (decision.kind == DecisionKind::Escalate && has_command);
+    runs && data.get("tool_name").and_then(Value::as_str) == Some("Bash") && options.sandbox == SandboxMode::Platform && cfg!(target_os = "linux")
+}
+
 /// `_floor_hook`: ask the home's action floor first in every state. When the floor answers, its decision is the
 /// answer, written as a receipt of the floor's own run. When it is unable or silent the release still decides, and the
 /// notice names only the purpose and the reason.
 pub fn floor_hook(home: &Path, data: &Map<String, Value>, session: &str, options: &Options, now: i64) -> Result<Step, FloorFailure> {
-    let shell = data.get("tool_name").and_then(Value::as_str) == Some("Bash");
-    if shell && options.sandbox == SandboxMode::Platform && cfg!(target_os = "linux") {
-        // the sandbox of the floor's answer (a profile of the release and the floor together) is built by the Python hook, so the release
-        // decides this call and sandboxes it by the release alone; the floor is not asked, so no receipt of its says otherwise
-        return Ok(Step::Release(None));
-    }
     let in_force = follower::load_distributed(home, now).ok().map(|(policy, _committed)| policy);
     let input = Value::Object(data.clone());
     let reading = floor_reading(&input, home, options, in_force.as_ref().map(|policy| policy.image.as_slice()), in_force.is_some())?;
@@ -767,6 +774,9 @@ pub fn floor_hook(home: &Path, data: &Map<String, Value>, session: &str, options
             cause_code: code,
             verdict: Verdict::refuse(&asked.cause, None, None),
         };
+    }
+    if runs_in_sandbox(data, &decision, options) {
+        return Ok(Step::Sandbox(SANDBOX_REASON.to_string()));
     }
     if asked.cause == RATE {
         let receipt = format!("floor receipt {}", asked.receipt_sha256);

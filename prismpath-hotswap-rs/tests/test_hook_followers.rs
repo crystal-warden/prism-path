@@ -106,7 +106,7 @@ fn every_home_that_follows_a_stream_answers_as_python_did() {
 fn the_corpus_holds_the_homes_the_proof_counts() {
     let corpus = corpus();
     let homes = corpus["follower_homes"].as_array().unwrap();
-    assert_eq!(homes.len(), 28, "the homes the generator makes");
+    assert_eq!(homes.len(), 30, "the homes the generator makes");
     let answers = |home: &Value, word: &str| home["results"].as_array().unwrap().iter().filter(|step| step["stdout"].as_str().unwrap().contains(word)).count();
     let floor_runs: usize = homes.iter().map(|home| home["results"].as_array().unwrap().iter().filter(|step| !step["floor_journal"].as_array().unwrap().is_empty()).count()).sum();
     assert!(floor_runs >= 20, "{floor_runs} steps were answered by the floor and receipted in its run");
@@ -182,4 +182,42 @@ fn python_verifies_a_floor_log_that_spent_its_rate_and_asked_the_person() {
 #[test]
 fn python_verifies_a_floor_log_that_escalated_and_kept_an_open_escalation() {
     python_verifies("floor-escalates");
+}
+
+/// The hook on Linux with the per call sandbox supported and a runner named, which is how a shell command is rewritten.
+#[cfg(target_os = "linux")]
+fn shell_command_in(name: &str, step: usize) -> String {
+    use prismpath_hotswap_rs::agent::hook::{hook, SandboxMode};
+    use prismpath_hotswap_rs::agent::rewrite::Runner;
+    let corpus = corpus();
+    let home = corpus["follower_homes"].as_array().unwrap().iter().find(|home| home["name"] == name).unwrap();
+    let mut arena = Arena::new(&corpus);
+    let base = std::fs::canonicalize(&*arena.root).unwrap();
+    let home_dir = base.join(format!("home-{name}"));
+    build_follower_home(&agent_dir_of(&home_dir), home);
+    arena.homes.insert(name.to_string(), home_dir);
+    arena.now = home["clock"].as_i64();
+    let mut options = arena.options_deciding(name, &Value::Object(Default::default()), None, "rust");
+    options.sandbox = SandboxMode::Platform;
+    options.runner = Some(Runner { python: "/usr/bin/python3".to_string(), script: "/nowhere/sandbox_exec.py".to_string() });
+    hook(&arena.stdin_bytes(&home["inputs"][step], name), &options)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_shell_command_a_floor_escalates_is_never_run_in_the_release_sandbox_alone() {
+    // Python asks (cause 132) and runs the approved command in a sandbox built from the release and the floor together;
+    // this program cannot build that profile, so it refuses with the sandbox cause and rewrites nothing
+    let answer = shell_command_in("floor-escalates-shell", 1);
+    assert!(answer.contains("\"permissionDecision\":\"deny\"") || answer.contains("\"permissionDecision\": \"deny\""), "{answer}");
+    assert!(answer.contains("agent:sandbox-unavailable"), "{answer}");
+    assert!(!answer.contains("updatedInput"), "{answer}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_shell_command_the_release_allows_when_the_floor_is_silent_is_refused_for_the_sandbox() {
+    let answer = shell_command_in("floor-silent-on-shell", 1);
+    assert!(answer.contains("agent:sandbox-unavailable"), "{answer}");
+    assert!(!answer.contains("updatedInput"), "{answer}");
 }

@@ -75,15 +75,20 @@ RELEASE_RULES = ('-> allow: when tool == "read_file" and path_scope == "workspac
                  '-> allow: when tool == "run_command" and command_class == "read_only"',
                  '-> allow: when tool == "write_file" and path_scope == "workspace" and not path_control')
 REFUSE_READS = '-> refuse agent:glob-path: when tool == "read_file"'
+ESCALATE_SHELL = '-> escalate agent:zone-asked: when tool == "run_command" and command_class == "read_only"'
 REFUSE_WRITES = '-> refuse agent:glob-path: when tool == "write_file"'
 
 
-def follower_core(*rules: str) -> bytes:
+# The fields a policy must define for the per call sandbox profile to compile from it (`profile.REQUIRED_FIELDS`).
+SANDBOX_FIELDS = FOLLOWER_FIELDS + ("git_op", "net_dest")
+
+
+def follower_core(*rules: str, fields: Tuple[str, ...] = FOLLOWER_FIELDS) -> bytes:
     from prismpath.tests import _dist
-    return _dist.agent_core(*rules, fields=FOLLOWER_FIELDS)
+    return _dist.agent_core(*rules, fields=fields)
 
 
-def follower_pep(agent_dir: Path):
+def follower_pep(agent_dir: Path, fields: Tuple[str, ...] = FOLLOWER_FIELDS):
     """An agent PEP over the agent home at `agent_dir`: the adapter of a real home, its instance key written beside
     `dist/` as `test_key("I")`."""
     from dataclasses import dataclass, field
@@ -93,7 +98,7 @@ def follower_pep(agent_dir: Path):
 
     @dataclass
     class FollowerPep(_dist.AgentPep):
-        bound_fields: object = field(default_factory=lambda: _dist.fields_of(follower_core(*RELEASE_RULES)))
+        bound_fields: object = field(default_factory=lambda: _dist.fields_of(follower_core(*RELEASE_RULES, fields=fields)))
 
         def adapter(self):
             return dist_kind.AgentHomeAdapter(self.state_dir)
@@ -135,18 +140,18 @@ class FollowerHome:
         self.pep = None
 
     def build(self, *, floor: Tuple[str, ...] = (), release_rules: Tuple[str, ...] = (), seal: Optional[Dict[str, Any]] = None,
-              fallback: bool = False) -> None:
+              fallback: bool = False, fields: Tuple[str, ...] = FOLLOWER_FIELDS) -> None:
         """The PEP of the home provisioned with its ceiling, its action floor, its fallback policy when `fallback`, and a
         committed release of `RELEASE_RULES` after `release_rules`."""
         from prismpath import canon
         from prismpath.tests import _dist
-        image = follower_core(*release_rules, *RELEASE_RULES)
+        image = follower_core(*release_rules, *RELEASE_RULES, fields=fields)
         hosts = canon.canon2_bytes(["floor.example.com"])
         ceiling, _narrow = _dist.agent_bounds(_dist.fields_of(image))
-        self.pep = follower_pep(self.agent_dir)(self.agent_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
+        self.pep = follower_pep(self.agent_dir, fields)(self.agent_dir, install_keys=["N1", "N2", "N3"], install_threshold=2)
         self.pep.send(self.pep.install_set("install.ceiling", ceiling, 1))
         if floor:
-            sent = self.pep.send(self.pep.install_set("install.floor", {"policy.core": follower_core(*floor), "egress.hosts": hosts},
+            sent = self.pep.send(self.pep.install_set("install.floor", {"policy.core": follower_core(*floor, fields=fields), "egress.hosts": hosts},
                                                        1, widens=True, **(seal or {})))
             assert sent[-1].event == "install-widened", sent[-1]
         if fallback:
@@ -345,6 +350,10 @@ def follower_home_definitions(host) -> List[Tuple[str, str, Any, Dict[str, Any]]
         ("floor-escalates", "a floor rule that escalates asks the person, and the open escalation is kept in the rate counts",
          plain(floor=('-> escalate agent:zone-asked: when tool == "write_file" and path_scope == "workspace" and not path_control',),
                release_rules=(REFUSE_WRITES,), seal=answered), {}),
+        ("floor-escalates-shell", "a floor that escalates a shell command asks the person, though the release allows it",
+         plain(floor=(ESCALATE_SHELL,), seal=answered, fields=SANDBOX_FIELDS), {}),
+        ("floor-silent-on-shell", "a floor that answers nothing here leaves a shell command to the release, whose policy can compile a sandbox profile",
+         plain(floor=('-> allow: when tool == "list_dir" and path_scope == "outside"',), fields=SANDBOX_FIELDS), {}),
         ("floor-is-silent", "a floor that answers nothing here leaves the decision to the release",
          plain(floor=('-> allow: when tool == "list_dir" and path_scope == "outside"',), release_rules=(REFUSE_READS,)), {}),
         ("rate-counts-lost", "with no copy of the rate counts every window starts spent, so the call asks the person",

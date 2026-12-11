@@ -337,6 +337,11 @@ fn decide_call(home: &Path, data: &Map<String, Value>, session: &str, policy: Ar
         {
             *sandboxed.borrow_mut() = None;
             if needs_sandbox(data, &evaluation.decision, options) {
+                if follower::follows(home) {
+                    // the profile of a home that follows a stream holds the floor too, which this program cannot build
+                    *refused_for_sandbox.borrow_mut() = Some(floor::SANDBOX_REASON.to_string());
+                    return Err("sandbox".to_string());
+                }
                 match super::rewrite::prepare(data, home, &policy, &evaluation, options.runner.as_ref()) {
                     Ok(prepared) => *sandboxed.borrow_mut() = Some((prepared, evaluation.workspace.clone())),
                     Err(reason) => {
@@ -425,6 +430,7 @@ fn run(raw: &[u8], options: &Options, event: &mut Option<Value>, unable: &mut Op
     if name == "PreToolUse" && follower::follows(&home) && floor::floor_image(&home).is_some() {
         match floor::floor_hook(&home, &data, &session, options, now) {
             Ok(floor::Step::Answered(answer)) => return Ok(answer),
+            Ok(floor::Step::Sandbox(reason)) => return Err(Stop::Sandbox(reason)),
             Ok(floor::Step::Release(notice)) => *unable = notice,
             Err(failure) => {
                 *unable = failure.notice;
