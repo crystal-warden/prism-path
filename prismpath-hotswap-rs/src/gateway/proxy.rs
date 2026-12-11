@@ -420,7 +420,7 @@ fn http_date() -> String {
 }
 
 fn write_answer(stream: &mut TcpStream, answer: &Answer) {
-    let phrase = STATUS_PHRASES.iter().find(|(code, _)| *code == answer.status).map_or("???", |(_, phrase)| phrase);
+    let phrase = STATUS_PHRASES.iter().find(|(code, _)| *code == answer.status).map_or("", |(_, phrase)| phrase);
     let mut head = format!("HTTP/1.1 {} {phrase}\r\nServer: PrismPathGateway \r\nDate: {}\r\n", answer.status, http_date());
     for (name, value) in &answer.headers {
         head.push_str(&format!("{name}: {value}\r\n"));
@@ -757,10 +757,8 @@ impl Gateway {
                     }
                 }
             } else if let Some(length) = named("content-length").first().and_then(|value| value.trim().parse::<usize>().ok()) {
+                // a short answer is what `read(amt)` returns at the end of the stream, not an error
                 reader.by_ref().take(length.min(limit) as u64).read_to_end(&mut data).map_err(io_name)?;
-                if data.len() < length.min(limit) {
-                    return Err("IncompleteRead".into());
-                }
             } else {
                 reader.by_ref().take(limit as u64).read_to_end(&mut data).map_err(io_name)?;
             }

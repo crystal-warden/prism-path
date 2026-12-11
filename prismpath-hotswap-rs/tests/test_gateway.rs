@@ -401,3 +401,233 @@ fn every_compile_check_of_the_corpus_says_what_python_said() {
         assert_eq!(Value::Array(found), case["expect"], "{}", case["name"]);
     }
 }
+
+// ------------------------------------------------------------------ sessions: a scripted client and service through a gateway
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::net::UnixListener;
+
+/// A scripted service: each request that arrives is recorded as the bytes received and answered with the next scripted
+/// answer, then the connection is closed.
+struct Service {
+    seen: Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+    port: Option<u16>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    wake: Box<dyn Fn() + Send>,
+}
+
+fn read_scripted_request(stream: &mut dyn Read) -> Vec<u8> {
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 65536];
+    while !data.windows(4).any(|window| window == b"\r\n\r\n") {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return data,
+            Ok(count) => data.extend_from_slice(&chunk[..count]),
+        }
+    }
+    let split = data.windows(4).position(|window| window == b"\r\n\r\n").unwrap() + 4;
+    let head = String::from_utf8_lossy(&data[..split]).to_string();
+    let length: usize = head
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case("content-length"))
+        .map_or(0, |(_, value)| value.trim().parse().unwrap_or(0));
+    while data.len() < split + length {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(count) => data.extend_from_slice(&chunk[..count]),
+        }
+    }
+    data
+}
+
+impl Service {
+    fn start(answers: Vec<Vec<u8>>, unix_path: Option<&std::path::Path>) -> Service {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let answers = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from(answers)));
+        let serve = {
+            let (seen, stop, answers) = (seen.clone(), stop.clone(), answers.clone());
+            move |mut stream: Box<dyn ReadWrite>| {
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                let request = read_scripted_request(&mut *stream);
+                seen.lock().unwrap().push(request);
+                let answer = answers.lock().unwrap().pop_front().unwrap_or_default();
+                let _ = stream.write_all(&answer);
+            }
+        };
+        match unix_path {
+            Some(path) => {
+                let listener = UnixListener::bind(path).unwrap();
+                std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+                std::thread::spawn(move || {
+                    for stream in listener.incoming().flatten() {
+                        serve(Box::new(stream));
+                    }
+                });
+                Service { seen, port: None, stop, wake: Box::new(|| {}) }
+            }
+            None => {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let port = listener.local_addr().unwrap().port();
+                std::thread::spawn(move || {
+                    for stream in listener.incoming().flatten() {
+                        serve(Box::new(stream));
+                    }
+                });
+                Service { seen, port: Some(port), stop, wake: Box::new(move || drop(TcpStream::connect(("127.0.0.1", port)))) }
+            }
+        }
+    }
+
+    fn close(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        (self.wake)();
+    }
+}
+
+trait ReadWrite: Read + Write {}
+impl<T: Read + Write> ReadWrite for T {}
+
+/// What a client of the corpus sends and reads: the bytes, an optional half close, until the server closes.
+fn talk(port: u16, data: &[u8], half_close: bool) -> Vec<u8> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.write_all(data).unwrap();
+    if half_close {
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+    }
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 65536];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(count) => out.extend_from_slice(&chunk[..count]),
+        }
+    }
+    out
+}
+
+/// The response with its one `Date` header taken out, which is the one thing that differs between two runs.
+fn without_date(response: &[u8]) -> Vec<u8> {
+    let marker = b"\r\nDate: ";
+    let Some(start) = response.windows(marker.len()).position(|window| window == marker) else { return response.to_vec() };
+    let end = start + 2 + response[start + 2..].windows(2).position(|window| window == b"\r\n").unwrap();
+    [&response[..start], &response[end..]].concat()
+}
+
+/// The response with a temporary socket path named in its body written as SOCKET, and its Content-Length set again.
+fn without_path(response: &[u8], path: &str) -> Vec<u8> {
+    if !response.windows(path.len()).any(|window| window == path.as_bytes()) {
+        return response.to_vec();
+    }
+    let split = response.windows(4).position(|window| window == b"\r\n\r\n").unwrap();
+    let (head, body) = (&response[..split], replace_all(&response[split + 4..], path.as_bytes(), b"SOCKET"));
+    let head = String::from_utf8_lossy(head).to_string();
+    let rewritten: Vec<String> = head.split("\r\n").map(|line| if line.starts_with("Content-Length: ") { format!("Content-Length: {}", body.len()) } else { line.to_string() }).collect();
+    [rewritten.join("\r\n").into_bytes(), b"\r\n\r\n".to_vec(), body].concat()
+}
+
+fn replace_all(data: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < data.len() {
+        if data[at..].starts_with(from) {
+            out.extend_from_slice(to);
+            at += from.len();
+        } else {
+            out.push(data[at]);
+            at += 1;
+        }
+    }
+    out
+}
+
+/// A temporary directory that only its owner can write.
+fn private_directory() -> tempfile_dir::Dir {
+    tempfile_dir::Dir::new()
+}
+
+/// The gateway of a session: the policy, the routes, a verifier of the corpus' authority key at the corpus' clock, and
+/// the reader of workload identities when the session names one.
+fn gateway_of(case: &Value, corpus: &Value, home: &std::path::Path, upstream: String) -> Arc<prismpath_hotswap_rs::gateway::proxy::Gateway> {
+    use prismpath_hotswap_rs::gateway::decide::{FixedState, State};
+    use prismpath_hotswap_rs::gateway::identity::{Identity, Setting};
+    use prismpath_hotswap_rs::gateway::proxy::{Gateway, Options};
+    let image = bytes(&case["policy"]);
+    let now = corpus["now"].as_i64().unwrap();
+    let routes = prismpath_hotswap_rs::gateway::kind::read_routes(&bytes(&case["routes"])).unwrap();
+    let verifier = Verifier::local(raw32(text(&corpus["grants"]["authority"])), &prismpath_hotswap_rs::sha256_hex(&image), Some(home.join("grants.revoked")), fixed_clock(now), None);
+    let identity = case.get("identity").map(|held| {
+        let front: Vec<&str> = held["front"].as_array().unwrap().iter().map(text).collect();
+        let setting = Setting::of(Some(text(&held["header"])), &front).unwrap().unwrap();
+        Identity::from_bodies(&bytes(&held["bundle"]), &bytes(&held["map"]), setting, fixed_clock(now)).unwrap()
+    });
+    let options = &case["options"];
+    let mut settings = Options { upstream, home: home.to_path_buf(), session: Some("corpus".into()), decider: "python".into(), ..Options::default() };
+    if let Some(limit) = options["max_response"].as_u64() {
+        settings.max_response = limit as usize;
+    }
+    if let Some(names) = options["forward_headers"].as_array() {
+        settings.forward_headers = names.iter().map(|name| text(name).to_string()).collect();
+    }
+    let state = State { routes, grants: verifier, identity, agents: None };
+    Arc::new(Gateway::new(settings, &image, Box::new(FixedState(Arc::new(state)))).expect("a gateway"))
+}
+
+/// A scripted client and service through the gateway give Python's responses, the bytes the service received and the
+/// run's journal, byte for byte.
+#[test]
+fn every_session_of_the_corpus_gives_the_responses_requests_and_receipts_python_gave() {
+    use prismpath_hotswap_rs::gateway::proxy::serve;
+    let corpus = corpus();
+    for case in corpus["sessions"].as_array().unwrap() {
+        let name = text(&case["name"]);
+        let directory = private_directory();
+        let home = directory.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        let socket_path = directory.path().join("service.sock");
+        let answers: Vec<Vec<u8>> = case["answers"].as_array().unwrap().iter().map(bytes).collect();
+        let service = Service::start(answers, case["unix"].as_bool().unwrap().then_some(socket_path.as_path()));
+        let upstream = match service.port {
+            Some(port) => format!("http://127.0.0.1:{port}"),
+            None => format!("unix:{}", socket_path.display()),
+        };
+        let gateway = gateway_of(case, &corpus, &home, upstream);
+        assert!(gateway.failure.is_none(), "{name}: {:?}", gateway.failure);
+        let server = serve(gateway, TcpListener::bind("127.0.0.1:0").unwrap()).unwrap();
+        for (index, exchange) in case["exchanges"].as_array().unwrap().iter().enumerate() {
+            if exchange["before"] == "unsafe-socket" {
+                std::fs::set_permissions(&socket_path, std::os::unix::fs::PermissionsExt::from_mode(0o666)).unwrap();
+            }
+            let answer = talk(server.address.port(), &bytes(&exchange["raw"]), exchange["half_close"].as_bool().unwrap());
+            let expected = bytes(&exchange["response"]);
+            let found = without_path(&without_date(&answer), &socket_path.display().to_string());
+            assert_eq!(String::from_utf8_lossy(&found), String::from_utf8_lossy(&expected), "{name}, exchange {index}");
+        }
+        server.shutdown();
+        service.close();
+        let marker = service.port.map(|port| format!("127.0.0.1:{port}").into_bytes());
+        let seen: Vec<String> = service
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| hex::encode(marker.as_ref().map_or(request.clone(), |marker| replace_all(request, marker, b"UPSTREAM"))))
+            .collect();
+        let expected_seen: Vec<String> = case["upstream_saw"].as_array().unwrap().iter().map(|item| text(item).to_string()).collect();
+        for (index, (found, expected)) in seen.iter().zip(&expected_seen).enumerate() {
+            assert_eq!(String::from_utf8_lossy(&hex::decode(found).unwrap()), String::from_utf8_lossy(&hex::decode(expected).unwrap()), "{name}, request {index} the service saw");
+        }
+        assert_eq!(seen.len(), expected_seen.len(), "{name}: requests the service saw");
+        let run = home.join("runs").join("corpus");
+        let journal = std::fs::read(run.join("journal.jsonl")).unwrap_or_default();
+        assert_eq!(String::from_utf8_lossy(&journal), String::from_utf8_lossy(&bytes(&case["journal"])), "{name}: the journal");
+        let prefix = std::fs::read(run.join("journal.prefix")).unwrap_or_default();
+        assert_eq!(String::from_utf8_lossy(&prefix), String::from_utf8_lossy(&bytes(&case["prefix"])), "{name}: the journal prefix");
+    }
+}
