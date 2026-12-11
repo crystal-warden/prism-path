@@ -33,6 +33,10 @@ def policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
     )
     reading_desc = reading_summary(rec.reading)
 
+    if rec.unreadable_evidence:
+        return ("Unknown", f"The evidence for this call could not be read ({unreadable_sentence(rec)}), so it cannot "
+                           f"be assessed against {rule_desc}.")
+
     if rec.basis == "operator":
         if rec.decision_kind == "allow":
             return (
@@ -98,6 +102,11 @@ def policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
     return ("Unknown", f"Decision outcome could not be determined ({cause_desc}); reading: {reading_desc}.")
 
 
+def unreadable_sentence(rec: DecisionRecord) -> str:
+    """What the export could not read of the evidence for `rec`, as one sentence of reasons."""
+    return "; ".join(rec.unreadable_evidence)
+
+
 def _operator_disposition(rec: DecisionRecord) -> Tuple[str, List[Dict[str, Any]], str]:
     """An operator answer's disposition, each saying whether the export checked the kept answer again."""
     checked = gemara_floor_answers.answer_sentence(rec.answer_reverified)
@@ -111,6 +120,40 @@ def _operator_disposition(rec: DecisionRecord) -> Tuple[str, List[Dict[str, Any]
     return "Undetermined", [], "Operator answer outcome is neither allow nor refuse."
 
 
+def _escalation_disposition(rec: DecisionRecord) -> Tuple[str, List[Dict[str, Any]], str]:
+    """The disposition of an escalation no enforcement point held, by what the run recorded after it."""
+    exceptions: List[Dict[str, Any]] = []
+    outcome = rec.owner_outcome
+    if outcome is not None and outcome.get("outcome") in ("ran", "failed"):
+        checked = (
+            "the export checked the outcome line against its receipt and the outcome chain"
+            if rec.verified else "the export did not verify the outcome line"
+        )
+        remarks = (
+            f"Ran after an escalation, outcome reported by the agent side and not verified as owner approval, "
+            f"approval inferred from the outcome event and not recorded (receipt "
+            f"{rec.index}, cause={rec.cause}, outcome={outcome['outcome']}, "
+            f"source={outcome.get('source', 'unknown')}"
+            + (f", tool_use_id={rec.tool_use_id}" if rec.tool_use_id else "")
+            + (f", outcome_sha256={outcome['sha256']}" if outcome.get("sha256") else "")
+            + f"); {checked}, and no record of a person's answer exists"
+        )
+        exceptions.append({"reference-id": "prismpath-outcome-record", "remarks": remarks})
+        return "Tolerated", exceptions, remarks
+    if outcome is not None:
+        return (
+            "Undetermined",
+            [],
+            f"Escalation ({rec.cause}) ended with {outcome.get('outcome')!r}; "
+            "PrismPath cannot distinguish a declined prompt from an approved call that did not run.",
+        )
+    return (
+        "Undetermined",
+        [],
+        f"Escalation ({rec.cause}) has no recorded owner approval or operator answer.",
+    )
+
+
 def choose_disposition(
     rec: DecisionRecord,
     policy_result: str,
@@ -119,6 +162,10 @@ def choose_disposition(
     """Choose the honest Gemara `#Disposition`, any `#ArtifactMapping` exceptions, and rationale."""
     all_results = [policy_result] + [p.result for p in information_point_assessments]
     exceptions: List[Dict[str, Any]] = []
+
+    if rec.unreadable_evidence:
+        return ("Undetermined", [],
+                f"Not assessed, because the evidence for this call could not be read: {unreadable_sentence(rec)}")
 
     if rec.basis == "operator":
         return _operator_disposition(rec)
@@ -160,35 +207,7 @@ def choose_disposition(
         )
 
     if rec.decision_kind == "escalate":
-        outcome = rec.owner_outcome
-        if outcome is not None and outcome.get("outcome") in ("ran", "failed"):
-            checked = (
-                "the export checked the outcome line against its receipt and the outcome chain"
-                if rec.verified else "the export did not verify the outcome line"
-            )
-            remarks = (
-                f"Ran after an escalation, outcome reported by the agent side and not verified as owner approval, "
-                f"approval inferred from the outcome event and not recorded (receipt "
-                f"{rec.index}, cause={rec.cause}, outcome={outcome['outcome']}, "
-                f"source={outcome.get('source', 'unknown')}"
-                + (f", tool_use_id={rec.tool_use_id}" if rec.tool_use_id else "")
-                + (f", outcome_sha256={outcome['sha256']}" if outcome.get("sha256") else "")
-                + f"); {checked}, and no record of a person's answer exists"
-            )
-            exceptions.append({"reference-id": "prismpath-outcome-record", "remarks": remarks})
-            return "Tolerated", exceptions, remarks
-        if outcome is not None:
-            return (
-                "Undetermined",
-                [],
-                f"Escalation ({rec.cause}) ended with {outcome.get('outcome')!r}; "
-                "PrismPath cannot distinguish a declined prompt from an approved call that did not run.",
-            )
-        return (
-            "Undetermined",
-            [],
-            f"Escalation ({rec.cause}) has no recorded owner approval or operator answer.",
-        )
+        return _escalation_disposition(rec)
 
     if rec.decision_kind == "allow":
         if all(r in ("Passed", "Not Applicable") for r in all_results):

@@ -1180,6 +1180,7 @@ prismpath/tests/test_gemara_reads_producers.py
 prismpath/tests/test_gemara_witness_sound.py
 prismpath/tests/test_gemara_policy_terms.py
 prismpath/tests/test_gemara_cites_floor_rule.py
+prismpath/tests/test_gemara_unreadable_evidence.py
 prismpath/tests/test_floor_log_seal.py
 prismpath/tests/test_floor_answer_evidence.py
 prismpath/tests/test_distribution_hatches.py

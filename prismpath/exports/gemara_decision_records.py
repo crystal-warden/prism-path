@@ -9,7 +9,7 @@ checked about it.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 from prismpath.distribution import floor
 from prismpath.kernel import canon2, causes, decision as kernel_decision
@@ -75,6 +75,10 @@ class DecisionRecord:
     # whether the seal covers them through the journal's hash (None when the export did not check)
     marks: Optional[Dict[str, Any]] = None
     marks_covered: Optional[bool] = None
+    # what the export could not read of the evidence this record was decided on (the reading, the policy image, the
+    # run's clock), each as a sentence. A record that has any is never Clear, its assessment reads Unknown and its
+    # disposition Undetermined, and each sentence is in the message. An export of a verified run refuses instead.
+    unreadable_evidence: Tuple[str, ...] = ()
 
 
 def _decision_from_core_receipt(receipt: Mapping[str, Any]) -> Tuple[str, Optional[str], Optional[str], Optional[int]]:
@@ -112,6 +116,7 @@ def normalize_core_receipt(
     verified: bool = False,
     image_attested: bool = False,
     marks_covered: Optional[bool] = None,
+    unreadable_evidence: Sequence[str] = (),
 ) -> DecisionRecord:
     canonical = canon2.dumps(dict(receipt))
     kind, target, cause_name, cause_code = _decision_from_core_receipt(receipt)
@@ -163,6 +168,7 @@ def normalize_core_receipt(
         broker=dict(ex["broker"]) if isinstance(ex.get("broker"), Mapping) else None,
         marks=gemara_journal_marks.enforcement_marks(ex),
         marks_covered=marks_covered,
+        unreadable_evidence=tuple(unreadable_evidence),
     )
 
 
