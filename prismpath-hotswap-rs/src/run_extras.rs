@@ -31,7 +31,7 @@ pub const EXTRA_KEYS: [&str; 13] = [
 
 type ValueCheck = fn(&Value) -> bool;
 
-fn is_hex(text: &str, size: usize) -> bool {
+pub(crate) fn is_hex(text: &str, size: usize) -> bool {
     text.len() == size && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
@@ -204,6 +204,8 @@ pub struct Extras {
     pub sandbox_profile: Option<String>,
     /// `bwrap` or `landlock`. A line with a profile and no backend was written before the backend was recorded.
     pub sandbox_backend: Option<String>,
+    /// The SHA-256 of the shell command text the runner is told to run, which the runner computes again and reports.
+    pub sandbox_command_sha256: Option<String>,
     /// The id Claude Code gave the call. A value that is not shaped like an id is left off the line.
     pub tool_use_id: Option<String>,
     /// The `grant_id` and `grant_sha256` of the grant a gateway request presented.
@@ -229,6 +231,9 @@ impl Extras {
             sandbox.insert("profile_sha256".to_string(), json!(profile));
             if let Some(backend) = &self.sandbox_backend {
                 sandbox.insert("backend".to_string(), json!(backend));
+            }
+            if let Some(digest) = &self.sandbox_command_sha256 {
+                sandbox.insert("command_sha256".to_string(), json!(digest));
             }
             entry.insert("sandbox".to_string(), Value::Object(sandbox));
         }
@@ -317,9 +322,10 @@ impl Extras {
 
     fn valid_sandbox(sandbox: &Value) -> bool {
         let Some(sandbox) = sandbox.as_object() else { return false };
-        let shape = object_keys_are(sandbox, &["profile_sha256"]) || object_keys_are(sandbox, &["profile_sha256", "backend"]);
+        let shape = sandbox.contains_key("profile_sha256") && sandbox.keys().all(|key| ["profile_sha256", "backend", "command_sha256"].contains(&key.as_str()));
         shape
             && sandbox["profile_sha256"].as_str().is_some_and(|text| is_hex(text, 64))
+            && sandbox.get("command_sha256").is_none_or(|digest| digest.as_str().is_some_and(|text| is_hex(text, 64)))
             && sandbox.get("backend").is_none_or(|backend| matches!(backend.as_str(), Some("bwrap" | "landlock")))
     }
 

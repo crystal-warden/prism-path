@@ -16,6 +16,7 @@ use prismpath_hotswap_rs::core_image::run_port::CoreImageLibrary;
 use prismpath_hotswap_rs::run_seal::CoreImage;
 use prismpath_hotswap_rs::governor::{Decision, ExtrasOf, Governor, GovernorPolicy, PolicyFailure, Proposal, ReceiptJournal, STATE_ATTEMPTS};
 use prismpath_hotswap_rs::run_extras::Extras;
+use prismpath_hotswap_rs::run_outcomes::RunnerAccount;
 use prismpath_hotswap_rs::run_store::{run_dir_name, Run, RunError, RunStore};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, VecDeque};
@@ -122,7 +123,7 @@ impl Harness<'_> {
             "hook" => self.run.outcome_of_hook(&op["tool_use_id"], &text("event"), &op["tool"], op.get("failure").and_then(Value::as_str)).map(option_map),
             "runner" => self
                 .run
-                .outcome_of_runner(op["receipt"].as_i64().unwrap(), &text("image_sha256"), &text("profile_sha256"), op["returncode"].as_i64().unwrap(), op.get("timed_out").and_then(Value::as_bool).unwrap_or(false))
+                .outcome_of_runner(op["receipt"].as_i64().unwrap(), &text("image_sha256"), &text("profile_sha256"), op["returncode"].as_i64().unwrap(), op.get("timed_out").and_then(Value::as_bool).unwrap_or(false), op.get("command_sha256").and_then(Value::as_str).map(|command_sha256| RunnerAccount { tool_use_id: op.get("tool_use_id").and_then(Value::as_str), command_sha256 }))
                 .map(option_map),
             "infer" => self.run.infer_outcomes().map(|added| json!(added)),
             "outcomes" => self.run.outcomes().map(|lines| json!(lines)),

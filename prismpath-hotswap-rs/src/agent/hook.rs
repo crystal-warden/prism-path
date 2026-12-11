@@ -376,6 +376,8 @@ fn decide_call(home: &Path, data: &Map<String, Value>, session: &str, policy: Ar
         if let Some((prepared, _)) = sandboxed.borrow().as_ref() {
             extras.sandbox_profile = Some(prepared.profile_sha256.clone());
             extras.sandbox_backend = Some(super::rewrite::BACKEND.to_string());
+            // the runner computes this digest again from the command it runs and reports it (the second observer)
+            extras.sandbox_command_sha256 = data.get("tool_input").and_then(|input| input.get("command")).and_then(Value::as_str).map(|command| crate::sha256_hex(command.as_bytes()));
             extras.zone_hold = prepared.hold.record();
         }
         Ok(Proposal { reading: evaluation.raw, decision: governor_decision(&evaluation.decision), extras: ExtrasOf::Fixed(Box::new(extras)) })

@@ -9,6 +9,7 @@
 //! `profile_for` the function that does it. The cache the Python hook keeps beside the recorded policy is read and
 //! written the same way, so either runtime reuses the other's entries.
 
+use crate::run_extras::valid_tool_use_id;
 use super::bwrap;
 use super::profile::{join, Profile};
 use serde_json::{json, Map, Value};
@@ -52,18 +53,32 @@ pub struct Nested {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Observe {
     /// The run directory is reachable, so the runner records it.
-    Run { run_dir: String, session: String, receipt: u64, image_sha256: String, profile_sha256: String },
+    Run { run_dir: String, session: String, receipt: u64, image_sha256: String, profile_sha256: String, tool_use_id: Option<String> },
     /// Nested: the run directory is outside, so the decider records it.
-    Socket { socket: String, session: String, receipt: u64, image_sha256: String, profile_sha256: String },
+    Socket { socket: String, session: String, receipt: u64, image_sha256: String, profile_sha256: String, tool_use_id: Option<String> },
 }
 
 impl Observe {
     fn arguments(&self) -> Vec<String> {
-        let (first_flag, first, session, receipt, image, profile) = match self {
-            Observe::Run { run_dir, session, receipt, image_sha256, profile_sha256 } => ("--observe-run", run_dir, session, receipt, image_sha256, profile_sha256),
-            Observe::Socket { socket, session, receipt, image_sha256, profile_sha256 } => ("--observe-socket", socket, session, receipt, image_sha256, profile_sha256),
+        let (first_flag, first, session, receipt, image, profile, tool_use_id) = match self {
+            Observe::Run { run_dir, session, receipt, image_sha256, profile_sha256, tool_use_id } => ("--observe-run", run_dir, session, receipt, image_sha256, profile_sha256, tool_use_id),
+            Observe::Socket { socket, session, receipt, image_sha256, profile_sha256, tool_use_id } => ("--observe-socket", socket, session, receipt, image_sha256, profile_sha256, tool_use_id),
         };
-        [first_flag, first, "--observe-session", session, "--observe-receipt", &receipt.to_string(), "--observe-image", image, "--observe-profile", profile].iter().map(|word| word.to_string()).collect()
+        let mut words: Vec<String> = [first_flag, first, "--observe-session", session, "--observe-receipt", &receipt.to_string(), "--observe-image", image, "--observe-profile", profile].iter().map(|word| word.to_string()).collect();
+        // the id Claude Code gave the call, which the runner reports back as its own account of which call it ran
+        if let Some(id) = tool_use_id {
+            words.extend(["--observe-tool-use-id".to_string(), id.clone()]);
+        }
+        words
+    }
+
+    /// The same record with the id of the call it is for.
+    fn naming(&self, call_id: Option<String>) -> Observe {
+        let mut named = self.clone();
+        match &mut named {
+            Observe::Run { tool_use_id, .. } | Observe::Socket { tool_use_id, .. } => *tool_use_id = call_id,
+        }
+        named
     }
 }
 
@@ -207,7 +222,9 @@ pub fn sandbox_input(hook_input: &Value, workspace: &str, profile: &Profile, opt
     let command = tool_input.get("command").and_then(Value::as_str).ok_or_else(no_command)?;
     let cwd = hook_input.get("cwd").and_then(Value::as_str).filter(|text| !text.is_empty()).unwrap_or(workspace);
     let mut out = tool_input.clone();
-    let rewritten = rewrite_command(command, workspace, cwd, profile, options.python, options.runner, Some(call_timeout_seconds(tool_input)), options.observe, options.backend, options.control_paths, options.held);
+    let call_id = hook_input.get("tool_use_id").filter(|id| valid_tool_use_id(id)).and_then(Value::as_str).map(str::to_string);
+    let observe = options.observe.map(|observe| observe.naming(call_id));
+    let rewritten = rewrite_command(command, workspace, cwd, profile, options.python, options.runner, Some(call_timeout_seconds(tool_input)), observe.as_ref(), options.backend, options.control_paths, options.held);
     out.insert("command".to_string(), Value::String(rewritten));
     Ok(Value::Object(out))
 }

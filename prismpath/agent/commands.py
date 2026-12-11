@@ -557,7 +557,7 @@ def hook_main() -> int:
 # ------------------------------------------------------------------------------------------ verify, status
 def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Optional[str] = None,
            ask_witness: Optional[str] = None) -> int:
-    from prismpath.ledgers import run_store, witness_service
+    from prismpath.ledgers import run_observer, run_store, witness_service
     out = out or sys.stdout
     home = config_dir()
     stream = onion_home.is_distributed(home)
@@ -583,9 +583,10 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Opti
                 # over, so a changed seal file is refused rather than repaired
                 if summary["seal"] == "diverged":
                     row["was"] = "sealed over other receipts than the journal's"
+                row["observer"] = observer = run_observer.of_run(run)   # kept first: `run.verify` refuses these lines with no cause
                 result = run.verify(home, seal=summary["seal"] != "diverged", witness_pin=pin, ask_witness=ask_witness)
                 counts = run.outcome_counts()
-                checks = not verify_findings(result, counts)
+                checks = not verify_findings(result, counts, observer=observer)
                 # a run this call had to seal is signed over what the journal holds now: a record cut before that
                 # shows nothing, so it is reported as sealed now and never counted as verified
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],
@@ -625,7 +626,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Opti
             print(f"no runs in {home / RUNS_DIR}", file=out)
         for row in results:
             if row.get("error"):
-                print(f"{row['session']}: REFUSED ({row['error']})", file=out)
+                print(f"{row['session']}: REFUSED ({row['error']}){outcome_text.observer_clause(row)}", file=out)
             elif row.get("note"):
                 print(f"{row['session']}: {row['note']}", file=out)
             else:
@@ -638,6 +639,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Opti
                       + (f"; {row['observations']} sandbox observations bound to their receipts, none of them a decision"
                          if row.get("observations") else "")
                       + outcome_text.verify_clause(row)
+                      + outcome_text.observer_clause(row)
                       + (f"; allowed host list sha256 {', '.join(row['bound']['hosts_sha256'])} (kept on the journal lines, "
                          f"{marks_text(row)})"
                          if row.get("bound", {}).get("hosts_sha256") else "")

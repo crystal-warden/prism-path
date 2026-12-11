@@ -125,6 +125,7 @@ pub fn answer(
         receipt: index as u64,
         image_sha256: crate::sha256_hex(&policy.image),
         profile_sha256: prepared.profile_sha256.clone(),
+        tool_use_id: None,
     };
     let mut control_paths = prepared.zone_controls.clone();
     control_paths.extend(runtime_control_paths(home, workspace, hook_code));

@@ -233,6 +233,10 @@ REGISTRY: Tuple[Tuple[int, str, str, str], ...] = (
     (176, "agent:home-generation-older", "authority", "an agent home whose generation is lower than the one its outside witness holds, or is the same generation with another floor than the witness holds, so a whole earlier set of its signed files was put back or another story was told at that generation; every call is refused and a write that would record the lower generation is refused, unless the owner signed a reset"),
     (177, "agent:home-emptied",          "state",     "an agent home that holds no floor and the first generation, initialised again, while its outside witness holds a later generation for it, so the home was emptied of its floor, attestation and manifest copy; every call is refused and a write that would record the first generation is refused, unless the owner signed a reset"),
     (178, "dist:below-threshold",        "authority", "a distribution envelope with at least one counting authority signature and fewer than the threshold the trust store names, refused and nothing staged; no counting signature at all keeps the cause it had before the threshold went above one"),
+    # -- the second observer of shell commands (prismpath/ledgers/run_observer.py): `prismpath agent verify` holds what the
+    # per call sandbox's runner reports of its own against the receipts, and a run it reports a command for that no
+    # receipt allowed is not complete. Numbers 176 to 178 are taken on other branches; a number is taken at merge.
+    (179, "agent:unreceipted-run",       "state",     "a governed agent run whose per call sandbox runner reported running a shell command that no receipt in the run's journal allowed (no receipt, a receipt that refused it, another tool use id or another command digest, or a gap in the runner's reports), found by `prismpath agent verify` and `doctor`, so the run is not complete; it shows a command the runner ran without a receipt and cannot show one run outside the runner"),
 )
 
 DIST_RECONCILE_TIMEOUT = 172
@@ -248,6 +252,8 @@ ZONE_LINK_ASKED = CODES[175][0]
 # The names a home found older or emptied by its witness carries (prismpath/ledgers/home_generation.py).
 HOME_GENERATION_OLDER = CODES[176][0]
 HOME_EMPTIED = CODES[177][0]
+# The name a run carries when the runner reported a command no receipt allowed (prismpath/ledgers/run_observer.py).
+UNRECEIPTED_RUN = CODES[179][0]
 
 # The engine's stop vocabulary (engine.py `stopped`), mapped onto the registry. 'terminal'
 # and 'waiting' are clean outcomes and deliberately have no cause code.

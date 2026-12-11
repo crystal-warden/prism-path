@@ -98,7 +98,10 @@ def observation_answer(data: Dict[str, Any], home: Path, store) -> Dict[str, Any
     if body is not None:
         run.observe(receipt, image, profile, body)
     # the runner finished the command, whatever it showed: that is an outcome of the receipt (like an observation, a claim)
-    run.outcome_of_runner(receipt, image, profile, returncode, timed_out)
+    claimed_id, claimed_digest = data.get("tool_use_id"), data.get("command_sha256")
+    run.outcome_of_runner(receipt, image, profile, returncode, timed_out,
+                          claimed_id if isinstance(claimed_id, str) and claimed_id else None,
+                          claimed_digest if isinstance(claimed_digest, str) and claimed_digest else None)
     return {"recorded": True}
 
 
@@ -233,6 +236,19 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
     return decision, raw, answered
 
 
+def _sandbox_extras(profile, nested, data: Dict[str, Any]) -> Dict[str, Any]:
+    """The journal line extras of a call the hook rewrote to run in the sandbox: the profile's hash, the per call sandbox
+    and the digest of the command the runner will run, which the runner computes again and reports (`run_observer`).
+    None of them when the call is not rewritten."""
+    if profile is None:
+        return {"sandbox_profile": None, "sandbox_backend": None, "sandbox_command_sha256": None}
+    from prismpath.agent import observe
+    tool_input = data.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    return {"sandbox_profile": profile.hash(), "sandbox_backend": nested.backend if nested else "bwrap",
+            "sandbox_command_sha256": observe.command_digest(command) if isinstance(command, str) else None}
+
+
 def _runtime_control_paths(home: Path, workspace: str) -> Tuple[str, ...]:
     """The PrismPath home and any hook code path sitting inside `workspace`, as sandbox control paths."""
     from prismpath.reading import controls as controls_module
@@ -333,8 +349,7 @@ def _floor_hook(data: Dict[str, Any], env, home: Path, session: str, nested,
     from prismpath.ledgers import run_store as run_module
     from prismpath.onion.governor import Governor, Proposal
     outcome = Governor(None, run).govern(lambda _state: Proposal(raw, decision, run_module.Extras(
-        sandbox_profile=profile.hash() if profile is not None else None,
-        sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
+        **_sandbox_extras(profile, nested, data),
         tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None,
         zone_hold=hold.record() if hold is not None and profile is not None else None)))
     if outcome.failure is not None:         # no receipt, so the hook denies (its caller answers the exception)
@@ -458,8 +473,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                 zone_hold.check_runnable(hold, policy.doc["fields"])        # raises SandboxRefused, before any receipt
             made.update(result=result, profile=profile, information_points=information_points, hold=hold)
             return Proposal(policy.reading_bytes(result.reading), result.decision, run_module.Extras(
-                sandbox_profile=profile.hash() if profile is not None else None,
-                sandbox_backend=(nested.backend if nested else "bwrap") if profile is not None else None,
+                **_sandbox_extras(profile, nested, data),
                 tool_use_id=data.get("tool_use_id"), uncovered=tuple(uncovered) or None,
                 engine_disagreements=result.engine_disagreements or None, zone_unknown=result.zone_unknown or None,
                 zone_questions=result.zone_questions, zone_contracts=result.zone_contracts or None,

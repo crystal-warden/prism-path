@@ -363,7 +363,7 @@ def _check_dry_run(home: Path, project: Path, interpreter: Optional[str], budget
 
 # -------------------------------------------------------------------------------------------- runs
 def _check_runs(home: Path, now: float) -> Dict[str, Any]:
-    from prismpath.ledgers import run_store as runmod, witness
+    from prismpath.ledgers import run_observer, run_store as runmod, witness
     from prismpath.reading import session_state
     store = runmod.RunStore(home / RUNS_DIR, fold=session_state.FOLD)
     try:
@@ -385,7 +385,8 @@ def _check_runs(home: Path, now: float) -> Dict[str, Any]:
                     # judged as `prismpath agent verify` judges it, with the witness the home pins. An open run is
                     # sealed here on the copy without asking the witness, so its witness is read at its next seal
                     result = run.verify(home, seal=summary["seal"] != "diverged", seal_asks_witness=False)
-                    findings = verify_findings(result, run.outcome_counts(), witness=not summary["open"])
+                    findings = verify_findings(result, run.outcome_counts(), witness=not summary["open"],
+                                               observer=run_observer.of_run(run))
                     if findings:
                         failed.append(f"{original.session}: " + ", ".join(findings))
                     elif result["witness"].get("status") == witness.WITNESSED and not summary["open"]:
