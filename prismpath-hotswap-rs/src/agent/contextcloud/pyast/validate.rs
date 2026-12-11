@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
-//! What CPython refuses after the grammar has read a text, which `rustpython-parser` reads.
+//! What CPython refuses after its grammar has read a text, which `rustpython-parser` reads.
 //!
-//! CPython's parser accepts a place in a text only for the kinds of expression its grammar names there: an assignment takes
+//! CPython's parser accepts a place in a text only for the kinds of expression its grammar names there. An assignment takes
 //! `star_targets` and not any expression, `del` takes `del_targets`, an augmented assignment takes one name, attribute or
-//! subscript, a call takes its positional arguments before its keywords, and a starred expression stands only where the
-//! grammar lists it. The parser this crate uses reads an expression first and a target after, and so reads some texts
-//! CPython calls `SyntaxError`. A text such as `1 = x` would then read here as an edit of code that reads `comment`
-//! and `true`, where Python cannot parse it and reads `code` and `false`. This pass walks the tree `ast.parse` would have
-//! built and refuses each of those places, in CPython's words. The grammar is `Grammar/python.gram` of Python 3.12.
+//! subscript, a call takes its positional arguments before its keywords, and a name holds only the characters Python calls
+//! an identifier. The parser this crate uses reads an expression first and a target after, so it reads some texts CPython
+//! calls `SyntaxError`. A text such as `1 = x` would then read here as an edit that changes a comment and nothing else, and
+//! read `comment` and `true`, where Python cannot parse it and reads `code` and `false`. This pass walks the tree `ast.parse`
+//! would have built and refuses each of those places, in CPython's words. The grammar is `Grammar/python.gram` of Python 3.12.
 //!
-//! The tree does not keep a parenthesis, and CPython tells a few places apart by one (`(*a) = 1` is refused where `*a = 1`
-//! is not), so those read the text at the node's start.
+//! The tree does not keep a parenthesis, and CPython tells a few places apart by one (`(a).b: int` is refused where
+//! `a.b: int` is not), so those read the text at the node's start. What the parser already refuses is not checked again: a
+//! starred expression where the grammar lists none, an assignment expression to anything but a name, and a name with a
+//! character no lexer reads. `tests/test_pyast_validate.rs` holds a row for each, and a check no row needs is removed.
 
 use super::convert::Lines;
 use std::collections::BTreeMap;
@@ -22,51 +24,6 @@ use rustpython_parser::{Mode, Tok};
 
 use super::identifier_tables::{CONTINUE, START};
 use super::{Constant, Field, NodeId, ParseError, Tree};
-
-/// Where a starred expression may stand: the kind of the node that holds it and the field it is in. A call's arguments,
-/// the elements of a display, and the places the grammar gives `star_expressions` or `star_targets`.
-const STARRED_PLACES: [(&str, &str); 20] = [
-    ("Tuple", "elts"),
-    ("List", "elts"),
-    ("Set", "elts"),
-    ("Call", "args"),
-    ("ClassDef", "bases"),
-    ("Assign", "targets"),
-    ("Assign", "value"),
-    ("AugAssign", "value"),
-    ("AnnAssign", "value"),
-    ("Return", "value"),
-    ("For", "iter"),
-    ("AsyncFor", "iter"),
-    ("For", "target"),
-    ("AsyncFor", "target"),
-    ("comprehension", "target"),
-    ("withitem", "optional_vars"),
-    ("Yield", "value"),
-    ("Expr", "value"),
-    ("FormattedValue", "value"),
-    ("Subscript", "slice"),
-];
-
-/// The places among those where a starred expression stands bare, so a parenthesis before it is a group, which the grammar
-/// does not allow around one (`(*a) = 1`, `x = (*a)`).
-const BARE_PLACES: [(&str, &str); 15] = [
-    ("Assign", "targets"),
-    ("Assign", "value"),
-    ("AugAssign", "value"),
-    ("AnnAssign", "value"),
-    ("Return", "value"),
-    ("For", "iter"),
-    ("AsyncFor", "iter"),
-    ("For", "target"),
-    ("AsyncFor", "target"),
-    ("comprehension", "target"),
-    ("withitem", "optional_vars"),
-    ("Yield", "value"),
-    ("Expr", "value"),
-    ("Subscript", "slice"),
-    ("FormattedValue", "value"),
-];
 
 struct Check<'a> {
     /// The offset of each opening parenthesis and of its closing one.
@@ -215,12 +172,6 @@ fn token_rules(text: &str) -> Result<(), ParseError> {
             return refuse("invalid decimal literal");
         }
     }
-    if let Some(name) = lexed.iter().find_map(|(token, _, _)| match token {
-        Tok::Name { name } if !is_identifier(name) => Some(name),
-        _ => None,
-    }) {
-        return refuse(format!("invalid character in identifier {name:?}"));
-    }
     let tokens: Vec<Tok> = lexed.into_iter().map(|(token, _, _)| token).collect();
     if tokens.windows(3).any(|window| matches!(window, [Tok::Star, Tok::Comma, Tok::DoubleStar])) {
         return refuse("named arguments must follow bare *");
@@ -272,11 +223,6 @@ impl Check<'_> {
             "For" | "AsyncFor" => tree.child(id, "target").map_or(Ok(()), |target| self.star_target(target, true, "assign to")),
             "comprehension" => tree.child(id, "target").map_or(Ok(()), |target| self.star_target(target, true, "assign to")),
             "withitem" => tree.child(id, "optional_vars").map_or(Ok(()), |target| self.star_target(target, true, "assign to")),
-            "NamedExpr" => match tree.child(id, "target") {
-                Some(target) if tree.kind(target) == "Name" => Ok(()),
-                Some(target) => refuse(format!("cannot use assignment expressions with {}", expression_name(tree.kind(target)))),
-                None => Ok(()),
-            },
             "FormattedValue" => match tree.child(id, "value") {
                 // `f'{a for a in b}'` is refused and `f'{(a for a in b)}'` is not, and only the parenthesis tells them apart
                 Some(value) if tree.kind(value) == "GeneratorExp" && !self.group_closes_at_end(value) => refuse("f-string: expecting '=', or '!', or ':', or '}'"),
@@ -284,7 +230,6 @@ impl Check<'_> {
             },
             "Call" => self.arguments(id, "args"),
             "ClassDef" => self.arguments(id, "bases"),
-            "Starred" => self.starred_place(id),
             "MatchStar" => self.star_pattern(id),
             "MatchClass" => match tree.child(id, "cls") {
                 Some(class) if tree.kind(class) == "Name" && tree.text(class, "id") == Some("_") => refuse("invalid syntax"),
@@ -409,19 +354,6 @@ impl Check<'_> {
 
     fn before(&self, id: NodeId) -> Option<u8> {
         self.before_at(id).map(|(_, byte)| byte)
-    }
-
-    /// A starred expression stands where the grammar lists one, and where it stands bare it has no parenthesis of its own.
-    fn starred_place(&self, id: NodeId) -> Result<(), ParseError> {
-        let Some((parent, field)) = self.parents[id] else { return refuse("can't use starred expression here") };
-        let place = (self.tree.kind(parent), field);
-        if !STARRED_PLACES.contains(&place) {
-            return refuse("can't use starred expression here");
-        }
-        if BARE_PLACES.contains(&place) && self.before(id) == Some(b'(') {
-            return refuse("cannot use starred expression here");
-        }
-        Ok(())
     }
 
     /// `star_pattern` stands as an element of a sequence pattern (`[*rest]`, `*rest, last`) and nowhere else: not alone, not in
