@@ -28,6 +28,7 @@ use std::collections::BTreeMap;
 pub mod audit_log;
 pub mod dist;
 pub mod flow_authority;
+pub mod governor;
 pub mod host;
 mod host_fresh;
 pub mod keys;
@@ -35,6 +36,11 @@ pub mod merkle;
 mod pyval;
 pub mod root_signer;
 pub mod root_statement;
+pub mod run_check;
+pub mod run_extras;
+pub mod run_outcomes;
+pub mod run_seal;
+pub mod run_store;
 
 // --- .ppt format facts (read-only mirror of prismpath/kernel/ppt_compile.py / TABLE_FORMAT.md) ---
 pub const MAGIC: u32 = 0x4D54_5050; // "PPTM"
