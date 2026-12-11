@@ -963,6 +963,7 @@ prismpath/tests/test_gates_infra_error.py
 prismpath/tests/test_gateway.py
 prismpath/tests/test_gateway_agents.py
 prismpath/tests/test_gateway_any_worker.py
+prismpath/tests/test_gateway_unix_upstream.py
 prismpath/tests/test_gateway_broker.py
 prismpath/tests/test_gateway_grants.py
 prismpath/tests/test_gateway_target.py
