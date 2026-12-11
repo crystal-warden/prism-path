@@ -308,7 +308,7 @@ pub fn narrow(image: &[u8], command: Option<i64>, layout: Option<&super::Hex64>,
 /// The register file after its 4 byte node prefix: (type, value) per field.
 fn registers(regs: &[u8]) -> Vec<(i32, i32)> {
     let body = regs.get(4..).unwrap_or_default();
-    body.chunks_exact(8).map(|chunk| (i32_at(chunk, 0).expect("four bytes"), i32_at(chunk, 4).expect("four bytes"))).collect()
+    body.as_chunks::<8>().0.iter().map(|chunk| (i32_at(chunk, 0).expect("four bytes"), i32_at(chunk, 4).expect("four bytes"))).collect()
 }
 
 fn holds(atom: AtomRow, registers: &[(i32, i32)]) -> bool {

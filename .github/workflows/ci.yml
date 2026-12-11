@@ -15,6 +15,10 @@ permissions:
 # anyway); the weekly schedule and a manual run are the checkpoint and run everything.
 env:
   PYTEST_MARKER: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'checkpoint or not checkpoint' || 'not checkpoint' }}
+  # every job builds with the toolchain the crates declare (rust-version 1.97) and the project develops on, so a
+  # lint a newer clippy adds cannot fail CI before the floor is raised on purpose
+  RUSTUP_TOOLCHAIN: "1.97.1"
+  RUSTUP_AUTO_INSTALL: "1"
 
 jobs:
   # The package promises Python 3.10 and newer. A push or pull request runs the whole suite at the two ends, 3.10 and
@@ -323,7 +327,7 @@ jobs:
           curl -sSfL -o /tmp/cue.tar.gz "https://github.com/cue-lang/cue/releases/download/${CUE_VERSION}/cue_${CUE_VERSION}_linux_amd64.tar.gz"
           echo "${CUE_SHA256}  /tmp/cue.tar.gz" | sha256sum -c -
           mkdir -p /tmp/cue && tar xzf /tmp/cue.tar.gz -C /tmp/cue cue
-          /tmp/cue/cue version | head -n 1 | grep -qx "cue version ${CUE_VERSION}"
+          /tmp/cue/cue version > /tmp/cue-version.txt && test "$(head -n 1 /tmp/cue-version.txt)" = "cue version ${CUE_VERSION}"
           git init -q /tmp/gemara
           git -C /tmp/gemara fetch -q --depth 1 https://github.com/ossf/gemara.git "${GEMARA_COMMIT}"
           git -C /tmp/gemara checkout -q FETCH_HEAD
@@ -411,6 +415,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
+      - name: Install the pinned Rust toolchain with clippy
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
       - name: Install the Python side of the cross language legs
         run: |
           pip install -e . numpy pytest cryptography
@@ -446,21 +452,17 @@ jobs:
       - name: Collector clippy
         run: cargo clippy --locked --manifest-path prismpath-ebpf/collector/Cargo.toml --all-targets -- -D warnings
 
-  # The declared minimum supported Rust version, built rather than asserted. prismpath-rs, the telemetry
-  # port and the preflight tool declare 1.82 (the newest standard library call they use is
-  # Option::is_none_or, stable in 1.82). The hot swap port declares 1.85 because the committed Cargo.lock
-  # resolves ed25519-dalek's zeroize and base64ct to releases written in edition 2024. Each crate is
-  # checked with every target, including its tests, against the committed lockfile.
+  # The declared minimum supported Rust version, built rather than asserted. Every published crate declares
+  # 1.97, the toolchain the project is built and tested with, and is checked with every target, including its
+  # tests, against the committed lockfile.
   msrv:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - toolchain: "1.82"
-            crates: "-p prismpath-rs -p prismpath-telemetry-rs -p prismpath-preflight"
-          - toolchain: "1.85"
-            crates: "-p prismpath-hotswap-rs"
+          - toolchain: "1.97"
+            crates: "-p prismpath-rs -p prismpath-telemetry-rs -p prismpath-preflight -p prismpath-hotswap-rs"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

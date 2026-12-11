@@ -14,17 +14,19 @@
 //!   profile   the sandbox profile a policy image compiles to (Linux)
 //!   zone_hold the owner's protected files a shell command holds read only (Linux)
 //!   rewrite   an allowed shell command rewritten to run in the per call sandbox (Linux)
+//!   contextcloud the Context Cloud adapter of the zone information point (Linux)
 //!   zones     the owner's protected code zones: the zone file, its information points and control paths
 //!
 //! Python is the reference. The same input, workspace and home give the same standard output, exit code, journal
 //! lines and outcome lines (`prismpath/portable/conformance/hook_io.json`). The reading is `prismpath_rs::reading`.
 
 pub mod answer;
+#[cfg(target_os = "linux")]
+pub mod contextcloud;
 pub mod evaluate;
 pub mod floor;
 pub mod follower;
 pub mod home;
-pub mod install_read;
 pub mod hook;
 pub mod legacy;
 pub mod manifest;

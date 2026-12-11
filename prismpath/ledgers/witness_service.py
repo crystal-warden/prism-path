@@ -12,6 +12,9 @@ The witness home, made by `prismpath witness init`:
                     instance or authority public key with the same bytes, and refuses a home that holds either key
     witness.pub     its raw 32 byte public key, which a deployment pins
     signers/        the raw public keys of the instance keys it accepts, one `<key id>.pub` each
+    home-authorities/   the raw public keys of the agent homes' authority keys it accepts for a home's generation
+                    (`home_generation`) and for nothing else, one `<key id>.pub` each. Pinning is the witness
+                    operator's own act: no key reaches this folder because a home asked
     state.json      the last root it cosigned per signer, log and run (`prismpath-witness-state/1`)
 
 The request, one JSON object, the same over HTTP and in a file:
@@ -20,7 +23,8 @@ The request, one JSON object, the same over HTTP and in a file:
 
 `statement` is a root statement as it was signed, `proof` the RFC 6962 consistency proof from the last root the
 witness cosigned for this signer, log and run to this one, and `run` (only with a core run root) the run's name.
-The answer is `{"format": "prismpath-witness-answer/1", "cosignature": {...}}`, or
+A request whose `statement` is a `prismpath-home-generation/1` statement takes no `proof` and no `run`, and is answered
+with a `prismpath-home-witness/1` cosignature (`home_generation`). The answer is `{"format": "prismpath-witness-answer/1", "cosignature": {...}}`, or
 `{"format": "prismpath-witness-answer/1", "refused": "<reason>", "cause": "<words>"}`.
 
 Over HTTP the witness answers `GET /witness/v1/head?signer=&format=&log=&run=` with the last cosignature it gave for
@@ -56,7 +60,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from prismpath import canon
 from prismpath.kernel import canon2
-from prismpath.ledgers import core_evidence
+from prismpath.ledgers import core_evidence, home_generation
 from prismpath.ledgers import root_statement as rs
 from prismpath.ledgers import witness
 from prismpath.onion import keys
@@ -64,6 +68,7 @@ from prismpath.onion import keys
 KEY = "witness.key"
 PUB = "witness.pub"
 SIGNERS = "signers"
+HOME_AUTHORITIES = "home-authorities"
 STATE = "state.json"
 REQUEST_FORMAT = "prismpath-witness-request/1"
 ANSWER_FORMAT = "prismpath-witness-answer/1"
@@ -105,21 +110,28 @@ def _refuse_party_key(public: bytes, signer_ids: Iterable[str], beside: Path) ->
                                f"never holds a deployment's key")
 
 
-def init(home: Path, signers: List[bytes], key_path: Optional[Path] = None) -> Dict[str, Any]:
+def init(home: Path, signers: List[bytes], key_path: Optional[Path] = None,
+         home_authorities: Optional[List[bytes]] = None) -> Dict[str, Any]:
     """Make a witness home: a new Ed25519 key (or the key at `key_path`, checked to be no deployment key), the signer
-    keys it accepts, and no state. Returns the key id and paths, never the private half."""
+    keys it accepts, the authority keys of the agent homes whose generation it keeps, and no state. Returns the key id
+    and paths, never the private half."""
     home = Path(home)
-    if not signers:
-        raise WitnessError("a witness accepts at least one instance key: pass its public key with --signer")
-    for raw in signers:
+    home_authorities = list(home_authorities or [])
+    if not signers and not home_authorities:
+        raise WitnessError("a witness accepts at least one key: pass an instance public key with --signer or a "
+                           "home's authority public key with --home-authority")
+    for raw in [*signers, *home_authorities]:
         if len(raw) != 32:
-            raise WitnessError("a signer key is a raw 32 byte Ed25519 public key (instance.pub)")
+            raise WitnessError("a signer key is a raw 32 byte Ed25519 public key (instance.pub or authority.pub)")
+    if {rs.key_id_of(raw) for raw in signers} & {rs.key_id_of(raw) for raw in home_authorities}:
+        raise WitnessError("a key is named both as an instance key and as a home's authority key; the two never sign "
+                           "alike")
     for name in ("instance.key", "authority.key"):
         if (home / name).exists():
             raise WitnessError(f"{home} holds {name}: a witness home is its own, never a deployment's home")
     if (home / KEY).exists() or (home / PUB).exists():
         raise WitnessError(f"{home} already holds a witness key; the cosignatures it made verify only under it")
-    signer_ids = [rs.key_id_of(raw) for raw in signers]
+    signer_ids = [rs.key_id_of(raw) for raw in [*signers, *home_authorities]]
     home.mkdir(parents=True, exist_ok=True)
     if key_path is None:
         info = keys.keygen(str(home), "witness", replace=False)
@@ -137,11 +149,16 @@ def init(home: Path, signers: List[bytes], key_path: Optional[Path] = None) -> D
         (home / PUB).write_bytes(public)
     os.chmod(home / KEY, 0o600)
     (home / SIGNERS).mkdir(exist_ok=True)
-    for raw, key_id in zip(signers, signer_ids):
-        (home / SIGNERS / f"{key_id}.pub").write_bytes(raw)
+    for raw in signers:
+        (home / SIGNERS / f"{rs.key_id_of(raw)}.pub").write_bytes(raw)
+    if home_authorities:
+        (home / HOME_AUTHORITIES).mkdir(exist_ok=True)
+        for raw in home_authorities:
+            (home / HOME_AUTHORITIES / f"{rs.key_id_of(raw)}.pub").write_bytes(raw)
     key_id = rs.key_id_of(public)
     return {"home": str(home), "key_id": key_id, "fingerprint": rs.fingerprint(key_id), "public": str(home / PUB),
-            "signers": [rs.fingerprint(key_id) for key_id in signer_ids]}
+            "signers": [rs.fingerprint(rs.key_id_of(raw)) for raw in signers],
+            "home_authorities": [rs.fingerprint(rs.key_id_of(raw)) for raw in home_authorities]}
 
 
 def load(home: Path) -> witness.Witness:
@@ -153,8 +170,10 @@ def load(home: Path) -> witness.Witness:
     if os.name != "nt" and stat.S_IMODE(path.stat().st_mode) & 0o077:
         raise WitnessError(f"{path} can be read by others; it must be mode 0600")
     signers = [p.read_bytes() for p in sorted((home / SIGNERS).glob("*.pub"))] if (home / SIGNERS).is_dir() else []
+    authorities = [p.read_bytes() for p in sorted((home / HOME_AUTHORITIES).glob("*.pub"))] \
+        if (home / HOME_AUTHORITIES).is_dir() else []
     try:
-        return witness.Witness(keys.load_signer(str(path)), signers, str(home / STATE))
+        return witness.Witness(keys.load_signer(str(path)), signers, str(home / STATE), authorities)
     except ValueError as error:
         raise WitnessError(str(error)) from None
 
@@ -178,7 +197,13 @@ def answer(w: witness.Witness, doc: Any, time_us: Optional[int] = None) -> Tuple
     if not isinstance(proof, list) or len(proof) > 64 or not all(_hex32(item) for item in proof):
         return 400, {"format": ANSWER_FORMAT, "refused": "bad_request", "cause": "the proof is not a list of hashes"}
     try:
-        cosignature = w.cosign(doc["statement"], proof, time_us=time_us, run=doc.get("run"))
+        if doc["statement"].get("format") == home_generation.FORMAT:
+            if proof or "run" in doc:
+                return 400, {"format": ANSWER_FORMAT, "refused": "bad_request",
+                             "cause": "a home statement takes no proof and no run"}
+            cosignature = w.cosign_home(doc["statement"], time_us=time_us)
+        else:
+            cosignature = w.cosign(doc["statement"], proof, time_us=time_us, run=doc.get("run"))
     except witness.Refused as refused:
         return 409, {"format": ANSWER_FORMAT, "refused": refused.reason, "cause": str(refused)}
     except (KeyError, TypeError, ValueError, canon.CanonicalError) as error:

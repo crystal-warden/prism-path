@@ -192,6 +192,28 @@ prismpath ledger anchor --cosignatures RUN/receipts.roots.witness.jsonl --out pr
 prismpath ledger rfc3161 --cosignatures RUN/receipts.roots.witness.jsonl --out proofs
 ```
 
+## Keep the home's generation at the witness
+
+Your home signs a floor and an attestation, and every write of them raises a generation. A whole earlier set of those files put back together, or a home emptied and initialised again, still verifies on its own, so the home cannot tell. The witness can, because it keeps the highest generation the home reported.
+
+Ask the witness's operator to pin your authority key for this, or make the witness with it.
+
+```sh
+prismpath witness init --home ~/witness --signer instance.pub --home-authority authority.pub
+```
+
+With the witness already named in `witness.pub` and `witness.url` as above, run `prismpath agent init` once. The home reports its generation, and from then on `init` and `zones set` report each generation before they write it. If the witness does not answer, or finds the home older than it holds (cause `agent:home-generation-older`) or emptied (cause `agent:home-emptied`), they change nothing and say so. `prismpath agent doctor` and `prismpath agent verify` ask the witness live and refuse the same two.
+
+The hook does not ask the witness. It compares the home with the last answer the home kept, so a home put back below that answer refuses every call with the same cause, and an unreachable witness never stops the agent. A set put back together with the kept answer passes the hook until the next `init`, `zones set`, `doctor` or `verify`.
+
+If you restored a backup or moved the home on purpose, tell the witness.
+
+```sh
+prismpath agent witness-reset --reason "restored from last Tuesday's backup"
+```
+
+That signs a reset with your authority key from the generation the witness holds now, and the witness keeps it with the reason. `prismpath agent init --policy FILE --reset-floor` signs one for the floor it discards. A plain lower generation with no reset is refused. Whoever holds your authority key can sign a reset, so a reset in the witness's state with a reason you do not know is the thing to look for.
+
 ## What this does and does not protect you from
 
 The hook decides. On Linux an allowed Bash call is rewritten to run inside a sandbox built from the same policy, so the programs it starts can reach the workspace and the system files they need and nothing else. Claude Code's own Read, Write and Edit tools, and every call on macOS and Windows, run outside any PrismPath sandbox and have the access Claude Code has. A question you approve in Claude Code's prompt runs inside the same sandbox, and the prompt shows the rewritten command. The sandbox is built from what the policy allows, so an approved call that needs more, a push for example, fails inside it.

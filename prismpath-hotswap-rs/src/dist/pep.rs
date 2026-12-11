@@ -666,7 +666,7 @@ fn base64_decode(bytes: &[u8]) -> Option<Vec<u8>> {
         b'/' => Some(63),
         _ => None,
     };
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
@@ -1010,7 +1010,7 @@ impl<A: Adapter> Pep<A> {
             return Ok(());
         }
         self.lost = self.installed.load(); // apart from the store Q5 can lose (IS10)
-        if self.installed.hold_domain(&install::domain_sha256(self.adapter.qualification().as_ref()), &self.lost) {
+        if self.installed.hold_domain(&install::domain_sha256(self.adapter.qualification().as_ref())) {
             self.lost.clear(); // P4, CL4: a record of another domain holds no set
         }
         self.trust = TrustStore::load(&self.trust_path());
@@ -1478,6 +1478,7 @@ impl<A: Adapter> Pep<A> {
                 ceiling: self.installed.held(SetKind::Ceiling).cloned(),
                 message,
                 layout: self.adapter.floor_layout(),
+                lost: self.installed.lost_ids(),
             }),
             domain: self.adapter.domain(),
         })
@@ -2068,23 +2069,16 @@ impl<A: Adapter> Pep<A> {
         let mut staged = staged;
         (staged.doc.change, staged.change_body) = (None, None); // the change statement is no member of the set held
         let before = self.fallback_decides();
-        // IS9, IS10: the install mark and the mark of a ceiling held go to disk before the set, and the empty ceiling
-        // clears the mark only once its record is written, so a write that fails never leaves a ceiling held in
-        // memory and on disk with no mark beside it
-        let ceiling_mark = (kind == SetKind::Ceiling && !empty).then_some(true);
-        self.installed.mark(true, false, ceiling_mark)?; // IS9: before the first install statement is applied
+        // IS9, IS10: the install mark and the mark of a ceiling held go to disk before the set, so a write that fails
+        // never leaves a ceiling held in memory and on disk with no mark beside it
+        self.installed.mark(true, kind == SetKind::Ceiling && !empty)?; // IS9: before the first install statement is applied
         self.installed.keep_both(&staged)?;
         let mut next = record.clone();
-        next.sets[kind as usize] = (!empty).then(|| staged.clone());
+        next.sets[kind as usize] = Some(staged.clone());
         next.seqs[kind as usize] = seq;
-        next.applied[kind as usize] = Some(staged.set_id());
         let event = if stands_out { "install-widened" } else { "install-applied" };
         self.installed.save_owed(next, Some((kind, event)))?; // SI8: owed until its event is made
         self.lost.retain(|one| *one != kind);
-        if kind == SetKind::Ceiling && empty {
-            // the withdrawal is on disk and held; a mark this write leaves set beside it reads as no lost ceiling
-            self.installed.mark(false, false, Some(false)).ok();
-        }
         if kind == SetKind::Ceiling {
             self.installed.ceiling_lost = false; // IS10: the record that holds the ceiling is written
         }
@@ -2162,14 +2156,13 @@ impl<A: Adapter> Pep<A> {
         for one in [&mut ceiling, &mut floor] {
             (one.doc.change, one.change_body) = (None, None); // the change statement is no member of the set held
         }
-        self.installed.mark(true, false, Some(true))?; // IS9, IS10: before the first set is applied
+        self.installed.mark(true, true)?; // IS9, IS10: before the first set is applied
         self.installed.keep_both(&ceiling)?;
         self.installed.keep_both(&floor)?;
         let mut next = record.clone();
         for one in [&ceiling, &floor] {
             next.sets[one.kind as usize] = Some(one.clone());
             next.seqs[one.kind as usize] = one.seq();
-            next.applied[one.kind as usize] = Some(one.set_id());
         }
         let event = |out: bool| if out { "install-widened" } else { "install-applied" };
         let events = [(SetKind::Ceiling, event(ceiling_out)), (SetKind::Floor, event(floor_out))];
@@ -2217,7 +2210,7 @@ impl<A: Adapter> Pep<A> {
         let record = self.installed.record.clone().expect("an install trust statement verified under a record");
         let widened = envelope.widens || install::trust_widens(&record, body);
         let next = record.apply_trust(envelope, body).map_err(|refusal| refused(refusal.to_string()))?;
-        self.installed.mark(true, false, None)?;
+        self.installed.mark(true, false)?;
         self.installed.save(next)?;
         let event = if widened { "install-widened" } else { "install-applied" };
         self.audit.append(
@@ -2440,6 +2433,7 @@ impl<A: Adapter> Pep<A> {
         if committing {
             self.fault(PepStep::Floor)?;
             let stream = self.stream.clone().ok_or_else(|| refused("a PEP that follows no stream commits nothing"))?;
+            self.installed.mark_stream(stream.as_str())?; // L2: before the floor, so no provisioning reopens
             self.store.write(
                 "floor.json",
                 &FloorDoc { encoding: Canon2Tag, format: FloorFormat, ids: floor.ids.iter().cloned().collect(), seq: floor.seq, stream },
@@ -3186,7 +3180,7 @@ impl<A: Adapter> Pep<A> {
             ..record
         };
         if part.keys.keys().any(|kid| held.keys.contains_key(kid)) {
-            return Ok(Some(counts(Record { seqs: held.seqs, sets: held.sets.clone(), applied: held.applied.clone(), ..part })));
+            return Ok(Some(counts(Record { seqs: held.seqs, sets: held.sets.clone(), ..part })));
         }
         Ok(Some(counts(part))) // disjoint: the install sequences start again and the held sets go
     }
@@ -3202,6 +3196,8 @@ impl<A: Adapter> Pep<A> {
             return Ok(());
         }
         let Some(record) = record else { return Err(refused("install statements came with an anchor that holds no install keys")) };
+        let lost: BTreeMap<SetKind, (i64, BTreeSet<Hex64>)> =
+            self.installed.lost_ids().into_iter().filter(|(kind, (seq, _))| record.named(*kind).is_none() && record.seq(*kind) == *seq).collect();
         let mut record = record.clone();
         let mut staged: BTreeMap<SetKind, InstallSet> = BTreeMap::new();
         let refusal = |cause: &str| refused(format!("{cause}: an install statement brought with the anchor does not verify"));
@@ -3222,6 +3218,7 @@ impl<A: Adapter> Pep<A> {
                     ceiling: record.held(SetKind::Ceiling).cloned(),
                     message: false,
                     layout: self.adapter.floor_layout(),
+                    lost: lost.clone(),
                 }),
                 domain: self.adapter.domain(),
             };
@@ -3292,7 +3289,6 @@ impl<A: Adapter> Pep<A> {
                 for one in [ceiling, floor] {
                     let slot = one.kind as usize;
                     record.seqs[slot] = one.seq();
-                    record.applied[slot] = Some(one.set_id());
                     record.sets[slot] = Some(one);
                 }
                 continue;
@@ -3302,10 +3298,8 @@ impl<A: Adapter> Pep<A> {
                 Some(cause) => return Err(refusal(&cause)),
                 None => {}
             }
-            let empty = set.is_empty_set();
             record.seqs[kind as usize] = set.seq();
-            record.applied[kind as usize] = Some(set.set_id());
-            record.sets[kind as usize] = (!empty).then_some(set);
+            record.sets[kind as usize] = Some(set);
         }
         Ok(())
     }
@@ -3365,6 +3359,9 @@ impl<A: Adapter> Pep<A> {
         self.previous = None;
         self.staged = None;
         install::make_private(&[&self.store.dir, self.installed.copy_dir()])?; // SI6: a provisioning sets the modes again
+        if let Some(stream) = self.stream.clone().filter(|_| self.floor.seq > 0) {
+            self.installed.mark_stream(stream.as_str())?; // L2: a stream committed on before the mark was kept
+        }
         self.exposed.clear();
         self.lost.clear();
         for name in ["active.json", "staged.json", "pending.json", "fresh.json", "reconcile.json", "contained.json"] {
@@ -3395,13 +3392,11 @@ impl<A: Adapter> Pep<A> {
         match new_record {
             None => self.installed.clear()?,
             Some(record) => {
-                self.installed.mark(true, false, None)?; // IS9: before the first statement is applied
-                // IS10: a lost ceiling stays lost, and marked, while the record keeps the install sequences; only the
-                // empty ceiling, which cleared the mark, and a key set that shares no key, which starts them again,
-                // leave no ceiling to hold
+                self.installed.mark(true, false)?; // IS9: before the first statement is applied
+                // IS10: a lost ceiling stays lost, and marked, while the record keeps the install sequences; only a key
+                // set that shares no key, which starts them again, leaves no ceiling to hold
                 let still_lost = self.installed.named_lost(&record);
                 let ceiling_lost = self.installed.ceiling_lost && still_lost;
-                let held_ceiling = record.held(SetKind::Ceiling).is_some() || still_lost;
                 self.installed.clear_staged_only()?; // P4, IS4: no statement staged before is read beside the new record
                 let before = self.installed.record.clone();
                 let saved = self.installed.save_provisioned(record.clone());
@@ -3411,8 +3406,6 @@ impl<A: Adapter> Pep<A> {
                     self.installed.ceiling_lost = ceiling_lost;
                 }
                 saved?;
-                // IS10: no provisioning clears the mark, one whose key set shares no key included
-                self.installed.mark(false, false, held_ceiling.then_some(true))?;
             }
         }
         let sent = self.outbox.len();

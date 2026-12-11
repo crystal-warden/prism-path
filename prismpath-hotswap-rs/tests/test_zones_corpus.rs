@@ -65,7 +65,7 @@ fn answer(arena: &Arena, case: &Value) -> Value {
         Err(error) => json!({"state": "error", "text": error.0}),
     };
     let recorder = Arc::new(Recorder { last: Mutex::new(None) });
-    let context = ZoneContext { environment: zone_support::zone_environment(arena, starter, &environment), adapter: Some(recorder.clone()) };
+    let context = ZoneContext { environment: zone_support::zone_environment(arena, starter, &environment), adapter: Some(recorder.clone()), sandboxed: false };
     let information_point = match information_point(&home, &image, workspace, &context, &terms_of(&case["terms"])) {
         None => json!({"kind": "none"}),
         Some(information_point) => {
@@ -121,7 +121,7 @@ fn a_program_with_no_adapter_reads_unknown_and_keeps_the_index_a_control_path() 
     let sha = zone_support::image_sha256(&arena, starter);
     let environment = zone_support::expand(&case["environment"], &arena, starter, &sha);
     let made = zone_support::apply(&arena, starter, &case["recipe"]);
-    let context = ZoneContext { environment: zone_support::zone_environment(&arena, starter, &environment), adapter: None };
+    let context = ZoneContext { environment: zone_support::zone_environment(&arena, starter, &environment), adapter: None, sandboxed: false };
     let information_point = information_point(&home, &image, &arena.workspace.display().to_string(), &context, &Terms::default()).expect("a zone is declared");
     let held: Vec<String> = information_point.control_paths().iter().map(|path| String::from_utf8_lossy(path).to_string()).collect();
     let (files, why) = information_point.with(|information_point| information_point.protected_files()).unwrap();

@@ -87,8 +87,20 @@ def test_every_command_help_matches_golden():
         assert _words(got[key]) == _words(golden[key]), key
 
 
+def _joined(text):
+    """The words of help text, with a word that ends in a hyphen joined to the next. A newer argparse wraps a long
+    word such as `agent:hook-error` at its hyphen, which an older one does not, so the words are compared whole."""
+    words = []
+    for word in text.split():
+        if words and words[-1].endswith("-") and words[-1].strip("-"):
+            words[-1] += word
+        else:
+            words.append(word)
+    return words
+
+
 def _words(capture):
-    return {"code": capture["code"], "stdout": capture["stdout"].split(), "stderr": capture["stderr"].split()}
+    return {"code": capture["code"], "stdout": _joined(capture["stdout"]), "stderr": _joined(capture["stderr"])}
 
 
 if __name__ == "__main__":

@@ -225,6 +225,10 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "py": [pytest("prismpath/tests/test_reading_rs.py")],
         "rs": [cargo("prismpath-rs", "test_reading", "prismpath-rs/tests/test_reading.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/gateway": {
+        "py": [pytest("prismpath/tests/test_gateway_rs.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_gateway", "prismpath-hotswap-rs/tests/test_gateway.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/receipts": {
         "py": [pytest("prismpath/tests/test_receipt_vectors.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_receipt_verify", "prismpath-hotswap-rs/tests/test_receipt_verify.rs"),
@@ -254,6 +258,11 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
     "portable/guard": {
         "py": [pytest("prismpath/tests/test_guard_rust_parity.py")],
         "rs": [cargo("prismpath-rs", "test_guard_conformance", "prismpath-rs/tests/test_guard_conformance.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/home_generation": {
+        "py": [pytest("prismpath/tests/test_home_generation_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_home_generation_cross_language",
+                     "prismpath-hotswap-rs/tests/test_home_generation_cross_language.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/verify_proofs": {
         "py": [pytest("prismpath/tests/test_verify_proofs_corpus.py")],

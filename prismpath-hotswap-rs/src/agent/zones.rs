@@ -9,9 +9,10 @@
 //! for every path, never `none`. The index directory is a control path whether or not the point can be used.
 //!
 //! What is here is the zone file reader, the choice of information point, the control paths and the text a Write or an
-//! Edit gives a file. What is not here is the Context Cloud adapter itself, which reads a SQLite index and runs
-//! `contextcloud reaches` for each function of a Python file. It sits behind [`ZoneAdapter`]. A program with no adapter
-//! reads `unknown` for every path of a zone file that would have reached it (DIVERGENCES.md).
+//! Edit gives a file. The Context Cloud adapter, which reads a SQLite index and runs `contextcloud reaches` for the
+//! functions of a Python file, is `contextcloud`, and it sits behind [`ZoneAdapter`]. A program with no adapter (a build
+//! for a platform that has none, or a caller that gives none) reads `unknown` for every path of a zone file that would
+//! have reached it (DIVERGENCES.md).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,7 +73,7 @@ impl Default for Terms {
 // ------------------------------------------------------------------------------------------------ the zone file
 
 /// The name Python gives the exception an unreadable file raises, which is the only word of it a reason keeps.
-fn python_io_name(error: &std::io::Error) -> &'static str {
+pub(crate) fn python_io_name(error: &std::io::Error) -> &'static str {
     match error.raw_os_error() {
         Some(2) => "FileNotFoundError",
         Some(20) => "NotADirectoryError",
@@ -254,8 +255,13 @@ fn pure_ancestors(path: &[u8]) -> Vec<Vec<u8>> {
 /// index file and its `-wal` and `-shm` siblings. A function of the verified document alone, so every point built from
 /// it names the same paths, an unusable one too.
 pub fn control_paths_of(document: &ZoneDocument) -> Vec<String> {
-    let index = posix::pure_str(document.index.as_bytes());
-    let project = posix::pure_str(document.project.as_bytes());
+    control_paths_from(&document.index, &document.project)
+}
+
+/// `control_paths_of` for an index and a project named by their paths.
+pub fn control_paths_from(index: &str, project: &str) -> Vec<String> {
+    let index = posix::pure_str(index.as_bytes());
+    let project = posix::pure_str(project.as_bytes());
     let parent = posix::pure_parent(&index);
     if parent != project && pure_ancestors(&parent).contains(&project) {
         return vec![format!("{}/", String::from_utf8_lossy(&parent))];
@@ -408,9 +414,14 @@ impl HookZoneInformationPoint for UnusableInformationPoint {
 pub struct AdapterRequest<'a> {
     pub document: &'a ZoneDocument,
     pub home: &'a Path,
+    /// The project the call is read in, which a relative path of the call is under.
+    pub workspace: &'a str,
     pub executable: &'a str,
     /// Whether the recorded policy's sandbox profile writes the host.
     pub host_write: bool,
+    /// No per call sandbox confines the agent here (`sandbox_hook.supported` is false), so the index is trusted by
+    /// permissions alone.
+    pub unconfined: bool,
     pub required_certainty: &'a str,
     pub engine_agreement: i64,
 }
@@ -426,23 +437,38 @@ pub trait ZoneAdapter: Send + Sync {
 pub struct ZoneContext {
     pub environment: ZoneEnvironment,
     pub adapter: Option<Arc<dyn ZoneAdapter>>,
+    /// The per call sandbox confines the agent in this run, which lets an index in the right place be trusted.
+    pub sandboxed: bool,
 }
 
 impl ZoneContext {
+    /// The process's own variables and, where the platform has one, the Context Cloud adapter.
     pub fn from_process() -> ZoneContext {
-        ZoneContext { environment: ZoneEnvironment::from_process(), adapter: None }
+        ZoneContext { environment: ZoneEnvironment::from_process(), adapter: default_adapter(), sandboxed: cfg!(target_os = "linux") }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn default_adapter() -> Option<Arc<dyn ZoneAdapter>> {
+    Some(Arc::new(super::contextcloud::ContextCloudAdapter))
+}
+
+/// The Context Cloud adapter is built on Linux, where the sandbox that makes its index trustworthy exists.
+#[cfg(not(target_os = "linux"))]
+fn default_adapter() -> Option<Arc<dyn ZoneAdapter>> {
+    None
 }
 
 impl std::fmt::Debug for ZoneContext {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("ZoneContext").field("environment", &self.environment).field("adapter", &self.adapter.is_some()).finish()
+        formatter.debug_struct("ZoneContext").field("environment", &self.environment).field("adapter", &self.adapter.is_some()).field("sandboxed", &self.sandboxed).finish()
     }
 }
 
 impl PartialEq for ZoneContext {
     fn eq(&self, other: &ZoneContext) -> bool {
         self.environment == other.environment
+            && self.sandboxed == other.sandboxed
             && match (&self.adapter, &other.adapter) {
                 (Some(left), Some(right)) => Arc::ptr_eq(left, right),
                 (None, None) => true,
@@ -548,8 +574,10 @@ pub fn information_point(home: &Path, image: &[u8], workspace: &str, context: &Z
     let request = AdapterRequest {
         document: &document,
         home,
+        workspace,
         executable: &executable,
         host_write: profile_writes_host(image),
+        unconfined: !context.sandboxed,
         required_certainty: &terms.required_certainty,
         engine_agreement: terms.engine_agreement,
     };

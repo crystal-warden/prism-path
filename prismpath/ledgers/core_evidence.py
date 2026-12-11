@@ -152,6 +152,39 @@ class Bad(Exception):
     """A run the verifier refuses; the message names the first check that failed."""
 
 
+KNOWN_DECIDERS = ("python", "rust")   # who may decide a receipt of a run that holds more than one decider
+
+
+def decider_members(entries, fallback: str) -> dict:
+    """The manifest member that names who decided the receipts of a run's journal `entries`: `decider` when one name
+    decided them all (or `fallback` when the run holds none), `deciders` (sorted, each known) when the Rust and the
+    Python hook both wrote to it. A name that is not known cannot share a run with another one, so Bad is raised and the
+    run stays open."""
+    names = sorted({entry["receipt"]["decider"] for entry in entries})
+    if len(names) <= 1:
+        return {"decider": names[0] if names else fallback}
+    unknown = [name for name in names if name not in KNOWN_DECIDERS]
+    if unknown:
+        raise Bad(f"a run holding receipts of several deciders names only known ones, not {unknown}")
+    return {"deciders": names}
+
+
+def manifest_deciders(manifest: dict) -> tuple:
+    """The deciders a manifest allows its receipts to name, or Bad. A manifest names `decider` (one) or `deciders` (a
+    sorted list of two or more known ones), never both."""
+    if ("decider" in manifest) == ("deciders" in manifest):
+        raise Bad("run.json names its decider as `decider` or as `deciders`, one of them")
+    if "decider" in manifest:
+        if not isinstance(manifest["decider"], str):
+            raise Bad("run.json's decider is not a name")
+        return (manifest["decider"],)
+    names = manifest["deciders"]
+    if not isinstance(names, list) or len(names) < 2 or names != sorted(set(names)) \
+            or any(name not in KNOWN_DECIDERS for name in names):
+        raise Bad("run.json's deciders are not two or more known names, sorted, once each")
+    return tuple(names)
+
+
 def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -617,6 +650,7 @@ def check(run: Path, pin_authority, pin_instance, pin_install=None):
     expected = [(case, index) for case in cases if case["id"] not in excluded for index in range(len(case["readings"]))]
     if len(expected) != len(receipt_lines):
         raise Bad(f"{len(receipt_lines)} receipts for {len(expected)} decisions")
+    deciders = manifest_deciders(manifest)
     receipts = []
     for idx, ((case, index), line) in enumerate(zip(expected, receipt_lines)):
         receipt = canon2.loads(line)
@@ -624,8 +658,8 @@ def check(run: Path, pin_authority, pin_instance, pin_install=None):
             raise Bad(f"receipt {idx} is not in its canonical canon/2 spelling")
         want = {"format": RECEIPT_FORMAT, "idx": idx, "case": case["id"], "reading": index,
                 "image_sha256": sha256_hex(case["image"]), "reading_sha256": sha256_hex(case["readings"][index]),
-                "decider": manifest["decider"]}
-        if any(receipt.get(key) != value for key, value in want.items()):
+                "decider": receipt.get("decider")}
+        if any(receipt.get(key) != value for key, value in want.items()) or receipt.get("decider") not in deciders:
             raise Bad(f"receipt {idx} does not bind case {case['id']} reading {index}")
         if receipt.get("decision") == "route":
             if set(receipt) != set(want) | {"decision", "target"}:
@@ -637,9 +671,11 @@ def check(run: Path, pin_authority, pin_instance, pin_install=None):
         else:
             raise Bad(f"receipt {idx}: the decision is a route or a refusal")
         receipts.append((case, index, receipt))
+    if len(deciders) > 1 and {one[2]["decider"] for one in receipts} != set(deciders):
+        raise Bad("run.json names a decider no receipt names")
     if sets is not None:
         _check_install_receipts(run, cases, receipts, sets)
-    return {"run": str(run), "decider": manifest["decider"], "cases": len(cases), "excluded": len(excluded),
+    return {"run": str(run), "decider": "+".join(deciders), "cases": len(cases), "excluded": len(excluded),
             "receipts": len(receipts), "root": statement["root"],
             "root_statement": "signed" if pinned else "signed-unpinned", "images": len(cases)}, receipts
 

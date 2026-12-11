@@ -10,6 +10,11 @@
 //! text here is the Python word for word, and `tests/test_verify_proofs_cross_language.rs` holds the two to the
 //! frozen corpus `verify_proofs.json`.
 //!
+//! The last part of the file is the third statement kind a witness reads, a home's generation
+//! (`prismpath/ledgers/home_generation.py`): the statement an agent home signs with its authority key, the rule a
+//! witness applies to its head for the home, the witness's cosignature of it and how a home stands against that
+//! cosignature. `tests/test_home_generation_cross_language.rs` holds it to the frozen corpus `home_generation.json`.
+//!
 //! Where the reference raises on input it never checks (a cosignature whose `leaves` is a string, a statement
 //! that has no canon/2 form) these functions return `Err`, so a damaged record is told apart from a verdict.
 
@@ -504,6 +509,272 @@ pub fn verify_consistency(old_count: u64, new_count: u64, old_root: &str, new_ro
         (Some(path), Some(first), Some(second)) => tree::verify_consistency(old_count, new_count, &first, &second, &path),
         _ => false,
     }
+}
+
+// ------------------------------------------------------------------ a home's generation
+
+pub const HOME_FORMAT: &str = "prismpath-home-generation/1";
+pub const HOME_SIGNING_DOMAIN: &[u8] = b"prismpath-home-generation/1\x00";
+pub const HOME_COSIGNATURE_FORMAT: &str = "prismpath-home-witness/1";
+pub const HOME_COSIGNATURE_DOMAIN: &[u8] = b"prismpath-home-witness/1\x00";
+/// `home_generation.EMPTY_FLOOR_SHA256`: the floor digest of a home that holds no floor, the SHA-256 of nothing.
+pub const EMPTY_FLOOR_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+/// `home_generation.MAX_REASON` and `MAX_RESETS`.
+const MAX_REASON: usize = 200;
+const MAX_RESETS: usize = 64;
+const HOME_STATEMENT_BODY: [&str; 9] =
+    ["format", "encoding", "home", "generation", "floor_sha256", "reset_from", "reason", "time_us", "public_key"];
+const HOME_COSIGNATURE_BODY: [&str; 10] = [
+    "format", "encoding", "statement_sha256", "home", "generation", "floor_sha256", "reset_from", "witness_key_id",
+    "witness_public_key", "time_us",
+];
+
+/// How a home stands against what its witness holds.
+pub const HOME_AGREES: &str = "agrees";
+pub const HOME_NOT_REPORTED: &str = "not reported";
+pub const HOME_AHEAD: &str = "ahead";
+pub const HOME_OLDER: &str = "older";
+pub const HOME_FORKED: &str = "forked";
+pub const HOME_EMPTIED: &str = "emptied";
+pub const HOME_INVALID: &str = "invalid";
+
+fn older_cause() -> &'static str {
+    prismpath_rs::causes::name(prismpath_rs::causes::AGENT_HOME_GENERATION_OLDER).unwrap_or_default()
+}
+
+fn emptied_cause() -> &'static str {
+    prismpath_rs::causes::name(prismpath_rs::causes::AGENT_HOME_EMPTIED).unwrap_or_default()
+}
+
+/// `home_generation._whole`: a whole number of one or more. A boolean, a float and a string are not one. Python's
+/// integers have no top, and a generation past 2^64 is no number here (a recorded divergence, since no home gets there).
+fn whole(value: &Value) -> Option<u64> {
+    match value {
+        Value::Number(number) => number.as_u64().filter(|count| *count >= 1),
+        _ => None,
+    }
+}
+
+/// `type(value) is int`: any integer, a boolean excepted.
+fn is_integer(value: &Value) -> bool {
+    matches!(value, Value::Number(number) if number.is_i64() || number.is_u64())
+}
+
+fn canon_with_domain(domain: &[u8], object: &Map<String, Value>, body: &[&str]) -> Option<Vec<u8>> {
+    let mut members = Map::new();
+    for key in body {
+        members.insert((*key).to_string(), object.get(*key)?.clone());
+    }
+    let mut bytes = domain.to_vec();
+    bytes.extend(durable::canon2_bytes(&Value::Object(members)).ok()?);
+    Some(bytes)
+}
+
+/// `home_generation._reset_problem`: a reset names `reset_from` and a short line of text for its reason, both or neither.
+fn home_reset_problem(statement: &Map<String, Value>) -> Option<&'static str> {
+    let (reset_from, reason) = (member(statement, "reset_from"), member(statement, "reason"));
+    if reset_from.is_null() && reason.is_null() {
+        return None;
+    }
+    if reset_from.is_null() || reason.is_null() || whole(reset_from).is_none() {
+        return Some("bad_reset");
+    }
+    let Some(text) = reason.as_str() else { return Some("bad_reset") };
+    let length = text.chars().count();
+    if length == 0 || length > MAX_REASON || text.chars().any(|character| (character as u32) < 0x20 || character as u32 == 0x7f) {
+        return Some("bad_reset");
+    }
+    None
+}
+
+/// `home_generation.statement_problem`: why a home's statement is not one the witness accepts, or `None`. The words are
+/// `bad_format`, `bad_reset`, `unpinned_signer` and `bad_signature`.
+pub fn home_statement_problem(statement: &Value, pinned_authorities: &[Vec<u8>]) -> Option<&'static str> {
+    let Some(object) = statement.as_object() else { return Some("bad_format") };
+    let present: BTreeSet<&str> = object.keys().map(String::as_str).collect();
+    let expected: BTreeSet<&str> = HOME_STATEMENT_BODY.iter().copied().chain(["sig"]).collect();
+    if present != expected
+        || member(object, "format").as_str() != Some(HOME_FORMAT)
+        || member(object, "encoding").as_str() != Some(durable::CANON2)
+        || whole(member(object, "generation")).is_none()
+        || !is_integer(member(object, "time_us"))
+        || !is_hex(object.get("floor_sha256"), 32)
+        || !is_hex(object.get("public_key"), 32)
+        || !is_hex(object.get("sig"), 64)
+        || !member(object, "home").is_string()
+    {
+        return Some("bad_format");
+    }
+    // a refusal is spelled out here, never `?`: in this function `None` means the statement is good
+    let (Some(public_key), Some(signature)) =
+        (member(object, "public_key").as_str().and_then(from_hex), member(object, "sig").as_str().and_then(from_hex))
+    else {
+        return Some("bad_format");
+    };
+    let home = member(object, "home").as_str().unwrap_or_default();
+    if home != key_id_of(&public_key) {
+        return Some("bad_format");
+    }
+    if let Some(problem) = home_reset_problem(object) {
+        return Some(problem);
+    }
+    if !pinned_authorities.iter().any(|raw| key_id_of(raw) == home) {
+        return Some("unpinned_signer");
+    }
+    let Some(message) = canon_with_domain(HOME_SIGNING_DOMAIN, object, &HOME_STATEMENT_BODY) else { return Some("bad_format") };
+    if !verify_ed25519(&public_key, &message, &signature) {
+        return Some("bad_signature");
+    }
+    None
+}
+
+/// The hash a cosignature of the statement names (`home_generation.statement_hash`).
+pub fn home_statement_hash(statement: &Value) -> Option<String> {
+    root_statement::statement_hash(statement)
+}
+
+/// `home_generation.head_refusal`: `(reason, sentence)` when the rule refuses an otherwise good statement against the
+/// witness's head for the home, else `None`. A generation never goes down, one generation is one floor, and a reset must
+/// be from the generation the witness holds.
+pub fn home_head_refusal(head: Option<&Value>, statement: &Value) -> Option<(&'static str, String)> {
+    let head = head?;
+    let held = whole(&head["generation"])?;
+    let generation = whole(&statement["generation"])?;
+    if !statement["reset_from"].is_null() {
+        let from = whole(&statement["reset_from"]);
+        if from != Some(held) {
+            let named = from.map_or_else(|| statement["reset_from"].to_string(), |count| count.to_string());
+            return Some(("reset_not_current", format!("the reset is from generation {named} and the witness holds generation {held} for this home")));
+        }
+        return None;
+    }
+    if generation < held {
+        return Some(("older", format!("generation {generation} is below generation {held}, the last the witness accepted for this home")));
+    }
+    if generation == held && statement["floor_sha256"] != head["floor_sha256"] {
+        return Some(("fork", format!("generation {generation} is under another floor than the one the witness accepted at that generation")));
+    }
+    None
+}
+
+/// `home_generation.next_head`, without the cosignature a Python witness keeps beside it: the generation and floor, the
+/// statement's hash and the resets so far with their reasons.
+pub fn home_next_head(head: Option<&Value>, statement: &Value) -> Result<Value, String> {
+    let digest = home_statement_hash(statement).ok_or("the statement has no canon/2 form")?;
+    let mut resets: Vec<Value> = head.and_then(|held| held["resets"].as_array()).cloned().unwrap_or_default();
+    if !statement["reset_from"].is_null() {
+        resets.push(json!({"from": statement["reset_from"], "to": statement["generation"], "reason": statement["reason"],
+            "statement_sha256": digest}));
+    }
+    let keep = resets.len().saturating_sub(MAX_RESETS);
+    Ok(json!({"generation": statement["generation"], "floor_sha256": statement["floor_sha256"], "statement_sha256": digest,
+        "resets": resets.split_off(keep)}))
+}
+
+/// What a witness does with a home's statement (`witness.Witness.cosign_home` without the signing and the state file):
+/// the head it then holds, or the reason and sentence it refuses with. A refusal leaves the head where it was.
+pub fn home_apply(head: Option<&Value>, statement: &Value, pinned_authorities: &[Vec<u8>]) -> Result<Value, (String, String)> {
+    if let Some(problem) = home_statement_problem(statement, pinned_authorities) {
+        return Err((problem.to_string(), format!("the home statement is refused ({problem})")));
+    }
+    if let Some((reason, sentence)) = home_head_refusal(head, statement) {
+        return Err((reason.to_string(), sentence));
+    }
+    home_next_head(head, statement).map_err(|error| ("bad_format".to_string(), error))
+}
+
+/// `home_generation.cosignature_problem`: why a witness's cosignature of a home is not well formed or does not verify
+/// under the key it carries, or `None`.
+pub fn home_cosignature_problem(cosignature: &Value) -> Option<&'static str> {
+    let Some(object) = cosignature.as_object() else { return Some("bad_cosignature") };
+    let present: BTreeSet<&str> = object.keys().map(String::as_str).collect();
+    let expected: BTreeSet<&str> = HOME_COSIGNATURE_BODY.iter().copied().chain(["sig"]).collect();
+    let reset_from = member(object, "reset_from");
+    if present != expected
+        || member(object, "format").as_str() != Some(HOME_COSIGNATURE_FORMAT)
+        || member(object, "encoding").as_str() != Some(durable::CANON2)
+        || whole(member(object, "generation")).is_none()
+        || !is_integer(member(object, "time_us"))
+        || !(reset_from.is_null() || whole(reset_from).is_some())
+        || !member(object, "home").is_string()
+        || !is_hex(object.get("floor_sha256"), 32)
+        || !is_hex(object.get("statement_sha256"), 32)
+        || !is_hex(object.get("witness_public_key"), 32)
+        || !is_hex(object.get("sig"), 64)
+    {
+        return Some("bad_cosignature");
+    }
+    let Some(public_key) = member(object, "witness_public_key").as_str().and_then(from_hex) else { return Some("bad_cosignature") };
+    if member(object, "witness_key_id").as_str() != Some(key_id_of(&public_key).as_str()) {
+        return Some("witness_key_id_mismatch");
+    }
+    let Some(message) = canon_with_domain(HOME_COSIGNATURE_DOMAIN, object, &HOME_COSIGNATURE_BODY) else { return Some("bad_cosignature") };
+    let Some(signature) = member(object, "sig").as_str().and_then(from_hex) else { return Some("bad_cosignature") };
+    if !verify_ed25519(&public_key, &message, &signature) {
+        return Some("bad_witness_signature");
+    }
+    None
+}
+
+fn standing_report(status: &str, ok: bool, cause: Option<&str>, detail: String) -> Value {
+    json!({"status": status, "ok": ok, "cause": cause, "detail": detail})
+}
+
+/// `home_generation.standing`: how a home stands against the cosignature its witness holds for it, and `ok`, whether the
+/// home may go on. `answer` is the witness's last cosignature for this home, `None` when it holds none, and
+/// `pinned_witness` the reader's own copy of the witness key.
+pub fn home_standing(
+    home_id: &str,
+    generation: u64,
+    floor_digest: &str,
+    holds_floor: bool,
+    answer: Option<&Value>,
+    pinned_witness: &[u8],
+) -> Value {
+    let Some(answer) = answer else {
+        return standing_report(HOME_NOT_REPORTED, true, None, "the witness holds no generation for this home yet".to_string());
+    };
+    let problem = home_cosignature_problem(answer);
+    if problem.is_some() || answer["witness_key_id"].as_str() != Some(key_id_of(pinned_witness).as_str()) {
+        return standing_report(
+            HOME_INVALID,
+            false,
+            None,
+            format!("the witness's answer does not verify under the pinned witness key ({})", problem.unwrap_or("another key")),
+        );
+    }
+    if answer["home"].as_str() != Some(home_id) {
+        return standing_report(HOME_INVALID, false, None, "the witness answered for another home".to_string());
+    }
+    let held = whole(&answer["generation"]).unwrap_or(0);
+    if generation > held {
+        return standing_report(HOME_AHEAD, true, None, format!("the home is at generation {generation} and the witness holds {held}"));
+    }
+    if generation < held {
+        if !holds_floor {
+            return standing_report(
+                HOME_EMPTIED,
+                false,
+                Some(emptied_cause()),
+                format!("the home holds no floor and the witness holds generation {held} for it, so it was emptied and initialised again"),
+            );
+        }
+        return standing_report(
+            HOME_OLDER,
+            false,
+            Some(older_cause()),
+            format!("the home is at generation {generation} and the witness holds {held}, so an earlier set of its signed files was put back"),
+        );
+    }
+    if answer["floor_sha256"].as_str() != Some(floor_digest) {
+        return standing_report(
+            HOME_FORKED,
+            false,
+            Some(older_cause()),
+            format!("the home's floor at generation {generation} is not the floor the witness accepted at that generation"),
+        );
+    }
+    standing_report(HOME_AGREES, true, None, format!("the home is at generation {generation}, as the witness holds it"))
 }
 
 #[cfg(test)]

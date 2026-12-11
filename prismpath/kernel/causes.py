@@ -227,6 +227,11 @@ REGISTRY: Tuple[Tuple[int, str, str, str], ...] = (
     # file that is a symbolic link, goes through a linked directory or has another hard link cannot be held by its path,
     # so a shell command run while one is there waits for the person instead of running without that hold.
     (175, "agent:zone-link-asked",       "routing",   "an agent shell command run while a file the owner's zone protects is a symbolic link, goes through a linked directory or has another hard link, so the per call sandbox cannot hold it read only by its path; escalated and not run, and run with the other protected files held if the person approves"),
+    # -- the home's generation held outside the home (prismpath/ledgers/home_generation.py): a witness that holds the
+    # last generation a home reported refuses a home whose signed files are an older set put back, or that was emptied
+    # and initialised again, so neither is told apart from a home that simply never changed.
+    (176, "agent:home-generation-older", "authority", "an agent home whose generation is lower than the one its outside witness holds, or is the same generation with another floor than the witness holds, so a whole earlier set of its signed files was put back or another story was told at that generation; every call is refused and a write that would record the lower generation is refused, unless the owner signed a reset"),
+    (177, "agent:home-emptied",          "state",     "an agent home that holds no floor and the first generation, initialised again, while its outside witness holds a later generation for it, so the home was emptied of its floor, attestation and manifest copy; every call is refused and a write that would record the first generation is refused, unless the owner signed a reset"),
 )
 
 DIST_RECONCILE_TIMEOUT = 172
@@ -238,6 +243,10 @@ NAMES: Dict[str, int] = {canonical_name: cause_code for cause_code, canonical_na
 # The name a shell command run while a protected file is a link carries, for a reader that compares the cause of a
 # decision by name (prismpath/agent/zone_hold.py) and so need not spell it.
 ZONE_LINK_ASKED = CODES[175][0]
+
+# The names a home found older or emptied by its witness carries (prismpath/ledgers/home_generation.py).
+HOME_GENERATION_OLDER = CODES[176][0]
+HOME_EMPTIED = CODES[177][0]
 
 # The engine's stop vocabulary (engine.py `stopped`), mapped onto the registry. 'terminal'
 # and 'waiting' are clean outcomes and deliberately have no cause code.

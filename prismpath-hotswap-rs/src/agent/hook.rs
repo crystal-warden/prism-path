@@ -16,8 +16,9 @@
 //! to: the answer carries `updatedInput` (`rewrite`, `profile` and `zone_hold`).
 //!
 //! What this port leaves to the Python hook, and says so with a deny and never an allow: a release that holds
-//! `agent.zones`, the Context Cloud adapter (a zone file whose program and index are there reads `unknown` for every
-//! path unless the caller names an adapter, `zones`), and the nested sandbox of `prismpath agent run`. The answer of a
+//! `agent.zones` of a home that follows a stream and the nested sandbox of `prismpath agent run`. A zone file whose
+//! program and index are there is read by the Context Cloud adapter on Linux (`contextcloud`), which reads an edit that
+//! changes the source of a file that defines no protected code as `unknown`. The answer of a
 //! call it does decide is Python's byte for byte (`prismpath/portable/conformance/hook_io.json`).
 
 use std::path::{Path, PathBuf};
@@ -36,7 +37,7 @@ use super::{floor, follower};
 use super::home::{load_checked, AgentError, Environment, RUNS_DIR};
 use super::pyerr::{decode_utf8, detail, loads, repr};
 use super::session::{read as read_session, AgentFold};
-use super::zones::Terms;
+use super::zones::{Terms, ZoneContext};
 use crate::core_image::{core_render, Decision as CoreDecision, DecisionKind, Policy, Verdict};
 use crate::governor::{Decision, ExtrasOf, Governor, GovernorPolicy, PolicyFailure, Proposal, ReceiptJournal, StateRead};
 use crate::run_extras::Extras;
@@ -92,6 +93,15 @@ pub struct Options {
 }
 
 impl Options {
+    /// The zone setting this run reads zones with. A run that does not apply the per call sandbox does not confine the
+    /// agent, whatever platform it is on, and the Context Cloud adapter is told so (`sandbox_hook.supported`).
+    pub fn zone_setting(&self) -> ZoneSetting {
+        match (&self.zone, self.sandbox.supported()) {
+            (ZoneSetting::FromHome, false) => ZoneSetting::FromHomeWith(ZoneContext { sandboxed: false, ..ZoneContext::from_process() }),
+            (other, _) => other.clone(),
+        }
+    }
+
     pub fn new(environment: Environment) -> Options {
         Options { environment, decider: crate::run_store::DECIDER.to_string(), zone: ZoneSetting::FromHome, sandbox: SandboxMode::Platform,
             uncovered: Vec::new(),
@@ -332,7 +342,7 @@ fn decide_call(home: &Path, data: &Map<String, Value>, session: &str, policy: Ar
     let propose = |state: Option<&Value>| -> Result<Proposal<'static>, String> {
         let history = state.and_then(Value::as_object);
         let hold_files = data.get("tool_name").and_then(Value::as_str) == Some("Bash") && options.sandbox.supported();
-        let evaluation = evaluate(&input, &options.environment, &policy, home, &options.zone, history, &CallOptions { hook_code: &options.hook_code, hold_files, terms }).map_err(|failure| failure.0)?;
+        let evaluation = evaluate(&input, &options.environment, &policy, home, &options.zone_setting(), history, &CallOptions { hook_code: &options.hook_code, hold_files, terms }).map_err(|failure| failure.0)?;
         #[cfg(target_os = "linux")]
         {
             *sandboxed.borrow_mut() = None;

@@ -204,11 +204,11 @@ impl Reader<'_> {
                 }
                 0..=0x1f => return Err(JsonError::Invalid),
                 _ => {
-                    // the text is UTF-8 already, so copy the character whole
-                    let rest = std::str::from_utf8(&self.text[self.at..]).map_err(|_| JsonError::Invalid)?;
-                    let character = rest.chars().next().ok_or(JsonError::Invalid)?;
-                    out.push(character);
-                    self.at += character.len_utf8();
+                    // the text is UTF-8 already and the run ends at an ASCII byte, so it is whole characters. Copying a
+                    // run at a time keeps a long string linear (a 4 MiB line is read).
+                    let run = self.text[self.at..].iter().position(|byte| matches!(byte, b'"' | b'\\' | 0..=0x1f)).unwrap_or(self.text.len() - self.at);
+                    out.push_str(std::str::from_utf8(&self.text[self.at..self.at + run]).map_err(|_| JsonError::Invalid)?);
+                    self.at += run;
                 }
             }
         }

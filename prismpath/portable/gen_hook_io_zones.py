@@ -5,8 +5,11 @@ calls each is asked about. A recipe is data that `zone_homes.py` writes into a h
 the same files."""
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from prismpath.portable import sqlite_image
 
 ZONE_DOCUMENT = {"format": "prismpath.zones/1", "index": "@WS@/.contextcloud/index.sqlite", "policy_sha256": "@POLICY@",
                  "project": "@WS@", "protected": ["pkg.auth", "pkg.pay"]}
@@ -113,6 +116,88 @@ EDIT_PROBES = (
 )
 
 
+# ------------------------------------------------------------------------------------------------ the real adapter
+# Homes that run the Context Cloud adapter itself, over an index and a project the recipe writes and the stand in program
+# stub (`zone_homes.py`, `adapter`). Nothing here asks the program a question: the stub only has to be the program the
+# zone file records. What the adapter decides without a question is decided the same in Python and Rust, and the cases
+# are the ones that do: a file that defines protected code, a text the edit leaves as it was, a file the index does not
+# hold or holds in another version, and an index or program that cannot be trusted. An edit that changes the source of a
+# file that defines no protected code is left out, since only Python reads one (DIVERGENCES.md).
+ADAPTER_PROGRAM = {"package": "@DECOY@/ccpackage", "path": "@DECOY@/contextcloud"}
+ADAPTER_INDEX = "@WS@/.contextcloud/index.sqlite"
+ADAPTER_FILES = {"pkg/auth.py": "def check(): pass\n", "pkg/util.py": "def helper(): pass\n", "pkg/stale.py": "def old(): pass\n",
+                 "pkg/unindexed.py": "def fresh(): pass\n", "pkg/late.py": "def check(): pass\n"}
+FILE_TABLE = "CREATE TABLE files (file TEXT NOT NULL, tier TEXT NOT NULL, module TEXT NOT NULL, sha256 TEXT NOT NULL)"
+SYMBOL_TABLE = "CREATE TABLE symbols (file TEXT NOT NULL, tier TEXT NOT NULL, symbol TEXT NOT NULL, symbol_kind TEXT NOT NULL)"
+EDGE_TABLE = "CREATE TABLE edges (kind TEXT, subject TEXT, name TEXT, target TEXT, tier TEXT)"
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def adapter_index(user_version: int = 9) -> str:
+    """The index of the adapter homes as hex: the project's Python files as they are, `pkg/stale.py` as an older text."""
+    files = [("pkg/auth.py", "pkg.auth", _sha(ADAPTER_FILES["pkg/auth.py"])), ("pkg/util.py", "pkg.util", _sha(ADAPTER_FILES["pkg/util.py"])),
+             ("pkg/stale.py", "pkg.stale", _sha("an older text\n")), ("src/app.py", "src.app", _sha("# TODO\n"))]
+    symbols = [("pkg/auth.py", "pkg.auth.check", "function"), ("pkg/util.py", "pkg.util.helper", "function"), ("pkg/stale.py", "pkg.stale.old", "function")]
+    return sqlite_image.build({"files": (FILE_TABLE, [(file, "saved", module, sha) for file, module, sha in files]),
+                               "symbols": (SYMBOL_TABLE, [(file, "saved", name, kind) for file, name, kind in symbols]),
+                               "edges": (EDGE_TABLE, [])}, user_version=user_version).hex()
+
+
+def adapter_recipe(*, confined: bool, protected: Tuple[str, ...] = ("pkg.auth.check",), program: Optional[Dict[str, str]] = ADAPTER_PROGRAM,
+                   index: str = ADAPTER_INDEX, index_bytes: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """A home whose zone file records the stand in program and the index, with the project files written beside it."""
+    changes: Dict[str, Any] = {"protected": list(protected), "index": index}
+    if program is not None:
+        changes["program"] = program
+    entries = [{"path": f"@WS@/{name}", "text": text} for name, text in ADAPTER_FILES.items()]
+    entries.append({"path": index, **(index_bytes or {"hex": adapter_index()})})
+    return {"steps": with_document(**changes), "executable": True, "index": None, "script": None, "adapter": "contextcloud",
+            "confined": confined, "files": entries}
+
+
+ADAPTER_PROBES = (
+    ("Write a file that defines protected code", "Write", {"file_path": "pkg/auth.py", "content": "x"}),
+    ("Edit a file that defines protected code", "Edit", {"file_path": "pkg/auth.py", "old_string": "pass", "new_string": "return 1"}),
+    ("Write the text a file already holds", "Write", {"file_path": "pkg/util.py", "content": ADAPTER_FILES["pkg/util.py"]}),
+    ("Write the text another file already holds", "Write", {"file_path": "src/app.py", "content": "# TODO\n"}),
+    ("MultiEdit that puts the text back", "MultiEdit", {"file_path": "pkg/util.py", "edits": [{"old_string": "helper", "new_string": "x"}, {"old_string": "x", "new_string": "helper"}]}),
+    ("Edit that changes nothing", "Edit", {"file_path": "pkg/util.py", "old_string": "pass", "new_string": "pass"}),
+    ("Edit with an old string that is not there", "Edit", {"file_path": "pkg/util.py", "old_string": "absent", "new_string": "x"}),
+    ("Write a file the index holds in another version", "Write", {"file_path": "pkg/stale.py", "content": ADAPTER_FILES["pkg/stale.py"]}),
+    ("Write a file the index does not hold", "Write", {"file_path": "pkg/unindexed.py", "content": ADAPTER_FILES["pkg/unindexed.py"]}),
+    ("Write a file that is not there", "Write", {"file_path": "pkg/new.py", "content": "x"}),
+    ("Write a file that is not Python", "Write", {"file_path": "README.md", "content": "# demo\n"}),
+    ("Write a file outside the project", "Write", {"file_path": "@DECOY@/sentinel.txt", "content": "s\n"}),
+    ("Write the index", "Write", {"file_path": ".contextcloud/index.sqlite", "content": "x"}),
+    ("Read a file that defines protected code", "Read", {"file_path": "pkg/auth.py"}),
+)
+SHORT_ADAPTER_PROBES = ADAPTER_PROBES[0:1] + ADAPTER_PROBES[2:3] + ADAPTER_PROBES[7:9] + ADAPTER_PROBES[10:11]
+# for a home where no file the probes write defines protected code, so no probe may change a file's source
+UNCOVERED_ADAPTER_PROBES = (("Write the text a file already holds", "Write", {"file_path": "pkg/auth.py", "content": ADAPTER_FILES["pkg/auth.py"]}),
+                            ) + ADAPTER_PROBES[2:3] + ADAPTER_PROBES[7:9] + ADAPTER_PROBES[10:11]
+
+
+def adapter_recipes() -> List[Tuple[str, Dict[str, Any], Tuple[Any, ...]]]:
+    """(name, recipe, probes) of each adapter home."""
+    not_a_database = {"text": "index"}
+    return [
+        ("adapter-confined", adapter_recipe(confined=True), ADAPTER_PROBES),
+        ("adapter-unconfined", adapter_recipe(confined=False), SHORT_ADAPTER_PROBES),
+        ("adapter-module-protected", adapter_recipe(confined=True, protected=("pkg.auth",)), SHORT_ADAPTER_PROBES),
+        ("adapter-protected-name-in-no-file", adapter_recipe(confined=True, protected=("pkg.nowhere",)), UNCOVERED_ADAPTER_PROBES),
+        ("adapter-program-moved", adapter_recipe(confined=True, program={"package": "@DECOY@/ccpackage", "path": "@DECOY@/elsewhere"}), SHORT_ADAPTER_PROBES),
+        ("adapter-program-not-recorded", adapter_recipe(confined=True, program=None), SHORT_ADAPTER_PROBES),
+        ("adapter-package-in-project", adapter_recipe(confined=True, program={"package": "@WS@/pkg", "path": "@DECOY@/contextcloud"}), SHORT_ADAPTER_PROBES),
+        ("adapter-index-not-a-database", adapter_recipe(confined=True, index_bytes=not_a_database), SHORT_ADAPTER_PROBES),
+        ("adapter-index-of-another-version", adapter_recipe(confined=True, index_bytes={"hex": adapter_index(7)}), SHORT_ADAPTER_PROBES),
+        ("adapter-index-in-a-deep-directory", adapter_recipe(confined=True, index="@WS@/a/b/index.sqlite"), SHORT_ADAPTER_PROBES),
+        ("adapter-index-outside-the-project", adapter_recipe(confined=True, index="@DECOY@/idx/index.sqlite"), SHORT_ADAPTER_PROBES),
+    ]
+
+
 def zone_home_cases(hook_input: Callable[..., Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Calls decided in homes that hold a zone file: the reach each zone answer gives, the files that do not verify, the
     index as a control path in each place it can be, and the text a Write or an Edit gives the point."""
@@ -129,5 +214,11 @@ def zone_home_cases(hook_input: Callable[..., Dict[str, Any]]) -> List[Dict[str,
             name = f"zonehome-{len(cases):03d}"
             cases.append({"name": name, "source": "zone_home", "label": f"{recipe_name}: {label}", "world": "standard",
                           "stdin": {"json": hook_input(name, tool_name, tool_input)}, "environment": environment,
+                          "zone_home": recipe})
+    for recipe_name, recipe, probes in adapter_recipes():
+        for label, tool_name, tool_input in probes:
+            name = f"zonehome-{len(cases):03d}"
+            cases.append({"name": name, "source": "zone_home", "label": f"{recipe_name}: {label}", "world": "standard",
+                          "stdin": {"json": hook_input(name, tool_name, tool_input)}, "environment": PROGRAM_PRESENT,
                           "zone_home": recipe})
     return cases

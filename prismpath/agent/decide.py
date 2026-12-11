@@ -50,7 +50,10 @@ def load_checked(home: Path):
     try:
         manifest_home.terms(home, policy.image)     # a recorded manifest verifies again, or nothing is decided
     except manifest_home.ManifestHomeError as exc:
-        raise AgentError(str(exc)) from None
+        refused = AgentError(str(exc))
+        if hasattr(exc, "cause_name"):          # a home its witness shows to be older or emptied (`HomeBehindWitness`)
+            refused.cause_name = exc.cause_name
+        raise refused from None
     return policy, session_state.store(home / RUNS_DIR)
 
 
@@ -499,7 +502,7 @@ def hook(raw: bytes, env: Optional[Mapping[str, str]] = None, nested=None,
                                      f"({home_detail(exc)}). `prismpath agent verify` seals it later."}
         if event in OUTCOME_EVENTS:     # the call already ran: there is nothing to deny, and nothing changes
             return {"systemMessage": f"PrismPath could not record this outcome ({home_detail(exc)}). Nothing was changed."}
-        return _annotate_floor_unable(deny_answer(home_detail(exc)),
+        return _annotate_floor_unable(deny_answer(home_detail(exc), getattr(exc, "cause_name", None) or HOOK_ERROR),
                                       floor_unable_notice or getattr(exc, "floor_unable", None))
 
 

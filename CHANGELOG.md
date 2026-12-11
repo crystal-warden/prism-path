@@ -8,6 +8,22 @@ spec stable.
 
 ## [Unreleased]
 
+### Changed: the Rust crates need Rust 1.97 (2026-12-11)
+
+- **`prismpath-rs`, `prismpath-telemetry-rs`, `prismpath-preflight` and `prismpath-hotswap-rs` declare
+  `rust-version = "1.97"`**, the toolchain the project is built and tested with. They declared 1.82 and 1.85.
+
+### Added: an agent home's generation held by an outside witness (2026-12-11)
+
+- **A home that names a witness is told apart from one put back or emptied.** The witness reads a third statement,
+  `prismpath-home-generation/1`, signed by the home's authority key, keeps one head per home, and refuses a generation
+  below the head or a second floor at the same generation. `agent init` and `agent zones set` report before they write
+  and change nothing when the witness does not answer, `agent doctor` and `agent verify` ask it live, and the hook
+  compares the home with the last answer the home kept and asks no one. A move backward on purpose is a reset signed by
+  the authority key (`agent init --reset-floor`, `agent witness-reset`). Causes 176 `agent:home-generation-older` and
+  177 `agent:home-emptied` are registered, and `home_generation.json` is a new frozen corpus both runtimes replay.
+  A home that names no witness behaves as it did.
+
 ### Changed: the Rust Facet tools match the Python ones (2026-12-11)
 
 - **The Rust crates hold the predicate profile, the baked spiral sidecar, the durable epoch journal, the canary

@@ -128,7 +128,7 @@ fn compose_pair(first: u32, second: u32) -> Option<u32> {
         return Some(HANGUL_SYLLABLE_BASE + (lead * HANGUL_VOWEL_COUNT + vowel) * HANGUL_TRAIL_COUNT);
     }
     let is_open_syllable = (HANGUL_SYLLABLE_BASE..HANGUL_SYLLABLE_BASE + HANGUL_SYLLABLE_COUNT).contains(&first)
-        && (first - HANGUL_SYLLABLE_BASE) % HANGUL_TRAIL_COUNT == 0;
+        && (first - HANGUL_SYLLABLE_BASE).is_multiple_of(HANGUL_TRAIL_COUNT);
     if is_open_syllable && (HANGUL_TRAIL_BASE + 1..HANGUL_TRAIL_BASE + HANGUL_TRAIL_COUNT).contains(&second) {
         return Some(first + (second - HANGUL_TRAIL_BASE));
     }

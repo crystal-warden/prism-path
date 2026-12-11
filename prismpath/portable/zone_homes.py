@@ -16,6 +16,11 @@ recipe, so Python writes it here and the Rust tests write it again from the same
   files       more files to make, each `{"path", "mode", "text"}` or `{"path", "directory": true}` or `{"path", "symlink"}`, for a program on a PATH
               or an index that is not a file.
   script      the table the scripted information point answers from, or null for a home with no adapter.
+  adapter     `"contextcloud"` runs the real Context Cloud adapter, over the index and the project files the recipe writes
+              and the stand in program stub, instead of a scripted point. `confined` says whether the per call sandbox is
+              taken to confine the agent in the case (Python's `sandbox_hook.supported`), which decides whether an index
+              the agent's user owns can be trusted. The recorded corpus is made with no sandbox, so a recipe that needs a
+              trusted index says `confined`. A file entry may hold `hex`, bytes written as they are, for an index.
 
 Tokens are `@WS@`, `@DECOY@` and `@HOME@` as in the hook corpus, `@POLICY@` (the sha256 of the policy the home records)
 and `@OTHER_POLICY@` (the sha256 of text no policy has).
@@ -29,7 +34,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
-from prismpath.agent import zones as zone_module
+from prismpath.agent import sandbox_hook, zones as zone_module
 from prismpath.information.contextcloud import control_paths_of
 from prismpath.kernel import canon2
 from prismpath.onion import keys as onion_keys
@@ -178,6 +183,9 @@ def apply(arena: Any, starter: str, recipe: Dict[str, Any]) -> List[Path]:
             target.mkdir()
         elif entry.get("symlink"):
             os.symlink(entry["symlink"], target)
+        elif "hex" in entry:
+            target.write_bytes(bytes.fromhex(entry["hex"]))
+            os.chmod(target, entry.get("mode", 0o644))
         else:
             target.write_text(entry.get("text", ""), encoding="utf-8")
             os.chmod(target, entry.get("mode", 0o644))
@@ -210,15 +218,19 @@ def installed(arena: Any, starter: str, recipe: Optional[Dict[str, Any]], adapte
         yield
         return
     original = zone_module.ContextCloudZones
+    original_supported = sandbox_hook.supported
     sha = image_sha256(arena, starter)
     script = expand(recipe["script"], arena, starter, sha) if recipe.get("script") is not None else None
     if adapter is not None:
         zone_module.ContextCloudZones = adapter
     elif script is not None:
         zone_module.ContextCloudZones = lambda document, *args, **kwargs: ScriptedZoneInformationPoint(script, document)
+    if recipe.get("adapter") == "contextcloud":
+        sandbox_hook.supported = lambda: bool(recipe.get("confined"))
     made = apply(arena, starter, recipe)
     try:
         yield
     finally:
         zone_module.ContextCloudZones = original
+        sandbox_hook.supported = original_supported
         remove(made)

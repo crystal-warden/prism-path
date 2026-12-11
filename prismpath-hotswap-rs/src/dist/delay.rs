@@ -137,7 +137,6 @@ impl<A: Adapter> Pep<A> {
         }
         let floor = Floor { seq: staged.seq, ids: staged.envelope_ids() };
         let previous = self.active.clone();
-        self.installed.mark(false, true, None)?; // L2: before the commit, in the anchor part
         self.flip("commit", staged, previous, floor)
     }
 }

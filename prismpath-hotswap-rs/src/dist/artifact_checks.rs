@@ -101,3 +101,12 @@ pub fn check_policy_ppt(envelope: &Envelope, body: &[u8], pep: &PepView) -> Opti
 pub fn check_policy_spiral(_envelope: &Envelope, _body: &[u8], _pep: &PepView) -> Option<String> {
     None
 }
+
+/// The V11 check of a `policy.core` body for the PEP's kind. A gateway checks the policy under its own reading and fields
+/// (`gateway::kind::check_policy_core_of`), and every other kind under the reading domain its adapter supplies.
+pub fn check_policy_core_of_kind(envelope: &Envelope, body: &[u8], pep: &PepView) -> Option<String> {
+    match pep.kind.kind() {
+        super::TargetKind::Gateway => crate::gateway::kind::check_policy_core_of(envelope, body, pep),
+        _ => check_policy_core(envelope, body, pep),
+    }
+}

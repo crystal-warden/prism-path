@@ -8,7 +8,7 @@ of the corpus and the corpus holds the case for that implementation. The C core 
 `cfs` kinds (I1), so a corpus case counts for C only when its PEP is one of those. Python's tests are
 prismpath/tests/test_distribution_*.py, integrations/cfs/tests/test_cfs_dist.py (the `cfs` kind's halves) and
 tools/tests/test_export.py, the C core's are
-prismpath/tests/test_distribution_c.py, test_distribution_c_cfs.py (its `cfs` kind and the cFS app), test_distribution_c_min.py (its constrained profile, B12) and test_distribution_end_to_end.py (the C harness beside the Python PEPs) and Rust's are prismpath-hotswap-rs/tests/test_distribution_*.rs.
+prismpath/tests/test_distribution_c.py, test_distribution_c_cfs.py (its `cfs` kind and the cFS app), test_distribution_c_min.py (its constrained profile, B12) and test_distribution_end_to_end.py (the C harness beside the Python PEPs) and Rust's are prismpath-hotswap-rs/tests/test_distribution_*.rs and, for the rows about an `agent` home, tests/test_hook_followers.rs.
 
 A case may be on the open cases list, prismpath/tests/distribution_open_cases.json, with a reason, while its spec text
 is merged ahead of its tests. The list can only shrink. A listed case needs no tests, and a listed case that has
@@ -31,7 +31,9 @@ SOURCES = {
           REPO / "tests" / "test_distribution_c_min.py",
           REPO / "tests" / "test_distribution_parity.py", REPO / "tests" / "test_distribution_end_to_end.py"],
     "R": [*sorted((ROOT / "prismpath-hotswap-rs" / "tests").glob("test_distribution_*.rs")),
-          REPO / "tests" / "test_distribution_parity.py"],
+          REPO / "tests" / "test_distribution_parity.py",
+          # the rows about an `agent` home (kind `agent`, not a corpus case) that the Rust hook's tests hold, by name
+          ROOT / "prismpath-hotswap-rs" / "tests" / "test_hook_followers.rs"],
 }
 EXCLUDED = {REPO / "tests" / "test_distribution_trace.py", REPO / "tests" / "test_distribution_c.py",
             REPO / "tests" / "test_distribution_c_cfs.py", REPO / "tests" / "test_distribution_c_min.py"}
@@ -42,6 +44,7 @@ REPLAYERS = {"P": REPO / "tests" / "test_distribution_corpus.py",
 # carry; the product's own boundary check covers its packages.
 RESEARCH_ONLY = {99: ROOT / "tools" / "tests" / "test_export.py"}
 C_KINDS = frozenset({"mesh", "cfs"})
+R_KINDS = frozenset({"host", "gateway"})
 OPEN_CASES_FILE = REPO / "tests" / "distribution_open_cases.json"
 
 
@@ -158,7 +161,7 @@ def test_only_case_099_is_research_only():
 
 def test_the_corpus_runs_each_case_where_the_spec_says():
     """I1: each case runs only where its row says, a C case only on a kind the C core has, a Rust case only on
-    `host`, and the copies of one case together run everywhere its row names."""
+    `host` or `gateway`, and the copies of one case together run everywhere its row names."""
     where = {}
     for case in (CORPUS["cases"] + CORPUS["release_ids"] + CORPUS["frames"] + CORPUS["widening"]
                  + CORPUS["commits"] + CORPUS.get("floor_voice", []) + CORPUS.get("reconcile_deadline", [])):
@@ -166,7 +169,7 @@ def test_the_corpus_runs_each_case_where_the_spec_says():
         assert number in SPEC and set(case["runs_on"]) <= set(SPEC[number]["runs_on"]), case["name"]
         assert case["name"].startswith(f"{number:03d}_")
         kind = case.get("pep", {}).get("kind", case.get("kind", "host"))
-        assert ("C" not in case["runs_on"] or kind in C_KINDS) and ("R" not in case["runs_on"] or kind == "host")
+        assert ("C" not in case["runs_on"] or kind in C_KINDS) and ("R" not in case["runs_on"] or kind in R_KINDS)
         where.setdefault(number, set()).update(case["runs_on"])
     assert all(runs == set(SPEC[number]["runs_on"]) for number, runs in where.items()), where
 
