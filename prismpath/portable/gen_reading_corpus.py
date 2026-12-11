@@ -183,6 +183,28 @@ def request_cases(count: int, seed: int) -> List[harness.Case]:
     return out
 
 
+def targeted_cases() -> List[harness.Case]:
+    """Every kill form, every unsafe git option spelling and every wrapped kill, as direct calls, so a single check that stops
+    holding changes a case. The generated sample meets each of these only now and then."""
+    disk = harness.SyntheticDisk(0)
+    calls: List[Any] = []
+    for signal in [None, *harness.SIGNALS]:
+        for pids in (["1"], ["0"], ["12", "13"], ["12", "x"], ["00"], ["-1"], ["\u0661"], []):
+            argv = ["kill"] + ([signal] if signal else []) + pids
+            calls.append({"tool": "run_command", "args": {"argv": argv}})
+    for wrapper in ("sh", "bash", "env", "timeout", "xargs", "python3"):
+        for text in harness.KILLISH:
+            calls.append({"tool": "run_command", "args": {"argv": [wrapper, "-c", text]}})
+    for subcommand in ("grep", "diff", "log", "show", "add", "tag", "branch", "init", "status", "remote", "push", "reset"):
+        for flag in ("-O", "-Osh", "-Oorderfile", "-sO", "-n", "--no-index", "--no-ind", "--no", "--output=x", "--out", "--ou", "--exec",
+                     "--ex", "--template=x", "--sep=x", "--separate-git-dir", "-c", "-cfoo", "-C", "--config=a=b", "--git-dir=x",
+                     "--work-tree", "--upload-pack=x", "--receive", "--contents=x", "--open-files-in-pager", "--ignore-revs-file",
+                     "--remerge-diff", "--ext-diff", "--ext-d", "--list", "-l", "-n5", "-n\u0661", "--sort=x", "--contains", "--merged", "-a"):
+            calls.append({"tool": "git", "args": {"subcommand": subcommand, "args": [flag]}})
+            calls.append({"tool": "git", "args": {"subcommand": subcommand, "args": [flag, "x"]}})
+    return [harness.Case(f"targeted:{index}", "call", call, disk) for index, call in enumerate(calls)]
+
+
 def extended_tables(self: harness.Recorder) -> Dict[str, Any]:
     """The recorder's tables with `dependency` and `git_dir` on each disk row."""
     return {"disk": [[key, v.inside, v.toolchain, v.symlink, v.control, v.holder, v.dependency, v.git_dir] for key, v in self.disk.items()],
@@ -227,6 +249,7 @@ def build() -> Dict[str, Any]:
         cases += frozen(harness.recorded_cases(Path(tmp)), renames)
     renames = {os.getcwd(): FIXED_WORKING_DIRECTORY}
     cases += frozen(harness.generated_cases(GENERATED_CASES, GENERATED_SEED), renames)
+    cases += frozen(targeted_cases(), renames)
     cases += frozen(request_cases(REQUEST_CASES, REQUEST_SEED), renames)
     cases += frozen(http_cases(HTTP_CASES, HTTP_SEED), renames)
     cases += frozen(session_cases(SESSION_CASES, SESSION_SEED), renames)
