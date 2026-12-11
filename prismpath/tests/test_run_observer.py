@@ -281,3 +281,34 @@ def test_the_store_refuses_a_runner_digest_that_is_not_a_sha256(project):
     _hook(home, ws, "PreToolUse", "Bash", {"command": COMMAND}, "toolu_B")
     with pytest.raises(run_store.RunError, match="not a SHA-256"):
         _runner_reports(home, 0, digest="short")
+
+
+# ------------------------------------------------------------------------------ the doctor and the export read it too
+def _agent_dir(home):
+    return home / ".config" / "prismpath" / "agent"
+
+
+def test_doctor_fails_a_run_the_observer_finds_incomplete(project):
+    home, ws = project
+    _hook(home, ws, "PreToolUse", "Bash", {"command": COMMAND}, "toolu_B")
+    _runner_reports(home, 0, command=OTHER_COMMAND)
+    done = _cli(home, "agent", "doctor", "--project", str(ws), "--json")
+    runs = next(check for check in json.loads(done.stdout)["checks"] if check["check"] == "runs")
+    assert runs["status"] == "fail" and causes.UNRECEIPTED_RUN in runs["detail"]
+
+
+def test_the_gemara_export_refuses_a_run_the_observer_finds_incomplete(project):
+    from prismpath.exports import gemara
+    home, ws = project
+    _hook(home, ws, "PreToolUse", "Bash", {"command": COMMAND}, "toolu_B")
+    _runner_reports(home, 0, command=OTHER_COMMAND)
+    _verify(home)                                  # seals the run, which the export needs
+    with pytest.raises(gemara.UnverifiedEvidenceError, match=causes.UNRECEIPTED_RUN):
+        gemara.verify_run(_run_dir(home), _agent_dir(home))
+
+
+def test_the_gemara_export_accepts_an_honest_run(honest):
+    from prismpath.exports import gemara
+    home, _ = honest
+    _verify(home)
+    assert gemara.verify_run(_run_dir(home), _agent_dir(home))["outcomes"] == 1
