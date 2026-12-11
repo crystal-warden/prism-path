@@ -56,7 +56,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from prismpath.distribution import floor
 from prismpath.exports import (
     gemara_floor_answers, gemara_holding_enforcement_points, gemara_journal_binding, gemara_journal_marks,
-    gemara_refused_reported, gemara_statements, gemara_witness)
+    gemara_refused_reported, gemara_statements)
 from prismpath.exports.gemara_information_points import (
     InformationPointAssessment, absence_message, absent_fields_read_restrictive, evidence_information_point_assessments)
 from prismpath.information import catalog
@@ -65,7 +65,7 @@ from prismpath.information.parsefacts import ParseFacts
 from prismpath.information.projecttests import ProjectTests
 from prismpath.information.protectedfacts import ProtectedFacts
 from prismpath.kernel import canon2, causes, decision as kernel_decision
-from prismpath.ledgers import core_evidence, journal_reader, run_store
+from prismpath.ledgers import core_evidence, journal_reader, run_store, witness_reader
 
 GEMARA_VERSION = "1.1.0"
 POLICY_TYPE = "Policy"
@@ -775,7 +775,7 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
     through the reference kernel. The journal, when the run has one, must check line by line, its receipts must be the
     sealed receipts byte for byte, and its hash must be the one the signed manifest names, which binds every mark. The
     outcomes file, when there is one, must hold its hash chain and each bound line must name a journal receipt it fits
-    (`run_store.check_outcomes`). A witness the keys pin or name must let the run verify (`gemara_witness`). Any
+    (`run_store.check_outcomes`). A witness the keys pin or name must let the run verify (`witness_reader`). Any
     failure raises `UnverifiedEvidenceError` naming it. Nothing is locked, sealed or written."""
     directory = Path(run_dir)
     if not directory.is_dir():
@@ -804,10 +804,10 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
                     run_store.outcome_lines(outcomes_path.read_bytes(), session), entries, session)
         elif (directory / run_store.OUTCOMES).exists():
             raise UnverifiedEvidenceError("the run has outcome lines and no journal to bind them to")
-        witnessed = gemara_witness.witness_status(directory, cases, keys)
+        witnessed = witness_reader.require_witness(directory, cases, keys)["status"]
     except UnverifiedEvidenceError as error:
         raise UnverifiedEvidenceError(f"{directory} does not verify: {error}") from None
-    except (core_evidence.Bad, gemara_witness.WitnessRefusal) as error:
+    except (core_evidence.Bad, witness_reader.WitnessRefusal) as error:
         raise UnverifiedEvidenceError(f"{directory} does not verify: {error}") from None
     except run_store.RunError as error:
         raise UnverifiedEvidenceError(f"{directory} does not verify: {error}") from None
