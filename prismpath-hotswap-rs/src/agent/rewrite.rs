@@ -25,11 +25,28 @@ use crate::run_store::run_dir_name;
 use crate::sandbox::hook::{sandbox_input, sandbox_profile_for_call, InputOptions, Observe};
 use crate::sandbox::profile::Profile;
 
-/// The per call sandbox the rewritten command names: the interpreter and the runner program it runs under.
+/// The per call sandbox the rewritten command names. Either the interpreter and Python's `sandbox_exec.py`, or, with an
+/// empty `python`, a runner program of its own that needs no interpreter (`prismpath-sandbox-run`, named in `script`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Runner {
     pub python: String,
     pub script: String,
+}
+
+/// The name of the runner program that is installed beside the hook.
+pub const NATIVE_RUNNER: &str = "prismpath-sandbox-run";
+
+impl Runner {
+    /// The native runner program at `program`, run with no interpreter.
+    pub fn native(program: impl Into<String>) -> Runner {
+        Runner { python: String::new(), script: program.into() }
+    }
+
+    /// The runner program installed beside `hook`, when it is there as a file.
+    pub fn beside(hook: &Path) -> Option<Runner> {
+        let program = hook.parent()?.join(NATIVE_RUNNER);
+        program.is_file().then(|| Runner::native(program.to_string_lossy().to_string()))
+    }
 }
 
 /// The backend the per call sandbox of a hook not nested in `prismpath agent run` is recorded with.
@@ -59,7 +76,7 @@ pub fn prepare(data: &Map<String, Value>, home: &Path, policy: &Policy, evaluati
         return Err(reason);
     }
     if runner.is_none() {
-        return Err("no per call sandbox runner is configured for this hook (PRISMPATH_SANDBOX_PYTHON and PRISMPATH_SANDBOX_RUNNER), so the command was not run".to_string());
+        return Err("no per call sandbox runner is configured for this hook (prismpath-sandbox-run beside the hook, or PRISMPATH_SANDBOX_PYTHON and PRISMPATH_SANDBOX_RUNNER), so the command was not run".to_string());
     }
     let profile_sha256 = profile.hash().map_err(|failure| failure.to_string())?;
     Ok(Prepared { profile, profile_sha256, hold, zone_controls: evaluation.zone_control_paths.clone() })

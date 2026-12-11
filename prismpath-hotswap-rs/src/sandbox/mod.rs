@@ -10,16 +10,18 @@
 //! Landlock confined command can and cannot change on disk is held by `tests/test_sandbox_cross_language.rs`, which
 //! runs the same commands over the same trees under the Python runner and under this one.
 //!
-//! What is not here. The control path lists, the zone hold files and the policy to profile compiler belong to the
-//! reading and agent parts that are not ported, so a caller names the control paths it found (`ControlPaths`) and the
-//! hook takes a compile function. Nothing in this module widens a sandbox: every function that cannot confine a call
-//! returns `SandboxError::Unavailable` and the command is not run.
+//! What the runner program does around a command (the control paths, the zone hold files, the names that appeared, the
+//! observation) is in `exec`, `appeared` and `observe`; the policy to profile compiler is the agent part's
+//! (`agent::profile`), and the hook takes it as a function. Nothing in this module widens a sandbox: every function that
+//! cannot confine a call returns `SandboxError::Unavailable` and the command is not run.
 
+pub mod appeared;
 pub mod bwrap;
 pub mod exec;
 pub mod hook;
 pub mod landlock;
 pub mod landlock_run;
+pub mod observe;
 pub mod paths;
 pub mod profile;
 pub mod seccomp;
@@ -61,9 +63,9 @@ pub struct SandboxResult {
     pub backend: String,
 }
 
-/// The control paths of a workspace as the caller found them: the existing ones to hold read only (`binds`) and the
-/// directories that hold them, parents first, to pin as mount points (`pins`). Finding them is the reading's work
-/// (`prismpath/reading/controls.py`), which this module does not repeat.
+/// The control paths of a workspace as found: the existing ones to hold read only (`binds`) and the directories that
+/// hold them, parents first, to pin as mount points (`pins`). Finding them is the reading's work
+/// (`prismpath_rs::reading::controls`), which the runner calls.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ControlPaths {
     pub binds: Vec<PathBuf>,
