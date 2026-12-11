@@ -314,6 +314,43 @@ NAME_POOL = ["a.txt", "b", "c.py", "src", "lib", "docs", "node_modules", ".venv"
 KINDS = ["dir", "dir", "dir", "file", "file", "file", "file", "symlink", "hardlink"]
 
 
+def control_walk_cases() -> List[Dict[str, Any]]:
+    """The walk below the control trees, which a link out of the workspace must not lead over a disk and which reads as a control
+    file once it passes the limit. Hard linked pairs are asked about, because only they start that walk."""
+    pair = files("ws/a.txt") + [hard("ws/b.txt", "ws/a.txt")]
+    asked = ["a.txt", "b.txt", "single.txt"]
+    out: List[Dict[str, Any]] = []
+    for name in (".mcp.json", ".claude", "CLAUDE.md", "sub/.claude"):
+        out.append(case(f"control name {name} linked to the root", dirs("ws/sub") + pair + files("ws/single.txt") + [link(f"ws/{name}", "/")], asked, walk=["{root}/ws"]))
+    out.append(case("control file linked beside a link to the root", pair + files("ws/CLAUDE.md") + [hard("ws/notes.txt", "ws/CLAUDE.md"), link("ws/.mcp.json", "/")],
+                    asked + ["notes.txt"]))
+    out.append(case("control tree linked to a directory inside the workspace", dirs("ws/real") + files("ws/real/settings.json") + [hard("ws/copy.txt", "ws/real/settings.json"), link("ws/.claude", "real")],
+                    ["copy.txt"]))
+    for count, name in ((LIMIT_FILES + 2, "at the limit"), (LIMIT_FILES + 3, "past the limit")):
+        # the tree holds `count` files, so the walk below it has examined exactly that many entries
+        out.append(case(f"control tree walk {name}", dirs("ws/.claude") + [{"kind": "files", "dir": "ws/.claude", "count": count, "prefix": "n"}] + pair + files("ws/single.txt"),
+                        asked))
+    out.append(case("two control trees that share the limit", dirs("ws/.claude", "ws/sub/.claude") + [{"kind": "files", "dir": "ws/.claude", "count": LIMIT_FILES // 2 + 2, "prefix": "n"},
+                    {"kind": "files", "dir": "ws/sub/.claude", "count": LIMIT_FILES // 2 + 2, "prefix": "n"}] + pair, asked))
+    return out
+
+
+def number_and_wordless_zone_cases() -> List[Dict[str, Any]]:
+    """Evidence that reports `engine_disagreements` as a number, and a protected command with no words, which the readers used to raise on."""
+    out: List[Dict[str, Any]] = []
+    readings = {"zone_reach": "protected", "zone_contract": "none", "cc_certainty": "certain", "cc_engine_agreement": 1, "cc_engine_disagreement": 0}
+    mutating = {"tool": "run_command", "command_class": "mutating", "zone_reach": "protected"}
+    for index, reported in enumerate([5, 1.5, True, -1, 0, 0.0, False, None]):
+        information_point = {"reach": {}, "reach_default": "protected", "control_paths": [], "contract": None, "facts": {"x.txt": {"readings": readings, "stats": {"engine_disagreements": reported}}},
+                 "names": {"x.txt": {"reach": "protected", "names": ["z1"]}}}
+        out.append({"op": "zone", "id": f"zone number:{index}", "zones": "point", "information_point": information_point, "call": {"tool": "run_command", "args": {"argv": ["rm", "x.txt"]}}, "reading": mutating})
+    for index, args in enumerate([{}, {"argv": "rm x.txt"}, {"argv": None}, {"argv": ["rm", 3]}, {"command": "rm x.txt"}]):
+        information_point = {"reach": {}, "reach_default": "protected", "control_paths": [], "contract": None, "facts": {"x.txt": {"readings": readings, "stats": {}}},
+                 "names": {"x.txt": {"reach": "protected", "names": ["z1"]}}}
+        out.append({"op": "zone", "id": f"zone wordless:{index}", "zones": "point", "information_point": information_point, "call": {"tool": "run_command", "args": args}, "reading": mutating})
+    return out
+
+
 def random_tree(rng: random.Random) -> Tuple[List[Dict[str, Any]], List[str]]:
     entries: List[Dict[str, Any]] = dirs("ws", "out", "tc", "home") + files("ws/a.txt", "out/o.txt")
     made_dirs = ["ws", "ws", "ws", "out", "tc", "home"]
@@ -454,7 +491,7 @@ def random_edge(rng: random.Random) -> Any:
 
 def random_disagreements(rng: random.Random) -> Any:
     if rng.random() < 0.08:
-        return rng.choice([None, 0, "text", {}, False, [], [None], ["a"], {"engine": "x"}])   # a truthy number would make Python raise in extend
+        return rng.choice([None, 0, "text", {}, False, [], [None], ["a"], {"engine": "x"}])   # a number is left to number_and_wordless_zone_cases, which keeps these draws as they were
     items = []
     for _ in range(rng.randint(0, 4)):
         item: Any = {"engine": rng.choice(["e1", "e2", "", "e0", 3, None]), "edges": [random_edge(rng) for _ in range(rng.randint(0, 3))]}
@@ -503,7 +540,7 @@ def zone_cases(count: int, seed: int) -> List[Dict[str, Any]]:
         if rng.random() < 0.05:
             call = rng.choice([None, [], "x", {"tool": "write_file"}])
         if kind == "mutating" and not (isinstance(call, dict) and "argv" in call.get("args", {})):
-            reading["zone_reach"] = "unknown"      # zone_of reads `args["argv"]` of a protected command and raises without it
+            reading["zone_reach"] = "unknown"      # kept as drawn so that the earlier cases do not move; a protected command with no words is in number_and_wordless_zone_cases
         raws = [raw for raw in paths + ["."] if isinstance(raw, str)]
         information_point: Dict[str, Any] = {"reach": {}, "reach_default": rng.choice(ANSWERS[:3] * 3 + ANSWERS), "control_paths": []}
         for raw in raws:
@@ -723,7 +760,7 @@ def run_request(request: Dict[str, Any], root: Path) -> Dict[str, Any]:
 
 def main() -> int:
     cases = []
-    for request in hand_cases() + random_cases(RANDOM_TREES, RANDOM_SEED) + zone_cases(ZONE_CASES, ZONE_SEED) + valid_zone_cases(VALID_ZONE_CASES, VALID_ZONE_SEED) + clean_cases(CLEAN_CASES, CLEAN_SEED) + controls_cases() + random_controls(CONTROLS_RANDOM, CONTROLS_SEED) + text_cases(TEXT_CASES, TEXT_SEED):
+    for request in hand_cases() + random_cases(RANDOM_TREES, RANDOM_SEED) + zone_cases(ZONE_CASES, ZONE_SEED) + valid_zone_cases(VALID_ZONE_CASES, VALID_ZONE_SEED) + clean_cases(CLEAN_CASES, CLEAN_SEED) + controls_cases() + random_controls(CONTROLS_RANDOM, CONTROLS_SEED) + text_cases(TEXT_CASES, TEXT_SEED) + control_walk_cases() + number_and_wordless_zone_cases():
         with tempfile.TemporaryDirectory(prefix="pp-disk-") as scratch:
             root = Path(os.path.realpath(scratch))
             cases.append({"request": request, "expect": run_request(request, root)})

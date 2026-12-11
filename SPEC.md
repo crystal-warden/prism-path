@@ -656,7 +656,7 @@ git command there reads it. That is a stated limit (Landlock refuses one at the 
 no new entries). A control path that is a symbolic link is held at its target when the
 target lies below the workspace, under both backends, and one whose target lies outside is left to the sandbox's own
 view of that place, as an outside zone index is. The link itself is not held, so a command can replace it with a real
-directory. A `.git`, `.venv` or `venv` that is a link is not followed. The per call runner lists the control names
+directory. A `.git`, `.venv` or `venv` that is a link is not followed. A hard link to a control file is found by walking the control trees, which examines at most 20,000 entries over all of them and never enters a control name that is a link out of the workspace, and a walk that passes the limit reads every hard linked file as a control file. The per call runner lists the control names
 (those `walk_names` finds in its first 20,000 entries, and `.git` at the root) before and after each command, and when
 one appeared or changed kind, a link replaced by a directory among them, it writes a line on standard error that the
 observation bound to the receipt records as `appeared`. Under bubblewrap that is detection and not prevention. The new

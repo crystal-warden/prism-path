@@ -389,6 +389,15 @@ fn changed_raws(reading: &Reading, args: &Value) -> Result<Option<Vec<Value>>, R
     }
 }
 
+/// A number that Python reads as true: a non zero integer or float, or `true`, which Python counts as the integer 1.
+fn is_truthy_number(value: &Value) -> bool {
+    match value {
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64() != Some(0.0),
+        _ => false,
+    }
+}
+
 fn evidence_fields(reach: &str, contract: &str, certainty: &str, agreement: u64, disagreement: u64) -> Map<String, Value> {
     let mut fields = Map::new();
     fields.insert("zone_reach".to_string(), Value::from(reach));
@@ -487,7 +496,12 @@ pub fn evidence_details(call: &Value, reading: &Reading, source: &mut ZoneSource
         if !evidence.readings.is_object() {
             return (restrictive_fields(), clean_engine_disagreements(&Value::Array(details)));
         }
-        if let Some(reported) = evidence.stats.get("engine_disagreements").and_then(Value::as_array) {
+        let reported = evidence.stats.get("engine_disagreements");
+        if reported.is_some_and(is_truthy_number) {
+            // the field holds a list of disagreement records, so a number is an answer the point got wrong
+            return (restrictive_fields(), clean_engine_disagreements(&Value::Array(details)));
+        }
+        if let Some(reported) = reported.and_then(Value::as_array) {
             details.extend(reported.iter().cloned());
         }
         let Some(read) = read_evidence(&evidence.readings) else {
@@ -527,7 +541,9 @@ pub fn zone_of(call: &Value, reading: &Reading, source: &mut ZoneSource) -> (Str
     let args = call.get("args").filter(|args| args.is_object()).unwrap_or(&empty);
     let raws = match changed_raws(reading, args) {
         Ok(Some(raws)) => raws,
-        _ => return (reach, String::new()),
+        Ok(None) => return (reach, String::new()),
+        // a protected command whose words are not known could reach any zone
+        Err(Raised) => return ("unknown".to_string(), String::new()),
     };
     let mut names: Vec<String> = Vec::new();
     for raw in raws.iter().filter_map(Value::as_str).filter(|raw| path_ok(raw)) {
