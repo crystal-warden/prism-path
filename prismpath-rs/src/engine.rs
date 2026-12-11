@@ -530,10 +530,8 @@ pub fn decode_b64_f32(b64: &str) -> Result<Vec<f32>, String> {
     if bytes.len() % 4 != 0 {
         return Err(format!("base64 decoded to {} bytes, not a multiple of 4 (f32)", bytes.len()));
     }
-    let floats: Vec<f32> = bytes
-        .chunks_exact(4)
-        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-        .collect();
+    let (chunks, _) = bytes.as_chunks::<4>();   // the length is a multiple of 4, checked above
+    let floats: Vec<f32> = chunks.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect();
     Ok(floats)
 }
 
