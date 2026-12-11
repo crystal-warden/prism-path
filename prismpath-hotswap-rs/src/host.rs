@@ -242,7 +242,6 @@ pub(crate) fn make_private_dirs(path: &std::path::Path) -> Result<(), HostError>
     for one in missing.into_iter().rev() {
         match std::fs::create_dir(&one) {
             Ok(()) => {
-                #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
                     std::fs::set_permissions(&one, std::fs::Permissions::from_mode(0o700))
@@ -283,7 +282,6 @@ pub(crate) fn atomic_write_private_bytes(path: &str, data: &[u8]) -> Result<(), 
     }
     let tmp = format!("{path}.tmp");
     let mut file = {
-        #[cfg(unix)]
         {
             use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
             let handle = std::fs::OpenOptions::new()
@@ -298,10 +296,6 @@ pub(crate) fn atomic_write_private_bytes(path: &str, data: &[u8]) -> Result<(), 
                 .map_err(|error| HostError::Io(io_text(&tmp, &error)))?;
             handle
         }
-        #[cfg(not(unix))]
-        {
-            std::fs::File::create(&tmp).map_err(|error| HostError::Io(io_text(&tmp, &error)))?
-        }
     };
     file.write_all(data).map_err(io)?;
     file.flush().map_err(io)?;
@@ -311,17 +305,11 @@ pub(crate) fn atomic_write_private_bytes(path: &str, data: &[u8]) -> Result<(), 
     fsync_parent(path)
 }
 
-/// Make a rename or removal in `dir` durable. Windows cannot open a directory, so there it is a no-op.
+/// Make a rename or removal in `dir` durable.
 pub(crate) fn fsync_dir(dir: &str) -> Result<(), HostError> {
-    #[cfg(unix)]
     {
         let dir = if dir.is_empty() { "." } else { dir };
         std::fs::File::open(dir).and_then(|handle| handle.sync_all()).map_err(|error| HostError::Io(io_text(dir, &error)))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
-        Ok(())
     }
 }
 
