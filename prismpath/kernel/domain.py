@@ -368,7 +368,9 @@ def outside_domain(doc, domain: ReadingDomain) -> Optional[str]:
                     inside = (op not in ("==", "!=", "in", "not in") or not isinstance(value, int)
                               or isinstance(value, bool) or bounds[0] <= value <= bounds[1])
                 else:
-                    inside = value in bounds and type(value) is type(next(iter(bounds)))
+                    # a list or an object cannot be a member of a set, and it is no value of the domain
+                    inside = (not isinstance(value, (list, dict)) and value in bounds
+                              and type(value) is type(next(iter(bounds))))
                 if not inside:
                     return f"a rule names {name} {value!r}, which is outside the field's reading domain"
     return None

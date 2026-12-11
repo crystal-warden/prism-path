@@ -21,3 +21,14 @@ def _document(fields, when):
 def test_the_boundary_walk_of_a_wide_integer_with_an_absence_test_is_refused(when):
     with pytest.raises(kernel_domain.DomainError):
         kernel_domain.domain_classes([_document({"count": WIDE}, when)], PLAIN, boundary_ints=True)
+
+
+@pytest.mark.parametrize("constant", [["str", ["red"]], ["str", {"a": 1}]])
+def test_a_list_or_an_object_as_a_rule_constant_is_outside_the_domain(constant):
+    document = _document({"color": "category"}, ["cmp", "color", "==", constant])
+    assert "outside the field's reading domain" in kernel_domain.outside_domain(document, PLAIN)
+
+
+def test_a_list_as_a_bool_constant_is_outside_the_domain():
+    document = _document({"flag": "bool"}, ["in", "flag", [["bool", [1]]]])
+    assert "outside the field's reading domain" in kernel_domain.outside_domain(document, PLAIN)
