@@ -47,7 +47,9 @@ fn main() {
             }
         }
     }
-    println!("\ntest result: {}. {} ran, {} failed", if failed.is_empty() { "ok" } else { "FAILED" }, ran, failed.len());
+    // the summary line in libtest's words, so tools that count a cargo test run (tools/run_corpora.py) read this one
+    println!("\ntest result: {}. {} passed; {} failed; 0 ignored; 0 measured; 0 filtered out",
+             if failed.is_empty() { "ok" } else { "FAILED" }, ran - failed.len(), failed.len());
     if !failed.is_empty() {
         println!("failures: {failed:?}");
         std::process::exit(1);
