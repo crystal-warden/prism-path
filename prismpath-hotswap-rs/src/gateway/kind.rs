@@ -13,7 +13,9 @@
 use super::{agents, identity};
 use crate::core_image::{self, Policy, ReadingDomain};
 use crate::dist::pep::Comparison;
-use crate::dist::{Refused, BAD_FORMAT, INCOMPLETE, NOT_CANONICAL};
+use crate::dist::verify::PepView;
+use crate::dist::{Artifact, ArtifactKind, Meta, Refused, Target, AUTHORITY, BAD_FORMAT, INCOMPLETE, NOT_CANONICAL, TRUST_BOUND};
+use crate::dist::envelope::Envelope;
 use prismpath_rs::canon2;
 use prismpath_rs::reading::http::Routes;
 use serde_json::Value;
@@ -116,6 +118,37 @@ pub fn read_agent_enrollment(body: &[u8]) -> Result<agents::Enrollment, Refused>
 pub fn read_agent_binding(body: &[u8]) -> Result<agents::Binding, Refused> {
     let doc = load_canonical(body, "identity.binding")?;
     agents::binding_doc(&doc).map_err(|why| Refused::new(BAD_FORMAT, format!("identity.binding is not an agent binding ({why})")))
+}
+
+// ------------------------------------------------------------------ the kind's row of the tables (section 3)
+
+/// The row of the gateway in the target table: a gateway release is its `policy.core` and its `gateway.routes`, with the
+/// identity kinds its policy reads, and it can decide whether a release is larger (W1).
+pub fn target_row() -> Target {
+    Target {
+        needs: &[ArtifactKind::PolicyCore, ArtifactKind::GatewayRoutes],
+        decides: true,
+        compares: &[],
+        when_declared: &[ArtifactKind::IdentityBundle, ArtifactKind::IdentityMap, ArtifactKind::IdentityEnrollment, ArtifactKind::IdentityBinding],
+        applies: &[ArtifactKind::TrustWidening, ArtifactKind::TrustRevocation, ArtifactKind::TrustRotation, ArtifactKind::TrustController],
+        body_bound: crate::dist::envelope::MAX_BODY,
+        trust_bound: TRUST_BOUND,
+        expiry_hold: false,
+    }
+}
+
+/// The row of one of the gateway's artifacts: its `meta` and the check of V11, which is the artifact's own reader.
+pub fn artifact_row(artifact: ArtifactKind) -> Artifact {
+    let side: crate::dist::MetaReader = |doc| prismpath_rs::canon2::codec::from_doc(doc).map(Meta::SealedSide);
+    let plain: crate::dist::MetaReader = |doc| prismpath_rs::canon2::codec::from_doc(doc).map(|_: crate::dist::NoMeta| Meta::None);
+    let reads = |check: crate::dist::Check, meta: crate::dist::MetaReader| Artifact { meta, check: Some(check), role: AUTHORITY };
+    match artifact {
+        ArtifactKind::GatewayRoutes => reads(|_: &Envelope, body: &[u8], _: &PepView| read_routes(body).err().map(|refused| refused.cause.to_string()), side),
+        ArtifactKind::IdentityBundle => reads(|_: &Envelope, body: &[u8], _: &PepView| read_identity_bundle(body).err().map(|refused| refused.cause.to_string()), side),
+        ArtifactKind::IdentityMap => reads(|_: &Envelope, body: &[u8], _: &PepView| read_identity_map(body).err().map(|refused| refused.cause.to_string()), side),
+        ArtifactKind::IdentityEnrollment => reads(|_: &Envelope, body: &[u8], _: &PepView| read_agent_enrollment(body).err().map(|refused| refused.cause.to_string()), plain),
+        _ => reads(|_: &Envelope, body: &[u8], _: &PepView| read_agent_binding(body).err().map(|refused| refused.cause.to_string()), plain),
+    }
 }
 
 // ------------------------------------------------------------------ the comparators (W1)
@@ -223,6 +256,15 @@ pub fn check_policy_core(body: &[u8], policy_sha256: &str) -> Option<String> {
     match declared {
         Some(fields) if fields_ok(&fields) => None,
         _ => prismpath_rs::causes::name(prismpath_rs::causes::POLICY_OUT_OF_DOMAIN).map(str::to_string),
+    }
+}
+
+/// V11 of a `policy.core` on any kind: a gateway's is checked in its own domain, and a kind that decides in another domain
+/// has its own check where its enforcement point is built.
+pub fn check_policy_core_of(envelope: &Envelope, body: &[u8], pep: &PepView) -> Option<String> {
+    match pep.kind.kind() {
+        crate::dist::TargetKind::Gateway => check_policy_core(body, envelope.policy_sha256.as_str()),
+        _ => None,
     }
 }
 

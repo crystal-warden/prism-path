@@ -563,14 +563,17 @@ impl Adapter for Unbuilt {
     }
 }
 
-/// case_111: X6, X10. A host has no HOLD setting, so a host PEP given one refuses to start, and so does an agent,
-/// a gateway and an xdp PEP, whose kinds have no enforcement point built here.
+/// case_111: X6, X10. A host has no HOLD setting, so a host PEP given one refuses to start, and so does a gateway PEP,
+/// whose row the verifier has and which has no HOLD either. An agent and an xdp PEP are refused as kinds with no
+/// enforcement point built here.
 #[test]
 fn case_111_a_host_an_agent_a_gateway_and_an_xdp_pep_refuse_to_start_with_hold() {
     let error = EnforcementPoint::with("111", test_key("I"), &["A"], HOLD).err().expect("a host PEP with HOLD refuses to start");
     assert!(matches!(&error, PepError::Refused(text) if text.contains("HOLD")), "{error}");
     let scratch = common::Scratch::new("dist_pep_111");
-    for kind in [TargetKind::Agent, TargetKind::Gateway, TargetKind::Xdp] {
+    let gateway = Pep::new(scratch.join("gateway").to_str().unwrap(), Unbuilt(TargetKind::Gateway), test_key("I"), Box::new(|| NOW), HOLD, true);
+    assert!(matches!(&gateway, Err(PepError::Refused(text)) if text.contains("HOLD")), "a gateway PEP with HOLD refuses to start");
+    for kind in [TargetKind::Agent, TargetKind::Xdp] {
         let started = Pep::new(scratch.join(kind.name()).to_str().unwrap(), Unbuilt(kind), test_key("I"), Box::new(|| NOW), HOLD, true);
         let expected = format!("no enforcement point of kind {} is built", kind.name());
         assert!(matches!(&started, Err(PepError::Refused(text)) if *text == expected), "{kind}");

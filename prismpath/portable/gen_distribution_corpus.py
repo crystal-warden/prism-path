@@ -861,9 +861,7 @@ def build_kind_domain(spec: Dict[int, dict]) -> List[dict]:
                "not_before": NOT_BEFORE, "policy_sha256": canon.sha256_hex(body),
                "release": env.release_id([("policy.core", canon.sha256_hex(body))]), "replaces": "", "seq": 1,
                "stream": STREAM, "targets": [kind], "widens": False}
-        # the gateway kind is built in Rust too, the agent kind is Python's alone
-        runs_on = spec[323]["runs_on"] if kind == "gateway" else [one for one in spec[323]["runs_on"] if one != "R"]
-        case = {"case": 323, "name": f"323_{name}", "runs_on": runs_on, "trust": trust_store().document(),
+        case = {"case": 323, "name": f"323_{name}", "runs_on": [one for one in spec[323]["runs_on"] if kind == "gateway" or one != "R"], "trust": trust_store().document(),
                 "pep": pep_document(verifier.PepView(kind, STREAM)), "now": NOW,
                 "sealed": env.seal(canon2.dumps(doc), [test_key("A")]).hex(), "body": body.hex()}
         case["expect"] = replay(case)

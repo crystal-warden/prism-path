@@ -522,9 +522,7 @@ kind_names!(
         EgressHosts = "egress.hosts",
         GatewayRoutes = "gateway.routes",
         IdentityBundle = "identity.bundle",
-        IdentityMap = "identity.map",
-        IdentityEnrollment = "identity.enrollment",
-        IdentityBinding = "identity.binding",
+        IdentityMap = "identity.map", IdentityEnrollment = "identity.enrollment", IdentityBinding = "identity.binding",
         NetDests = "net.dests",
         NetEdge = "net.edge",
         CfsTable = "cfs.table",
@@ -601,26 +599,9 @@ impl ArtifactKind {
             },
             InstallChange => Artifact { check: Some(install::check_install_change), role: INSTALL, ..PLAIN },
             OperatorAnswer => Artifact { role: OPERATOR, ..PLAIN },
-            PolicyCore => Artifact { meta: |doc| codec::from_doc(doc).map(Meta::PolicyCore), ..PLAIN },
+            PolicyCore => Artifact { meta: |doc| codec::from_doc(doc).map(Meta::PolicyCore), check: Some(crate::gateway::kind::check_policy_core_of), ..PLAIN },
             EgressHosts => Artifact { meta: |doc| codec::from_doc(doc).map(Meta::SealedSide), ..PLAIN },
-            // the gateway's artifacts are read by the gateway kind's readers (V11)
-            GatewayRoutes => Artifact {
-                meta: |doc| codec::from_doc(doc).map(Meta::SealedSide),
-                check: Some(|_, body, _| crate::gateway::kind::read_routes(body).err().map(cause_of)),
-                ..PLAIN
-            },
-            IdentityBundle => Artifact {
-                meta: |doc| codec::from_doc(doc).map(Meta::SealedSide),
-                check: Some(|_, body, _| crate::gateway::kind::read_identity_bundle(body).err().map(cause_of)),
-                ..PLAIN
-            },
-            IdentityMap => Artifact {
-                meta: |doc| codec::from_doc(doc).map(Meta::SealedSide),
-                check: Some(|_, body, _| crate::gateway::kind::read_identity_map(body).err().map(cause_of)),
-                ..PLAIN
-            },
-            IdentityEnrollment => Artifact { check: Some(|_, body, _| crate::gateway::kind::read_agent_enrollment(body).err().map(cause_of)), ..PLAIN },
-            IdentityBinding => Artifact { check: Some(|_, body, _| crate::gateway::kind::read_agent_binding(body).err().map(cause_of)), ..PLAIN },
+            GatewayRoutes | IdentityBundle | IdentityMap | IdentityEnrollment | IdentityBinding => crate::gateway::kind::artifact_row(self),
             NetDests | CfsTable | Grant => PLAIN,
         }
     }
@@ -692,9 +673,6 @@ pub struct Target {
     pub body_bound: i64,
     pub trust_bound: i64,
     pub expiry_hold: bool,
-    /// The kind's own V11 check of a `policy.core`, in the domain the kind decides in: the body and the envelope's
-    /// `policy_sha256`. None for a kind that does not use `policy.core`.
-    pub policy_core_check: Option<fn(&[u8], &str) -> Option<String>>,
 }
 
 /// E6: every kind takes the largest revocation list R7 allows.
@@ -734,20 +712,8 @@ impl TargetKind {
                 body_bound: envelope::MAX_BODY,
                 trust_bound: TRUST_BOUND,
                 expiry_hold: false,
-                policy_core_check: None,
             }),
-            // section 3: a gateway release is its `policy.core` and its `gateway.routes`, with the identity kinds its policy reads
-            TargetKind::Gateway => Some(Target {
-                needs: &[ArtifactKind::PolicyCore, ArtifactKind::GatewayRoutes],
-                decides: true,
-                compares: &[],
-                when_declared: &[ArtifactKind::IdentityBundle, ArtifactKind::IdentityMap, ArtifactKind::IdentityEnrollment, ArtifactKind::IdentityBinding],
-                applies: &[ArtifactKind::TrustWidening, ArtifactKind::TrustRevocation, ArtifactKind::TrustRotation, ArtifactKind::TrustController],
-                body_bound: envelope::MAX_BODY,
-                trust_bound: TRUST_BOUND,
-                expiry_hold: false,
-                policy_core_check: Some(crate::gateway::kind::check_policy_core),
-            }),
+            TargetKind::Gateway => Some(crate::gateway::kind::target_row()),
             TargetKind::Agent | TargetKind::Cfs | TargetKind::Mesh | TargetKind::Xdp => None,
         }
     }
