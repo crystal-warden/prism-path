@@ -255,6 +255,11 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "py": [pytest("prismpath/tests/test_guard_rust_parity.py")],
         "rs": [cargo("prismpath-rs", "test_guard_conformance", "prismpath-rs/tests/test_guard_conformance.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/home_generation": {
+        "py": [pytest("prismpath/tests/test_home_generation_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_home_generation_cross_language",
+                     "prismpath-hotswap-rs/tests/test_home_generation_cross_language.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/verify_proofs": {
         "py": [pytest("prismpath/tests/test_verify_proofs_corpus.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_verify_proofs_cross_language",

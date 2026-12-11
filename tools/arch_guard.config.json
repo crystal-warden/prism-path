@@ -529,6 +529,7 @@
       "portable/gen_distribution_corpus.py",
       "portable/gen_durable_fixtures.py",
       "portable/gen_field_definitions.py",
+      "portable/gen_home_generation_fixtures.py",
       "portable/gen_hook_io_fixtures.py",
       "portable/gen_hook_io_followers.py",
       "portable/gen_hook_io_zones.py",
