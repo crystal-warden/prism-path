@@ -189,6 +189,9 @@ fn strip_root(result: &Value, root: &str) -> Value {
     if let Some(programs) = result.get("programs").and_then(Value::as_array) {
         out["programs"] = Value::Array(programs.iter().map(|item| strip_hex(item, root)).collect());
     }
+    if let Some(paths) = result.get("realpaths").and_then(Value::as_array) {
+        out["realpaths"] = Value::Array(paths.iter().map(|item| strip_hex(item, root)).collect());
+    }
     if let Some(walks) = result.get("walk").and_then(Value::as_array) {
         out["walk"] = Value::Array(walks.iter().map(|found| sorted(found.as_array().unwrap().iter().map(|item| strip_hex(item, root)).collect())).collect());
     }
@@ -256,7 +259,7 @@ fn the_corpus_holds_every_kind_of_question() {
     let doc = corpus();
     let cases = doc["cases"].as_array().unwrap();
     let ops: std::collections::BTreeSet<&str> = cases.iter().map(|case| case["request"]["op"].as_str().unwrap()).collect();
-    assert_eq!(ops, ["clean", "controls", "tree", "zone"].into_iter().collect());
+    assert_eq!(ops, ["clean", "controls", "pathtext", "shlex", "tree", "zone"].into_iter().collect());
     let mut flags = [0usize; 7];
     for case in cases.iter().filter(|case| case["request"]["op"] == "tree") {
         for row in case["expect"]["disk"].as_array().unwrap() {

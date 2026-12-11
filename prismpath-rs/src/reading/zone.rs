@@ -17,7 +17,7 @@ use super::Raised;
 
 /// An information point that raised.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PointFailure;
+pub struct InformationPointFailure;
 
 /// What `InformationPoint.facts` returns: the reading fields it supplies, the names reached and its statistics.
 #[derive(Debug, Clone)]
@@ -42,17 +42,17 @@ const UNKNOWN_DIRECTIONS: [&str; 3] = ["forward", "reverse", "added"];
 /// The questions the classifier asks the zone information point of a workspace.
 pub trait InformationPoint {
     /// What the point says of one path: `none`, `protected` or `unknown`.
-    fn reach(&mut self, raw: &str) -> Result<Value, PointFailure>;
+    fn reach(&mut self, raw: &str) -> Result<Value, InformationPointFailure>;
     /// The reading of a change against a contract statement, or `None` for a point with no contract reading.
-    fn contract_of(&mut self, _raw: &str) -> Option<Result<Value, PointFailure>> {
+    fn contract_of(&mut self, _raw: &str) -> Option<Result<Value, InformationPointFailure>> {
         None
     }
     /// The evidence fields for one path, or `None` for a point that does not supply them.
-    fn facts(&mut self, _raw: &str) -> Option<Result<Evidence, PointFailure>> {
+    fn facts(&mut self, _raw: &str) -> Option<Result<Evidence, InformationPointFailure>> {
         None
     }
     /// The answer for one path with the protected names it reaches, or `None` for a point that cannot name them.
-    fn reach_names(&mut self, _raw: &str) -> Option<Result<Reach, PointFailure>> {
+    fn reach_names(&mut self, _raw: &str) -> Option<Result<Reach, InformationPointFailure>> {
         None
     }
     /// Why a reading is `unknown`, for a point that records the reasons.
@@ -64,18 +64,18 @@ pub trait InformationPoint {
 }
 
 /// An information point that answers the same for every path (`prismpath/information/fixed.py`).
-pub struct FixedPoint {
+pub struct FixedInformationPoint {
     answer: &'static str,
 }
 
-impl FixedPoint {
+impl FixedInformationPoint {
     /// The point of an owner who declared no zone: nothing is protected.
-    pub fn no_zones() -> FixedPoint {
-        FixedPoint { answer: "none" }
+    pub fn no_zones() -> FixedInformationPoint {
+        FixedInformationPoint { answer: "none" }
     }
     /// A point that answers `answer` for every path, one of `none`, `protected` or `unknown`.
-    pub fn answering(answer: &'static str) -> FixedPoint {
-        FixedPoint { answer }
+    pub fn answering(answer: &'static str) -> FixedInformationPoint {
+        FixedInformationPoint { answer }
     }
     fn contract(&self) -> &'static str {
         if self.answer == "unknown" {
@@ -86,14 +86,14 @@ impl FixedPoint {
     }
 }
 
-impl InformationPoint for FixedPoint {
-    fn reach(&mut self, _raw: &str) -> Result<Value, PointFailure> {
+impl InformationPoint for FixedInformationPoint {
+    fn reach(&mut self, _raw: &str) -> Result<Value, InformationPointFailure> {
         Ok(Value::from(self.answer))
     }
-    fn contract_of(&mut self, _raw: &str) -> Option<Result<Value, PointFailure>> {
+    fn contract_of(&mut self, _raw: &str) -> Option<Result<Value, InformationPointFailure>> {
         Some(Ok(Value::from(self.contract())))
     }
-    fn facts(&mut self, _raw: &str) -> Option<Result<Evidence, PointFailure>> {
+    fn facts(&mut self, _raw: &str) -> Option<Result<Evidence, InformationPointFailure>> {
         let none = self.answer == "none";
         let mut readings = Map::new();
         readings.insert("zone_reach".to_string(), Value::from(self.answer));
@@ -103,7 +103,7 @@ impl InformationPoint for FixedPoint {
         readings.insert("cc_engine_disagreement".to_string(), Value::from(if none { 0 } else { MAX_ENGINES }));
         Some(Ok(Evidence { readings: Value::Object(readings), stats: Value::Object(Map::new()) }))
     }
-    fn reach_names(&mut self, _raw: &str) -> Option<Result<Reach, PointFailure>> {
+    fn reach_names(&mut self, _raw: &str) -> Option<Result<Reach, InformationPointFailure>> {
         Some(Ok((Value::from(self.answer), Vec::new())))
     }
 }
@@ -112,7 +112,7 @@ impl InformationPoint for FixedPoint {
 pub enum ZoneSource<'a> {
     Unset,
     NoneDeclared,
-    Point(&'a mut dyn InformationPoint),
+    InformationPoint(&'a mut dyn InformationPoint),
 }
 
 impl ZoneSource<'_> {
@@ -121,19 +121,19 @@ impl ZoneSource<'_> {
         match self {
             ZoneSource::Unset => Zones::Unset,
             ZoneSource::NoneDeclared => Zones::NoneDeclared,
-            ZoneSource::Point(_) => Zones::Asked,
+            ZoneSource::InformationPoint(_) => Zones::Asked,
         }
     }
     pub(super) fn note(&mut self, reason: &str) {
-        if let ZoneSource::Point(point) = self {
-            point.note_unknown(reason);
+        if let ZoneSource::InformationPoint(information_point) = self {
+            information_point.note_unknown(reason);
         }
     }
-    fn facts(&mut self, raw: &str) -> Option<Result<Evidence, PointFailure>> {
+    fn facts(&mut self, raw: &str) -> Option<Result<Evidence, InformationPointFailure>> {
         match self {
             ZoneSource::Unset => None,
-            ZoneSource::NoneDeclared => FixedPoint::no_zones().facts(raw),
-            ZoneSource::Point(point) => point.facts(raw),
+            ZoneSource::NoneDeclared => FixedInformationPoint::no_zones().facts(raw),
+            ZoneSource::InformationPoint(information_point) => information_point.facts(raw),
         }
     }
     /// `zone_fact`: one of `none`, `protected`, `unknown`, and `unknown` (noted) for a failure or any other answer.
@@ -141,7 +141,7 @@ impl ZoneSource<'_> {
         let answer = match self {
             ZoneSource::Unset => return "unknown",
             ZoneSource::NoneDeclared => return "none",
-            ZoneSource::Point(point) => point.reach(raw),
+            ZoneSource::InformationPoint(information_point) => information_point.reach(raw),
         };
         match answer.as_ref().ok().and_then(Value::as_str) {
             Some("none") => "none",
@@ -157,8 +157,8 @@ impl ZoneSource<'_> {
     pub(super) fn contract(&mut self, raw: &str) -> Option<String> {
         let answer = match self {
             ZoneSource::Unset => return None,
-            ZoneSource::NoneDeclared => FixedPoint::no_zones().contract_of(raw),
-            ZoneSource::Point(point) => point.contract_of(raw),
+            ZoneSource::NoneDeclared => FixedInformationPoint::no_zones().contract_of(raw),
+            ZoneSource::InformationPoint(information_point) => information_point.contract_of(raw),
         }?;
         let known = answer.ok().and_then(|value| value.as_str().map(str::to_string)).filter(|text| CONTRACT_ANSWERS.contains(&text.as_str()));
         Some(known.unwrap_or_else(|| "unknown".to_string()))
@@ -166,15 +166,15 @@ impl ZoneSource<'_> {
     /// The control paths the source names.
     pub(super) fn control_paths(&self) -> Vec<Vec<u8>> {
         match self {
-            ZoneSource::Point(point) => point.control_paths(),
+            ZoneSource::InformationPoint(information_point) => information_point.control_paths(),
             _ => Vec::new(),
         }
     }
-    fn reach_names(&mut self, raw: &str) -> Option<Result<Reach, PointFailure>> {
+    fn reach_names(&mut self, raw: &str) -> Option<Result<Reach, InformationPointFailure>> {
         match self {
             ZoneSource::Unset => None,
-            ZoneSource::NoneDeclared => FixedPoint::no_zones().reach_names(raw),
-            ZoneSource::Point(point) => point.reach_names(raw),
+            ZoneSource::NoneDeclared => FixedInformationPoint::no_zones().reach_names(raw),
+            ZoneSource::InformationPoint(information_point) => information_point.reach_names(raw),
         }
     }
 }

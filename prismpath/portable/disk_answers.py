@@ -103,9 +103,9 @@ def _build_marker(root: Path, entry: Dict[str, Any]) -> None:
         handle.write(fill_root(entry["text"], str(root)) if "text" in entry else json.dumps(record))
 
 
-class ScriptedPoint:
-    """An information point that answers from a table. A table that is None is a method the point does not have, and a
-    value `{"$raise": true}` is a call that raises. This is the Python twin of the Rust `ScriptedPoint`."""
+class ScriptedInformationPoint:
+    """An information information_point that answers from a table. A table that is None is a method the information_point does not have, and a
+    value `{"$raise": true}` is a call that raises. This is the Python twin of the Rust `ScriptedInformationPoint`."""
     name = "scripted"
 
     def __init__(self, script: Dict[str, Any]):
@@ -128,7 +128,7 @@ class ScriptedPoint:
         else:
             raise KeyError(raw)
         if isinstance(value, dict) and "$raise" in value:
-            raise RuntimeError("the point raised")
+            raise RuntimeError("the information information_point raised")
         return value
 
     def reach(self, raw: str, config: Any = None) -> Any:
@@ -149,15 +149,15 @@ class ScriptedPoint:
         self.notes.append(reason)
 
 
-def _zones_object(request: Dict[str, Any], point: ScriptedPoint) -> Any:
+def _zones_object(request: Dict[str, Any], information_point: ScriptedInformationPoint) -> Any:
     mode = request.get("zones")
-    return fixed.NO_ZONES if mode == "none" else (point if mode == "point" else None)
+    return fixed.NO_ZONES if mode == "none" else (information_point if mode == "point" else None)
 
 
-def _config(request: Dict[str, Any], point: ScriptedPoint) -> classifier.Config:
+def _config(request: Dict[str, Any], information_point: ScriptedInformationPoint) -> classifier.Config:
     spec = request.get("config", {"workspace": "/"})
     return classifier.Config(Path(spec["workspace"]), tuple(Path(item) for item in spec.get("toolchain", ())), (), (),
-                             _zones_object(request, point), Path(spec["home"]) if spec.get("home") else None,
+                             _zones_object(request, information_point), Path(spec["home"]) if spec.get("home") else None,
                              tuple(spec.get("hook_code", ())))
 
 
@@ -170,11 +170,12 @@ def _flags(facts: classifier.DiskFacts) -> List[bool]:
 
 
 def tree_answer(request: Dict[str, Any]) -> Dict[str, Any]:
-    point = ScriptedPoint(request.get("point") or {})
-    config = _config(request, point)
+    information_point = ScriptedInformationPoint(request.get("information_point") or {})
+    config = _config(request, information_point)
     answer: Dict[str, Any] = {"disk": [_flags(classifier.disk_facts(raw, config)) for raw in request.get("disk", ())]}
     if request.get("programs"):
         answer["programs"] = [_hex(path) for path in classifier.hook_programs(config)]
+    answer["realpaths"] = [_hex(os.path.realpath(raw)) for raw in request.get("realpaths", ())]
     answer["walk"] = [[_hex(path) for path in classifier.walk_names(top)] for top in request.get("walk", ())]
     answer["git_sub_dirs"] = [[[_hex(str(path)), is_worktree] for path, is_worktree in classifier.git_sub_dirs(Path(root))]
                               for root in request.get("git_sub_dirs", ())]
@@ -185,7 +186,7 @@ def tree_answer(request: Dict[str, Any]) -> Dict[str, Any]:
         hook = claude_code.hook_call(hook_input["input"], env)
         hooks.append({"call": hook.call, "workspace": hook.workspace, "reading": claude_code.hook_reading(hook_input["input"], hook, config)})
     answer["hooks"] = hooks
-    answer["notes"] = point.notes
+    answer["notes"] = information_point.notes
     return answer
 
 
@@ -203,6 +204,8 @@ def strip_root(answer: Dict[str, Any], root: str) -> Dict[str, Any]:
     base = root.encode()
     if "programs" in out:
         out["programs"] = [_strip_hex(item, base) for item in out["programs"]]
+    if "realpaths" in out:
+        out["realpaths"] = [_strip_hex(item, base) for item in out["realpaths"]]
     if "walk" in out:
         out["walk"] = [sorted(_strip_hex(item, base) for item in found) for found in out["walk"]]
     if "git_sub_dirs" in out:
@@ -213,12 +216,12 @@ def strip_root(answer: Dict[str, Any], root: str) -> Dict[str, Any]:
 
 
 def zone_answer(request: Dict[str, Any]) -> Dict[str, Any]:
-    point = ScriptedPoint(request.get("point") or {})
-    config = _config({**request, "config": {"workspace": "/"}}, point)
+    information_point = ScriptedInformationPoint(request.get("information_point") or {})
+    config = _config({**request, "config": {"workspace": "/"}}, information_point)
     call, reading = request["call"], request["reading"]
     fields, disagreements = classifier.zone_evidence_details(call, reading, config)
     reach, name = classifier.zone_of(call, reading, config)
-    return {"evidence": fields, "disagreements": list(disagreements), "zone_of": [reach, name], "notes": point.notes}
+    return {"evidence": fields, "disagreements": list(disagreements), "zone_of": [reach, name], "notes": information_point.notes}
 
 
 def clean_answer(request: Dict[str, Any]) -> Dict[str, Any]:
@@ -236,6 +239,12 @@ def fold_answer(request: Dict[str, Any]) -> Dict[str, Any]:
 def path_answer(request: Dict[str, Any]) -> Dict[str, Any]:
     text = bytes.fromhex(request["hex"]).decode("utf-8", "surrogateescape")
     return {"realpath": _hex(os.path.realpath(text)), "normpath": _hex(os.path.normpath(text)), "pure": _hex(str(Path(text)))}
+
+
+def pathtext_answer(request: Dict[str, Any]) -> Dict[str, Any]:
+    """The text half of the path functions, which read no disk: `normpath` and the `pathlib` form."""
+    text = bytes.fromhex(request["hex"]).decode("utf-8", "surrogateescape")
+    return {"normpath": _hex(os.path.normpath(text)), "pure": _hex(str(Path(text)))}
 
 
 def shlex_answer(request: Dict[str, Any]) -> Dict[str, Any]:
@@ -351,7 +360,7 @@ def controls_answer(request: Dict[str, Any]) -> Dict[str, Any]:
     return answer
 
 
-ANSWERS = {"tree": tree_answer, "controls": controls_answer, "zone": zone_answer, "clean": clean_answer, "fold": fold_answer, "path": path_answer,
+ANSWERS = {"tree": tree_answer, "controls": controls_answer, "zone": zone_answer, "clean": clean_answer, "fold": fold_answer, "path": path_answer, "pathtext": pathtext_answer,
            "shlex": shlex_answer}
 
 

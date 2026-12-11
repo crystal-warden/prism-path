@@ -33,12 +33,17 @@ OUT = HERE / "conformance" / "disk.json"
 RANDOM_TREES = 160
 RANDOM_SEED = 21
 ZONE_CASES = 1500
+VALID_ZONE_CASES = 800
+VALID_ZONE_SEED = 33
 ZONE_SEED = 31
 CLEAN_CASES = 600
 CLEAN_SEED = 32
 CONTROLS_RANDOM = 100
+TEXT_CASES = 600
+TEXT_SEED = 51
 CONTROLS_SEED = 41
 LONG_WALK = 20500
+LIMIT_FILES = 19998   # with one directory beside them, this many files bring a walk to exactly the limit
 WS = "{root}/ws"
 CONFIG = {"workspace": WS, "toolchain": ["{root}/tc", WS + "/.toolchain"], "home": None, "hook_code": []}
 
@@ -68,8 +73,15 @@ def raw_settings(text: str) -> Dict[str, Any]:
     return {"kind": "file", "path": "ws/.claude/settings.json", "text": text}
 
 
+def lexical(raw: str) -> str:
+    """The host path a model's path names, as `host_path` reads it, so that the corpus can ask where each one resolves to."""
+    if raw == "/workspace" or raw.startswith("/workspace/"):
+        return WS + raw[len("/workspace"):]
+    return raw if raw.startswith("/") else WS + "/" + raw
+
+
 def case(name: str, entries: List[Dict[str, Any]], disk: List[str], config: Dict[str, Any] = None, **more: Any) -> Dict[str, Any]:
-    request = {"op": "tree", "id": f"hand:{name}", "config": config or CONFIG, "entries": entries, "disk": disk}
+    request = {"op": "tree", "id": f"hand:{name}", "config": config or CONFIG, "entries": entries, "disk": disk, "realpaths": [lexical(raw) for raw in disk]}
     request.update(more)
     return request
 
@@ -85,6 +97,10 @@ CONTROL_PATHS = ["CLAUDE.md", "claude.MD", "CLAUDE.local.md", "AGENTS.md", ".mcp
 
 
 def hand_cases() -> List[Dict[str, Any]]:
+    return link_and_control_cases() + settings_cases() + name_and_walk_cases() + reading_cases()
+
+
+def link_and_control_cases() -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     plain = dirs("ws/sub", "out", "tc/bin") + files("ws/a.txt", "ws/sub/b.txt", "out/o.txt", "tc/bin/tool")
     out.append(case("plain", plain, BASE_PATHS))
@@ -116,7 +132,8 @@ def hand_cases() -> List[Dict[str, Any]]:
     out.append(case("links", links, ["l_file", "l_dir", "l_dir/f.txt", "l_out", "l_out/o.txt", "l_abs", "loop_a", "loop_b", "loop_a/x", "self",
                                      "self/x/y", "broken", "broken/x", "l_chain1", "sub/up", "sub/up/ws", "sub/up2/out/o.txt", "claude_link",
                                      "l_claudedir", "l_claudedir/x", "to_tc", "to_tc/bin", "rel_loop", "rel_loop/z", "sub/rel_loop", "dotdot_name",
-                                     "slash_end", "l_out/../ws/a", "l_dir/../real/f.txt", "../out/back/f.txt", "{root}/out/back", "/workspace/l_file"],
+                                     "slash_end", "l_out/../ws/a", "l_dir/../real/f.txt", "loop_a/l_dir", "self/l_file", "loop_b/../l_out/o.txt", "l_chain1/../l_dir", "l_dir/../l_dir/f.txt",
+                                     "l_chain1/../l_chain1", "l_file/../l_file", "rel_loop/../l_dir", "sub/rel_loop/l_dir", "l_out/../l_out", "../out/back/f.txt", "{root}/out/back", "/workspace/l_file"],
                     walk=["{root}/ws"]))
     hard_links = (dirs("ws/sub", "out", "home/keys") + files("ws/CLAUDE.md", "ws/plain.txt", "home/keys/k.pem", "out/o.txt", "ws/.claude/settings.json")
                   + [hard("ws/sub/innocent.txt", "ws/CLAUDE.md"), hard("ws/copy_of_plain.txt", "ws/plain.txt"), hard("ws/stolen_key", "home/keys/k.pem"),
@@ -129,17 +146,23 @@ def hand_cases() -> List[Dict[str, Any]]:
     inside_home = {"workspace": WS, "toolchain": [], "home": "{root}/ws/.pphome", "hook_code": []}
     out.append(case("home inside the workspace", dirs("ws/.pphome/keys", "ws/sub") + files("ws/.pphome/keys/k.pem", "ws/a.txt") + [hard("ws/sub/k2", "ws/.pphome/keys/k.pem")],
                     [".pphome", ".pphome/keys/k.pem", "sub/k2", "a.txt", ".PPHome/keys/k.pem", "sub"], config=inside_home))
-    zone_point = {"reach": {}, "reach_default": "none", "control_paths": ["{root}/ws/.contextcloud/", "{root}/outside_index"]}
+    zone_information_point = {"reach": {}, "reach_default": "none", "control_paths": ["{root}/ws/.contextcloud/", "{root}/outside_index"]}
     out.append(case("zone control paths", dirs("ws/.contextcloud/idx", "ws/sub", "outside_index") + files("ws/.contextcloud/idx/a", "outside_index/z", "ws/a.txt")
                     + [hard("ws/sub/h", "ws/.contextcloud/idx/a")],
                     [".contextcloud", ".contextcloud/idx/a", ".CONTEXTCLOUD/idx", "sub/h", "a.txt", "{root}/outside_index/z", "{root}/outside_index", "."],
-                    zones="point", point=zone_point))
+                    zones="point", information_point=zone_information_point))
     hook_code = (dirs("ws/vendor/pp/inner", "hookcode/pkg", "ws/sub") + files("ws/vendor/pp/inner/m.py", "hookcode/pkg/m.py", "hookcode/interp", "ws/a.txt")
                  + [hard("ws/sub/hc", "hookcode/pkg/m.py"), hard("ws/sub/hc2", "ws/vendor/pp/inner/m.py"), link("hookcode/self", "{root}/ws/vendor")])
     hook_config = {"workspace": WS, "toolchain": [], "home": None,
                    "hook_code": ["{root}/ws/vendor/pp", "{root}/hookcode/pkg", "{root}/hookcode/interp", "{root}/hookcode/self/../x", "{root}/nowhere"]}
     out.append(case("hook code paths", hook_code, ["vendor", "vendor/pp", "vendor/pp/inner/m.py", "sub/hc", "sub/hc2", "{root}/hookcode/pkg/m.py",
                                                    "{root}/hookcode/interp", "{root}/hookcode", "a.txt"], config=hook_config))
+    return out
+
+
+def settings_cases() -> List[Dict[str, Any]]:
+    """The programs of installed hooks, from settings files that are good, odd and broken in each way."""
+    out: List[Dict[str, Any]] = []
     interpreter = "{root}/ws/.venv/bin/python"
     prog = dirs("ws/.venv/bin", "ws/sub") + files("ws/.venv/bin/python", "ws/.venv/bin/other", "ws/a.txt") + [hard("ws/sub/py2", "ws/.venv/bin/python")]
     programs = [
@@ -183,12 +206,32 @@ def hand_cases() -> List[Dict[str, Any]]:
         ("trailing data", [raw_settings('{"hooks": {}} x')]),
         ("escapes", [raw_settings('{"hooks": {"A": [{"hooks": [{"command": "{root}/ws/.venv/bin/python\\u0020prismpath\\tagent hook"}]}]}}')]),
         ("surrogate pair", [raw_settings('{"hooks": {"A": [{"hooks": [{"command": "{root}/ws/.venv/bin/python prismpath agent hook \\ud83d\\ude00"}]}]}}')]),
+        ("text groups after a good one", [raw_settings(json.dumps({"hooks": {"A": [{"hooks": [{"command": f"{interpreter} prismpath agent hook"}]}], "B": "abc",
+                                                                             "C": [{"hooks": [{"command": "{root}/ws/.venv/bin/other prismpath agent hook"}]}]}}))]),
+        ("object groups after a good one", [raw_settings(json.dumps({"hooks": {"A": [{"hooks": [{"command": f"{interpreter} prismpath agent hook"}]}], "B": {"k": 1},
+                                                                                "C": [{"hooks": [{"command": "{root}/ws/.venv/bin/other prismpath agent hook"}]}]}}))]),
+        ("number groups after a good one", [raw_settings(json.dumps({"hooks": {"A": [{"hooks": [{"command": f"{interpreter} prismpath agent hook"}]}], "B": 4,
+                                                                               "C": [{"hooks": [{"command": "{root}/ws/.venv/bin/other prismpath agent hook"}]}]}}))]),
+        ("empty groups after a good one", [raw_settings(json.dumps({"hooks": {"A": [{"hooks": [{"command": f"{interpreter} prismpath agent hook"}]}], "B": "", "D": {},
+                                                                              "C": [{"hooks": [{"command": "{root}/ws/.venv/bin/other prismpath agent hook"}]}]}}))]),
+        ("text inner hooks after a good one", [raw_settings(json.dumps({"hooks": {"A": [{"hooks": [{"command": f"{interpreter} prismpath agent hook"}]}, {"hooks": "ab"},
+                                                                                     {"hooks": [{"command": "{root}/ws/.venv/bin/other prismpath agent hook"}]}]}}))]),
+        ("hook text after a good one", [raw_settings(json.dumps({"hooks": {"A": [{"hooks": [{"command": f"{interpreter} prismpath agent hook"}, "ab",
+                                                                                        {"command": "{root}/ws/.venv/bin/other prismpath agent hook"}]}]}}))]),
+        ("group list after a good one", [raw_settings(json.dumps({"hooks": {"A": [{"hooks": [{"command": f"{interpreter} prismpath agent hook"}]}, [1],
+                                                                                     {"hooks": [{"command": "{root}/ws/.venv/bin/other prismpath agent hook"}]}]}}))]),
         ("settings is a directory", [{"kind": "dir", "path": "ws/.claude/settings.json"}]),
         ("settings not utf8", [{"kind": "file", "path": "ws/.claude/settings.json", "hex": "7b22ff227d"}]),
     ]
     for name, extra in programs:
         out.append(case(f"programs {name}", prog + extra, [".venv/bin/python", ".venv/bin/other", "sub/py2", ".venv/bin", ".venv", "a.txt", "sub", "."],
                         programs=True, walk=["{root}/ws"]))
+    return out
+
+
+def name_and_walk_cases() -> List[Dict[str, Any]]:
+    """Names in every spelling, git directories, and walks around the limit."""
+    out: List[Dict[str, Any]] = []
     unicode_names = (dirs("ws/sub") + files("ws/Claude.MD", "ws/agentſ.md", "ws/conﬁg", "ws/Key", "ws/sub/CLAUDE.md".replace("CLAUDE", "claude"),
                                               "ws/.cargo/conﬁg.toml".replace("conﬁg", "config"), "ws/CLAUDE.ℓocal.md", "ws/.ｃlaude")
                      + dirs("ws/.CLAUDĖx", "ws/.git/hooks", "ws/.Kclaude") + files("ws/.git/conﬁg", "ws/.git/hooks/x", "ws/é.txt", "ws/é.txt")
@@ -223,9 +266,20 @@ def hand_cases() -> List[Dict[str, Any]]:
                     ["big", "big/CLAUDE.md", "big/n00001", "a.txt"], walk=["{root}/ws", "{root}/ws/big"]))
     out.append(case("control file in the top directory with many names below", dirs("ws/big") + [{"kind": "files", "dir": "ws/big", "count": LONG_WALK, "prefix": "n"}] + files("ws/.mcp.json"),
                     ["big", ".mcp.json", "big/n00001"], walk=["{root}/ws"]))
+    for count, name in ((LIMIT_FILES - 1, "one entry short of the limit"), (LIMIT_FILES, "exactly at the limit"), (LIMIT_FILES + 1, "one entry past the limit")):
+        # the top directory holds `p` alone and `p` holds `count` files and a directory `s`, so the walk has examined count + 2 entries
+        # when it comes to `s`, which holds the only control file, and it goes on only while that is not more than the limit
+        out.append(case(f"walk {name}", [{"kind": "files", "dir": "ws/p", "count": count, "prefix": "f"}] + dirs("ws/p/s") + files("ws/p/s/CLAUDE.md"),
+                        ["p/s/CLAUDE.md", "p/s", "p"], walk=["{root}/ws"]))
     out.append(case("a chain of directories", [{"kind": "chain", "dir": "ws", "name": "d", "depth": 60}] + files("ws/a.txt"),
                     ["d/d/d", "a.txt", "d/" * 59 + "d"], walk=["{root}/ws"]))
     out.append(case("a path that is too long", dirs("ws/sub") + files("ws/a.txt"), ["sub/" + "a" * 5000, "a.txt/" + "b" * 300, "a.txt/x", "sub/../" * 300 + "a.txt"]))
+    return out
+
+
+def reading_cases() -> List[Dict[str, Any]]:
+    """Calls and hook inputs read on a tree, with no zone, no zone declared and two scripted zone information points."""
+    out: List[Dict[str, Any]] = []
     calls = [{"tool": "write_file", "args": {"path": "CLAUDE.md", "content": "x"}}, {"tool": "write_file", "args": {"path": "notes.txt", "content": "x"}},
              {"tool": "write_file", "args": {"path": "node_modules/pkg/i.js", "content": "x"}}, {"tool": "write_file", "args": {"path": ".git/x/y", "content": "x"}},
              {"tool": "delete_path", "args": {"path": ".git"}}, {"tool": "delete_path", "args": {"path": "sub"}}, {"tool": "delete_path", "args": {"path": "."}},
@@ -234,18 +288,21 @@ def hand_cases() -> List[Dict[str, Any]]:
              {"tool": "run_command", "args": {"argv": ["cat", "CLAUDE.md", "l_file"]}}, {"tool": "run_command", "args": {"argv": ["cp", "a.txt", ".claude/settings.json"]}},
              {"tool": "git", "args": {"subcommand": "rm", "args": ["sub/b.txt"]}}, {"tool": "git", "args": {"subcommand": "status"}},
              {"tool": "run_command", "args": {"argv": ["touch", "l_dir/new"]}}, {"tool": "write_file", "args": {"path": "/workspace/CLAUDE.md", "content": "x"}},
+             {"tool": "write_file", "args": {"path": "", "content": "x"}}, {"tool": "run_command", "args": {"argv": ["touch"]}},
+             {"tool": "delete_path", "args": {"path": "x\u0000y"}}, {"tool": "run_command", "args": {"argv": ["git", "commit", "-m", "x"]}},
              {"tool": "write_file", "args": {"path": "~/x", "content": "x"}}, {"tool": "write_file", "args": {"path": "sub/../../out/o.txt", "content": "x"}}]
     reading_tree = (dirs("ws/sub", "ws/node_modules/pkg", "ws/.git/x", "ws/real", "out") + files("ws/CLAUDE.md", "ws/a.txt", "ws/sub/b.txt", "ws/node_modules/pkg/i.js", "ws/.git/x/y", "out/o.txt", "ws/real/f")
                     + [link("ws/l_file", "real/f"), link("ws/l_out", "../out")] + [settings("{root}/ws/.venv/bin/python -m prismpath agent hook")] + dirs("ws/.venv/bin") + files("ws/.venv/bin/python"))
-    for mode in ("unset", "none", "point"):
-        point = {"reach": {"CLAUDE.md": "protected", "notes.txt": "unknown", "sub": "protected"}, "reach_default": "none",
-                 "contract": {"CLAUDE.md": "breaks", "notes.txt": "unknown"}, "contract_default": "none"}
+    weird = {"reach": {"CLAUDE.md": {"$raise": True}, "notes.txt": "maybe", "sub": 5}, "reach_default": "protected", "contract": {"CLAUDE.md": {"$raise": True}, "notes.txt": "weird"},
+             "contract_default": "breaks", "control_paths": ["{root}/ws/zone/"]}
+    for mode, information_point in (("unset", None), ("none", None), ("point", {"reach": {"CLAUDE.md": "protected", "notes.txt": "unknown", "sub": "protected"}, "reach_default": "none",
+                                                                  "contract": {"CLAUDE.md": "breaks", "notes.txt": "unknown"}, "contract_default": "none"}), ("point", weird)):
         hooks = [{"input": {"session_id": "s", "cwd": "{root}/ws", "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}}, "project_dir": "{root}/ws"}
                  for command in ["rm CLAUDE.md", "cat a.txt", "echo hi > notes.txt", "cd sub && rm ../a.txt", "git rm sub/b.txt", "ls l_out", "rm -rf node_modules/*", "cp a.txt ../out/x", "touch .venv/bin/python"]]
         hooks += [{"input": {"session_id": "s", "cwd": "{root}/ws/sub", "hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": inputs}, "project_dir": None}
                   for tool, inputs in [("Write", {"file_path": "{root}/ws/CLAUDE.md", "content": "x"}), ("Edit", {"file_path": "b.txt", "old_string": "a", "new_string": "b"}),
                                        ("Read", {"file_path": "../l_file"}), ("Bash", {"command": "rm b.txt"})]]
-        out.append(case(f"readings with zones {mode}", reading_tree, ["CLAUDE.md", "a.txt", "sub", "l_file"], zones=mode, point=point if mode == "point" else None,
+        out.append(case(f"readings with zones {mode}{' weird' if information_point is weird else ''}", reading_tree + dirs("ws/zone"), ["CLAUDE.md", "a.txt", "sub", "l_file", "zone", "zone/x"], zones=mode, information_point=information_point,
                         calls=calls, hooks=hooks, programs=True))
     return out
 
@@ -357,7 +414,7 @@ def random_cases(count: int, seed: int) -> List[Dict[str, Any]]:
         entries = buildable(entries)
         home = rng.choice([None, "{root}/home", "{root}/ws/home"])
         config = {"workspace": WS, "toolchain": ["{root}/tc"], "home": home, "hook_code": rng.choice([[], ["{root}/tc"], ["{root}/ws/lib", "{root}/out"]])}
-        out.append({"op": "tree", "id": f"random:{seed}:{index}", "config": config, "entries": entries, "disk": queries, "programs": True,
+        out.append({"op": "tree", "id": f"random:{seed}:{index}", "config": config, "entries": entries, "disk": queries, "realpaths": [lexical(raw) for raw in queries], "programs": True,
                     "walk": ["{root}/ws"], "git_sub_dirs": ["{root}/ws/.git"], "calls": random_calls(rng, queries)})
     return out
 
@@ -448,20 +505,67 @@ def zone_cases(count: int, seed: int) -> List[Dict[str, Any]]:
         if kind == "mutating" and not (isinstance(call, dict) and "argv" in call.get("args", {})):
             reading["zone_reach"] = "unknown"      # zone_of reads `args["argv"]` of a protected command and raises without it
         raws = [raw for raw in paths + ["."] if isinstance(raw, str)]
-        point: Dict[str, Any] = {"reach": {}, "reach_default": rng.choice(ANSWERS[:3] * 3 + ANSWERS), "control_paths": []}
+        information_point: Dict[str, Any] = {"reach": {}, "reach_default": rng.choice(ANSWERS[:3] * 3 + ANSWERS), "control_paths": []}
         for raw in raws:
             if rng.random() < 0.5:
-                point["reach"][raw] = rng.choice(ANSWERS[:3] * 3 + ANSWERS + [{"$raise": True}])
-        point["contract"] = {raw: rng.choice(CONTRACTS[:3] * 3 + CONTRACTS) for raw in raws} if rng.random() < 0.6 else None
-        point["contract_default"] = rng.choice(CONTRACTS[:3] * 3 + CONTRACTS)
+                information_point["reach"][raw] = rng.choice(ANSWERS[:3] * 3 + ANSWERS + [{"$raise": True}])
+        information_point["contract"] = {raw: rng.choice(CONTRACTS[:3] * 3 + CONTRACTS) for raw in raws} if rng.random() < 0.6 else None
+        information_point["contract_default"] = rng.choice(CONTRACTS[:3] * 3 + CONTRACTS)
         shared = random_evidence(rng) if rng.random() < 0.4 else None
-        point["facts"] = {raw: (shared if shared is not None and rng.random() < 0.7 else random_evidence(rng)) for raw in raws} if rng.random() < 0.9 else None
-        if point["facts"] is not None and rng.random() < 0.2:
-            point["facts"].pop(rng.choice(list(point["facts"])), None)
-        point["names"] = {raw: {"$raise": True} if rng.random() < 0.05 else {"reach": rng.choice(ANSWERS[:3] * 4 + ANSWERS),
+        information_point["facts"] = {raw: (shared if shared is not None and rng.random() < 0.7 else random_evidence(rng)) for raw in raws} if rng.random() < 0.9 else None
+        if information_point["facts"] is not None and rng.random() < 0.2:
+            information_point["facts"].pop(rng.choice(list(information_point["facts"])), None)
+        information_point["names"] = {raw: {"$raise": True} if rng.random() < 0.05 else {"reach": rng.choice(ANSWERS[:3] * 4 + ANSWERS),
                                                                               "names": rng.choice([[], ["z1"], ["z1"], ["z2"], ["z1", "z2"]])}
                           for raw in raws} if rng.random() < 0.7 else None
-        out.append({"op": "zone", "id": f"zone:{seed}:{index}", "zones": rng.choice(["point"] * 6 + ["none", "unset"]), "point": point, "call": call, "reading": reading})
+        out.append({"op": "zone", "id": f"zone:{seed}:{index}", "zones": rng.choice(["point"] * 6 + ["none", "unset"]), "information_point": information_point, "call": call, "reading": reading})
+    return out
+
+
+def valid_evidence(rng: random.Random) -> Dict[str, Any]:
+    readings = {"zone_reach": rng.choice(["none", "protected", "unknown"]), "zone_contract": rng.choice(["none", "breaks", "unknown"]),
+                "cc_certainty": rng.choice(["none", "likely", "certain", "unknown"]), "cc_engine_agreement": rng.choice([0, 1, 2, 63]),
+                "cc_engine_disagreement": rng.choice([0, 1, 2, 63])}
+    stats: Any = {"engine_disagreements": [{"engine": rng.choice(["e1", "e2"]), "edges": [random_clean_edge(rng) for _ in range(rng.randint(0, 3))]} for _ in range(rng.randint(0, 3))]}
+    return {"readings": readings, "stats": stats}
+
+
+def random_clean_edge(rng: random.Random) -> Dict[str, Any]:
+    return {"caller": rng.choice(["a", "b"]), "call": rng.choice(["f", "g"]), "file": rng.choice(["x.py", "y.py"]), "line": rng.choice([1, 2, 10, 20]), "col": rng.choice([0, 3]),
+            "target": rng.choice(["t", "u"])}
+
+
+def valid_zone_cases(count: int, seed: int) -> List[Dict[str, Any]]:
+    """Calls whose every path is answered with well formed evidence, so that the answers are combined and the combination can be wrong."""
+    rng = random.Random(seed)
+    out = []
+    for index in range(count):
+        paths = rng.sample(ZONE_PATHS, rng.randint(1, 4))
+        shared = valid_evidence(rng)
+        facts = {raw: (shared if rng.random() < 0.4 else valid_evidence(rng)) for raw in paths + ["."]}
+        kind = rng.choice(["mutating", "write_file", "delete_path"])
+        call = {"tool": "run_command", "args": {"argv": ["rm"] + paths}} if kind == "mutating" else {"tool": kind, "args": {"path": paths[0]}}
+        reading = {**READING_OF[kind], "zone_reach": rng.choice(["protected", "none", "unknown"])}
+        names = {raw: {"reach": rng.choice(["none", "protected", "unknown"]), "names": rng.choice([[], ["z1"], ["z2"], ["z1", "z2"]])} for raw in paths + ["."]}
+        information_point = {"reach": {}, "reach_default": "none", "control_paths": [], "contract": None, "facts": facts, "names": names if rng.random() < 0.7 else None}
+        out.append({"op": "zone", "id": f"zone valid:{seed}:{index}", "zones": "point", "information_point": information_point, "call": call, "reading": reading})
+    return out
+
+
+TEXT_PIECES = ["a", "b", "..", ".", "", "/", "//", "\u00e9", "x y", "\x01"]
+WORD_PIECES = ["a", "b c", "'", '"', "\\", " ", "\t", "\n", "'x y'", '"x\\"y"', "x\\ y", "''", '""', "a'b'c", '"a\\b"', "\\\\", "\u00e9", "$V", "#c", "\r", "\"'\"'", "'\"'"]
+
+
+def text_cases(count: int, seed: int) -> List[Dict[str, Any]]:
+    """Paths and shell words made of awkward pieces: the text functions the disk reader stands on, which read no disk."""
+    rng = random.Random(seed)
+    out = []
+    fixed = ["/", "//", "///", "////a", ".", "..", "/..", "/../..", "a/../..", "/a/./b/../../..", "", "a//b///c/", "//a/../..", "///a//..//b"]
+    for index in range(count):
+        path = fixed[index] if index < len(fixed) else "".join(rng.choice(TEXT_PIECES) + rng.choice(["/", "", "/"]) for _ in range(rng.randint(0, 8)))
+        out.append({"op": "pathtext", "id": f"pathtext:{index}", "hex": path.encode().hex()})
+        text = "".join(rng.choice(WORD_PIECES) for _ in range(rng.randint(0, 7)))
+        out.append({"op": "shlex", "id": f"shlex:{index}", "text": text})
     return out
 
 
@@ -564,10 +668,12 @@ def controls_cases() -> List[Dict[str, Any]]:
         out.append(ctl_case(f"extra {extra} prepare", zone_entries, "prepare_remove", extra=extra))
     base = dirs("ws/.claude", "ws/sub") + files("ws/CLAUDE.md", "ws/.claude/settings.json")
     placeholders = dirs("ws/.claude", "ws/.git/hooks", "ws/sub") + files("ws/.mcp.json", "ws/.git/config", "ws/.git/commondir", "ws/.gitmodules", "ws/sub/keep.txt", "ws/AGENTS.md", "ws/.claude/s.json")
+    placeholders += files("ws/notes.txt", "outside_empty") + dirs("ws/emptydir")
+    placeholders = [{**entry, "text": ""} if entry["kind"] == "file" and entry["path"] in ("ws/notes.txt", "outside_empty") else entry for entry in placeholders]
     placeholders += [{"kind": "file", "path": "ws/CLAUDE.md", "text": ""}, {"kind": "file", "path": "ws/.git/commondir", "text": ".\n"}, {"kind": "file", "path": "ws/.git/gitdir", "text": "x"}]
     swept = ["{root}/ws/.mcp.json", "{root}/ws/CLAUDE.md", "{root}/ws/.git/config", "{root}/ws/.git/commondir", "{root}/ws/.gitmodules", "{root}/ws/AGENTS.md", "{root}/ws/sub/keep.txt",
-             "{root}/ws/.claude/s.json", "{root}/ws/.git/gitdir", "{root}/elsewhere.txt", "{root}/ws/.claude/../CLAUDE.md", "{root}/ws/CLAUDE.local.md"]
-    swept_dirs = ["{root}/ws/.claude", "{root}/ws/.git/hooks", "{root}/ws/sub", "{root}/ws", "{root}/ws/.git"]
+             "{root}/ws/.claude/s.json", "{root}/ws/.git/gitdir", "{root}/elsewhere.txt", "{root}/ws/.claude/../CLAUDE.md", "{root}/ws/CLAUDE.local.md", "{root}/ws/notes.txt", "{root}/outside_empty"]
+    swept_dirs = ["{root}/ws/.claude", "{root}/ws/.git/hooks", "{root}/ws/sub", "{root}/ws", "{root}/ws/.git", "{root}/ws/emptydir"]
     out.append(ctl_case("sweep a dead run's placeholders", placeholders + [marker("dead", swept, swept_dirs)], "sweep"))
     out.append(ctl_case("sweep leaves a live run's marker", placeholders + [marker("live", swept, swept_dirs, pid=1)], "sweep"))
     out.append(ctl_case("sweep ignores a marker directory that is not private", placeholders + [marker("open", swept, swept_dirs, mode=0o755)], "sweep"))
@@ -617,7 +723,7 @@ def run_request(request: Dict[str, Any], root: Path) -> Dict[str, Any]:
 
 def main() -> int:
     cases = []
-    for request in hand_cases() + random_cases(RANDOM_TREES, RANDOM_SEED) + zone_cases(ZONE_CASES, ZONE_SEED) + clean_cases(CLEAN_CASES, CLEAN_SEED) + controls_cases() + random_controls(CONTROLS_RANDOM, CONTROLS_SEED):
+    for request in hand_cases() + random_cases(RANDOM_TREES, RANDOM_SEED) + zone_cases(ZONE_CASES, ZONE_SEED) + valid_zone_cases(VALID_ZONE_CASES, VALID_ZONE_SEED) + clean_cases(CLEAN_CASES, CLEAN_SEED) + controls_cases() + random_controls(CONTROLS_RANDOM, CONTROLS_SEED) + text_cases(TEXT_CASES, TEXT_SEED):
         with tempfile.TemporaryDirectory(prefix="pp-disk-") as scratch:
             root = Path(os.path.realpath(scratch))
             cases.append({"request": request, "expect": run_request(request, root)})

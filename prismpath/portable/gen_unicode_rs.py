@@ -27,45 +27,45 @@ SURROGATES = range(0xD800, 0xE000)
 
 
 def _code_points() -> List[int]:
-    return [point for point in range(0x110000) if point not in SURROGATES]
+    return [scalar_value for scalar_value in range(0x110000) if scalar_value not in SURROGATES]
 
 
 def decompositions() -> Dict[int, Tuple[int, ...]]:
     """The one step canonical decomposition of every code point that has one (a compatibility mapping has a tag)."""
     out: Dict[int, Tuple[int, ...]] = {}
-    for point in _code_points():
-        if HANGUL_FIRST <= point <= HANGUL_LAST:
+    for scalar_value in _code_points():
+        if HANGUL_FIRST <= scalar_value <= HANGUL_LAST:
             continue
-        text = unicodedata.decomposition(chr(point))
+        text = unicodedata.decomposition(chr(scalar_value))
         if text and not text.startswith("<"):
-            out[point] = tuple(int(part, 16) for part in text.split())
+            out[scalar_value] = tuple(int(part, 16) for part in text.split())
     return out
 
 
 def combining_classes() -> Dict[int, int]:
-    return {point: unicodedata.combining(chr(point)) for point in _code_points() if unicodedata.combining(chr(point))}
+    return {scalar_value: unicodedata.combining(chr(scalar_value)) for scalar_value in _code_points() if unicodedata.combining(chr(scalar_value))}
 
 
 def compositions(decomposed: Dict[int, Tuple[int, ...]]) -> Dict[Tuple[int, int], int]:
     """Every pair that composes: a two part canonical decomposition whose result NFC leaves alone (this leaves out the
     composition exclusions, the singletons and the non starter decompositions without listing them)."""
-    return {parts: point for point, parts in decomposed.items()
-            if len(parts) == 2 and unicodedata.normalize("NFC", chr(point)) == chr(point)}
+    return {parts: scalar_value for scalar_value, parts in decomposed.items()
+            if len(parts) == 2 and unicodedata.normalize("NFC", chr(scalar_value)) == chr(scalar_value)}
 
 
 def foldings() -> Dict[int, Tuple[int, ...]]:
     out: Dict[int, Tuple[int, ...]] = {}
-    for point in _code_points():
-        folded = chr(point).casefold()
-        if folded != chr(point):
-            out[point] = tuple(ord(char) for char in folded)
+    for scalar_value in _code_points():
+        folded = chr(scalar_value).casefold()
+        if folded != chr(scalar_value):
+            out[scalar_value] = tuple(ord(char) for char in folded)
     return out
 
 
 def _lines(name: str, doc: str, rows: List[str], row_type: str) -> List[str]:
     out = [f"/// {doc}", f"pub static {name}: &[{row_type}] = &["]
-    for start in range(0, len(rows), 4):
-        out.append("    " + " ".join(f"{row}," for row in rows[start:start + 4]))
+    for start in range(0, len(rows), 6):
+        out.append("    " + " ".join(f"{row}," for row in rows[start:start + 6]))
     out.append("];")
     out.append("")
     return out
@@ -83,16 +83,16 @@ def build_rust() -> str:
            f"pub const UNICODE_VERSION: &str = \"{unicodedata.unidata_version}\";",
            ""]
     out += _lines("DECOMPOSITIONS", "Code point, then its one step canonical decomposition (one or two points, zero padded), sorted.",
-                  [f"(0x{point:x}, [{', '.join('0x%x' % part for part in (parts + (0, 0))[:2])}])"
-                   for point, parts in sorted(decomposed.items())], "(u32, [u32; 2])")
+                  [f"(0x{scalar_value:x}, [{', '.join('0x%x' % part for part in (parts + (0, 0))[:2])}])"
+                   for scalar_value, parts in sorted(decomposed.items())], "(u32, [u32; 2])")
     out += _lines("COMBINING_CLASSES", "Code point, then its canonical combining class, sorted. A point that is not here is 0.",
-                  [f"(0x{point:x}, {value})" for point, value in sorted(combining_classes().items())], "(u32, u8)")
+                  [f"(0x{scalar_value:x}, {value})" for scalar_value, value in sorted(combining_classes().items())], "(u32, u8)")
     out += _lines("COMPOSITIONS", "First point, second point, then the point they compose to, sorted by the pair.",
                   [f"(0x{first:x}, 0x{second:x}, 0x{result:x})" for (first, second), result in sorted(composed.items())],
                   "(u32, u32, u32)")
     out += _lines("FOLDINGS", "Code point, then its full case folding (one to three points, zero padded), sorted. A point that is not here folds to itself.",
-                  [f"(0x{point:x}, [{', '.join('0x%x' % part for part in (parts + (0, 0, 0))[:3])}])"
-                   for point, parts in sorted(foldings().items())], "(u32, [u32; 3])")
+                  [f"(0x{scalar_value:x}, [{', '.join('0x%x' % part for part in (parts + (0, 0, 0))[:3])}])"
+                   for scalar_value, parts in sorted(foldings().items())], "(u32, [u32; 3])")
     return "\n".join(out)
 
 

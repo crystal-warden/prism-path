@@ -92,7 +92,7 @@ def test_python_reads_every_frozen_tree_as_the_corpus_says(tmp_path):
 
 def test_the_corpus_has_every_kind_of_question_and_every_fact():
     cases = _corpus()
-    assert {case["request"]["op"] for case in cases} == {"tree", "zone", "clean", "controls"}
+    assert {case["request"]["op"] for case in cases} == {"tree", "zone", "clean", "controls", "pathtext", "shlex"}
     columns = [0] * 7
     for case in cases:
         for row in case["expect"].get("disk", ()):
@@ -269,12 +269,12 @@ def test_rust_skips_a_directory_it_cannot_read_as_python_does(rust_disk, tmp_pat
 @pytest.mark.cross_language
 def test_rust_folds_every_code_point_as_python_does(rust_disk):
     rng = random.Random(5)
-    points = [point for point in range(0x110000) if not 0xD800 <= point < 0xE000]
-    marks = [point for point in points if unicodedata.combining(chr(point))]
-    texts = ["".join(chr(point) for point in points[start:start + 8]).encode() for start in range(0, len(points), 8)]
-    texts += [chr(point).encode() for point in marks + list(range(0x1100, 0x1200)) + list(range(0xAC00, 0xAC40))]
+    scalar_values = [scalar_value for scalar_value in range(0x110000) if not 0xD800 <= scalar_value < 0xE000]
+    marks = [scalar_value for scalar_value in scalar_values if unicodedata.combining(chr(scalar_value))]
+    texts = ["".join(chr(scalar_value) for scalar_value in scalar_values[start:start + 8]).encode() for start in range(0, len(scalar_values), 8)]
+    texts += [chr(scalar_value).encode() for scalar_value in marks + list(range(0x1100, 0x1200)) + list(range(0xAC00, 0xAC40))]
     for _ in range(40000):
-        pools = [points[:0x3000], marks, list(range(0x1100, 0x1200)), list(range(0xAC00, 0xAC40)), list(range(0x41, 0x7F)), points]
+        pools = [scalar_values[:0x3000], marks, list(range(0x1100, 0x1200)), list(range(0xAC00, 0xAC40)), list(range(0x41, 0x7F)), scalar_values]
         texts.append("".join(chr(rng.choice(rng.choice(pools))) for _ in range(rng.randint(1, 6))).encode())
     texts += [bytes(rng.randrange(256) for _ in range(rng.randint(1, 8))) for _ in range(4000)]
     answers = _ask_rust(rust_disk, [{"op": "fold", "hex": text.hex()} for text in texts])

@@ -17,7 +17,7 @@ use super::disk::{git_sub_dirs, walk_names, DiskConfig, DiskReader};
 use super::hook::{hook_call, hook_reading};
 use super::posix::{self, Bytes};
 use super::unicode::fold;
-use super::zone::{self, Evidence, InformationPoint, PointFailure, Reach, ZoneSource};
+use super::zone::{self, Evidence, InformationPoint, InformationPointFailure, Reach, ZoneSource};
 use super::{Config, Raised, Reading, Zones};
 
 fn hex_of(bytes: &[u8]) -> String {
@@ -33,37 +33,37 @@ fn text_list(value: Option<&Value>) -> Vec<Bytes> {
 }
 
 /// An information point that answers from a table in the request. A table that is `null` is a method the point does not have.
-pub struct ScriptedPoint {
+pub struct ScriptedInformationPoint {
     script: Value,
     pub notes: Vec<String>,
 }
 
-impl ScriptedPoint {
-    pub fn new(script: Value) -> ScriptedPoint {
-        ScriptedPoint { script, notes: Vec::new() }
+impl ScriptedInformationPoint {
+    pub fn new(script: Value) -> ScriptedInformationPoint {
+        ScriptedInformationPoint { script, notes: Vec::new() }
     }
 
-    fn lookup(&self, table: &str, raw: &str, default: Option<&str>) -> Option<Result<Value, PointFailure>> {
+    fn lookup(&self, table: &str, raw: &str, default: Option<&str>) -> Option<Result<Value, InformationPointFailure>> {
         let entries = self.script.get(table)?.as_object()?;
         let found = entries.get(raw).or_else(|| default.and_then(|key| self.script.get(key)));
         match found {
-            Some(answer) if answer.get("$raise").is_some() => Some(Err(PointFailure)),
+            Some(answer) if answer.get("$raise").is_some() => Some(Err(InformationPointFailure)),
             Some(answer) => Some(Ok(answer.clone())),
-            None => Some(Err(PointFailure)),
+            None => Some(Err(InformationPointFailure)),
         }
     }
 }
 
-impl InformationPoint for ScriptedPoint {
-    fn reach(&mut self, raw: &str) -> Result<Value, PointFailure> {
-        self.lookup("reach", raw, Some("reach_default")).unwrap_or(Err(PointFailure))
+impl InformationPoint for ScriptedInformationPoint {
+    fn reach(&mut self, raw: &str) -> Result<Value, InformationPointFailure> {
+        self.lookup("reach", raw, Some("reach_default")).unwrap_or(Err(InformationPointFailure))
     }
 
-    fn contract_of(&mut self, raw: &str) -> Option<Result<Value, PointFailure>> {
+    fn contract_of(&mut self, raw: &str) -> Option<Result<Value, InformationPointFailure>> {
         self.lookup("contract", raw, Some("contract_default"))
     }
 
-    fn facts(&mut self, raw: &str) -> Option<Result<Evidence, PointFailure>> {
+    fn facts(&mut self, raw: &str) -> Option<Result<Evidence, InformationPointFailure>> {
         let answer = self.lookup("facts", raw, None)?;
         Some(answer.map(|value| Evidence {
             readings: value.get("readings").cloned().unwrap_or(Value::Null),
@@ -71,7 +71,7 @@ impl InformationPoint for ScriptedPoint {
         }))
     }
 
-    fn reach_names(&mut self, raw: &str) -> Option<Result<Reach, PointFailure>> {
+    fn reach_names(&mut self, raw: &str) -> Option<Result<Reach, InformationPointFailure>> {
         let answer = self.lookup("names", raw, None)?;
         Some(answer.map(|value| {
             let reach = value.get("reach").cloned().unwrap_or(Value::Null);
@@ -109,6 +109,11 @@ fn path_request(request: &Value) -> Value {
     json!({"realpath": hex_of(&posix::realpath(&input)), "normpath": hex_of(&posix::normpath(&input)), "pure": hex_of(&posix::pure_str(&input))})
 }
 
+fn pathtext_request(request: &Value) -> Value {
+    let input = bytes_of_hex(request.get("hex").and_then(Value::as_str).unwrap_or(""));
+    json!({"normpath": hex_of(&posix::normpath(&input)), "pure": hex_of(&posix::pure_str(&input))})
+}
+
 fn shlex_request(request: &Value) -> Value {
     match super::shell::split(request.get("text").and_then(Value::as_str).unwrap_or("")) {
         Ok(words) => json!({"words": words}),
@@ -119,10 +124,10 @@ fn shlex_request(request: &Value) -> Value {
 /// The reading and the notes of one tree request.
 fn tree_request(request: &Value) -> Value {
     let config = disk_config(request.get("config").unwrap_or(&Value::Null));
-    let mut point = ScriptedPoint::new(request.get("point").cloned().unwrap_or(Value::Null));
+    let mut information_point = ScriptedInformationPoint::new(request.get("information_point").cloned().unwrap_or(Value::Null));
     let source = match request.get("zones").and_then(Value::as_str) {
         Some("none") => ZoneSource::NoneDeclared,
-        Some("point") => ZoneSource::Point(&mut point),
+        Some("point") => ZoneSource::InformationPoint(&mut information_point),
         _ => ZoneSource::Unset,
     };
     let mut reader = DiskReader::new(config, source);
@@ -132,6 +137,8 @@ fn tree_request(request: &Value) -> Value {
     if request.get("programs").and_then(Value::as_bool).unwrap_or(false) {
         answer.insert("programs".to_string(), json!(reader.hook_programs().iter().map(|path| hex_of(path)).collect::<Vec<_>>()));
     }
+    let resolved: Vec<String> = text_list(request.get("realpaths")).iter().map(|raw| hex_of(&posix::realpath(raw))).collect();
+    answer.insert("realpaths".to_string(), json!(resolved));
     let tops = text_list(request.get("walk"));
     answer.insert("walk".to_string(), Value::Array(tops.iter().map(|top| json!(walk_names(top).iter().map(|path| hex_of(path)).collect::<Vec<_>>())).collect()));
     let roots = text_list(request.get("git_sub_dirs"));
@@ -154,7 +161,7 @@ fn tree_request(request: &Value) -> Value {
     }
     answer.insert("hooks".to_string(), Value::Array(hook_answers));
     drop(reader);
-    answer.insert("notes".to_string(), json!(point.notes));
+    answer.insert("notes".to_string(), json!(information_point.notes));
     Value::Object(answer)
 }
 
@@ -177,17 +184,17 @@ fn static_of(word: &str) -> &'static str {
 
 /// The zone functions on a reading and a scripted point: the evidence fields, the zone name, the three cleaners.
 fn zone_request(request: &Value) -> Value {
-    let mut point = ScriptedPoint::new(request.get("point").cloned().unwrap_or(Value::Null));
+    let mut information_point = ScriptedInformationPoint::new(request.get("information_point").cloned().unwrap_or(Value::Null));
     let mut source = match request.get("zones").and_then(Value::as_str) {
         Some("none") => ZoneSource::NoneDeclared,
-        Some("point") => ZoneSource::Point(&mut point),
+        Some("point") => ZoneSource::InformationPoint(&mut information_point),
         _ => ZoneSource::Unset,
     };
     let call = request.get("call").unwrap_or(&Value::Null);
     let reading = reading_of(request.get("reading").unwrap_or(&Value::Null));
     let (fields, disagreements) = zone::evidence_details(call, &reading, &mut source);
     let (reach, name) = zone::zone_of(call, &reading, &mut source);
-    json!({"evidence": fields, "disagreements": disagreements, "zone_of": [reach, name], "notes": point.notes})
+    json!({"evidence": fields, "disagreements": disagreements, "zone_of": [reach, name], "notes": information_point.notes})
 }
 
 fn clean_request(request: &Value) -> Value {
@@ -200,27 +207,6 @@ fn clean_request(request: &Value) -> Value {
     })
 }
 
-/// A path with the tree's directory written `{root}`, as hex.
-fn stripped(path: &[u8], root: &[u8]) -> String {
-    hex_of(&replace_root(path, root))
-}
-
-/// The bytes with each place the tree's directory appears written `{root}`.
-fn replace_root(path: &[u8], root: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(path.len());
-    let mut at = 0;
-    while at < path.len() {
-        if !root.is_empty() && path[at..].starts_with(root) {
-            out.extend_from_slice(b"{root}");
-            at += root.len();
-        } else {
-            out.push(path[at]);
-            at += 1;
-        }
-    }
-    out
-}
-
 #[cfg(feature = "merkle")]
 mod controls_ops {
     use std::os::unix::ffi::OsStrExt;
@@ -228,10 +214,31 @@ mod controls_ops {
 
     use serde_json::{json, Value};
 
-    use super::{hex_of, replace_root, stripped, text_list};
+    use super::{hex_of, text_list};
     use crate::reading::controls::{self, Controls, Found};
     use crate::reading::Raised;
     use crate::reading::posix;
+
+    /// A path with the tree's directory written `{root}`, as hex.
+    fn stripped(path: &[u8], root: &[u8]) -> String {
+        hex_of(&replace_root(path, root))
+    }
+
+    /// The bytes with each place the tree's directory appears written `{root}`.
+    fn replace_root(path: &[u8], root: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(path.len());
+        let mut at = 0;
+        while at < path.len() {
+            if !root.is_empty() && path[at..].starts_with(root) {
+                out.extend_from_slice(b"{root}");
+                at += root.len();
+            } else {
+                out.push(path[at]);
+                at += 1;
+            }
+        }
+        out
+    }
 
     fn found_of(found: &Found, root: &[u8]) -> Value {
         let list = |paths: &[Vec<u8>]| paths.iter().map(|path| stripped(path, root)).collect::<Vec<_>>();
@@ -380,6 +387,7 @@ pub fn answer_line(line: &str) -> Value {
     let result = match request.get("op").and_then(Value::as_str) {
         Some("fold") => fold_request(&request),
         Some("path") => path_request(&request),
+        Some("pathtext") => pathtext_request(&request),
         Some("shlex") => shlex_request(&request),
         Some("tree") => tree_request(&request),
         Some("zone") => zone_request(&request),

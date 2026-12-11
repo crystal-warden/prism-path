@@ -390,8 +390,8 @@ impl<'a> DiskReader<'a> {
     }
 
     /// A reader for a point, which is how a caller with an information point builds one.
-    pub fn with_point(config: DiskConfig, point: &'a mut dyn InformationPoint) -> DiskReader<'a> {
-        DiskReader::new(config, ZoneSource::Point(point))
+    pub fn with_information_point(config: DiskConfig, information_point: &'a mut dyn InformationPoint) -> DiskReader<'a> {
+        DiskReader::new(config, ZoneSource::InformationPoint(information_point))
     }
 
     /// The zone mode the reader answers in, for the `Config` that `classify` takes.
