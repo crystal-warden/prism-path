@@ -63,6 +63,11 @@ pub fn build_manifest_home(agent_dir: &Path, label: &str, home: &Value) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, hex::decode(hex_text.as_str().unwrap()).unwrap()).unwrap();
     }
+    if let Some(older) = home["attestation"]["legacy"].as_str() {
+        // the older `prismpath.core-image/1` statement holds no time, so the corpus holds its bytes
+        std::fs::write(agent_dir.join("policy.attestation.json"), hex::decode(older).unwrap()).unwrap();
+        return;
+    }
     let image = std::fs::read(agent_dir.join("policy.core.json")).unwrap();
     let named = home["attestation"]["manifest_sha256"].as_str().unwrap();
     attest_naming(agent_dir, &image, home["attestation"]["generation"].as_i64().unwrap(), named);
@@ -131,7 +136,53 @@ fn every_home_with_a_manifest_answers_as_python_did() {
 fn the_corpus_holds_the_homes_the_proof_counts() {
     let corpus = corpus();
     let homes = corpus["manifest_homes"].as_array().unwrap();
-    assert_eq!(homes.len(), 28);
+    assert_eq!(homes.len(), 33);
     let decided = |home: &Value| home["results"][0]["stdout"].as_str().unwrap().contains("\"allow\"");
-    assert_eq!(homes.iter().filter(|home| decided(home)).count(), 4, "four homes decide, and every other is refused");
+    assert_eq!(homes.iter().filter(|home| decided(home)).count(), 5, "five homes decide, and every other is refused");
+}
+
+const AUDIT: &str = r#"
+import json, os, sys
+sys.path.insert(0, os.environ["PP_REPO"])
+from prismpath.ledgers.audit_log import AuditLog
+home = os.environ["PP_HOME"]
+log = AuditLog(home + "/audit.log")
+events = [event for event in log.events if event.get("action") == "legacy_form"]
+status = log.verify_statements([open(home + "/instance.pub", "rb").read()])["status"]
+print(json.dumps({"events": [event["data"] for event in events], "actors": sorted({event["actor"] for event in events}), "status": status}))
+"#;
+
+/// A home that reads the older form writes one signed `legacy_form` event for each call it decides, which Python's own
+/// audit log reads and whose statements it verifies under the home's instance key.
+#[test]
+fn the_older_attestation_is_read_with_a_signed_event_each_time_and_python_verifies_the_log() {
+    let repo = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
+    let Some(python) = common::python_for_cross_language(&repo, "Python reading the audit log the Rust hook signed") else { return };
+    let corpus = corpus();
+    let mut arena = Arena::new(&corpus);
+    let base = std::fs::canonicalize(&*arena.root).unwrap();
+    let home = corpus["manifest_homes"].as_array().unwrap().iter().find(|home| home["name"] == "legacy-held").unwrap();
+    let home_dir = base.join("home-legacy-held");
+    build_manifest_home(&agent_dir_of(&home_dir), corpus["home"]["key_seed_label"].as_str().unwrap(), home);
+    arena.homes.insert("legacy-held".to_string(), home_dir);
+    let agent_dir = arena.agent_dir("legacy-held");
+    for input in &home["inputs"].as_array().unwrap()[..2] {
+        arena.run_one("legacy-held", input, &Value::Object(Default::default()), None, (0, 0));
+    }
+    let out = std::process::Command::new(&python)
+        .arg("-c")
+        .arg(AUDIT)
+        .env("PP_REPO", &repo)
+        .env("PP_HOME", &agent_dir)
+        .env("PYTHONPATH", common::python_path_for_cross_language(&repo))
+        .output()
+        .expect("run the Python half");
+    assert!(out.status.success(), "the Python half failed: {}", String::from_utf8_lossy(&out.stderr));
+    let seen: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let image = std::fs::read(agent_dir.join("policy.core.json")).unwrap();
+    let authority = std::fs::read(agent_dir.join("authority.pub")).unwrap();
+    let event = json!({"form": "prismpath.core-image/1", "reader": "agent.load_checked", "sha256": hex::encode(Sha256::digest(&image)), "key_id": hex::encode(Sha256::digest(&authority))});
+    assert_eq!(seen["events"], json!([event, event]), "one event for each call that read the older form");
+    assert_eq!(seen["actors"], json!(["distribution"]));
+    assert_eq!(seen["status"], "signed", "the statements verify under the instance key");
 }

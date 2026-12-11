@@ -589,10 +589,33 @@ class ManifestHome:
         return found
 
     def attestation(self) -> Dict[str, Any]:
+        """What the runner writes the attestation from: the manifest it names and its generation, or, for a home
+        that reads the older `prismpath.core-image/1` form, the bytes of that statement, which hold no time."""
         from prismpath.onion import home as onion_home
         with process_environment(self.home):
             named, generation = onion_home.attested_state(self.agent_dir)
-        return {"manifest_sha256": named, "generation": generation}
+        row: Dict[str, Any] = {"manifest_sha256": named, "generation": generation}
+        record = (self.agent_dir / onion_home.ATTESTATION_FILE).read_bytes()
+        if not onion_home.is_sealed(record):
+            row["legacy"] = record.hex()
+        return row
+
+    def older_attestation(self, *, key_id: Optional[str] = None, image_sha256: Optional[str] = None, flip: bool = False) -> None:
+        """Write the home's attestation in the older form (L3), signed with the authority key, naming `key_id` and
+        `image_sha256` where the test wants another than the home's."""
+        from prismpath.kernel import canon2
+        from prismpath.ledgers import core_evidence
+        from prismpath.onion import home as onion_home, keys as onion_keys
+        image = (self.agent_dir / onion_home.POLICY_FILE).read_bytes()
+        signer = onion_keys.load_signer(str(self.agent_dir / "authority.key"))
+        signature = signer.sign(core_evidence.IMAGE_DOMAIN + image).hex()
+        if flip:
+            signature = signature[:-1] + ("0" if signature[-1] != "0" else "1")
+        statement = canon2.dumps({"format": core_evidence.IMAGE_FORMAT, "case": "agent_default",
+                                  "image_sha256": image_sha256 or hashlib.sha256(image).hexdigest(),
+                                  "key_id": key_id or hashlib.sha256((self.agent_dir / "authority.pub").read_bytes()).hexdigest(),
+                                  "sig": signature}) + b"\n"
+        (self.agent_dir / onion_home.ATTESTATION_FILE).write_bytes(statement)
 
 
 def manifest_home_definitions(arena: Arena) -> List[Tuple[str, str, Any]]:
@@ -652,7 +675,22 @@ def manifest_home_definitions(arena: Arena) -> List[Tuple[str, str, Any]]:
     def second_copy(home, copy):
         shutil.copyfile(copy, copy.parent / "other.policy.md")
 
+    def older(**kwargs):
+        def build(home):
+            home.init("default")
+            home.older_attestation(**kwargs)
+        return build
+
+    def older_beside_floor(home):
+        held(home)
+        home.older_attestation()
+
     return [
+        ("legacy-held", "a home whose policy is attested in the older prismpath.core-image/1 form", older()),
+        ("legacy-other-key", "an older attestation that names another authority key", older(key_id="0" * 64)),
+        ("legacy-other-image", "an older attestation that names another image", older(image_sha256="1" * 64)),
+        ("legacy-bad-signature", "an older attestation whose signature does not verify", older(flip=True)),
+        ("legacy-beside-a-floor", "an older attestation in a home that holds a manifest floor", older_beside_floor),
         ("manifest-held", "a home that recorded the default starter's manifest", mutate(lambda home, copy: None)),
         ("manifest-valid-days", "a release that counts its days from the time it was signed, as the starter manifests do", lambda home: held(
             home, valid_days=3650)),
@@ -719,12 +757,13 @@ def manifest_home_cases(arena: Arena) -> List[Dict[str, Any]]:
     for name, doc, build in manifest_home_definitions(arena):
         home = ManifestHome(arena, name)
         build(home)
+        files, attestation = home.files(), home.attestation()        # before any call, which leaves its own files in the home
         steps, seen_journal, seen_outcomes = [], 0, 0
         for step in home_inputs():
             steps.append(record_result(arena, name, step, {}, (seen_journal, seen_outcomes)))
             full = journal_of(home.agent_dir, HOME_SESSION)
             seen_journal, seen_outcomes = len(full[0]), len(full[1])
-        rows.append({"name": name, "doc": doc, "world": "standard", "files": home.files(), "attestation": home.attestation(),
+        rows.append({"name": name, "doc": doc, "world": "standard", "files": files, "attestation": attestation,
                      "inputs": home_inputs(), "results": steps})
     return rows
 

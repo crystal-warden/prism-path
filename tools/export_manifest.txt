@@ -49,6 +49,7 @@ prismpath-hotswap-rs/src/agent/answer.rs
 prismpath-hotswap-rs/src/agent/evaluate.rs
 prismpath-hotswap-rs/src/agent/home.rs
 prismpath-hotswap-rs/src/agent/hook.rs
+prismpath-hotswap-rs/src/agent/legacy.rs
 prismpath-hotswap-rs/src/agent/manifest.rs
 prismpath-hotswap-rs/src/agent/manifest_text.rs
 prismpath-hotswap-rs/src/agent/mod.rs

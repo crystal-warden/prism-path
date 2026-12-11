@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::VerifyingKey;
 use prismpath_rs::canon2::Doc;
 
+use super::legacy;
 use super::manifest;
 use super::tables::{AGENT_DOMAIN_JSON, CLASSIFIER_FIELDS};
 use crate::core_image::{Policy, ReadingDomain};
@@ -197,10 +198,13 @@ pub fn load_checked(home: &Path, now: i64) -> Result<Checked, AgentError> {
     }
     let image = std::fs::read(&policy_path).map_err(|failure| error(failure.to_string()))?;
     let record = std::fs::read(&attestation_path).map_err(|failure| error(failure.to_string()))?;
-    if !record.starts_with(envelope::MAGIC) {
-        return Err(error("the recorded policy's attestation is the older prismpath.core-image/1 form, which the Rust hook does not read; run `prismpath agent init` to record it again"));
-    }
-    let (generation, named) = check_sealed(&record, &image, &authority, now)?;
+    let (generation, named) = if record.starts_with(envelope::MAGIC) {
+        check_sealed(&record, &image, &authority, now)?
+    } else {
+        // the older form names no manifest and goes with no floor (`attested_state`)
+        legacy::check(home, &record, &image, &authority, &instance)?;
+        (1, String::new())
+    };
     let bare = image.strip_suffix(b"\n").unwrap_or(&image);
     let document = prismpath_rs::canon2::read(bare).map_err(|failure| error(format!("the recorded policy does not read ({})", failure.rule())))?;
     check_classifier_fields(&document)?;

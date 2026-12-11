@@ -19,6 +19,7 @@ pub mod answer;
 pub mod evaluate;
 pub mod home;
 pub mod hook;
+pub mod legacy;
 pub mod manifest;
 pub mod manifest_text;
 pub mod pyerr;
