@@ -1,22 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""gen_p1_conformance.py — freeze P1 (locked semantic routing) conformance vectors.
+"""gen_p1_conformance.py, freeze P1 (locked semantic routing) conformance vectors.
 
 Generates `portable/conformance/locked_flows.json`: flow fixtures with semantic edges,
 synthetic lockfiles (4-dimensional unit vectors), and scripted embed maps.  No real
-embedder is needed — the vectors are hand-crafted so cosine similarities are exact.
+embedder is needed, the vectors are hand-crafted so cosine similarities are exact.
 
     python -m prismpath.portable.gen_p1_conformance     # regenerate
     node portable/run_p1_conformance.mjs                # verify JS kernel
     cargo run --bin conformance -- ../prismpath/portable/conformance  # verify Rust kernel
 
 Each fixture includes:
-  * flow   — Markdown document with semantic edges
-  * script — scripted worker outcomes (same protocol as P0 fixtures)
-  * lock   — synthetic lockfile JSON (conditions as base64 float32, dim=4)
-  * embedMap — {outcome_text: base64_vector} — the embed callback returns this vector
-  * humanFloor — optional confidence floor
-  * expect — {path, stopped, pending_node, would_pick, cause} from the Python reference
+  * flow: Markdown document with semantic edges
+  * script: scripted worker outcomes (same protocol as P0 fixtures)
+  * lock: synthetic lockfile JSON (conditions as base64 float32, dim=4)
+  * embedMap: {outcome_text: base64_vector}, the embed callback returns this vector
+  * humanFloor: optional confidence floor
+  * expect: {path, stopped, pending_node, would_pick, cause} from the Python reference
 """
 from __future__ import annotations
 
@@ -209,7 +209,7 @@ FIXTURES.append({
         },
         "embedder": {"dim": 4},
     },
-    # outcome close to [0,1,0,0] — matches "beta" AND "alpha" (via centroid), but
+    # outcome close to [0,1,0,0], matches "beta" AND "alpha" (via centroid), but
     # alpha's centroid now IS [0,1,0,0], same as beta.  alpha is first in doc order.
     "embedMap": {"test input": _encode_vec(_unit([0.05, 0.99, 0, 0]))},
 })

@@ -5,7 +5,7 @@
 Emits `conformance/crypto_agility.json`: the signed-registry contents + its hash, the CNSA-2 envelope,
 and a set of cases (the baseline policy plus deliberate downgrade/lax/unapproved/non-total variants),
 each with its full P1-P5 proof output as computed by the Python reference. Any runtime that ports the
-proofs replays these and must match byte-for-byte — and the negative cases pin that the proofs stay
+proofs replays these and must match byte-for-byte, and the negative cases pin that the proofs stay
 falsifiable, not just green.
 
     python -m prismpath.portable.gen_crypto_agility_fixtures      # regenerate
@@ -24,7 +24,7 @@ FLOW = HERE.parent / "flows" / "crypto_agility_cnsa2.md"
 OUT = HERE / "conformance" / "crypto_agility.json"
 
 # The registry is keyed to a fixed authority id so the frozen registry_hash is stable across machines
-# (the fixture verifies hashing/proof determinism, not a live signature — signing is exercised in
+# (the fixture verifies hashing/proof determinism, not a live signature, signing is exercised in
 # test_crypto_registry).
 SUITES = {
     "cnsa2-hybrid-1":           {"kem": "x25519+ml-kem-1024", "sig": "ml-dsa-87", "aead": "aes-256-gcm",     "provider": "cryptography>=44", "strength_rank": 3},
@@ -54,7 +54,7 @@ def _mini(*edges_by_node: str) -> str:
     return "\n".join(edges_by_node) + "\n"
 
 
-# Negative variants — each must trip exactly one proof (documented alongside the expected output).
+# Negative variants, each must trip exactly one proof (documented alongside the expected output).
 DOWNGRADE = """---
 name: ca_downgrade
 start: classify

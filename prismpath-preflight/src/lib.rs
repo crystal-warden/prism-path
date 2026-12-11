@@ -7,7 +7,7 @@
 //! flagged. Same code, same contract, new name.
 //!
 //! Same contract as the Python reference tool (`prismpath/telemetry/preflight.py`), but running on
-//! the exact crates the Vector codec is built from — so what this reports IS what the codec will
+//! the exact crates the Vector codec is built from, so what this reports IS what the codec will
 //! do, by construction, including the places the Rust value model differs from the reference
 //! (both apply the one acceptance, `quantizer::accept_value`, and report its refusals;
 //! this tool surfaces that as its own finding). Running both tools on one sample is a free

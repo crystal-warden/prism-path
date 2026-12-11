@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Freeze cross-language fixtures for the DURABLE layer (checkpoint/resume + attestation
-manifests) so the Rust port is gated against what the Python reference actually produces —
+manifests) so the Rust port is gated against what the Python reference actually produces,
 measured, not asserted (the same contract as predicates.json / spiral_fusion.json).
 
     python prismpath/portable/gen_durable_fixtures.py   ->  conformance/durable.json
 
 Frozen here:
-  * manifests  — provenance + override manifests built from fixed inputs (created injected for
+  * manifests: provenance + override manifests built from fixed inputs (created injected for
     determinism), with their content-address hashes; a tampered copy that must verify False.
-  * salt       — HMAC-SHA256 leaf salting vectors.
-  * checkpoints — scenarios run through the REAL run_durable/resume with scripted agents; the
+  * salt: HMAC-SHA256 leaf salting vectors.
+  * checkpoints: scenarios run through the REAL run_durable/resume with scripted agents; the
     sidecar JSON is frozen with `flow_path`/`saved_at` dropped (host-specific), `flow_hash` kept
     (deterministic over the flow text).
 """
@@ -107,7 +107,7 @@ def _norm(cp: dict) -> dict:
 def _scenarios(tmp: Path) -> list:
     out = []
 
-    # s1 — plain run to terminal
+    # s1, plain run to terminal
     f1 = tmp / "fx_terminal.md"; f1.write_text(_FLOW_CRASH)
     c1 = tmp / "fx_terminal.ckpt.json"
     s1_script = {"ingest": [{"text": "in"}], "work": [{"text": "ok done", "ok": True}]}
@@ -116,7 +116,7 @@ def _scenarios(tmp: Path) -> list:
                 "final": {"path": r1.path, "stopped": r1.stopped},
                 "ckpt": _norm(load_checkpoint(str(c1)))})
 
-    # s2 — needs_human suspension, then resume with choose
+    # s2, needs_human suspension, then resume with choose
     f2 = tmp / "fx_human.md"; f2.write_text(_FLOW_HUMAN)
     c2 = tmp / "fx_human.ckpt.json"
     s2_script = {"triage": [{"needs_human": True, "reason": "ambiguous"}],
@@ -130,7 +130,7 @@ def _scenarios(tmp: Path) -> list:
                 "final": {"path": r2b.path, "stopped": r2b.stopped},
                 "ckpt_after": _norm(load_checkpoint(str(c2)))})
 
-    # s3 — waiting suspension, then resume with the event
+    # s3, waiting suspension, then resume with the event
     f3 = tmp / "fx_event.md"; f3.write_text(_FLOW_EVENT)
     c3 = tmp / "fx_event.ckpt.json"
     s3_script = {"kickoff": [{"text": "started"}], "await_result": [{"wait": True}],
@@ -144,7 +144,7 @@ def _scenarios(tmp: Path) -> list:
                 "final": {"path": r3b.path, "stopped": r3b.stopped},
                 "ckpt_after": _norm(load_checkpoint(str(c3)))})
 
-    # s4 — crash mid-run (agent raises, no error edge), then resume idempotently
+    # s4, crash mid-run (agent raises, no error edge), then resume idempotently
     f4 = tmp / "fx_crash.md"; f4.write_text(_FLOW_CRASH)
     c4 = tmp / "fx_crash.ckpt.json"
     crash_script = {"ingest": [{"text": "in"}], "work": [{"__raise__": "worker died"}]}
