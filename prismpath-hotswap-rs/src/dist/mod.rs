@@ -28,6 +28,7 @@ pub mod verify;
 
 use self::envelope::Envelope;
 use self::verify::PepView;
+use crate::core_image::{self, core_policy, policy_cause, ReadingDomain};
 use prismpath_rs::canon2::{self, codec, Doc};
 use serde::de::{self, DeserializeOwned};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -71,15 +72,19 @@ pub const FLOOR_BROAD: &str = "dist:floor-broad";
 pub const FLOOR_UNABLE: &str = "dist:floor-unable";
 /// IS3: a release on a PEP that does not hold both bounds.
 pub const BOUNDS_MISSING: &str = "dist:bounds-missing";
+/// V11: a `policy.core` body whose SHA-256 is not the envelope's `policy_sha256`.
+pub const IMAGE_SHA_MISMATCH: &str = "image:sha256-mismatch";
+/// V11, 9.4: a `policy.core` that reads a value, or names a field, the reading of its PEP's kind never gives.
+pub const OUT_OF_DOMAIN: &str = "policy:out-of-domain";
 /// D2: a dev build is the cargo feature `dev-hatches`, off by default, and no environment or setting makes one.
 pub const DEV_BUILD: bool = cfg!(feature = "dev-hatches");
 /// Every cause this module reports itself, each a registered name (`tests` checks the registry).
-pub const CAUSES: [&str; 35] = [
+pub const CAUSES: [&str; 37] = [
     BAD_FORMAT, NOT_CANONICAL, UNKNOWN_KEY, TARGET_MISMATCH, BODY_MISMATCH, SEQ_REPLAY, NOT_YET_VALID,
     EXPIRED, REVOKED, TRUST_REPLAY, TOO_LARGE, INCOMPLETE, SIG_INVALID, SIG_REVOKED_KEY, ROTATION_INVALID,
     HATCH_REFUSED, NOT_STAGED, POLICY_LAPSED, FLOOR_LOST, HELD, WIDENING_UNSIGNED, LEGACY_REFUSED, STATE_INVALID,
     SIDECAR_MISSING, SIDECAR_MISMATCH, RECONCILING, INSTALL_LOST, INSTALL_WIDENED, ABOVE_CEILING, FALLBACK, FLOOR_ALLOWED,
-    FLOOR_RATE, FLOOR_BROAD, FLOOR_UNABLE, BOUNDS_MISSING,
+    FLOOR_RATE, FLOOR_BROAD, FLOOR_UNABLE, BOUNDS_MISSING, IMAGE_SHA_MISMATCH, OUT_OF_DOMAIN,
 ];
 
 /// E1 `seq`, and every integer the format carries: canon/2's exact range.
@@ -599,7 +604,7 @@ impl ArtifactKind {
             },
             InstallChange => Artifact { check: Some(install::check_install_change), role: INSTALL, ..PLAIN },
             OperatorAnswer => Artifact { role: OPERATOR, ..PLAIN },
-            PolicyCore => Artifact { meta: |doc| codec::from_doc(doc).map(Meta::PolicyCore), ..PLAIN },
+            PolicyCore => Artifact { meta: |doc| codec::from_doc(doc).map(Meta::PolicyCore), check: Some(check_policy_core), ..PLAIN },
             EgressHosts | GatewayRoutes | IdentityBundle | IdentityMap => {
                 Artifact { meta: |doc| codec::from_doc(doc).map(Meta::SealedSide), ..PLAIN }
             }
@@ -893,6 +898,52 @@ pub fn check_policy_ppt(envelope: &Envelope, body: &[u8], pep: &PepView) -> Opti
     } else {
         first_cause(&reasons)
     }
+}
+
+/// What a PEP's kind builds its policy under: the reading domain of the `policy.core` body it is given
+/// (`kinds.kind_policy`), or the cause when the kind has none to give. An `agent` PEP's depends on the
+/// information points the body's fields name, so the body is the argument.
+/// The function a kind gives for the domain of a body: the domain, or the cause when it has none to give.
+pub type DomainFn = dyn Fn(&[u8]) -> Result<ReadingDomain, &'static str> + Send + Sync;
+
+#[derive(Clone)]
+pub struct DomainOf(pub std::sync::Arc<DomainFn>);
+
+impl fmt::Debug for DomainOf {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("DomainOf")
+    }
+}
+
+impl PartialEq for DomainOf {
+    fn eq(&self, other: &DomainOf) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// `policy.core` (V11): the image loads as the core reads it, with the core's own cause when it does not, every
+/// value a rule names is inside the reading domain of the policy the PEP's own kind builds from it
+/// (`policy:out-of-domain`, 9.4), its SHA-256 is the envelope's `policy_sha256`, and on a PEP with an install
+/// part its grammar is inside the scope the held ceiling states (CL4). A PEP that supplies no domain has no
+/// reading to check the policy against, so the body is `dist:bad-format`, as a Python process with no kind
+/// registered refuses it.
+pub fn check_policy_core(envelope: &Envelope, body: &[u8], pep: &PepView) -> Option<String> {
+    if let Some(refused) = core_policy::load_policy(body) {
+        return Some(refused.cause.to_string());
+    }
+    let Some(domain_of) = pep.domain.as_ref() else { return Some(BAD_FORMAT.to_string()) };
+    let domain = match (domain_of.0)(body) {
+        Ok(domain) => domain,
+        Err(cause) => return Some(cause.to_string()),
+    };
+    if let Some(cause) = policy_cause(body, &domain) {
+        return Some(cause.to_string());
+    }
+    if Hex64::of(body) != envelope.policy_sha256 {
+        return Some(IMAGE_SHA_MISMATCH.to_string());
+    }
+    let ceiling = pep.install.as_ref()?.ceiling.as_ref()?.bodies.get(&install::AsName::Artifact(ArtifactKind::PolicyCore));
+    core_image::scope::out_of_scope(body, ceiling.map(Vec::as_slice)).then(|| OUT_OF_DOMAIN.to_string())
 }
 
 /// `policy.spiral` has no check of its own when it is verified. Its SHA-256 is held against the

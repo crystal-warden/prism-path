@@ -304,6 +304,11 @@ pub trait Adapter {
         None
     }
 
+    /// The reading domain this kind builds its `policy.core` under (9.4), for the V11 check of that artifact.
+    fn domain(&self) -> Option<super::DomainOf> {
+        None
+    }
+
     fn activate(&self, release: &Release) -> Result<(), PepError>;
 
     fn deactivate(&self, cause: &str) -> Result<(), PepError>;
@@ -1505,6 +1510,7 @@ impl<A: Adapter> Pep<A> {
                 message,
                 layout: self.adapter.floor_layout(),
             }),
+            domain: self.adapter.domain(),
         })
     }
 
@@ -3309,6 +3315,7 @@ impl<A: Adapter> Pep<A> {
                     message: false,
                     layout: self.adapter.floor_layout(),
                 }),
+                domain: self.adapter.domain(),
             };
             let verdict = verify::verify(sealed, body, store, &view, (self.clock)());
             let Some(envelope) = verdict.envelope.clone().filter(|envelope| envelope.artifact.is_install()) else {

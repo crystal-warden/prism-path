@@ -20,6 +20,7 @@ mod document;
 pub mod domain;
 pub mod evidence;
 pub mod policy;
+pub mod scope;
 
 pub use decision::{decision_of, reading_verdict, target_decision, Decision, DecisionKind, Refusal, Verdict};
 pub use domain::{domain_classes, outside_domain, reading_outside_domain, DomainError, DomainWalk, FieldValue, ReadingDomain};
