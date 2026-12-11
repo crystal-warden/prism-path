@@ -2410,7 +2410,7 @@ def test_a_provisioning_refuses_a_brought_set_its_staging_would_refuse_and_keeps
 
 
 def test_a_provisioning_reads_a_brought_ceiling_in_place_at_every_hash_it_lists(host_check):
-    """B-0020. The precheck reads a policy list it brings from the canonical body V11 checked and copies none of it.
+    """The precheck reads a policy list it brings from the canonical body V11 checked and copies none of it.
     A brought list of 64 hashes holds a fallback policy listed at its first, a middle and its last hash, and refuses
     one it does not list. A second list brought after it, with widens false and replacing it, is applied when it is
     narrower and refused with dist:widening-unsigned when it adds a hash, so the lists are read against each other."""
@@ -2444,12 +2444,12 @@ def test_a_provisioning_reads_a_brought_ceiling_in_place_at_every_hash_it_lists(
     assert out[0] == f"provision-refused {causes.NAMES['dist:widening-unsigned']}"
 
 
-PRECHECK_SCRATCH_MAX = 3072  # B-0020: the envelopes, changes and view of pp_precheck_scratch on a 64 bit host
-DIST_BSS_MAX = 30720         # B-0020: pp_dist.o at -O2 on a 64 bit host, 52,632 bytes before the precheck streamed
+PRECHECK_SCRATCH_MAX = 3072  # the envelopes, changes and view of pp_precheck_scratch on a 64 bit host
+DIST_BSS_MAX = 30720         # pp_dist.o at -O2 on a 64 bit host, 52,632 bytes before the precheck streamed
 
 
 def test_the_precheck_keeps_its_static_memory_down(tmp_path):
-    """B-0020. The provisioning precheck reads each statement it brings in place and keeps only envelopes, so its
+    """The provisioning precheck reads each statement it brings in place and keeps only envelopes, so its
     static memory is pp_precheck_scratch and the verifier's view and verdict it shares with pp_stage_one. A static
     statement buffer added back to the full core, about 4.9 KB each, fails this pin. Raise it only on purpose."""
     nm, size = shutil.which("nm"), shutil.which("size")

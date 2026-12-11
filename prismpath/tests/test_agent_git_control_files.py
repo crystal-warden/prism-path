@@ -377,7 +377,7 @@ def test_per_call_sandbox_refuses_writes_to_every_git_control_path_class(repo, t
 
 @needs_bwrap
 def test_end_to_end_commondir_fsmonitor_attack_is_blocked_by_hook_and_sandbox(repo, tmp_path):
-    """Reproduce B-0045 end to end: planting commondir + core.fsmonitor executes on the host if allowed,
+    """Reproduce the planting end to end: planting commondir + core.fsmonitor executes on the host if allowed,
     but the hook refuses it under default, strict and session starters and bwrap refuses the shell form."""
     # 1. Confirm the attack premise in a separate throwaway repo: writing .git/commondir causes host `git status`
     #    to execute planted core.fsmonitor and `git remote -v` to show the attacker's remote.

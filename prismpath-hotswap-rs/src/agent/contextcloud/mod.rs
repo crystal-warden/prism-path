@@ -396,7 +396,7 @@ impl ContextCloudInformationPoint {
             if !engines_met {
                 return "unknown";
             }
-            // Context Cloud's general `none` is evidence, never an allow (the owner's decision of 2026-12-06)
+            // Context Cloud's general `none` is evidence, never an allow (the design decision of 2026-12-06)
             return if self.general_none { "unknown" } else { "none" };
         }
         if !["likely", "certain"].contains(&certainty) || rank(certainty) < rank(&self.settings.required_certainty) {
@@ -559,7 +559,7 @@ impl ContextCloudInformationPoint {
         let judged = self.judge(&reading, &facts, started, budget);
         if judged.certainty == "none" {
             // Context Cloud's general reading said `no` to every question. It stays the evidence, but it does not allow an
-            // edit (the owner's decision of 2026-12-06), so `zone_reach` reads `unknown`
+            // edit (the design decision of 2026-12-06), so `zone_reach` reads `unknown`
             self.general_none = true;
             self.stats.insert("context_cloud_said".to_string(), Value::from("none"));
             self.because("general_none_not_trusted", Some(rel), None);

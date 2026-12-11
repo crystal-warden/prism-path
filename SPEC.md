@@ -890,7 +890,7 @@ Normatively, as follows.
     reading `none`. test_roots holds only when no production file can read a file under the roots as data (the
     reflection allowlist holds and no production file names an outside name that reaches the file system by a path),
     else it is unchecked. Under a held `test_roots`, Context Cloud's walks drop every test file, which changes only the
-    evidence. An edit is allowed only on a reading that names what it reaches, so no contract statement allows one (the owner's decision of 2026-12-06): a review of the held
+    evidence. An edit is allowed only on a reading that names what it reaches, so no contract statement allows one (the design decision of 2026-12-06): a review of the held
     test roots allow found 34 edits under held test roots that changed what protected code returns, because the check
     rests on what it cannot show (that the index is the program, that a module has one name, that its allowlist reads
     no file, and how the program is started), so an edit confined to the test roots reads as any other edit does.

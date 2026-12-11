@@ -382,7 +382,7 @@ def _check_event_shadowing(graph) -> List[Finding]:
     """Event edges resume on a delivered signal, first-match-wins by event name (the engine's
     `eventTarget` returns the first `on event <name>` edge). Two edges on one node awaiting the SAME
     event make the second unreachable - the same first-match hazard as a deterministic catch-all or a
-    bare `on error`, in the event tier. (Surfaced by the Journeyman cross-kernel comparison.)"""
+    bare `on error`, in the event tier. (Surfaced by a cross-kernel comparison.)"""
     out: List[Finding] = []
     for name, node_obj in graph.nodes.items():
         seen: Dict[str, str] = {}

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""Exports of the controller's state records and findings (owner decision 14, the plan's sections 7.6 and 7.7):
+"""Exports of the controller's state records and findings (design decision 14, the plan's sections 7.6 and 7.7):
 OpenTelemetry events, OCSF 1.10.0 JSON and in-toto Statement v1 in DSSE.
 
 Export happens at the controller and never on a PEP. The signed record stays the evidence: every export carries

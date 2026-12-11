@@ -1,0 +1,58 @@
+# Reviewed hits of the export word scan (tools/export_word_scan.py), one per line as `path | word | reason`.
+# A line covers every occurrence of the word in that exported file, archive members included. Every line must
+# still match, so a line whose word was removed fails the export until the line is deleted. Add a line only
+# for a use no adopter would read as another product's or a person's, and say why in the reason.
+docs/README.md | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+docs/design/architecture.md | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+docs/design/framework.md | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+docs/design/orchestration.md | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath-hotswap-rs/src/agent_egress/address.rs | private-address | an address in the range tables, fixtures and tests of the egress classifier, whose job is to refuse private ranges
+prismpath-hotswap-rs/tests/fixtures/agent_proxies.json | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath-hotswap-rs/tests/fixtures/agent_proxies.json | private-address | an address in the range tables, fixtures and tests of the egress classifier, whose job is to refuse private ranges
+prismpath-hotswap-rs/tests/fixtures/sandbox.json | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath-hotswap-rs/tests/test_agent_proxies_cross_language.rs | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath-rs/tests/fixtures/disk.json | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath-rs/tests/fixtures/guard.json | learner | a stratum name in the frozen guard corpus, compared byte for byte
+prismpath-rs/tests/fixtures/reading.json | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath-rs/tests/fixtures/reading.json | private-address | an address in the range tables, fixtures and tests of the egress classifier, whose job is to refuse private ranges
+prismpath/agent/launcher.py | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/gateway/upstream_socket.py | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/mission_control/launch.py | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath/mission_control/models.py | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath/mission_control/static/index.html | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath/mission_control/static/js/operating.mjs | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath/mission_control/static/js/tests/render.test.mjs | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath/orchestration/hermes_swarm.py | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath/orchestration/run_sprint.py | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath/orchestration/swarm_exporter.py | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath/plugins/__init__.py | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath/plugins/pysprint/LESSONS.md | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath/plugins/pysprint/__init__.py | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath/portable/conformance/agent_proxies.json | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/portable/conformance/agent_proxies.json | private-address | an address in the range tables, fixtures and tests of the egress classifier, whose job is to refuse private ranges
+prismpath/portable/conformance/disk.json | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/portable/conformance/guard.json | learner | a stratum name in the frozen guard corpus, compared byte for byte
+prismpath/portable/conformance/reading.json | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/portable/conformance/reading.json | private-address | an address in the range tables, fixtures and tests of the egress classifier, whose job is to refuse private ranges
+prismpath/portable/conformance/sandbox.json | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/portable/gen_agent_proxies_fixtures.py | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/portable/gen_agent_proxies_fixtures.py | private-address | an address in the range tables, fixtures and tests of the egress classifier, whose job is to refuse private ranges
+prismpath/portable/gen_disk_corpus.py | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/portable/gen_reading_corpus.py | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/portable/gen_sandbox_fixtures.py | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/tests/test_agent_egress.py | private-address | an address in the range tables, fixtures and tests of the egress classifier, whose job is to refuse private ranges
+prismpath/tests/test_agent_launcher.py | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/tests/test_agent_nested.py | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/tests/test_bwrap_argv_pinned.py | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/tests/test_connector.py | private-address | an address in the range tables, fixtures and tests of the egress classifier, whose job is to refuse private ranges
+prismpath/tests/test_distribution_xdp.py | private-address | an address in the range tables, fixtures and tests of the egress classifier, whose job is to refuse private ranges
+prismpath/tests/test_hermes_swarm.py | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath/tests/test_mission_control.py | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/tests/test_mission_control_feed.py | private-address | an address in the range tables, fixtures and tests of the egress classifier, whose job is to refuse private ranges
+prismpath/tests/test_net_from_policy.py | private-address | an address in the range tables, fixtures and tests of the egress classifier, whose job is to refuse private ranges
+prismpath/tests/test_policy_manifest.py | private-address | an address in the range tables, fixtures and tests of the egress classifier, whose job is to refuse private ranges
+prismpath/tests/test_pysprint_gate.py | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+prismpath/tests/test_sandbox_net.py | private-address | an address in the range tables, fixtures and tests of the egress classifier, whose job is to refuse private ranges
+prismpath/tests/test_zone_files_held.py | home-path | a fake home directory in a sandbox, launcher or path test, never a real account
+prismpath/workers/connector.py | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson
+pyproject.toml | lesson | PrismPath's own agent memory and sprint notes are called lessons here, a different thing from a course lesson

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""B-0047: the PrismPath home must stay outside the workspace, and the hook protects it wherever it lives.
+"""The PrismPath home must stay outside the workspace, and the hook protects it wherever it lives.
 
 Reproduces the layer 4 probe (c3.json / ws4):
   1. When the PrismPath home lies inside the workspace, the hook still treats every path inside the home

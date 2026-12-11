@@ -365,7 +365,7 @@ def test_the_command_verifies_a_good_run(produced, capsys):
     assert out.startswith(f"prismpath evidence: verified {base / 'run'}: decider python, {manifest['receipts']} receipts")
     assert "root statement signed," in out and "through the reference kernel" in out and " 0 disagree" in out
     code, out, _err = _cli(capsys, base / "run", "--sample", "10")
-    assert code == 1 and "dist:hatch-refused" in out, out                 # owner decision 8: unpinned is exit 1
+    assert code == 1 and "dist:hatch-refused" in out, out                 # design decision 8: unpinned is exit 1
 
 
 def test_the_command_refuses_a_tampered_run(produced, tmp_path, capsys):

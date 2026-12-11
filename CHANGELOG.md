@@ -34,7 +34,7 @@ spec stable.
   second medium; the anchor part on both media in C). A removed, older, damaged or other node's record or marks file
   is `dist:install-lost` and frozen, never a PEP that held nothing. A whole older copy of every part is the one change
   a node cannot see itself.
-- **A provisioning over a lost install record starts each install sequence at the witness's floor (SI5, B-0026).** An
+- **A provisioning over a lost install record starts each install sequence at the witness's floor (SI5).** An
   old ceiling or fallback policy is `dist:seq-replay`, and a ceiling the mark names stays lost until a ceiling at a
   higher `seq` comes. Python and Rust state directories made before the witness read as lost once and need one
   provisioning.
@@ -69,11 +69,11 @@ spec stable.
 - **Case 122 runs on the profile.** A release on an ordered link is staged with its sealed envelope never held whole, and a chunk out of order drops the transfer with `dist:frame-invalid`. Every corpus case in the profile's reach answers as recorded but four, which answer as B12 says, and the full core's machine scripts in its reach sign the Python machine's records byte for byte.
 - **`prismpath-hw/esp-relay-c6/` is a relay of B10 for an ESP32-C6**, ESP-NOW on one side and a UART on the other, with no key in the image. Its forwarding code runs case 121 on the host, and it builds with ESP-IDF 5.4.4.
 - **`prismpath-hw/avr/ppt_uno_dist.c` and `make dist` build the profile for the Uno.** The build estimate of avr-size is in `prismpath-hw/avr/uno_dist_build_estimate.json`. It is not a measurement on the board. The flashing, the measurement and the PR 17c decision wait for the board pass of the week of 2026-11-30.
-- **The fleet harness has entries for the ESP32-C6 (`full`), its relay image (`cannot`) and the ATmega328P (`one-pass`)**, an AVR prober, and a run that never runs a `cannot` board as a PEP (owner decision 13).
+- **The fleet harness has entries for the ESP32-C6 (`full`), its relay image (`cannot`) and the ATmega328P (`one-pass`)**, an AVR prober, and a run that never runs a `cannot` board as a PEP (design decision 13).
 ### Added: every case of the distribution spec has its tests, and the trace lists are gone (2026-11-27)
 
-- **A ceiling states the grammar a release or an install set may use (CL4, case 206).** On the owner's ruling, the ceiling's `policy.core` defines each field a set may use, with `min` and `max` for an int, and never narrows a category's values. A set that uses a field the ceiling does not define, or defines one another way, is `policy:out-of-domain`, and so is a ceiling with a category the PEP was not built with or an int with no bounds.
-- **Case 272 is an `xdp` case (C6, C10, H14).** On the owner's ruling, a `host` floor has no runtime step, so the case runs where a new floor loads into the runtime. An `xdp` PEP whose floor load and withdrawal both fail names the floor before in every record until the withdrawal works, and a floor load that fails is never taken as a renewal.
+- **A ceiling states the grammar a release or an install set may use (CL4, case 206).** On the design ruling, the ceiling's `policy.core` defines each field a set may use, with `min` and `max` for an int, and never narrows a category's values. A set that uses a field the ceiling does not define, or defines one another way, is `policy:out-of-domain`, and so is a ceiling with a category the PEP was not built with or an int with no bounds.
+- **Case 272 is an `xdp` case (C6, C10, H14).** On the design ruling, a `host` floor has no runtime step, so the case runs where a new floor loads into the runtime. An `xdp` PEP whose floor load and withdrawal both fail names the floor before in every record until the withdrawal works, and a floor load that fails is never taken as a renewal.
 - **The trace test keeps no `PENDING` or `PARTIAL` lists.** Every case has its tests in each implementation its row names.
 
 ### Added: one release decided by a host, a proxy and a cFS table, shown by one policy hash (2026-11-25)
@@ -655,14 +655,14 @@ The detailed entries follow.
 - **`lake exe classifier-oracle`** and **`formal/diff/classifier_diff.py`** hold the Python to the model over the
   120 written hook inputs, the 51 adversary probes and 20,000 generated calls: no disagreement. The formal
   workflow runs it, and `tools/reproduce.sh` has the step `classifier-diff`.
-- **Behaviour change (owner decision).** A Bash command is split by a plain word grammar instead of `shlex`:
+- **Behaviour change (design decision).** A Bash command is split by a plain word grammar instead of `shlex`:
   plain words and quoted text, nothing else, so a backslash, an unquoted `~ { # ! ^`, any control or non ASCII
   character reads unknown and is asked about under `agent_default`. Signals, process ids, the pkill word
   boundary and `git tag -nN` are read in ASCII, the stricter reading. A call holding a lone surrogate reads
   unknown. No written hook input or adversary probe changed answer; on 20,000 generated commands 1,177 moved to
   ask (124). The classifier's disk reads are now one function (`classifier.disk_facts`), the mapping's three
   (`claude_code._inside`, `_same_dir`, `_exists`).
-- **Hazards outside the grammar stay refused (owner decision).** A Bash command that reads unknown is scanned on its
+- **Hazards outside the grammar stay refused (design decision).** A Bash command that reads unknown is scanned on its
   raw text (`claude_code.hazard_scan`, `formal/Classifier/Scan.lean`): a `pkill`/`killall`/`kill` word, a network
   word or a URL scheme, a token outside the workspace, a `..` or a `.toolchain` component sets the reading fields
   the refusal rules fire on; nothing found leaves it asking. Proved: each rule as stated, and under every shipped
@@ -861,7 +861,7 @@ A form posted from any web page reached `/api/v1/sprint/stop` and dropped the ST
 
 ### Changed, breaking: every Merkle tree is RFC 6962's, and a core run's stored flow must be its image's rendering (2026-11-14)
 
-The first consumer of the receipts and roots (the governed agents Journeyman pack) found that the shared tree
+The first consumer of the receipts and roots (a governed agents pack) found that the shared tree
 repeated the last node of an odd layer and used no domain prefix, so [a, b, c] and [a, b, c, c] had one root
 and only the stated leaf count told them apart, and that nothing held a core run's stored flow to its signed
 image (SPEC.md §8 "Merkle trees"; docs/design/spec-verified-core.md, section 11).
@@ -1668,7 +1668,7 @@ record, and some of them predate the upload.
   non-numeric string on a numeric field to 0 (the reference errors instead), so the Rust tool
   reports COERCED TO 0 per field and withholds READY. Seven integration tests against the
   compiled binary, including the coercion case; clippy clean. Published to crates.io as
-  `facet-preflight 0.1.0` on the owner's go; the registry-installed binary verified end to end
+  `facet-preflight 0.1.0` once cleared for release; the registry-installed binary verified end to end
   (`cargo install facet-preflight`, the name at publish time; since renamed, and the old crate
   deleted, see Changed above).
 - **facet-init, the migration drafter** (now `prismpath/telemetry/facet_init.py`; in the package it runs as `python -m prismpath.telemetry.facet_init`). Reads the
@@ -1969,7 +1969,7 @@ record, and some of them predate the upload.
   §1.5): PrismPath owns provable **routing** and governed code **execution** (the code-node sandbox);
   **content** safety is delegated to the model or an opt-in guard; the routing layer is the wrong place
   for a content filter. The content guard is therefore an **optional**
-  floor (`guard.py`, Journeyman's `guard.ts`), deliberately **not** embedded in the portable Rust/Go/JS
+  floor (`guard.py` and a TypeScript port of it), deliberately **not** embedded in the portable Rust/Go/JS
   kernels; each kernel's `CONFORMANCE.md` now states "a conformant kernel is not a content-guarded one."
 - **Mission Control rebuilt as a proving + observability command center**
   (`prismpath/mission_control/`, now a FastAPI package; run `python -m prismpath.mission_control`).

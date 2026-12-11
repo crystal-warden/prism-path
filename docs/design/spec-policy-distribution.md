@@ -16,7 +16,7 @@ the signed envelope every distributed artifact travels in, the messages, the sta
 a controller, revocation, rotation, the widening rule, clocks, first key provisioning, the heartbeat and
 the refusal causes.
 
-The owner decided these, and the rules below carry them out.
+These were decided, and the rules below carry them out.
 
 | Decision | Where it is enforced |
 |---|---|
@@ -522,7 +522,7 @@ a `trust.controller` moves its trust sequence and nothing more, and it takes no 
 expiry response is REFUSE. It carries no section 21 and sits outside IS3, so it takes a release with no action floor and no ceiling. It has no rollback and no Facet body (H5). Its scanner reads canonical
 bytes only, so where the reference says `document:not-canonical` it says `dist:bad-format`, and a member name of
 `meta` longer than 32 bytes or outside ASCII is `dist:bad-format` too. A board that cannot hold even this profile is
-not a PEP (owner decision 13).
+not a PEP (design decision 13).
 
 **B8.** A `commit` with a delay makes the release active at the PEP's own monotonic time plus the delay, so
 a group flips together without a shared clock, as the mesh does today with `FLIP_DELAY`.
@@ -1899,9 +1899,9 @@ of open cases. Every pull request this table once listed as in review is merged.
 | 17, the older signed forms | #132 | - | - | - | none |
 | 21.1, install statements and install trust | #136, #139 | #141 | #133 | #154 | none. Case 164 is tested on `xdp` (#154) |
 | 21.1, install change statement (IS14, IS15) | #144 | #144 | #144 | - | none |
-| 21.2, action floor | #138 | #141 | #133, #146 | #154 | none. On the owner's ruling of 2026-11-25 case 272 is an `xdp` case, since a `host` floor has no runtime step (C6), and it is tested there. The `xdp` parts of cases 187, 193, 194 and 223 are built (#154) |
+| 21.2, action floor | #138 | #141 | #133, #146 | #154 | none. On the design ruling of 2026-11-25 case 272 is an `xdp` case, since a `host` floor has no runtime step (C6), and it is tested there. The `xdp` parts of cases 187, 193, 194 and 223 are built (#154) |
 | 21.3, fallback policy | #136 | #141 | #133, #146 | #154 | none. Case 202 in C is tested (#153) |
-| 21.4, ceiling | #136, #147 | #141, #147 | #133, #147 | #154 | none. Case 206 is built on the owner's ruling of 2026-11-25. The ceiling states the grammar a set may use, and it never narrows a category's values (CL4) |
+| 21.4, ceiling | #136, #147 | #141, #147 | #133, #147 | #154 | none. Case 206 is built on the design ruling of 2026-11-25. The ceiling states the grammar a set may use, and it never narrows a category's values (CL4) |
 | 21.4, lapse preview, warning and staged rollout (CL5 to CL7) | #144 | - | - | - | none |
 | 21.5, operator role and answers | #138 | refuses (OP1) | #140, #146 on `cfs` | #154 | none. The `xdp` part of case 225 is built (#154) and cases 230 and 235 in C are tested (#153) |
 | 21.6, receipts | #138 | #141 | #133, #146 | #154 | none beyond the cases above |
@@ -1937,9 +1937,9 @@ reports exactly the cause given, or none, and its state after is the one given. 
 not used. Cases 289
 to 293 run at the sealing tool and the controller, which are Python only (section 19), and 294 and 295
 are the change statement on every PEP that takes it. Cases 322 to 325 hold the domain a PEP decides in at every
-start, at V11, at the sealing tool and at the controller. Case 344 is the owner's decision of 2026-12-04, that
+start, at V11, at the sealing tool and at the controller. Case 344 is the design decision of 2026-12-04, that
 a PEP takes no release until it holds an action floor and a ceiling and that neither is withdrawn (IS3, IS6, IS10). Case 345 is
-the bound pair the owner decided the same day (IS16).
+the bound pair decided the same day (IS16).
 
 | # | Case | Expect | Rules | Runs on |
 |---|---|---|---|---|
@@ -2302,13 +2302,13 @@ release may allow. The engineer signs all three with install keys, all three are
 the authority signs changes any of them. Every target kind has them. A PEP takes no release until it holds
 an action floor and a ceiling (IS3), and one that holds no fallback policy refuses as before.
 
-The owner decided these on 2026-11-23, and the rules below carry them out. Every kind takes install
+These were decided on 2026-11-23, and the rules below carry them out. Every kind takes install
 statements. An install statement can change over the transport on a stream whose install threshold is 2
 or more, and only by provisioning otherwise. A widening of an install set stands out and is acknowledged.
 A floor allow records what the release would have decided, and the engineer may sign a rate for it. The
 fallback policy decides while a PEP is `locked`. A cFS core run has one case per basis.
 
-The owner decided on 2026-12-04 that a policy cannot be checked as inside its bounds unless the PEP holds
+It was decided on 2026-12-04 that a policy cannot be checked as inside its bounds unless the PEP holds
 both an action floor and a ceiling. So a PEP refuses every release until it holds both, neither can be
 withdrawn, and losing either one freezes the PEP. The fallback policy stays optional (IS3, IS6, IS10).
 
@@ -2603,7 +2603,7 @@ would not bear out applies it unseen by any event, and what shows it is its inst
 not expect (H12).
 
 **IS16.** A bound pair. An action floor and a ceiling may be sent together as one signed change, a bound pair.
-The owner decided on 2026-12-04 that this is how a PEP of `agent`, `gateway` or `xdp` moves to another field set,
+It was decided on 2026-12-04 that this is how a PEP of `agent`, `gateway` or `xdp` moves to another field set,
 since a floor needs a ceiling it is inside and a ceiling must hold the held floor (CL1, CL3), so neither can move
 first. Every kind takes a pair. Every statement of the pair's ceiling carries in its `meta` `pair_seq` and
 `pair_release`, the `seq` and the release id of the pair's floor, and every statement of the floor carries those of
@@ -2722,7 +2722,7 @@ roots is bound once and looked up by name, and it narrows no walk at `widening_r
 reading only when Context Cloud reports it holds on the index the answer comes from, and the digest of every indexed
 file's path and sha256 it is bound to matches the disk on that call. A statement that is broken, unchecked, unknown
 to Context Cloud or unbound is not used, and the question is asked as if it were not there. No statement's failure
-makes a reading `none`. An edit is allowed only on a reading that names what it reaches, so no contract statement allows one (the owner's decision of 2026-12-06). A review of the
+makes a reading `none`. An edit is allowed only on a reading that names what it reaches, so no contract statement allows one (the design decision of 2026-12-06). A review of the
 held test roots allow found 34 edits under held test roots that changed what protected code returns, because the check
 rests on what it cannot show: that the index is the program (links, ignored, oversize and compiled files, files added
 later), that a module has one name (a `src` layout, a script's directory, `PYTHONPATH`, a package's `__path__`), that
@@ -3013,7 +3013,7 @@ PEP's own domain replaces the record, and one with no install part is refused wh
 domain, while the install record is lost, or while the ceiling is lost, whether or not any set is held (P4, SI5).
 So the
 domain a PEP decides in is the one the engineer installed it with. On a kind that can decide, the
-engineer writes the ceiling's `policy.core` with the grammar the PEP may be sent, and the owner decided
+engineer writes the ceiling's `policy.core` with the grammar the PEP may be sent, and it was decided
 on 2026-11-25 that it states that grammar explicitly. Its `fields` define every field a release or an
 install set may use. Each one is in the built domain, a category the PEP reads, a bool, or an int or a
 fixed field that states its floor and its ceiling as `min` and `max`. A category's values are the ones
@@ -3035,7 +3035,7 @@ its reading gives. On a kind that cannot
 decide, the domain is the layout the PEP was built for, and the list names the tables qualified for it.
 A PEP with no ceiling keeps the domain it was built with.
 
-The owner decided the next three rules on 2026-11-24. Ceilings come from the engineers. A narrower ceiling is
+It was decided the next three rules on 2026-11-24. Ceilings come from the engineers. A narrower ceiling is
 never a widening, so the controller offers it at once and it stays an emergency brake (IS12, H13). The check
 against a mistake, a ceiling too narrow or wrong that lapses a whole fleet, is made before the ceiling is signed,
 at the sealing tool, and never as a hold at the controller.
@@ -3223,7 +3223,7 @@ core keeps the same members in its anchor part, which is on both media already. 
 | `owed` | the install kinds whose event is owed, each with `install-applied` or `install-widened` (SI8) |
 | `sig` | an Ed25519 signature by the instance key over the DSSE encoding (S1) of the document without `sig`, with the payload type `application/vnd.prismpath.dist-witness` |
 
-Nothing a controller, a relay or an envelope sends lowers a floor. Only a provisioning the operator confirms starts it again from its starting value (P3). A floor is the B-0026 sequence floor. It is kept outside the
+Nothing a controller, a relay or an envelope sends lowers a floor. Only a provisioning the operator confirms starts it again from its starting value (P3). A floor is the sequence floor. It is kept outside the
 install record, so the clear of IS9 and a lost record never reach it. A rollback to an older
 set is a new statement at a higher `seq`.
 
@@ -3278,7 +3278,7 @@ subject of the lost kind, 3 for a ceiling and 0 for a lost record. A `beat` of a
 `dist:floor-lost` or in C `dist:save-failed`. A `beat` of a provisioned PEP that has never held the bounds it
 needs (IS3), in Python and Rust, carries cause `dist:bounds-missing`. A held PEP sets bit 5 as before (H8). These are the cause byte and the
 subject byte every record already has, so a frozen or held report adds no field and no byte, and a beat keeps its
-size. The fixed size beat of the contested profile (B-0024) carries the same two bytes in its padded slot, and its H19
+size. The fixed size beat of the contested profile carries the same two bytes in its padded slot, and its H19
 count field counts these records as it counts any other. `prismpath dist pep status` shows an `install` member with
 `frozen`, `bounds_missing`, `record_lost`, `ceiling_lost`, the lost kinds and the install id. A Python provisioning withdraws the
 runtime and then clears the releases it held in memory before any file step, as Rust does, so a file step that fails

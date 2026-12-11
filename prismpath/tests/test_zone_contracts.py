@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""Contract statements in the zone information point (B-0042, build order step two, spec-policy-distribution.md AF1).
+"""Contract statements in the zone information point (build order step two, spec-policy-distribution.md AF1).
 
 The zone document holds the owner's contract beside the protected names, signed with them. The information point asks Context
 Cloud which statements hold (`contextcloud contracts --json`), binds each to the digest of every indexed file on the
@@ -198,7 +198,7 @@ def test_agent_zones_format_2_holds_a_contract_and_format_1_is_still_read():
 def test_a_held_and_bound_statement_is_handed_to_each_question_and_named_on_the_journal_line(proj):
     information_point = proj.information_point()
     evidence = proj.read(information_point, "pkg/app.py", "def run(t):\n    return t + 2\n")
-    # Context Cloud's general `no` is evidence and does not allow an edit (the owner's decision of 2026-12-06)
+    # Context Cloud's general `no` is evidence and does not allow an edit (the design decision of 2026-12-06)
     assert evidence.readings["zone_reach"] == "unknown" and evidence.readings["zone_contract"] == "none"
     assert evidence.stats.get("context_cloud_said") == "none"
     asked = [c for c in proj.calls() if c != "contracts"]
@@ -277,7 +277,7 @@ def test_no_statements_failure_makes_a_reading_none(proj):
 # -- the edit side -----------------------------------------------------------------------------------------------------
 
 def test_an_edit_to_a_test_file_under_a_held_test_roots_reads_unknown_since_the_test_roots_way_is_parked(proj):
-    """No contract statement allows an edit (the owner's decision of 2026-12-06): the statement holds and the edit is
+    """No contract statement allows an edit (the design decision of 2026-12-06): the statement holds and the edit is
     confined to the roots, and the reading is the general one, which does not allow."""
     information_point = proj.information_point()
     evidence = proj.read(information_point, "tests/test_app.py", "def test_run():\n    assert 2\n")

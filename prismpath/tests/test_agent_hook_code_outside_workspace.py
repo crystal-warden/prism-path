@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""B-0048: the hook's own code must stay outside the workspace, and the hook protects it wherever it lives.
+"""The hook's own code must stay outside the workspace, and the hook protects it wherever it lives.
 
 Verifies all three parts against both a real editable PrismPath package inside a temp workspace and a real
 venv inside a temp workspace:

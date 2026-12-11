@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Contract statements: what the owner signs about the program beside the protected names, and how the Context Cloud
-point keeps them true (spec-policy-distribution.md, AF1, and docs/design of the contract profiles, B-0042).
+point keeps them true (spec-policy-distribution.md, AF1, and docs/design of the contract profiles).
 
 A contract is `{"format": 1, "statements": [...]}` under `contracts` in the zone document. Each statement is an object
 with `statement` (its name) and its arguments. Two statements are known here, the two Context Cloud checks.

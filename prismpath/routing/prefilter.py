@@ -255,7 +255,7 @@ class PrefilterCache:
         """Append one adjudication so future near-identical documents auto-resolve.
         Accepts either the embedding from a prior `lookup()` (preferred - no
         re-embed) or the raw document string. Guarded by a cross-process lock so concurrent
-        streaming learners don't lose updates (the read-modify-write is serialized).
+        streaming users don't lose updates (the read-modify-write is serialized).
 
         `policy_hash` stamps the entry with the flow/policy it was adjudicated under. Pass the same
         value to `lookup()`/`match()` later and a policy edit auto-invalidates every verdict learned

@@ -42,7 +42,7 @@ quote. A Bash command is `unknown` when any of these holds: a shell operator (`|
 carriage return or a newline) anywhere in the string, any other character outside the grammar (a backslash,
 `~`, `{`, `#`, `!` or `^` outside quotes, any non ASCII or control character), a quote left open, a word after
 the first that starts with `~` or holds `{`, a `cwd` outside the workspace, or no word at all. This grammar
-replaced shlex on 2026-11-17 (owner decision): what it does not read is `unknown`, which agent_default asks
+replaced shlex on 2026-11-17 (design decision): what it does not read is `unknown`, which agent_default asks
 the person about.
 
 The shell expands an unquoted pattern on the disk and passes a quoted one as typed, which the words alone do not

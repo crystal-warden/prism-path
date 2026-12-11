@@ -172,7 +172,7 @@ refuses, with the cause in parentheses:
 The first rule broken, reading left to right, names the refusal. A policy image that does not read
 is refused as `policy:unreadable`; a reading that does not read is refused as `reading:unreadable`.
 
-**Only the canonical bytes are read** (owner decision, 2026-11-10). A text that breaks none of the eight
+**Only the canonical bytes are read** (design decision, 2026-11-10). A text that breaks none of the eight
 rules is still refused unless it is exactly the canonical spelling of the value it reads to (the writer's
 bytes below): whitespace anywhere, members out of key order, a needless escape (`\/`, `\u0041`, an
 uppercase hex digit, a surrogate pair escape for a character that is written raw) are refused as
@@ -226,7 +226,7 @@ Signed bytes cannot be rewritten, so the rest moved by versioning, and then the 
    run's root statement is `prismpath.core-run-root/1`, now `/2` (section 11: both were bumped when the tree
    became RFC 6962's).
 2. **canon/1 is retired.** The first plan kept a verify only canon/1 reader and frozen canon/1 twins of the
-   corpora. The owner decided (2026-11-10, evening) to retire it at once, since no one has used the system yet:
+   corpora. It was decided (2026-11-10, evening) to retire it at once, since no one has used the system yet:
    no reader, no encoder and no corpus of canon/1 remains. A document with no tag, or any tag but canon/2, is
    refused with a named cause and never read under another encoding: an untagged audit line is skipped and the
    log does not verify (`bad_format`), an untagged root statement is `bad_format`, a `prismpath-root-statement/1`
@@ -341,7 +341,7 @@ reader: `Core.verdictBytes` reads the image and the reading with it, and the ora
 Item 7 is why the readers were made strict. When these proofs were first written, every reader (the spec's
 and all five implementations') accepted any legal spelling and the strict reader was proved but unused; the
 eight rules refuse what is not a canon/2 document and none of them refuses whitespace, member order or an
-escape, as RFC 8785 canonicalizes any JSON text. The owner decided (2026-11-10) that every hashed or signed
+escape, as RFC 8785 canonicalizes any JSON text. It was decided (2026-11-10) that every hashed or signed
 document and every reading must arrive as its exact canonical bytes, so the core now decides with
 `readCanonical` (item 8) and every implementation's reader refuses what it refuses, with the same cause.
 `verdict_text_perm`, which says two readings whose members are a permutation of each other get the same
@@ -474,7 +474,7 @@ For a checked policy and a reading that reads:
 
 ### 6.1 The system boundary and the policy check (D4, resolved)
 
-Which fields a reading must hold canonically depends on who is checking (owner decision, 2026-11-10).
+Which fields a reading must hold canonically depends on who is checking (design decision, 2026-11-10).
 The two checks have distinct names and both are part of the core:
 
 - **The system boundary** validates the soundness of the *system*: every field the policy defines, in
@@ -839,8 +839,8 @@ and that only routed fields can change a route.
 **D5. The second tier kernels (JavaScript, Go). Resolved on `core-js-go`.** Both refused every flow that
 defined its fields (`prismpath/portable/prismpath.mjs`, `prismpath-go/parser.go`), as SPEC.md 4.5 requires of
 a kernel that does not implement field definitions, so on the core they agreed only on refusals.
-**Specification:** conformant by refusal until the owner chose otherwise; step 2 recorded them as refusing
-kernels. **Owner decision (2026-11-10): both take the same treatment as the Python reference and the Rust
+**Specification:** conformant by refusal until it was decided otherwise; step 2 recorded them as refusing
+kernels. **Design decision (2026-11-10): both take the same treatment as the Python reference and the Rust
 port and decide the core.** They now implement section 4.5 and the core's checks, each in its own kernel
 and with its own conformance replay: a canon/2 reader and writer (`canon2Read`, `canon2Write`; `Canon2Read`,
 `Canon2Write`), the definition grammar with Python's whitespace, exact decimal lowering on the source spans

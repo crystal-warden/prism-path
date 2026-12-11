@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""No contract statement allows an edit (the owner's decision of 2026-12-06, which parks the test_roots allow).
+"""No contract statement allows an edit (the design decision of 2026-12-06, which parks the test_roots allow).
 
 A review of the held test_roots allow found 34 edits to files under held test roots that were allowed and changed what
 the protected function returns, in nine findings resting on three unchecked assumptions (the index is the program, a
