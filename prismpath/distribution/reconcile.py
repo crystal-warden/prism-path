@@ -232,7 +232,7 @@ def first_floor_rule(target_kind: str, held_floor: Any) -> Tuple[str, Optional[s
     return first_rule, floors.rule_purpose(meta, first_rule)
 
 
-class ReconcilePoint(Protocol):
+class ReconcileSubject(Protocol):
     """The enforcement point as the reconcile functions see it, and nothing more. Each name is read, and the five
     reconcile fields and `contained` are also written. `prismpath.distribution.pep_service.ReconcileSurface` is the
     object the parts hand over."""
@@ -257,7 +257,7 @@ class ReconcilePoint(Protocol):
     def reconcile_deadline(self) -> Tuple[int, bool]: ...
 
 
-def enter_contained(enforcement_point: "ReconcilePoint", *, emit_record: Callable[[str, str], bytes],
+def enter_contained(enforcement_point: "ReconcileSubject", *, emit_record: Callable[[str, str], bytes],
                     cleanup: Callable[[], None], lapse_event: str) -> bytes:
     """Persist contained state, emit status 4, append the contained audit event, and clean up reconciling state."""
     previous_reconciling = enforcement_point.reconciling
@@ -283,7 +283,7 @@ def enter_contained(enforcement_point: "ReconcilePoint", *, emit_record: Callabl
     return record
 
 
-def handle_timeout(enforcement_point: "ReconcilePoint", *, lapse_event: str, pending_format: str,
+def handle_timeout(enforcement_point: "ReconcileSubject", *, lapse_event: str, pending_format: str,
                    held_falls: Callable[[str, bool], None], fallback_release: Any,
                    emit_reset_failed: Callable[[], Optional[bytes]],
                    emit_record: Callable[[str, str], bytes], cleanup: Callable[[], None]) -> Optional[bytes]:
@@ -327,7 +327,7 @@ def handle_timeout(enforcement_point: "ReconcilePoint", *, lapse_event: str, pen
     return enter_contained(enforcement_point, emit_record=emit_record, cleanup=cleanup, lapse_event=lapse_event)
 
 
-def withdraw_cause(enforcement_point: "ReconcilePoint", *, floor_lost: str, reconciling_cause: str) -> str:
+def withdraw_cause(enforcement_point: "ReconcileSubject", *, floor_lost: str, reconciling_cause: str) -> str:
     """Return the cause passed to the runtime when withdrawing during reconciliation."""
     if enforcement_point.locked:
         return floor_lost
@@ -337,7 +337,7 @@ def withdraw_cause(enforcement_point: "ReconcilePoint", *, floor_lost: str, reco
     return reconciling_cause
 
 
-def note_withdrawn(enforcement_point: "ReconcilePoint", pending_format: str) -> None:
+def note_withdrawn(enforcement_point: "ReconcileSubject", pending_format: str) -> None:
     """Mark the reconciling runtime as withdrawn in memory and in the durable intent document."""
     state = enforcement_point.reconciling
     state["withdrawn"], state["running"], state["running_fell"], state["running_floor"] = True, None, None, None
@@ -349,7 +349,7 @@ def note_withdrawn(enforcement_point: "ReconcilePoint", pending_format: str) -> 
         enforcement_point.store.write("pending.json", pending_format, {**intent, "running": None, "withdrawn": True})
 
 
-def enter_reconciling(enforcement_point: "ReconcilePoint", owed: Tuple[str, Optional[str]], running: Any, error: Exception, *,
+def enter_reconciling(enforcement_point: "ReconcileSubject", owed: Tuple[str, Optional[str]], running: Any, error: Exception, *,
                       withdrawn: bool, floor_before: Optional[str], make_state: Callable,
                       withdraw_fn: Callable[[str], None], withdraw_cause_fn: Callable[[], str],
                       note_withdrawn_fn: Callable[[], None], drain_unable: Callable[[], None],
@@ -380,7 +380,7 @@ def enter_reconciling(enforcement_point: "ReconcilePoint", owed: Tuple[str, Opti
     return emit_record("reconciling")
 
 
-def try_reconcile(enforcement_point: "ReconcilePoint", *, deadline_reached_fn: Callable[[], bool],
+def try_reconcile(enforcement_point: "ReconcileSubject", *, deadline_reached_fn: Callable[[], bool],
                   handle_timeout_fn: Callable[[], Optional[bytes]], run_tests: Callable,
                   withdraw_fn: Callable[[str], None], withdraw_cause_fn: Callable[[], str],
                   note_withdrawn_fn: Callable[[], None], leave_fn: Callable[[], bytes]) -> Optional[bytes]:
@@ -411,7 +411,7 @@ def try_reconcile(enforcement_point: "ReconcilePoint", *, deadline_reached_fn: C
     return leave_fn()
 
 
-def leave_reconciling(enforcement_point: "ReconcilePoint", *, emit_record: Callable[[str, Optional[str]], bytes],
+def leave_reconciling(enforcement_point: "ReconcileSubject", *, emit_record: Callable[[str, Optional[str]], bytes],
                       cleanup: Callable[[], None]) -> bytes:
     """Exit reconciling cleanly, emit the owed state record, append the reconciled audit event, and clean up."""
     state, enforcement_point.reconciling = enforcement_point.reconciling, None

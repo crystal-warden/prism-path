@@ -217,18 +217,18 @@ class Commit:
         return reconcile.is_deadline_reached(self.reconciliation.reconcile_since, self.reconciliation.reconcile_timed_out, self.services.time(), deadline_seconds)
 
     def withdraw_cause(self) -> str:
-        return reconcile.withdraw_cause(self.services.reconcile_point, floor_lost=FLOOR_LOST, reconciling_cause=RECONCILING)
+        return reconcile.withdraw_cause(self.services.reconcile_subject, floor_lost=FLOOR_LOST, reconciling_cause=RECONCILING)
 
     def enter(self, owed: Tuple[str, Optional[str]], running: Optional[Release], error: Exception, *,
                withdrawn: bool = False, floor_before: Optional[str] = None) -> bytes:
         return reconcile.enter_reconciling(
-            self.services.reconcile_point, owed, running, error, withdrawn=withdrawn, floor_before=floor_before,
+            self.services.reconcile_subject, owed, running, error, withdrawn=withdrawn, floor_before=floor_before,
             make_state=self.services.reconcile_state, withdraw_fn=self.services.withdraw, withdraw_cause_fn=self.withdraw_cause,
             note_withdrawn_fn=self._note_withdrawn, drain_unable=self.services.drain_adapter_unable,
             record_floor_unable=self.floor_unable.record, run_tests=self.run_tests, emit_record=self.services.write_record)
 
     def _note_withdrawn(self) -> None:
-        reconcile.note_withdrawn(self.services.reconcile_point, PENDING_RECORD_FORMAT)
+        reconcile.note_withdrawn(self.services.reconcile_subject, PENDING_RECORD_FORMAT)
 
     def _fell(self, release: Release) -> Optional[str]:
         """Why `release` falls, the test of R5, then expiry (X1, and H16's freshness), then the ceiling (CL3), else
@@ -291,13 +291,13 @@ class Commit:
         fallback_set = self.installed.fallback if self.services.fallback_may_decide() else None
         fallback_release = self.installed.release_of(fallback_set) if fallback_set is not None else None
         return reconcile.handle_timeout(
-            self.services.reconcile_point, lapse_event=self.services.lapse_event(), pending_format=PENDING_RECORD_FORMAT, held_falls=self._held_falls,
+            self.services.reconcile_subject, lapse_event=self.services.lapse_event(), pending_format=PENDING_RECORD_FORMAT, held_falls=self._held_falls,
             fallback_release=fallback_release, emit_reset_failed=self._speak_reset_failed,
             emit_record=self.services.write_record, cleanup=self._cleanup)
 
     def try_runtime(self) -> Optional[bytes]:
         return reconcile.try_reconcile(
-            self.services.reconcile_point, deadline_reached_fn=self.deadline_reached, handle_timeout_fn=self.handle_reconcile_timeout,
+            self.services.reconcile_subject, deadline_reached_fn=self.deadline_reached, handle_timeout_fn=self.handle_reconcile_timeout,
             run_tests=self.run_tests, withdraw_fn=self.services.withdraw, withdraw_cause_fn=self.withdraw_cause,
             note_withdrawn_fn=self._note_withdrawn, leave_fn=self._leave)
 
@@ -308,7 +308,7 @@ class Commit:
         return None
 
     def _leave(self) -> bytes:
-        return reconcile.leave_reconciling(self.services.reconcile_point, emit_record=self.services.write_record, cleanup=self._cleanup)
+        return reconcile.leave_reconciling(self.services.reconcile_subject, emit_record=self.services.write_record, cleanup=self._cleanup)
 
     def abort(self, stream: str, seq: int, policy_sha256: str) -> bytes:
         """Drop the staged release when the abort names it, and change nothing otherwise (A1)."""

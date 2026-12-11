@@ -53,7 +53,7 @@ class PepInputs:
 
 
 class ReconcileSurface:
-    """What the reconcile functions read and write of an enforcement point (`reconcile.ReconcilePoint`), built over the
+    """What the reconcile functions read and write of an enforcement point (`reconcile.ReconcileSubject`), built over the
     state groups and the services so those functions never see the PEP."""
 
     def __init__(self, inputs: PepInputs, services: "PepServices"):
@@ -133,7 +133,7 @@ class PepServices:
         self.adapter = inputs.adapter
         self.clock = inputs.clock
         self.fresh_statements = inputs.fresh_statements
-        self.reconcile_point = ReconcileSurface(inputs, self)
+        self.reconcile_subject = ReconcileSurface(inputs, self)
         self.has_clock = inputs.has_clock
         self.health = inputs.health
         self.installed = inputs.installed
