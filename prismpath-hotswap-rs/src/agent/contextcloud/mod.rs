@@ -26,7 +26,7 @@ pub mod pyast;
 mod python_text;
 mod sqlite;
 mod trust;
-mod witnesses;
+pub mod witnesses;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;

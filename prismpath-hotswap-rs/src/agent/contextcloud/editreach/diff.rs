@@ -12,14 +12,14 @@ use std::collections::HashMap;
 /// One matching block: `a[a_start..a_start + size] == b[b_start..b_start + size]`.
 type Block = (usize, usize, usize);
 
-fn longest_match(a: &[&str], b2j: &HashMap<&str, Vec<usize>>, a_range: (usize, usize), b_range: (usize, usize)) -> Block {
+fn longest_match(old: &[&str], new_index: &HashMap<&str, Vec<usize>>, a_range: (usize, usize), b_range: (usize, usize)) -> Block {
     let (a_low, a_high) = a_range;
     let (b_low, b_high) = b_range;
     let (mut best_i, mut best_j, mut best_size) = (a_low, b_low, 0usize);
     let mut lengths: HashMap<usize, usize> = HashMap::new();
-    for (i, line) in a.iter().enumerate().take(a_high).skip(a_low) {
+    for (i, line) in old.iter().enumerate().take(a_high).skip(a_low) {
         let mut next_lengths: HashMap<usize, usize> = HashMap::new();
-        if let Some(indices) = b2j.get(line) {
+        if let Some(indices) = new_index.get(line) {
             for &j in indices {
                 if j < b_low {
                     continue;
@@ -42,15 +42,15 @@ fn longest_match(a: &[&str], b2j: &HashMap<&str, Vec<usize>>, a_range: (usize, u
 }
 
 /// `get_matching_blocks`, with the blocks that touch merged and the closing empty block left out.
-fn matching_blocks(a: &[&str], b: &[&str]) -> Vec<Block> {
-    let mut b2j: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (index, line) in b.iter().enumerate() {
-        b2j.entry(line).or_default().push(index);
+fn matching_blocks(old: &[&str], new: &[&str]) -> Vec<Block> {
+    let mut new_index: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, line) in new.iter().enumerate() {
+        new_index.entry(line).or_default().push(index);
     }
-    let mut queue = vec![(0usize, a.len(), 0usize, b.len())];
+    let mut queue = vec![(0usize, old.len(), 0usize, new.len())];
     let mut blocks: Vec<Block> = Vec::new();
     while let Some((a_low, a_high, b_low, b_high)) = queue.pop() {
-        let (i, j, size) = longest_match(a, &b2j, (a_low, a_high), (b_low, b_high));
+        let (i, j, size) = longest_match(old, &new_index, (a_low, a_high), (b_low, b_high));
         if size > 0 {
             blocks.push((i, j, size));
             if a_low < i && b_low < j {
@@ -74,11 +74,11 @@ fn matching_blocks(a: &[&str], b: &[&str]) -> Vec<Block> {
 
 /// The 1 based lines of `a` that change and of `b` that are added, as `changed_lines` takes them from the opcodes that
 /// are not `equal`.
-pub fn changed_lines(a: &[&str], b: &[&str]) -> (Vec<usize>, Vec<usize>) {
+pub fn changed_lines(old: &[&str], new: &[&str]) -> (Vec<usize>, Vec<usize>) {
     let (mut old_lines, mut new_lines) = (Vec::new(), Vec::new());
     let (mut i, mut j) = (0usize, 0usize);
-    let mut closing = matching_blocks(a, b);
-    closing.push((a.len(), b.len(), 0));
+    let mut closing = matching_blocks(old, new);
+    closing.push((old.len(), new.len(), 0));
     for (a_start, b_start, size) in closing {
         if i < a_start {
             old_lines.extend(i + 1..=a_start);

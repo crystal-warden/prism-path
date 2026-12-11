@@ -10,10 +10,11 @@
 //! trusted. A second half puts the same questions to the program through each adapter's `_ask`, and compares the
 //! answers, the cache each wrote, and that each reads the cache the other wrote.
 //!
-//! One part is not equal and is not meant to be: an edit that changes the source of a file that defines no protected
-//! code. Python reads it with its own syntax tree reader and Rust has none, so Rust reads `unknown`. The test holds that
-//! Rust never reads such a path as anything but `unknown`, and writes each of these paths with Python's reading to
-//! `PRISMPATH_ADAPTER_DIVERGENCES` when that variable names a file.
+//! Every path of every world reads the same in both, with no part excepted. The worlds include edits that change the source
+//! of a file that defines no protected code (the hand written and generated edits of the edit reader corpus, put to a project
+//! with classes, hooks, decorators and a contract, and to the PyJWT demo with the real program), so the edit reader, the
+//! questions put about an edit and the contract verdicts are held to Python's. `PRISMPATH_ADAPTER_DIVERGENCES` names a file
+//! that gets the paths that differ, with both readings, when there are any.
 #![cfg(target_os = "linux")]
 
 #[path = "common/mod.rs"]

@@ -17,7 +17,7 @@ mod convert;
 mod dump;
 mod fstring;
 
-pub use convert::parse;
+pub use convert::{on_large_stack, parse};
 pub use dump::{dump, dump_with_positions};
 
 /// The index of a node in its [`Tree`].
@@ -227,6 +227,26 @@ impl Tree {
             at += 1;
         }
         order
+    }
+
+    /// How many frames `ast.dump` recurses through to write the tree: a node is one, and a list of nodes is one more between a
+    /// node and the nodes it holds. Python raises `RecursionError` when this passes its limit.
+    pub fn dump_depth(&self) -> usize {
+        let mut deepest = 0;
+        let mut stack = vec![(self.root, 1usize)];
+        while let Some((node, depth)) = stack.pop() {
+            deepest = deepest.max(depth);
+            for (_, field) in &self.nodes[node].fields {
+                match field {
+                    Field::Node(child) => stack.push((*child, depth + 1)),
+                    Field::OptionalNode(Some(child)) => stack.push((*child, depth + 1)),
+                    Field::Nodes(children) => stack.extend(children.iter().map(|child| (*child, depth + 2))),
+                    Field::OptionalNodes(children) => stack.extend(children.iter().flatten().map(|child| (*child, depth + 2))),
+                    _ => {}
+                }
+            }
+        }
+        deepest
     }
 
     /// The first of a def's or class's decorators' lines and its own (`min([lineno] + [d.lineno for d in decorators])`).

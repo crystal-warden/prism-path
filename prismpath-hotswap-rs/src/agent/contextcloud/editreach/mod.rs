@@ -105,6 +105,41 @@ pub struct EditReading {
     pub unchanged_tree: bool,
 }
 
+fn pairs<K: Eq + Hash + Clone>(counter: &Counter<K>, key: impl Fn(&K) -> Vec<serde_json::Value>) -> serde_json::Value {
+    serde_json::Value::Array(
+        counter
+            .iter()
+            .map(|(name, count)| {
+                let mut row = key(name);
+                row.push(serde_json::Value::from(count));
+                serde_json::Value::Array(row)
+            })
+            .collect(),
+    )
+}
+
+impl EditReading {
+    /// The reading as the corpora record it: a set sorted, a counter as its keys with their counts in the order they came, a
+    /// list as it is (`prismpath/portable/gen_edit_reader_fixtures.py`, `reading_facts`).
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::{json, Value};
+        let words = |items: &Vec<String>| Value::Array(items.iter().map(|item| Value::from(item.as_str())).collect());
+        let set = |items: &BTreeSet<String>| Value::Array(items.iter().map(|item| Value::from(item.as_str())).collect());
+        let pair = |key: &(String, String)| vec![Value::from(key.0.as_str()), Value::from(key.1.as_str())];
+        json!({
+            "changed": set(&self.changed), "added": set(&self.added), "implicit": set(&self.implicit), "outside": self.outside,
+            "references": pairs(&self.references, pair), "attribute_calls": pairs(&self.attribute_calls, pair),
+            "stores": pairs(&self.stores, |name| vec![Value::from(name.as_str())]),
+            "module_stores": words(&self.module_stores), "computed_stores": words(&self.computed_stores), "value_calls": words(&self.value_calls),
+            "dynamic": words(&self.dynamic), "attribute_access": pairs(&self.attribute_access, |name| vec![Value::from(name.as_str())]),
+            "constructs": words(&self.constructs), "escapes": pairs(&self.escapes, |name| vec![Value::from(name.as_str())]),
+            "handed_calls": pairs(&self.handed_calls, pair), "handed_functions": self.handed_functions, "whole": set(&self.whole),
+            "imports": words(&self.imports), "texts": words(&self.texts), "unsupported": words(&self.unsupported), "drops": self.drops,
+            "own_calls": pairs(&self.own_calls, pair), "arg_calls": pairs(&self.arg_calls, pair), "unchanged_tree": self.unchanged_tree,
+        })
+    }
+}
+
 /// Why an edit could not be read: a text that does not parse, or one whose line numbers cannot be matched to the
 /// parser's (`SyntaxError`, `ValueError` and `RecursionError` of the Python reader). The adapter reads each as `unparsable`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -315,7 +350,7 @@ fn coding(lines: &[String]) -> Option<String> {
         while let Some(found) = comment[from..].find("coding") {
             let after = from + found + "coding".len();
             if matches!(comment[after..].chars().next(), Some(':' | '=')) {
-                let name: String = comment[after + 1..].trim_start_matches([' ', '\t']).chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.')).collect();
+                let name: String = comment[after + 1..].trim_start_matches([' ', '\t']).chars().take_while(|character| character.is_alphanumeric() || matches!(character, '_' | '-' | '.')).collect();
                 if !name.is_empty() {
                     return Some(name);
                 }
@@ -337,12 +372,20 @@ fn level_of(tree: &Tree, package: &[String]) -> Result<scope::LevelBindings, Rea
 /// `read_edit`: what the edit from `old` to `new` changes and adds, in the module `module`. `package` says the file is a
 /// package's `__init__.py`, which relative imports are read from.
 pub fn read_edit(old: &str, new: &str, module: &str, package: bool) -> Result<EditReading, ReadError> {
+    pyast::on_large_stack(|| read_edit_here(old, new, module, package)).map_err(|error| ReadError::Parse(error.0))?
+}
+
+fn read_edit_here(old: &str, new: &str, module: &str, package: bool) -> Result<EditReading, ReadError> {
     let old_tree = pyast::parse(old).map_err(|error| ReadError::Parse(error.0))?;
     let new_tree = pyast::parse(new).map_err(|error| ReadError::Parse(error.0))?;
     let old_text = split_lines(old);
     let new_text = split_lines(new);
     check_lines(&old_tree, &old_text)?;
     check_lines(&new_tree, &new_text)?;
+    // `same_tree` writes both trees with `ast.dump`, which Python recurses through once for each level
+    if old_tree.dump_depth() > scope::RECURSION_LIMIT || new_tree.dump_depth() > scope::RECURSION_LIMIT {
+        return Err(ReadError::Recursion);
+    }
     if coding(&old_text) == coding(&new_text) && pyast::dump(&old_tree, old_tree.root) == pyast::dump(&new_tree, new_tree.root) {
         return Ok(EditReading { unchanged_tree: true, ..EditReading::default() });
     }

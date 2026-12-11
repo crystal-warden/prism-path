@@ -28,15 +28,15 @@ PYTHON_VERSION = "3.12"
 
 def _modules() -> List[str]:
     """The modules of the pure list whose public callables `editreach.pure` asks for."""
-    return [m for m in editreach.PURE_MODULES if "." not in m or m in editreach._MODULE_ENTRIES]
+    return [module for module in editreach.PURE_MODULES if "." not in module or module in editreach._MODULE_ENTRIES]
 
 
 def _strings(names) -> str:
-    return "[" + ", ".join('"' + n + '"' for n in sorted(names)) + "]"
+    return "[" + ", ".join('"' + name + '"' for name in sorted(names)) + "]"
 
 
 def _ordered(names) -> str:
-    return "[" + ", ".join('"' + n + '"' for n in names) + "]"
+    return "[" + ", ".join('"' + name + '"' for name in names) + "]"
 
 
 def _list(name: str, names, ordered: bool = False, comment: str = "") -> List[str]:
@@ -69,7 +69,7 @@ def render() -> str:
     lines += _list("LOOKUP_METHODS", editreach.LOOKUP_METHODS)
     lines += _list("MODULE_ENTRIES", editreach._MODULE_ENTRIES)
     lines += _list("CLASS_PARAMETER_NAMES", sorted(editreach.CLASS_PARAMETERS), ordered=True, comment="The functions that take a class to build, with the parameter in `CLASS_PARAMETER_VALUES` at the same place.")
-    lines += _list("CLASS_PARAMETER_VALUES", [editreach.CLASS_PARAMETERS[k] for k in sorted(editreach.CLASS_PARAMETERS)], ordered=True)
+    lines += _list("CLASS_PARAMETER_VALUES", [editreach.CLASS_PARAMETERS[key] for key in sorted(editreach.CLASS_PARAMETERS)], ordered=True)
     lines += _list("TEST_RUNNERS", contracts.TEST_RUNNERS, ordered=True, comment="`contracts.py`.")
     lines += _list("TEST_RUNNERS_NOT", contracts.TEST_RUNNERS_NOT, ordered=True)
     lines += _list("CONTRACT_DYNAMIC_NAMES", contracts.DYNAMIC_NAMES)

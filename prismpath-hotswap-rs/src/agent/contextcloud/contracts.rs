@@ -249,19 +249,24 @@ impl ContextCloudInformationPoint {
             let root = roots_by_length.into_iter().find(|root| root.is_empty() || stem.starts_with(&format!("{root}/"))).cloned().unwrap_or_default();
             (if root.is_empty() { stem.to_string() } else { stem[root.len() + 1..].to_string() }).replace('/', ".")
         });
-        let mut broken = Broken::new();
-        if let Some(roots) = &roots {
-            let found = added(&test_roots_witnesses(&old_tree, rel, &module, roots), &test_roots_witnesses(&new_tree, rel, &module, roots));
-            if let Some(first) = found.first() {
-                broken.insert("test_roots".to_string(), first.clone());
+        let seen = pyast::on_large_stack(|| {
+            let mut found = Broken::new();
+            if let Some(roots) = &roots {
+                let witnesses = added(&test_roots_witnesses(&old_tree, rel, &module, roots), &test_roots_witnesses(&new_tree, rel, &module, roots));
+                if let Some(first) = witnesses.first() {
+                    found.insert("test_roots".to_string(), first.clone());
+                }
             }
-        }
-        if usable.contains_key("no_rebinding") {
-            let found = added(&no_rebinding_witnesses(&old_tree), &no_rebinding_witnesses(&new_tree));
-            if let Some(first) = found.first() {
-                broken.insert("no_rebinding".to_string(), first.clone());
+            if usable.contains_key("no_rebinding") {
+                let witnesses = added(&no_rebinding_witnesses(&old_tree), &no_rebinding_witnesses(&new_tree));
+                if let Some(first) = witnesses.first() {
+                    found.insert("no_rebinding".to_string(), first.clone());
+                }
             }
-        }
+            found
+        });
+        let Ok(found) = seen else { return ("unknown".to_string(), Broken::new()) };
+        let broken = found;
         (if broken.is_empty() { "none" } else { "breaks" }.to_string(), broken)
     }
 

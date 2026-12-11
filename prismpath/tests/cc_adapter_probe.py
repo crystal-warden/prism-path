@@ -424,6 +424,68 @@ def world_ask_slow(root: Path) -> Dict[str, Any]:
                    ask_budget=0.5, queries=[])
 
 
+def _edit_generator():
+    """The corpus generator (prismpath/portable/gen_edit_reader_fixtures.py), whose hand written and generated edits the
+    worlds below put to both adapters."""
+    import importlib.util
+    path = Path(__file__).resolve().parent.parent / "portable" / "gen_edit_reader_fixtures.py"
+    spec = importlib.util.spec_from_file_location("gen_edit_reader_fixtures", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def world_edits(root: Path) -> Dict[str, Any]:
+    """A project with classes, class variables, a decorated function, a generator and a hook, an index that names the edges
+    between them, and the stand in program answering some functions at each certainty. Every edit of the edit reader's
+    hand written corpus, and generated ones, is put to both adapters as a change to `pkg/lib.py`."""
+    generator = _edit_generator()
+    base = generator.BASE
+    builder = Builder(root)
+    _baseline(builder)
+    builder.add("pkg/lib.py", base.encode(), ["helper", "uses_names", "Box.__init__", "Box.area", "Box.label", "Box.grow"], module="pkg.lib")
+    builder.db.execute("INSERT INTO symbols VALUES ('pkg/lib.py', 'saved', 'pkg.lib.Box', 'class', 1)")
+    builder.db.execute("INSERT INTO symbols VALUES ('pkg/lib.py', 'saved', 'pkg.lib.Box.kind', 'variable', 1)")
+    builder.db.execute("INSERT INTO symbols VALUES ('pkg/lib.py', 'saved', 'pkg.lib.COUNTER', 'variable', 1)")
+    builder.add("pkg/helper.py", b"class Thing:\n    pass\n\ndef util():\n    pass\n", ["util"], module="pkg.helper")
+    builder.db.execute("INSERT INTO symbols VALUES ('pkg/helper.py', 'saved', 'pkg.helper.Thing', 'class', 1)")
+    hooks = b"class Hooks:\n    def __getattr__(self, name):\n        return name\n    def __eq__(self, other):\n        return True\n    def gen(self):\n        yield 1\n"
+    builder.add("pkg/hooks.py", hooks, ["Hooks.__getattr__", "Hooks.__eq__", "Hooks.gen"], module="pkg.hooks")
+    builder.db.execute("INSERT INTO symbols VALUES ('pkg/hooks.py', 'saved', 'pkg.hooks.Hooks', 'class', 1)")
+    for kind, subject, name, target in (("decorated_by", "pkg.lib.Box.label", "property", "builtins.property"), ("inherits", "pkg.lib.Box", "Thing", "pkg.helper.Thing"),
+                                        ("writes_attribute", "pkg.lib.Box.grow", "size", None), ("calls", "pkg.lib.helper", "len", "builtins.len")):
+        builder.db.execute("INSERT INTO edges VALUES ('pkg/lib.py', 'saved', ?, ?, ?, ?)", (kind, subject, name, target))
+    queries: List[Dict[str, Any]] = []
+    for label, text, patch in generator.HAND:
+        if text == base:
+            queries.append({"raw": "pkg/lib.py", "edit": generator.apply_patch(base, patch), "label": label})
+    edits = generator.Edits(base, generator.Rng(7))
+    for _ in range(150):
+        found = edits.make(0)
+        if found:
+            queries.append({"raw": "pkg/lib.py", "edit": generator.apply_patch(base, found[1]), "label": found[0]})
+    answers = {"pkg.lib.helper": "likely", "<-pkg.lib.Box.area": "certain", "pkg.hooks.Hooks.__getattr__": "unknown", "<-pkg.lib.uses_names": "likely",
+               "<+pkg.lib.helper_two": "likely", "pkg.lib.Box.grow": "error"}
+    return _finish(builder, "edits", queries=queries, answers=answers, budget=10.0)
+
+
+def world_edits_unanswered(root: Path) -> Dict[str, Any]:
+    """The same project, every function answered `no`: the general reading, which is evidence and never allows an edit."""
+    description = world_edits(root)
+    builder_answers = Path(description["answers"])
+    builder_answers.write_text("{}")
+    return {**description, "world": "edits_unanswered"}
+
+
+def world_edits_contract(root: Path) -> Dict[str, Any]:
+    """The edits again with a contract in the zone document, so each path reads `zone_contract` and the questions are handed
+    the statements that hold."""
+    description = world_edits(root)
+    document = dict(description["document"])
+    document["contracts"] = {"format": 1, "statements": [{"statement": "test_roots", "globs": ["tests/**"]}, {"statement": "no_rebinding"}]}
+    return {**description, "document": document, "world": "edits_contract"}
+
+
 DEMO = Path(os.environ.get("PP_DEMO_HOME") or Path.home()) / "contextcloud-demo"      # the caller keeps HOME for a scratch folder
 DEMO_PROGRAM = DEMO / "venv" / "bin" / "contextcloud"
 
@@ -463,6 +525,14 @@ def world_demo(root: Path) -> Dict[str, Any]:
     queries += [{"raw": "jwt/utils.py", "edit": utils.replace('if marker_type == b"BEGIN":', 'if marker_type == b"BEGIN" :', 1)},
                 {"raw": "jwt/utils.py", "edit": utils.replace('if marker_type == b"BEGIN":', 'if marker_type == b"END":', 1)},
                 {"raw": "jwt/api_jwt.py", "edit": jwt_text.replace("def decode(", "def decode(  ", 1)}]
+    generator = _edit_generator()
+    for raw, seed in (("jwt/utils.py", 11), ("jwt/api_jwt.py", 12), ("jwt/exceptions.py", 13), ("jwt/api_jwk.py", 14)):
+        text = (project / raw).read_text()
+        edits = generator.Edits(text, generator.Rng(seed))
+        for _ in range(12):
+            found = edits.make(0)
+            if found:
+                queries.append({"raw": raw, "edit": generator.apply_patch(text, found[1]), "label": found[0]})
     asks = [["jwt.utils.is_pem_format", "forward"], ["jwt.utils.is_pem_format", "reverse"], ["jwt.api_jwt.PyJWT.decode", "forward"],
             ["jwt.api_jwt.PyJWT.decode", "reverse"], ["jwt.algorithms.HMACAlgorithm.verify", "reverse"], ["jwt.utils.no_such_function", "forward"],
             ["jwt.utils.is_pem_format", "added"]]

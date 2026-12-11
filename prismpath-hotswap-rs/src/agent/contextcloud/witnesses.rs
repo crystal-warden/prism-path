@@ -495,3 +495,23 @@ pub fn added(old: &[String], new: &[String]) -> Vec<String> {
 
 /// The witnesses by statement that an edit adds, for the statements that hold and are bound.
 pub type Broken = BTreeMap<String, String>;
+
+/// What `gen_edit_reader_fixtures.py` records of an edit's witnesses (`witness_facts`): the witnesses the new text adds to the
+/// two statements a contract may hold, and every witness of `no_rebinding` in it, or the error of a text that does not parse.
+pub fn report(old: &str, new: &str, module: &str, package: bool, roots: &TestRoots) -> serde_json::Value {
+    use serde_json::json;
+    let (Ok(old_tree), Ok(new_tree)) = (super::pyast::parse(old), super::pyast::parse(new)) else { return json!({"error": "unparsable"}) };
+    let file = format!("{}{}", module.replace('.', "/"), if package { "/__init__.py" } else { ".py" });
+    super::pyast::on_large_stack(|| report_of(&old_tree, &new_tree, module, &file, roots)).unwrap_or_else(|_| json!({"error": "unparsable"}))
+}
+
+fn report_of(old_tree: &Tree, new_tree: &Tree, module: &str, file: &str, roots: &TestRoots) -> serde_json::Value {
+    use serde_json::json;
+    let (old_tree, new_tree) = (old_tree, new_tree);
+    let file = file.to_string();
+    json!({
+        "no_rebinding_added": added(&no_rebinding_witnesses(old_tree), &no_rebinding_witnesses(new_tree)),
+        "no_rebinding_new": no_rebinding_witnesses(new_tree),
+        "test_roots_added": added(&test_roots_witnesses(old_tree, &file, module, roots), &test_roots_witnesses(new_tree, &file, module, roots)),
+    })
+}

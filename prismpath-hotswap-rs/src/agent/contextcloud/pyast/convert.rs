@@ -72,15 +72,105 @@ struct Builder {
     /// a field are not known until the string around it is read.
     joined: Vec<(NodeId, TextRange)>,
     generators: Vec<(NodeId, TextRange)>,
+    depth: usize,
+    too_deep: bool,
 }
 
-/// Parse a module. Anything the parser refuses is an error carrying its message.
+/// Whether the text spells a surrogate code point by an escape (`\ud800` to `\udfff`, `\U0000d800` to `\U0000dfff`), which
+/// Python keeps in a `str` and the parser, which makes a Rust `String`, turns into U+FFFD.
+fn spells_a_surrogate(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let hex = |at: usize, count: usize| bytes.get(at..at + count).is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit));
+    (0..bytes.len()).any(|at| {
+        bytes[at] == b'\\'
+            && match bytes.get(at + 1) {
+                Some(b'u') => hex(at + 2, 4) && matches!(bytes[at + 2], b'd' | b'D') && matches!(bytes[at + 3], b'8'..=b'9' | b'a'..=b'f' | b'A'..=b'F'),
+                Some(b'U') => hex(at + 2, 8) && bytes[at + 2..at + 6].iter().all(|digit| *digit == b'0') && matches!(bytes[at + 6], b'd' | b'D') && matches!(bytes[at + 7], b'8'..=b'9' | b'a'..=b'f' | b'A'..=b'F'),
+                _ => false,
+            }
+    })
+}
+
+/// Parse a module. Anything the parser refuses is an error carrying its message. A text Python reads and this parser cannot
+/// read exactly is refused too, so it is never read as something else: a null byte, a surrogate spelled by an escape in a
+/// string, and a tree nested deeper than Python's own limit.
 pub fn parse(text: &str) -> Result<Tree, ParseError> {
+    if text.contains('\0') {
+        return Err(ParseError("source code string cannot contain null bytes".to_string()));
+    }
+    if text.starts_with('\u{feff}') {
+        // as `ast.parse` of a `str` reads it: a byte order mark is not a character a program may start with
+        return Err(ParseError("invalid non-printable character U+FEFF".to_string()));
+    }
+    let tree = parse_text(text)?;
+    let replaced = tree.nodes.iter().any(|node| node.fields.iter().any(|(_, field)| matches!(field, Field::Constant(Constant::Text(found)) if found.contains('\u{FFFD}'))));
+    if replaced && spells_a_surrogate(text) {
+        return Err(ParseError("a string holds a surrogate code point, which this parser cannot keep".to_string()));
+    }
+    Ok(tree)
+}
+
+/// How deep Python lets a tree grow before `ast.parse` gives up with a `RecursionError`, which is a text that does not parse.
+const MAX_TREE_DEPTH: usize = 9995;
+/// CPython's limits on nested brackets and on indentation levels (`MAXLEVEL` and `MAXINDENT` of its tokenizer).
+const MAX_BRACKET_DEPTH: usize = 200;
+const MAX_INDENT_LEVELS: usize = 100;
+/// The stack the parse runs on. A tree as deep as Python reads is read by code that recurses once for each level, and a
+/// thread's default stack is too small for it, so the reading would end the process.
+const PARSE_STACK_BYTES: usize = 512 * 1024 * 1024;
+
+/// Run `work` on a thread with a stack deep enough for a tree as deep as Python reads. A thread that cannot be made, or
+/// work that panics, is an error and never a crash, which is how a text that cannot be read is told from one that can.
+pub fn on_large_stack<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, ParseError> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(PARSE_STACK_BYTES)
+            .spawn_scoped(scope, work)
+            .map_err(|error| ParseError(error.to_string()))?
+            .join()
+            .map_err(|_| ParseError("the reading failed".to_string()))
+    })
+}
+
+fn parse_text(text: &str) -> Result<Tree, ParseError> {
+    on_large_stack(|| parse_on_this_thread(text))?
+}
+
+/// The limits of CPython's tokenizer, read from the tokens: nesting of brackets and levels of indentation.
+fn check_token_limits(text: &str) -> Result<(), ParseError> {
+    let (mut brackets, mut indents) = (0usize, 0usize);
+    for (token, _) in lex_starts_at(text, Mode::Module, TextSize::default()).filter_map(Result::ok) {
+        match token {
+            Tok::Lpar | Tok::Lsqb | Tok::Lbrace => {
+                brackets += 1;
+                if brackets > MAX_BRACKET_DEPTH {
+                    return Err(ParseError("too many nested parentheses".to_string()));
+                }
+            }
+            Tok::Rpar | Tok::Rsqb | Tok::Rbrace => brackets = brackets.saturating_sub(1),
+            Tok::Indent => {
+                indents += 1;
+                if indents >= MAX_INDENT_LEVELS {
+                    return Err(ParseError("too many levels of indentation".to_string()));
+                }
+            }
+            Tok::Dedent => indents = indents.saturating_sub(1),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn parse_on_this_thread(text: &str) -> Result<Tree, ParseError> {
+    check_token_limits(text)?;
     let module = ast::ModModule::parse(text, "<edit>").map_err(|error| ParseError(error.to_string()))?;
     let mut builder =
-        Builder { nodes: Vec::new(), lines: Lines::new(text), brackets: Vec::new(), strings: Vec::new(), text: text.to_string(), joined: Vec::new(), generators: Vec::new() };
+        Builder { nodes: Vec::new(), lines: Lines::new(text), brackets: Vec::new(), strings: Vec::new(), text: text.to_string(), joined: Vec::new(), generators: Vec::new(), depth: 0, too_deep: false };
     builder.read_tokens(text, 0);
     let body: Vec<NodeId> = module.body.iter().map(|statement| builder.statement(statement)).collect();
+    if builder.too_deep {
+        return Err(ParseError("maximum recursion depth exceeded during ast construction".to_string()));
+    }
     builder.finish();
     let root = builder.add("Module", None, vec![("body", Field::Nodes(body)), ("type_ignores", Field::Nodes(Vec::new()))]);
     Ok(Tree { nodes: builder.nodes, root })
@@ -397,6 +487,17 @@ impl Builder {
     }
 
     fn pattern(&mut self, item: &ast::Pattern) -> NodeId {
+        if self.depth >= MAX_TREE_DEPTH {
+            self.too_deep = true;
+            return self.add("Pass", None, Vec::new());
+        }
+        self.depth += 1;
+        let found = self.pattern_node(item);
+        self.depth -= 1;
+        found
+    }
+
+    fn pattern_node(&mut self, item: &ast::Pattern) -> NodeId {
         match item {
             ast::Pattern::MatchValue(inner) => {
                 let value = self.expression(&inner.value);
@@ -446,6 +547,17 @@ impl Builder {
     }
 
     fn statement(&mut self, item: &ast::Stmt) -> NodeId {
+        if self.depth >= MAX_TREE_DEPTH {
+            self.too_deep = true;
+            return self.add("Pass", None, Vec::new());
+        }
+        self.depth += 1;
+        let found = self.statement_node(item);
+        self.depth -= 1;
+        found
+    }
+
+    fn statement_node(&mut self, item: &ast::Stmt) -> NodeId {
         use ast::Stmt as S;
         let range = Some(item.range());
         match item {
@@ -627,6 +739,17 @@ impl Builder {
     }
 
     fn expression(&mut self, item: &ast::Expr) -> NodeId {
+        if self.depth >= MAX_TREE_DEPTH {
+            self.too_deep = true;
+            return self.add("Pass", None, Vec::new());
+        }
+        self.depth += 1;
+        let found = self.expression_node(item);
+        self.depth -= 1;
+        found
+    }
+
+    fn expression_node(&mut self, item: &ast::Expr) -> NodeId {
         use ast::Expr as E;
         let span = item.range();
         let range = Some(span);
