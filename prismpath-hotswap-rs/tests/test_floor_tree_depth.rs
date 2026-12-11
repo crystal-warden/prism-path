@@ -62,3 +62,50 @@ fn a_chain_of_tests_at_the_depth_bound_is_read_and_one_past_it_is_refused() {
     assert_eq!(narrow(&chain(61)), None, "a tree 64 deep is the bound and reads");
     assert_eq!(narrow(&chain(62)), Some("dist:floor-broad"), "a tree 65 deep does not");
 }
+
+/// What Python's `narrow_table` says of the same image and layout, read through its own code.
+fn python_narrow(python: &str, repo: &str, image: &[u8], built: &[u8]) -> String {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    const SCRIPT: &str = r#"
+import sys
+from prismpath.distribution import floor_layout, floor_narrow
+image_hex, layout_hex = sys.stdin.read().split()
+layout = floor_layout.read_layout(bytes.fromhex(layout_hex))
+print(floor_narrow.narrow_table(bytes.fromhex(image_hex), 0, layout))
+"#;
+    let mut child = Command::new(python)
+        .args(["-c", SCRIPT])
+        .env_clear()
+        .env("HOME", std::env::temp_dir())
+        .env("PYTHONPATH", common::python_path_for_cross_language(repo))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(format!("{} {}", hex::encode(image), hex::encode(built)).as_bytes()).unwrap();
+    let done = child.wait_with_output().unwrap();
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    String::from_utf8(done.stdout).unwrap().trim().to_string()
+}
+
+#[test]
+fn python_and_rust_refuse_the_same_deep_tree_and_read_the_same_tree_at_the_bound() {
+    let repo = std::fs::canonicalize(format!("{}/..", env!("CARGO_MANIFEST_DIR"))).unwrap().to_string_lossy().to_string();
+    let Some(python) = common::python_for_cross_language(&repo, "the floor tree depth leg") else {
+        return;
+    };
+    let built = layout();
+    let cases: [(&str, Vec<u8>, Option<&str>); 4] = [
+        ("deep negations", negated(60_000), Some("dist:floor-broad")),
+        ("just past the bound", negated(64), Some("dist:floor-broad")),
+        ("chain at the bound", chain(61), None),
+        ("chain past the bound", chain(62), Some("dist:floor-broad")),
+    ];
+    for (label, image, expected) in cases {
+        let python_said = python_narrow(&python, &repo, &image, &built);
+        assert_eq!(python_said, expected.unwrap_or("None"), "python, {label}");
+        assert_eq!(narrow(&image), expected, "rust, {label}");
+    }
+}
