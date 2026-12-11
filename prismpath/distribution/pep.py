@@ -418,6 +418,13 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
             return bool(self.reconciling["withdrawn"])
         return self.own_refusal() is not None
 
+    def fallback_reported(self) -> bool:
+        """H1: the fallback bit of a state record. A contained PEP whose runtime reset attached the floor alone (C15,
+        `xdp`) does not report the fallback policy, because the runtime does not run it."""
+        if self.contained and not getattr(self.adapter, "reset_runs_fallback", True):
+            return False
+        return self.fallback_decides()
+
     # ------------------------------------------------------------------ what the PEP is
     def state(self) -> str:
         if self.locked:
@@ -539,7 +546,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
             staged_release=state_record.prefix(staged.release if staged else None),
             staged_seq=staged.seq if staged else 0, trust_seq=self.trust.trust_seq if self.trust.readable else 0,
             staged=staged is not None, dev_build=devbuild.is_dev_build(), held=self.held,
-            fallback=self.fallback_decides(), body=body,
+            fallback=self.fallback_reported(), body=body,
             extensions=(self.install_entry(event, subject)
                         + (entry.extension() if entry is not None else b"")
                         + self.reconcile_deadline_entry()))

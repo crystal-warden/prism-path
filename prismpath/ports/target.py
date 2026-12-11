@@ -136,6 +136,9 @@ class Adapter:
     qualification: Optional[dict] = None
     body_bound: int = 16777215
     floor_layout: Optional[bytes] = None
+    # C15: false for a runtime whose reset attaches the action floor alone, so a contained PEP does not report that
+    # the fallback policy runs (H1) while only the floor does.
+    reset_runs_fallback: bool = True
 
     def check(self, artifact: str, body: bytes, staged: Mapping[str, Tuple[Any, bytes]]) -> Optional[str]:
         """The target's own check of one staged artifact against the rest of the staged release, which maps
