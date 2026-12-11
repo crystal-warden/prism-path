@@ -584,6 +584,8 @@
       "portable/gen_rules_source_fixtures.py",
       "portable/gen_run_store_fixtures.py",
       "portable/gen_floor_trail_fixtures.py",
+      "portable/gen_edit_reader_fixtures.py",
+      "portable/gen_python_names_rs.py",
       "portable/gen_agent_proxies_fixtures.py",
       "portable/agent_proxies_driver.py",
       "portable/gen_guard_conformance.py",

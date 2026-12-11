@@ -100,6 +100,6 @@ fn the_session_starter_answers_every_input_as_python_did() {
 #[test]
 fn the_corpus_holds_the_cases_the_proof_counts() {
     let corpus = corpus();
-    assert_eq!(corpus["cases"].as_array().unwrap().len(), 683);
+    assert_eq!(corpus["cases"].as_array().unwrap().len(), 721);
     assert_eq!(corpus["sequences"].as_array().unwrap().len(), 6);
 }

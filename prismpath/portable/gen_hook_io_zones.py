@@ -198,6 +198,60 @@ def adapter_recipes() -> List[Tuple[str, Dict[str, Any], Tuple[Any, ...]]]:
     ]
 
 
+# ------------------------------------------------------------------------------------------------ edits that change source
+# A home with a module that defines no protected code, and the calls that change its source: the adapter reads each edit
+# itself (`editreach`), asks the stand in program, which answers nothing, and reads `unknown` or `protected` with the reasons
+# the journal line records. The program stub says nothing, so what is compared is the reading of the edit and the questions
+# it puts. These cases are added after the others, so the numbers of the earlier ones are the same.
+EDIT_LIBRARY = ("import json\n\n\ndef helper(value):\n    return value + 1\n\n\ndef parse(text):\n    return json.loads(text)\n\n\n"
+                "class Box:\n    def area(self):\n        return 1\n\n    def grow(self, step=1):\n        return step\n")
+EDIT_FILES = {"pkg/auth.py": "def check(): pass\n", "pkg/lib.py": EDIT_LIBRARY}
+
+
+def edits_index() -> str:
+    files = [("pkg/auth.py", "pkg.auth", _sha(EDIT_FILES["pkg/auth.py"])), ("pkg/lib.py", "pkg.lib", _sha(EDIT_LIBRARY))]
+    symbols = [("pkg/auth.py", "pkg.auth.check", "function"), ("pkg/lib.py", "pkg.lib.helper", "function"), ("pkg/lib.py", "pkg.lib.parse", "function"),
+               ("pkg/lib.py", "pkg.lib.Box", "class"), ("pkg/lib.py", "pkg.lib.Box.area", "method"), ("pkg/lib.py", "pkg.lib.Box.grow", "method")]
+    return sqlite_image.build({"files": (FILE_TABLE, [(file, "saved", module, sha) for file, module, sha in files]),
+                               "symbols": (SYMBOL_TABLE, [(file, "saved", name, kind) for file, name, kind in symbols]),
+                               "edges": (EDGE_TABLE, [])}).hex()
+
+
+def edits_recipe(confined: bool = True, protected: Tuple[str, ...] = ("pkg.auth.check",)) -> Dict[str, Any]:
+    entries = [{"path": f"@WS@/{name}", "text": text} for name, text in EDIT_FILES.items()]
+    entries.append({"path": ADAPTER_INDEX, "hex": edits_index()})
+    return {"steps": with_document(protected=list(protected), index=ADAPTER_INDEX, program=ADAPTER_PROGRAM), "executable": True, "index": None, "script": None,
+            "adapter": "contextcloud", "confined": confined, "files": entries}
+
+
+def _edit(label: str, old: str, new: str) -> Tuple[str, str, Dict[str, Any]]:
+    return (f"Edit: {label}", "Edit", {"file_path": "pkg/lib.py", "old_string": old, "new_string": new})
+
+
+EDIT_SOURCE_PROBES = (
+    _edit("a comment added", "return value + 1", "return value + 1  # more"),
+    _edit("a call added", "return value + 1", "return other(value) + 1"),
+    _edit("a call of a function of the file", "return value + 1", "return parse(value)"),
+    _edit("an import added", "return value + 1", "import os\n    return value + 1"),
+    _edit("a global store", "return value + 1", "global TOTAL\n    TOTAL = value\n    return value + 1"),
+    _edit("a dynamic call", "return value + 1", "return getattr(value, 'x')()"),
+    _edit("a lambda handed on", "return value + 1", "return run(lambda: value)"),
+    _edit("a def renamed", "def helper(value):", "def helper_two(value):"),
+    _edit("a def removed", "def parse(text):\n    return json.loads(text)\n", "pass\n"),
+    _edit("a decorator added", "def parse(text):", "@memo\ndef parse(text):"),
+    _edit("a method added", "        return step\n", "        return step\n\n    def __eq__(self, other):\n        return True\n"),
+    _edit("a store into an attribute", "        return 1\n", "        self.size = 1\n        return 1\n"),
+    _edit("a text that does not parse", "return value + 1", "return value +"),
+    _edit("a yield", "return value + 1", "yield value"),
+    _edit("an f string", "return value + 1", "return f'{value!r:>{width}}'"),
+    ("Write a changed module", "Write", {"file_path": "pkg/lib.py", "content": EDIT_LIBRARY.replace("return 1", "return compute(1)")}),
+    ("Write a comment only", "Write", {"file_path": "pkg/lib.py", "content": EDIT_LIBRARY + "# end\n"}),
+    ("MultiEdit of two functions", "MultiEdit", {"file_path": "pkg/lib.py", "edits": [{"old_string": "return value + 1", "new_string": "return helper(value)"},
+                                                                                       {"old_string": "return json.loads(text)", "new_string": "return text"}]}),
+    ("Write a new function to a file of no function", "Write", {"file_path": "pkg/lib.py", "content": EDIT_LIBRARY + "\n\ndef added():\n    return 1\n"}),
+)
+
+
 def zone_home_cases(hook_input: Callable[..., Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Calls decided in homes that hold a zone file: the reach each zone answer gives, the files that do not verify, the
     index as a control path in each place it can be, and the text a Write or an Edit gives the point."""
@@ -217,6 +271,12 @@ def zone_home_cases(hook_input: Callable[..., Dict[str, Any]]) -> List[Dict[str,
                           "zone_home": recipe})
     for recipe_name, recipe, probes in adapter_recipes():
         for label, tool_name, tool_input in probes:
+            name = f"zonehome-{len(cases):03d}"
+            cases.append({"name": name, "source": "zone_home", "label": f"{recipe_name}: {label}", "world": "standard",
+                          "stdin": {"json": hook_input(name, tool_name, tool_input)}, "environment": PROGRAM_PRESENT,
+                          "zone_home": recipe})
+    for recipe_name, recipe in (("adapter-edits", edits_recipe()), ("adapter-edits-module-protected", edits_recipe(protected=("pkg.auth",)))):
+        for label, tool_name, tool_input in EDIT_SOURCE_PROBES:
             name = f"zonehome-{len(cases):03d}"
             cases.append({"name": name, "source": "zone_home", "label": f"{recipe_name}: {label}", "world": "standard",
                           "stdin": {"json": hook_input(name, tool_name, tool_input)}, "environment": PROGRAM_PRESENT,

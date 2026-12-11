@@ -22,6 +22,10 @@ serde_json = { version = "1.0", features = ["float_roundtrip"] }
 # adds no crate to the build, only a direct use of one it held.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# The Python parser the Context Cloud adapter reads an edit with (docs/design/rust-lockfiles.md). It is the Python 3.12
+# grammar as a library, pure Rust, with a stable release. ruff_python_parser is an internal Ruff crate whose releases
+# need Rust 1.97 and change every week, so it is not used.
+rustpython-parser = "0.4.0"
 
 [features]
 # A dev build (docs/design/spec-policy-distribution.md, D2): the only build in which an escape hatch works.
