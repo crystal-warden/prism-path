@@ -286,7 +286,9 @@ pub fn run_landlock_by(command: &str, workspace: &Path, profile: &Profile, stdin
 /// `run_landlock` with the layers the caller names. Only the tests can make a `Layers` other than the default.
 #[cfg(feature = "test-support")]
 pub fn run_landlock_with_layers(command: &str, workspace: &Path, profile: &Profile, stdin: &[u8], cwd: &str, layers: Layers, controls: &ControlPaths) -> Result<SandboxResult, SandboxError> {
-    run_landlock_layers(command, workspace, profile, stdin, cwd, layers, controls, &process_limit::METHODS)
+    // A run with a layer off is a test control, so it never takes the systemd scope, whose child applies every layer.
+    let methods: &[&str] = if layers == Layers::default() { &process_limit::METHODS } else { &[process_limit::METHOD_CGROUP, process_limit::METHOD_RLIMIT] };
+    run_landlock_layers(command, workspace, profile, stdin, cwd, layers, controls, methods)
 }
 
 #[allow(clippy::too_many_arguments)]

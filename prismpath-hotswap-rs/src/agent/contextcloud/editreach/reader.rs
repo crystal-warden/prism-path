@@ -366,8 +366,9 @@ impl<'a> Reader<'a> {
         let tree = self.tree;
         match tree.kind(child) {
             "Constant" => match tree.constant(child) {
-                Some(Constant::Text(text)) => self.reading.texts.push(text.clone()),
-                Some(Constant::Bytes(bytes)) => self.reading.texts.push(bytes.iter().map(|byte| char::from(*byte)).collect()),
+                // An empty text spells no name, and CPython 3.12 before 3.12.4 puts one in an f string's format spec.
+                Some(Constant::Text(text)) if !text.is_empty() => self.reading.texts.push(text.clone()),
+                Some(Constant::Bytes(bytes)) if !bytes.is_empty() => self.reading.texts.push(bytes.iter().map(|byte| char::from(*byte)).collect()),
                 _ => {}
             },
             "keyword" if tree.text(child, "arg").is_none() => self.reading.constructs.push("**".to_string()),

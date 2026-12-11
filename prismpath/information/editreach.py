@@ -911,9 +911,11 @@ class _Reader:
                 r.unsupported.append(type(leaf).__name__)
         if rule == "inert":
             if isinstance(child, ast.Constant) and isinstance(child.value, str):
-                r.texts.append(child.value)
+                if child.value:                                      # CPython 3.12 before 3.12.4 puts an empty text in an f string's format spec
+                    r.texts.append(child.value)
             elif isinstance(child, ast.Constant) and isinstance(child.value, bytes):
-                r.texts.append(child.value.decode("latin-1"))
+                if child.value:
+                    r.texts.append(child.value.decode("latin-1"))
             elif isinstance(child, ast.keyword) and child.arg is None:
                 r.constructs.append("**")
             return

@@ -639,8 +639,7 @@
     "stores": [],
     "texts": [
      "No zone declared protects no file. Any other fixed answer cannot name the files it protects, so the set is\n        not known (None) and the reason is the point's own.",
-     "none",
-     ""
+     "none"
     ],
     "unchanged_tree": false,
     "unsupported": [],
@@ -1728,8 +1727,7 @@
     "stores": [],
     "texts": [
      "No zone declared protects no file. Any other fixed answer cannot name the files it protects, so the set is\n        not known (None) and the reason is the point's own.",
-     "none",
-     ""
+     "none"
     ],
     "unchanged_tree": false,
     "unsupported": [],
@@ -2086,8 +2084,7 @@
     "stores": [],
     "texts": [
      "No zone declared protects no file. Any other fixed answer cannot name the files it protects, so the set is\n        not known (None) and the reason is the point's own.",
-     "none",
-     ""
+     "none"
     ],
     "unchanged_tree": false,
     "unsupported": [],
@@ -6316,8 +6313,7 @@
     ],
     "stores": [],
     "texts": [
-     "The index has the tables and columns the information point reads (nothing is written; the file is opened read only).",
-     ""
+     "The index has the tables and columns the information point reads (nothing is written; the file is opened read only)."
     ],
     "unchanged_tree": false,
     "unsupported": [],
@@ -6531,8 +6527,7 @@
     ],
     "stores": [],
     "texts": [
-     "The index has the tables and columns the information point reads (nothing is written; the file is opened read only).",
-     ""
+     "The index has the tables and columns the information point reads (nothing is written; the file is opened read only)."
     ],
     "unchanged_tree": false,
     "unsupported": [],
@@ -7512,8 +7507,7 @@
      " of the index lacks the columns ",
      ", ",
      "the index cannot be read (",
-     ")",
-     ""
+     ")"
     ],
     "unchanged_tree": false,
     "unsupported": [
@@ -7639,7 +7633,6 @@
     "stores": [],
     "texts": [
      "The index (or its write ahead log, the newer of the two) was written at most `max_age_s` seconds before `now`.\n    An index that cannot be examined is not fresh.",
-     "",
      "-wal"
     ],
     "unchanged_tree": false,
@@ -7759,8 +7752,7 @@
     ],
     "stores": [],
     "texts": [
-     "The index has the tables and columns the information point reads (nothing is written; the file is opened read only).",
-     ""
+     "The index has the tables and columns the information point reads (nothing is written; the file is opened read only)."
     ],
     "unchanged_tree": false,
     "unsupported": [
@@ -8661,8 +8653,7 @@
      " of the index lacks the columns ",
      ", ",
      "the index cannot be read (",
-     ")",
-     ""
+     ")"
     ],
     "unchanged_tree": false,
     "unsupported": [],
@@ -9125,8 +9116,7 @@
      " of the index lacks the columns ",
      ", ",
      "the index cannot be read (",
-     ")",
-     ""
+     ")"
     ],
     "unchanged_tree": false,
     "unsupported": [
@@ -9198,8 +9188,7 @@
     "references": [],
     "stores": [],
     "texts": [
-     ">",
-     ""
+     ">"
     ],
     "unchanged_tree": false,
     "unsupported": [
@@ -9590,7 +9579,6 @@
      "program",
      "\\",
      "/",
-     "",
      ".",
      "..",
      "names an index that is not a plain path under the project",
@@ -10710,8 +10698,7 @@
      " of the index lacks the columns ",
      ", ",
      "the index cannot be read (",
-     ")",
-     ""
+     ")"
     ],
     "unchanged_tree": false,
     "unsupported": [],
@@ -11101,7 +11088,6 @@
      "program",
      "\\",
      "/",
-     "",
      ".",
      "..",
      "names an index that is not a plain path under the project",
@@ -15873,7 +15859,6 @@
     "stores": [],
     "texts": [
      "A glob over relative paths with `/` separators: `**/` any directories (none included), `**` anything, `*` and\n    `?` within one path part (Context Cloud's own reading of a glob).",
-     "",
      "**/",
      "(?:.*/)?",
      "**",
@@ -16677,11 +16662,8 @@
      ".",
      ".",
      "may read a file: imports ",
-     "",
      "*",
-     "",
      ".",
-     "",
      "builtins.open",
      "may read a file: imports ",
      "open",
@@ -26168,7 +26150,6 @@
      "flow document exceeds PRISMPATH_MAX_EDGES (",
      " edges)",
      "start",
-     "",
      "name",
      "flow",
      "\n"
@@ -26936,7 +26917,6 @@
      "flow document exceeds PRISMPATH_MAX_EDGES (",
      " edges)",
      "start",
-     "",
      "name",
      "flow",
      "\n"
@@ -29093,7 +29073,6 @@
      "flow document exceeds PRISMPATH_MAX_EDGES (",
      " edges)",
      "start",
-     "",
      "name",
      "flow",
      "\n"
@@ -29800,7 +29779,6 @@
      "flow document exceeds PRISMPATH_MAX_EDGES (",
      " edges)",
      "start",
-     "",
      "name",
      "flow",
      "\n"
@@ -31458,7 +31436,6 @@
      "flow document exceeds PRISMPATH_MAX_EDGES (",
      " edges)",
      "start",
-     "",
      "name",
      "flow",
      "\n"
@@ -41391,8 +41368,7 @@
     ],
     "stores": [],
     "texts": [
-     "=",
-     ""
+     "="
     ],
     "unchanged_tree": false,
     "unsupported": [
@@ -47024,8 +47000,7 @@
     "references": [],
     "stores": [],
     "texts": [
-     ">",
-     ""
+     ">"
     ],
     "unchanged_tree": false,
     "unsupported": [
@@ -51599,7 +51574,6 @@
      ".",
      ".",
      "final",
-     "",
      "Unknown",
      "platform",
      "implementation",
@@ -51919,7 +51893,6 @@
      ".",
      ".",
      "final",
-     "",
      "Unknown",
      "platform",
      "implementation",
@@ -52241,7 +52214,6 @@
      ".",
      ".",
      "final",
-     "",
      "Unknown",
      "platform",
      "implementation",
@@ -52718,7 +52690,6 @@
      ".",
      ".",
      "final",
-     "",
      "Unknown",
      "Unknown",
      "platform",
@@ -53576,7 +53547,6 @@
      ".",
      ".",
      "final",
-     "",
      "Unknown",
      "platform",
      "implementation",
@@ -54140,9 +54110,7 @@
      ]
     ],
     "stores": [],
-    "texts": [
-     ""
-    ],
+    "texts": [],
     "unchanged_tree": false,
     "unsupported": [],
     "value_calls": [],
@@ -54447,7 +54415,6 @@
      ".",
      ".",
      "final",
-     "",
      "Unknown",
      "platform",
      "implementation",
@@ -55031,7 +54998,6 @@
      ".",
      ".",
      "final",
-     "",
      "Unknown",
      "platform",
      "implementation",
@@ -55729,7 +55695,6 @@
      ".",
      ".",
      "final",
-     "",
      "Unknown",
      "platform",
      "implementation",
@@ -58637,7 +58602,6 @@
      "Invalid header string: must be a json object",
      "b64",
      "Payload segment must be empty when 'b64' is false.",
-     "",
      "payload",
      "crypto"
     ],
@@ -70484,8 +70448,7 @@
     ],
     "stores": [],
     "texts": [
-     ">",
-     ""
+     ">"
     ],
     "unchanged_tree": false,
     "unsupported": [
