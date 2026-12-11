@@ -527,7 +527,7 @@ floor past them in the same list (R4). It cannot see a list drop a key it does n
 rotation adds, so it checks no signature by one (O2) and has no bound of K5 to reach, and a rotation that retires
 its key leaves it with no key that counts until it is provisioned again (section 14). It holds no controller key, so
 a `trust.controller` moves its trust sequence and nothing more, and it takes no controller statement (H9). Its
-expiry response is REFUSE. It carries no section 21 and sits outside IS3, so it takes a release with no action floor and no ceiling. It has no rollback and no Facet body (H5). Its scanner reads canonical
+expiry response is REFUSE. It carries no section 21 and sits outside IS3, so it takes a release with no action floor and no ceiling. It keeps one authority key, so it holds only an authority threshold of 1 (S4), and a trust document that asks for more is `dist:bad-format` and keeps nothing. It has no rollback and no Facet body (H5). Its scanner reads canonical
 bytes only, so where the reference says `document:not-canonical` it says `dist:bad-format`, and a member name of
 `meta` longer than 32 bytes or outside ASCII is `dist:bad-format` too. A board that cannot hold even this profile is
 not a PEP (owner decision 13).
@@ -2881,9 +2881,11 @@ an obstacle would report the way clear and so allow its own resume. The layout g
 field a staleness bound in seconds, which is never 0, and a rule that tests a field whose value is
 absent or older than its bound is silent. The labels live with the layout. On `cfs` they are the kinds
 of the layout header, on `mesh` the layout compiled into the firmware, and on `host` the qualification
-envelope the tables are admitted under. The engineer writes the same labels as a layout document, a
-canon/2 list of each field's register, role, bounds and staleness bound, and gives it to the sealing
-tool and the controller, which is how they make the checks of AF9 and AF10. Its SHA-256 is `layout` in
+envelope the tables are admitted under. The engineer writes the same labels as a layout document, the
+`prismpath.dist-layout/1` canon/2 document whose `fields` give each field's `name`, `register`, `role`,
+bounds `min` and `max` and staleness bound `stale`, and gives it to the sealing
+tool and the controller, which is how they make the checks of AF9 and AF10. The cFS app and the mesh
+firmware write and hash these same bytes, and a test holds the C and Python bytes equal. Its SHA-256 is `layout` in
 the `meta` of a table floor, and a PEP refuses a floor whose `layout` is not the hash of the layout it
 was built with, with `dist:target-mismatch`. On `agent`, `gateway` and `xdp` the PEP reads every field
 from the request itself, so all of them are independent. The cFS app today takes a monitor staleness

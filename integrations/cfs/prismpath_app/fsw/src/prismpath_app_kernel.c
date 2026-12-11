@@ -164,7 +164,9 @@ static size_t Put_Int(char *Out, size_t Cap, size_t At, int32_t V)
 
 size_t PP_Kernel_LayoutDocument(uint32_t MonitorStale, char *Out, size_t Cap)
 {
-    size_t at = Put_Text(Out, Cap, 0, "[");
+    /* The bytes prismpath/distribution/floor_layout.py reads and integrations/cfs/ground/table.py writes: canon/2 sorts
+     * every key, so the order below is the canonical one and the document is the same bytes on every side. */
+    size_t at = Put_Text(Out, Cap, 0, "{\"encoding\":\"canon/2\",\"fields\":[");
     int    i;
 
     for (i = 0; i < PRISMPATH_APP_FIELD_COUNT; i++)
@@ -177,7 +179,9 @@ size_t PP_Kernel_LayoutDocument(uint32_t MonitorStale, char *Out, size_t Cap)
         at = Put_Int(Out, Cap, at, hi);
         at = Put_Text(Out, Cap, at, ",\"min\":");
         at = Put_Int(Out, Cap, at, lo);
-        at = Put_Text(Out, Cap, at, ",\"reg\":");
+        at = Put_Text(Out, Cap, at, ",\"name\":\"");
+        at = Put_Text(Out, Cap, at, k_Fields[i].Name);
+        at = Put_Text(Out, Cap, at, "\",\"register\":");
         at = Put_Int(Out, Cap, at, i);
         at = Put_Text(Out, Cap, at, ",\"role\":\"");
         at = Put_Text(Out, Cap, at, k_RoleNames[role]);
@@ -185,7 +189,7 @@ size_t PP_Kernel_LayoutDocument(uint32_t MonitorStale, char *Out, size_t Cap)
         at = Put_Int(Out, Cap, at, (int32_t)stale);
         at = Put_Text(Out, Cap, at, "}");
     }
-    at = Put_Text(Out, Cap, at, "]");
+    at = Put_Text(Out, Cap, at, "],\"format\":\"prismpath.dist-layout/1\"}");
     return at > Cap ? 0u : at;
 }
 

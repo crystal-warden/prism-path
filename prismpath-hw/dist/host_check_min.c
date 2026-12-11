@@ -9,6 +9,9 @@
  * pieces of `piece` bytes (7 unless a "piece <n>" line says otherwise) from one small buffer that is written over after
  * each call, so the PEP never reads a byte twice and never holds the envelope whole.
  *
+ * A "threshold <n>" line sets the authority threshold of the case. The profile holds one key, so a case at a threshold
+ * above 1 prints dist:bad-format with nothing kept (B12).
+ *
  * A machine script (key, then machine <hold 0> <has clock 0|1> <instance seed hex>, provision, stage, commit, abort,
  * tick, record, restart, lose, sizes, done) prints the records each step sent, as host_check.c does. There a line
  * "frame <hex> <now ms> <now>" hands one frame of the ordered link to pp_min_frame and prints its event, as the frame
@@ -202,7 +205,7 @@ typedef struct {
     int has_key, readable, has_clock, revoked, retired;
     uint8_t key[32], key_id[32];
     char stream[PP_STREAM_MAX + 2], raised_stream[PP_STREAM_MAX + 2];
-    long long trust_seq, time_floor, floor_seq, raised, body_bound;
+    long long trust_seq, time_floor, floor_seq, raised, body_bound, threshold;
     int has_trust_id, n_floor_ids, has_staged;
     uint8_t trust_id[32], floor_ids[PP_MIN_FLOOR_IDS][32];
     pp_min_release staged;
@@ -299,6 +302,8 @@ int main(void) {
             if (!c.has_key || memcmp(id, c.key_id, 32) != 0) return 2; /* it keeps no other key's id */
             if (strcmp(word, "retired") == 0) c.retired = 1;
             else c.revoked = 1;
+        } else if (strcmp(word, "threshold") == 0) { /* S4: the profile holds one authority key, so only a threshold of 1 */
+            c.threshold = strtoll(rest, NULL, 10);
         } else if (strcmp(word, "raised") == 0) {
             if (sscanf(rest, "%65s %lld", c.raised_stream, &c.raised) != 2) return 2;
         } else if (strcmp(word, "trust") == 0) {
@@ -335,6 +340,10 @@ int main(void) {
             int r = machine(rest, c.key, c.has_key);
             if (r) return r;
             memset(&c, 0, sizeof c);
+        } else if (strcmp(word, "end") == 0 && c.threshold > 1) {
+            /* B12: a trust document that asks for more than one authority signature is not one the profile reads, as the
+             * full core answered before it counted signatures. It checks nothing and keeps nothing of the case. */
+            printf("%s %u 0 - -\n", name, PP_CAUSE_BAD_FORMAT);
         } else if (strcmp(word, "end") == 0) {
             open_case(&pep, &config, &c, now);
             pp_min_begin(&pep, sealed_len, body_len, now);

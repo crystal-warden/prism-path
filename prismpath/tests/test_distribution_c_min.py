@@ -189,6 +189,8 @@ def _profile_case(case: dict):
         return None
     if trust is None:
         return dict(case)
+    if trust["threshold"] > 1:
+        return None                                  # it keeps one key, and refuses a threshold above one (B12)
     if trust["revoked_envelopes"] or trust["revoked_policies"]:
         return None
     try:
@@ -238,6 +240,18 @@ def test_every_corpus_case_in_the_profile_s_reach_answers_as_recorded(host_check
     assert got["004_members_out_of_order_on_mesh"]["cause"] == "dist:bad-format"
     for name in DECLARED:
         assert got[name]["cause"] in (None, "dist:bad-format")
+
+
+def test_the_profile_refuses_an_authority_threshold_above_one_with_bad_format(host_check_min):
+    """S4, B12. The profile keeps one authority key, so a case whose trust asks for a threshold of 2 or 3 is
+    dist:bad-format and keeps nothing, where the same case at a threshold of 1 answers as recorded."""
+    base = next(reduced for case in full.C_CASES if case["trust"] and case["trust"]["threshold"] == 1
+                and case["expect"]["cause"] is None and (reduced := _profile_case(case)) is not None)
+    assert _run_profile(host_check_min, [base])[base["name"]] == base["expect"]
+    for threshold in (2, 3):
+        raised = dict(base, name=f"{base['name']}_at_{threshold}", trust=dict(base["trust"], threshold=threshold))
+        got = _run_profile(host_check_min, [raised])[raised["name"]]
+        assert got == {"cause": "dist:bad-format", "unchanged": False, "time_floor": None, "envelope_id": None}
 
 
 def test_the_scanner_answers_as_the_python_reader_on_mutated_envelopes(host_check_min):

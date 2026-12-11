@@ -73,3 +73,24 @@ def test_a_threshold_above_four_is_refused_before_any_key_is_made(tmp_path):
     with pytest.raises(ValueError):
         provision.provision(tmp_path / "exe", tmp_path / "keys", authority_threshold=5)
     assert not (tmp_path / "keys").exists()
+
+
+def test_the_ground_tool_writes_the_bounds_in_a_process_that_loaded_nothing_else(tmp_path):
+    """The bounds name the purposes of the action floor, which reads the cfs kind's table form, so the tool registers
+    that kind itself. A fresh interpreter that only imports the tool, as the command line does, must write both."""
+    import subprocess
+    import sys
+    root = repo_file("integrations").parent
+    exe_dir = tmp_path / "exe"
+    (exe_dir / "cf").mkdir(parents=True)
+    _table_file(exe_dir / "cf" / "pp_app_policy.tbl")
+    script = ("import sys; from pathlib import Path\n"
+              "from integrations.cfs.ground import provision\n"
+              "paths = provision.provision(Path(sys.argv[1]), Path(sys.argv[2]), authority_threshold=2, "
+              "floor=provision.floor_table(10), ceiling_tables=[])\n"
+              "print(len(paths['bounds']))\n")
+    done = subprocess.run([sys.executable, "-c", script, str(exe_dir), str(tmp_path / "keys")], cwd=root,
+                          capture_output=True, text=True, env={**__import__("os").environ, "PYTHONPATH": str(root),
+                                                              "HOME": str(tmp_path)})
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.stdout.strip() == "2"
