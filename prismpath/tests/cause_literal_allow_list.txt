@@ -222,8 +222,8 @@ prismpath/canon.py | name | document:not-canonical | the module that raises this
 prismpath/distribution/adapters/host.py | name | spiral:sidecar-hash-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/adapters/host.py | name | spiral:sidecar-missing | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/cli.py | name | dist:bad-format | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
-prismpath/distribution/cli.py | name | dist:rotation-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
-prismpath/distribution/cli.py | name | dist:target-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/trust_cli.py | name | dist:rotation-invalid | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/trust_cli.py | name | dist:target-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/controller.py | name | dist:held | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/controller.py | name | dist:reconciling | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/controller.py | name | dist:seq-replay | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
@@ -442,6 +442,10 @@ prismpath/portable/gen_distribution_corpus.py | name | sig:revoked-key | a corpu
 prismpath/portable/gen_distribution_corpus.py | name | dist:above-ceiling | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_distribution_corpus.py | name | dist:floor-broad | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_distribution_corpus.py | name | dist:floor-unable | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_threshold_corpus.py | name | dist:bad-format | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_threshold_corpus.py | name | dist:below-threshold | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_threshold_corpus.py | name | dist:rotation-invalid | a corpus generator that writes the cause into frozen fixture bytes
+prismpath/portable/gen_threshold_corpus.py | name | dist:unknown-key | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_install_larger_fixtures.py | name | dist:bad-format | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_install_larger_fixtures.py | name | dist:install-widened | a corpus generator that writes the cause into frozen fixture bytes
 prismpath/portable/gen_install_larger_fixtures.py | name | dist:widening-unsigned | a corpus generator that writes the cause into frozen fixture bytes
