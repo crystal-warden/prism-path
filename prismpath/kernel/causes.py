@@ -244,6 +244,10 @@ NAMES: Dict[str, int] = {canonical_name: cause_code for cause_code, canonical_na
 # decision by name (prismpath/agent/zone_hold.py) and so need not spell it.
 ZONE_LINK_ASKED = CODES[175][0]
 
+# The names a home found older or emptied by its witness carries (prismpath/ledgers/home_generation.py).
+HOME_GENERATION_OLDER = CODES[176][0]
+HOME_EMPTIED = CODES[177][0]
+
 # The engine's stop vocabulary (engine.py `stopped`), mapped onto the registry. 'terminal'
 # and 'waiting' are clean outcomes and deliberately have no cause code.
 ENGINE_STOP_TO_CAUSE: Dict[str, int] = {

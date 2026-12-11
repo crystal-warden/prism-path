@@ -101,8 +101,11 @@ def register(subparsers) -> None:
     witness_commands.required = True
     w_init = witness_commands.add_parser('init', help='make a witness home with its own Ed25519 key and print its key id')
     w_init.add_argument('--home', required=True, help='the witness home to make (never a deployment home)')
-    w_init.add_argument('--signer', nargs='+', required=True, metavar='INSTANCE_PUB',
+    w_init.add_argument('--signer', nargs='+', default=[], metavar='INSTANCE_PUB',
                         help='the instance public key(s) whose roots it cosigns (raw 32 bytes, instance.pub)')
+    w_init.add_argument('--home-authority', dest='home_authority', nargs='+', default=[], metavar='AUTHORITY_PUB',
+                        help='the authority public key(s) of the agent homes whose generation it keeps (raw 32 '
+                             'bytes, authority.pub); accepted for a home\'s generation and for nothing else')
     w_init.add_argument('--key', default=None, metavar='PEM',
                         help='use this Ed25519 key instead of a new one; refused when it is an instance or authority key')
     w_init.set_defaults(func=witness_cmd)
@@ -325,13 +328,16 @@ def witness_cmd(args) -> int:
     from prismpath.ledgers import witness_service as ws
     try:
         if args.witness_action == 'init':
-            signers = []
+            signers, authorities = [], []
             for path in args.signer:
                 require_file(path)
                 signers.append(Path(path).read_bytes())
+            for path in args.home_authority:
+                require_file(path)
+                authorities.append(Path(path).read_bytes())
             if args.key:
                 require_file(args.key)
-            made = ws.init(Path(args.home), signers, Path(args.key) if args.key else None)
+            made = ws.init(Path(args.home), signers, Path(args.key) if args.key else None, authorities)
             print(json.dumps(made, indent=1))
             return 0
         if args.witness_action == 'cosign':
