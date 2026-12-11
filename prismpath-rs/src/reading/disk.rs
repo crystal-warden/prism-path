@@ -114,6 +114,8 @@ pub fn walk_names(top: &[u8]) -> Vec<Bytes> {
     let mut seen = 0usize;
     posix::walk(top, |listing| {
         listing.dirs.retain(|name| !listed(tables::WALK_SKIP, name));
+        listing.dirs.sort();                       // one order on any file system, as classifier.walk_names reads it
+        listing.files.sort();
         let parent_folded = fold(&posix::basename(&listing.here));
         let check_pair = listed(tables::TOOL_CONTROL_DIRS, &parent_folded);
         let pair_matches = |name_folded: &[u8]| {

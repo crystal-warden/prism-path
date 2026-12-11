@@ -474,12 +474,14 @@ def fold(path: str) -> str:
 def walk_names(top: str) -> List[str]:
     """Every file or directory below `top` whose name is in CONTROL_NAMES, CONTROL_DIR_NAMES or TOOL_CONTROL_NAMES,
     or whose parent and name match TOOL_CONTROL_FILES, examining at most WALK_LIMIT entries and not entering WALK_SKIP
-    or CONTROL_DIR_NAMES directories met on the way. Past the limit it stops."""
+    or CONTROL_DIR_NAMES directories met on the way. Past the limit it stops. Each directory is read in the byte order of its
+    names, so the names met before the limit are the same on any file system."""
     found: List[str] = []
     seen = 0
     try:
         for here, dirs, files in os.walk(top):
-            dirs[:] = [d for d in dirs if d not in WALK_SKIP]
+            dirs[:] = sorted((d for d in dirs if d not in WALK_SKIP), key=os.fsencode)   # one order on any file system
+            files.sort(key=os.fsencode)
             parent_folded = fold(os.path.basename(here))
             check_pair = parent_folded in TOOL_CONTROL_DIRS
             next_dirs: List[str] = []

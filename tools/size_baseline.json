@@ -18,7 +18,7 @@
     "prismpath/orchestration/run_sprint.py": 1758,
     "prismpath/portable/gen_distribution_corpus.py": 1163,
     "prismpath/portable/gen_receipt_fixtures.py": 1290,
-    "prismpath/reading/classifier.py": 1421,
+    "prismpath/reading/classifier.py": 1418,
     "tools/arch_guard.py": 1217
   },
   "functions": {

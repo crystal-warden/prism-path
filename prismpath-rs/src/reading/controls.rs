@@ -582,7 +582,9 @@ fn discover_gitdir(gitdir: &[u8], found: &mut Found, is_worktree: bool) -> Resul
 
 fn folded_entries(directory: &[u8]) -> Option<HashMap<Bytes, Bytes>> {
     let mut entries = HashMap::new();
-    for name in posix::listdir(directory)? {
+    let mut names = posix::listdir(directory)?;
+    names.sort();   // the last of two names that fold alike wins, in byte order on any file system, as controls.py reads it
+    for name in names {
         entries.insert(fold(&name), name);
     }
     Some(entries)
