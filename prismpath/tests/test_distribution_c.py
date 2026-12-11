@@ -885,6 +885,29 @@ def test_a_rotation_that_names_a_key_it_may_not_answers_as_the_python_machine(ho
     assert _records(lines[6])[0].trust_seq == 2
 
 
+def test_the_c_core_holds_an_authority_threshold_of_one_and_refuses_a_higher_one_closed(host_check):
+    """S4, O5 on the C core, which the spec's note after case 376 names. An anchor whose threshold is 2 is
+    dist:bad-format and leaves the node unprovisioned, so no store at 2 or more is ever held, and a rotation that
+    carries the `threshold` member, whatever its value, is dist:bad-format with the trust sequence where it was. The
+    same anchor with a threshold of 1 reads."""
+    from prismpath.distribution import install
+    keys = [_dist.public(name) for name in ("A", "B")]
+    part = install.anchor_part([_dist.public(name) for name in _dist.BOUND_KEYS], threshold=1, seq=0, domain=_mesh_domain())
+
+    def anchor(threshold):
+        return _dist.trust_module.anchor_bytes(keys, target="mesh", stream=S, controller=_dist.public("V"), install=part,
+                                               threshold=threshold)
+
+    out = _run21(host_check, [*_node(), "anchor_clear", f"anchor_doc {anchor(1).hex()}", "anchor_clear",
+                              f"anchor_doc {anchor(2).hex()}"])
+    anchors = [line.split(" ") for line in out if line.startswith("anchor ")]
+    assert [int(line[1]) for line in anchors] == [0, causes.NAMES["dist:bad-format"]]
+    body = _dist.rotation("B", threshold=1)
+    sealed = _dist.trust_statement("trust.rotation", body, seq=1, signers=("A", "B"), targets=("mesh",))
+    lines = _c_steps(host_check, [("provision", S, N), ("stage", sealed.hex(), body.hex(), N)], hold=False)
+    assert _events(lines[1])[0][1] == "dist:bad-format" and _records(lines[1])[0].trust_seq == 0
+
+
 def test_case_131_a_ninth_key_and_a_seventeenth_retired_answer_as_the_python_machine(host_check, tmp_path):
     """case_131: K5. Seventeen rotations, each adding a key and retiring the one before, forget the first retired key,
     so a pack it signed is dist:unknown-key where it was sig:revoked-key, and a rotation that would hold a ninth key

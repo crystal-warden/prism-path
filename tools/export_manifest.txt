@@ -89,6 +89,7 @@ prismpath-hotswap-rs/src/dist/floor.rs
 prismpath-hotswap-rs/src/dist/install.rs
 prismpath-hotswap-rs/src/dist/mod.rs
 prismpath-hotswap-rs/src/dist/pep.rs
+prismpath-hotswap-rs/src/dist/rotation.rs
 prismpath-hotswap-rs/src/dist/reconcile.rs
 prismpath-hotswap-rs/src/dist/state_record.rs
 prismpath-hotswap-rs/src/dist/statement.rs
@@ -173,6 +174,7 @@ prismpath-hotswap-rs/tests/test_distribution_pep.rs
 prismpath-hotswap-rs/tests/test_distribution_reconciling.rs
 prismpath-hotswap-rs/tests/test_distribution_state_integrity.rs
 prismpath-hotswap-rs/tests/test_distribution_statement.rs
+prismpath-hotswap-rs/tests/test_distribution_threshold.rs
 prismpath-hotswap-rs/tests/test_hook_homes.rs
 prismpath-hotswap-rs/tests/test_hook_followers.rs
 prismpath-hotswap-rs/tests/test_hook_io.rs
@@ -511,6 +513,7 @@ prismpath/distribution/state_record.py
 prismpath/distribution/statement.py
 prismpath/distribution/table_compare.py
 prismpath/distribution/trust.py
+prismpath/distribution/trust_cli.py
 prismpath/distribution/verify.py
 prismpath/distribution/widening.py
 prismpath/evals/__init__.py
@@ -817,6 +820,7 @@ prismpath/portable/gen_rules_source_fixtures.py
 prismpath/portable/gen_run_store_fixtures.py
 prismpath/portable/gen_safety_conformance.py
 prismpath/portable/gen_verify_proofs_fixtures.py
+prismpath/portable/gen_threshold_corpus.py
 prismpath/portable/gen_unicode_rs.py
 prismpath/portable/merkle.mjs
 prismpath/portable/reading_answers.py
@@ -1145,6 +1149,7 @@ prismpath/tests/test_distribution_state_integrity.py
 prismpath/tests/test_distribution_state_integrity_agent.py
 prismpath/tests/test_distribution_state_record.py
 prismpath/tests/test_distribution_statement.py
+prismpath/tests/test_distribution_threshold.py
 prismpath/tests/test_distribution_table_compare.py
 prismpath/tests/test_distribution_trace.py
 prismpath/tests/test_distribution_verify.py
