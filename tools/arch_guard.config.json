@@ -762,5 +762,79 @@
   ],
   "_kind_name_note": "A target kind name (the TARGET_KINDS list of kind_name_table) written as a string literal in one of these files is a line of the baseline. They are the generic enforcement point machinery, so knowledge of one kind belongs in that kind's row of the table (the attributes of its TargetKind), never in a branch here. The table module, the kinds' own modules (adapters, dist_kind), the CLI, the exporters and the tests are not in the scope, since each names kinds as its subject.",
   "baseline": "tools/arch_baseline.json",
-  "frozen_paths": "tools/frozen_paths.txt"
+  "frozen_paths": "tools/frozen_paths.txt",
+  "rust_layers": {
+    "crate": "prismpath-hotswap-rs",
+    "root_layer": "primitives",
+    "layers": [
+      {
+        "name": "primitives",
+        "why": "Values, hashes, keys, the signed statement checks and the durable file write. They import only each other and the crate root.",
+        "modules": [
+          "pyval",
+          "merkle",
+          "root_statement",
+          "keys",
+          "flow_authority",
+          "intoto_verify",
+          "ots_verify",
+          "witness_verify",
+          "host_io"
+        ]
+      },
+      {
+        "name": "records",
+        "why": "The audit log, the floor log and trail, the run store with its seal and check, the governor and the core image. They read and write what a decision leaves behind.",
+        "modules": [
+          "root_signer",
+          "audit_log",
+          "host_audit",
+          "floor_log",
+          "trail",
+          "run_extras",
+          "run_store",
+          "governor",
+          "deciders",
+          "run_seal",
+          "run_check",
+          "run_outcomes",
+          "core_image",
+          "agent_policy"
+        ]
+      },
+      {
+        "name": "distribution",
+        "why": "The signed release machinery: envelopes, trust, install, floors and the distribution point itself, with the gateway artifact definitions its kind table names.",
+        "modules": [
+          "dist",
+          "gateway::base64",
+          "gateway::x509",
+          "gateway::identity",
+          "gateway::agents",
+          "gateway::kind"
+        ]
+      },
+      {
+        "name": "host",
+        "why": "The policy host and its adapter as a target of the distribution point.",
+        "modules": [
+          "host",
+          "host_fresh",
+          "host_adapter"
+        ]
+      },
+      {
+        "name": "enforcement",
+        "why": "The points that enforce a policy: the agent hook and its egress and tool proxies, the gateway, the sandbox and the evidence verifier.",
+        "modules": [
+          "agent",
+          "agent_egress",
+          "agent_mcp",
+          "gateway",
+          "sandbox",
+          "core_evidence"
+        ]
+      }
+    ]
+  }
 }

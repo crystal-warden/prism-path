@@ -632,7 +632,8 @@ fn floor_voice_cases() -> &'static [Value] {
 
 fn replay_floor_voice_entry(entry: &Value) -> Value {
     use prismpath_hotswap_rs::dist::floor::Request;
-    use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
+    use prismpath_hotswap_rs::host_adapter::HostAdapter;
+    use prismpath_hotswap_rs::dist::pep::{Pep, REFUSE};
     use prismpath_hotswap_rs::dist::state_record;
     use prismpath_hotswap_rs::host::PolicyHost;
     use std::cell::Cell;
@@ -781,7 +782,7 @@ struct CorpusFailures {
 /// The host adapter of `reconcile_corpus.CorpusHostAdapter`: its install, withdrawal and reset fail while the
 /// switches say so.
 struct CorpusResetAdapter {
-    inner: prismpath_hotswap_rs::dist::pep::HostAdapter,
+    inner: prismpath_hotswap_rs::host_adapter::HostAdapter,
     failing: CorpusFailures,
 }
 
@@ -830,7 +831,8 @@ type CorpusPep = prismpath_hotswap_rs::dist::pep::Pep<CorpusResetAdapter>;
 
 /// A host PEP over `dir`, opened as a start opens it (`reconcile_corpus.open_host_pep`).
 fn open_corpus_host_pep(dir: &std::path::Path, layout: &[u8], failing: &CorpusFailures, now: &std::rc::Rc<std::cell::Cell<i64>>) -> CorpusPep {
-    use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
+    use prismpath_hotswap_rs::host_adapter::HostAdapter;
+    use prismpath_hotswap_rs::dist::pep::{Pep, REFUSE};
     use prismpath_hotswap_rs::host::PolicyHost;
     let qualification = json!({
         "caps": {"max_atoms": 2048, "max_edges": 1024, "max_nodes": 512, "max_prog_words": 4096, "max_stack": 64, "max_steps": 64},

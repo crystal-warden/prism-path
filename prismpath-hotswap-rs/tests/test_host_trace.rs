@@ -10,7 +10,9 @@ mod common;
 
 use common::{corpus, counter_clock, fresh_dir, pack_path, stage};
 use prismpath_hotswap_rs::audit_log::AuditLog;
-use prismpath_hotswap_rs::host::{open_audit_with, verify, verify_leaf, CommitStep, HostAudit, HostError, PolicyHost};
+use prismpath_hotswap_rs::host::{CommitStep, PolicyHost};
+use prismpath_hotswap_rs::host_audit::{open_audit_with, verify, verify_leaf, HostAudit};
+use prismpath_hotswap_rs::host_io::HostError;
 use prismpath_hotswap_rs::merkle::merkle_root_and_paths;
 use prismpath_hotswap_rs::sha256_hex;
 use prismpath_rs::durable::plain_dumps;

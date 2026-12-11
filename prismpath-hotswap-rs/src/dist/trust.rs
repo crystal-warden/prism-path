@@ -22,7 +22,7 @@ use super::{
     TOO_LARGE, TRUST_REPLAY, UNKNOWN_KEY,
 };
 use std::collections::BTreeSet;
-use crate::host::HostError;
+use crate::host_io::HostError;
 use prismpath_rs::canon2::codec;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -223,7 +223,7 @@ impl TrustStore {
             )));
         }
         let bytes = self.to_bytes().map_err(|refused| HostError::Io(format!("{path}: {refused}")))?;
-        crate::host::atomic_write_private_bytes(path, &bytes)
+        crate::host_io::atomic_write_private_bytes(path, &bytes)
     }
 
     /// S3 to S5. An entry counts when its key id names a key the store holds in `role`, that key is

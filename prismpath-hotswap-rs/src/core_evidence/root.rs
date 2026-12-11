@@ -4,7 +4,7 @@
 //! (`core_evidence.make_root_statement`, `core_evidence.verify_root_statement`).
 
 use crate::core_image::document::{int_of, member, obj, text, unhex};
-use crate::core_image::evidence::LOG_CORE_RUN;
+use crate::core_evidence::LOG_CORE_RUN;
 use crate::merkle::merkle_root;
 use crate::pyval::is_lower_hex;
 use crate::{sha256_hex, verify_ed25519};

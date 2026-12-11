@@ -5,10 +5,10 @@
 use crate::core_image::core_policy;
 use crate::core_image::decision::{reading_verdict, Verdict};
 use crate::core_image::document::{obj, text};
-use crate::core_image::evidence::cases::{flow_problem, read_cases, Case};
-use crate::core_image::evidence::root::make_root_statement;
-use crate::core_image::evidence::scope::outside_core;
-use crate::core_image::evidence::{IMAGE_DOMAIN, IMAGE_FORMAT, RECEIPT_FORMAT, RUN_FORMAT};
+use crate::core_evidence::cases::{flow_problem, read_cases, Case};
+use crate::core_evidence::root::make_root_statement;
+use crate::core_evidence::scope::outside_core;
+use crate::core_evidence::{IMAGE_DOMAIN, IMAGE_FORMAT, RECEIPT_FORMAT, RUN_FORMAT};
 use crate::keys::{keygen, FileKey, Replace};
 use crate::sha256_hex;
 use ed25519_dalek::{Signer, SigningKey};

@@ -213,7 +213,7 @@ pub fn map_doc(doc: &Value) -> Result<Vec<Entry>, IdentityError> {
         let Some(object) = row.as_object().filter(|object| object.len() == 2 && object.contains_key("class") && object.contains_key("match")) else {
             return error(format!("an entry is {{\"class\": NAME, \"match\": SPIFFE ID}}, not {row}"));
         };
-        let name = object["class"].as_str().filter(|name| super::is_class_name(name) && !RESERVED.contains(name));
+        let name = object["class"].as_str().filter(|name| crate::pyval::is_class_name(name) && !RESERVED.contains(name));
         let Some(name) = name else {
             return error(format!("class {} must be lower case letters, digits and `_`, and not one of {RESERVED:?}", object["class"]));
         };

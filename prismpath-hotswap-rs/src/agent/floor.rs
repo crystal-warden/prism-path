@@ -56,7 +56,7 @@ use crate::dist::rate_book::Book;
 use crate::dist::{FLOOR_ALLOWED, FLOOR_RATE, FLOOR_UNABLE};
 use crate::dist::ArtifactKind;
 use crate::floor_log::{self, FloorLog};
-use crate::host::atomic_write_private_bytes;
+use crate::host_io::atomic_write_private_bytes;
 use crate::keys::{FileKey, Signer};
 use crate::run_extras::Extras;
 use crate::run_store::{Run, RunStore};

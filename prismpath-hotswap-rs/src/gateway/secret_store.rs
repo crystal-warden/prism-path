@@ -86,7 +86,7 @@ fn read_store(home: &Path, path: &Path) -> Result<BTreeMap<String, String>, Stri
     let Some(secrets) = object.get("secrets").and_then(Value::as_object) else { return Err(shape) };
     let mut out = BTreeMap::new();
     for (name, value) in secrets {
-        if !super::is_class_name(name) {
+        if !crate::pyval::is_class_name(name) {
             return Err(format!("{name:?} is not a secret name"));
         }
         match value.as_str() {

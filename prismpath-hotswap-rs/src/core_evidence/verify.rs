@@ -5,12 +5,12 @@
 
 use crate::deciders::{allowed_deciders, receipts_match};
 use crate::core_image::document::{int_of, lines, member, str_of, text, unhex};
-use crate::core_image::evidence::cases::{flow_problem, read_cases, Case};
-use crate::core_image::evidence::oracle::{normal_decision, replay};
-use crate::core_image::evidence::release::check_release_image;
-use crate::core_image::evidence::root::verify_root_statement;
-use crate::core_image::evidence::scope::outside_core;
-use crate::core_image::evidence::{FILES, IMAGE_DOMAIN, IMAGE_FORMAT, RECEIPT_FORMAT, RUN_FORMAT, STREAM_FILES};
+use crate::core_evidence::cases::{flow_problem, read_cases, Case};
+use crate::core_evidence::oracle::{normal_decision, replay};
+use crate::core_evidence::release::check_release_image;
+use crate::core_evidence::root::verify_root_statement;
+use crate::core_evidence::scope::outside_core;
+use crate::core_evidence::{FILES, IMAGE_DOMAIN, IMAGE_FORMAT, RECEIPT_FORMAT, RUN_FORMAT, STREAM_FILES};
 use crate::{sha256_hex, verify_ed25519};
 use prismpath_rs::canon2::{self, Doc};
 use prismpath_rs::causes;

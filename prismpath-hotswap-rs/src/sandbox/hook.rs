@@ -17,14 +17,14 @@ use crate::sha256_hex;
 use std::path::{Path, PathBuf};
 
 pub const PROFILES_DIR: &str = "profiles";
-pub const SANDBOX_CAUSE: &str = "agent:sandbox-unavailable";
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 120;
 pub const MAX_TIMEOUT_SECONDS: u64 = 600;
 /// The compiler version of `prismpath/agent/profile.py`, which this port does not run. A cache entry names the version
 /// that compiled it, so an entry from an older compiler is never used.
 pub const COMPILER_VERSION: u64 = 1;
 
-/// The call was allowed but cannot be run inside the sandbox; the hook denies it with cause `agent:sandbox-unavailable`.
+/// The call was allowed but cannot be run inside the sandbox; the hook denies it with `agent::answer::SANDBOX_ERROR`,
+/// the one declaration of that cause.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxRefused(pub String);
 

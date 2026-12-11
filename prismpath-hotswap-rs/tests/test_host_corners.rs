@@ -7,7 +7,9 @@
 mod common;
 
 use common::{corpus, fresh_dir, pack_path, stage};
-use prismpath_hotswap_rs::host::{open_audit, HostAudit, HostError, PolicyHost};
+use prismpath_hotswap_rs::host::{open_audit, PolicyHost};
+use prismpath_hotswap_rs::host_audit::HostAudit;
+use prismpath_hotswap_rs::host_io::HostError;
 use prismpath_hotswap_rs::*;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -182,7 +184,7 @@ fn the_system_clock_stamps_events_and_policies() {
 }
 
 fn iso_from_epoch_for_test(secs: u64) -> String {
-    prismpath_hotswap_rs::host::iso_from_epoch(secs)
+    prismpath_hotswap_rs::host_audit::iso_from_epoch(secs)
 }
 
 /// The lock: threads swapping through one host never interleave a commit. Every accepted swap's files

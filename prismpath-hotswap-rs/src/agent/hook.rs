@@ -41,7 +41,7 @@ use super::zones::{Terms, ZoneContext};
 use crate::core_image::{core_render, Decision as CoreDecision, DecisionKind, Policy, Verdict};
 use crate::governor::{Decision, ExtrasOf, Governor, GovernorPolicy, PolicyFailure, Proposal, ReceiptJournal, StateRead};
 use crate::run_extras::Extras;
-use crate::run_seal::CoreImage;
+use crate::run_seal::{CoreImage, SealedRelease};
 use crate::run_store::{run_dir_name, Run, RunStore};
 
 /// The events whose hook only reports what already happened.
@@ -211,6 +211,13 @@ impl CoreImage for AgentImage {
     fn decide(&self, image: &[u8], reading: &[u8]) -> Result<Value, String> {
         let policy = Policy::new(image, super::home::agent_domain()).map_err(|failure| failure.to_string())?;
         Ok(verdict_value(&policy.verdict(reading)))
+    }
+
+    fn sealed_release(&self, home: &Path, image: &[u8]) -> Option<SealedRelease> {
+        match super::follower::sealed_policy_core(home, image) {
+            Some(sealed) => Some(SealedRelease { sealed, install: false }),
+            None => super::follower::sealed_floor(home, image).map(|sealed| SealedRelease { sealed, install: true }),
+        }
     }
 }
 

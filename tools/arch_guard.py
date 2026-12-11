@@ -16,7 +16,7 @@ Nine things fail the build, each with the file, the line and what to do. The fir
     keyword, function, class or type one of whose words is the banned word with no qualifier the entry allows just before it,
     outside the paths that use the word in another field's sense and outside certified paths (Dictionary rule 15
     bans a bare `point`, so `point` and `points` must be `information_point` or `enforcement_point`);
-  * a production file that is in no layer, or in two, or a declared one that is gone (S1);
+  * a production file that is in no layer, or in two, or a declared one that is gone (S1), and in a Rust crate `rust_layers` names, a module in no layer or one importing a higher layer (arch_rust_layers.py);
   * a wrong way import between layers, function level imports included, an adapter importing another adapter
     package, another module's private name used, a file outside the onion that both calls a `decide` and calls an
     `append` of two arguments (S2, S3, S5, S7), or a function outside the onion and tooling whose decision, followed
@@ -46,9 +46,9 @@ import subprocess
 import sys
 
 try:                                              # run as a script (tools/ on the path) or imported as a package
-    import arch_baseline_file, arch_concepts, arch_kind_names, arch_model_calls, arch_rust_words
+    import arch_baseline_file, arch_concepts, arch_kind_names, arch_model_calls, arch_rust_layers, arch_rust_words
 except ImportError:
-    from tools import arch_baseline_file, arch_concepts, arch_kind_names, arch_model_calls, arch_rust_words
+    from tools import arch_baseline_file, arch_concepts, arch_kind_names, arch_model_calls, arch_rust_layers, arch_rust_words
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -1021,7 +1021,7 @@ def layer_findings(root, config):
     model_lines, model_problems = arch_model_calls.model_call_sites(package_directory, config)
     return {"import_direction": sorted(imports), "private_use": sorted(private),
             "decides_outside_onion": sorted(deciders), "decision_flow": decision_flow_lines(decision_flows(trees, resolver, table)),
-            "kind_names": sorted(kind_lines), "model_calls": model_lines}, problems + kind_problems + model_problems
+            "kind_names": sorted(kind_lines), "model_calls": model_lines}, problems + kind_problems + model_problems + arch_rust_layers.layer_issue_lines(root, config)
 
 
 FROZEN_BRANCH = re.compile(r"^refactor-")

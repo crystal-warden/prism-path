@@ -18,6 +18,26 @@
 //! Key files: public keys are raw 32-byte Ed25519 (both runtimes read them); private keys here
 //! are raw 32-byte seeds written 0600 (Python's are PEM/PKCS8 — private keys are never shared
 //! across runtimes, only public keys and signatures are).
+//!
+//! # Layers
+//!
+//! A module imports its own layer and the layers below it, never one above. `tools/arch_guard.py` reads every
+//! `use crate::`, `crate::`, `super::` and `self::` path against the list under `rust_layers` in
+//! `tools/arch_guard.config.json`, which is where the layer of each module is declared, and fails on an upward import
+//! and on a module in no layer. From the bottom:
+//!
+//!   primitives    the crate root, `pyval`, `merkle`, `root_statement`, `keys`, `flow_authority`, the three verifiers
+//!                 (`intoto_verify`, `ots_verify`, `witness_verify`) and `host_io`, the durable file write
+//!   records       `root_signer`, `audit_log`, `host_audit`, `floor_log`, `trail`, the run store with its seal and check,
+//!                 `governor`, `deciders`, `core_image` and `agent_policy`
+//!   distribution  `dist`, with the gateway artifact definitions its kind table names (`gateway::kind`, `agents`,
+//!                 `identity`, `x509`, `base64`)
+//!   host          `host`, `host_fresh` and `host_adapter`, the host as a target of the distribution point
+//!   enforcement   `agent`, `agent_egress`, `agent_mcp`, `gateway`, `sandbox` and `core_evidence`
+//!
+//! A piece two layers need lives in the lowest layer that needs it. The power cut and the failing write the tests arm
+//! (`host_io::fault`) belong to the durable write they stand in for, and a run store that follows a stream finds its
+//! sealed release through the image port (`run_seal::CoreImage::sealed_release`), which the agent's image code fills.
 
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use prismpath_rs::durable::{self, CanonicalError};
@@ -32,6 +52,7 @@ pub mod agent_policy;
 #[cfg(unix)]
 pub mod agent;
 pub mod audit_log;
+pub mod core_evidence;
 pub mod core_image;
 pub mod deciders;
 pub mod dist;
@@ -40,7 +61,10 @@ pub mod flow_authority;
 pub mod gateway;
 pub mod governor;
 pub mod host;
+pub mod host_adapter;
+pub mod host_audit;
 mod host_fresh;
+pub mod host_io;
 pub mod keys;
 pub mod intoto_verify;
 pub mod merkle;

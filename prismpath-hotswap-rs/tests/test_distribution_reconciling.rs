@@ -15,7 +15,8 @@ mod installs;
 
 use prismpath_hotswap_rs::host::HostAudit;
 use dist::*;
-use prismpath_hotswap_rs::dist::pep::{Adapter, HostAdapter, Pep, PepError, PepStep, Release, REFUSE};
+use prismpath_hotswap_rs::host_adapter::HostAdapter;
+use prismpath_hotswap_rs::dist::pep::{Adapter, Pep, PepError, PepStep, Release, REFUSE};
 use prismpath_hotswap_rs::dist::state_record::{self, ReconcilingEntry, StateRecord};
 use prismpath_hotswap_rs::dist::{ArtifactKind, TargetKind};
 use serde_json::{json, Value};

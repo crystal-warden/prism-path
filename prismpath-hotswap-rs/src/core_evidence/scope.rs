@@ -6,7 +6,7 @@
 use crate::core_image::core_policy;
 use crate::core_image::core_render;
 use crate::core_image::document::{member, obj, text};
-use crate::core_image::evidence::cases::read_cases;
+use crate::core_evidence::cases::read_cases;
 use prismpath_rs::canon2::{self, Doc};
 use std::path::Path;
 

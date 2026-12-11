@@ -159,7 +159,7 @@ not yet produce root statements; see the changelog.
 `prismpath.ledgers.core_evidence`. `core_image::Policy::new(image, domain)` loads an image under the reading domain of
 a target kind (`core_image::ReadingDomain`, the kind supplies its own) and `decide` gives each reading's decision, as
 `prismpath.kernel.decision.Policy` does. `core_image::domain` is the walk over a policy's reading domain by classes of
-values, and `core_image::evidence` produces and verifies a run of decisions as signed evidence. `tests/test_core_image.rs`
+values, and `core_evidence` produces and verifies a run of decisions as signed evidence. `tests/test_core_image.rs`
 holds the library to the Python reference by `core_image.json`.
 
 ## Policy distribution

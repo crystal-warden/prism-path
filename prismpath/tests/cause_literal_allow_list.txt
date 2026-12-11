@@ -204,7 +204,6 @@ prismpath/agent/mcp_proxy.py | name | dist:floor-rate | the module that raises t
 prismpath/agent/rules.py | name | route:contract-violation | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/agent/rules.py | name | route:no-matching-edge | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/agent/sandbox_hook.py | name | agent:sandbox-unavailable | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
-prismpath-hotswap-rs/src/sandbox/hook.rs | name | agent:sandbox-unavailable | the Rust port of sandbox_hook names the refusal where it is raised, as the Python module does
 prismpath/canon.py | name | document:not-canonical | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/adapters/host.py | name | spiral:sidecar-hash-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/adapters/host.py | name | spiral:sidecar-missing | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted

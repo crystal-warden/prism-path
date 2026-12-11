@@ -13,7 +13,7 @@
 //! that is missing later was lost and is not new.
 
 use super::install::Rate;
-use crate::host::{atomic_write_private_bytes, HostError};
+use crate::host_io::{atomic_write_private_bytes, HostError};
 use prismpath_rs::canon2;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
