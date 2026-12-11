@@ -18,16 +18,33 @@
 pub mod argv;
 pub mod batch;
 pub mod classify;
+#[cfg(all(unix, feature = "merkle"))]
+pub mod controls;
 pub mod git;
 pub mod hook;
 pub mod http;
 pub mod mcp;
+#[cfg(unix)]
+pub mod disk;
+#[cfg(unix)]
+pub mod disk_batch;
 pub mod pystr;
+pub mod pyjson;
+#[cfg(unix)]
+pub mod posix;
+pub mod shell;
 pub mod scan;
 pub mod session;
 pub mod tables;
+pub mod unicode;
+pub mod unicode_tables;
+pub mod zone;
 
 use serde_json::{json, Map, Value};
+
+/// A place where Python raises an exception the classifier does not catch, so that the Rust function has no answer to give.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Raised;
 
 /// What the classifier observed about one path on the disk. Not proved, bounded by the sandbox.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -56,6 +73,9 @@ pub trait Facts {
     fn contract(&mut self, _raw: &str) -> Option<String> {
         None
     }
+    /// Tell the zone information point why a reading of this call is `unknown` (its closed list of reasons). A caller with
+    /// no information point that records reasons has nothing to do.
+    fn note_unknown(&mut self, _reason: &str) {}
     /// Whether `path` resolves to `root` or below it (the hook's working directory against the workspace).
     fn inside(&mut self, path: &str, root: &str) -> bool;
     /// Whether `path` resolves to `root` itself.

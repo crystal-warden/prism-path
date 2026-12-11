@@ -144,6 +144,7 @@ prismpath-rs/README.md
 prismpath-rs/src/bin/classifier_batch.rs
 prismpath-rs/examples/guard_ledger_diff.rs
 prismpath-rs/src/bin/conformance.rs
+prismpath-rs/src/bin/disk_batch.rs
 prismpath-rs/src/canon2.rs
 prismpath-rs/src/canon2/codec.rs
 prismpath-rs/src/causes.rs
@@ -177,15 +178,24 @@ prismpath-rs/src/reach.rs
 prismpath-rs/src/reading/argv.rs
 prismpath-rs/src/reading/batch.rs
 prismpath-rs/src/reading/classify.rs
+prismpath-rs/src/reading/controls.rs
+prismpath-rs/src/reading/disk.rs
+prismpath-rs/src/reading/disk_batch.rs
 prismpath-rs/src/reading/git.rs
 prismpath-rs/src/reading/hook.rs
 prismpath-rs/src/reading/http.rs
 prismpath-rs/src/reading/mcp.rs
 prismpath-rs/src/reading/mod.rs
+prismpath-rs/src/reading/posix.rs
+prismpath-rs/src/reading/pyjson.rs
 prismpath-rs/src/reading/pystr.rs
 prismpath-rs/src/reading/scan.rs
 prismpath-rs/src/reading/session.rs
+prismpath-rs/src/reading/shell.rs
 prismpath-rs/src/reading/tables.rs
+prismpath-rs/src/reading/unicode.rs
+prismpath-rs/src/reading/unicode_tables.rs
+prismpath-rs/src/reading/zone.rs
 prismpath-rs/src/value.rs
 prismpath-rs/tests/common/mod.rs
 prismpath-rs/tests/fixtures/canon2.json
@@ -196,6 +206,7 @@ prismpath-rs/tests/fixtures/context.json
 prismpath-rs/tests/fixtures/contract.json
 prismpath-rs/tests/fixtures/crypto_agility.json
 prismpath-rs/tests/fixtures/crypto_migration.json
+prismpath-rs/tests/fixtures/disk.json
 prismpath-rs/tests/fixtures/durable.json
 prismpath-rs/tests/fixtures/field_definitions.json
 prismpath-rs/tests/fixtures/flows.json
@@ -218,6 +229,7 @@ prismpath-rs/tests/test_connector.rs
 prismpath-rs/tests/test_context.rs
 prismpath-rs/tests/test_contract.rs
 prismpath-rs/tests/test_crypto_agility.rs
+prismpath-rs/tests/test_disk.rs
 prismpath-rs/tests/test_durable.rs
 prismpath-rs/tests/test_engine_cross_language.rs
 prismpath-rs/tests/test_engine_surface.rs
@@ -662,6 +674,7 @@ prismpath/portable/conformance/context.json
 prismpath/portable/conformance/contract.json
 prismpath/portable/conformance/crypto_agility.json
 prismpath/portable/conformance/crypto_migration.json
+prismpath/portable/conformance/disk.json
 prismpath/portable/conformance/distribution.json
 prismpath/portable/conformance/durable.json
 prismpath/portable/conformance/field_definitions.json
@@ -684,6 +697,7 @@ prismpath/portable/conformance/rules_source.json
 prismpath/portable/conformance/run_store.json
 prismpath/portable/conformance/safety.json
 prismpath/portable/conformance/verify_proofs.json
+prismpath/portable/disk_answers.py
 prismpath/portable/engine_surface_fixtures.py
 prismpath/portable/flow_fixtures.py
 prismpath/portable/gen_canon2_fixtures.py
@@ -695,6 +709,7 @@ prismpath/portable/gen_context_fixtures.py
 prismpath/portable/gen_contract_fixtures.py
 prismpath/portable/gen_crypto_agility_fixtures.py
 prismpath/portable/gen_crypto_migration_fixtures.py
+prismpath/portable/gen_disk_corpus.py
 prismpath/portable/gen_distribution_corpus.py
 prismpath/portable/gen_durable_fixtures.py
 prismpath/portable/gen_field_definitions.py
@@ -717,6 +732,7 @@ prismpath/portable/gen_rules_source_fixtures.py
 prismpath/portable/gen_run_store_fixtures.py
 prismpath/portable/gen_safety_conformance.py
 prismpath/portable/gen_verify_proofs_fixtures.py
+prismpath/portable/gen_unicode_rs.py
 prismpath/portable/merkle.mjs
 prismpath/portable/reading_answers.py
 prismpath/portable/reconcile_corpus.py
@@ -1000,6 +1016,7 @@ prismpath/tests/test_crypto_migration.py
 prismpath/tests/test_crypto_registry.py
 prismpath/tests/test_data_paths.py
 prismpath/tests/test_deferral.py
+prismpath/tests/test_disk_rs.py
 prismpath/tests/test_distribution_agent_home.py
 prismpath/tests/test_distribution_agent_session_end.py
 prismpath/tests/test_distribution_c.py

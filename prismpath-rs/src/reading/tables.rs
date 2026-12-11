@@ -120,6 +120,24 @@ pub const GIT_ORDINARY_FILES: &[&str] = &[
     "orig_head", "packed-refs",
 ];
 
+/// The entries a walk below a directory examines for a control file before it stops.
+pub const WALK_LIMIT: usize = 20000;
+
+/// Directory names a walk for control files does not enter.
+pub const WALK_SKIP: &[&str] = &[
+    ".git", ".venv", "__pycache__", "node_modules", "target", "venv",
+];
+
+/// Tool configuration files that get no empty placeholder.
+pub const TOOL_PLACEHOLDER_SKIP: &[&str] = &[
+    "rust-toolchain", "rust-toolchain.toml",
+];
+
+/// Control file names the sandbox holds at the workspace root.
+pub const ROOT_CONTROL_NAMES: &[&str] = &[
+    "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md",
+];
+
 /// Programs that write nothing and run nothing.
 pub const READ_ONLY: &[&str] = &[
     "basename", "cat", "cmp", "column", "comm", "cut",
