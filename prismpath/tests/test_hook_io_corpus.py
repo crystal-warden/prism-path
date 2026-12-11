@@ -136,3 +136,34 @@ def test_the_installed_command_gives_the_answer_the_generator_recorded():
                 assert arena.tokens_back(done.stdout.decode("utf-8"), starter) == case["results"][starter]["stdout"], (case["name"], starter)
     finally:
         arena.close()
+
+
+def _parse_homes() -> dict:
+    return {home["name"]: home for home in _committed()["manifest_homes"] if home["name"].startswith("parse-")}
+
+
+def test_a_home_that_reads_the_parse_point_gives_every_reading_the_restrictive_values():
+    """The hook never asks the `parse` point, so each reading of such a home holds `code` and `false` whatever the call is,
+    and a rule that asks on a code edit holds on every write while one that allows an inert edit never does."""
+    homes = _parse_homes()
+    deciding = [name for name in homes if "weaker" not in name and not name.startswith(("parse-no-", "parse-manifest-"))]
+    assert {"parse-strict", "parse-default", "parse-review", "parse-session"} <= set(deciding)
+    for name in deciding:
+        lines = [line for result in homes[name]["results"] for line in result["journal"]]
+        assert len(lines) >= 8, name
+        assert {(line["reading"]["edit_kind"], line["reading"]["behaviour_preserving"]) for line in lines} <= {("code", False)}, name
+    writes = {result["stdout"].count('"ask"') for result in homes["parse-default"]["results"]}
+    assert 1 in writes, "a write to a Python file asks in the default starter once it reads the parse point"
+
+
+def test_a_home_whose_image_or_manifest_does_not_match_the_parse_point_is_refused_with_the_words_of_python():
+    homes = _parse_homes()
+    expected = {"parse-weaker-edit-kind-allowed": "the policy's rules over edit_kind fail closed only as allows",
+                "parse-weaker-behaviour-allowed": "the policy's rules over behaviour_preserving fail closed only as allows",
+                "parse-no-manifest": "the home recorded no manifest that names its point",
+                "parse-manifest-names-no-point": "policy.points names no point and the rules read the fields of parse",
+                "parse-manifest-names-another-point": "policy.points names tests and the rules read the fields of parse"}
+    for name, words in expected.items():
+        for result in homes[name]["results"][:-1]:
+            assert "cause 126 agent:hook-error" in result["stdout"] and words in result["stdout"], name
+            assert result["journal"] == [], name

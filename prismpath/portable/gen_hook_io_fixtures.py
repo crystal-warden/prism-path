@@ -74,6 +74,7 @@ from prismpath.agent.policy import STARTERS, starter_path  # noqa: E402
 from prismpath.information import fixed as fixed_points  # noqa: E402
 from prismpath.ledgers import run_store  # noqa: E402
 from prismpath.portable import gen_hook_io_followers as followers  # noqa: E402
+from prismpath.portable import gen_hook_io_parse as parse_homes  # noqa: E402
 from prismpath.portable import gen_hook_io_zones as zones  # noqa: E402
 from prismpath.portable import zone_homes  # noqa: E402
 
@@ -782,17 +783,20 @@ def sign_with_other_key(home: ManifestHome, copy: Path) -> None:
 
 def manifest_home_cases(arena: Arena) -> List[Dict[str, Any]]:
     rows = []
-    for name, doc, build in manifest_home_definitions(arena):
+    definitions = [(name, doc, build, home_inputs()) for name, doc, build in manifest_home_definitions(arena)]
+    definitions += parse_homes.definitions(sys.modules[__name__], arena)
+    for name, doc, build, inputs in definitions:
         home = ManifestHome(arena, name)
         build(home)
         files, attestation = home.files(), home.attestation()        # before any call, which leaves its own files in the home
+        session = session_of(inputs[0])
         steps, seen_journal, seen_outcomes = [], 0, 0
-        for step in home_inputs():
+        for step in inputs:
             steps.append(record_result(arena, name, step, {}, (seen_journal, seen_outcomes)))
-            full = journal_of(home.agent_dir, HOME_SESSION)
+            full = journal_of(home.agent_dir, session)
             seen_journal, seen_outcomes = len(full[0]), len(full[1])
         rows.append({"name": name, "doc": doc, "world": "standard", "files": files, "attestation": attestation,
-                     "inputs": home_inputs(), "results": steps})
+                     "inputs": inputs, "results": steps})
     return rows
 
 

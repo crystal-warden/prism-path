@@ -529,6 +529,7 @@
       "portable/gen_field_definitions.py",
       "portable/gen_hook_io_fixtures.py",
       "portable/gen_hook_io_followers.py",
+      "portable/gen_hook_io_parse.py",
       "portable/gen_hook_io_zones.py",
       "portable/gen_host_trace_fixtures.py",
       "portable/gen_hotswap_fixtures.py",
