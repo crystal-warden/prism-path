@@ -215,6 +215,10 @@ mod controls_ops {
     use serde_json::{json, Value};
 
     use super::{hex_of, text_list};
+
+    /// The group and other write bits a process umask decides. A snapshot leaves them out, so a tree built under any
+    /// umask reads the same (`disk_answers._snapshot` does the same).
+    const UMASK_BITS: u32 = 0o022;
     use crate::reading::controls::{self, Controls, Found};
     use crate::reading::Raised;
     use crate::reading::posix;
@@ -256,7 +260,7 @@ mod controls_ops {
                 let Ok(info) = std::fs::symlink_metadata(posix::os_str(&path)) else {
                     continue;
                 };
-                let mode = info.mode() & 0o7777;
+                let mode = info.mode() & 0o7777 & !UMASK_BITS;
                 let kind = info.file_type();
                 if kind.is_symlink() {
                     let target = std::fs::read_link(posix::os_str(&path)).map(|found| found.as_os_str().as_bytes().to_vec()).unwrap_or_default();

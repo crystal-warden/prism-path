@@ -263,6 +263,11 @@ MARKER_NAME = re.compile(r"^[0-9a-f]{24}\.\d+\.[0-9a-f]+\.json$")
 MARKER_SHAPE = "<key>.<pid>.<token>.json"
 
 
+# The group and other write bits a process umask decides. A snapshot leaves them out, so a tree built under any umask
+# reads the same (disk_batch.rs `snapshot` does the same).
+UMASK_BITS = 0o022
+
+
 def _snapshot(top: str, root: str) -> List[List[Any]]:
     """Every entry below `top`: its path, its kind (`d`, `f` or `l`), its mode and what it holds (a link's target, a file's
     size and its bytes when short)."""
@@ -271,7 +276,7 @@ def _snapshot(top: str, root: str) -> List[List[Any]]:
         for name in dirs + names:
             path = os.path.join(here, name)
             info = os.lstat(path)
-            mode = stat.S_IMODE(info.st_mode)
+            mode = stat.S_IMODE(info.st_mode) & ~UMASK_BITS
             if stat.S_ISLNK(info.st_mode):
                 rows.append([_strip(path, root), "l", mode, _strip(os.readlink(path), root)])
             elif stat.S_ISDIR(info.st_mode):

@@ -60,9 +60,28 @@ def _run_rust(mode, path, request):
 # ----------------------------------------------------------------------------- corpus and copies
 
 
+def _same(committed, now, where="$"):
+    """Equal, except that a float may differ in its last bits: numpy sums a single precision vector in the order its
+    BLAS picks on each machine, so a semantic score written on one architecture can differ on another."""
+    if isinstance(committed, float) and isinstance(now, float):
+        assert abs(committed - now) <= 1e-6 * max(1.0, abs(committed)), f"{where}: {committed} against {now}"
+    elif isinstance(committed, dict) and isinstance(now, dict):
+        assert list(committed) == list(now), f"{where}: members differ"
+        for key in committed:
+            _same(committed[key], now[key], f"{where}.{key}")
+    elif isinstance(committed, list) and isinstance(now, list):
+        assert len(committed) == len(now), f"{where}: lengths differ"
+        for index, (left, right) in enumerate(zip(committed, now)):
+            _same(left, right, f"{where}[{index}]")
+    else:
+        assert committed == now, f"{where}: {committed!r} against {now!r}"
+
+
 def test_the_guard_corpus_is_what_the_generator_writes_now():
     committed = (CONFORMANCE / "guard.json").read_text(encoding="utf-8")
-    assert committed == guard_corpus.corpus_text(), "run python -m prismpath.portable.gen_guard_conformance and review the diff"
+    now = guard_corpus.corpus_text()
+    if committed != now:   # run python -m prismpath.portable.gen_guard_conformance and review the diff
+        _same(json.loads(committed), json.loads(now))
 
 
 def test_the_corpus_keeps_the_hard_cases():
