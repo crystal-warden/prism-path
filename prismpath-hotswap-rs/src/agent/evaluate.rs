@@ -27,7 +27,7 @@ use crate::core_image::{Decision, Policy};
 pub enum ZoneSetting {
     /// The home's own zone file (`zones.information_point`): no file declares no zone, and a file that does not verify
     /// reads `unknown` for every path, so the policy asks. The program's `CONTEXTCLOUD` and `PATH` say whether Context
-    /// Cloud is there, and this program has no adapter to ask it (`zones` module).
+    /// Cloud is there, and on Linux the Context Cloud adapter asks it (`zones` and `contextcloud` modules).
     FromHome,
     /// The home's zone file, with the variables and the Context Cloud adapter the caller names.
     FromHomeWith(ZoneContext),

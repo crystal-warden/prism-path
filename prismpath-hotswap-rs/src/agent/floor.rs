@@ -672,13 +672,13 @@ fn floor_reading(input: &Value, home: &Path, options: &Options, image: Option<&[
     let config = DiskConfig::for_workspace(&bytes_of(&workspace), &bytes_of(&environment.user_home()), Some(&bytes_of(&home.to_string_lossy())), &options.hook_code);
     // the release's own zone reading (`ZoneSetting::FromHomeWith` and the zone file), so one code path reads zones; when no
     // release decides, no zone can be read and every path reads unknown
-    let mut fixed = match (&options.zone, release_decides) {
+    let mut fixed = match (&options.zone_setting(), release_decides) {
         (_, false) => Some(FixedInformationPoint::answering("unknown")),
         (ZoneSetting::Fixed(answer), true) => Some(FixedInformationPoint::answering(answer)),
         _ => None,
     };
     let mut shared = match (image, release_decides) {
-        (Some(image), true) => zones_of_setting(&options.zone, home, image, &workspace, &Terms::default()),
+        (Some(image), true) => zones_of_setting(&options.zone_setting(), home, image, &workspace, &Terms::default()),
         _ => None,
     };
     let mut reader = DiskReader::new(config, source_of(&mut fixed, &mut shared));
