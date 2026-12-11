@@ -9,7 +9,8 @@
 mod common;
 
 use common::{corpus, fresh_dir, pack_path, python_for_cross_language, stage};
-use prismpath_hotswap_rs::host::{CommitStep, HostError, PolicyHost};
+use prismpath_hotswap_rs::host::{CommitStep, PolicyHost};
+use prismpath_hotswap_rs::host_io::HostError;
 use serde_json::{json, Value};
 
 /// Runs the operations on a Python `PolicyHost` over `state`, prints one JSON report.

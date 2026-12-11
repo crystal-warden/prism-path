@@ -15,8 +15,10 @@ mod installs;
 
 use dist::*;
 use installs::*;
+use prismpath_hotswap_rs::host_io;
 use prismpath_hotswap_rs::dist::install::{self, SetKind};
-use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
+use prismpath_hotswap_rs::host_adapter::HostAdapter;
+use prismpath_hotswap_rs::dist::pep::{Pep, REFUSE};
 use prismpath_hotswap_rs::dist::state_record::StateRecord;
 use prismpath_hotswap_rs::dist::{ArtifactKind, Hex64};
 use serde_json::{json, Value};
@@ -391,7 +393,7 @@ fn case_333_a_set_in_force_after_a_late_failed_write_makes_its_event() {
             (event, cause) = ("install-applied", None);
         }
         // the first write of install/staged.json stages the statement, the second drops it after the record is durable
-        install::fault::fail_write("install/staged.json", 2);
+        host_io::fault::fail_write("install/staged.json", 2);
         let failed = pairs.iter().map(|(sealed, body)| enforcement_point.pep.stage(sealed, body)).any(|res| res.is_err());
         assert!(failed, "{applied} {then}");
         assert_eq!(enforcement_point.held(FALLBACK).is_some(), applied == "widening", "{applied} {then}");
@@ -424,7 +426,7 @@ fn case_335_a_record_whose_counter_write_fails_is_not_sent() {
     sent.push(enforcement_point.read(&beat).counter);
     enforcement_point.pep.drain();
 
-    install::fault::fail_write("counter.json", 1);
+    host_io::fault::fail_write("counter.json", 1);
     assert!(enforcement_point.pep.record("beat", None).is_err());
     assert!(enforcement_point.pep.drain().is_empty());
 

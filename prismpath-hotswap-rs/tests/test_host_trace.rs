@@ -9,7 +9,9 @@
 mod common;
 
 use common::{corpus, counter_clock, fresh_dir, pack_path, stage};
-use prismpath_hotswap_rs::host::{merkle_root_and_paths, verify, verify_leaf, AuditLog, CommitStep, HostError, PolicyHost};
+use prismpath_hotswap_rs::host_audit::{merkle_root_and_paths, verify, verify_leaf, AuditLog};
+use prismpath_hotswap_rs::host::{CommitStep, PolicyHost};
+use prismpath_hotswap_rs::host_io::HostError;
 use prismpath_hotswap_rs::sha256_hex;
 use prismpath_rs::durable::plain_dumps;
 use serde_json::{json, Value};

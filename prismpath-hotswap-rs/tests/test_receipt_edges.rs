@@ -203,7 +203,7 @@ fn a_damaged_floor_entry_admits_nothing() {
 
 #[test]
 fn the_rust_audit_log_writes_leaves_the_verifier_reads_the_same() {
-    use prismpath_hotswap_rs::host::AuditLog;
+    use prismpath_hotswap_rs::host_audit::AuditLog;
     use prismpath_hotswap_rs::root_statement::{AuditLogView, UNSIGNED};
     let dir = common::Scratch::new("receipt_edges");
     let path = dir.join("swaps.log");

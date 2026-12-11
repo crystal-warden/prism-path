@@ -32,7 +32,8 @@ mod dist;
 
 use dist::*;
 use prismpath_hotswap_rs::dist::envelope as env;
-use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};
+use prismpath_hotswap_rs::host_adapter::HostAdapter;
+use prismpath_hotswap_rs::dist::pep::{Pep, REFUSE};
 use prismpath_hotswap_rs::dist::state_record;
 use prismpath_hotswap_rs::dist::statement;
 use prismpath_hotswap_rs::dist::{ArtifactKind, Hex64};

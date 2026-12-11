@@ -2,7 +2,8 @@
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
 //! The fresh runtime a reset of a `host` target starts (spec-policy-distribution.md, section 9.5, C15).
 
-use crate::host::{HostError, PolicyHost};
+use crate::host::PolicyHost;
+use crate::host_io::HostError;
 
 impl PolicyHost {
     /// A new host over the same state directory, key paths, qualification, revoked list, audit file and clock,

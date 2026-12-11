@@ -21,7 +21,7 @@
 //! reads nothing more (AF6).
 
 use super::{load, Canon2Tag, LayoutFormat, RatesFormat, Refused, BAD_FORMAT, FLOOR_BROAD, TARGET_MISMATCH};
-use crate::host::{atomic_write_private_bytes, HostError};
+use crate::host_io::{atomic_write_private_bytes, HostError};
 use prismpath_rs::canon2::codec;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

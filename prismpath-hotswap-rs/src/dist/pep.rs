@@ -79,19 +79,21 @@ use super::statement::{self as statements, Statement};
 use super::trust::{read_anchor, Anchor, TrustStore};
 use super::verify::{self, Floor, InstallView, PepKind, PepView, Staged, SKEW};
 use super::{
-    load, ActiveFormat, ArtifactKind, PendingInstallFormat, Canon2Tag, CounterFormat, FloorFormat, FreshFormat, Hex64, MaybeHex64, Meta, PendingFormat,
+    load, ActiveFormat, ArtifactKind, PendingInstallFormat, Canon2Tag, CounterFormat, FloorFormat, FreshFormat, Hex64, MaybeHex64, PendingFormat,
     Refused, SettingFormat, SortedSet, StagedFormat, Stream, Target, TargetKind, AUTHORITY, BAD_FORMAT, EXPIRED, FLOOR_LOST, HELD,
-    MAX_SEQ, NOT_YET_VALID, POLICY_LAPSED, REVOKED, SEQ_REPLAY, SIDECAR_MISMATCH,
-    SIDECAR_MISSING, UNKNOWN_KEY, WIDENING_UNSIGNED, RECONCILING, ABOVE_CEILING, FLOOR_ALLOWED, FLOOR_UNABLE, INSTALL_LOST, BOUNDS_MISSING,
+    MAX_SEQ, NOT_YET_VALID, POLICY_LAPSED, REVOKED, SEQ_REPLAY,
+    UNKNOWN_KEY, WIDENING_UNSIGNED, RECONCILING, ABOVE_CEILING, FLOOR_ALLOWED, FLOOR_UNABLE, INSTALL_LOST, BOUNDS_MISSING,
     INSTALL_WIDENED, TRUST_REPLAY,
 };
 use crate::keys::FileKey;
-use crate::host::{Clock, abspath, atomic_write_private_bytes, fsync_dir, make_private_dirs, AuditLog, Fields, HostError, PolicyHost};
+use crate::keys::{find, pem_private_blocks, pkcs8_seed};
+use crate::host_audit::{AuditLog, Clock, Fields};
+use crate::host_io::{abspath, atomic_write_private_bytes, fsync_dir, make_private_dirs, HostError};
 use ed25519_dalek::SigningKey;
 use prismpath_rs::canon2::codec;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// X6: the expiry responses a deployment chooses from.
@@ -125,13 +127,13 @@ impl From<HostError> for PepError {
     }
 }
 
-impl From<crate::host::AuditWriteError> for PepError {
-    fn from(error: crate::host::AuditWriteError) -> PepError {
+impl From<crate::host_io::AuditWriteError> for PepError {
+    fn from(error: crate::host_io::AuditWriteError) -> PepError {
         PepError::Host(HostError::from(error))
     }
 }
 
-fn refused(text: impl Into<String>) -> PepError {
+pub(crate) fn refused(text: impl Into<String>) -> PepError {
     PepError::Refused(text.into())
 }
 
@@ -513,7 +515,7 @@ impl Store {
     }
 
     pub(super) fn remove(&self, name: &str) -> Result<(), HostError> {
-        match crate::host::remove_file(self.path(name)) {
+        match crate::host_io::remove_file(self.path(name)) {
             Ok(()) => fsync_dir(&self.dir),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(HostError::Io(format!("{}: {error}", self.path(name)))),
@@ -545,7 +547,7 @@ impl Store {
             let name = entry.file_name().to_string_lossy().into_owned();
             let kept = Hex64::try_from(name.as_str()).is_ok_and(|hash| keep.contains(&hash));
             if !kept {
-                removed |= crate::host::remove_file(entry.path()).is_ok();
+                removed |= crate::host_io::remove_file(entry.path()).is_ok();
             }
         }
         if removed {
@@ -557,8 +559,6 @@ impl Store {
 /// K2: the bound of the scan of a home for an authority key, and the directory of a home it never enters.
 const K2_SCAN: usize = 4096;
 const K2_SKIP: &str = "runs";
-/// The DER of a PKCS8 Ed25519 private key before its 32 byte seed (RFC 8410).
-pub(crate) const PKCS8_ED25519: [u8; 16] = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
 
 /// The public halves of the Ed25519 private keys in the file at `path`: each `PRIVATE KEY` block of a PEM file
 /// that holds one anywhere, as the Python tools write a key, or a raw 32 byte seed, as this crate's `keygen`
@@ -585,105 +585,6 @@ fn private_keys_in(path: &std::path::Path) -> Vec<[u8; 32]> {
         Vec::new()
     };
     seeds.iter().map(|seed| SigningKey::from_bytes(seed).verifying_key().to_bytes()).collect()
-}
-
-/// Where `needle` first starts in `haystack`.
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|window| window == needle)
-}
-
-/// The DER of each `PRIVATE KEY` block of a PEM text, each block read on its own, so a private key block
-/// beside a public one is still found. A `-----BEGIN` with no label line or no matching end line is passed
-/// over and the scan goes on after it, so it hides no block that follows. The header lines of RFC 1421 a
-/// block may open with, up to the blank line after them, are skipped, and whitespace in the base64 is too.
-pub(crate) fn pem_private_blocks(text: &[u8]) -> Vec<Vec<u8>> {
-    const BEGIN: &[u8] = b"-----BEGIN ";
-    const DASHES: &[u8] = b"-----";
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(start) = find(rest, BEGIN) {
-        let after = &rest[start + BEGIN.len()..];
-        let next = &rest[start + 1..]; // where the scan goes on when this is no block
-        let Some(label_end) = find(after, DASHES).filter(|end| !after[..*end].contains(&b'\n')) else {
-            rest = next;
-            continue;
-        };
-        let label = &after[..label_end];
-        let body = &after[label_end + DASHES.len()..];
-        let end_marker = [b"-----END ".as_slice(), label, DASHES].concat();
-        let Some(end) = find(body, &end_marker) else {
-            rest = next;
-            continue;
-        };
-        if label.ends_with(b"PRIVATE KEY") {
-            if let Some(der) = base64_decode(&pem_base64(&body[..end])) {
-                out.push(der);
-            }
-        }
-        rest = &body[end + end_marker.len()..];
-    }
-    out
-}
-
-/// The base64 of a PEM block's body: its RFC 1421 header lines, when its first line is one, are dropped up to
-/// and with the blank line that ends them, and every whitespace byte is dropped.
-fn pem_base64(body: &[u8]) -> Vec<u8> {
-    let lines: Vec<&[u8]> = body.split(|byte| *byte == b'\n').map(|line| line.strip_suffix(b"\r").unwrap_or(line)).collect();
-    let first = lines.iter().position(|line| !line.iter().all(u8::is_ascii_whitespace)).unwrap_or(lines.len());
-    let headed = lines.get(first).is_some_and(|line| line.contains(&b':'));
-    let from = if headed {
-        lines[first..].iter().position(|line| line.iter().all(u8::is_ascii_whitespace)).map_or(lines.len(), |blank| first + blank + 1)
-    } else {
-        first
-    };
-    lines[from.min(lines.len())..].concat().into_iter().filter(|byte| !byte.is_ascii_whitespace()).collect()
-}
-
-/// The seed of a PKCS8 Ed25519 private key (RFC 8410), version 1, or version 2 with its public key after it.
-pub(crate) fn pkcs8_seed(der: &[u8]) -> Option<[u8; 32]> {
-    let v1 = der.len() == 48 && der[..16] == PKCS8_ED25519;
-    let mut v2_head = PKCS8_ED25519;
-    v2_head[1] = 0x51;
-    v2_head[4] = 0x01;
-    let v2 = der.len() == 83 && der[..16] == v2_head && der[48..51] == [0x81, 0x21, 0x00];
-    if !(v1 || v2) {
-        return None;
-    }
-    let seed: [u8; 32] = der[16..48].try_into().ok()?;
-    if v2 && SigningKey::from_bytes(&seed).verifying_key().to_bytes()[..] != der[51..] {
-        return None;
-    }
-    Some(seed)
-}
-
-/// Standard base64 with padding, or None.
-fn base64_decode(bytes: &[u8]) -> Option<Vec<u8>> {
-    let value = |byte: u8| match byte {
-        b'A'..=b'Z' => Some(byte - b'A'),
-        b'a'..=b'z' => Some(byte - b'a' + 26),
-        b'0'..=b'9' => Some(byte - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
-    };
-    if bytes.len() % 4 != 0 {
-        return None;
-    }
-    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    for chunk in bytes.chunks(4) {
-        let pad = chunk.iter().rev().take_while(|byte| **byte == b'=').count();
-        if pad > 2 {
-            return None;
-        }
-        let mut word = 0u32;
-        for byte in &chunk[..4 - pad] {
-            word = word << 6 | u32::from(value(*byte)?);
-        }
-        word <<= 6 * pad as u32;
-        let three = [(word >> 16) as u8, (word >> 8) as u8, word as u8];
-        out.extend_from_slice(&three[..3 - pad]);
-    }
-    Some(out)
 }
 
 /// What `decide` answers: the decision made under the active release or the fallback policy, or the cause every
@@ -3451,117 +3352,4 @@ fn whole(staged: &Release) -> bool {
         .map(|(artifact, envelope)| (*artifact, envelope.body_sha256.clone()))
         .collect();
     !pairs.is_empty() && env::release_id(&pairs).is_ok_and(|release| release == staged.release)
-}
-
-/// The `host` adapter: the software tier of `PolicyHost` as a distribution target (section 3). A committed
-/// release is installed with `PolicyHost::install_verified`, the commit half `swap` also ends in, and a PEP
-/// with no release is `PolicyHost::withdraw`, so the host holds nothing and allows nothing (X3). The adapter's
-/// own check is the spiral sidecar: when the `policy.ppt` envelope's `meta.packing` declares one, the release
-/// needs a `policy.spiral` whose SHA-256 is the declared `sidecar_sha256` (C2, V11).
-///
-/// The fallback set is run the same way, in place of a withdrawn release (FB1). `layout` is the layout document the
-/// deployment built the host with (AF10), whose labels the action floor is held to; a host with none takes no
-/// action floor.
-pub struct HostAdapter {
-    pub host: PolicyHost,
-    pub layout: Option<Vec<u8>>,
-}
-
-impl HostAdapter {
-    pub fn new(host: PolicyHost) -> HostAdapter {
-        HostAdapter { host, layout: None }
-    }
-
-    /// A host built with the layout document `layout` (AF10).
-    pub fn with_layout(host: PolicyHost, layout: Vec<u8>) -> HostAdapter {
-        HostAdapter { host, layout: Some(layout) }
-    }
-}
-
-fn packing_of(release: &Release) -> Option<Hex64> {
-    match release.envelopes.get(&ArtifactKind::PolicyPpt).map(|envelope| envelope.form().artifact_form()) {
-        Some(Meta::PolicyPpt(meta)) => meta.packing.as_ref().map(|packing| packing.sidecar_sha256.clone()),
-        _ => None,
-    }
-}
-
-fn host_error(error: HostError) -> PepError {
-    PepError::Host(error)
-}
-
-impl Adapter for HostAdapter {
-    fn kind(&self) -> TargetKind {
-        TargetKind::Host
-    }
-
-    fn home(&self) -> Option<String> {
-        Some(self.host.state_dir.clone())
-    }
-
-    fn qualification(&self) -> Option<Value> {
-        Some(self.host.envelope.clone())
-    }
-
-    fn floor_layout(&self) -> Option<Vec<u8>> {
-        self.layout.clone()
-    }
-
-    fn check(&self, artifact: ArtifactKind, body: &[u8], staged: &Release) -> Option<String> {
-        let declared = packing_of(staged);
-        if artifact == ArtifactKind::PolicyPpt && declared.is_some() && !staged.held.contains_key(&ArtifactKind::PolicySpiral) {
-            return Some(SIDECAR_MISSING.to_string());
-        }
-        if artifact == ArtifactKind::PolicySpiral && declared != Some(Hex64::of(body)) {
-            return Some(SIDECAR_MISMATCH.to_string());
-        }
-        None
-    }
-
-    fn activate(&self, release: &Release) -> Result<(), PepError> {
-        let (Some(image), Some(envelope)) =
-            (release.bodies.get(&ArtifactKind::PolicyPpt), release.envelopes.get(&ArtifactKind::PolicyPpt))
-        else {
-            return Err(refused("a host release holds a policy.ppt"));
-        };
-        let sha256 = crate::sha256_hex(image);
-        let current = self.host.active_info();
-        if current["active"] == json!(sha256) && current["version"] == json!(release.seq) {
-            return Ok(()); // a restart that finds the host already there
-        }
-        let Meta::PolicyPpt(meta) = envelope.form().artifact_form() else {
-            return Err(refused("a policy.ppt envelope whose meta is not its form"));
-        };
-        let counts = crate::read_ppt_header(image).map_err(refused)?.to_value();
-        let mut distribution = json!({"stream": release.stream, "seq": release.seq, "release": release.release.as_str(),
-                                      "envelope_id": envelope.envelope_id().as_str()});
-        if let Some(spiral) = release.bodies.get(&ArtifactKind::PolicySpiral) {
-            distribution["spiral_sha256"] = json!(crate::sha256_hex(spiral));
-        }
-        let mut record = Map::new();
-        record.insert("sha256".into(), json!(sha256));
-        record.insert("version".into(), json!(release.seq));
-        record.insert("key_id".into(), Value::Null);
-        record.insert("envelope_id".into(), json!(meta.qualification.as_str()));
-        record.insert("unsigned".into(), json!(false));
-        record.insert("overlay_of".into(), meta.overlay_of.as_ref().map_or(Value::Null, |overlay| json!(overlay.as_str())));
-        record.insert("counts".into(), counts);
-        record.insert("since".into(), json!(self.host.now_iso()));
-        record.insert("ppt_path".into(), json!(abspath(&release.paths[&ArtifactKind::PolicyPpt])));
-        record.insert("distribution".into(), distribution.clone());
-        self.host.install_verified(image.clone(), record, vec![("distribution", distribution)]).map_err(host_error)?;
-        Ok(())
-    }
-
-    fn deactivate(&self, cause: &str) -> Result<(), PepError> {
-        self.host.withdraw(cause).map_err(host_error)?;
-        Ok(())
-    }
-
-    fn reset(&mut self, fallback: Option<&Release>, cause: &str, _floor: Option<&InstallSet>) -> Result<(), PepError> {
-        self.host = self.host.fresh_withdrawn(cause).map_err(host_error)?; // C15
-        if let Some(release) = fallback {
-            self.activate(release)?;
-        }
-        Ok(())
-    }
 }

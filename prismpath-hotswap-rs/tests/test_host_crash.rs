@@ -23,7 +23,8 @@
 mod common;
 
 use common::{corpus, fresh_dir, pack_path, stage};
-use prismpath_hotswap_rs::host::{CommitStep, HostError, PolicyHost};
+use prismpath_hotswap_rs::host::{CommitStep, PolicyHost};
+use prismpath_hotswap_rs::host_io::HostError;
 use serde_json::Value;
 use std::path::Path;
 
