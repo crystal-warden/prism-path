@@ -27,9 +27,9 @@ never seals or truncates a journal, never writes a prefix shortcut, and never mo
 
 Verification contract. A run or a floor log is verified before anything is exported (`verify_run`,
 `verify_floor_log`): the sealed run under pinned keys with every receipt replayed, the journal's receipts equal to
-the sealed ones, the outcome chain bound to the journal, and a floor log's chain under a seal by the pinned
-instance key. Evidence that fails exports nothing. Only an explicit unverified export skips the checks, and then
-every entry opens with the word Unverified and no policy reference says signed.
+the sealed ones, the outcome chain bound to the journal, and a floor log's chain under a seal by the pinned instance
+key with each operator answer it keeps checked again. Evidence that fails exports nothing. Only an explicit unverified
+export skips the checks, and then every entry opens with the word Unverified and no policy reference says signed.
 
 What `Enforced` means. A receipt records the information point's answer, not its effect. On a receipt of the agent's hook,
 `Enforced` means the hook answered deny and Claude Code is trusted to obey it, a stated limit no test closes;
@@ -47,7 +47,7 @@ import json
 import os
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from importlib import metadata as importlib_metadata
 from pathlib import Path
@@ -55,8 +55,8 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from prismpath.distribution import floor
 from prismpath.exports import (
-    gemara_holding_enforcement_points, gemara_journal_binding, gemara_journal_marks, gemara_refused_reported,
-    gemara_statements, gemara_witness)
+    gemara_floor_answers, gemara_holding_enforcement_points, gemara_journal_binding, gemara_journal_marks,
+    gemara_refused_reported, gemara_statements, gemara_witness)
 from prismpath.exports.gemara_information_points import (
     InformationPointAssessment, absence_message, absent_fields_read_restrictive, evidence_information_point_assessments)
 from prismpath.information import catalog
@@ -152,6 +152,8 @@ class DecisionRecord:
     # check included the authority's signature over the policy image the receipt names
     verified: bool = False
     image_attested: bool = False
+    # on an operator record, whether the export checked the answer the PEP kept (gemara_floor_answers)
+    answer_reverified: bool = False
     # how many questions a zone information point put to Context Cloud for the call, as the journal line records it; None when
     # no point that counts its questions was asked
     zone_questions: Optional[int] = None
@@ -817,27 +819,17 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
 
 
 def verify_floor_log(path: Union[str, Path], keys: Union[str, Path]) -> Dict[str, Any]:
-    """Check a floor receipt log, read only: its hash chain, and a seal signed by the instance key pinned in `keys`
-    whose count is every line of the file. Raises `UnverifiedEvidenceError` naming the first problem. An operator
-    answer a line names is not checked here. The PEP verified its signature when it applied it (`pep_staging`
-    `_apply_answer`), the line names the answer's envelope id under the seal, and the log does not hold the answer's
-    signed bytes, so the export cannot check the signature again."""
-    from prismpath.ledgers.floor_log import FloorLog
+    """Check a floor receipt log, read only (`gemara_floor_answers.check_floor_log`): its hash chain, a seal by the
+    instance key pinned in `keys` that counts every line, and each operator answer the PEP kept beside it, signed by
+    an operator key of the anchor pinned in `keys` and bound to the floor's policy, the receipt it answers and this
+    PEP. Raises `UnverifiedEvidenceError` naming the first problem. An older operator receipt reads not re-verified."""
     file_path = Path(path)
     if not file_path.is_file():
         raise GemaraExportError(f"receipt file does not exist: {file_path}")
-    instance = Path(keys) / "instance.pub"
-    if not instance.is_file():
-        raise UnverifiedEvidenceError(f"no pinned instance key at {instance}")
-    result = FloorLog(str(file_path)).verify(instance.read_bytes())
-    if result["problems"]:
-        raise UnverifiedEvidenceError(f"{file_path} does not verify: {'; '.join(result['problems'])}")
-    if result["sealed"] is None:
-        raise UnverifiedEvidenceError(f"{file_path} does not verify: it has no seal")
-    if result["sealed"] != result["receipts"]:
-        raise UnverifiedEvidenceError(
-            f"{file_path} does not verify: {result['receipts'] - result['sealed']} line(s) after the seal")
-    return result
+    try:
+        return gemara_floor_answers.check_floor_log(file_path, Path(keys))
+    except gemara_floor_answers.FloorLogRefusal as error:
+        raise UnverifiedEvidenceError(f"{file_path} does not verify: {error}") from None
 
 
 def _not_verified_hint(what: str) -> str:
@@ -1046,17 +1038,20 @@ def load_floor_log(
 ) -> List[DecisionRecord]:
     """Read a floor receipt log after verifying it (`verify_floor_log`) under the instance key pinned in `keys`. A log
     that does not verify, or a call with no keys, raises `UnverifiedEvidenceError` unless `unverified=True`, which
-    marks every record unverified."""
-    verified = False
+    marks every record unverified. An operator record says whether the export checked its kept answer again."""
+    reverified: List[bool] = []
     if not unverified:
         if keys is None:
             raise UnverifiedEvidenceError(_not_verified_hint(f"{path} cannot be verified without pinned keys"))
         try:
-            verify_floor_log(path, keys)
+            reverified = verify_floor_log(path, keys)["reverified"]
         except UnverifiedEvidenceError as error:
             raise UnverifiedEvidenceError(_not_verified_hint(str(error))) from None
-        verified = True
-    return load_receipt_jsonl(path, fallback_timestamp=fallback_timestamp, start_index=start_index, verified=verified)
+    records = load_receipt_jsonl(path, fallback_timestamp=fallback_timestamp, start_index=start_index,
+                                 verified=not unverified)
+    if reverified:                                # one per line, as each line is one record
+        records = [replace(rec, answer_reverified=checked) for rec, checked in zip(records, reverified)]
+    return records
 
 
 def record_from_dict(
@@ -1414,6 +1409,19 @@ def _policy_assessment_result(rec: DecisionRecord) -> Tuple[str, str]:
     return ("Unknown", f"Decision outcome could not be determined ({cause_desc}); reading: {reading_desc}.")
 
 
+def _operator_disposition(rec: DecisionRecord) -> Tuple[str, List[Dict[str, Any]], str]:
+    """An operator answer's disposition, each saying whether the export checked the kept answer again."""
+    checked = gemara_floor_answers.answer_sentence(rec.answer_reverified)
+    if rec.decision_kind == "allow":
+        remarks = (f"operator.answer envelope {rec.operator_answer_id or 'unnamed'} allowed escalated receipt "
+                   f"{rec.answered_receipt_sha256 or 'unnamed'}, as the floor receipt names it. {checked}")
+        return "Tolerated", [{"reference-id": "prismpath-operator-answer", "remarks": remarks}], remarks
+    if rec.decision_kind == "refuse":
+        refused = f"Operator answer {rec.operator_answer_id or 'unnamed'} refused escalated request. {checked}"
+        return "Enforced", [], refused
+    return "Undetermined", [], "Operator answer outcome is neither allow nor refuse."
+
+
 def _choose_disposition(
     rec: DecisionRecord,
     policy_result: str,
@@ -1424,16 +1432,7 @@ def _choose_disposition(
     exceptions: List[Dict[str, Any]] = []
 
     if rec.basis == "operator":
-        if rec.decision_kind == "allow":
-            remarks = (
-                f"operator.answer envelope {rec.operator_answer_id or 'unnamed'} "
-                f"allowed escalated receipt {rec.answered_receipt_sha256 or 'unnamed'}, as the floor receipt names it"
-            )
-            exceptions.append({"reference-id": "prismpath-operator-answer", "remarks": remarks})
-            return "Tolerated", exceptions, remarks
-        if rec.decision_kind == "refuse":
-            return "Enforced", [], f"Operator answer {rec.operator_answer_id or 'unnamed'} refused escalated request."
-        return "Undetermined", [], "Operator answer outcome is neither allow nor refuse."
+        return _operator_disposition(rec)
 
     if rec.decision_kind == "refuse":
         return (
@@ -1909,7 +1908,8 @@ def _exception_reference(ref_id: str) -> Dict[str, Any]:
         "prismpath-operator-answer": (
             "PrismPath Operator Answer",
             "operator.answer envelope named by a floor receipt, allowing a single escalated request. The export "
-            "reads the receipt that names it and does not check the envelope's signature",
+            "checks the answer the PEP kept beside the floor log again, and an answer of a log written before the PEP "
+            "kept answers says it was not re-verified",
         ),
         "prismpath-action-floor": (
             "PrismPath Installed Action Floor",
