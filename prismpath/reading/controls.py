@@ -351,7 +351,7 @@ def _discover_tool_configs(workspace: Path, existing: Dict[str, str], found: Fou
             bind(parent_path)
             continue
         try:
-            sub_existing = {classifier.fold(n): n for n in os.listdir(parent_path)}
+            sub_existing = {classifier.fold(n): n for n in sorted(os.listdir(parent_path), key=os.fsencode)}
         except OSError:
             continue
         for child in children:
@@ -367,7 +367,7 @@ def _discover_tool_configs(workspace: Path, existing: Dict[str, str], found: Fou
         if venv_path.is_symlink() or not venv_path.is_dir():
             continue
         try:
-            venv_entries = {classifier.fold(n): n for n in os.listdir(venv_path)}
+            venv_entries = {classifier.fold(n): n for n in sorted(os.listdir(venv_path), key=os.fsencode)}
         except OSError:
             continue
         if "pyvenv.cfg" in venv_entries:
@@ -389,7 +389,7 @@ def discover(workspace: Path, extra: Sequence[str] = ()) -> Found:
         if held is not None:
             found.binds.append(held)
 
-    existing = {classifier.fold(n): n for n in os.listdir(workspace)}
+    existing = {classifier.fold(n): n for n in sorted(os.listdir(workspace), key=os.fsencode)}
     for name in (".claude", ".mcp.json") + ROOT_CONTROL_NAMES:
         if classifier.fold(name) not in existing:
             path = workspace / name

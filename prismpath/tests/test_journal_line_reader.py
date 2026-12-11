@@ -217,8 +217,10 @@ def _is_docstring_or_message(tree, constant):
 def test_no_module_but_the_known_readers_opens_the_journal_file():
     # distribution/export_parser.py only names the file in a help string and opens nothing, and exports/gemara_audit.py names it
     # in the description of the file the AuditLog cites by digest, which it hashes and never parses
+    # portable/gen_run_store_fixtures.py and portable/gen_hook_io_fixtures.py write or copy a journal's raw bytes into a
+    # frozen corpus for the Rust port to replay, and decide nothing on them
     allowed = {"ledgers/run_store.py", "exports/gemara.py", "agent/rules.py", "distribution/export_parser.py",
-               "exports/gemara_audit.py"}
+               "exports/gemara_audit.py", "portable/gen_run_store_fixtures.py", "portable/gen_hook_io_fixtures.py"}
     assert _modules_naming_the_journal_file() <= allowed, (
         "a module that opens journal.jsonl reads its lines through prismpath.ledgers.journal_reader")
 

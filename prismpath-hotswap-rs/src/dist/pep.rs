@@ -588,7 +588,7 @@ impl Store {
 const K2_SCAN: usize = 4096;
 const K2_SKIP: &str = "runs";
 /// The DER of a PKCS8 Ed25519 private key before its 32 byte seed (RFC 8410).
-const PKCS8_ED25519: [u8; 16] = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
+pub(crate) const PKCS8_ED25519: [u8; 16] = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
 
 /// The public halves of the Ed25519 private keys in the file at `path`: each `PRIVATE KEY` block of a PEM file
 /// that holds one anywhere, as the Python tools write a key, or a raw 32 byte seed, as this crate's `keygen`
@@ -626,7 +626,7 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// beside a public one is still found. A `-----BEGIN` with no label line or no matching end line is passed
 /// over and the scan goes on after it, so it hides no block that follows. The header lines of RFC 1421 a
 /// block may open with, up to the blank line after them, are skipped, and whitespace in the base64 is too.
-fn pem_private_blocks(text: &[u8]) -> Vec<Vec<u8>> {
+pub(crate) fn pem_private_blocks(text: &[u8]) -> Vec<Vec<u8>> {
     const BEGIN: &[u8] = b"-----BEGIN ";
     const DASHES: &[u8] = b"-----";
     let mut out = Vec::new();
@@ -670,7 +670,7 @@ fn pem_base64(body: &[u8]) -> Vec<u8> {
 }
 
 /// The seed of a PKCS8 Ed25519 private key (RFC 8410), version 1, or version 2 with its public key after it.
-fn pkcs8_seed(der: &[u8]) -> Option<[u8; 32]> {
+pub(crate) fn pkcs8_seed(der: &[u8]) -> Option<[u8; 32]> {
     let v1 = der.len() == 48 && der[..16] == PKCS8_ED25519;
     let mut v2_head = PKCS8_ED25519;
     v2_head[1] = 0x51;

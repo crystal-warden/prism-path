@@ -19,6 +19,7 @@ pub mod field_definitions;
 pub mod level_m;
 pub mod parser;
 pub mod reach;
+pub mod reading;
 pub mod value;
 
 #[cfg(feature = "durable")]
@@ -35,6 +36,9 @@ pub mod compose;
 
 #[cfg(feature = "durable")]
 pub mod crypto_agility;
+
+#[cfg(feature = "guard")]
+pub mod guard;
 
 pub use condition::{
     check_predicate, error_expr, event_name, is_catchall, is_deterministic, is_error, is_event,

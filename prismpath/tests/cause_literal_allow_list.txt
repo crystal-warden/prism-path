@@ -81,25 +81,29 @@ prismpath-ebpf/net_dist.py | name | dist:derived-mismatch | the eBPF tooling nam
 prismpath-ebpf/net_from_policy.py | name | flow:sha256-not-signed | an audit reason the owner chose to rename out of the cause pattern, kept because test_net_from_policy compares it byte for byte
 prismpath-ebpf/net_from_policy.py | name | image:not-the-source | an audit reason the owner chose to rename out of the cause pattern, kept because test_net_from_policy compares it byte for byte
 prismpath-ebpf/net_swap.py | name | envelope:missing | the eBPF tooling names the cause its refusal reports, outside the generated header
-prismpath-hotswap-rs/examples/core_evidence.rs | name | image:field-index-oob | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | image:unknown-op | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | image:unknown-type | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:absence-untested | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:definition | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:engine-counter | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:kind-mismatch | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:none | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:not-canonical | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:not-level-m | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:rounding | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:shape | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:threshold | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | policy:unreadable | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | reading:not-canonical | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | reading:not-object | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | reading:unreadable | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | route:contract-violation | a differential harness leg that spells the cause it compares against the other implementations
-prismpath-hotswap-rs/examples/core_evidence.rs | name | route:no-matching-edge | a differential harness leg that spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/core_policy.rs | name | image:field-index-oob | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/core_policy.rs | name | image:unknown-op | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/core_policy.rs | name | image:unknown-type | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/core_policy.rs | name | policy:absence-untested | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/core_policy.rs | name | policy:definition | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/core_policy.rs | name | policy:engine-counter | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/core_policy.rs | name | policy:kind-mismatch | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/core_policy.rs | name | policy:none | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/core_policy.rs | name | policy:not-canonical | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/core_policy.rs | name | policy:not-level-m | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/core_policy.rs | name | policy:rounding | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/core_policy.rs | name | policy:shape | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/core_policy.rs | name | policy:threshold | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/core_policy.rs | name | policy:unreadable | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/decision.rs | name | reading:not-canonical | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/decision.rs | name | reading:not-object | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/decision.rs | name | reading:unreadable | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/decision.rs | name | route:contract-violation | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/decision.rs | name | route:no-matching-edge | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/policy.rs | name | policy:out-of-domain | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath-hotswap-rs/src/core_image/policy.rs | name | policy:unreadable | the core image library, moved from the differential harness example, spells the cause it compares against the other implementations
+prismpath/portable/gen_run_store_fixtures.py | name | route:contract-violation | a corpus generator that spells the cause it records for the Rust replay
+prismpath/portable/gen_run_store_fixtures.py | name | route:no-matching-edge | a corpus generator that spells the cause it records for the Rust replay
 prismpath-hotswap-rs/src/dist/floor.rs | name | route:no-matching-edge | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:above-ceiling | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
 prismpath-hotswap-rs/src/dist/mod.rs | name | dist:bad-format | the Rust enforcement point spells the cause it refuses with, and moves to the generated constant when its sites are converted
@@ -200,6 +204,7 @@ prismpath/agent/mcp_proxy.py | name | dist:floor-rate | the module that raises t
 prismpath/agent/rules.py | name | route:contract-violation | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/agent/rules.py | name | route:no-matching-edge | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/agent/sandbox_hook.py | name | agent:sandbox-unavailable | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath-hotswap-rs/src/sandbox/hook.rs | name | agent:sandbox-unavailable | the Rust port of sandbox_hook names the refusal where it is raised, as the Python module does
 prismpath/canon.py | name | document:not-canonical | the module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/adapters/host.py | name | spiral:sidecar-hash-mismatch | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/adapters/host.py | name | spiral:sidecar-missing | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted

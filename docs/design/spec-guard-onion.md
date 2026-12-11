@@ -36,7 +36,9 @@ This guard therefore ships as an **optional** layer: the Python reference (`guar
 `guard.ts`, the latter genuinely warranted (a learning app for possibly vulnerable users on a weak local
 model). It is deliberately **not** embedded in the portable Rust/Go/JS kernels: a conformant kernel is
 *not* a content guarded one, and each kernel's `CONFORMANCE.md` says so. Compose a guard at the worker
-boundary if your deployment wants one; otherwise content safety rests with the model.
+boundary if your deployment wants one; otherwise content safety rests with the model. The Rust
+implementation (`prismpath-rs/src/guard`, behind the `guard` feature) is a module of its own beside the
+kernel and not part of it, held to the same frozen corpora as the Python and TypeScript guards.
 
 ## 2. The two author model
 

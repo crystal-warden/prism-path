@@ -47,12 +47,12 @@ integral floats must serialize as integers or the spawn fixture fails on notatio
 ## Scope boundary
 
 Kernel conformance ≠ the guard. `safety.json` in the corpus dir belongs to the P0 **guard**
-(`guard.py` / Journeyman's `guard.ts`); an **optional** content floor, not a kernel feature. By design
-this crate implements **no content guard**: content safety is delegated to the model or an opt-in
-guardrail, while PrismPath owns provable routing and (where it runs code) governed execution (the
-code-node sandbox). Do not let "the Rust kernel is conformant" drift
-into a claim about content safety; a conformant kernel is not a content-guarded one. See
-`docs/design/spec-guard-onion.md` §1.5.
+(`guard.py` / Journeyman's `guard.ts`), an **optional** content floor and not a kernel feature. This crate
+carries a port of that guard in `src/guard`, behind the `guard` cargo feature (on by default, and a kernel
+build drops it with `default-features = false`). It is held to Python by `safety.json` and `guard.json`
+in `tests/test_guard_conformance.rs`. The kernel verdict above does not depend on it. Do not let "the Rust
+kernel is conformant" drift into a claim about content safety. A conformant kernel is not a content guarded
+one. See `docs/design/spec-guard-onion.md` §1.5.
 
 ---
 
@@ -139,3 +139,14 @@ are the real engine and should be attempted only once 1 to 3 are green.
 `evaluate_condition` collapses errors with `unwrap_or(false)`; correct at run time (a rejected edge is
 non-matching, never a crash) but it hides the distinction the corpus checks. No evaluator logic was
 changed; the crate's behaviour is reported as-is.
+
+## The guard onion (feature `guard`)
+
+The guard is not part of the portable kernel. `src/guard` is a second implementation of `prismpath/safety/guard.py`,
+`guard_semantic.py` and `guard_ledger.py`, a module of its own behind the `guard` feature, held to the frozen corpora:
+`safety.json` (the floor's verdict, rule, policy and citation on every case), and `guard.json` (the folding and its hash,
+the leftmost match of 274 policy pattern cases, what parsing a document yields and refuses, the benign and bypass corpora
+under the shipped floor, the semantic layer under a scripted embedder, and the bytes and Merkle root of the verdict
+ledger). `tests/test_guard_safety.rs`, `tests/test_guard_conformance.rs` and `tests/test_guard_pattern.rs` replay them,
+and `prismpath/tests/test_guard_rust_parity.py` has each runtime read the ledger the other wrote. Where Rust answers
+differently on purpose, DIVERGENCES.md says so.

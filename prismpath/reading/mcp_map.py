@@ -47,7 +47,7 @@ from . import classifier
 RESOURCE_METHODS = ("resources/read", "resources/subscribe", "resources/unsubscribe")
 
 # filesystem tool name -> (classifier tool, required keys, optional keys)
-_FS: Dict[str, Tuple[str, Tuple[str, ...], Tuple[str, ...]]] = {
+FILESYSTEM_TOOLS: Dict[str, Tuple[str, Tuple[str, ...], Tuple[str, ...]]] = {
     "read_text_file": ("read_file", ("path",), ("head", "tail")),
     "read_media_file": ("read_file", ("path",), ()),
     "get_file_info": ("read_file", ("path",), ()),
@@ -103,9 +103,9 @@ def _call(params: Any, server_cwd: str) -> Dict[str, Any]:
         if name == "run_command" and "literal" in arguments:
             return _unknown()       # only the hook knows which words a shell left unexpanded, so a server may not say so
         return {"tool": name, "args": dict(arguments)}
-    if name not in _FS:
+    if name not in FILESYSTEM_TOOLS:
         return _unknown()
-    tool, required, optional = _FS[name]
+    tool, required, optional = FILESYSTEM_TOOLS[name]
     keys = set(arguments)
     if not set(required) <= keys or not keys <= set(required) | set(optional):
         return _unknown()

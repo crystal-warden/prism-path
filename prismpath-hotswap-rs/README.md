@@ -27,6 +27,18 @@ is generated from the Python host, `tests/test_host_trace.rs` replays it byte fo
 has each runtime open the other's state directory.
 The receipt verifiers described next sit beside the host.
 
+## The OS sandbox bindings (Linux only)
+
+`src/sandbox` ports the per call sandbox: the Landlock backend with its seccomp filter (`landlock.rs`, `landlock_run.rs`,
+`seccomp.rs`), the bubblewrap line builder and runner (`bwrap.rs`), the sandbox runner program (`exec.rs`), the profile
+(`profile.rs`) and the rewrite the Claude Code hook makes of an allowed Bash call (`hook.rs`). It uses `libc` and no
+other new dependency. `tests/fixtures/sandbox.json` freezes the pure data (the seccomp program, the Landlock rules for a
+tree, every bubblewrap line, the rewritten commands), and `tests/test_sandbox_cross_language.rs` runs the same commands
+over the same trees under the Python runner and the Rust one and compares the disk, the output and the exit status. It
+needs Landlock for its Landlock legs (`PRISMPATH_REQUIRE_LANDLOCK=1` makes a missing one a failure) and skips the
+bubblewrap legs where the host forbids user namespaces. The control path lists, the zone hold and the profile compiler
+are not here, so a caller passes the control paths it found.
+
 ## Verifying receipts the Python engine produced
 
 Release 0.1.2 signs: a deployment's instance key signs a chained root statement over each audit log,
@@ -109,6 +121,15 @@ write an audit log or a statements file, check an OpenTimestamps or RFC 3161 anc
 a root was signed (the statement's `time_us` is the signer's clock). The writers in other ports
 (telemetry epochs, eBPF receipt sealing, the mesh firmware, the Rust, Go and JavaScript kernels) do
 not yet produce root statements; see the changelog.
+
+## Core images
+
+`src/core_image/` is the Rust side of `prismpath.kernel` for a signed `prismpath.core/1` policy image and of
+`prismpath.ledgers.core_evidence`. `core_image::Policy::new(image, domain)` loads an image under the reading domain of
+a target kind (`core_image::ReadingDomain`, the kind supplies its own) and `decide` gives each reading's decision, as
+`prismpath.kernel.decision.Policy` does. `core_image::domain` is the walk over a policy's reading domain by classes of
+values, and `core_image::evidence` produces and verifies a run of decisions as signed evidence. `tests/test_core_image.rs`
+holds the library to the Python reference by `core_image.json`.
 
 ## Policy distribution
 
