@@ -346,8 +346,8 @@ fn case_241_a_rollback_a_lapse_and_a_start_reconcile_and_report_what_they_owed()
 }
 
 /// case_242: C8. A commit for the staged release and a rollback are each answered `refused` with dist:reconciling,
-/// nothing changes and the staged release stays staged. A commit with a delay is refused before any state, since
-/// this crate does not build the frame binding (B8, DIVERGENCES.md).
+/// nothing changes and the staged release stays staged. A commit with a delay is refused the same way and sets
+/// nothing due (B8).
 #[test]
 fn case_242_a_reconciling_pep_refuses_a_commit_and_a_rollback_and_keeps_the_staged_release() {
     let mut rig = Rig::new("242");
@@ -364,7 +364,9 @@ fn case_242_a_reconciling_pep_refuses_a_commit_and_a_rollback_and_keeps_the_stag
         assert_eq!((record.event, record.cause.as_deref(), record.state), ("refused", Some("dist:reconciling"), "reconciling"));
         assert_eq!((record.active_seq, record.staged, record.staged_seq), (2, true, 3));
     }
-    assert!(rig.pep.commit(STREAM, 3, &h(&newer()), 500).is_err());
+    let delayed = read(&rig.pep.commit(STREAM, 3, &h(&newer()), 500).unwrap());
+    assert_eq!((delayed.event, delayed.cause.as_deref()), ("refused", Some("dist:reconciling")));
+    assert!(!rig.pep.has_due());
     assert_eq!(rig.pep.staged().unwrap().seq, 3);
     assert_eq!((rig.pep.active().unwrap().seq, rig.pep.floor().seq), (2, 2));
     assert_eq!(rig.switches.tries(), tries, "no call but a tick tries the runtime");

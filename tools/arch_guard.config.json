@@ -552,6 +552,7 @@
       "portable/gen_verify_proofs_fixtures.py",
       "portable/gen_widening_fixtures.py",
       "portable/reconcile_corpus.py",
+      "portable/delay_corpus.py",
       "safety/__init__.py",
       "safety/benign_corpus.py",
       "safety/bypass_corpus.py",

@@ -2285,6 +2285,7 @@ the bound pair the owner decided the same day (IS16).
 | 363 | The same with `test_roots` broken by a production import of a test module | `unknown`, exactly the answer without a contract, with the statement named broken on the journal line | AF1 | P |
 | 366 | A held statement whose binding digest no longer matches the disk (a test file changed and not indexed again) | the agnostic answer, the statement named `unbound` and handed to no question | AF1 | P |
 | 367 | A contract naming a statement this Context Cloud does not know | the agnostic answer, the statement named `unchecked` and handed to no question | AF1 | P |
+| 370 | A `host` PEP is sent a commit with a delay of 120 milliseconds, asked 119 milliseconds later and again at 120, and asked by another entry point after the time has come. Another is sent a delayed commit whose release expires inside the delay, and a delayed commit for a release that is not staged | not active at 119 and active at 120, and active after the next entry point. The expired release is dropped and a commit for it is `dist:not-staged`, and the one that is not staged is `dist:not-staged` at once | B8, C3 | P R |
 
 Cases 346 to 351 are what reaching a zone means (AF1). Cases 326 to 341 are the state integrity of section 21.8, and each
 stays on the open list until every implementation its row names has its tests. The trace test keeps them on an open cases list that only shrinks, and a case leaves it when every implementation its row names has tests for it.

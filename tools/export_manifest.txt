@@ -1304,3 +1304,5 @@ prismpath-hotswap-rs/tests/test_floor_trail_cross_language.rs
 prismpath/portable/conformance/floor_trail.json
 prismpath/portable/gen_floor_trail_fixtures.py
 prismpath/tests/test_floor_trail_corpus.py
+prismpath-hotswap-rs/src/dist/delay.rs
+prismpath/portable/delay_corpus.py

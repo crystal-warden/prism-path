@@ -65,6 +65,8 @@
 //!
 //! A home holding the private half of a trusted authority key is refused at start (K2).
 
+#[path = "delay.rs"]
+pub mod delay;
 #[path = "reconcile.rs"]
 pub mod reconcile;
 
@@ -79,7 +81,7 @@ use super::verify::{self, Floor, InstallView, PepKind, PepView, Staged, SKEW};
 use super::{
     load, ActiveFormat, ArtifactKind, PendingInstallFormat, Canon2Tag, CounterFormat, FloorFormat, FreshFormat, Hex64, MaybeHex64, Meta, PendingFormat,
     Refused, SettingFormat, SortedSet, StagedFormat, Stream, Target, TargetKind, AUTHORITY, BAD_FORMAT, EXPIRED, FLOOR_LOST, HELD,
-    INCOMPLETE, MAX_SEQ, NOT_STAGED, NOT_YET_VALID, POLICY_LAPSED, REVOKED, SEQ_REPLAY, SIDECAR_MISMATCH,
+    MAX_SEQ, NOT_YET_VALID, POLICY_LAPSED, REVOKED, SEQ_REPLAY, SIDECAR_MISMATCH,
     SIDECAR_MISSING, UNKNOWN_KEY, WIDENING_UNSIGNED, RECONCILING, ABOVE_CEILING, FLOOR_ALLOWED, FLOOR_UNABLE, INSTALL_LOST, BOUNDS_MISSING,
     INSTALL_WIDENED, TRUST_REPLAY,
 };
@@ -767,6 +769,9 @@ pub struct Pep<A: Adapter> {
     pending: Option<PendingDoc>,
     /// Section 9.5 while it lasts.
     pub(super) reconciling: Option<Reconciling>,
+    /// B8: the PEP's own monotonic clock in seconds, and the commit with a delay that has not fallen due.
+    monotonic: delay::Monotonic,
+    due: Option<delay::Due>,
     /// C10: the runtime step of a switch between two releases with the same bodies failed. The PEP stays
     /// active and each tick tries the step again.
     retry_runtime: bool,
@@ -922,6 +927,8 @@ impl<A: Adapter> Pep<A> {
             pending: None,
             reconciling: None,
             retry_runtime: false,
+            monotonic: delay::system_monotonic(),
+            due: None,
             lapse_audited: None,
             installed,
             exposed,
@@ -2392,69 +2399,6 @@ impl<A: Adapter> Pep<A> {
         None
     }
 
-    /// Make the staged release named by `stream`, `seq` and `policy_sha256` active (C1 to C5). A delay in
-    /// milliseconds (B8) belongs to the frame binding, which this crate does not build, so any delay but 0 is
-    /// refused and nothing changes. A reconciling PEP answers `refused` with `dist:reconciling` and keeps the
-    /// staged release (C8).
-    pub fn commit(&mut self, stream: &str, seq: i64, policy_sha256: &Hex64, delay_ms: u16) -> Result<Vec<u8>, PepError> {
-        if delay_ms != 0 {
-            return Err(refused(format!(
-                "a commit delay of {delay_ms} ms (B8) is the frame binding's, which this crate does not build; commit with no delay"
-            )));
-        }
-        self.check_active()?;
-        if self.locked {
-            return self.refuse(FLOOR_LOST, Vec::new());
-        }
-        if self.reconciling.is_some() {
-            return self.refuse(RECONCILING, vec![("seq", json!(seq))]);
-        }
-        if let Some(cause) = self.bounds_refusal() {
-            return self.refuse(cause, vec![("seq", json!(seq))]); // IS3, IS10: a lost bound never fails open
-        }
-        if !self.trust.is_readable() {
-            return self.refuse(UNKNOWN_KEY, Vec::new()); // K1: decides nothing, commits nothing
-        }
-        let Some(staged) = self.staged.clone().filter(|staged| staged.names(stream, seq, policy_sha256)) else {
-            return self.make_record("refused", Some(NOT_STAGED)); // C1: nothing changes
-        };
-        if !self.target.needs.iter().all(|artifact| staged.held.contains_key(artifact)) {
-            return self.refuse(INCOMPLETE, vec![("seq", json!(seq))]); // C2
-        }
-        for (artifact, body) in &staged.bodies {
-            if let Some(cause) = self.adapter.check(*artifact, body, &staged) {
-                return self.refuse(&cause, vec![("seq", json!(seq))]);
-            }
-        }
-        if !whole(&staged) {
-            return self.refuse(INCOMPLETE, vec![("seq", json!(seq))]); // C2, E10: an artifact of the release is not staged
-        }
-        let mut cause = self.still_valid(&staged, true); // C3
-        if cause.is_none() && !self.inside_ceiling(&staged) {
-            let body_hash = staged.bodies.get(&ArtifactKind::PolicyPpt).map(|bytes| Hex64::of(bytes));
-            let stopped = json!({"kind": "release", "seq": staged.seq, "policy_sha256": staged.policy_sha256.as_str(), "release": staged.release.as_str()});
-            self.audit_ceiling_triggered("commit", stopped, body_hash.as_ref())?;
-            cause = Some(ABOVE_CEILING.to_string()); // CL2: the ceiling may have changed since staging
-        }
-        if let Some(cause) = cause {
-            self.drop_staged()?;
-            return self.refuse(&cause, vec![("seq", json!(seq))]);
-        }
-        // C3: V12 again against what is active now, since a lapse, a rollback or another commit may have changed it.
-        // A refused release stays staged.
-        let statements = (
-            staged.bodies.get(&ArtifactKind::TrustWidening).map(Vec::as_slice),
-            staged.bodies.get(&ArtifactKind::TrustChange).map(Vec::as_slice),
-        );
-        if let Some(cause) = self.widening(staged.widens, &staged.replaces, &staged.bodies, statements, true) {
-            return self.refuse(cause, vec![("seq", json!(seq))]);
-        }
-        let floor = Floor { seq: staged.seq, ids: staged.envelope_ids() };
-        let previous = self.active.clone();
-        self.installed.mark(false, true, None)?; // L2: before the commit, in the anchor part
-        self.flip("commit", staged, previous, floor)
-    }
-
     /// CL2: the release's table is on the held ceiling's list.
     fn inside_ceiling(&self, release: &Release) -> bool {
         install::table_inside(self.installed.held(SetKind::Ceiling), release.bodies.get(&ArtifactKind::PolicyPpt).map(Vec::as_slice))
@@ -2728,6 +2672,7 @@ impl<A: Adapter> Pep<A> {
     /// held (X7). The state record of a transition, None when nothing changed. A tick is one of the two calls
     /// that try the runtime again (C9), and the one that tries again the failed step of a renewal (C10).
     pub fn tick(&mut self) -> Result<Option<Vec<u8>>, PepError> {
+        self.fall_due()?;
         if self.reconciling.is_some() {
             return self.try_runtime();
         }
@@ -2746,6 +2691,7 @@ impl<A: Adapter> Pep<A> {
     /// with `dist:revoked` (R5), one above the held ceiling with `dist:above-ceiling` (CL3), and an expired one, or one whose freshness ran out (H16), lapses or is held (X1,
     /// X7). A reconciling PEP runs the tests of C10 instead, which try no runtime.
     fn check_active(&mut self) -> Result<Option<Vec<u8>>, PepError> {
+        self.fall_due()?;
         if self.reconciling.is_some() {
             self.run_tests(true)?;
             return self.end_if_switched();
@@ -3413,6 +3359,7 @@ impl<A: Adapter> Pep<A> {
         // the runtime runs nothing from here, so the PEP holds nothing either, even when a write below fails (X3)
         self.reconciling = None;
         self.retry_runtime = false;
+        self.due = None; // B8: a delayed commit of the held release is not the new one's
         self.held = false;
         self.active = None;
         self.previous = None;
