@@ -1433,6 +1433,7 @@ prismpath-hotswap-rs/tests/test_pyast_validate.rs
 prismpath/portable/gen_identifier_chars_rs.py
 prismpath/tests/pyast_fuzz_probe.py
 prismpath/tests/test_rust_generated_tables.py
+prismpath/tests/test_parse_evidence.py
 prismpath/portable/conformance/edit_reader.json
 prismpath/portable/gen_edit_reader_fixtures.py
 prismpath/portable/gen_python_names_rs.py
