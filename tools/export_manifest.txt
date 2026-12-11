@@ -322,6 +322,7 @@ prismpath/agent/claude_code.py
 prismpath/agent/commands.py
 prismpath/reading/control_list.py
 prismpath/reading/controls.py
+prismpath/reading/control_walk.py
 prismpath/agent/decide.py
 prismpath/agent/decider.py
 prismpath/agent/dist_kind.py
@@ -1009,6 +1010,7 @@ prismpath/tests/test_contract.py
 prismpath/tests/test_contract_corpus.py
 prismpath/tests/test_control_dirs_rename.py
 prismpath/tests/test_control_lists.py
+prismpath/tests/test_control_walk_bound.py
 prismpath/tests/test_core_image_corpus.py
 prismpath/tests/test_crypto_agility.py
 prismpath/tests/test_crypto_host.py

@@ -83,7 +83,9 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from prismpath.ports.information import InformationPoint
-from prismpath.reading.argv_reading import command_class, expansion_hazard, git_control_target, lands_on_control_parent
+from prismpath.reading import control_walk
+from prismpath.reading.argv_reading import (
+    command_class, expansion_hazard, git_control_target, lands_on_control_parent, path_like_args)
 
 CLASSIFIER_VERSION = 3
 MOUNT = "/workspace"          # where the sandbox mounts the workspace, and the path the model is told
@@ -762,10 +764,10 @@ def _control_tests(workspace: Path, programs: List[str], extra: Tuple[str, ...] 
     return control, holder
 
 
-def _control_inodes(config: Config, programs: List[str]) -> set:
+def _control_inodes(config: Config, programs: List[str]) -> Optional[set]:
     """(device, inode) of every control file that exists: the fixed ones, what is below the control trees, git
     control files under linked worktrees and submodules, the PrismPath home, the hook's own code paths, and the
-    CONTROL_NAMES files."""
+    CONTROL_NAMES files. None when the walk below the control trees passed WALK_LIMIT."""
     fixed_extra = zone_control_paths(config) + home_control_paths(config)
     hook_paths = hook_code_control_paths(config)
     files: List[str] = [str(config.workspace / name) for name in CONTROL_FILES] + list(programs)
@@ -790,9 +792,10 @@ def _control_inodes(config: Config, programs: List[str]) -> set:
             trees.append(hit)
         else:
             files.append(hit)
-    for tree in trees:
-        for here, _dirs, names in os.walk(tree):
-            files.extend(os.path.join(here, name) for name in names)
+    below = control_walk.tree_files(trees, config.workspace, WALK_LIMIT)
+    if below is None:
+        return None
+    files.extend(below)
     for venv_dir in (".venv", "venv"):
         for name in ("pyvenv.cfg", "pip.conf", "pip.ini"):
             files.append(str(config.workspace / venv_dir / name))
@@ -825,8 +828,11 @@ def _control_facts(resolved: str, normal: str, config: Config) -> Tuple[bool, bo
     if _stat.S_ISDIR(st.st_mode):
         if not is_holder and _under(resolved, config.workspace) and walk_names(resolved):
             is_holder = True
-    elif not is_control and st.st_nlink > 1 and (st.st_dev, st.st_ino) in _control_inodes(config, programs):
-        is_control = True
+    elif not is_control and st.st_nlink > 1:
+        inodes = _control_inodes(config, programs)
+        # a walk that ran out of budget cannot rule the link out
+        if inodes is None or (st.st_dev, st.st_ino) in inodes:
+            is_control = True
     return is_control, is_holder
 
 
@@ -842,23 +848,6 @@ def _merge_paths(reading: Dict[str, Any], facts: List[PathFacts]) -> None:
         reading["path_traversal"] |= fact.traversal
         reading["path_symlink"] |= fact.symlink
         reading["path_control"] |= fact.control
-
-
-def _path_like_args(args: List[str]) -> List[str]:
-    """The arguments of a command that may name a path: every non option word, and the value of an
-    `--option=value` that holds a slash."""
-    out, after_dashes = [], False
-    for arg in args:
-        if after_dashes:
-            out.append(arg)
-        elif arg == "--":
-            after_dashes = True
-        elif arg.startswith("-"):
-            if "=" in arg and "/" in arg.split("=", 1)[1]:
-                out.append(arg.split("=", 1)[1])
-        else:
-            out.append(arg)
-    return out
 
 
 # ----------------------------------------------------------------- commands
@@ -963,7 +952,7 @@ def git_facts(subcommand: Any, args: Any, config: Config) -> Tuple[str, str, Lis
         return ("local_read" if all(arg in ("-v", "--verbose") for arg in args) else "unknown"), "none", []
     if subcommand == "reset":
         return ("mutating" if "--hard" in args else "local_write"), "none", []
-    paths = [path_facts(arg, config) for arg in _path_like_args(args)] if subcommand in GIT_PATH_ARGS else []
+    paths = [path_facts(arg, config) for arg in path_like_args(args)] if subcommand in GIT_PATH_ARGS else []
     if subcommand in GIT_LOCAL_READ:
         return "local_read", "none", paths
     if subcommand in ("tag", "branch") and git_listing(subcommand, args):
@@ -1004,7 +993,7 @@ def _program(first: str) -> Optional[str]:
 
 
 def _git_destroy(subcommand: Any, args: List[str]) -> List[str]:
-    return _path_like_args(args) if subcommand in ("rm", "clean") else []
+    return path_like_args(args) if subcommand in ("rm", "clean") else []
 
 
 def destroy_paths(call: Any, reading: Dict[str, Any]) -> List[str]:
@@ -1029,11 +1018,11 @@ def destroy_paths(call: Any, reading: Dict[str, Any]) -> List[str]:
     base = _program(argv[0])
     rest = argv[1:]
     if base in ("rm", "rmdir"):
-        return _path_like_args(rest)
+        return path_like_args(rest)
     if base == "mv":
-        return _path_like_args(rest)[:-1]
+        return path_like_args(rest)[:-1]
     if base == "find" and "-delete" in rest:
-        return _path_like_args(rest)
+        return path_like_args(rest)
     if base == "git":
         return _git_destroy(rest[0] if rest else None, rest[1:])
     return []
@@ -1088,7 +1077,7 @@ def zone_contract(call: Any, reading: Dict[str, Any], config: Config) -> str:
     if tool in ("write_file", "delete_path"):
         raws = [args.get("path", ".")]
     elif tool == "run_command" and reading["command_class"] == "mutating":
-        raws = _path_like_args(args["argv"][1:])
+        raws = path_like_args(args["argv"][1:])
     else:
         return "none"
     answers = [zone_contract_fact(raw, config) for raw in raws if path_ok(raw)]
@@ -1131,7 +1120,7 @@ def zone_reach(call: Any, reading: Dict[str, Any], config: Config) -> str:
     if tool in ("write_file", "delete_path"):
         raws = [args.get("path", ".")]
     elif tool == "run_command" and reading["command_class"] == "mutating":
-        raws = _path_like_args(args["argv"][1:])
+        raws = path_like_args(args["argv"][1:])
     else:
         return "none"
     queried = [raw for raw in raws if path_ok(raw)]
@@ -1261,9 +1250,10 @@ def zone_evidence_details(call: Any, reading: Dict[str, Any], config: Config) ->
     if tool in ("write_file", "delete_path"):
         raws = [args.get("path", ".")]
     elif tool == "run_command" and reading.get("command_class") == "mutating":
-        if not isinstance(args.get("argv"), list):
+        words = control_walk.argv_words(args)
+        if words is None:
             return unknown, ()      # a reading the hazard scan made of a command the classifier could not split
-        raws = _path_like_args(args["argv"][1:])
+        raws = path_like_args(words[1:])
     else:
         return {"zone_reach": "none", "zone_contract": "none", "cc_certainty": "none", "cc_engine_agreement": 0,
                 "cc_engine_disagreement": 0}, ()
@@ -1284,6 +1274,8 @@ def zone_evidence_details(call: Any, reading: Dict[str, Any], config: Config) ->
         except Exception:   # noqa: BLE001 - an information point that fails says nothing
             return unknown, clean_engine_disagreements(raw_details)
         contract = readings.get("zone_contract", "none")
+        if control_walk.reported_as_number(evidence.stats):
+            return unknown, clean_engine_disagreements(raw_details)
         if isinstance(evidence.stats, dict) and evidence.stats.get("engine_disagreements"):
             raw_details.extend(evidence.stats["engine_disagreements"])
         if contract not in ZONE_CONTRACT:
@@ -1333,7 +1325,10 @@ def zone_of(call: Any, reading: Dict[str, Any], config: Config) -> Tuple[str, st
     if tool in ("write_file", "delete_path"):
         raws = [args.get("path", ".")]
     elif tool == "run_command" and reading.get("command_class") == "mutating":
-        raws = _path_like_args(args["argv"][1:])
+        words = control_walk.argv_words(args)
+        if words is None:
+            return "unknown", ""
+        raws = path_like_args(words[1:])
     else:
         return reach, ""
     names: set = set()
@@ -1411,7 +1406,7 @@ def _classify_base(call: Any, config: Config) -> Dict[str, Any]:
         _merge_paths(reading, paths)
     else:
         reading["path_control"] = lands_on_control_parent(argv)
-        _merge_paths(reading, [path_facts(arg, config) for arg in _path_like_args(argv[1:])])
+        _merge_paths(reading, [path_facts(arg, config) for arg in path_like_args(argv[1:])])
     return reading
 
 # The old private names stay importable. Patching one of them does not reach this module's own readers.

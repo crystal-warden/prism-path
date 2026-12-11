@@ -124,3 +124,20 @@ def git_control_target(subcommand: Any, args: Any) -> bool:
         return True
     words = _git_words(args)
     return subcommand == "mv" and words is not None and any(names_control_parent(word) for word in words)
+
+
+def path_like_args(args: List[str]) -> List[str]:
+    """The arguments of a command that may name a path: every non option word, and the value of an
+    `--option=value` that holds a slash."""
+    out, after_dashes = [], False
+    for arg in args:
+        if after_dashes:
+            out.append(arg)
+        elif arg == "--":
+            after_dashes = True
+        elif arg.startswith("-"):
+            if "=" in arg and "/" in arg.split("=", 1)[1]:
+                out.append(arg.split("=", 1)[1])
+        else:
+            out.append(arg)
+    return out

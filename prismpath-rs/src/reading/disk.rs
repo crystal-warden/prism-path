@@ -561,8 +561,42 @@ impl<'a> DiskReader<'a> {
         })
     }
 
-    /// `_control_inodes`: the device and inode of every control file that exists.
-    fn control_inodes(&self, programs: &[Bytes]) -> HashSet<(u64, u64)> {
+    /// `_escapes_workspace`: a control tree inside the workspace that is a link leading out of it.
+    fn escapes_workspace(&self, tree: &[u8]) -> bool {
+        self.under_workspace(tree) && posix::islink(tree) && !self.under_workspace(&posix::realpath(tree))
+    }
+
+    /// `_tree_files`: every file below the control trees, examining at most `WALK_LIMIT` entries over all of them and leaving out
+    /// a tree that is a link out of the workspace. `None` when the limit is passed.
+    fn tree_files(&self, trees: &[Bytes]) -> Option<Vec<Bytes>> {
+        let mut found: Vec<Bytes> = Vec::new();
+        let mut seen = 0usize;
+        let mut exceeded = false;
+        let mut walked: HashSet<&Bytes> = HashSet::new();
+        for tree in trees {
+            // a tree named twice is walked, and counted, once
+            if !walked.insert(tree) || self.escapes_workspace(tree) {
+                continue;
+            }
+            posix::walk(tree, |listing| {
+                seen += listing.dirs.len() + listing.files.len();
+                if seen > tables::WALK_LIMIT {
+                    exceeded = true;
+                    return true;
+                }
+                found.extend(listing.files.iter().map(|name| posix::join(&listing.here, name)));
+                false
+            });
+            if exceeded {
+                return None;
+            }
+        }
+        Some(found)
+    }
+
+    /// `_control_inodes`: the device and inode of every control file that exists, or `None` when the walk below the control
+    /// trees passed the limit, which no one can tell from a set that holds every inode.
+    fn control_inodes(&self, programs: &[Bytes]) -> Option<HashSet<(u64, u64)>> {
         let workspace = &self.config.workspace;
         let mut fixed_extra = self.zone_control_paths();
         fixed_extra.extend(self.home_control_paths());
@@ -597,18 +631,13 @@ impl<'a> DiskReader<'a> {
                 files.push(hit);
             }
         }
-        for tree in &trees {
-            posix::walk(tree, |listing| {
-                files.extend(listing.files.iter().map(|name| posix::join(&listing.here, name)));
-                false
-            });
-        }
+        files.extend(self.tree_files(&trees)?);
         for venv in [".venv", "venv"] {
             for name in ["pyvenv.cfg", "pip.conf", "pip.ini"] {
                 files.push(posix::pure_join(&posix::pure_join(workspace, venv.as_bytes()), name.as_bytes()));
             }
         }
-        files.iter().filter_map(|name| posix::device_and_inode(name)).collect()
+        Some(files.iter().filter_map(|name| posix::device_and_inode(name)).collect())
     }
 
     /// `_control_facts`: `(control, holder)` of a path, compared case insensitively, reading the disk now. Control is a
@@ -625,8 +654,9 @@ impl<'a> DiskReader<'a> {
             if !is_holder && self.under_workspace(resolved) && !walk_names(resolved).is_empty() {
                 is_holder = true;
             }
-        } else if !is_control && found.nlink() > 1 && self.control_inodes(&programs).contains(&(found.dev(), found.ino())) {
-            is_control = true;
+        } else if !is_control && found.nlink() > 1 {
+            // a walk that ran out of budget cannot say the link is not to a control file, so it reads as one
+            is_control = self.control_inodes(&programs).is_none_or(|inodes| inodes.contains(&(found.dev(), found.ino())));
         }
         (is_control, is_holder)
     }
