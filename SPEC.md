@@ -1144,9 +1144,36 @@ one: `prismpath agent init --policy FILE --reset-floor`, which refuses unless th
 discarded floor beside a notice `agent status` shows until it is removed, and records the policy with a new floor.
 What the home cannot tell from inside: a whole set of files it signed earlier (floor, attestation, copy and policy file
 of one earlier time) put back together, and a home emptied of its floor, attestation and copy and initialised again.
-Neither needs the authority key, only write access to the home and its own older files. Closing them needs a witness
-held outside the home, for example the last generation reported to the distribution controller and checked against
-it, which this version does not build. A plain `agent init` in a
+Neither needs the authority key, only write access to the home and its own older files. A home that names a witness
+closes both within the limits below. It names the witness it already names for its runs (`witness.pub`, the raw key it
+pins, and `witness.url`), and the witness pins the home's authority public key on its own side
+(`prismpath witness init --home-authority`), for this statement kind and no other, so an authority key never signs a
+root and an instance key never signs a home. A home reports each generation it writes as a `prismpath-home-generation/1`
+statement signed by its authority key. It carries the home id (the authority key's id), the generation, the SHA-256 of
+the signed floor file (of nothing for a home with no floor), the signer's `time_us`, and for a reset a `reset_from`
+generation with a reason. The witness keeps one head per home and applies one rule. A generation never goes down, and
+the same generation always means the same floor. A request that breaks the rule is refused and leaves the head as it
+was. The witness answers with its own `prismpath-home-witness/1` cosignature, which the home checks under the witness
+key it pins and keeps in `witness.home.json`. `agent init` and `agent zones set` in a home that recorded a manifest
+report the generation and floor they are about to write before they write anything, and they hold the home as it
+stands against the witness's head first. They fail closed and change nothing when the witness does not answer, answers
+under another key, or finds the home older than its generation (cause 176 `agent:home-generation-older`) or emptied,
+which is a home with no floor under a witness that holds a later generation (cause 177 `agent:home-emptied`). `agent
+doctor` and `agent verify` ask the witness live and refuse the same two. The hook asks no one. It compares the home's
+generation and floor with the last answer the home kept, from init, zones set, doctor or verify, and refuses every
+call with the same cause when the home is behind it, so the hook has no network dependency and an unreachable witness
+never stops an agent. That is the limit. A home put back to an older generation is found at the next init, zones set,
+doctor or verify, and by the hook only while the answer the home kept is newer than the files put back. A set put back
+together with the kept answer passes the hook until one of those four runs. The files that name the witness are files
+of the home, so write access to the home can also remove the check, and only a witness url and key the owner keeps
+outside the home (`agent verify --witness-pub KEY --ask-witness URL`) stands then. A home that names no witness behaves
+as it did. A legitimate move backward is a reset, the owner's statement signed by the authority key with an explicit
+`reset_from` generation and a reason. `agent init --reset-floor` signs one for the floor it discards, and `agent
+witness-reset --reason TEXT` signs one for a restored backup or a home moved to another place. The witness accepts a
+reset only from the generation it holds now, so an old reset cannot be played again, and keeps each with its reason. A
+plain lower generation with no reset is refused. Whoever holds the authority key can sign a reset, so the witness shows
+a rollback by someone who only writes the home's files and shows the key holder's own reset as a reset, with its
+reason, never as nothing. A plain `agent init` in a
 home that holds or has held a manifest whose terms no longer verify (its release ended, a file changed, a file is
 missing) changes nothing and says to run `agent init --policy` again; recording a policy over such a manifest puts
 `unverified` at the head of its loosened list alongside what it loosens against the copy's terms as they read, so it
