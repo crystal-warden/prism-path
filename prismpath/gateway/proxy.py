@@ -436,6 +436,11 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.raw_requestline.endswith(b"\n"):
             self.send_error(400, "the request line was not finished")
             return False
+        if len(str(self.raw_requestline, "iso-8859-1").split()) == 2:
+            # a simple request has no headers, but the stdlib parser reads them all the same and would wait for a blank
+            # line that never comes, then close with no answer and no receipt
+            self.send_error(400, "a simple request is not read")
+            return False
         if not super().parse_request():
             return False
         if self.request_version not in ("HTTP/1.0", "HTTP/1.1"):
