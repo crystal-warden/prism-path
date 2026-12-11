@@ -2308,17 +2308,18 @@ the bound pair the owner decided the same day (IS16).
 | 366 | A held statement whose binding digest no longer matches the disk (a test file changed and not indexed again) | the agnostic answer, the statement named `unbound` and handed to no question | AF1 | P |
 | 367 | A contract naming a statement this Context Cloud does not know | the agnostic answer, the statement named `unchecked` and handed to no question | AF1 | P |
 | 370 | A `host` PEP is sent a commit with a delay of 120 milliseconds, asked 119 milliseconds later and again at 120, and asked by another entry point after the time has come. Another is sent a delayed commit whose release expires inside the delay, and a delayed commit for a release that is not staged | not active at 119 and active at 120, and active after the next entry point. The expired release is dropped and a commit for it is `dist:not-staged`, and the one that is not staged is `dist:not-staged` at once | B8, C3 | P R |
-| 371 | A PEP whose trust store holds the authority keys A, B and C at a threshold of 2 is sent a release signed by A and B, and one signed by all three | accepted twice | S4 | P R |
-| 372 | The same PEP is sent a release signed by A alone, and one signed by a key it does not hold alone | `dist:below-threshold`, `dist:unknown-key` | S4, S5 | P R |
-| 373 | The same PEP is sent a sealed container that holds A's entry twice | `dist:bad-format`, since no key counts twice and a repeated key id is refused before any signature is read | S2, S4 | P R |
-| 374 | The same PEP is sent a release signed by A and a key it does not hold, and one signed by A, B and a key it does not hold | `dist:below-threshold`, accepted | S3, S4, S5 | P R |
-| 375 | The same PEP is sent a release signed by A and B with a bad signature by C, and one signed by A with a bad signature by C | accepted, `dist:below-threshold` | S3, S4, S5 | P R |
-| 376 | The same PEP is sent a rotation that adds D and sets the threshold to 3, signed by A, B and D, one signed by A and D, one signed by A and B alone, one that sets 4 and is signed by A, B and D, one that sets 5, then a release signed by two keys and one by three under the store the first one leaves | accepted, `dist:below-threshold`, `dist:rotation-invalid`, `dist:rotation-invalid`, `dist:bad-format`, `dist:below-threshold`, accepted | O2, O5, S4 | P R |
+| 371 | A PEP whose trust store holds the authority keys A, B and C at a threshold of 2 is sent a release signed by A and B, and one signed by all three | accepted twice | S4 | P R C |
+| 372 | The same PEP is sent a release signed by A alone, and one signed by a key it does not hold alone | `dist:below-threshold`, `dist:unknown-key` | S4, S5 | P R C |
+| 373 | The same PEP is sent a sealed container that holds A's entry twice | `dist:bad-format`, since no key counts twice and a repeated key id is refused before any signature is read | S2, S4 | P R C |
+| 374 | The same PEP is sent a release signed by A and a key it does not hold, and one signed by A, B and a key it does not hold | `dist:below-threshold`, accepted | S3, S4, S5 | P R C |
+| 375 | The same PEP is sent a release signed by A and B with a bad signature by C, and one signed by A with a bad signature by C | accepted, `dist:below-threshold` | S3, S4, S5 | P R C |
+| 376 | The same PEP is sent a rotation that adds D and sets the threshold to 3, signed by A, B and D, one signed by A and D, one signed by A and B alone, one that sets 4 and is signed by A, B and D, one that sets 5, then a release signed by two keys and one by three under the store the first one leaves | accepted, `dist:below-threshold`, `dist:rotation-invalid`, `dist:rotation-invalid`, `dist:bad-format`, `dist:below-threshold`, accepted | O2, O5, S4 | P R C |
 
-Cases 371 to 376 are the authority threshold (S4, O5). The C core holds a threshold of 1 only. Its anchor reader takes a
-`threshold` of exactly 1 and refuses any other with `dist:bad-format`, so it never holds a store at 2 or more, and its
-rotation reader refuses a `threshold` member with the same cause, which fails closed. The rows name Python and Rust.
-`DIVERGENCES.md` records the C core's part, and `prismpath/tests/test_distribution_c.py` holds it.
+Cases 371 to 376 are the authority threshold (S4, O5). The C core holds the threshold in its trust store and counts
+it as the others do. Its anchor reader takes a `threshold` of 1 to the number of keys and at most 4, its rotation reader
+takes the optional `threshold` member under O5, and it reports the same three causes. Its durable trust part writes the
+threshold only above 1, as a last four byte count, so a store at 1 keeps the bytes it had. A part that holds a count it
+cannot reach does not read, and the PEP then holds its trust store as lost.
 
 Cases 346 to 351 are what reaching a zone means (AF1). Cases 326 to 341 are the state integrity of section 21.8, and each
 stays on the open list until every implementation its row names has its tests. The trace test keeps them on an open cases list that only shrinks, and a case leaves it when every implementation its row names has tests for it.

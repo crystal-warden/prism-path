@@ -17,18 +17,28 @@ from prismpath.portable.gen_distribution_corpus import (NOT_BEFORE, NOW, QUALIFI
 
 
 def build_threshold(spec: Dict[int, dict]) -> List[dict]:
-    """S4, S5, O2, O5 (cases 371 to 376): a `host` PEP whose trust store holds the authority keys A, B and C at a
+    """The threshold cases on a `host` PEP, which Python and Rust replay, then the same on a `mesh` PEP, which Python
+    and the C core replay (I1). The host cases come first and keep the names and bytes they had."""
+    return build_threshold_on("host", spec) + build_threshold_on("mesh", spec)
+
+
+def build_threshold_on(kind: str, spec: Dict[int, dict]) -> List[dict]:
+    """S4, S5, O2, O5 (cases 371 to 376): a PEP of `kind` whose trust store holds the authority keys A, B and C at a
     threshold of 2 reads releases signed by some of them, a container that repeats a key, an unknown key and a bad
-    signature among its entries, and rotations that change the threshold. Python and Rust replay them."""
+    signature among its entries, and rotations that change the threshold."""
+    implementations = {"host": ("P", "R"), "mesh": ("P", "C")}[kind]
     body = image()
-    pep = verifier.PepView("host", STREAM, qualification=QUALIFICATION)
+    pep = (verifier.PepView(kind, STREAM, qualification=QUALIFICATION) if kind == "host"
+           else verifier.PepView(kind, STREAM))                  # only a host admits images under a qualification
     store = TrustStore.with_keys([public_raw(test_key(name)) for name in ("A", "B", "C")], threshold=2)
-    release = canon2.dumps(envelope_doc(body))
+    release = canon2.dumps(envelope_doc(body, targets=[kind]))
+    suffix = "" if kind == "host" else f"_on_{kind}"
     cases: List[dict] = []
 
     def add(number: int, name: str, expected: Optional[str], sealed: bytes, *, payload: bytes = body,
             trust: TrustStore = store) -> None:
-        case = {"case": number, "name": f"{number:03d}_{name}", "runs_on": [one for one in spec[number]["runs_on"]],
+        case = {"case": number, "name": f"{number:03d}_{name}{suffix}",
+                "runs_on": [one for one in spec[number]["runs_on"] if one in implementations],
                 "trust": trust.document(), "pep": pep_document(pep), "now": NOW, "sealed": sealed.hex(),
                 "body": payload.hex()}
         case["expect"] = replay(case)
@@ -68,7 +78,7 @@ def build_threshold(spec: Dict[int, dict]) -> List[dict]:
         doc = {"artifact": "trust.rotation", "body_sha256": canon.sha256_hex(listed), "body_size": len(listed),
                canon.ENCODING_KEY: canon.CANON2, "expires": 0, "format": env.FORMAT, "meta": {},
                "not_before": NOT_BEFORE, "policy_sha256": env.ZERO_HASH, "release": env.ZERO_HASH, "replaces": "",
-               "seq": 1, "stream": env.TRUST_STREAM, "targets": ["host"], "widens": False}
+               "seq": 1, "stream": env.TRUST_STREAM, "targets": [kind], "widens": False}
         return sealed_by(canon2.dumps(doc), *names)
 
     raised = rotation(3)
