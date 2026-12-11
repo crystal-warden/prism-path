@@ -5,9 +5,9 @@
 //!
 //! A home that holds its own authority key keeps two key pairs, the recorded policy image and its attestation, a sealed
 //! `policy.core` distribution envelope signed with the authority key. Every call loads all of it again and checks it,
-//! and a home that does not verify decides nothing. The home of a stream follower, a recorded policy manifest, a zone
-//! file and the older `prismpath.core-image/1` attestation are Python's to read. This reader refuses each of them
-//! with a sentence that says so, which is a deny and never an allow.
+//! and a home that does not verify decides nothing. The home of a stream follower is read by `follower.rs`, a recorded
+//! policy manifest by `manifest.rs` and the older `prismpath.core-image/1` attestation by `legacy.rs`. A zone file is
+//! Python's to read, and this reader gives a sentence that says so, which is a deny and never an allow.
 
 use std::path::{Path, PathBuf};
 
@@ -144,7 +144,7 @@ fn check_sealed(sealed: &[u8], image: &[u8], authority: &VerifyingKey, now: i64)
 /// An image that declares a field the classifier does not read declares an information point's evidence, which this
 /// reader does not build the point for (`manifest_home.implied_information_points`): the home is refused, which is a
 /// deny and never an allow.
-fn check_classifier_fields(image: &Doc) -> Result<(), AgentError> {
+pub(crate) fn check_classifier_fields(image: &Doc) -> Result<(), AgentError> {
     if let Doc::Obj(members) = image {
         let fields = members.iter().find(|(name, _)| name == "fields").map(|(_, value)| value);
         if let Some(Doc::Obj(declared)) = fields {
@@ -154,6 +154,15 @@ fn check_classifier_fields(image: &Doc) -> Result<(), AgentError> {
         }
     }
     Ok(())
+}
+
+/// The policy an agent home decides with, built from `image`: the image read, held to the fields the classifier
+/// produces, and bound to the agent's reading domain (`manifest_home.policy`).
+pub(crate) fn policy_of(image: &[u8]) -> Result<Policy, AgentError> {
+    let bare = image.strip_suffix(b"\n").unwrap_or(image);
+    let document = prismpath_rs::canon2::read(bare).map_err(|failure| error(format!("the recorded policy does not read ({})", failure.rule())))?;
+    check_classifier_fields(&document)?;
+    Policy::new(image, agent_domain()).map_err(|failure| error(failure.to_string()))
 }
 
 /// The policy a hook decides under and the key files its runs are sealed with.
@@ -174,7 +183,7 @@ fn declares(image: &Doc, field: &str) -> bool {
 /// `now` (Unix seconds). The error is what the hook answers a deny with.
 pub fn load_checked(home: &Path, now: i64) -> Result<Checked, AgentError> {
     if is_distributed(home) {
-        return Err(error(format!("{} follows a stream, which the Rust hook does not read; decide with the Python hook", home.display())));
+        return super::follower::load_checked(home, now);
     }
     for role in KEY_ROLES {
         for name in [format!("{role}.key"), format!("{role}.pub")] {
@@ -207,8 +216,7 @@ pub fn load_checked(home: &Path, now: i64) -> Result<Checked, AgentError> {
     };
     let bare = image.strip_suffix(b"\n").unwrap_or(&image);
     let document = prismpath_rs::canon2::read(bare).map_err(|failure| error(format!("the recorded policy does not read ({})", failure.rule())))?;
-    check_classifier_fields(&document)?;
-    let policy = Policy::new(&image, agent_domain()).map_err(|failure| error(failure.to_string()))?;
+    let policy = policy_of(&image)?;
     let facts = manifest::ImageFacts { sha256: crate::sha256_hex(bare), declares_zone_reach: declares(&document, "zone_reach") };
     let terms = manifest::recorded(home, &authority_raw, &facts, &manifest::Attested { named, generation }, now).map_err(error)?;
     Ok(Checked { policy, terms })

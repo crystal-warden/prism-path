@@ -23,10 +23,9 @@ use std::path::Path;
 use support::{agent_dir_of, corpus, Arena};
 
 /// The attestation of `image` for generation `generation` naming `manifest_sha256` (`onion.home.attestation`), signed
-/// with the authority key.
-pub fn attest_naming(agent_dir: &Path, image: &[u8], generation: i64, manifest_sha256: &str) {
+/// with the authority key and valid from `start`, the moment the corpus holds the home at.
+pub fn attest_naming(agent_dir: &Path, image: &[u8], generation: i64, manifest_sha256: &str, start: i64) {
     let digest = Hex64::of(image);
-    let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
     let meta = if manifest_sha256.is_empty() { json!({}) } else { json!({"manifest_sha256": manifest_sha256}) };
     let doc = EnvelopeDoc {
         artifact: ArtifactKind::PolicyCore,
@@ -51,7 +50,7 @@ pub fn attest_naming(agent_dir: &Path, image: &[u8], generation: i64, manifest_s
 }
 
 /// The home the corpus describes: seeded keys, its files, and the attestation.
-pub fn build_manifest_home(agent_dir: &Path, label: &str, home: &Value) {
+pub fn build_manifest_home(agent_dir: &Path, label: &str, home: &Value, now: i64) {
     std::fs::create_dir_all(agent_dir).unwrap();
     std::fs::set_permissions(agent_dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     for role in ["authority", "instance"] {
@@ -70,7 +69,7 @@ pub fn build_manifest_home(agent_dir: &Path, label: &str, home: &Value) {
     }
     let image = std::fs::read(agent_dir.join("policy.core.json")).unwrap();
     let named = home["attestation"]["manifest_sha256"].as_str().unwrap();
-    attest_naming(agent_dir, &image, home["attestation"]["generation"].as_i64().unwrap(), named);
+    attest_naming(agent_dir, &image, home["attestation"]["generation"].as_i64().unwrap(), named, now);
 }
 
 /// A hook error keeps the first 237 characters of what went wrong, and the words of a floor that does not verify name the
@@ -103,11 +102,15 @@ pub fn run_homes(corpus: &Value) -> (usize, Vec<String>) {
     let mut arena = Arena::new(corpus);
     let base = std::fs::canonicalize(&*arena.root).unwrap();
     let label = corpus["home"]["key_seed_label"].as_str().unwrap().to_string();
+    // the corpus holds these homes at one moment, so no answer depends on the day it is read (the home with a release
+    // that counts 3650 days from its signing would otherwise stop reading as in force in 2036)
+    let now = corpus["home"]["clock"].as_i64().unwrap();
+    arena.now = Some(now);
     let (mut run, mut disagreements) = (0, Vec::new());
     for home in corpus["manifest_homes"].as_array().unwrap() {
         let name = home["name"].as_str().unwrap();
         let home_dir = base.join(format!("home-{name}"));
-        build_manifest_home(&agent_dir_of(&home_dir), &label, home);
+        build_manifest_home(&agent_dir_of(&home_dir), &label, home, now);
         arena.homes.insert(name.to_string(), home_dir);
         let session = home["inputs"][0]["json"]["session_id"].as_str().unwrap();
         let (mut seen_journal, mut seen_outcomes) = (0, 0);
@@ -163,7 +166,9 @@ fn the_older_attestation_is_read_with_a_signed_event_each_time_and_python_verifi
     let base = std::fs::canonicalize(&*arena.root).unwrap();
     let home = corpus["manifest_homes"].as_array().unwrap().iter().find(|home| home["name"] == "legacy-held").unwrap();
     let home_dir = base.join("home-legacy-held");
-    build_manifest_home(&agent_dir_of(&home_dir), corpus["home"]["key_seed_label"].as_str().unwrap(), home);
+    let now = corpus["home"]["clock"].as_i64().unwrap();
+    arena.now = Some(now);
+    build_manifest_home(&agent_dir_of(&home_dir), corpus["home"]["key_seed_label"].as_str().unwrap(), home, now);
     arena.homes.insert("legacy-held".to_string(), home_dir);
     let agent_dir = arena.agent_dir("legacy-held");
     for input in &home["inputs"].as_array().unwrap()[..2] {

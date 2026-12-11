@@ -46,13 +46,15 @@ pub struct Arena {
     pub workspace: PathBuf,
     pub decoy: PathBuf,
     pub homes: BTreeMap<String, PathBuf>,
+    /// The clock the hook runs at, Unix seconds, for the homes the corpus holds still in time. None is the system's.
+    pub now: Option<i64>,
 }
 
 impl Arena {
     pub fn new(corpus: &Value) -> Arena {
         let root = crate::common::Scratch::new("hook_io");
         let base = std::fs::canonicalize(&*root).unwrap();
-        let mut arena = Arena { workspace: base.join("ws"), decoy: base.join("decoy"), homes: BTreeMap::new(), root };
+        let mut arena = Arena { workspace: base.join("ws"), decoy: base.join("decoy"), homes: BTreeMap::new(), now: None, root };
         arena.build_world(&corpus["worlds"]["standard"]);
         let label = corpus["home"]["key_seed_label"].as_str().unwrap().to_string();
         for starter in STARTER_ORDER {
@@ -142,6 +144,7 @@ impl Arena {
             working_directory: env!("CARGO_MANIFEST_DIR").to_string(),
         });
         options.decider = decider.to_string();
+        options.now = self.now;
         options.sandbox = SandboxMode::Off;
         options.zone = match zone {
             Some("none") => ZoneSetting::Fixed("none"),

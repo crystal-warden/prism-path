@@ -46,7 +46,7 @@ reads one hook input from standard input and answers with one JSON line, as `pri
 input, workspace and agent home it gives the same standard output, exit code, journal lines and outcome lines, which
 `tests/test_hook_io.rs` holds to `hook_io.json` under all four starter policies. A run it writes verifies in Python
 (`tests/test_hook_io_cross_language.rs`). It reads the home's keys, recorded policy and sealed attestation itself and
-also verifies a home's recorded policy manifest and its signed floor, and the older attestation form (`tests/test_hook_homes.rs`) and denies anything it does not read: a stream follower's home, a zone file, and on Linux a shell command
+also verifies a home's recorded policy manifest and its signed floor, and the older attestation form (`tests/test_hook_homes.rs`) and the home of a stream follower with its action floor (`tests/test_hook_followers.rs`), and denies anything it does not read: a zone file, and on Linux a shell command
 that would need the per call sandbox, which the Python hook builds. Each of those is a row of the root `DIVERGENCES.md`.
 
 ## Verifying receipts the Python engine produced

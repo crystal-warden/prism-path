@@ -30,6 +30,7 @@ pub mod agent;
 pub mod audit_log;
 pub mod core_image;
 pub mod dist;
+pub mod floor_log;
 pub mod flow_authority;
 pub mod governor;
 pub mod host;

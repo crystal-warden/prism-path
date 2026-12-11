@@ -9,10 +9,13 @@
 //! `agent:hook-error`, never an allow. An allowed call has a receipt in its session's journal before the answer is
 //! given, and an answer that names a receipt names one that was written.
 //!
-//! What this port leaves to the Python hook, and says so with a deny and never an allow: the home of a stream
-//! follower and its action floor, a recorded policy manifest, the zone file and the Context Cloud adapter, the per
-//! call sandbox of an allowed shell command, the nested sandbox of `prismpath agent run`, and the older attestation
-//! form. The answer of a call it does decide is Python's byte for byte (`prismpath/portable/conformance/hook_io.json`).
+//! A home that follows a stream is read as Python reads it (`follower.rs`), and its action floor is asked first in every
+//! state (`floor.rs`), with the floor's receipts, its rate counts and its own run, which the end of the session seals.
+//!
+//! What this port leaves to the Python hook, and says so with a deny and never an allow: the zone file and the Context
+//! Cloud adapter, a release that holds `agent.zones`, the per call sandbox of an allowed shell command, and the nested
+//! sandbox of `prismpath agent run`. The answer of a call it does decide is Python's byte for byte
+//! (`prismpath/portable/conformance/hook_io.json`).
 
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
@@ -26,6 +29,7 @@ use serde_json::{json, Map, Value};
 
 use super::answer::{self, HOOK_ERROR, SANDBOX_ERROR};
 use super::evaluate::{evaluate, ZoneSetting};
+use super::{floor, follower};
 use super::home::{load_checked, AgentError, Environment, RUNS_DIR};
 use super::pyerr::{decode_utf8, detail, loads, repr};
 use super::session::{read as read_session, AgentFold};
@@ -75,11 +79,13 @@ pub struct Options {
     pub uncovered: Vec<String>,
     /// The paths the hook's own code is loaded from, which are control paths when they sit inside the workspace.
     pub hook_code: Vec<Bytes>,
+    /// The clock, Unix seconds, for a test that holds it still. None is the system clock.
+    pub now: Option<i64>,
 }
 
 impl Options {
     pub fn new(environment: Environment) -> Options {
-        Options { environment, decider: crate::run_store::DECIDER.to_string(), zone: ZoneSetting::FromHome, sandbox: SandboxMode::Platform, uncovered: Vec::new(), hook_code: Vec::new() }
+        Options { environment, decider: crate::run_store::DECIDER.to_string(), zone: ZoneSetting::FromHome, sandbox: SandboxMode::Platform, uncovered: Vec::new(), hook_code: Vec::new(), now: None }
     }
 }
 
@@ -95,6 +101,11 @@ impl From<AgentError> for Stop {
     fn from(failure: AgentError) -> Stop {
         Stop::Failed(failure.0)
     }
+}
+
+/// The hook's clock: the option's, or the system's.
+fn clock(options: &Options) -> i64 {
+    options.now.unwrap_or_else(now_seconds)
 }
 
 fn now_seconds() -> i64 {
@@ -253,10 +264,21 @@ fn run_of(home: &Path, session: &str, options: &Options) -> Result<Run, Stop> {
 
 /// SessionEnd: the outcomes the run never heard of recorded as such, then the run sealed. A run that cannot be sealed stays open.
 fn end_session(home: &Path, session: &str, options: &Options) -> Result<String, Stop> {
+    let follows = follower::follows(home);
     if runs_dir(home).join(run_dir_name(session)).exists() {
         let run = run_of(home, session, options)?;
         let _ = run.infer_outcomes(); // allowed and asked receipts with no outcome, recorded as such; never blocks the seal
-        run.seal(home, None, &options.decider, &AgentImage).map_err(|failure| Stop::Failed(failure.to_string()))?;
+        // a home that follows a stream seals with its instance key alone, and a run nothing the anchor signed attests stays open
+        if let Err(failure) = run.seal(home, None, &options.decider, &AgentImage) {
+            if !follows {
+                return Err(Stop::Failed(failure.to_string()));
+            }
+        }
+    }
+    if follows {
+        let store = RunStore::new(runs_dir(home), Some(AgentFold::shared()));
+        floor::seal_floor_runs(&store, home, session, options);
+        floor::seal_floor_receipts(home).map_err(|failure| Stop::Failed(failure.message))?;
     }
     Ok(answer::NOTHING.to_string())
 }
@@ -288,6 +310,7 @@ fn decide_call(home: &Path, data: &Map<String, Value>, session: &str, policy: Ar
     }
     let input = Value::Object(data.clone());
     let refused_for_sandbox = std::cell::RefCell::new(None::<String>);
+    let decided_reading = std::cell::RefCell::new(None::<serde_json::Map<String, Value>>);
     let runs = runs_dir(home);
     let propose = |state: Option<&Value>| -> Result<Proposal<'static>, String> {
         let history = state.and_then(Value::as_object);
@@ -298,6 +321,7 @@ fn decide_call(home: &Path, data: &Map<String, Value>, session: &str, policy: Ar
             );
             return Err("sandbox".to_string());
         }
+        *decided_reading.borrow_mut() = Some(evaluation.reading.clone());
         let extras = Extras {
             tool_use_id: data.get("tool_use_id").and_then(Value::as_str).map(str::to_string),
             uncovered: options.uncovered.clone(),
@@ -332,6 +356,9 @@ fn decide_call(home: &Path, data: &Map<String, Value>, session: &str, policy: Ar
         return Err(Stop::Failed(error_text(&failure)));
     }
     let (Some(index), Some(decision)) = (outcome.receipt, outcome.decision) else { return Err(Stop::Failed("the governor gave no receipt".to_string())) };
+    if let Some(reading) = decided_reading.borrow().as_ref() {
+        floor::note(home, reading); // the decision made, for a following home's heartbeat (H5)
+    }
     let kind = match decision.kind.as_str() {
         "allow" => DecisionKind::Allow,
         "escalate" => DecisionKind::Escalate,
@@ -341,7 +368,7 @@ fn decide_call(home: &Path, data: &Map<String, Value>, session: &str, policy: Ar
 }
 
 /// What the hook does with one parsed input.
-fn run(raw: &[u8], options: &Options, event: &mut Option<Value>) -> Result<String, Stop> {
+fn run(raw: &[u8], options: &Options, event: &mut Option<Value>, unable: &mut Option<floor::Notice>) -> Result<String, Stop> {
     let text = decode_utf8(raw).map_err(Stop::Failed)?;
     let parsed = loads(text).map_err(Stop::Failed)?;
     if parsed.lone_surrogate {
@@ -354,7 +381,20 @@ fn run(raw: &[u8], options: &Options, event: &mut Option<Value>) -> Result<Strin
         _ => return Err(Stop::Failed("the hook input names no session_id".to_string())),
     };
     let home = options.environment.config_dir();
-    let checked = load_checked(&home, now_seconds())?;
+    let now = clock(options);
+    let name = event.as_ref().and_then(Value::as_str).unwrap_or("");
+    // a home that follows a stream asks its action floor first in every state, before its release is read
+    if name == "PreToolUse" && follower::follows(&home) && floor::floor_image(&home).is_some() {
+        match floor::floor_hook(&home, &data, &session, options, now) {
+            Ok(floor::Step::Answered(answer)) => return Ok(answer),
+            Ok(floor::Step::Release(notice)) => *unable = notice,
+            Err(failure) => {
+                *unable = failure.notice;
+                return Err(Stop::Failed(failure.message));
+            }
+        }
+    }
+    let checked = load_checked(&home, now)?;
     // names the home's manifest protects, with no zone file to say where the project is, read `unknown` (`zones.information_point`)
     let named_zones;
     let options = if !checked.terms.protected.is_empty() && options.zone == ZoneSetting::FromHome {
@@ -363,7 +403,6 @@ fn run(raw: &[u8], options: &Options, event: &mut Option<Value>) -> Result<Strin
     } else {
         options
     };
-    let name = event.as_ref().and_then(Value::as_str).unwrap_or("");
     if name == "SessionEnd" {
         return end_session(&home, &session, options);
     }
@@ -381,10 +420,11 @@ fn run(raw: &[u8], options: &Options, event: &mut Option<Value>) -> Result<Strin
 /// only reports what happened a message and nothing changed.
 pub fn hook(raw: &[u8], options: &Options) -> String {
     let mut event: Option<Value> = None;
-    match run(raw, options, &mut event) {
-        Ok(answer) => answer,
+    let mut unable: Option<floor::Notice> = None;
+    match run(raw, options, &mut event, &mut unable) {
+        Ok(answer) => floor::annotate(answer, unable.as_ref()),
         Err(Stop::Sandbox(reason)) => answer::deny(&detail(&reason), SANDBOX_ERROR, causes::code(SANDBOX_ERROR).map(i64::from)),
-        Err(Stop::Failed(reason)) => failure_answer(options, event.as_ref(), &detail(&reason)),
+        Err(Stop::Failed(reason)) => floor::annotate(failure_answer(options, event.as_ref(), &detail(&reason)), unable.as_ref()),
     }
 }
 
