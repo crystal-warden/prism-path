@@ -374,6 +374,16 @@ def test_the_firmware_carries_the_layout_and_domain_its_generator_writes():
     assert tables.header(_pub("A"), _pub("C")).count("MESH_LAYOUT") == 1
 
 
+def test_the_committed_tables_header_holds_the_layout_block_the_generator_writes_and_keeps_its_anchor():
+    """AF10: `gen_mesh_tables.py --check` holds main/tables.h, whose layout block is the one the generator writes, and
+    `kept_anchor_text` changes nothing from the domain on, so a change of layout never re-keys the firmware."""
+    text = (MESH / "main" / "tables.h").read_text(encoding="utf-8")
+    assert tables.kept_anchor_text(text) == text
+    other = text.replace("MESH_LAYOUT = {", "MESH_LAYOUT = { /* stale */")
+    assert tables.kept_anchor_text(other) == text and other != text
+    assert tables.main(["--check"]) == 0
+
+
 def test_the_tables_header_bakes_two_install_keys_at_threshold_two_and_the_board_signer_holds_them(tmp_path,
                                                                                                     monkeypatch):
     """IS3, P4: a mesh node takes no release until install keys sign its ceiling and its action floor, so

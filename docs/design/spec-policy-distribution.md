@@ -527,7 +527,7 @@ floor past them in the same list (R4). It cannot see a list drop a key it does n
 rotation adds, so it checks no signature by one (O2) and has no bound of K5 to reach, and a rotation that retires
 its key leaves it with no key that counts until it is provisioned again (section 14). It holds no controller key, so
 a `trust.controller` moves its trust sequence and nothing more, and it takes no controller statement (H9). Its
-expiry response is REFUSE. It carries no section 21 and sits outside IS3, so it takes a release with no action floor and no ceiling. It has no rollback and no Facet body (H5). Its scanner reads canonical
+expiry response is REFUSE. It carries no section 21 and sits outside IS3, so it takes a release with no action floor and no ceiling. It keeps one authority key, so it holds only an authority threshold of 1 (S4), and a trust document that asks for more is `dist:bad-format` and keeps nothing. It has no rollback and no Facet body (H5). Its scanner reads canonical
 bytes only, so where the reference says `document:not-canonical` it says `dist:bad-format`, and a member name of
 `meta` longer than 32 bytes or outside ASCII is `dist:bad-format` too. A board that cannot hold even this profile is
 not a PEP (owner decision 13).
