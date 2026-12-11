@@ -37,6 +37,9 @@ pub const BWRAP_WRAPPER_TASKS: u64 = 2;
 /// The Landlock child execs into the command, so its cgroup holds the command's tasks and nothing else.
 pub const LANDLOCK_WRAPPER_TASKS: u64 = 0;
 
+/// The variables systemd-run is given, as name and value pairs.
+type ManagerEnvironment = Vec<(String, String)>;
+
 /// One call's hold on its process limit. `prefix` is the argv put before the command, `procs_file` the file an in process
 /// caller writes "0" to (the Landlock child, which cannot be wrapped once it is confined), and `uses_rlimit` says the
 /// caller must still apply RLIMIT_NPROC itself.
@@ -279,7 +282,7 @@ fn scope_environment() -> Option<Vec<(String, String)>> {
 
 /// Whether `systemd-run --user --scope` can start a command with a task limit, asked once per environment by running `true`.
 fn scope_reachable(environment: &[(String, String)]) -> bool {
-    static ASKED: OnceLock<Mutex<HashMap<Vec<(String, String)>, bool>>> = OnceLock::new();
+    static ASKED: OnceLock<Mutex<HashMap<ManagerEnvironment, bool>>> = OnceLock::new();
     let asked = ASKED.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(answer) = asked.lock().ok().and_then(|map| map.get(environment).copied()) {
         return answer;
