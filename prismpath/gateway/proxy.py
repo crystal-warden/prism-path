@@ -59,11 +59,12 @@ body and the whole answer are held), follow redirects, or check the route table 
 a service that reads a path differently from reading.py's plain path grammar is protected only by the grammar's
 refusal of every path it could read two ways.
 
-What it assumes. That the gateway is the only route to the service is a deployment assumption, which the operator
-arranges and nothing here checks. A client that can reach the service directly meets no gateway. A service bound to
-loopback is not enough on its own, since a worker on the same host reaches loopback too. A check that the service
-answers only the gateway (a unix socket upstream only the gateway's user can open) is future work, since the upstream
-is `http://HOST:PORT` only (SPEC.md, the gateway's route).
+What it assumes. With an `http://` or `https://` upstream, that the gateway is the only route to the service is a
+deployment assumption, which the operator arranges and nothing here checks. A client that can reach the service
+directly meets no gateway. A service bound to loopback is not enough on its own, since a worker on the same host
+reaches loopback too. With a `unix:/path` upstream (upstream_socket.py) the gateway checks at startup, and before
+every request it forwards, that the socket is private to its own user, and refuses with cause 131 when it is not
+(SPEC.md, the gateway's route).
 """
 from __future__ import annotations
 
@@ -79,6 +80,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
 from prismpath.gateway import dist_kind  # noqa: F401 - registers the gateway kind for every gateway
+from prismpath.gateway import upstream_socket
 from prismpath.ledgers.run_store import Extras
 from prismpath.onion import home as onion_home
 from prismpath.onion.governor import Governor, Outcome  # noqa: F401 - the outcome of one request is the governor's
@@ -103,12 +105,21 @@ class Gateway:
                  forward_headers: Sequence[str] = (), timeout: float = 10.0, deadline: float = 30.0,
                  upstream_timeout: float = 10.0, max_response: int = 8 * 1024 * 1024, max_connections: int = 64,
                  identity_setting=None, identity_bodies: Optional[Tuple[bytes, bytes]] = None):
-        parts = urlsplit(upstream)
-        if parts.scheme not in ("http", "https") or not parts.hostname or parts.path not in ("", "/") \
-                or parts.query or parts.fragment or parts.username:
-            raise ValueError("the upstream is http://HOST[:PORT] or https://HOST[:PORT], with no path")
-        self.scheme, self.host = parts.scheme, parts.hostname
-        self.port = parts.port or (443 if parts.scheme == "https" else 80)
+        self.socket_file: Optional[str] = None
+        if upstream_socket.is_unix_upstream(upstream):
+            self.socket_file = upstream_socket.socket_path(upstream)
+            unsafe = upstream_socket.refusal_reason(self.socket_file, upstream_socket.gateway_uid())
+            if unsafe:
+                raise ValueError(f"the unix upstream is not reachable only by this gateway ({unsafe})")
+            self.scheme, self.host, self.port = "unix", "localhost", 0
+        else:
+            parts = urlsplit(upstream)
+            if parts.scheme not in ("http", "https") or not parts.hostname or parts.path not in ("", "/") \
+                    or parts.query or parts.fragment or parts.username:
+                raise ValueError("the upstream is http://HOST[:PORT], https://HOST[:PORT] with no path, "
+                                 "or unix:/PATH to a socket")
+            self.scheme, self.host = parts.scheme, parts.hostname
+            self.port = parts.port or (443 if parts.scheme == "https" else 80)
         self.routes, self.home = routes, Path(home)
         self.session = session or f"gateway-{time.strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}"
         self.forward_headers = tuple(dict.fromkeys(FORWARDED_REQUEST_HEADERS + tuple(h.lower() for h in forward_headers)))
@@ -174,6 +185,9 @@ class Gateway:
         committed release again here, so the answer follows a commit, a revocation or an expiry."""
         if self.failure:
             return self.failure, None, None, None, None
+        unsafe = self.socket_failure()
+        if unsafe:
+            return unsafe, None, None, None, None
         if self.follow is None:
             return None, self.routes, self.grants, self.identity, self.agents
         try:
@@ -184,6 +198,13 @@ class Gateway:
             return ("the home committed another policy since this run began, and one run is decided by one policy",
                     None, None, None, None)
         return None, state.routes, state.grants, state.identity, state.agents
+
+    def socket_failure(self) -> Optional[str]:
+        """Why a unix upstream is no longer private to this gateway, or None (also for an upstream over TCP)."""
+        if self.socket_file is None:
+            return None
+        unsafe = upstream_socket.refusal_reason(self.socket_file, upstream_socket.gateway_uid())
+        return f"its unix upstream is not reachable only by this gateway ({unsafe})" if unsafe else None
 
     def decide(self, reading: Dict[str, Any], grant: Optional[Dict[str, str]] = None,
                routes: Optional[rd.Routes] = None, broker=None) -> Outcome:
@@ -258,12 +279,18 @@ class Gateway:
         out = {name: headers[name][0] for name in self.forward_headers
                if len(headers.get(name, ())) == 1 and name not in dropped}
         out.update(attach)
-        out["Host"] = f"{self.host}:{self.port}"
+        out["Host"] = f"{self.host}:{self.port}" if self.socket_file is None else self.host
         out["Content-Length"] = str(len(body))
         out["Connection"] = "close"
         out["X-PrismPath-Run"], out["X-PrismPath-Receipt"] = self.session, str(receipt)
-        cls = http.client.HTTPSConnection if self.scheme == "https" else http.client.HTTPConnection
-        conn = cls(self.host, self.port, timeout=self.upstream_timeout)
+        unsafe = self.socket_failure()      # forwarding also happens when the release no longer decides (the floor)
+        if unsafe:
+            raise ValueError(unsafe)
+        if self.socket_file is not None:
+            conn = upstream_socket.UnixConnection(self.socket_file, self.upstream_timeout)
+        else:
+            cls = http.client.HTTPSConnection if self.scheme == "https" else http.client.HTTPConnection
+            conn = cls(self.host, self.port, timeout=self.upstream_timeout)
         try:
             conn.request(method, target, body=body, headers=out)
             resp = conn.getresponse()
