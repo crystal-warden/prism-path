@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
-//! The behaviour half: the same shell command over the same tree under the Python runner and this crate's runner, then
+//! The behaviour half: the same shell command over the same tree under the Python runner and the Rust runner program
+//! (`prismpath-sandbox-run`), which finds its control paths and reads its zone hold itself, then
 //! the disk, the output and the exit status compared. Every scenario also asserts what must have been refused, so two
 //! runners that both confined nothing cannot agree their way to a pass.
 
@@ -271,7 +272,7 @@ struct Leg {
 
 fn normalise(text: &str, root: &Path, escape: &str) -> String {
     let real = std::fs::canonicalize(root).unwrap();
-    text.replace(real.to_str().unwrap(), "<ROOT>").replace(root.to_str().unwrap(), "<ROOT>").replace(escape, "<ESCAPE>").lines().filter(|line| !line.contains("PrismPath")).collect::<Vec<_>>().join("\n")
+    text.replace(real.to_str().unwrap(), "<ROOT>").replace(root.to_str().unwrap(), "<ROOT>").replace(escape, "<ESCAPE>").lines().collect::<Vec<_>>().join("\n")
 }
 
 fn control_helper(python: &str, repo: &str, mode: &str, workspace: &Path, home: &Path) -> Value {
@@ -339,15 +340,8 @@ fn scenario(spec: &Scenario, backend: &str) {
             run.args(["-I", &format!("{repo}/prismpath/agent/sandbox_exec.py"), "--zone-hold", "zone/held.txt"]);
             run
         } else {
-            let mut run = Command::new(std::env::current_exe().unwrap());
-            run.arg("--sandbox-runner");
-            let found = control_helper(&python, &python_path_for_cross_language(&repo), "holes", &workspace, &home);
-            for bind in found["binds"].as_array().unwrap() {
-                run.args(["--control-bind", bind.as_str().unwrap()]);
-            }
-            for pin in found["pins"].as_array().unwrap() {
-                run.args(["--control-pin", pin.as_str().unwrap()]);
-            }
+            let mut run = Command::new(env!("CARGO_BIN_EXE_prismpath-sandbox-run"));
+            run.args(["--zone-hold", "zone/held.txt"]);
             run
         };
         run.args(["--workspace", workspace.to_str().unwrap(), "--profile", &profile, "--backend", backend]);

@@ -185,7 +185,9 @@ fn write_python_string(text: &str, out: &mut String) {
 /// The one argument list of a rewritten command, ready to be quoted: what `rewrite_command` joins.
 #[allow(clippy::too_many_arguments)]
 pub fn rewrite_command(command: &str, workspace: &str, cwd: &str, profile: &Profile, python: &str, runner: &str, timeout_s: Option<u64>, observe: Option<&Observe>, backend: Option<&str>, control_paths: &[String], held: &[String]) -> String {
-    let mut parts: Vec<String> = vec![python.to_string(), "-I".to_string(), runner.to_string(), "--workspace".to_string(), workspace.to_string(), "--cwd".to_string(), cwd.to_string(), "--profile".to_string(), python_json(&profile.to_object())];
+    // an empty `python` names a runner that is a program of its own (`prismpath-sandbox-run`), run with no interpreter
+    let mut parts: Vec<String> = if python.is_empty() { vec![runner.to_string()] } else { vec![python.to_string(), "-I".to_string(), runner.to_string()] };
+    parts.extend(["--workspace".to_string(), workspace.to_string(), "--cwd".to_string(), cwd.to_string(), "--profile".to_string(), python_json(&profile.to_object())]);
     if let Some(seconds) = timeout_s {
         parts.extend(["--timeout".to_string(), seconds.to_string()]);
     }

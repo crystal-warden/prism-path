@@ -2,8 +2,9 @@
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
 //! The program `prismpath-agent-hook`, run as Claude Code runs a hook: bytes on standard input, one JSON line on
 //! standard output, exit status 0. Where the platform has the per call sandbox (Linux) a shell command it would have to
-//! rewrite needs the interpreter and runner named in `PRISMPATH_SANDBOX_PYTHON` and `PRISMPATH_SANDBOX_RUNNER`, and
-//! without them it is refused with its own cause and no receipt.
+//! rewrite runs under `prismpath-sandbox-run` found beside the hook, or under the Python runner when
+//! `PRISMPATH_SANDBOX_PYTHON` and `PRISMPATH_SANDBOX_RUNNER` name it, and with neither it is refused with its own
+//! cause and no receipt.
 
 #[path = "common/mod.rs"]
 mod common;
@@ -21,8 +22,12 @@ fn run_program(arena: &Arena, starter: &str, stdin: &[u8], project_dir: Option<&
 }
 
 fn run_program_with(arena: &Arena, starter: &str, stdin: &[u8], project_dir: Option<&str>, environment: &[(&str, &str)]) -> (String, i32) {
+    run_program_from(env!("CARGO_BIN_EXE_prismpath-agent-hook"), arena, starter, stdin, project_dir, environment)
+}
+
+fn run_program_from(program: &str, arena: &Arena, starter: &str, stdin: &[u8], project_dir: Option<&str>, environment: &[(&str, &str)]) -> (String, i32) {
     let home = arena.homes[starter].display().to_string();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_prismpath-agent-hook"));
+    let mut command = Command::new(program);
     command.env_clear().env("HOME", &home).env("USERPROFILE", &home).current_dir(env!("CARGO_MANIFEST_DIR"));
     command.envs(environment.iter().copied());
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -58,12 +63,16 @@ fn the_program_answers_a_call_that_needs_no_sandbox_as_python_did() {
 }
 
 #[test]
-fn a_shell_command_the_program_would_have_to_rewrite_is_refused_where_the_platform_has_a_sandbox() {
+fn a_shell_command_the_program_would_have_to_rewrite_is_refused_where_it_has_no_runner() {
     let corpus = corpus();
     let arena = Arena::new(&corpus);
     let one = corpus["cases"].as_array().unwrap().iter().find(|one| one["label"] == "Bash 'ls'").unwrap(); // from the workspace, which the default starter allows
     assert_eq!(one["stdin"]["json"]["tool_input"]["command"], "ls");
-    let (stdout, code) = run_program(&arena, "default", &arena.stdin_bytes(&one["stdin"], "default"), None);
+    // a copy of the program alone in a folder, with no `prismpath-sandbox-run` beside it
+    let alone = common::Scratch::new("hook_alone");
+    let copy = alone.join("prismpath-agent-hook");
+    std::fs::copy(env!("CARGO_BIN_EXE_prismpath-agent-hook"), &copy).unwrap();
+    let (stdout, code) = run_program_from(copy.to_str().unwrap(), &arena, "default", &arena.stdin_bytes(&one["stdin"], "default"), None, &[]);
     assert_eq!(code, 0);
     let answer: Value = serde_json::from_str(&stdout).unwrap();
     let output = &answer["hookSpecificOutput"];
@@ -74,6 +83,26 @@ fn a_shell_command_the_program_would_have_to_rewrite_is_refused_where_the_platfo
         assert!(!arena.agent_dir("default").join("runs").join(session).join("journal.jsonl").exists(), "no receipt is written for a call that was not decided");
     } else {
         assert_eq!(output["permissionDecision"], "allow");
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_shell_command_is_rewritten_to_the_runner_program_beside_the_hook_by_default() {
+    let corpus = corpus();
+    let arena = Arena::new(&corpus);
+    let one = corpus["cases"].as_array().unwrap().iter().find(|one| one["label"] == "Bash 'ls'").unwrap();
+    let (stdout, code) = run_program(&arena, "default", &arena.stdin_bytes(&one["stdin"], "default"), None);
+    assert_eq!(code, 0);
+    let answer: Value = serde_json::from_str(&stdout).unwrap();
+    let output = &answer["hookSpecificOutput"];
+    if output["permissionDecision"] == "allow" {
+        let command = output["updatedInput"]["command"].as_str().unwrap();
+        let beside = std::path::Path::new(env!("CARGO_BIN_EXE_prismpath-agent-hook")).with_file_name("prismpath-sandbox-run");
+        assert!(command.starts_with(&format!("{} --workspace ", beside.display())), "no interpreter, the program beside the hook: {command}");
+        assert!(command.ends_with(" -- ls"), "{command}");
+    } else {
+        assert!(output["permissionDecisionReason"].as_str().unwrap().contains("bwrap is missing"), "{stdout}");
     }
 }
 

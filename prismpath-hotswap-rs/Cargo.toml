@@ -31,8 +31,13 @@ dev-hatches = []
 # dev-dependency on this crate below.
 test-support = []
 
-# The behavioural sandbox test is its own program, since the sandbox runner it starts is that same binary run with
-# `--sandbox-runner`, and a libtest harness would print its header on the runner's standard output.
+# The per call sandbox runner program, installed beside `prismpath-agent-hook`, which names it by default. It needs no
+# interpreter at run time. Linux only: elsewhere it says so and exits 126, so nothing is run unsandboxed.
+[[bin]]
+name = "prismpath-sandbox-run"
+path = "src/bin/prismpath-sandbox-run.rs"
+
+# The behavioural sandbox test is its own program, so its cases print in libtest's words with no libtest header.
 [[test]]
 name = "test_sandbox_cross_language"
 path = "tests/test_sandbox_cross_language.rs"

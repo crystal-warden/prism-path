@@ -7,9 +7,8 @@
 //! Landlock ABI handles, the rules made for a workspace tree, the bubblewrap command lines, and the command the hook
 //! rewrites a Bash call into.
 //!
-//! The behaviour half runs the same shell commands over the same tree under the Python runner and under this crate's
-//! runner (this very program, started with `--sandbox-runner`, which is why the test has its own `main`: a libtest
-//! header would land on the runner's standard output), and compares what each one did to the disk, what it printed and
+//! The behaviour half runs the same shell commands over the same tree under the Python runner and under the Rust runner
+//! program `prismpath-sandbox-run` (this test has its own `main` so its cases print in libtest's words), and compares what each one did to the disk, what it printed and
 //! how it exited. A leg skips with its reason when Landlock, bubblewrap or Python is absent. `PRISMPATH_REQUIRE_LANDLOCK`,
 //! the name the Python Landlock tests and CI already use, turns a missing Landlock or Python into a failure. The
 //! bubblewrap legs skip and are never required, since a host can forbid the user namespaces bubblewrap needs.
@@ -26,9 +25,6 @@ type Case = (&'static str, fn());
 
 fn main() {
     let arguments: Vec<String> = std::env::args().collect();
-    if arguments.get(1).map(String::as_str) == Some("--sandbox-runner") {
-        std::process::exit(prismpath_hotswap_rs::sandbox::exec::main(&arguments[2..]));
-    }
     let filters: Vec<&String> = arguments.iter().skip(1).filter(|argument| !argument.starts_with("--")).collect();
     let mut cases: Vec<Case> = corpus::cases();
     cases.extend(behaviour::cases());

@@ -14,10 +14,13 @@ fn main() {
     let mut raw = Vec::new();
     #[allow(unused_mut)]
     let mut options = Options::new(Environment::from_process());
-    // the interpreter and runner program an allowed shell command is rewritten to run under; without both, such a command is refused
+    // the program an allowed shell command is rewritten to run under: the two variables name Python's runner, and with
+    // neither set it is `prismpath-sandbox-run` beside this program. Without a runner such a command is refused.
     #[cfg(target_os = "linux")]
     if let (Ok(python), Ok(script)) = (std::env::var("PRISMPATH_SANDBOX_PYTHON"), std::env::var("PRISMPATH_SANDBOX_RUNNER")) {
         options.runner = Some(prismpath_hotswap_rs::agent::rewrite::Runner { python, script });
+    } else if let Ok(own) = std::env::current_exe() {
+        options.runner = prismpath_hotswap_rs::agent::rewrite::Runner::beside(&own);
     }
     let text = match std::io::stdin().read_to_end(&mut raw) {
         Ok(_) => hook_within(&raw, &options, HOOK_DEADLINE),
