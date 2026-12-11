@@ -121,6 +121,6 @@ fn a_damaged_statement_is_an_error_and_a_log_that_is_not_a_string_is_refused() {
 #[test]
 fn a_compile_of_an_image_that_does_not_load_leads_with_python_s_words() {
     use prismpath_hotswap_rs::agent::profile::{compile_profile, Role};
-    let refusal = compile_profile(b"this is not an image", Role::Bash).err().expect("a refusal");
+    let refusal = compile_profile(b"this is not an image", Role::Bash).expect_err("a refusal");
     assert!(refusal.to_string().starts_with("the image does not load: "), "{refusal}");
 }

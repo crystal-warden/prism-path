@@ -658,7 +658,7 @@ fn an_https_upstream_is_refused_when_the_gateway_is_made() {
     let corpus = corpus();
     let case = &corpus["sessions"][0];
     let directory = private_directory();
-    let refusal = gateway_result(case, &corpus, directory.path(), "https://service.example".into(), None).err().expect("a refusal");
+    let refusal = gateway_result(case, &corpus, directory.path(), "https://service.example".into(), None).map(|_| ()).expect_err("a refusal");
     assert!(refusal.contains("TLS"), "{refusal}");
 }
 

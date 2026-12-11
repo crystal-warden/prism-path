@@ -8,7 +8,6 @@ of the file stays true as rows are added."""
 import re
 from pathlib import Path
 
-import pytest
 
 from prismpath.tests._repo import REPO_ROOT, repo_file
 

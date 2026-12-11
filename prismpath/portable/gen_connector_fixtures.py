@@ -8,7 +8,6 @@ surface, the attestation manifest, and a spawn/join fan-out run through the refe
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import tempfile
 from pathlib import Path

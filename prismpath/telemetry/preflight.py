@@ -33,17 +33,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-HERE = Path(__file__).resolve().parent
-try:
-    import prismpath  # noqa: F401  installed or already on the path: leave sys.path alone
-except ImportError:  # run as a loose script from a clone: make the repo root importable
-    sys.path.insert(0, str(HERE.parent.parent))
-
-from prismpath import canon  # noqa: E402
-from prismpath.telemetry import packed  # noqa: E402
-from prismpath.telemetry import quantizer  # noqa: E402
-from prismpath.telemetry import wire  # noqa: E402
-from prismpath.kernel.parser import parse_file  # noqa: E402
+from prismpath import canon
+from prismpath.telemetry import packed
+from prismpath.telemetry import quantizer
+from prismpath.telemetry import wire
+from prismpath.kernel.parser import parse_file
 
 
 # ----------------------------------------------------------------- event -> reading

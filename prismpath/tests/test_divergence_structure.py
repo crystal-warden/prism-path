@@ -7,7 +7,7 @@ fails here and the row is revised with it."""
 import re
 from pathlib import Path
 
-from prismpath.tests._repo import REPO_ROOT, repo_file
+from prismpath.tests._repo import repo_file
 
 CRATE = "prismpath-hotswap-rs/src"
 
