@@ -804,17 +804,19 @@ RUST_CRATE = {
     "mid/mod.rs": "pub mod part;\nuse crate::low::bottom;\npub fn middle() { bottom(); }\n",
     "mid/part.rs": "use super::middle;\nuse crate::{low, top::peak};\npub fn piece() { middle(); low::bottom(); }\n",
     "top.rs": "use crate::mid::part::piece;\npub fn peak() { piece(); }\n",
+    "mid/lowpart.rs": "pub fn base() {}\n#[cfg(test)]\nmod tests {\n    use super::base;\n}\n",
 }
 
 
 def rust_tree(root: Path, replace=None, layers=None) -> Path:
     """A tiny crate under `root` with three layers, and a config that holds only its `rust_layers`. `mid::part` sits in
-    the top layer, to show that one file of a directory can be higher than the rest of it."""
+    the top layer and `mid::lowpart` in the bottom one, to show that one file of a directory can be higher or lower
+    than the rest of it."""
     for name, source in {**RUST_CRATE, **(replace or {})}.items():
         path = root / "crate_under_test" / "src" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source)
-    table = layers or [{"name": "low", "why": "the bottom", "modules": ["low"]},
+    table = layers or [{"name": "low", "why": "the bottom", "modules": ["low", "mid::lowpart"]},
                        {"name": "middle", "why": "the middle", "modules": ["mid"]},
                        {"name": "top", "why": "the top", "modules": ["top", "mid::part"]}]
     config = {"rust_layers": {"crate": "crate_under_test", "root_layer": "low", "layers": table}}
@@ -859,6 +861,8 @@ def test_comments_strings_and_an_inline_test_module_are_not_imports(tmp_path):
     source = ('// use crate::top::peak;\n/* crate::top::peak */\npub fn bottom() { let _ = "crate::top::peak"; }\n'
               '#[cfg(test)]\nmod tests {\n    use super::*;\n    use super::bottom;\n}\n')
     rust_tree(tmp_path, replace={"low.rs": source})
+    # the default `mid::lowpart` also holds a `use super::base` inside a `mod tests { }`, which is that file and not the
+    # directory above it, so a check that read it as the directory would find the bottom layer importing the middle one
     assert rust_findings(tmp_path) == ([], [])
 
 
