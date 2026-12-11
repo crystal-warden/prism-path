@@ -60,6 +60,11 @@ pub fn py_str(value: Option<&Value>) -> String {
     }
 }
 
+/// Python's `str.strip()`: Unicode white space and the four information separators.
+pub fn py_strip(text: &str) -> &str {
+    text.trim_matches(|ch: char| ch.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&ch))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

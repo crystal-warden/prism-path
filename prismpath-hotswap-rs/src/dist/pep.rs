@@ -83,7 +83,8 @@ use super::{
     SIDECAR_MISSING, UNKNOWN_KEY, WIDENING_UNSIGNED, RECONCILING, ABOVE_CEILING, FLOOR_ALLOWED, FLOOR_UNABLE, INSTALL_LOST, BOUNDS_MISSING,
     INSTALL_WIDENED, TRUST_REPLAY,
 };
-use crate::host::{abspath, atomic_write_private_bytes, fsync_dir, make_private_dirs, AuditLog, Fields, HostError, PolicyHost};
+use crate::keys::FileKey;
+use crate::host::{Clock, abspath, atomic_write_private_bytes, fsync_dir, make_private_dirs, AuditLog, Fields, HostError, PolicyHost};
 use ed25519_dalek::SigningKey;
 use prismpath_rs::canon2::codec;
 use serde::de::DeserializeOwned;
@@ -915,7 +916,9 @@ impl<A: Adapter> Pep<A> {
             return Err(refused(format!("a {kind} PEP has no HOLD setting; it always refuses at expiry (X6, X10)")));
         }
         let store = Store::new(&format!("{state_dir}/dist"))?;
-        let audit = AuditLog::open(&store.path("audit.log"))?;
+        // the instance key signs a root statement after every event, beside the log, as the Python PEP's log does
+        let audit_signer = Box::new(FileKey::from_signing_key(instance_key.clone()));
+        let audit = AuditLog::open_signing(&store.path("audit.log"), Clock::system(), Some(audit_signer))?;
         let installed = Installed::new(&store.dir, install_copy, Some(instance_key.clone()), None);
         // SI6: a store others can write, or another user owns, cannot be believed until a provisioning
         let exposed = install::exposed(&[
