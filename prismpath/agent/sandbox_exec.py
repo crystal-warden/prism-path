@@ -320,7 +320,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--zone-hold", action="append", default=[],
                         help="a workspace relative file (or directory, slash ended) the owner's zone protects, held read only")
     parser.add_argument("--observe-socket", default=None, help="the decider's unix socket, for a runner inside the agent sandbox")
-    for flag in ("run", "session", "receipt", "image", "profile"):    # observe.py: bind what the command shows to its receipt
+    for flag in ("run", "session", "receipt", "image", "profile", "tool-use-id"):    # observe.py: bind what the command shows to its receipt
         parser.add_argument(f"--observe-{flag}", default=None)
     parser.add_argument("command", help="one shell command string")
     args = parser.parse_args(argv)
@@ -370,10 +370,12 @@ def _observe(args, done: SandboxResult) -> None:
         from prismpath.agent import observe
         if args.observe_socket is not None:     # nested: the run directory is outside, the decider records it
             observe.send(args.observe_socket, args.observe_session, int(args.observe_receipt), args.observe_image,
-                         args.observe_profile, done.returncode, done.stderr, done.timed_out, done.backend)
+                         args.observe_profile, done.returncode, done.stderr, done.timed_out, done.backend,
+                         args.observe_tool_use_id, observe.command_digest(args.command))
             return
         observe.record(args.observe_run, args.observe_session, int(args.observe_receipt), args.observe_image,
-                       args.observe_profile, done.returncode, done.stderr, done.timed_out, done.backend)
+                       args.observe_profile, done.returncode, done.stderr, done.timed_out, done.backend,
+                       args.observe_tool_use_id, observe.command_digest(args.command))
     except Exception as exc:    # noqa: BLE001 - the command ran; the record is best effort and says so
         sys.stderr.write(f"PrismPath could not record an observation ({' '.join(str(exc).split())[:120]})\n")
 

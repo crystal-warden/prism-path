@@ -232,6 +232,8 @@
       "ledgers/ots_proof.py",
       "ledgers/root_statement.py",
       "ledgers/run_store.py",
+      "ledgers/run_extras_shapes.py",
+      "ledgers/run_observer.py",
       "ledgers/run_outcome_report.py",
       "ledgers/run_seal_files.py",
       "ledgers/signer_daemon.py",

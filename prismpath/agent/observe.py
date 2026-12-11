@@ -83,8 +83,16 @@ def observed(returncode: int, stderr: bytes, timed_out: bool = False, backend: O
     return body
 
 
+def command_digest(command: str) -> str:
+    """The SHA-256 of a shell command's text as UTF-8, which the hook keeps on the call's journal line and the runner
+    computes for itself from the command it runs, so the two records can be held together (`run_observer`)."""
+    import hashlib
+    return hashlib.sha256(command.encode("utf-8")).hexdigest()
+
+
 def record(run_dir: str, session: str, receipt: int, image_sha256: str, profile_sha256: str,
-           returncode: int, stderr: bytes, timed_out: bool = False, backend: Optional[str] = None) -> Optional[int]:
+           returncode: int, stderr: bytes, timed_out: bool = False, backend: Optional[str] = None,
+           tool_use_id: Optional[str] = None, command_sha256: Optional[str] = None) -> Optional[int]:
     """Record the observation of one finished command on the run, bound to the receipt `receipt` of the allowed
     call, and the fact that the runner finished it as an outcome of that receipt (Run.outcome_of_runner, which is
     read only like an observation). Returns the observation's sequence number, or None when there was nothing to
@@ -94,14 +102,20 @@ def record(run_dir: str, session: str, receipt: int, image_sha256: str, profile_
     run = session_state.run_at(Path(run_dir), session)
     body = observed(returncode, stderr, timed_out, backend)
     number = run.observe(receipt, image_sha256, profile_sha256, body) if body is not None else None
-    run.outcome_of_runner(receipt, image_sha256, profile_sha256, returncode, timed_out)
+    run.outcome_of_runner(receipt, image_sha256, profile_sha256, returncode, timed_out, tool_use_id, command_sha256)
     return number
 
 
-def argv(run_dir: str, session: str, receipt: int, image_sha256: str, profile_sha256: str) -> Sequence[str]:
+def _tool_use_flag(tool_use_id: Optional[str]) -> List[str]:
+    """The flag that gives the runner the id Claude Code gave the call, none when the call had no usable id."""
+    return ["--observe-tool-use-id", tool_use_id] if tool_use_id else []
+
+
+def argv(run_dir: str, session: str, receipt: int, image_sha256: str, profile_sha256: str,
+         tool_use_id: Optional[str] = None) -> Sequence[str]:
     """The runner flags the hook adds so the runner can bind an observation to the receipt."""
     return ["--observe-run", run_dir, "--observe-session", session, "--observe-receipt", str(receipt),
-            "--observe-image", image_sha256, "--observe-profile", profile_sha256]
+            "--observe-image", image_sha256, "--observe-profile", profile_sha256, *_tool_use_flag(tool_use_id)]
 
 
 EVENT = "PrismPathObservation"
@@ -109,15 +123,17 @@ MAX_STDERR = 1 << 16
 SOCKET_TIMEOUT_S = 10.0
 
 
-def socket_argv(socket_path: str, session: str, receipt: int, image_sha256: str, profile_sha256: str) -> Sequence[str]:
+def socket_argv(socket_path: str, session: str, receipt: int, image_sha256: str, profile_sha256: str,
+                tool_use_id: Optional[str] = None) -> Sequence[str]:
     """The runner flags of a runner inside the outer agent sandbox: it has no run directory, so it asks the decider
     in the launcher to record the observation."""
     return ["--observe-socket", socket_path, "--observe-session", session, "--observe-receipt", str(receipt),
-            "--observe-image", image_sha256, "--observe-profile", profile_sha256]
+            "--observe-image", image_sha256, "--observe-profile", profile_sha256, *_tool_use_flag(tool_use_id)]
 
 
 def send(socket_path: str, session: str, receipt: int, image_sha256: str, profile_sha256: str,
-         returncode: int, stderr: bytes, timed_out: bool = False, backend: Optional[str] = None) -> None:
+         returncode: int, stderr: bytes, timed_out: bool = False, backend: Optional[str] = None,
+         tool_use_id: Optional[str] = None, command_sha256: Optional[str] = None) -> None:
     """Ask the decider to record the observation of one finished command (standard library only). The decider
     reads the error texts itself, from the tail of `stderr`, and refuses a receipt or a hash that is not the
     call's. What a caller inside the sandbox sends is a claim, and it can only add knowledge, never widen anything."""
@@ -126,7 +142,8 @@ def send(socket_path: str, session: str, receipt: int, image_sha256: str, profil
     text = stderr[-MAX_STDERR:].decode("utf-8", "replace")
     body = json.dumps({"hook_event_name": EVENT, "session_id": session, "receipt": int(receipt),
                        "image_sha256": image_sha256, "profile_sha256": profile_sha256, "returncode": int(returncode),
-                       "timed_out": bool(timed_out), "stderr": text, "backend": backend or ""}).encode("utf-8")
+                       "timed_out": bool(timed_out), "stderr": text, "backend": backend or "",
+                       "tool_use_id": tool_use_id or "", "command_sha256": command_sha256 or ""}).encode("utf-8")
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         sock.settimeout(SOCKET_TIMEOUT_S)

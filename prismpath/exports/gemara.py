@@ -65,7 +65,7 @@ from prismpath.information.parsefacts import ParseFacts
 from prismpath.information.projecttests import ProjectTests
 from prismpath.information.protectedfacts import ProtectedFacts
 from prismpath.kernel import canon2, causes, decision as kernel_decision
-from prismpath.ledgers import core_evidence, journal_reader, run_store, witness_reader
+from prismpath.ledgers import core_evidence, journal_reader, run_observer, run_store, witness_reader
 
 GEMARA_VERSION = "1.1.0"
 POLICY_TYPE = "Policy"
@@ -800,8 +800,8 @@ def verify_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, A
             covered = gemara_journal_binding.journal_is_covered(directory)
             outcomes_path = directory / run_store.OUTCOMES
             if outcomes_path.exists():
-                outcomes = run_store.check_outcomes(
-                    run_store.outcome_lines(outcomes_path.read_bytes(), session), entries, session)
+                outcomes = run_store.check_outcomes(run_observer.require_receipted(     # its cause comes first
+                    run_store.outcome_lines(outcomes_path.read_bytes(), session), entries, session), entries, session)
         elif (directory / run_store.OUTCOMES).exists():
             raise UnverifiedEvidenceError("the run has outcome lines and no journal to bind them to")
         witnessed = witness_reader.require_witness(directory, cases, keys)["status"]

@@ -5,6 +5,7 @@
 Driven as Claude Code drives it (the hook JSON on stdin, the answer on stdout), with HOME and the project in a
 throwaway directory. The hook inputs are the A2 recordings used by test_agent_cli.py.
 """
+import hashlib
 import json
 import os
 import shlex
@@ -129,7 +130,8 @@ def test_the_receipt_line_carries_the_profile_hash_and_the_run_still_verifies(wo
     run = RunStore(_agent_dir(home) / "runs").get("s1")
     lines = [json.loads(line) for line in (run.dir / "journal.jsonl").read_text().splitlines()]
     image = (_agent_dir(home) / "policy.core.json").read_bytes()
-    assert lines[0]["sandbox"] == {"profile_sha256": profile_module.compile_profile(image).hash(), "backend": "bwrap"}
+    assert lines[0]["sandbox"] == {"profile_sha256": profile_module.compile_profile(image).hash(), "backend": "bwrap",
+                                   "command_sha256": hashlib.sha256(b"wc -l notes.txt").hexdigest()}
     assert "sandbox" not in lines[1]                        # the refused call has no profile
     assert _cli(home, "agent", "verify").returncode == 2        # the run was open: verify sealed it now
     done = _cli(home, "agent", "verify")
