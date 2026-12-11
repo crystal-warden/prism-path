@@ -28,6 +28,7 @@ use std::collections::BTreeMap;
 pub mod audit_log;
 pub mod core_image;
 pub mod dist;
+pub mod floor_log;
 pub mod flow_authority;
 pub mod governor;
 pub mod host;
@@ -44,6 +45,7 @@ pub mod run_extras;
 pub mod run_outcomes;
 pub mod run_seal;
 pub mod run_store;
+pub mod trail;
 pub mod witness_verify;
 
 // --- .ppt format facts (read-only mirror of prismpath/kernel/ppt_compile.py / TABLE_FORMAT.md) ---

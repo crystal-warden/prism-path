@@ -1296,3 +1296,11 @@ prismpath-hotswap-rs/tests/test_widening_compare.rs
 prismpath/portable/conformance/widening_compare.json
 prismpath/portable/gen_widening_fixtures.py
 prismpath/tests/test_widening_corpus.py
+prismpath-hotswap-rs/src/floor_log.rs
+prismpath-hotswap-rs/src/trail.rs
+prismpath-hotswap-rs/tests/fixtures/floor_trail.json
+prismpath-hotswap-rs/tests/test_floor_trail.rs
+prismpath-hotswap-rs/tests/test_floor_trail_cross_language.rs
+prismpath/portable/conformance/floor_trail.json
+prismpath/portable/gen_floor_trail_fixtures.py
+prismpath/tests/test_floor_trail_corpus.py
