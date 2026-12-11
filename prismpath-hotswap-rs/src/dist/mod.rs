@@ -28,7 +28,7 @@ pub mod trust;
 pub mod verify;
 pub mod widen;
 
-pub use artifact_checks::{check_policy_core, check_policy_ppt, check_policy_spiral, DomainFn, DomainOf, IMAGE_SHA_MISMATCH, OUT_OF_DOMAIN};
+pub use artifact_checks::{check_policy_core, check_policy_core_of_kind, check_policy_ppt, check_policy_spiral, DomainFn, DomainOf, IMAGE_SHA_MISMATCH, OUT_OF_DOMAIN};
 
 use self::envelope::Envelope;
 use self::verify::PepView;
@@ -526,7 +526,7 @@ kind_names!(
         EgressHosts = "egress.hosts",
         GatewayRoutes = "gateway.routes",
         IdentityBundle = "identity.bundle",
-        IdentityMap = "identity.map",
+        IdentityMap = "identity.map", IdentityEnrollment = "identity.enrollment", IdentityBinding = "identity.binding",
         NetDests = "net.dests",
         NetEdge = "net.edge",
         CfsTable = "cfs.table",
@@ -603,10 +603,9 @@ impl ArtifactKind {
             },
             InstallChange => Artifact { check: Some(install::check_install_change), role: INSTALL, ..PLAIN },
             OperatorAnswer => Artifact { role: OPERATOR, ..PLAIN },
-            PolicyCore => Artifact { meta: |doc| codec::from_doc(doc).map(Meta::PolicyCore), check: Some(check_policy_core), ..PLAIN },
-            EgressHosts | GatewayRoutes | IdentityBundle | IdentityMap => {
-                Artifact { meta: |doc| codec::from_doc(doc).map(Meta::SealedSide), ..PLAIN }
-            }
+            PolicyCore => Artifact { meta: |doc| codec::from_doc(doc).map(Meta::PolicyCore), check: Some(check_policy_core_of_kind), ..PLAIN },
+            EgressHosts => Artifact { meta: |doc| codec::from_doc(doc).map(Meta::SealedSide), ..PLAIN },
+            GatewayRoutes | IdentityBundle | IdentityMap | IdentityEnrollment | IdentityBinding => crate::gateway::kind::artifact_row(self),
             NetDests | CfsTable | Grant => PLAIN,
         }
     }
@@ -718,7 +717,8 @@ impl TargetKind {
                 trust_bound: TRUST_BOUND,
                 expiry_hold: false,
             }),
-            TargetKind::Agent | TargetKind::Cfs | TargetKind::Gateway | TargetKind::Mesh | TargetKind::Xdp => None,
+            TargetKind::Gateway => Some(crate::gateway::kind::target_row()),
+            TargetKind::Agent | TargetKind::Cfs | TargetKind::Mesh | TargetKind::Xdp => None,
         }
     }
 }

@@ -38,6 +38,7 @@ pub mod deciders;
 pub mod dist;
 pub mod floor_log;
 pub mod flow_authority;
+pub mod gateway;
 pub mod governor;
 pub mod host;
 mod host_fresh;
