@@ -728,6 +728,21 @@ field.zone: category absent=allowed
 """
 
 
+PREFLIGHT_ABSENT_NUMBER_FLOW = """---
+name: absent_number
+start: classify
+field.load: fixed scale=100 unit=ratio rounding=floor min=0 max=100 absent=allowed
+---
+## classify
+-> unread: when load == None
+-> critical: when load >= 0.9
+-> ok: else
+## unread
+## critical
+## ok
+"""
+
+
 def _large_flow():
     names = [f"f{index:02d}" for index in range(10)]
     edges = "".join(f"-> n{index}: when {name} >= 10 and {name} >= 20 or {name} >= 30\n" for index, name in enumerate(names))
@@ -763,6 +778,10 @@ def preflight_cases():
         _preflight_case("privacy_with_nothing_encoded", PREFLIGHT_FLOW, [{"temp": "hot", "armed": True}], ["--privacy"]),
         _preflight_case("privacy_on_a_defined_flow_with_an_absent_category", PREFLIGHT_DEFINED_FLOW,
                         [{"load": 95, "zone": "a"}, {"load": 60}, {"load": 10, "zone": "b"}], ["--privacy"]),
+        _preflight_case("privacy_on_a_numeric_field_that_allows_absence_is_refused", PREFLIGHT_ABSENT_NUMBER_FLOW,
+                        [{"load": 95}, {"load": 10}], ["--privacy"]),
+        _preflight_case("a_numeric_field_that_allows_absence_without_privacy", PREFLIGHT_ABSENT_NUMBER_FLOW,
+                        [{"load": 95}, {"load": 10}]),
         _preflight_case("a_limit_and_a_map_with_privacy", PREFLIGHT_FLOW,
                         [{"sensor": {"temp": 95}, "armed": True}, {"sensor": {"temp": 5}, "armed": False},
                          {"sensor": {"temp": 70}, "armed": True}], ["--privacy", "--map", "temp=sensor.temp", "--limit", "2"]),

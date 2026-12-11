@@ -6098,6 +6098,72 @@
      "flow.md",
      "sample.ndjson",
      "--privacy",
+     "--json",
+     "report.json"
+    ],
+    "files": {
+     "flow.md": "---\nname: absent_number\nstart: classify\nfield.load: fixed scale=100 unit=ratio rounding=floor min=0 max=100 absent=allowed\n---\n## classify\n-> unread: when load == None\n-> critical: when load >= 0.9\n-> ok: else\n## unread\n## critical\n## ok\n",
+     "sample.ndjson": "{\"load\": 95}\n{\"load\": 10}\n"
+    },
+    "markdown": "the privacy audit cannot measure field `load`: its absent cell has no bounds",
+    "name": "privacy_on_a_numeric_field_that_allows_absence_is_refused",
+    "report": null,
+    "status": 1
+   },
+   {
+    "argv": [
+     "flow.md",
+     "sample.ndjson",
+     "--json",
+     "report.json"
+    ],
+    "files": {
+     "flow.md": "---\nname: absent_number\nstart: classify\nfield.load: fixed scale=100 unit=ratio rounding=floor min=0 max=100 absent=allowed\n---\n## classify\n-> unread: when load == None\n-> critical: when load >= 0.9\n-> ok: else\n## unread\n## critical\n## ok\n",
+     "sample.ndjson": "{\"load\": 95}\n{\"load\": 10}\n"
+    },
+    "markdown": "# prismpath-preflight: flow.md x 2 events\n\n## Codebook (derived from the flow, nothing learned)\n\n| field | kind | cells | decision cells |\n|---|---|---|---|\n| `load` | numeric | 3 | [-inf..89] [90..+inf] [-inf..+inf] |\n\nWire order is sorted field names (zero header). 1 fields, 3 joint cells: every event collapses to one of 3 decision-distinct messages.\n\n## Sample scan\n\n- events read: 2\n- encoded cleanly: 2 (100.0%)\n\n## Wire cost (projected)\n\n| | bytes/event |\n|---|---|\n| raw NDJSON (your sample) | 12.000 |\n| Facet, framed (one reading per frame, as the Vector codec sends) | 1.000 |\n| Facet, continuous stream (no per event alignment) | 0.312 |\n\nProjected shrink: **12.0x** framed, 38.4x continuous. Framing (length_delimited) and transport headers are extra on both sides of the comparison.\n\n## Decision preservation (round trip on your events)\n\n2 route checks (2 events x 1 decision nodes): reconstructed representative routes **identically** to the original every time.\n\n## Route distribution\n\nfrom `classify`:\n\n- `critical`: 1 (50.0%)\n- `ok`: 1 (50.0%)\n\n## Verdict\n\n**READY.** 2 of 2 events encode, every route is preserved. Vector config: `encoding.codec = \"facet\"` + `encoding.policy = \"flow.md\"` on the sink; `decoding.codec = \"facet\"` + `framing.method = \"length_delimited\"` on the source.",
+    "name": "a_numeric_field_that_allows_absence_without_privacy",
+    "report": {
+     "bad_json": 0,
+     "codebook": {
+      "load": {
+       "cells": 3,
+       "desc": "[-inf..89] [90..+inf] [-inf..+inf]",
+       "kind": "numeric"
+      }
+     },
+     "encoded": 2,
+     "events": 2,
+     "field_paths": {},
+     "fields_never_seen": [],
+     "flow": "flow.md",
+     "framed_bytes_per_event": 1.0,
+     "joint_cells": 3,
+     "missing_by_field": {},
+     "missing_events": 0,
+     "non_decision_keys": {},
+     "on_missing": "error",
+     "out_of_partition": {},
+     "raw_bytes_per_event": 12.0,
+     "ready": true,
+     "refused_by_field": {},
+     "route_distribution": {
+      "classify": {
+       "critical": 1,
+       "ok": 1
+      }
+     },
+     "route_mismatches": [],
+     "sample": "sample.ndjson",
+     "stream_bytes_per_event": 0.3125
+    },
+    "status": 0
+   },
+   {
+    "argv": [
+     "flow.md",
+     "sample.ndjson",
+     "--privacy",
      "--map",
      "temp=sensor.temp",
      "--limit",

@@ -68,7 +68,7 @@ fn config_of(argv: &[String], directory: &std::path::Path) -> Config {
 
 #[test]
 fn corpus_pinned() {
-    assert_eq!(corpus()["preflight"]["cases"].as_array().unwrap().len(), 12);
+    assert_eq!(corpus()["preflight"]["cases"].as_array().unwrap().len(), 14);
 }
 
 #[test]
@@ -81,7 +81,16 @@ fn every_run_writes_the_reports_python_wrote() {
         }
         let argv: Vec<String> = case["argv"].as_array().unwrap().iter().map(|word| word.as_str().unwrap().to_string()).collect();
         let config = config_of(&argv, &scratch.0);
-        let outcome = run(&config).unwrap_or_else(|message| panic!("[{name}] refused: {message}"));
+        let outcome = match run(&config) {
+            Ok(outcome) => outcome,
+            Err(message) => {
+                // a run the tool refuses prints its reason and exits 1, with no report written
+                assert_eq!(case["status"].as_i64().unwrap(), 1, "[{name}] exit status");
+                assert_eq!(message, case["markdown"].as_str().unwrap(), "[{name}] reason");
+                assert!(case["report"].is_null(), "[{name}] a refusal writes no report");
+                continue;
+            }
+        };
 
         let status = if outcome.ready { 0 } else { 1 };
         assert_eq!(status, case["status"].as_i64().unwrap(), "[{name}] exit status");
