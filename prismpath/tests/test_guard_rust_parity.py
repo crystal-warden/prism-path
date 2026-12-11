@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -60,6 +61,16 @@ def _run_rust(mode, path, request):
 # ----------------------------------------------------------------------------- corpus and copies
 
 
+def _committed_unicode_version():
+    return json.loads((CONFORMANCE / "guard.json").read_text(encoding="utf-8")).get("unicode_version")
+
+
+OTHER_UNICODE = pytest.mark.skipif(
+    _committed_unicode_version() not in (None, unicodedata.unidata_version),
+    reason="the guard corpus and tables were made from another Unicode version than this Python's, so this Python cannot remake them")
+
+
+
 def _same(committed, now, where="$"):
     """Equal, except that a float may differ in its last bits: numpy sums a single precision vector in the order its
     BLAS picks on each machine, so a semantic score written on one architecture can differ on another."""
@@ -77,6 +88,7 @@ def _same(committed, now, where="$"):
         assert committed == now, f"{where}: {committed!r} against {now!r}"
 
 
+@OTHER_UNICODE
 def test_the_guard_corpus_is_what_the_generator_writes_now():
     committed = (CONFORMANCE / "guard.json").read_text(encoding="utf-8")
     now = guard_corpus.corpus_text()
@@ -95,6 +107,7 @@ def test_the_corpus_keeps_the_hard_cases():
 
 
 @pytest.mark.cross_language
+@OTHER_UNICODE
 def test_the_unicode_tables_are_what_the_generator_writes_now():
     from prismpath.portable import gen_guard_tables_rs
     files = gen_guard_tables_rs.build_files()
