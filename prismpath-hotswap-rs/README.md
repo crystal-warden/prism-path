@@ -49,6 +49,14 @@ neither reaches past loopback and unix sockets in its tests. `tests/fixtures/age
 proxies answer, and `tests/test_agent_proxies_cross_language.rs` runs the same scripted server and client through the
 Python proxy and `examples/agent_proxies.rs`. Both decide under a policy image and a runs directory, with no agent home
 (see DIVERGENCES.md).
+## The agent hook
+`prismpath_hotswap_rs::agent` is the Claude Code hook in Rust, and `prismpath-agent-hook` (`src/bin`) is the program Claude Code runs. It
+reads one hook input from standard input and answers with one JSON line, as `prismpath agent hook` does. Given the same
+input, workspace and agent home it gives the same standard output, exit code, journal lines and outcome lines, which
+`tests/test_hook_io.rs` holds to `hook_io.json` under all four starter policies. A run it writes verifies in Python
+(`tests/test_hook_io_cross_language.rs`). It reads the home's keys, recorded policy and sealed attestation itself and
+also verifies a home's recorded policy manifest and its signed floor, and the older attestation form (`tests/test_hook_homes.rs`) and the home of a stream follower with its action floor (`tests/test_hook_followers.rs`), and denies anything it does not read: a zone file, and on Linux a shell command
+that would need the per call sandbox, which the Python hook builds. Each of those is a row of the root `DIVERGENCES.md`.
 
 ## Verifying receipts the Python engine produced
 

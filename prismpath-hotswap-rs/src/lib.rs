@@ -30,6 +30,8 @@ pub mod agent_egress;
 #[cfg(target_os = "linux")]
 pub mod agent_mcp;
 pub mod agent_policy;
+#[cfg(unix)]
+pub mod agent;
 pub mod audit_log;
 pub mod core_image;
 pub mod dist;
