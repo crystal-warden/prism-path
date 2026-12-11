@@ -3,6 +3,7 @@
 //! Verifying a run (`core_evidence.verify`): the keys, the root statement over the receipts, every image
 //! attestation, every receipt, and a sample of the decisions replayed through the oracle.
 
+use crate::deciders::{allowed_deciders, receipts_match};
 use crate::core_image::document::{int_of, lines, member, str_of, text, unhex};
 use crate::core_image::evidence::cases::{flow_problem, read_cases, Case};
 use crate::core_image::evidence::oracle::{normal_decision, replay};
@@ -32,7 +33,7 @@ struct Header {
     stream: bool,
     manifest: Doc,
     manifest_bytes: Vec<u8>,
-    decider: String,
+    deciders: Vec<String>,
     authority_raw: Vec<u8>,
     instance_raw: Vec<u8>,
     pinned: bool,
@@ -56,7 +57,7 @@ fn read_header(run: &Path, options: &Options) -> Result<Header, String> {
     if member(&manifest, "format") != Some(&text(RUN_FORMAT)) || canon2::write(&manifest).ok().as_deref() != Some(&manifest_bytes[..]) {
         return Err("run.json is not a canonical prismpath.core-run/1 manifest".to_string());
     }
-    let decider = str_of(&manifest, "decider")?.to_string();
+    let deciders = allowed_deciders(member(&manifest, "decider").map(Doc::to_json).as_ref(), member(&manifest, "deciders").map(Doc::to_json).as_ref())?;
 
     let (authority_raw, instance_raw) = (read_file(run, if stream { "anchor.json" } else { "authority.pub" })?, read_file(run, "instance.pub")?);
     for (pin, raw, role) in [(&options.pin_authority, &authority_raw, "authority"), (&options.pin_instance, &instance_raw, "instance")] {
@@ -74,7 +75,7 @@ fn read_header(run: &Path, options: &Options) -> Result<Header, String> {
         return Err("the instance key is also the authority key".to_string());
     }
     let pinned = options.pin_authority.is_some() && options.pin_instance.is_some();
-    Ok(Header { stream, manifest, manifest_bytes, decider, authority_raw, instance_raw, pinned })
+    Ok(Header { stream, manifest, manifest_bytes, deciders, authority_raw, instance_raw, pinned })
 }
 
 /// The image attestation of every case: the authority key's signature over the image, or for a run of a home that
@@ -165,7 +166,7 @@ fn check_receipts<'run>(
     cases: &'run [Case],
     excluded: &HashMap<String, String>,
     receipt_lines: &[&[u8]],
-    decider: &str,
+    deciders: &[String],
 ) -> Result<Vec<Receipt<'run>>, String> {
     let expected: Vec<(&Case, usize)> = cases
         .iter()
@@ -176,6 +177,7 @@ fn check_receipts<'run>(
         return Err(format!("{} receipts for {} decisions", receipt_lines.len(), expected.len()));
     }
     let mut receipts = Vec::new();
+    let mut seen = BTreeSet::new();
     for (idx, ((case, index), line)) in expected.iter().zip(receipt_lines).enumerate() {
         let receipt = canon2::read(line).map_err(|error| format!("receipt {idx}: {error}"))?;
         if canon2::write(&receipt).ok().as_deref() != Some(*line) {
@@ -186,13 +188,16 @@ fn check_receipts<'run>(
             && str_of(&receipt, "case")? == case.id
             && int_of(&receipt, "reading")? == *index as i64
             && str_of(&receipt, "image_sha256")? == sha256_hex(&case.image)
-            && str_of(&receipt, "reading_sha256")? == sha256_hex(&case.readings[*index])
-            && str_of(&receipt, "decider")? == decider;
+            && str_of(&receipt, "reading_sha256")? == sha256_hex(&case.readings[*index]);
         if !binds {
             return Err(format!("receipt {idx} does not bind case {} reading {index}", case.id));
         }
         check_receipt_members(&receipt, idx)?;
+        seen.insert(str_of(&receipt, "decider")?.to_string());
         receipts.push(Receipt { case, reading: *index, json: receipt.to_json() });
+    }
+    if !receipts_match(deciders, &seen) {
+        return Err("run.json names a decider no receipt names".to_string());
     }
     Ok(receipts)
 }
@@ -279,13 +284,13 @@ pub fn verify(run: &Path, options: &Options) -> Result<String, String> {
     check_attestations(&header, &cases, &image_lines)?;
 
     let excluded = check_exclusions(&header.manifest, &cases)?;
-    let receipts = check_receipts(&cases, &excluded, &receipt_lines, &header.decider)?;
+    let receipts = check_receipts(&cases, &excluded, &receipt_lines, &header.deciders)?;
     let chosen = choose_sample(options.sample, options.seed, receipts.len());
     let agree = replay_sample(&receipts, &chosen, &options.oracle)?;
     Ok(format!(
         "core_evidence: verified {}: decider {}, {} receipts, {} image attestations, root statement {}, {} replayed: {agree} agree, 0 disagree",
         run.display(),
-        header.decider,
+        header.deciders.join("+"),
         receipts.len(),
         cases.len(),
         if header.pinned { "signed" } else { "signed-unpinned" },

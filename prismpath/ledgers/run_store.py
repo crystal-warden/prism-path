@@ -1189,7 +1189,7 @@ class Run:
                 "image_sha256": core_evidence.sha256_hex(image), "key_id": authority_id,
                 "sig": signer.sign(core_evidence.IMAGE_DOMAIN + image).hex()}) + b"\n"
             leaves = [core_evidence.sha256_hex(e) for e in receipts.split(b"\n")[:-1]]
-            manifest = {"format": core_evidence.RUN_FORMAT, "decider": decider, "cases": 1, "receipts": len(leaves),
+            manifest = {"format": core_evidence.RUN_FORMAT, **core_evidence.decider_members(entries, decider), "cases": 1, "receipts": len(leaves),
                         "excluded": [], "cases_sha256": core_evidence.sha256_hex(out["cases.jsonl"]),
                         "images_sha256": core_evidence.sha256_hex(out["images.jsonl"]),
                         "authority_key_id": authority_id, "instance_key_id": instance.key_id,
@@ -1233,7 +1233,7 @@ class Run:
         tmp_cases.unlink()
         out["images.jsonl"] = core_evidence.release_attestation(self.session, image, sealed, install=install)
         leaves = [core_evidence.sha256_hex(e) for e in receipts.split(b"\n")[:-1]]
-        manifest = {"format": core_evidence.RUN_FORMAT, "decider": decider, "cases": 1, "receipts": len(leaves),
+        manifest = {"format": core_evidence.RUN_FORMAT, **core_evidence.decider_members(entries, decider), "cases": 1, "receipts": len(leaves),
                     "excluded": [], "cases_sha256": core_evidence.sha256_hex(out["cases.jsonl"]),
                     "images_sha256": core_evidence.sha256_hex(out["images.jsonl"]),
                     "authority_key_id": core_evidence.sha256_hex(anchor), "instance_key_id": instance.key_id,

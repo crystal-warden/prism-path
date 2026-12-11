@@ -13,6 +13,7 @@
 //! The core image is reached through the `CoreImage` port, because the manifest of a run holds the image's
 //! canonical flow text and a replay needs the decision. The Rust core image code plugs in behind it.
 
+use crate::deciders::decider_member;
 use crate::keys::{check_separation, keygen, FileKey, KeyError, Replace, Signer};
 use crate::merkle::merkle_root;
 use crate::root_signer::now_us;
@@ -248,9 +249,11 @@ impl Run {
         let images = line_of(&json!({"format": IMAGE_FORMAT, "case": self.session, "image_sha256": sha256_hex(&image),
             "key_id": authority_id, "sig": hex::encode(authority.sign(&signed_image).map_err(key_failure)?)}))?;
         let leaves: Vec<String> = complete_lines(&receipts).into_iter().map(sha256_hex).collect();
-        let mut manifest = json!({"format": RUN_FORMAT, "decider": decider, "cases": 1, "receipts": leaves.len(), "excluded": [],
+        let mut manifest = json!({"format": RUN_FORMAT, "cases": 1, "receipts": leaves.len(), "excluded": [],
             "cases_sha256": sha256_hex(&cases), "images_sha256": sha256_hex(&images), "authority_key_id": authority_id,
             "instance_key_id": instance.key_id(), "journal_sha256": self.journal_sha256()?});
+        let (member, named) = decider_member(&entries.iter().filter_map(|entry| entry["receipt"]["decider"].as_str().map(str::to_string)).collect(), decider).map_err(error)?;
+        manifest.as_object_mut().ok_or_else(|| error("the manifest is an object"))?.insert(member.to_string(), named);
         manifest.as_object_mut().ok_or_else(|| error("the manifest is an object"))?.extend(seal_members(&self.dir));
         let manifest_bytes = dumps(&manifest)?;
         let root = merkle_root(&leaves).map_err(error)?;
@@ -305,9 +308,11 @@ impl Run {
         let images = line_of(&json!({"format": if install { INSTALL_IMAGE_FORMAT } else { RELEASE_IMAGE_FORMAT }, "case": self.session,
             "image_sha256": sha256_hex(image), "sealed": hex::encode(&sealed)}))?;
         let leaves: Vec<String> = complete_lines(&receipts).into_iter().map(sha256_hex).collect();
-        let mut manifest = json!({"format": RUN_FORMAT, "decider": decider, "cases": 1, "receipts": leaves.len(), "excluded": [],
+        let mut manifest = json!({"format": RUN_FORMAT, "cases": 1, "receipts": leaves.len(), "excluded": [],
             "cases_sha256": sha256_hex(&cases), "images_sha256": sha256_hex(&images), "authority_key_id": sha256_hex(&anchor),
             "instance_key_id": instance.key_id(), "journal_sha256": self.journal_sha256()?});
+        let (member, named) = decider_member(&entries.iter().filter_map(|entry| entry["receipt"]["decider"].as_str().map(str::to_string)).collect(), decider).map_err(error)?;
+        manifest.as_object_mut().ok_or_else(|| error("the manifest is an object"))?.insert(member.to_string(), named);
         manifest.as_object_mut().ok_or_else(|| error("the manifest is an object"))?.extend(seal_members(&self.dir));
         let manifest_bytes = dumps(&manifest)?;
         let root = merkle_root(&leaves).map_err(error)?;

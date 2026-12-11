@@ -1164,6 +1164,13 @@ said on stderr and marks every receipt the run's hook writes (`uncovered`, the s
 and under the signed root through the journal hash in `run.json`). `agent verify` and `agent status` report the marked receipts of each run. A line without
 the mark is byte for byte what it was before the mark existed.
 
+**Who decided a run's receipts.** Each receipt names its own `decider`, `python` for the Python hook and `rust` for the Rust
+hook, so a session that both hooks wrote to holds receipts of both. The seal records the deciders it saw in `run.json`: `decider`
+(one name) when one decider wrote every receipt, which is the member every earlier seal carries and still verifies as before, or
+`deciders` (a sorted list of two or more known names) when both did, never both members. Verify holds each receipt to the name
+or names `run.json` records and refuses a run whose list names a decider no receipt names. A run of several deciders is
+sealed only when each is a known one.
+
 **The journal line.** Each line of a run's `journal.jsonl` carries `"format": "prismpath.journal-line/1"` beside its
 index, its reading and its receipt, and the extras it may hold. A line with no format member was written before journal
 lines were versioned and reads exactly as it always did, so an earlier run verifies, seals and exports unchanged and its
