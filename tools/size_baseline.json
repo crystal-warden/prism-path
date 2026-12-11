@@ -1,7 +1,6 @@
 {
   "_doc": "The size ratchet. Every module over 1000 lines and every function over 120 lines, with its size today. tools/size_ratchet.py fails when one of these grows or when anything else crosses its limit. Lower the numbers with python tools/size_ratchet.py --shrink-baseline after a split. The file only shrinks.",
   "modules": {
-    "prismpath-hotswap-rs/examples/core_evidence.rs": 1572,
     "prismpath-hotswap-rs/src/dist/install.rs": 2181,
     "prismpath-hotswap-rs/src/dist/mod.rs": 1093,
     "prismpath-hotswap-rs/src/dist/pep.rs": 3655,
@@ -30,7 +29,6 @@
     "integrations/governed_population/lineage.py::verify_population": 172,
     "integrations/vector/facet-sink/src/main.rs::main": 142,
     "integrations/vector/facet-sink/src/main.rs::process_input": 131,
-    "prismpath-hotswap-rs/examples/core_evidence.rs::verify": 208,
     "prismpath-hotswap-rs/src/dist/pep.rs::stage_one": 130,
     "prismpath-hotswap-rs/src/dist/verify.rs::verify": 141,
     "prismpath-hotswap-rs/src/dist/verify.rs::verify_install": 125,

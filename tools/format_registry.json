@@ -82,7 +82,7 @@
    "version": 1,
    "owner": "prismpath/ledgers/core_evidence.py",
    "readers": [
-    "prismpath-hotswap-rs/examples/core_evidence.rs"
+    "prismpath-hotswap-rs/src/core_image/evidence/release.rs"
    ],
    "held_by": [
     "prismpath/tests/test_evidence_verify.py"
@@ -93,7 +93,7 @@
    "version": 1,
    "owner": "prismpath/ledgers/core_evidence.py",
    "readers": [
-    "prismpath-hotswap-rs/examples/core_evidence.rs"
+    "prismpath-hotswap-rs/src/core_image/evidence/release.rs"
    ],
    "held_by": [
     "prismpath/tests/test_evidence_verify.py"
@@ -107,7 +107,7 @@
     "integrations/cfs/ground/table.py",
     "integrations/cfs/prismpath_app/fsw/inc/prismpath_app_kernel.h",
     "integrations/cfs/prismpath_app/fsw/src/prismpath_app_run.c",
-    "prismpath-hotswap-rs/examples/core_evidence.rs",
+    "prismpath-hotswap-rs/src/core_image/evidence/mod.rs",
     "prismpath/agent/commands.py",
     "prismpath/distribution/legacy.py",
     "prismpath/onion/home.py"
@@ -127,7 +127,7 @@
     "integrations/governed_net/receipt_logger.py",
     "integrations/governed_population/evidence.py",
     "integrations/governed_population/k8s/webhook.py",
-    "prismpath-hotswap-rs/examples/core_evidence.rs",
+    "prismpath-hotswap-rs/src/core_image/evidence/mod.rs",
     "prismpath/exports/gemara.py",
     "prismpath/ledgers/evidence.py",
     "prismpath/ledgers/run_store.py",
@@ -142,7 +142,7 @@
    "version": 1,
    "owner": "prismpath/ledgers/core_evidence.py",
    "readers": [
-    "prismpath-hotswap-rs/examples/core_evidence.rs"
+    "prismpath-hotswap-rs/src/core_image/evidence/root.rs"
    ],
    "held_by": [
     "prismpath/tests/test_core_evidence.py",
@@ -158,7 +158,8 @@
     "integrations/cfs/ground/downlink.py",
     "integrations/cfs/prismpath_app/fsw/inc/prismpath_app_run.h",
     "integrations/cfs/prismpath_app/fsw/src/prismpath_app_run.c",
-    "prismpath-hotswap-rs/examples/core_evidence.rs",
+    "prismpath-hotswap-rs/src/core_image/evidence/mod.rs",
+    "prismpath-hotswap-rs/src/core_image/evidence/root.rs",
     "prismpath/ledgers/signer_daemon.py",
     "prismpath/ledgers/witness.py"
    ],
@@ -172,7 +173,8 @@
    "owner": "prismpath/ledgers/core_evidence.py",
    "readers": [
     "integrations/cfs/prismpath_app/fsw/src/prismpath_app_run.c",
-    "prismpath-hotswap-rs/examples/core_evidence.rs"
+    "prismpath-hotswap-rs/src/core_image/evidence/mod.rs",
+    "prismpath-hotswap-rs/src/core_image/evidence/verify.rs"
    ],
    "held_by": [
     "prismpath/tests/test_evidence_verify.py"
@@ -191,7 +193,9 @@
     "integrations/governed_intent/policy.py",
     "integrations/governed_net/policy.py",
     "integrations/governed_population/gen_policy.py",
-    "prismpath-hotswap-rs/examples/core_evidence.rs",
+    "prismpath-hotswap-rs/src/core_image/core_policy.rs",
+    "prismpath-hotswap-rs/src/core_image/core_render.rs",
+    "prismpath-hotswap-rs/src/core_image/policy.rs",
     "prismpath/agent/mcp_proxy.py",
     "prismpath/agent/policy.py",
     "prismpath/exports/gemara.py",
