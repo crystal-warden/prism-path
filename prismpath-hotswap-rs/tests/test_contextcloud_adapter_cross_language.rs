@@ -223,14 +223,6 @@ fn assert_same(left: &Value, right: &Value, what: &str) {
     }
 }
 
-/// Whether Python's reading of a query is one Rust has no way to reach: an edit that changes the source of a file the index
-/// holds in the version on the disk and that defines no protected code.
-fn needs_the_edit_reader(python: &Value) -> bool {
-    let reasons: Vec<&str> = python["unknown_because"].as_array().unwrap().iter().filter_map(|entry| entry["reason"].as_str()).collect();
-    let python_asked_program = python["questions"].as_i64().unwrap_or(0) > 0;
-    python_asked_program || reasons.iter().any(|reason| !["not_indexed", "stale_file", "no_edit_text", "source_identity_unreadable", "untrusted_index", "unknown_index_schema", "bad_requirement"].contains(reason))
-}
-
 #[test]
 fn the_closed_list_of_reasons_is_pythons() {
     let Some(probe) = Probe::new("the reasons a path reads unknown") else { return };
@@ -272,11 +264,8 @@ fn every_world_is_read_as_python_reads_it() {
                 equal += 1;
                 continue;
             }
-            assert!(needs_the_edit_reader(&theirs_each[at]), "world {world}, query {query}: {:?}", first_difference(&ours_each[at], &theirs_each[at], ""));
-            assert_eq!(ours_each[at]["readings"]["zone_reach"], "unknown", "world {world}, query {query}: a path Rust cannot read must read unknown");
-            assert!(ours_each[at]["unknown_because"].as_array().unwrap().iter().any(|entry| entry["reason"] == "unsupported_construct"), "world {world}, query {query}");
             different += 1;
-            divergences.push(json!({"world": world, "raw": query["raw"], "rust": ours_each[at]["readings"]["zone_reach"], "python": theirs_each[at]["readings"]["zone_reach"], "python_reasons": theirs_each[at]["unknown_because"]}));
+            divergences.push(json!({"world": world, "raw": query["raw"], "edit": query["edit"], "difference": first_difference(&ours_each[at], &theirs_each[at], ""), "rust": ours_each[at], "python": theirs_each[at]}));
         }
     }
     eprintln!("{equal} queries read the same, {different} need the Python edit reader");
@@ -284,7 +273,7 @@ fn every_world_is_read_as_python_reads_it() {
         std::fs::write(path, serde_json::to_string_pretty(&json!({"equal": equal, "different": different, "divergences": divergences})).unwrap()).unwrap();
     }
     assert!(equal > 300, "the worlds ask enough: {equal}");
-    assert!(different > 0, "the worlds hold a change only the Python reader can read");
+    assert_eq!(different, 0, "every path of every world reads as Python reads it");
 }
 
 /// The questions put to the program through each adapter's `_ask`.

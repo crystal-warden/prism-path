@@ -7,24 +7,29 @@
 //! the program keeps, trusts neither until it has checked who could have written them, caches settled answers, and reads
 //! every answer into the same reach, certainty and evidence fields. It does not port Context Cloud's own reasoning.
 //!
-//! What it does not do is read an edit that changes the source. The Python adapter reads such an edit itself, by walking
-//! the syntax trees of the old and the new text (`editreach.py`, `parsefacts.py` and the questions `_judge` puts), and that
-//! reading is PrismPath's own logic, not Context Cloud's. This crate has no Python parser, so a change that alters the
-//! source of a file that does not define protected code reads `unknown` with the reason `unsupported_construct`. The
-//! other ways a path reads are the Python adapter's: a file that defines protected code is `protected` without a lookup,
-//! a file whose text the edit leaves identical reads `none`, and a file the index does not hold, holds in another
-//! version, or that the call gave no text for reads `unknown`. A contract in the zone document is not checked, so each
-//! statement reads `unknown` (DIVERGENCES.md).
+//! An edit that changes the source of a file that defines no protected code is read from the syntax trees of the old and the
+//! new text (`editreach`, over `pyast`), as the Python adapter reads it (`editreach.py` and the questions `_judge` puts,
+//! here `judge`), and a contract in the zone document is checked the same way (`contracts`, `witnesses`). The other ways a
+//! path reads are the Python adapter's too: a file that defines protected code is `protected` without a lookup, a file whose
+//! text the edit leaves identical reads `none`, and a file the index does not hold, holds in another version, or that the call
+//! gave no text for reads `unknown`. Where the Rust reader reads a text differently from Python the row is in DIVERGENCES.md.
 
 mod answer;
 mod cache;
+mod contracts;
+pub mod editreach;
+mod facts;
 mod identity;
 mod index;
+mod judge;
+pub mod pyast;
 mod python_text;
 mod sqlite;
 mod trust;
+mod witnesses;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,6 +44,7 @@ use serde_json::{json, Map, Value};
 
 pub use answer::{Answer, Answers, Asker, Direction};
 use identity::{identical_source, Identity};
+use judge::Judged;
 use trust::Trust;
 
 use super::zones::{AdapterRequest, Edits, HookZoneInformationPoint, LaggingFiles, ZoneAdapter};
@@ -62,8 +68,6 @@ pub const UNKNOWN_REASONS: [&str; 40] = [
     "cc_unknown", "unknown_calls_in_reach", "unnamed_call", "dynamic_code", "name_lookup", "engine_disagreement", "engine_agreement", "required_certainty", "timeout", "cc_failed", "stale_closure",
     "unsupported_construct", "module_import", "module_value", "no_path", "outside_call", "general_none_not_trusted", "source_identity_unreadable", "git_writes_unnamed_paths",
 ];
-/// What a change that alters the source of a file that defines no protected code says it needs (`unsupported_construct`).
-const EDIT_NEEDS_PYTHON_READER: &str = "an edit that changes the source needs the Python edit reader";
 
 fn rank(certainty: &str) -> i64 {
     match certainty {
@@ -115,6 +119,15 @@ pub struct ContextCloudInformationPoint {
     last_forcing: i64,
     general_none: bool,
     named_way: bool,
+    /// The contract each question of the change is asked with (the empty text for none), the statements an answer used,
+    /// what the journal records of each statement, and Context Cloud's check of the contract by index version.
+    contract_text: String,
+    used: BTreeSet<String>,
+    pending_log: Option<contracts::Pending>,
+    contract_states: Option<(String, Option<contracts::Checked>)>,
+    /// The disagreeing engines no widened `no` absorbed, from the last `judge` (none when it did not run).
+    judged_forcing: Option<i64>,
+    symbol_cache: Option<(String, Rc<facts::Facts>)>,
 }
 
 /// The files that define protected code, and every file the index holds.
@@ -219,6 +232,12 @@ impl ContextCloudInformationPoint {
             last_forcing: MAX_ENGINES,
             general_none: false,
             named_way: false,
+            contract_text: String::new(),
+            used: BTreeSet::new(),
+            pending_log: None,
+            contract_states: None,
+            judged_forcing: None,
+            symbol_cache: None,
             settings,
         }
     }
@@ -254,9 +273,10 @@ impl ContextCloudInformationPoint {
         let mut answers = Answers::new();
         let mut pending: VecDeque<(String, Direction)> = VecDeque::new();
         for query in wanted {
-            let key = cache::key(&signature, &self.zones_sha, query.1, &query.0, "");
+            let key = cache::key(&signature, &self.zones_sha, query.1, &query.0, &self.contract_text);
             match if confined { cache::get(&table, &key) } else { None } {
                 Some(found) => {
+                    self.used.extend(Self::contracts_used(&found));
                     answers.insert(query, found);
                 }
                 None => pending.push_back(query),
@@ -269,36 +289,55 @@ impl ContextCloudInformationPoint {
             return answers;
         }
         let asked: Vec<(String, Direction)> = pending.iter().cloned().collect();
-        let (received, timed_out) = self.ask_side_by_side(pending, started + budget);
+        let (received, timed_out) = self.ask_side_by_side(pending, started + budget, self.contract_text.clone());
         answers.extend(received);
         if timed_out {
             self.stats.insert("timed_out".to_string(), Value::Bool(true));
         }
         for query in asked {
             let found = answers.entry(query.clone()).or_insert_with(Answer::timed_out);
+            self.used.extend(Self::contracts_used(found));
             if found.settled && confined {
-                cache::put(&self.settings.home, &cache::key(&signature, &self.zones_sha, query.1, &query.0, ""), found);
+                cache::put(&self.settings.home, &cache::key(&signature, &self.zones_sha, query.1, &query.0, &self.contract_text), found);
             }
         }
         answers
     }
 
+    /// The statements an answer says its walk used.
+    fn contracts_used(answer: &Answer) -> Vec<String> {
+        answer.info.get("contracts_used").and_then(Value::as_array).map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect()).unwrap_or_default()
+    }
+
+    /// `_facts`: what the index says that an edit's names are matched against, read once per version of the index.
+    pub(super) fn facts(&mut self) -> Result<Rc<facts::Facts>, sqlite::Error> {
+        let signature = index::signature(&self.index);
+        if let Some((held, found)) = &self.symbol_cache {
+            if *held == signature {
+                return Ok(found.clone());
+            }
+        }
+        let read = Rc::new(facts::Facts::read(&self.index, Path::new(&self.project))?);
+        self.symbol_cache = Some((signature, read.clone()));
+        Ok(read)
+    }
+
     /// Put the questions to the program on several threads, each given what is left of the deadline when it starts.
-    fn ask_side_by_side(&self, pending: VecDeque<(String, Direction)>, deadline: Instant) -> (Answers, bool) {
+    fn ask_side_by_side(&self, pending: VecDeque<(String, Direction)>, deadline: Instant, contract: String) -> (Answers, bool) {
         let total = pending.len();
         let workers = total.min(std::thread::available_parallelism().map_or(4, usize::from).min(16));
         let queue = Arc::new(Mutex::new(pending));
         let cancelled = Arc::new(AtomicBool::new(false));
         let (sender, receiver) = mpsc::channel();
         for _ in 0..workers {
-            let (queue, cancelled, sender, asker) = (queue.clone(), cancelled.clone(), sender.clone(), self.asker());
+            let (queue, cancelled, sender, asker, contract) = (queue.clone(), cancelled.clone(), sender.clone(), self.asker(), contract.clone());
             std::thread::spawn(move || loop {
                 let next = queue.lock().ok().and_then(|mut waiting| waiting.pop_front());
                 let Some((name, direction)) = next else { break };
                 if cancelled.load(Ordering::Relaxed) {
                     break;
                 }
-                let found = asker.function(&name, direction, "", deadline.saturating_duration_since(Instant::now()));
+                let found = asker.function(&name, direction, &contract, deadline.saturating_duration_since(Instant::now()));
                 if sender.send(((name, direction), found)).is_err() {
                     break;
                 }
@@ -387,26 +426,18 @@ impl ContextCloudInformationPoint {
 
     // ------------------------------------------------------------------------------------------ one path
 
-    fn log_unchecked_contract(&mut self) {
-        let statements = self.contract.as_ref().and_then(|contract| contract.get("statements")).and_then(Value::as_array).cloned().unwrap_or_default();
-        for statement in statements {
-            let name = statement.get("statement").cloned().unwrap_or(Value::Null);
-            let present = self.contract_log.iter().any(|entry| entry["statement"] == name);
-            if !present {
-                self.contract_log.push(json!({"statement": name, "state": "unknown", "used": false, "breaks": false, "what": null}));
-            }
-        }
-    }
-
     /// `certainty_names`: Context Cloud's answer for the change to the path, whether it is complete. The protected names it
     /// reaches are left in `names`. The restrictive value on every error, with the reason in `stats["unknown_because"]`.
+    /// It also reads `zone_contract` for the path and merges its statements into `contract_log`.
     fn certainty_names(&mut self, raw: &str, budget: Duration) -> (String, bool) {
+        self.contract_text = String::new();
+        self.used = BTreeSet::new();
+        self.pending_log = None;
         self.contract_fact = if self.contract.is_some() { "unknown" } else { "none" }.to_string();
         let found = self.certainty_of(raw, budget);
         self.contract_facts.insert(raw.to_string(), self.contract_fact.clone());
-        if self.contract.is_some() {
-            self.log_unchecked_contract();
-        }
+        self.merge_contract_log();
+        self.contract_text = String::new();
         found
     }
 
@@ -415,6 +446,7 @@ impl ContextCloudInformationPoint {
         self.last_agreement = 0;
         self.last_disagreement = MAX_ENGINES;
         self.last_forcing = MAX_ENGINES;
+        self.judged_forcing = None;
         self.general_none = false;
         self.named_way = false;
         self.stats = Map::new();
@@ -433,12 +465,12 @@ impl ContextCloudInformationPoint {
             return ("unknown".to_string(), true);
         }
         let started = Instant::now();
-        let outcome = self.certainty_of_path(raw, budget);
+        let outcome = self.certainty_of_path(raw, started, budget);
         self.stats.insert("seconds".to_string(), Value::from((started.elapsed().as_secs_f64() * 10000.0).round() / 10000.0));
         outcome
     }
 
-    fn certainty_of_path(&mut self, raw: &str, _budget: Duration) -> (String, bool) {
+    fn certainty_of_path(&mut self, raw: &str, started: Instant, budget: Duration) -> (String, bool) {
         let host = self.config.host_path(raw.as_bytes());
         let real = String::from_utf8_lossy(&posix::realpath(&host)).to_string();
         let relative = if raw.contains('\0') { None } else { below(&real, &self.project) };
@@ -446,30 +478,41 @@ impl ContextCloudInformationPoint {
             self.because("not_indexed", None, None);
             return ("unknown".to_string(), true);
         };
+        let edited = self.edits.get(raw).cloned().flatten();
         let content = if suffix(&real) == ".py" && Path::new(&real).is_file() { std::fs::read(&real).ok() } else { None };
+        // the statements each question is handed, and `zone_contract`
+        self.contracts_for(&rel, content.as_deref(), edited.as_deref(), started, budget);
         let Some(content) = content else {
             self.because("not_indexed", None, None);
             return ("unknown".to_string(), true);
         };
-        let edited = self.edits.get(raw).cloned().flatten();
-        let (mut certainty, agreement, disagreement) = self.file_answer(&rel, &content, edited.as_deref());
-        self.last_agreement = agreement;
-        self.last_disagreement = disagreement;
-        self.last_forcing = disagreement;
-        if disagreement > 0 {
+        let judged = self.file_answer(&rel, &content, edited.as_deref(), started, budget);
+        let forcing = self.judged_forcing.unwrap_or(judged.disagreement);
+        self.last_agreement = judged.agreement;
+        self.last_disagreement = judged.disagreement;
+        self.last_forcing = forcing;
+        let mut certainty = judged.certainty.clone();
+        if !judged.disagreements.is_empty() {
+            let engines: Vec<Value> = judged.disagreements.iter().map(|item| json!({"engine": item["engine"], "edges": item["edges"]})).collect();
+            self.stats.insert("engine_disagreements".to_string(), Value::Array(engines));
+        }
+        if forcing > 0 {
             certainty = "unknown".to_string();
-            if !self.reasons_other_than_general_none() {
-                self.because("engine_disagreement", None, None);
+            for item in &judged.disagreements {
+                self.because("engine_disagreement", item["engine"].as_str(), None);
+            }
+            if judged.disagreements.is_empty() && !self.reasons_other_than_general_none() {
+                self.because("engine_disagreement", None, None); // counted, with no engine named
             }
         }
-        (certainty, true)
+        (certainty, judged.complete)
     }
 
-    /// `_file`: (Context Cloud's answer for the change to one file, agreement, disagreement). `certain` for a file that
-    /// defines protected code. Otherwise the file on the disk must be the version the index holds and `edited` its text
-    /// after the change, and an identical text reads `none`.
-    fn file_answer(&mut self, rel: &str, content: &[u8], edited: Option<&str>) -> (String, i64, i64) {
-        let unknown = || ("unknown".to_string(), 0, MAX_ENGINES);
+    /// `_file`: Context Cloud's answer for the change to one file, whether it is complete, the agreement and disagreement
+    /// counts and the disagreeing engines. `certain` for a file that defines protected code. Otherwise the file on the disk
+    /// must be the version the index holds and `edited` its text after the change, and the answer is `judge`'s.
+    fn file_answer(&mut self, rel: &str, content: &[u8], edited: Option<&str>, started: Instant, budget: Duration) -> Judged {
+        let unknown = || Judged::new("unknown", true, 0, MAX_ENGINES, Vec::new());
         let Some((module, indexed_sha, names)) = index::file_rows(&self.index, rel) else {
             self.because("not_indexed", None, None);
             return unknown();
@@ -484,7 +527,7 @@ impl ContextCloudInformationPoint {
                 covering.extend(index::covering(name, &self.protected));
             }
             self.names = covering;
-            return ("certain".to_string(), 0, 0);
+            return Judged::new("certain", true, 0, 0, Vec::new()); // the file defines protected code, no lookup needed
         }
         let Some(edited) = edited else {
             self.because("no_edit_text", None, None);
@@ -494,17 +537,34 @@ impl ContextCloudInformationPoint {
             Identity::Identical => {
                 // the one way an edit reads `none`: no engine is asked and no requirement of engines applies
                 self.named_way = true;
-                ("none".to_string(), 0, 0)
+                return Judged::new("none", true, 0, 0, Vec::new());
             }
             Identity::Unreadable(why) => {
                 self.because("source_identity_unreadable", Some(why), None);
-                unknown()
+                return unknown();
             }
-            Identity::Different => {
-                self.because("unsupported_construct", Some(EDIT_NEEDS_PYTHON_READER), None);
-                unknown()
-            }
+            Identity::Different => {}
         }
+        let reading = match String::from_utf8(content.to_vec()).map_err(|_| ()).and_then(|before| editreach::read_edit(&before, edited, &module, rel.ends_with("__init__.py")).map_err(|_| ())) {
+            Ok(reading) => reading,
+            Err(()) => {
+                self.because("unparsable", None, None);
+                return unknown();
+            }
+        };
+        let Ok(facts) = self.facts() else {
+            self.because("index_unreadable", None, None);
+            return unknown();
+        };
+        let judged = self.judge(&reading, &facts, started, budget);
+        if judged.certainty == "none" {
+            // Context Cloud's general reading said `no` to every question. It stays the evidence, but it does not allow an
+            // edit (the owner's decision of 2026-12-06), so `zone_reach` reads `unknown`
+            self.general_none = true;
+            self.stats.insert("context_cloud_said".to_string(), Value::from("none"));
+            self.because("general_none_not_trusted", Some(rel), None);
+        }
+        judged
     }
 
     // ------------------------------------------------------------------------------------------ the files the index lags behind

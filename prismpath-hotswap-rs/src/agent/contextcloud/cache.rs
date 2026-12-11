@@ -142,6 +142,17 @@ pub fn put(home: &Path, key: &str, answer: &Answer) {
     let _ = write_table(home, &table);
 }
 
+/// `_cache_put` for an entry that is not an answer (the check of a contract).
+pub fn put_value(home: &Path, key: &str, entry: Value) {
+    let mut table = read_table(home);
+    table.insert(key.to_string(), entry.clone());
+    if table.len() > MAX_ENTRIES {
+        table.clear();
+        table.insert(key.to_string(), entry);
+    }
+    let _ = write_table(home, &table);
+}
+
 fn write_table(home: &Path, table: &Map<String, Value>) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
