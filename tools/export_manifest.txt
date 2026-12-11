@@ -137,6 +137,7 @@ prismpath-rs/CONFORMANCE.md
 prismpath-rs/Cargo.toml
 prismpath-rs/README.md
 prismpath-rs/src/bin/classifier_batch.rs
+prismpath-rs/examples/guard_ledger_diff.rs
 prismpath-rs/src/bin/conformance.rs
 prismpath-rs/src/canon2.rs
 prismpath-rs/src/canon2/codec.rs
@@ -149,6 +150,20 @@ prismpath-rs/src/crypto_agility.rs
 prismpath-rs/src/durable.rs
 prismpath-rs/src/engine.rs
 prismpath-rs/src/field_definitions.rs
+prismpath-rs/src/guard/ledger.rs
+prismpath-rs/src/guard/mod.rs
+prismpath-rs/src/guard/normalize.rs
+prismpath-rs/src/guard/pattern.rs
+prismpath-rs/src/guard/pattern_syntax.rs
+prismpath-rs/src/guard/policy.rs
+prismpath-rs/src/guard/semantic.rs
+prismpath-rs/src/guard/unicode.rs
+prismpath-rs/src/guard/unicode_tables/canonical.rs
+prismpath-rs/src/guard/unicode_tables/case.rs
+prismpath-rs/src/guard/unicode_tables/classes.rs
+prismpath-rs/src/guard/unicode_tables/compatibility.rs
+prismpath-rs/src/guard/unicode_tables/composition.rs
+prismpath-rs/src/guard/unicode_tables/mod.rs
 prismpath-rs/src/level_m.rs
 prismpath-rs/src/lib.rs
 prismpath-rs/src/merkle.rs
@@ -179,6 +194,7 @@ prismpath-rs/tests/fixtures/crypto_migration.json
 prismpath-rs/tests/fixtures/durable.json
 prismpath-rs/tests/fixtures/field_definitions.json
 prismpath-rs/tests/fixtures/flows.json
+prismpath-rs/tests/fixtures/guard.json
 prismpath-rs/tests/fixtures/level_m.json
 prismpath-rs/tests/fixtures/locked_flows.json
 prismpath-rs/tests/fixtures/merkle_consistency.json
@@ -188,6 +204,7 @@ prismpath-rs/tests/fixtures/predicates.json
 prismpath-rs/tests/fixtures/reach.json
 prismpath-rs/tests/fixtures/reading.json
 prismpath-rs/tests/fixtures/rules_source.json
+prismpath-rs/tests/fixtures/safety.json
 prismpath-rs/tests/support/engine_oracle.py
 prismpath-rs/tests/test_canon2.rs
 prismpath-rs/tests/test_canonical.rs
@@ -201,6 +218,9 @@ prismpath-rs/tests/test_engine_cross_language.rs
 prismpath-rs/tests/test_engine_surface.rs
 prismpath-rs/tests/test_field_definitions.rs
 prismpath-rs/tests/test_locked_flows.rs
+prismpath-rs/tests/test_guard_conformance.rs
+prismpath-rs/tests/test_guard_pattern.rs
+prismpath-rs/tests/test_guard_safety.rs
 prismpath-rs/tests/test_merkle_consistency.rs
 prismpath-rs/tests/test_merkle_stream.rs
 prismpath-rs/tests/test_overflow_refused.rs
@@ -641,6 +661,7 @@ prismpath/portable/conformance/durable.json
 prismpath/portable/conformance/field_definitions.json
 prismpath/portable/conformance/flows.json
 prismpath/portable/conformance/hook_io.json
+prismpath/portable/conformance/guard.json
 prismpath/portable/conformance/host_trace.json
 prismpath/portable/conformance/hotswap.json
 prismpath/portable/conformance/install_larger.json
@@ -671,6 +692,8 @@ prismpath/portable/gen_distribution_corpus.py
 prismpath/portable/gen_durable_fixtures.py
 prismpath/portable/gen_field_definitions.py
 prismpath/portable/gen_hook_io_fixtures.py
+prismpath/portable/gen_guard_conformance.py
+prismpath/portable/gen_guard_tables_rs.py
 prismpath/portable/gen_host_trace_fixtures.py
 prismpath/portable/gen_hotswap_fixtures.py
 prismpath/portable/gen_install_larger_fixtures.py
@@ -1057,6 +1080,7 @@ prismpath/tests/test_grant_narrowing.py
 prismpath/tests/test_graph_export.py
 prismpath/tests/test_guard.py
 prismpath/tests/test_guard_ledger.py
+prismpath/tests/test_guard_rust_parity.py
 prismpath/tests/test_guard_semantic.py
 prismpath/tests/test_hermes_swarm.py
 prismpath/tests/test_hook_io_corpus.py

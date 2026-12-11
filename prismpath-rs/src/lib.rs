@@ -37,6 +37,9 @@ pub mod compose;
 #[cfg(feature = "durable")]
 pub mod crypto_agility;
 
+#[cfg(feature = "guard")]
+pub mod guard;
+
 pub use condition::{
     check_predicate, error_expr, event_name, is_catchall, is_deterministic, is_error, is_event,
     is_semantic, py_trim, py_truthy, eval_condition,

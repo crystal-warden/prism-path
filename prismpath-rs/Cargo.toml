@@ -13,7 +13,11 @@ categories = ["algorithms", "embedded"]
 # `durable` = checkpoint/resume + the content-addressed attestation manifests (sha2/hmac are tiny,
 # pure-Rust). Default-on so the conformance gate always runs; embedded builds that want the bare
 # kernel use `default-features = false` and keep only serde.
-default = ["durable"]
+default = ["durable", "guard"]
+# `guard` = the safety floor, its semantic layer and the verdict ledger (src/guard). Not part of the portable kernel
+# (docs/design/spec-guard-onion.md section 1.5): an optional layer, on by default so the conformance gate runs it,
+# and left out by a build that wants the bare kernel. It writes the audit log's format, so it needs `durable`.
+guard = ["durable"]
 durable = ["merkle", "dep:sha2", "dep:hmac", "dep:hex"]
 # `merkle` = the RFC 6962 tree every ledger shares (sha2 and hex only), for crates that need the tree
 # without the rest of `durable`, such as the telemetry transport.
@@ -25,3 +29,7 @@ serde_json = { version = "1.0", features = ["arbitrary_precision", "float_roundt
 sha2 = { version = "0.10", optional = true }
 hmac = { version = "0.12", optional = true }
 hex = { version = "0.4", optional = true }
+
+[[example]]
+name = "guard_ledger_diff"
+required-features = ["guard"]
