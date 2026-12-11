@@ -215,10 +215,6 @@ fn the_reading_domain_walk_is_the_references() {
         if let Some(message) = expected.get("error") {
             assert_eq!(got.err().map(|error| json!(error.0)), Some(message.clone()), "{name}");
             refused += 1;
-        } else if expected.get("crash").is_some() {
-            // the reference raises where the port refuses (DIVERGENCES.md)
-            assert!(got.is_err(), "{name}");
-            refused += 1;
         } else {
             let got = got.unwrap_or_else(|error| panic!("{name}: {error}"));
             let flags: Vec<bool> = combinations(&got.groups, 80).iter().map(|combination| unproduced(&got.names, combination, domain)).collect();

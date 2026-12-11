@@ -1138,6 +1138,7 @@ prismpath/tests/test_journal_line_reader.py
 prismpath/tests/test_kappa.py
 prismpath/tests/test_kernel_decision.py
 prismpath/tests/test_kernel_hygiene.py
+prismpath/tests/test_kernel_reference_refusals.py
 prismpath/tests/test_kind_floor_form.py
 prismpath/tests/test_kinds_registry.py
 prismpath/tests/test_landlock_backend.py

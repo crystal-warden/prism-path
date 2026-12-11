@@ -36068,7 +36068,7 @@
     71
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'level' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -37014,7 +37014,7 @@
     103
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'level' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -37054,7 +37054,7 @@
     110
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'count' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -42186,7 +42186,7 @@
     220
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'depth' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -42492,7 +42492,7 @@
     232
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'depth' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -43114,7 +43114,7 @@
     252
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'count' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -45937,7 +45937,7 @@
     290
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'count' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -52296,7 +52296,7 @@
     126
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'depth' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -57047,7 +57047,7 @@
     275
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'level' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -57521,7 +57521,7 @@
     295
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'count' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -60414,7 +60414,7 @@
     79
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'count' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -62384,7 +62384,7 @@
     127
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'count' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -65893,7 +65893,7 @@
     258
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'level' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -67790,7 +67790,7 @@
     318
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'depth' is an int with an atom the boundary walk does not read"
    }
   },
   {

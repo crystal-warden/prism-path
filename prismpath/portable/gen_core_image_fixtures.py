@@ -342,8 +342,6 @@ def _walk(docs, domain, boundary):
         names, constant, groups = kernel_domain.domain_classes(docs, domain, boundary_ints=boundary)
     except DomainError as error:
         return {"error": str(error)}
-    except Exception as error:  # noqa: BLE001 - the reference raises where a port refuses (DIVERGENCES.md)
-        return {"crash": type(error).__name__}
     # whether the first combinations of classes, in order, are ones the producer of readings never gives
     combinations = itertools.islice(itertools.product(*groups), UNPRODUCED_SAMPLE)
     flags = [kernel_domain.unproduced(names, combination, domain) for combination in combinations]

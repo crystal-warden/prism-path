@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Crystal Warden Supply Chain Labs LLC
+"""Where the reference refuses instead of raising, held for the Rust port to match
+(`prismpath/portable/conformance/core_image.json` holds the same walks)."""
+import pytest
+
+from prismpath.kernel import domain as kernel_domain
+
+WIDE = "int min=0 max=100000000000 absent=allowed"
+PLAIN = kernel_domain.ReadingDomain(name="plain", categories={"color": ("red", "green")})
+
+
+def _document(fields, when):
+    return {"fields": fields, "rules": [{"when": when, "effect": "allow"}]}
+
+
+@pytest.mark.parametrize("when", [
+    ["cmp", "count", "==", ["none"]],
+    ["in", "count", [["int", 3], ["none"]]],
+])
+def test_the_boundary_walk_of_a_wide_integer_with_an_absence_test_is_refused(when):
+    with pytest.raises(kernel_domain.DomainError):
+        kernel_domain.domain_classes([_document({"count": WIDE}, when)], PLAIN, boundary_ints=True)
