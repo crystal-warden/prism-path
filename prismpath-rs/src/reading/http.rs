@@ -177,6 +177,24 @@ impl Routes {
         Ok(Routes { entries })
     }
 
+    /// The entries in order: `(lower case path, prefix, class)`.
+    pub fn entries(&self) -> &[(String, bool, String)] {
+        &self.entries
+    }
+
+    /// The table as canon/2 bytes, in order, with each path lower case, so the same table is the same bytes whatever its
+    /// file's spacing or key order (`Routes.canonical`).
+    pub fn canonical(&self) -> Vec<u8> {
+        let rows: Vec<Value> = self.entries.iter().map(|(base, prefix, name)| json!({"match": format!("{base}{}", if *prefix { "/*" } else { "" }), "class": name})).collect();
+        crate::canon2::write_json(&json!({"routes": rows})).expect("a route table is plain text")
+    }
+
+    /// Every class the table can give, sorted, with `other` and `unknown`.
+    pub fn classes(&self) -> Vec<String> {
+        let names: std::collections::BTreeSet<String> = self.entries.iter().map(|(_, _, name)| name.clone()).chain(["other".to_string(), "unknown".to_string()]).collect();
+        names.into_iter().collect()
+    }
+
     /// The class of a path: the first entry that matches, ignoring case, else `other`.
     pub fn classify(&self, path: &str) -> &str {
         let lower = path.to_ascii_lowercase();

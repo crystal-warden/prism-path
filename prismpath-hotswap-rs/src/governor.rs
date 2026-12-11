@@ -48,7 +48,7 @@ impl std::fmt::Display for PolicyFailure {
 }
 
 /// The policy a governor decides under.
-pub trait GovernorPolicy: Send {
+pub trait GovernorPolicy: Send + Sync {
     /// The canonical bytes of a reading.
     fn reading_bytes(&self, reading: &Value) -> Result<Vec<u8>, PolicyFailure>;
     /// The decision on a reading's bytes.

@@ -1,0 +1,573 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Crystal Warden Supply Chain Labs LLC
+"""Freeze the gateway corpus: what the gateway reads and decides, as bytes in and a result out, so Python and Rust
+replay one file (`prismpath/gateway/`, spec-policy-distribution.md section 13).
+
+    python prismpath/portable/gen_gateway_corpus.py   ->  conformance/gateway.json
+
+Every key comes from a fixed seed and every clock is a fixed number, so the Ed25519 and ECDSA signatures, the
+certificates, the envelopes and the file are the same on every run. ECDSA signs deterministically (RFC 6979), and each
+certificate has a fixed serial number. The sections, each a list of cases that hold what the Python reference gave:
+
+  grants       the grant header of a request, read by a verifier of a home that holds its own authority key or one that
+               follows a stream, to a state and the record the journal line keeps
+  identity     SPIFFE IDs, identity maps and bundles, and the workload a client certificate header reads as
+  agents       enrollments and bindings, the signature of a request read against them, and the broker's record
+  kind         the gateway kind's readers, comparators and checks (`gateway.routes`, the identity artifacts, `policy.core`)
+  target       the checks `prismpath policy compile --target gateway` makes of an image
+  sessions     a scripted client and a scripted service through a gateway: each request, what the service saw, what the
+               client got, and the run's journal bytes
+"""
+from __future__ import annotations
+
+import base64
+import datetime
+import hashlib
+import importlib.util
+import json
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Dict, List, Optional
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+sys.path.insert(0, str(REPO))
+
+from prismpath import canon, kinds_builtin  # noqa: E402
+from prismpath.distribution import envelope as env  # noqa: E402
+from prismpath.distribution.trust import TrustStore  # noqa: E402
+from prismpath.gateway import agents, dist_kind, grants, identity, target  # noqa: E402
+from prismpath.kernel import canon2, policy_source  # noqa: E402
+
+kinds_builtin.load()
+
+OUT = HERE / "conformance" / "gateway.json"
+POLICY_DIR = REPO / "prismpath" / "gateway" / "policy"
+FORMAT = "prismpath.gateway-corpus/" + "1"
+NOW = 1_800_003_600
+START = 1_800_000_000
+
+
+def _load(name: str):
+    spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+DIST = _load("gen_distribution_corpus")
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def policy_image() -> bytes:
+    raw = (POLICY_DIR / "demo.core.json").read_bytes()
+    return raw[:-1] if raw.endswith(b"\n") else raw
+
+
+def routes_body() -> bytes:
+    return _routes().canonical()
+
+
+def _routes():
+    from prismpath.reading.http_request import Routes
+    return Routes.load(POLICY_DIR / "demo.routes.json")
+
+
+# ------------------------------------------------------------------ grants
+
+def grant_cases() -> dict:
+    authority = DIST.test_key("A")
+    stranger = DIST.test_key("U")
+    other = DIST.test_key("B")
+    pub = DIST.public_raw(authority)
+    policy = sha(policy_image())
+    cases: List[dict] = []
+
+    def body_of(paths=("admin",), methods=("read",)) -> bytes:
+        return grants.grant_body(paths, methods)
+
+    def sealed_grant(*, body=None, key=authority, stream="gateway", seq=1, not_before=START, expires=START + 7200,
+                     policy_sha=policy, targets=("gateway",), artifact="grant", signers=None) -> bytes:
+        body = body_of() if body is None else body
+        raw = env.build(artifact, body, stream=stream, seq=seq, policy_sha256=policy_sha,
+                        release=env.release_id([(artifact, sha(body))]), targets=targets, not_before=not_before,
+                        expires=expires)
+        return env.seal(raw, signers or [key])
+
+    def header(sealed: bytes, body: bytes) -> str:
+        return grants._b64(sealed) + "." + grants._b64(body)
+
+    def local(name, values, path="admin", method="read", *, now=NOW, revoked=None, policy_sha=policy):
+        """A home that holds its own authority key. `revoked` is the text of grants.revoked, or None for no file."""
+        with tempfile.TemporaryDirectory() as directory:
+            revoked_path = Path(directory) / "grants.revoked"
+            if revoked is not None:
+                revoked_path.write_bytes(revoked.encode("utf-8"))
+            log = Path(directory) / "audit.log"
+            verifier = grants.Verifier(pub, policy_sha, revoked_path, clock=lambda: now, legacy_log=log)
+            state, record = verifier.read(list(values), path, method)
+            events = len(log.read_text().splitlines()) if log.exists() else 0
+        cases.append({"name": name, "mode": "local", "authority": pub.hex(), "policy_sha256": policy_sha, "now": now,
+                      "revoked": revoked, "values": list(values), "path_class": path, "method_class": method,
+                      "expect": {"state": state, "record": record, "legacy_events": events}})
+
+    def following(name, values, path="admin", method="read", *, now=NOW, trust=None, stream="gateway/demo"):
+        store = trust if trust is not None else TrustStore.with_keys([pub])
+        verifier = grants.Verifier(None, policy, clock=lambda: now, trust=store, stream=stream)
+        state, record = verifier.read(list(values), path, method)
+        cases.append({"name": name, "mode": "following", "trust": store.document() if store.readable else None,
+                      "stream": stream, "policy_sha256": policy, "now": now, "values": list(values),
+                      "path_class": path, "method_class": method, "expect": {"state": state, "record": record}})
+
+    body = body_of(("admin", "orders"), ("read", "write"))
+    good = sealed_grant(body=body)
+    good_header = header(good, body)
+    local("none", [])
+    local("valid", [good_header])
+    local("valid the second before it expires", [good_header], now=START + 7199)
+    local("expired at its expiry", [good_header], now=START + 7200)
+    local("expired long after", [good_header], now=START + 99999)
+    local("expired for another class is invalid", [good_header], path="other", now=START + 8000)
+    local("in force within the skew but before not_before is invalid", [header(sealed_grant(body=body, not_before=NOW + 100,
+          expires=NOW + 9000), body)])
+    local("too early by more than the skew", [header(sealed_grant(body=body, not_before=NOW + 1000, expires=NOW + 9000), body)])
+    local("covers the other path class", [good_header], path="orders", method="write")
+    local("another path class", [good_header], path="other")
+    local("another method class", [good_header], method="delete")
+    local("another policy", [good_header], policy_sha="ab" * 32)
+    local("two headers", [good_header, good_header])
+    local("an empty value", [""])
+    local("a value too long", ["a" * 5000])
+    local("no dot", [grants._b64(good)])
+    local("an empty second part", [grants._b64(good) + "."])
+    local("not base64url", ["!!!." + grants._b64(body)])
+    local("padding is not canonical", [good_header + "="])
+    local("spaces around the value", ["  " + good_header + "  "])
+    local("a newline inside is not canonical", [good_header[:20] + "\n" + good_header[20:]])
+    local("signed by a key the store does not hold", [header(sealed_grant(body=body, key=stranger), body)])
+    local("signed by another key of the same role the store does not hold", [header(sealed_grant(body=body, key=other), body)])
+    local("a body that is not the one signed", [header(good, body_of(("admin",), ("read",)))])
+    local("a body that is not a grant body", [header(sealed_grant(body=b"{}"), b"{}")])
+    local("a lifetime past the limit", [header(sealed_grant(body=body, expires=START + grants.MAX_LIFETIME + 1), body)])
+    local("the longest lifetime", [header(sealed_grant(body=body, expires=START + grants.MAX_LIFETIME), body)], now=START + 5)
+    local("a seq other than 1", [header(sealed_grant(body=body, seq=2), body)])
+    local("for another target", [header(sealed_grant(body=body, targets=("host",)), body)])
+    local("for another stream", [header(sealed_grant(body=body, stream="gateway/demo"), body)])
+    local("another artifact", [header(sealed_grant(body=body, artifact="policy.core"), body)])
+    local("a bad container", [grants._b64(b"PPDE" + b"\x00" * 40) + "." + grants._b64(body)])
+    local("signed by two keys one of which counts", [header(sealed_grant(body=body, signers=[authority, other]), body)])
+    envelope_id = env.envelope_id(env.unseal(good)[0])
+    local("revoked by envelope id", [good_header], revoked=envelope_id + "\n")
+    local("revoked among others", [good_header], revoked="0" * 64 + "\n" + envelope_id + "\n" + "1" * 32 + "\n")
+    local("an empty revocation list", [good_header], revoked="")
+    local("a revocation list that does not read", [good_header], revoked="not an id\n")
+    local("a revocation list with a short id", [good_header], revoked="abc\n")
+    local("a revocation list that is not ASCII", [good_header], revoked="é\n")
+    local("a revoked grant that is expired reads invalid", [good_header], now=START + 8000, revoked=envelope_id + "\n")
+    # the older form, prismpath.grant/1 (L3)
+    key_id = sha(pub)
+
+    def older(*, policy_sha=policy, paths=("admin",), methods=("read",), not_before=START, expires=START + 7200,
+              signer=authority, grant_id="1" * 32, key=key_id, extra=None, spelled=None) -> str:
+        doc = {"expires": expires, "format": grants.FORMAT, "grant_id": grant_id, "key_id": key,
+               "method_classes": list(methods), "not_before": not_before, "path_classes": list(paths),
+               "policy_sha256": policy_sha}
+        doc.update(extra or {})
+        raw = spelled if spelled is not None else canon2.dumps(doc)
+        signature = signer.sign(grants.GRANT_DOMAIN + raw)
+        return grants._b64(raw) + "." + grants._b64(signature)
+
+    local("older form valid", [older()])
+    local("older form expired", [older()], now=START + 7200)
+    local("older form not yet", [older(not_before=NOW + 5, expires=NOW + 500)])
+    local("older form another policy", [older(policy_sha="cd" * 32)])
+    local("older form another class", [older()], path="orders")
+    local("older form signed by another key", [older(signer=other)])
+    local("older form of another key id", [older(key="ee" * 32)])
+    local("older form revoked by its id", [older()], revoked="1" * 32 + "\n")
+    local("older form with an unreadable revocation list", [older()], revoked="zz\n")
+    local("older form with a long lifetime", [older(expires=START + grants.MAX_LIFETIME + 1)])
+    local("older form with an extra member", [older(extra={"extra": 1})])
+    local("older form not canonical", [older(spelled=json.dumps({"a": 1}, indent=1).encode())])
+    local("older form with two path classes", [older(paths=("admin", "orders"))], path="orders")
+    local("older form with unsorted classes", [older(paths=("orders", "admin"))])
+    local("older form with a reserved class", [older(paths=("other",))], path="other")
+    local("older form that is not a document", [grants._b64(b"hello") + "." + grants._b64(b"x" * 64)])
+    # a home that follows a stream (GR3, L2)
+    stream = "gateway/demo"
+    sealed = sealed_grant(body=body, stream=stream)
+    following("following valid", [header(sealed, body)])
+    following("following another stream", [header(sealed, body)], stream="gateway/other")
+    following("following the stream the local verifier uses", [good_header])
+    revoked_store = TrustStore.with_keys([pub], revoked_envelopes=frozenset({env.envelope_id(env.unseal(sealed)[0])}))
+    following("following revoked in the store", [header(sealed, body)], trust=revoked_store)
+    revoked_policy = TrustStore.with_keys([pub], revoked_policies=frozenset({policy}))
+    following("following revoked policy", [header(sealed, body)], trust=revoked_policy)
+    revoked_key = TrustStore.with_keys([pub], revoked_keys=frozenset({env.key_id(pub)}))
+    following("following revoked key", [header(sealed, body)], trust=revoked_key)
+    following("following an unreadable store", [header(sealed, body)], trust=TrustStore(readable=False))
+    following("following refuses the older form", [older()])
+    floor_store = TrustStore.with_keys([pub], time_floor=START + 9000)
+    following("following the time floor ends a grant", [header(sealed, body)], trust=floor_store)
+    following("following expired", [header(sealed, body)], now=START + 7300)
+    following("following expired and revoked", [header(sealed, body)], now=START + 7300, trust=revoked_store)
+    following("following none", [])
+    return {"authority": pub.hex(), "cases": cases}
+
+
+# ------------------------------------------------------------------ identity
+
+def ec_key(name: str):
+    from cryptography.hazmat.primitives.asymmetric import ec
+    order = int("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16)
+    value = int.from_bytes(hashlib.sha256(f"prismpath.gateway test key {name}".encode()).digest(), "big") % (order - 1) + 1
+    return ec.derive_private_key(value, ec.SECP256R1())
+
+
+def at(offset: int) -> datetime.datetime:
+    return datetime.datetime.fromtimestamp(NOW + offset, datetime.timezone.utc)
+
+
+_SERIAL = [1000]
+
+
+def make_cert(key, issuer_key, issuer_name, *, subject="", ca=False, uris=(), dns=(), usage="auto", constraints=True,
+              start=-3600, end=86400, path_length=None, critical_san=None):
+    """A certificate for `key` signed by `issuer_key` with a fixed serial and a deterministic signature: a CA with
+    keyCertSign when `ca`, else a leaf with digitalSignature, its SANs the URIs and DNS names given. `usage` None
+    leaves the key usage out."""
+    from cryptography import x509
+    from cryptography.x509.oid import NameOID
+    from cryptography.hazmat.primitives import hashes
+    ca_usage = x509.KeyUsage(False, False, False, False, False, True, True, False, False)
+    leaf_usage = x509.KeyUsage(True, False, False, False, False, False, False, False, False)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, subject)]) if subject else x509.Name([])
+    _SERIAL[0] += 1
+    builder = (x509.CertificateBuilder().subject_name(name).issuer_name(issuer_name or name)
+               .public_key(key.public_key()).serial_number(_SERIAL[0]).not_valid_before(at(start)).not_valid_after(at(end)))
+    if constraints:
+        builder = builder.add_extension(x509.BasicConstraints(ca=ca, path_length=path_length), critical=True)
+    chosen = (ca_usage if ca else leaf_usage) if usage == "auto" else usage
+    if chosen is not None:
+        builder = builder.add_extension(chosen, critical=True)
+    names = [x509.UniformResourceIdentifier(uri) for uri in uris] + [x509.DNSName(entry) for entry in dns]
+    if names:
+        builder = builder.add_extension(x509.SubjectAlternativeName(names), critical=(not subject) if critical_san is None else critical_san)
+    builder = builder.add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+    builder = builder.add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(issuer_key.public_key()), critical=False)
+    return builder.sign(issuer_key, hashes.SHA256(), ecdsa_deterministic=True)
+
+
+class Authority:
+    """A trust domain's root CA, which issues leaves and intermediates."""
+
+    def __init__(self, domain: str, label: str = "", **kw):
+        self.domain, self.key = domain, ec_key(f"ca {domain} {label}")
+        kw.setdefault("uris", (f"spiffe://{domain}",))
+        self.cert = make_cert(self.key, self.key, None, subject=f"{domain} root", ca=True, **kw)
+
+    @property
+    def der(self) -> bytes:
+        from cryptography.hazmat.primitives import serialization
+        return self.cert.public_bytes(serialization.Encoding.DER)
+
+    def leaf(self, path="/billing/api", *, uris=None, label="leaf", **kw):
+        return make_cert(ec_key(f"{label} {self.domain}{path}"), self.key, self.cert.subject,
+                         uris=(f"spiffe://{self.domain}{path}",) if uris is None else uris, **kw)
+
+    def intermediate(self, label="mid", **kw):
+        sub = Authority.__new__(Authority)
+        sub.domain, sub.key = self.domain, ec_key(f"{label} {self.domain} {self.cert.serial_number}")
+        sub.cert = make_cert(sub.key, self.key, self.cert.subject, subject=f"{self.domain} {label}", ca=True, **kw)
+        return sub
+
+
+def pem_header(*certs) -> str:
+    from urllib.parse import quote
+    from cryptography.hazmat.primitives import serialization
+    return quote("".join(c.public_bytes(serialization.Encoding.PEM).decode("ascii") for c in certs), safe="")
+
+
+def bundle_bytes(doc) -> bytes:
+    return canon.canon2_bytes({"domains": doc, "encoding": "canon/2", "format": identity.BUNDLE_FORMAT})
+
+
+def map_bytes(entries) -> bytes:
+    return canon.canon2_bytes({"encoding": "canon/2", "entries": entries, "format": identity.MAP_FORMAT})
+
+
+def b64(raw: bytes) -> str:
+    return base64.b64encode(raw).decode("ascii")
+
+
+SPIFFE_IDS = ["spiffe://example.org/billing/api", "spiffe://example.org", "spiffe://example.org/", "spiffe://Example.org/a",
+              "spiffe://example.org/a/b/c", "spiffe://example.org/a//b", "spiffe://example.org/a/", "spiffe://example.org/./a",
+              "spiffe://example.org/../a", "spiffe://example.org/a/..", "spiffe://example.org/a%41", "spiffe://example.org:80/a",
+              "spiffe://user@example.org/a", "spiffe://example.org/a?x", "spiffe://example.org/a#x", "spiffe://example.org/a b",
+              "spiffe:///a", "spiffe://", "spiffe:/example.org/a", "SPIFFE://example.org/a", "http://example.org/a",
+              "spiffe://exa_mple.org/a", "spiffe://example.org/A_b-c.d", "spiffe://" + "a" * 255 + "/x",
+              "spiffe://" + "a" * 256 + "/x", "spiffe://example.org/" + "a" * 2030, "spiffe://example.org/" + "a" * 2040,
+              "spiffe://caf\u00e9.org/a", "spiffe://example.org/caf\u00e9", "", "spiffe://example.org/a\n", "spiffe://a.b/c.d"]
+
+
+def identity_cases() -> dict:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography import x509
+    org, other = Authority("example.org"), Authority("other.test")
+    stranger, rogue = Authority("stranger.test"), Authority("example.org", "rogue")
+    spiffe = []
+    for text in SPIFFE_IDS:
+        parsed = identity.parse_id(text)
+        spiffe.append({"text": text, "expect": None if parsed is None else [parsed[0], list(parsed[1])]})
+
+    rows = [{"match": "spiffe://example.org/ops/admin", "class": "admin"}, {"match": "spiffe://example.org/ops/*", "class": "ops"},
+            {"match": "spiffe://example.org/billing/*", "class": "billing"}, {"match": "spiffe://other.test/*", "class": "partner"}]
+    maps = []
+
+    def add_map(name: str, body: bytes, ids=()):
+        try:
+            entries = dist_kind.read_identity_map(body)
+            expect = {"entries": [[e.domain, list(e.segments), e.prefix, e.name] for e in entries],
+                      "classes": identity.classes(entries),
+                      "classified": [[one, identity.classify(entries, one)] for one in ids]}
+        except dist_kind.Refused as refused:
+            expect = {"cause": refused.cause}
+        maps.append({"name": name, "body": body.hex(), "expect": expect})
+
+    ids = ["spiffe://example.org/ops/admin", "spiffe://example.org/ops/x", "spiffe://example.org/ops", "spiffe://example.org/billing",
+           "spiffe://example.org/billing/a/b", "spiffe://example.org/other", "spiffe://other.test/anything", "spiffe://other.test",
+           "spiffe://elsewhere.test/x", "not an id", "spiffe://example.org"]
+    add_map("a map", map_bytes(rows), ids)
+    add_map("the first match wins", map_bytes(rows[1:] + rows[:1]), ids)
+    add_map("a trust domain with a star", map_bytes([{"match": "spiffe://example.org/*", "class": "all"}]), ids)
+    for name, row in [("a match that is not an id", {"match": "http://x/y", "class": "a"}),
+                      ("a trust domain alone", {"match": "spiffe://example.org", "class": "a"}),
+                      ("a star that does not close", {"match": "spiffe://example.org/a*", "class": "a"}),
+                      ("a star in the middle", {"match": "spiffe://example.org/*/a", "class": "a"}),
+                      ("a dot dot segment", {"match": "spiffe://example.org/../a", "class": "a"}),
+                      ("a trailing slash", {"match": "spiffe://example.org/a/", "class": "a"}),
+                      ("a percent escape", {"match": "spiffe://example.org/a%20b", "class": "a"}),
+                      ("a capital in the trust domain", {"match": "spiffe://Example.org/a", "class": "a"}),
+                      ("a port", {"match": "spiffe://example.org:80/a", "class": "a"}),
+                      ("a user", {"match": "spiffe://u@example.org/a", "class": "a"}),
+                      ("a reserved class none", {"match": "spiffe://example.org/a", "class": "none"}),
+                      ("a reserved class other", {"match": "spiffe://example.org/a", "class": "other"}),
+                      ("a reserved class invalid", {"match": "spiffe://example.org/a", "class": "invalid"}),
+                      ("a reserved class unknown", {"match": "spiffe://example.org/a", "class": "unknown"}),
+                      ("a class with a capital", {"match": "spiffe://example.org/a", "class": "Ops"}),
+                      ("a class with a dash", {"match": "spiffe://example.org/a", "class": "ops-x"}),
+                      ("a class of 32", {"match": "spiffe://example.org/a", "class": "a" * 32}),
+                      ("a class of 33", {"match": "spiffe://example.org/a", "class": "a" * 33}),
+                      ("a class that starts with a digit", {"match": "spiffe://example.org/a", "class": "1a"}),
+                      ("an extra member", {"match": "spiffe://example.org/a", "class": "a", "x": 1}),
+                      ("a missing member", {"match": "spiffe://example.org/a"}),
+                      ("a match that is a number", {"match": 5, "class": "a"}),
+                      ("a class that is a number", {"match": "spiffe://example.org/a", "class": 5})]:
+        add_map(name, map_bytes([row]), ["spiffe://example.org/a"])
+    add_map("a match listed twice", map_bytes([rows[0], rows[0]]))
+    add_map("no entries", map_bytes([]))
+    add_map("a thousand entries", map_bytes([{"match": f"spiffe://example.org/n{n}", "class": "a"} for n in range(1000)]))
+    add_map("a thousand and one", map_bytes([{"match": f"spiffe://example.org/n{n}", "class": "a"} for n in range(1001)]))
+    add_map("not an object", canon.canon2_bytes([]))
+    add_map("not canon", b'{"entries": []}')
+    add_map("another format", canon.canon2_bytes({"encoding": "canon/2", "entries": [], "format": "x/1"}))
+    add_map("another encoding", canon.canon2_bytes({"encoding": "canon/1", "entries": rows, "format": identity.MAP_FORMAT}))
+
+    # the bundle (ID1)
+    bundles = []
+
+    def add_bundle(name: str, domains: dict):
+        body = bundle_bytes(domains)
+        try:
+            read = dist_kind.read_identity_bundle(body)
+            expect = {"domains": {domain: list(cas) for domain, cas in sorted(read.items())}}
+        except dist_kind.Refused as refused:
+            expect = {"cause": refused.cause}
+        bundles.append({"name": name, "body": body.hex(), "expect": expect})
+
+    plain = Authority("other.test", "plain", uris=())
+    no_sign = Authority("example.org", "nosign", usage=x509.KeyUsage(False, False, False, False, False, False, True, False, False))
+    wrong_san = Authority("example.org", "wrongsan", uris=("spiffe://other.test",))
+    two_sans = Authority("example.org", "twosans", uris=("spiffe://example.org", "spiffe://example.org"))
+    path_san = Authority("example.org", "pathsan", uris=("spiffe://example.org/x",))
+    dns_san = Authority("example.org", "dnssan", uris=(), dns=("example.org",))
+    no_constraints = Authority("example.org", "noconstraints", constraints=False)
+    leaf_der = org.leaf("/x").public_bytes(serialization.Encoding.DER)
+    add_bundle("two trust domains", {"example.org": [b64(org.der)], "other.test": [b64(other.der)]})
+    add_bundle("a CA with no URI SAN", {"other.test": [b64(plain.der)]})
+    add_bundle("a leaf", {"example.org": [b64(leaf_der)]})
+    add_bundle("a CA without keyCertSign", {"example.org": [b64(no_sign.der)]})
+    add_bundle("a CA of another trust domain", {"example.org": [b64(wrong_san.der)]})
+    add_bundle("a CA with two URI SANs", {"example.org": [b64(two_sans.der)]})
+    add_bundle("a CA whose URI SAN has a path", {"example.org": [b64(path_san.der)]})
+    add_bundle("a CA with a DNS SAN only", {"example.org": [b64(dns_san.der)]})
+    add_bundle("a CA with no basic constraints", {"example.org": [b64(no_constraints.der)]})
+    add_bundle("unsorted", {"example.org": sorted([b64(org.der), b64(rogue.der)], reverse=True)})
+    add_bundle("sorted", {"example.org": sorted([b64(org.der), b64(rogue.der)])})
+    add_bundle("a repeat", {"example.org": [b64(org.der), b64(org.der)]})
+    add_bundle("empty list", {"example.org": []})
+    add_bundle("no trust domains", {})
+    add_bundle("a capital in the trust domain", {"Example.org": [b64(org.der)]})
+    add_bundle("a trust domain that is empty", {"": [b64(org.der)]})
+    add_bundle("not canonical base64", {"example.org": [b64(org.der).rstrip("=") + "AA"]})
+    add_bundle("base64 without padding", {"example.org": [b64(org.der).rstrip("=")] if b64(org.der).endswith("=") else [b64(org.der)[:-1]]})
+    add_bundle("base64 with a newline", {"example.org": [b64(org.der)[:10] + "\n" + b64(org.der)[10:]]})
+    add_bundle("not a certificate", {"example.org": [b64(b"not a certificate")]})
+    add_bundle("empty certificate", {"example.org": [""]})
+    add_bundle("trailing bytes", {"example.org": [b64(org.der + b"\x00")]})
+    add_bundle("a number", {"example.org": [5]})
+    add_bundle("a certificate too large", {"example.org": [b64(org.der + b"\x00" * 9000)]})
+    add_bundle("seventeen trust domains", {f"d{n}.test": [b64(Authority(f"d{n}.test").der)] for n in range(17)})
+    add_bundle("sixteen trust domains", {f"d{n}.test": [b64(Authority(f"d{n}.test").der)] for n in range(16)})
+    bundles.append({"name": "not an object", "body": canon.canon2_bytes([]).hex(), "expect": {"cause": "dist:bad-format"}})
+    bundles.append({"name": "an extra member", "body": canon.canon2_bytes(
+        {"domains": {"example.org": [b64(org.der)]}, "encoding": "canon/2", "format": identity.BUNDLE_FORMAT, "x": 1}).hex(),
+        "expect": {"cause": "dist:bad-format"}})
+    bundles.append({"name": "not canon", "body": b'{"domains": {}}'.hex(), "expect": {"cause": "dist:bad-format"}})
+    for entry in bundles[-3:]:
+        try:
+            dist_kind.read_identity_bundle(bytes.fromhex(entry["body"]))
+        except dist_kind.Refused as refused:
+            entry["expect"] = {"cause": refused.cause}
+
+    # the reading of a header (ID4, ID5)
+    reads = []
+    bundle = bundle_bytes({"example.org": [b64(org.der)], "other.test": [b64(other.der)]})
+    mapping = map_bytes([{"match": "spiffe://example.org/ops/*", "class": "ops"}, {"match": "spiffe://example.org/billing/*", "class": "billing"},
+                         {"match": "spiffe://other.test/ops/admin", "class": "ops"}])
+    header_name = "X-Client-Cert"
+
+    def add_read(name: str, values, *, peer="127.0.0.1", front=("127.0.0.1",), now=NOW, bundle=bundle, mapping=mapping,
+                 header=header_name, headers=None):
+        setting = identity.Setting.of(header, list(front))
+        reader = identity.Identity.from_bodies(bundle, mapping, setting, clock=lambda: now)
+        lower = {header.lower(): values if isinstance(values, list) else [values]} if values is not None else {}
+        try:
+            workload = reader.read(lower, peer)
+        except UnicodeDecodeError:
+            workload = "error"        # the gateway reads a request that raises as one it cannot read
+        reads.append({"name": name, "bundle": bundle.hex(), "map": mapping.hex(), "header": header, "front": list(front),
+                      "now": now, "values": [] if values is None else (values if isinstance(values, list) else [values]),
+                      "peer": peer, "expect": workload})
+
+    good = org.leaf("/billing/api")
+    add_read("a billing leaf", pem_header(good))
+    add_read("an ops leaf through an intermediate", pem_header(org.intermediate().leaf("/ops/x"), org.intermediate().cert))
+    mid = org.intermediate()
+    add_read("an ops leaf through an intermediate of its own", pem_header(mid.leaf("/ops/x"), mid.cert))
+    add_read("a leaf the map does not name", pem_header(org.leaf("/web")))
+    add_read("no header", None)
+    add_read("a leaf of the other trust domain", pem_header(other.leaf("/ops/admin")))
+    add_read("a leaf of the other trust domain not named", pem_header(other.leaf("/ops/other")))
+    add_read("the front proxy is an IPv6 address", pem_header(good), peer="::1", front=("::1",))
+    add_read("the same address spelled long", pem_header(good), peer="0:0:0:0:0:0:0:1", front=("::1",))
+    add_read("an IPv4 mapped address", pem_header(good), peer="::ffff:127.0.0.1", front=("::ffff:7f00:1",))
+    add_read("a peer that is not the front proxy", pem_header(good), peer="192.0.2.7")
+    add_read("a peer that is not an address", pem_header(good), peer="localhost")
+    add_read("no header from a stranger", None, peer="192.0.2.7")
+    add_read("two headers", [pem_header(good), pem_header(good)])
+    add_read("two uris", pem_header(org.leaf(uris=("spiffe://example.org/a", "spiffe://example.org/b"))))
+    add_read("no san", pem_header(org.leaf(uris=(), subject="x")))
+    add_read("dns only", pem_header(org.leaf(uris=(), dns=("web.example.org",))))
+    add_read("not spiffe", pem_header(org.leaf(uris=("https://example.org/web",))))
+    add_read("no path", pem_header(org.leaf(uris=("spiffe://example.org",))))
+    add_read("a leaf that is a CA", pem_header(org.leaf(ca=True, usage=x509.KeyUsage(True, False, False, False, False, False, False, False, False))))
+    add_read("no constraints", pem_header(org.leaf(constraints=False)))
+    add_read("no usage", pem_header(org.leaf(usage=None)))
+    add_read("cert sign", pem_header(org.leaf(usage=x509.KeyUsage(True, False, False, False, False, True, False, False, False))))
+    add_read("crl sign", pem_header(org.leaf(usage=x509.KeyUsage(True, False, False, False, False, False, True, False, False))))
+    add_read("no signature use", pem_header(org.leaf(usage=x509.KeyUsage(False, False, True, False, False, False, False, False, False))))
+    add_read("expired", pem_header(org.leaf(start=-7200, end=-60)))
+    add_read("not yet", pem_header(org.leaf(start=60, end=7200)))
+    add_read("valid at its first second", pem_header(org.leaf(start=0, end=7200)))
+    add_read("valid at its last second", pem_header(org.leaf(start=-7200, end=0)))
+    add_read("another domain's ca", pem_header(make_cert(ec_key("x"), other.key, other.cert.subject, uris=("spiffe://example.org/web",))))
+    add_read("a rogue ca", pem_header(rogue.leaf("/ops/admin")))
+    add_read("an unknown domain", pem_header(stranger.leaf("/web")))
+    add_read("self signed", pem_header(make_cert(ec_key("self"), ec_key("self"), None, uris=("spiffe://example.org/web",))))
+    der = bytearray(good.public_bytes(serialization.Encoding.DER))
+    der[-3] ^= 1
+    add_read("tampered", pem_header(good).replace("%0A", "%0A") if False else __import__("urllib.parse").parse.quote(
+        "-----BEGIN CERTIFICATE-----\n" + base64.encodebytes(bytes(der)).decode() + "-----END CERTIFICATE-----\n", safe=""))
+    middle_key = ec_key("middle")
+    not_ca = make_cert(middle_key, org.key, org.cert.subject, subject="mid", uris=("spiffe://example.org/mid",))
+    add_read("an intermediate that is not a CA", pem_header(make_cert(ec_key("below"), middle_key, not_ca.subject,
+                                                                       uris=("spiffe://example.org/web",)), not_ca))
+    chain = [org.intermediate()]
+    for _ in range(3):
+        chain.append(chain[-1].intermediate())
+    long_leaf = make_cert(ec_key("longleaf"), chain[-1].key, chain[-1].cert.subject, uris=("spiffe://example.org/ops/web",))
+    add_read("a chain of five", pem_header(long_leaf, *[ca.cert for ca in reversed(chain)]))
+    add_read("a chain of four", pem_header(long_leaf, *[ca.cert for ca in reversed(chain[:2])]) if False else
+             pem_header(make_cert(ec_key("fourleaf"), chain[1].key, chain[1].cert.subject, uris=("spiffe://example.org/ops/web",)),
+                        chain[1].cert, chain[0].cert))
+    add_read("a chain of three", pem_header(make_cert(ec_key("threeleaf"), chain[0].key, chain[0].cert.subject,
+                                                       uris=("spiffe://example.org/ops/web",)), chain[0].cert))
+    add_read("a chain of four ending at the root", pem_header(
+        make_cert(ec_key("fourleaf2"), chain[1].key, chain[1].cert.subject, uris=("spiffe://example.org/ops/web",)),
+        chain[1].cert, chain[0].cert, org.cert))
+    add_read("an intermediate with a path length of zero under a second one",
+             pem_header(make_cert(ec_key("pl"), org.intermediate("pl0", path_length=0).intermediate("below").key, org.cert.subject,
+                                  uris=("spiffe://example.org/web",))))
+    zero = org.intermediate("zero", path_length=0)
+    under_zero = zero.intermediate("underzero")
+    add_read("a path length of zero violated", pem_header(make_cert(ec_key("pl2"), under_zero.key, under_zero.cert.subject,
+                                                                    uris=("spiffe://example.org/ops/web",)), under_zero.cert, zero.cert))
+    add_read("a path length of zero held", pem_header(make_cert(ec_key("pl3"), zero.key, zero.cert.subject,
+                                                                uris=("spiffe://example.org/ops/web",)), zero.cert))
+    expired_mid = org.intermediate("expired", start=-7200, end=-60)
+    add_read("an expired intermediate", pem_header(make_cert(ec_key("e1"), expired_mid.key, expired_mid.cert.subject,
+                                                             uris=("spiffe://example.org/ops/web",)), expired_mid.cert))
+    unnamed = Authority("example.org", "unnamed")
+    add_read("an intermediate the root did not sign", pem_header(make_cert(ec_key("e2"), unnamed.key, unnamed.cert.subject,
+                                                                          uris=("spiffe://example.org/ops/web",)), unnamed.cert))
+    add_read("garbled", "not%20pem")
+    add_read("trailing text", pem_header(good) + "junk")
+    add_read("a bad escape", pem_header(good).replace("%0A", "%0", 1))
+    add_read("a lone percent", pem_header(good) + "%")
+    add_read("an escape that is not UTF-8", pem_header(good) + "%FF")
+    add_read("raw base64", base64.b64encode(good.public_bytes(serialization.Encoding.DER)).decode())
+    add_read("a header over the limit", pem_header(good) + "%20" * 6000)
+    add_read("not ASCII", "caf\u00e9")
+    add_read("a header with spaces around it", "  " + pem_header(good) + "  ")
+    add_read("an empty header", "")
+    add_read("the clock after the leaf expires", pem_header(good), now=NOW + 90000)
+    add_read("the clock before the leaf starts", pem_header(good), now=NOW - 90000)
+    return {"spiffe": spiffe, "maps": maps, "bundles": bundles, "reads": reads,
+            "settings": identity_setting_cases()}
+
+
+def identity_setting_cases() -> list:
+    cases = []
+    for header, front in [("X-Client-Cert", ["127.0.0.1"]), ("x-xfcc", ["::1", "10.0.0.1"]), ("Accept", ["127.0.0.1"]),
+                          ("content-type", ["127.0.0.1"]), ("X-PrismPath-Grant", ["127.0.0.1"]), ("Host", ["127.0.0.1"]),
+                          ("Connection", ["127.0.0.1"]), ("Content-Length", ["127.0.0.1"]), ("Transfer-Encoding", ["127.0.0.1"]),
+                          ("User-Agent", ["127.0.0.1"]), ("Accept-Language", ["127.0.0.1"]), ("bad name", ["127.0.0.1"]),
+                          ("", ["127.0.0.1"]), ("a" * 65, ["127.0.0.1"]), ("a" * 64, ["127.0.0.1"]), ("X-Cert", []),
+                          ("X-Cert", ["not an address"]), ("X-Cert", ["127.0.0.1", "127.0.0.1"]), ("X-Cert", ["::FFFF:127.0.0.1"]),
+                          ("X-Cert", ["2001:db8:0:0:1:0:0:1"]), ("X-Cert", ["2001:0db8:0000:0000:0000:0000:0000:0001"]),
+                          ("X-Cert", ["::"]), ("X-Cert", ["1::"]), ("X-Cert", ["1:0:0:2:0:0:0:3"]), ("X-Cert", ["01.2.3.4"]),
+                          (None, []), (None, ["127.0.0.1"])]:
+        try:
+            setting = identity.Setting.of(header, front)
+            expect = None if setting is None else {"header": setting.header, "front": sorted(setting.front)}
+            cases.append({"header": header, "front": front, "expect": expect})
+        except identity.IdentityError:
+            cases.append({"header": header, "front": front, "expect": "error"})
+    return cases
+
+
+def main() -> None:
+    corpus = {"format": FORMAT, "note": __doc__.split("\n\n")[0], "now": NOW, "grants": grant_cases(), "identity": identity_cases()}
+    OUT.write_text(json.dumps(corpus, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"{OUT}: {sum(len(v['cases']) for v in corpus.values() if isinstance(v, dict) and 'cases' in v)} cases")
+
+
+if __name__ == "__main__":
+    main()
