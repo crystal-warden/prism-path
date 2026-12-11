@@ -3810,6 +3810,38 @@
     "rationale": "Enforces a monotonic generation held outside the home so a home emptied of its recorded policy cannot be started again as if new (CM-5), automatically refusing it when it is found (SI-7(5)).",
     "does_not_satisfy": "Covers a home that names a witness and is checked at init, zones set, doctor and verify; a deployment that names no witness, a home whose witness files were also removed, and organizational change restrictions (CM-5) and incident alerting (SI-7(5)) remain the deployer's."
    }
+  },
+  "178": {
+   "name": "dist:below-threshold",
+   "class": "authority",
+   "kind": "security-control",
+   "owasp_asi": {
+    "ids": [
+     "ASI04"
+    ],
+    "rationale": "An artifact signed by fewer keys than the authority threshold needs carries the authority of one key where the owner asked for several, so it is not allowed to run."
+   },
+   "mitre_atlas": {
+    "ids": [
+     "AML.T0010.001"
+    ],
+    "rationale": "One stolen authority key is not enough to substitute an artifact where the store asks for several signatures, and the short envelope is refused."
+   },
+   "cwe": {
+    "ids": [
+     "CWE-347"
+    ],
+    "rationale": "Some signatures by trusted keys verify but fewer than the threshold require, so the artifact is not accepted."
+   },
+   "nist_800_53_r5": {
+    "ids": [
+     "cm-5",
+     "cm-14",
+     "si-7.15"
+    ],
+    "rationale": "Refuses to stage a distribution envelope that has a valid signature from a trusted key but fewer than the threshold the trust store names, enforcing change access restrictions (CM-5), signed component verification (CM-14) and code authentication (SI-7(15)) with more than one signer.",
+    "does_not_satisfy": "Counts distinct pinned raw Ed25519 keys at the enforcement point only; who holds each key, whether the holders are independent, the choice of threshold and host security remain the deployer's."
+   }
   }
  }
 }

@@ -85,10 +85,14 @@ def change(source: str) -> bytes:
                                "format": "prismpath.dist-change/1", "from": source})
 
 
-def rotation(add: str, retire: str = "") -> bytes:
-    """The canon/2 body of a rotation (section 11) adding the test key `add` and retiring the test key `retire`."""
-    return canon.canon2_bytes({canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-rotation/1",
-                               "add": GEN.public_raw(GEN.test_key(add)).hex(), "retire": key_id(retire) if retire else ""})
+def rotation(add: str, retire: str = "", threshold: Optional[int] = None) -> bytes:
+    """The canon/2 body of a rotation (section 11) adding the test key `add` and retiring the test key `retire`, and
+    setting the authority threshold when `threshold` is given (O5)."""
+    doc = {canon.ENCODING_KEY: canon.CANON2, "format": "prismpath.dist-rotation/1",
+           "add": GEN.public_raw(GEN.test_key(add)).hex(), "retire": key_id(retire) if retire else ""}
+    if threshold is not None:
+        doc["threshold"] = threshold
+    return canon.canon2_bytes(doc)
 
 
 def controller_key(key: str) -> bytes:
@@ -136,6 +140,7 @@ class EnforcementPoint:
     clock: Clock = field(default_factory=Clock)
     key: InstanceKey = field(default_factory=instance_key)
     authorities: List[str] = field(default_factory=lambda: ["A"])
+    authority_threshold: int = 1                   # S4: how many authorities must sign
     expiry_response: str = "refuse"
     kind: str = "host"
     artifact: str = "policy.ppt"
@@ -201,7 +206,7 @@ class EnforcementPoint:
                                        domain=changes.pop("domain", None) or install.domain_sha256(self.adapter()))
         return trust_module.anchor_bytes([public(name) for name in changes.pop("authorities", self.authorities)],
                                          target=self.kind, stream=self.stream, controller=controller,
-                                         fresh=self.fresh, install=part)
+                                         fresh=self.fresh, install=part, threshold=self.authority_threshold)
 
     def install_set(self, install_kind: str, bodies: dict, seq: int = 1, *, signers=None, metas=None,
                     **seal_args) -> list:
@@ -306,9 +311,9 @@ class EnforcementPoint:
         self.stage(body, seq, **seal_args)
         return self.pep.commit(STREAM, seq, seal_args.get("policy_sha256") or self.policy_of(body))
 
-    def rotate(self, seq: int, add: str, retire: str = "", signers=None) -> bytes:
+    def rotate(self, seq: int, add: str, retire: str = "", signers=None, threshold: Optional[int] = None) -> bytes:
         """Stage a rotation adding `add` and retiring `retire`, signed by the old key and the new one by default."""
-        body = rotation(add, retire)
+        body = rotation(add, retire, threshold)
         sealed = trust_statement("trust.rotation", body, seq=seq, signers=signers or (self.authorities[0], add),
                                  targets=(self.kind,))
         return self.pep.stage(sealed, body)

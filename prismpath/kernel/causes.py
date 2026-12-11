@@ -232,6 +232,7 @@ REGISTRY: Tuple[Tuple[int, str, str, str], ...] = (
     # and initialised again, so neither is told apart from a home that simply never changed.
     (176, "agent:home-generation-older", "authority", "an agent home whose generation is lower than the one its outside witness holds, or is the same generation with another floor than the witness holds, so a whole earlier set of its signed files was put back or another story was told at that generation; every call is refused and a write that would record the lower generation is refused, unless the owner signed a reset"),
     (177, "agent:home-emptied",          "state",     "an agent home that holds no floor and the first generation, initialised again, while its outside witness holds a later generation for it, so the home was emptied of its floor, attestation and manifest copy; every call is refused and a write that would record the first generation is refused, unless the owner signed a reset"),
+    (178, "dist:below-threshold",        "authority", "a distribution envelope with at least one counting authority signature and fewer than the threshold the trust store names, refused and nothing staged; no counting signature at all keeps the cause it had before the threshold went above one"),
 )
 
 DIST_RECONCILE_TIMEOUT = 172

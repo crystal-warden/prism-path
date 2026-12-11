@@ -23,8 +23,10 @@ from prismpath.distribution import kinds
 from prismpath.distribution.kinds import MAX_SEQ, Refused, Verdict, is_hex64, is_int, is_stream
 
 FORMAT = "prismpath.dist-trust-store/1"
-THRESHOLD = 1                                      # S6: the only threshold in this version
+THRESHOLD = 1                                      # S4: the threshold a store starts at, and the one every older store has
+MAX_THRESHOLD = kinds.MAX_THRESHOLD                # S2: a sealed envelope carries at most four signatures
 UNKNOWN_KEY, INVALID, REVOKED_KEY = "dist:unknown-key", "sig:invalid", "sig:revoked-key"
+BELOW_THRESHOLD = "dist:below-threshold"
 ROTATION_INVALID = "dist:rotation-invalid"
 _ROLE = re.compile(r"[a-z][a-z0-9-]{0,31}")
 _LISTS = ("revoked_envelopes", "revoked_keys", "revoked_policies")
@@ -34,6 +36,12 @@ _MEMBERS = frozenset({"encoding", "floors", "format", "keys", "retired", "thresh
 # K6, K7: the key sequence of the controller key, written only by a store that has held one, so a store that never
 # did keeps the bytes it had before the controller key was built
 _OPTIONAL = frozenset({"key_seq"})
+
+
+def threshold_fits(threshold: Any, authority_keys: int) -> bool:
+    """S4: a threshold of 1 always fits, and a larger one is 2 up to the number of authority keys that can sign,
+    and never above the four signatures one envelope carries."""
+    return is_int(threshold, 1, MAX_THRESHOLD) and (threshold == 1 or threshold <= authority_keys)
 
 
 @dataclass(frozen=True)
@@ -181,7 +189,6 @@ class TrustStore:
         key_seq = doc.get("key_seq", 0)
         require(is_int(key_seq, 0, MAX_SEQ), "key_seq")
         require(doc["format"] == FORMAT and doc["encoding"] == canon.CANON2, "format")
-        require(doc["threshold"] == THRESHOLD, "threshold")
         require(all(is_int(doc[name], 0, MAX_SEQ) for name in ("time_floor", "trust_seq")), "an integer")
         require(doc["trust_id"] == "" or is_hex64(doc["trust_id"]), "trust_id")
         require(all(isinstance(doc[name], list) and all(is_hex64(item) for item in doc[name])
@@ -195,6 +202,9 @@ class TrustStore:
         live_controllers = [kid for kid, held in doc["keys"].items() if isinstance(held, dict)
                             and held.get("role") == kinds.CONTROLLER and kid not in retired]
         require(len(live_controllers) <= 1, "more than one controller key")                     # K6
+        signing = sum(1 for kid, held in doc["keys"].items() if isinstance(held, dict) and held.get("role") == kinds.AUTHORITY
+                      and kid not in retired and kid not in doc["revoked_keys"])
+        require(threshold_fits(doc["threshold"], signing), "threshold")                         # S4
         return cls(keys=_read_keys(doc["keys"], "trust store"), retired=tuple(retired), revoked_keys=frozenset(doc["revoked_keys"]),
                    revoked_envelopes=frozenset(doc["revoked_envelopes"]),
                    revoked_policies=frozenset(doc["revoked_policies"]), floors=dict(doc["floors"]),
@@ -272,7 +282,8 @@ class TrustStore:
         """O2 to O4 for a rotation whose envelope already counts under this store (V3) and reads (V11): the key in
         `add` signs it too, so it is signed under the store it leaves as well, `add` is neither the PEP's own
         instance key, a revoked key nor a key the store retired, since a retired key does not come back, and
-        `retire` names a key the store holds. None, or `dist:rotation-invalid`."""
+        `retire` names a key the store holds. O5: the threshold the rotation leaves is one its keys can reach, and the
+        keys it leaves count that many signatures on this envelope, which a threshold above the keys it leaves never does. None, or `dist:rotation-invalid`."""
         from prismpath.onion import keys
         keys.require()
         doc = kinds.read_rotation(body)
@@ -289,12 +300,13 @@ class TrustStore:
             live.discard(doc["retire"])
         if len(live) > MAX_KEYS:
             return "dist:too-large"                                  # K5: a ninth key
-        for kid, signature in entries:
-            if kid == added_id:
-                if keys.verify(added, signature, message):
-                    return None                                      # O2
-                break
-        return ROTATION_INVALID
+        threshold = doc.get("threshold", self.threshold)
+        signers = {kid for kid in live if kid == added_id or (self.keys[kid].role == kinds.AUTHORITY
+                                                                and kid not in self.revoked_keys)}
+        publics = {kid: self.keys[kid].public for kid in signers if kid != added_id}
+        publics[added_id] = added
+        valid = {kid for kid, signature in entries if kid in publics and keys.verify(publics[kid], signature, message)}
+        return None if added_id in valid and len(valid) >= threshold else ROTATION_INVALID   # O2, O5
 
     def apply_rotation(self, envelope, body: bytes) -> "TrustStore":
         """The store after a verified `trust.rotation` at the next trust sequence (O1): the new key is held in the
@@ -310,21 +322,22 @@ class TrustStore:
             retired.append(doc["retire"])
         while len(retired) > MAX_RETIRED:                            # K5: the oldest retired id is forgotten, and
             keys.pop(retired.pop(0), None)                           # its signature then reads as an unknown key's
-        return replace(self, keys=keys, retired=tuple(retired), trust_seq=envelope.seq,
-                       trust_id=envelope.envelope_id)
+        return replace(self, keys=keys, retired=tuple(retired), threshold=doc.get("threshold", self.threshold),
+                       trust_seq=envelope.seq, trust_id=envelope.envelope_id)
 
     # ------------------------------------------------------------------ S3 to S5
     def counting(self, entries: Sequence[Tuple[str, bytes]], message: bytes, role: str = kinds.AUTHORITY) -> Verdict:
         """S3 to S5. An entry counts when its key id names a key the store holds in `role`, that key is neither
         revoked nor retired, and its signature over `message` verifies. Any other entry is skipped, as DSSE
         skips it, and a key id only finds the key. The envelope is signed when at least the threshold count.
-        Otherwise the one cause is `sig:revoked-key` when an entry verifies under a revoked or retired key,
+        Otherwise the one cause is `dist:below-threshold` when some count and fewer than the threshold do, then
+        `sig:revoked-key` when an entry verifies under a revoked or retired key,
         `sig:invalid` when an entry names a held key and does not verify, and `dist:unknown-key` otherwise."""
         if not self.readable:
             return Verdict(UNKNOWN_KEY)
         from prismpath.onion import keys
         keys.require()
-        counting, revoked_verifies, held_fails = 0, False, False
+        counted, revoked_verifies, held_fails = set(), False, False
         for kid, signature in entries:
             key = self.keys.get(kid)
             if key is None:
@@ -335,9 +348,11 @@ class TrustStore:
             if kid in self.retired or kid in self.revoked_keys:
                 revoked_verifies = True
             elif key.role == role:
-                counting += 1
-        if counting >= self.threshold:
+                counted.add(kid)                                     # S4: distinct keys, a key never counts twice
+        if len(counted) >= self.threshold:
             return Verdict(None)
+        if counted:
+            return Verdict(BELOW_THRESHOLD)
         if revoked_verifies:
             return Verdict(REVOKED_KEY)
         return Verdict(INVALID if held_fails else UNKNOWN_KEY)
@@ -412,7 +427,8 @@ class Anchor:
 
 
 def anchor_bytes(public_keys: Sequence[bytes], *, target: str, stream: str, controller: Optional[bytes] = None,
-                 fresh: int = 0, version: Optional[int] = None, install: Optional[dict] = None) -> bytes:
+                 fresh: int = 0, version: Optional[int] = None, install: Optional[dict] = None,
+                 threshold: int = THRESHOLD) -> bytes:
     """The canon/2 bytes of an anchor trusting the authority keys `public_keys` (32 raw bytes each). The owner's
     tool. It writes `prismpath.dist-trust/2` with the controller key and `fresh` when a controller key is given,
     and `/1` otherwise unless `version` asks for 2, so a PEP that reads `/1` alone is never handed a `/2` it
@@ -420,7 +436,7 @@ def anchor_bytes(public_keys: Sequence[bytes], *, target: str, stream: str, cont
     keys = {canon.sha256_hex(bytes(raw)): Key(bytes(raw), kinds.AUTHORITY) for raw in public_keys}
     version = version or (2 if controller is not None or fresh or install is not None else 1)
     doc = {canon.ENCODING_KEY: canon.CANON2, "format": ANCHOR_FORMAT if version == 2 else ANCHOR_FORMAT_1,
-           "keys": _keys_document(keys), "stream": stream, "target": target, "threshold": THRESHOLD}
+           "keys": _keys_document(keys), "stream": stream, "target": target, "threshold": threshold}
     if version == 2:
         if controller is None:
             raise ValueError("a prismpath.dist-trust/2 anchor names the first controller key (P4, K6)")
@@ -441,10 +457,11 @@ def read_anchor(raw: bytes) -> Anchor:
     version = {ANCHOR_FORMAT: 2, ANCHOR_FORMAT_1: 1}.get(doc.get("format")) if isinstance(doc, dict) else None
     members = _ANCHOR_MEMBERS_2 if version == 2 else _ANCHOR_MEMBERS
     optional = {"install"} if version == 2 else set()
-    if not (version and members <= set(doc) <= members | optional and doc["encoding"] == canon.CANON2 and doc["threshold"] == THRESHOLD
-            and doc["target"] in kinds.TARGET_KINDS and is_stream(doc["stream"])):
+    if not (version and members <= set(doc) <= members | optional and doc["encoding"] == canon.CANON2 and doc["target"] in kinds.TARGET_KINDS and is_stream(doc["stream"])):
         raise Refused(kinds.BAD_FORMAT, "not a trust anchor")
     keys = _read_keys(doc["keys"], "trust anchor")
+    if not threshold_fits(doc["threshold"], len(keys)):
+        raise Refused(kinds.BAD_FORMAT, "a trust anchor whose threshold its keys cannot reach (S4)")
     if not keys:
         raise Refused(kinds.BAD_FORMAT, "a trust anchor with no key")
     if any(key.role != kinds.AUTHORITY for key in keys.values()):

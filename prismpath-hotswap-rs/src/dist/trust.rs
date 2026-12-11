@@ -18,7 +18,7 @@ use super::envelope::{Entry, Envelope};
 use super::install::{self, AnchorPart, Record};
 use super::{
     load, require, Anchor2Format, AnchorFormat, ArtifactKind, Canon2Tag, Hex64, MaybeHex64, Refused, SortedSet, Stream, TargetKind,
-    TrustStoreFormat, Verdict, AUTHORITY, BAD_FORMAT, CONTROLLER, MAX_SEQ, ROTATION_INVALID, SIG_INVALID, SIG_REVOKED_KEY,
+    TrustStoreFormat, Verdict, AUTHORITY, BAD_FORMAT, BELOW_THRESHOLD, CONTROLLER, MAX_SEQ, MAX_THRESHOLD, ROTATION_INVALID, SIG_INVALID, SIG_REVOKED_KEY,
     TOO_LARGE, TRUST_REPLAY, UNKNOWN_KEY,
 };
 use std::collections::BTreeSet;
@@ -27,8 +27,14 @@ use prismpath_rs::canon2::codec;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// S6: the only threshold in this version.
+/// S4: the threshold a store starts at, and the one every older store has.
 pub const THRESHOLD: i64 = 1;
+
+/// S4: a threshold of 1 always fits, and a larger one is 2 up to the number of authority keys that can sign, and
+/// never above the four signatures one envelope carries.
+pub fn threshold_fits(threshold: i64, authority_keys: usize) -> bool {
+    (1..=MAX_THRESHOLD).contains(&threshold) && (threshold == 1 || threshold as usize <= authority_keys)
+}
 
 /// A key role (K4): a lower case letter, then up to 31 of `a-z`, `0-9` and `-`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -146,6 +152,14 @@ impl TrustStore {
         TrustStore { keys, ..TrustStore::default() }
     }
 
+    /// S4: how many authority keys can sign, those neither retired nor revoked.
+    pub fn signing_keys(&self) -> usize {
+        self.keys
+            .iter()
+            .filter(|(kid, key)| key.role.as_str() == AUTHORITY && !self.retired.contains(kid) && !self.revoked_keys.contains(kid))
+            .count()
+    }
+
     /// The store a PEP holds when its file cannot be read: it counts nothing (K1).
     pub fn unreadable() -> TrustStore {
         TrustStore { readable: false, ..TrustStore::default() }
@@ -166,7 +180,6 @@ impl TrustStore {
     /// The store in `raw`, or `Refused` (`dist:bad-format`, `document:not-canonical`) when it is not one.
     pub fn from_bytes(raw: &[u8]) -> Result<TrustStore, Refused> {
         let store: TrustStore = load(raw, "trust store")?;
-        require(store.threshold == THRESHOLD, "trust store threshold")?;
         require(
             (0..=MAX_SEQ).contains(&store.time_floor) && (0..=MAX_SEQ).contains(&store.trust_seq),
             "trust store integer",
@@ -188,6 +201,7 @@ impl TrustStore {
         let controllers =
             store.keys.iter().filter(|(kid, key)| key.role.as_str() == CONTROLLER && !retired.contains(kid)).count();
         require(controllers <= 1, "a trust store with more than one controller key (K6)")?;
+        require(threshold_fits(store.threshold, store.signing_keys()), "trust store threshold")?; // S4
         Ok(store)
     }
 
@@ -215,14 +229,15 @@ impl TrustStore {
     /// S3 to S5. An entry counts when its key id names a key the store holds in `role`, that key is
     /// neither revoked nor retired, and its signature over `message` verifies. Any other entry is
     /// skipped, as DSSE skips it, and a key id only finds the key. The envelope is signed when at least
-    /// the threshold count. Otherwise the one cause is `sig:revoked-key` when an entry verifies under a
+    /// the threshold count, distinct keys each. Otherwise the one cause is `dist:below-threshold` when some count and
+    /// fewer than the threshold do, then `sig:revoked-key` when an entry verifies under a
     /// revoked or retired key, `sig:invalid` when an entry names a held key and does not verify, and
     /// `dist:unknown-key` otherwise.
     pub fn counting(&self, entries: &[Entry], message: &[u8], role: &str) -> Verdict {
         if !self.readable {
             return Verdict::refused(UNKNOWN_KEY);
         }
-        let (mut counting, mut revoked_verifies, mut held_fails) = (0i64, false, false);
+        let (mut counted, mut revoked_verifies, mut held_fails) = (BTreeSet::new(), false, false);
         for entry in entries {
             let kid = entry.key_id_hex();
             let Some(key) = self.keys.get(&kid) else { continue };
@@ -233,11 +248,13 @@ impl TrustStore {
             if self.retired.contains(&kid) || self.revoked_keys.contains(&kid) {
                 revoked_verifies = true;
             } else if key.role.as_str() == role {
-                counting += 1;
+                counted.insert(kid); // S4: distinct keys, a key never counts twice
             }
         }
-        if counting >= self.threshold {
+        if counted.len() as i64 >= self.threshold {
             Verdict::default()
+        } else if !counted.is_empty() {
+            Verdict::refused(BELOW_THRESHOLD)
         } else if revoked_verifies {
             Verdict::refused(SIG_REVOKED_KEY)
         } else if held_fails {
@@ -286,10 +303,28 @@ impl TrustStore {
         if live.len() > MAX_KEYS {
             return Some(TOO_LARGE); // K5: a ninth key
         }
-        let signed = entries.iter().find(|entry| entry.key_id_hex() == added_id);
-        match signed {
-            Some(entry) if crate::verify_ed25519(&added, message, &entry.signature) => None, // O2
-            _ => Some(ROTATION_INVALID),
+        let threshold = rotation.threshold.unwrap_or(self.threshold);
+        let signers: BTreeSet<&Hex64> = live
+            .iter()
+            .copied()
+            .filter(|kid| {
+                **kid == added_id
+                    || self.keys.get(*kid).is_some_and(|key| key.role.as_str() == AUTHORITY && !self.revoked_keys.contains(*kid))
+            })
+            .collect();
+        let valid: BTreeSet<Hex64> = entries
+            .iter()
+            .filter_map(|entry| {
+                let kid = entry.key_id_hex();
+                let public = if kid == added_id { Some(added) } else { self.keys.get(&kid).map(|key| key.public.raw()) };
+                let holds = signers.contains(&kid) && public.is_some_and(|public| crate::verify_ed25519(&public, message, &entry.signature));
+                holds.then_some(kid)
+            })
+            .collect();
+        if valid.contains(&added_id) && valid.len() as i64 >= threshold {
+            None // O2, O5
+        } else {
+            Some(ROTATION_INVALID)
         }
     }
 }
@@ -448,6 +483,7 @@ impl TrustStore {
         Ok(TrustStore {
             keys,
             retired,
+            threshold: rotation.threshold.unwrap_or(self.threshold),
             trust_seq: envelope.seq,
             trust_id: MaybeHex64(Some(envelope.envelope_id())),
             ..self.clone()
@@ -563,6 +599,19 @@ pub fn anchor2_bytes(
     fresh: i64,
     install: Option<AnchorPart>,
 ) -> Result<Vec<u8>, Refused> {
+    anchor2_bytes_at(public_keys, target, stream, controller, fresh, install, THRESHOLD)
+}
+
+/// `anchor2_bytes` with an authority `threshold` of 1 to the number of keys and at most 4 (S4).
+pub fn anchor2_bytes_at(
+    public_keys: &[[u8; 32]],
+    target: TargetKind,
+    stream: &Stream,
+    controller: &[u8; 32],
+    fresh: i64,
+    install: Option<AnchorPart>,
+    threshold: i64,
+) -> Result<Vec<u8>, Refused> {
     let doc = Anchor2Doc {
         controller: Hex64::from_raw(controller),
         encoding: Canon2Tag,
@@ -572,7 +621,7 @@ pub fn anchor2_bytes(
         keys: TrustStore::with_keys(public_keys, &Role::authority()).keys,
         stream: stream.clone(),
         target,
-        threshold: THRESHOLD,
+        threshold,
     };
     let raw = prismpath_rs::canon2::codec::to_bytes(&doc).map_err(|error| Refused::new(BAD_FORMAT, error.to_string()))?;
     read_anchor(&raw)?;
@@ -602,7 +651,7 @@ pub fn read_anchor(raw: &[u8]) -> Result<Anchor, Refused> {
     };
     if format.as_deref() == Some(Anchor2Format::TEXT) {
         let doc: Anchor2Doc = load(raw, "trust anchor")?;
-        require(doc.threshold == THRESHOLD, "a trust anchor's threshold")?;
+        require(threshold_fits(doc.threshold, doc.keys.len()), "a trust anchor's threshold")?;
         require((0..=MAX_SEQ).contains(&doc.fresh), "a trust anchor's fresh")?;
         check_keys(&doc.keys, 1)?;
         let controller_id = Hex64::of(&doc.controller.raw());
@@ -627,7 +676,7 @@ pub fn read_anchor(raw: &[u8]) -> Result<Anchor, Refused> {
         });
     }
     let doc: AnchorDoc = load(raw, "trust anchor")?;
-    require(doc.threshold == THRESHOLD, "a trust anchor's threshold")?;
+    require(threshold_fits(doc.threshold, doc.keys.len()), "a trust anchor's threshold")?;
     check_keys(&doc.keys, 0)?;
     Ok(Anchor {
         keys: doc.keys,
