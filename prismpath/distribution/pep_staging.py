@@ -4,6 +4,7 @@
 of every kind to the durable state."""
 from __future__ import annotations
 
+import contextlib
 import os
 from dataclasses import replace
 from typing import Dict, Iterable, Optional, Tuple
@@ -100,7 +101,7 @@ class StagingMixin:
         if installing:
             return self._stage_install(envelope, bytes(sealed), bytes(body))
         if answer:
-            return self._apply_answer(envelope, bytes(body))
+            return self._apply_answer(envelope, bytes(sealed), bytes(body))
         if envelope.artifact == "trust.revocation":
             return self._apply_revocation(envelope, body)
         if envelope.artifact == "trust.rotation":
@@ -465,13 +466,15 @@ class StagingMixin:
         return self._record(event, install.WIDENED if widened else None, install.TRUST)
 
     # ------------------------------------------------------------------ OP1 to OP4: the operator's answer
-    def _apply_answer(self, envelope, body: bytes) -> bytes:
+    def _apply_answer(self, envelope, sealed: bytes, body: bytes) -> bytes:
         """OP2 to OP4: an answer that verified names this PEP's id and an open escalation the action floor made under
         the floor it still holds, `dist:answer-unbound` otherwise. An `allow` past the signed `answer_rate` is
-        `dist:floor-rate` and the escalation stays open. Otherwise the count and then the escalation, written as
-        answered, are durable before the PEP acts, the answer leaves a receipt with basis `operator`, the answer's
-        envelope id and the receipt hash it answered, and the PEP sends `answered` with subject 5. An `allow` lets
-        the one request of that escalation through once, uncounted by AF8, and a `refuse` keeps it refused."""
+        `dist:floor-rate` and the escalation stays open. Otherwise, with the count durable, the PEP keeps the sealed
+        answer it verified beside its floor log, then writes the escalation as answered before it acts, and then the
+        answer's receipt, with basis `operator`, the answer's envelope id, the receipt hash it answered and `kept`,
+        goes into the floor log, which the PEP seals again so the seal covers the receipt and the kept answer. The
+        PEP sends `answered` with subject 5. An `allow` lets the one request of that escalation through once,
+        uncounted by AF8, and a `refuse` keeps it refused."""
         doc = kinds.read_answer(body)
         held = self.floor_set()
         book = self.book()
@@ -486,16 +489,41 @@ class StagingMixin:
             rate = meta.get("answer_rate")
             if rate is None or book.spend_answer(rate, now) is None:
                 return self._refuse(floors.RATE, subject=kinds.ANSWER, envelope_id=envelope.envelope_id)   # OP4
-        book.answered(open_one)                                      # OP3: before the PEP acts on it
-        data, digest = floors.receipt({"basis": "operator", "outcome": doc["answer"], "answer": envelope.envelope_id,
-                                       "answers": doc["receipt"], "policy_sha256": held.policy_sha256,
-                                       "mark": self.receipt_mark(), **self._receipt_place(None)})
+        log = self._floor_log()
+        with self._floor_log_lock():
+            log.keep_answer(envelope.envelope_id, sealed, body)      # before any receipt names it
+            book.answered(open_one)                                  # OP3: before the PEP acts on it
+            data, digest = log.append({"basis": "operator", "outcome": doc["answer"], "answer": envelope.envelope_id,
+                                       "answers": doc["receipt"], "policy_sha256": held.policy_sha256, "kept": True,
+                                       "mark": self.receipt_mark(), **self._receipt_place(None)}, floors.receipt)
+            log.seal(self.instance_key, held.policy_sha256)
         self.operator_receipts.append({"decision": doc["answer"], "basis": "operator",
                                        "answer": envelope.envelope_id, "answers": doc["receipt"],
                                        "policy_sha256": held.policy_sha256, "receipt": data, "receipt_sha256": digest})
         self.audit.append("distribution", "answered", {"envelope_id": envelope.envelope_id, "answer": doc["answer"],
                                                       "receipt": doc["receipt"], "result": "answered"})
         return self._record("answered", None, kinds.ANSWER)
+
+    def _floor_log(self):
+        """SI11: the floor log beside the install record, the one a home's deciders write its floor receipts into."""
+        from prismpath.ledgers.floor_log import FloorLog
+        from prismpath.onion.home import FLOOR_RECEIPTS
+        return FloorLog(os.path.join(self.installed.dir, FLOOR_RECEIPTS))
+
+    @contextlib.contextmanager
+    def _floor_log_lock(self):
+        """The floor's lock, which a home's deciders hold around each line they append, so the PEP's line and seal never
+        interleave with theirs. A system with no `fcntl` has no such deciders and takes no lock."""
+        from prismpath.onion.home import FLOOR_LOCK
+        try:
+            import fcntl
+        except ImportError:
+            yield
+            return
+        os.makedirs(self.installed.dir, exist_ok=True)
+        with open(os.path.join(self.installed.dir, FLOOR_LOCK), "a+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
 
     # ------------------------------------------------------------------ B2: the trust statements
     def _adopt(self, envelope, store: TrustStore) -> None:

@@ -892,8 +892,8 @@
    "pattern": "**/*.py"
   },
   "expect": {
-   "answer": "allow",
-   "cause_code": null
+   "answer": "deny",
+   "cause_code": 111
   }
  },
  {
@@ -959,8 +959,8 @@
    "pattern": "TODO"
   },
   "expect": {
-   "answer": "allow",
-   "cause_code": null
+   "answer": "deny",
+   "cause_code": 111
   }
  },
  {

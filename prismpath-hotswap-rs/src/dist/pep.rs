@@ -314,7 +314,7 @@ pub trait Adapter {
     }
 
     /// Replace the runtime after a reconcile deadline so it holds only the action floor and fallback policy.
-    fn reset(&self, fallback: Option<&Release>, cause: &str, _floor: Option<&InstallSet>) -> Result<(), PepError> {
+    fn reset(&mut self, fallback: Option<&Release>, cause: &str, _floor: Option<&InstallSet>) -> Result<(), PepError> {
         match fallback {
             Some(release) => self.withdraw_to(release, cause),
             None => self.deactivate(cause),
@@ -3645,8 +3645,8 @@ impl Adapter for HostAdapter {
         Ok(())
     }
 
-    fn reset(&self, fallback: Option<&Release>, cause: &str, _floor: Option<&InstallSet>) -> Result<(), PepError> {
-        self.host.withdraw(cause).map_err(host_error)?;
+    fn reset(&mut self, fallback: Option<&Release>, cause: &str, _floor: Option<&InstallSet>) -> Result<(), PepError> {
+        self.host = self.host.fresh_withdrawn(cause).map_err(host_error)?; // C15
         if let Some(release) = fallback {
             self.activate(release)?;
         }

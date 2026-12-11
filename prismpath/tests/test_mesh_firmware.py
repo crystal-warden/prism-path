@@ -94,7 +94,7 @@ def test_the_simulated_checks_are_the_board_checks():
     assert board_run.checks is checks
     assert checks.CHECKS == ["flashed", "release_b_committed", "bad_signature_refused", "replay_refused_across_a_reset",
                              "widening_refused", "revocation_applied_then_refused", "expiry_refused_by_default",
-                             "hold_keeps_deciding", "hold_dropped_on_revocation"]
+                             "hold_keeps_deciding", "hold_dropped_on_revocation", "nvs_within_partition"]
 
 
 def test_check_1_every_node_starts_from_one_build_with_its_own_instance_key(seven):
@@ -132,6 +132,74 @@ def test_check_7_expiry_is_refused_by_default_and_held_on_the_hold_build_until_a
     _passed(out["hold_keeps_deciding"], 1)
     _passed(out["hold_dropped_on_revocation"], 1)
     assert fleet.holds == [0, 0, 1]
+
+
+def test_check_8_each_record_writes_its_counter_part_and_no_write_fails_inside_both_partitions(seven):
+    out, _fleet_of_seven = seven
+    _passed(out["nvs_within_partition"])
+    assert all("1 record wrote 24 bytes of 24 each; 0 failed writes" in detail
+               for detail in out["nvs_within_partition"]["detail"].values())
+
+
+def test_check_8_fails_a_node_whose_writes_do_not_take(binary):
+    """The eighth check reads the failures and the bytes the node reports: node 0, whose NVS writes fail, fails it and
+    the other two nodes pass."""
+    signer = _installer()
+    fleet = _fleet(binary, install=INSTALL)
+    try:
+        checks.deliver_bounds(fleet, signer)
+        fleet.lines(["wfail 0 1"])
+        result = checks.nvs_report(fleet, signer, TABLE_A, 3, "")
+        assert result["boards"] == {"node0": False, "node1": True, "node2": True}, result
+    finally:
+        fleet.close()
+
+
+class _ReportedStore:
+    """A fleet of one node whose store reports `before` and then `after`, to hold each part of the eighth check on
+    its own."""
+    ids = ["node0"]
+
+    def __init__(self, before: dict, after: dict, records: int = 1):
+        self._reports = [before, after]
+        self._records = records
+
+    def nvs(self, node_id):
+        return self._reports.pop(0)
+
+    def deliver(self, sealed, body):
+        return {"node0": [object()] * self._records}
+
+
+_CLEAN = {"nvs_written": 1000, "nvs_failures": 0, "used": 10, "free": 90, "copy_used": 5, "copy_free": 45}
+
+
+@pytest.mark.parametrize("change,passes", [
+    ({}, True),
+    ({"nvs_written": 1023}, False),                # one record wrote less than its counter part
+    ({"nvs_written": 1025}, False),                # or more
+    ({"nvs_failures": 1}, False),                  # a write did not take
+    ({"free": 0}, False),                          # `nvs` is full
+    ({"copy_free": 0}, False),                     # `nvs_copy` is full
+])
+def test_check_8_holds_each_part_of_what_the_store_reports(change, passes):
+    after = {**_CLEAN, "nvs_written": _CLEAN["nvs_written"] + checks.RECORD_WRITE_BYTES, **change}
+    result = checks.nvs_report(_ReportedStore(dict(_CLEAN), after), _installer(), TABLE_A, 3, "")
+    assert result["passed"] is passes, result
+
+
+def test_check_8_fails_a_node_that_made_no_record_to_measure():
+    result = checks.nvs_report(_ReportedStore(dict(_CLEAN), dict(_CLEAN), records=0), _installer(), TABLE_A, 3, "")
+    assert result["passed"] is False, result
+
+
+def test_check_8_counts_the_entries_a_node_uses_against_its_partition_table(seven):
+    out, fleet = seven
+    report = fleet.nvs("node0")
+    table = sim.partitions(MESH / "partitions.csv")
+    assert report["used"] + report["free"] == (table["nvs"][3] // sim.NVS_PAGE - 1) * sim.NVS_ENTRIES
+    assert report["copy_used"] + report["copy_free"] == (table["nvs_copy"][3] // sim.NVS_PAGE - 1) * sim.NVS_ENTRIES
+    assert report["used"] > 0 and report["copy_used"] > 0
 
 
 def _commit(fleet, signer, table, seq, replaces=""):

@@ -99,7 +99,7 @@ impl Adapter for Flaky {
     }
 
     fn reset(
-        &self,
+        &mut self,
         fallback: Option<&Release>,
         cause: &str,
         floor: Option<&prismpath_hotswap_rs::dist::install::InstallSet>,
@@ -1237,6 +1237,29 @@ fn failed_reset_retries_with_unable_notices_naming_running_release_then_enters_c
     let contained_errors = contained_ev["data"]["errors"].as_array().unwrap();
     assert!(!timeout_errors.is_empty());
     assert!(contained_errors.iter().any(|item| item.as_str().unwrap_or("").contains("reset failed")));
+}
+
+/// C15. A reset starts a fresh runtime and does not ask the old one, so a fault the old host carries in memory, here
+/// a commit hook that fails every withdrawal, leaves nothing in the runtime the reset starts.
+#[test]
+fn a_reset_leaves_no_state_of_the_old_runtime() {
+    let mut rig = Rig::installing("reconcile_reset_fresh");
+    rig.ceil(&[&old(), &new()], 1);
+    let held_policy = rig.pep.installed.held(prismpath_hotswap_rs::dist::install::SetKind::Floor).unwrap().doc.policy_sha256.as_str().to_string();
+    assert_eq!(rig.send(&floor_with_reconcile(2, Some(60), false, &held_policy)).event, "install-applied");
+    rig.commit_at(&old(), 1);
+    rig.stage(&ppt(&new(), &at(2)), &new());
+    rig.switches.set(true, true);
+    assert_eq!(read(&rig.pep.commit(STREAM, 2, &h(&new()), 0).unwrap()).event, "reconciling");
+    assert_eq!(rig.host_active(), json!(h(&old()).as_str()), "the old runtime still runs the release it held");
+    host_fails_at(&rig, CommitStep::Clear, usize::MAX);
+
+    rig.now.set(NOW + 60);
+    let contained = read(&rig.pep.tick().unwrap().expect("contained record"));
+    assert_eq!((contained.event, contained.state), ("lapsed", "contained"), "a reused host would fail its withdrawal here");
+    assert_eq!(rig.host_active(), json!(null));
+    // the fault went with the old host, so the new one withdraws and installs without it
+    assert!(rig.pep.adapter.host.host.withdraw("dist:policy-lapsed").is_ok());
 }
 
 /// case_321, C16. In `contained` the PEP decides by its fallback policy, a rollback and a release that does not

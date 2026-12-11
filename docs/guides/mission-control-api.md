@@ -194,10 +194,32 @@ file above all), or a file whose bytes hold a PEM or DER private key. A refusal 
 audited, so neither is a refused read. The `/evidence` readers refuse the same material under the
 evidence roots, with the same reasons.
 
+### The decision on a console action
+
+Every route that changes something is decided by the decision core before it acts, the way the gateway decides a
+request. The action is read into a reading of the action's name and the interface that asked, the console's policy
+decides the reading through the governor (`prismpath/onion/governor.py`), and the receipt of that decision is
+appended to the console's own run before the intent is written. The intent then names the receipt by its run, its
+index and the sha256 of the reading. The run lives in `console_runs` beside the audit log, one run for each console
+process and policy image, and each receipt names the sha256 of the image and of the reading it decided. A read only
+route changes nothing and is not decided.
+
+The policy is the starter image the package ships in `prismpath/mission_control/console_policy/`, the readable
+source `console.rules.md` and the compiled image `console.core.json`. It allows each action from the interface that
+offers it and refuses everything else with `route:no-matching-edge`. An action the policy does not know is outside
+its reading domain and is refused with `policy:out-of-domain`. The console holds no keys and follows no stream, so
+the image is the one the installed package carries.
+
+A refusal, an escalation, a policy that does not load, a run that does not open and a receipt that is not durable
+all answer 403 and the effect does not run. The console's log holds one event for it under the action's name with
+`.refused` appended, naming the decision, its cause, the receipt when one was written and the failure when there was
+one. An escalation is refused because the operator who asked is the person it would ask.
+
 ### The console's own audit log
 
 Every route that changes something (the sprint controls, `/queue/decide`, `/queue/event`, `/author/scaffold`,
-`POST /file` and `/quality/lock`) writes an audit event to the console's log before it acts and a second event after,
+`POST /file` and `/quality/lock`) is decided and receipted as above, then writes an audit event to the console's log
+before it acts and a second event after,
 under the action's name with `.result` appended, naming the first by its index and Merkle leaf, with
 `ok`, `outcome` and what the effect produced (a pid, a file's sha256). A `file.edit` event carries the
 path, whether it is a flow or a fixture, the flow's `name`, and the sha256 of the file before and of

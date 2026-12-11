@@ -189,6 +189,7 @@ class EdgeAdapter(Adapter):
     run, which a test injects. `instance_key` signs the edge's audit log."""
     kind = "xdp"
     floor_in_runtime = True                            # C6: applying an action floor is a runtime step here
+    reset_runs_fallback = False                        # C15: the reset attaches the floor program alone
 
     def __init__(self, state_dir, iface: str, *, sources: Iterable[str] = (), loader: str = "./loader",
                  run: Callable = subprocess.run, instance_key=None, install_copy: Optional[str] = None):

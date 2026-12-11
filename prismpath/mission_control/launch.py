@@ -6,9 +6,9 @@ A run is either one we launched (we hold the process) or one somebody else start
 by its still-fresh status.json heartbeat. Stop and pause are marker files the sprint itself polls,
 so they work for both kinds of run.
 
-Each effect here is recorded before it happens and its result after (`audit.audited`): the start's
-configuration before the process is spawned, its pid after; a marker's intent before the file is
-dropped. A refusal has no effect and is one event. `actor` is the request's `console/<interface>/<fp>`.
+Each effect here is decided by the decision core and receipted, then recorded before it happens and its result
+after (`governance.governed`). The start's configuration is recorded before the process is spawned and its pid
+after, and a marker's intent before the file is dropped. A refusal has no effect and is one event. `actor` is the request's `console/<interface>/<fp>`.
 """
 import json
 import os
@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 
-from . import audit
+from . import audit, governance
 from .config import SETTINGS
 from .state import LAUNCH_LOCK, STATE_LOCK
 
@@ -96,7 +96,7 @@ def start_sprint(cfg, state, actor):
         # script path only worked from a source checkout.
         argv = [sys.executable] + (["-u"] if unbuffered else []) + ["-m", "prismpath.orchestration.run_sprint"]
         cfg = dict(cfg, unbuffered=unbuffered)
-        with audit.audited("sprint.start", {"proj": proj, "cfg": cfg, "argv": argv[1:]}, actor) as outcome:
+        with governance.governed("sprint.start", {"proj": proj, "cfg": cfg, "argv": argv[1:]}, actor) as outcome:
             for marker_name in ("STOP", "PAUSE"):
                 try:
                     os.remove(os.path.join(proj, marker_name))
@@ -114,14 +114,14 @@ def start_sprint(cfg, state, actor):
 
 def touch_marker(proj, name, action, actor):
     """Drop a STOP or PAUSE marker the running sprint polls for, recording who asked before it is dropped."""
-    with audit.audited(action, {"proj": proj, "marker": name}, actor):
+    with governance.governed(action, {"proj": proj, "marker": name}, actor):
         open(os.path.join(proj, name), "w").close()
     return {"ok": True}
 
 
 def remove_marker(proj, name, action, actor):
     """Remove a marker (PAUSE, to resume), recording who asked before it is removed and whether one was there."""
-    with audit.audited(action, {"proj": proj, "marker": name}, actor) as outcome:
+    with governance.governed(action, {"proj": proj, "marker": name}, actor) as outcome:
         try:
             os.remove(os.path.join(proj, name))
             outcome["detail"] = {"removed": True}

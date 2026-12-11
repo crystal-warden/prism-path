@@ -416,16 +416,17 @@ def last_cosigned_leaves(cosignatures: List[dict], public: bytes, run: str, stat
 
 
 def ask_at_seal(run_dir: Path, home: Path, statement: dict, leaves: List[str], run: str,
-                timeout: Optional[float] = None) -> Optional[Dict[str, Any]]:
+                timeout: Optional[float] = None, asks: bool = True) -> Optional[Dict[str, Any]]:
     """At a seal: ask the home's witness to cosign the run's new root statement, with the consistency proof from the
     last root it cosigned for this run. Returns the attempt record (also written to `witness.attempt.json`), or None
-    when the home pins no witness. Never raises: a witness that is not there leaves the run sealed and unwitnessed,
-    with the cause."""
+    when the home pins no witness or `asks` is false. Never raises: a witness that is not there leaves the run sealed
+    and unwitnessed, with the cause. `asks` is false for a reader that seals a throwaway copy of a run (the agent
+    doctor), since a cosignature of the copy's root would move the witness's last root for a run never sealed there."""
     try:
         public = _pinned(home)
     except OSError:
         public = None
-    if public is None:
+    if public is None or not asks:
         return None
     run_dir = Path(run_dir)
     roots = run_dir / "receipts.roots.jsonl"

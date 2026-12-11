@@ -249,7 +249,8 @@ provisioning over a lost record starts each install sequence at that floor. The 
 start over one that others can write locks. Every frozen, locked or held state shows in status and in the cause and
 subject bytes of every beat. A home that follows a stream seals its runs with its instance key, with the committed
 release's signature block as the image attestation, and the action floor's receipts are chained and sealed through
-the Evidence layer. A whole older copy of every part on every medium is the one change the node cannot see itself,
+the Evidence layer. An operator answer the PEP applies is kept beside those receipts under the same seal, so the Gemara
+export checks its signature and binding again instead of trusting the PEP. A whole older copy of every part on every medium is the one change the node cannot see itself,
 and the controller's counter check catches it.
 
 **Grammar.** A definition is a kind word followed by `option=value` pairs separated by spaces, in any
@@ -506,8 +507,11 @@ cosignature naming another run, is a finding, and a finding is `invalid`. With n
 current statement the run is `unwitnessed`, and a reader that pins a witness, or a home that names one, refuses an
 unwitnessed run, including one whose cosignature file is missing, with the cause the seal recorded when there is one.
 `unwitnessed` passes only where no witness is pinned. The readers that apply these rules are `prismpath agent verify`,
-`prismpath gateway verify` and the Gemara export (`dist export --format gemara`). `prismpath agent doctor`,
-`prismpath evidence verify`, the Mission Control auditing view and the in-toto export read no witness. A witness also answers `GET /witness/v1/head?signer=&format=&log=&run=`
+`prismpath gateway verify`, `prismpath agent doctor` and the Gemara export (`dist export --format gemara`). The doctor
+judges a sealed run as `agent verify` does with the witness the home pins and reports how many runs it counted as
+witnessed. It seals an open run only on a throwaway copy and never asks the witness about that copy, so an open run's
+witness is read at its next real seal. `prismpath evidence verify`, the Mission Control auditing view and the in-toto
+export read no witness. A witness also answers `GET /witness/v1/head?signer=&format=&log=&run=`
 with `{"format": "prismpath-witness-head/1", "cosignature"}`, the last cosignature it gave for that head or null, and a
 reader that asks (`verify --ask-witness`) checks it under the pinned key and refuses a record shorter than its root or
 whose first that many receipts do not have its root. Over HTTP a witness answers `POST /witness/v1/cosign` with a JSON request
@@ -1164,11 +1168,14 @@ kinds of line, since a receipt appended to an earlier run is written in the curr
 exported as a Gemara `Enforced` action (`prismpath/exports/gemara.py`), means the hook answered deny and Claude
 Code is trusted to obey that answer. No test runs Claude Code to show that a denied call never ran. The live test
 replays inputs recorded from Claude Code and checks the hook's answer only. That is a stated limit. Under `prismpath
-agent run` the sandbox also holds, so what it confines stays confined whatever Claude Code does with the answer. For
-`Grep` and `Glob` calls whose named path lies inside the workspace, the hook allows the call without walking descendant
-directories for symbolic links, so in hook only mode a search can follow a symlink pointing outside the workspace if
-Claude Code's search tool follows symlinks, which is a stated limit (under `prismpath agent run`, host paths outside the
-workspace are not mounted in the sandbox). A
+agent run` the sandbox also holds, so what it confines stays confined whatever Claude Code does with the answer. Before
+a `Grep` or `Glob` is decided, the hook walks the searched directory for a symbolic link whose target lies outside the
+workspace (`prismpath/agent/search_links.py`), through links that stay inside it, and decides the search as a listing of
+the first such link, which every starter refuses as outside the workspace. The walk examines at most a million entries
+or two seconds, whichever comes first, and skips the directories the control file walk skips (`.git`,
+`node_modules`, `target`, `.venv`, `venv` and `__pycache__`). A search the walk cannot finish inside that bound reads
+`unknown` and is never allowed, and a link out inside a skipped directory is not seen. The walk reads the disk at the moment of the call, so a link made after it is
+not seen either (under `prismpath agent run`, host paths outside the workspace are not mounted in the sandbox). A
 recorded Claude Code run whose transcript shows that a denied call never ran is future work.
 
 **The hook's time bound.** The hook keeps its own deadline of 30 seconds in every mode. A decision that is not made by

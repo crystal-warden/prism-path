@@ -1160,9 +1160,9 @@ class Run:
             return False
         return (self.dir / "receipts.jsonl").read_bytes() == self._receipt_bytes(entries)
 
-    def seal(self, keys: Path, time_us: Optional[int] = None, decider: str = DECIDER) -> Dict[str, Any]:
-        """Seal every receipt so far with the root statement signed by the instance key; the manifest.
-        Does nothing when the run is already sealed over exactly these receipts."""
+    def seal(self, keys: Path, time_us: Optional[int] = None, decider: str = DECIDER, asks: bool = True) -> Dict[str, Any]:
+        """Seal every receipt so far with the root statement signed by the instance key; the manifest. Does nothing when
+        the run is already sealed over exactly these receipts. `asks` false never asks the witness (`ask_at_seal`)."""
         from prismpath.onion import keys as onion_keys
         from prismpath.ledgers import root_statement
         with _locked(self.dir / LOCK):
@@ -1171,7 +1171,7 @@ class Run:
                 return canon2.loads((self.dir / "run.json").read_bytes().rstrip(b"\n"))
             image = (self.dir / IMAGE).read_bytes()
             if (Path(keys) / "dist" / "anchor.json").is_file() and not (Path(keys) / "authority.key").exists():
-                return self._seal_stream(Path(keys), entries, image, time_us, decider)
+                return self._seal_stream(Path(keys), entries, image, time_us, decider, asks)
             authority_key, authority_pub, instance_key, instance_pub = core_evidence.ensure_keys(Path(keys))
             instance = root_statement.InstanceKey.load(str(instance_key))
             authority_id = core_evidence.sha256_hex(authority_pub.read_bytes())
@@ -1207,10 +1207,10 @@ class Run:
                     _write_durable(self.dir / name, out[name])
             _write_durable(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
             _fsync_dir(self.dir)
-            self._ask_witness(Path(keys), statement, leaves)
+            self._ask_witness(Path(keys), statement, leaves, asks)
             return manifest
 
-    def _seal_stream(self, home: Path, entries, image: bytes, time_us, decider: str) -> Dict[str, Any]:
+    def _seal_stream(self, home: Path, entries, image: bytes, time_us, decider: str, asks: bool) -> Dict[str, Any]:
         """SI10: seal a run of a home that follows a stream, which holds no authority key (K2). The root statement is
         signed by the home's instance key, and the image attestation is the sealed `policy.core` envelope of the
         release whose body is the run's image, read from the home's PEP store. A run whose image no envelope there
@@ -1251,25 +1251,25 @@ class Run:
                 _write_durable(self.dir / name, out[name])
         _write_durable(self.dir / "receipts.roots.jsonl", out["receipts.roots.jsonl"])
         _fsync_dir(self.dir)
-        self._ask_witness(home, statement, leaves)
+        self._ask_witness(home, statement, leaves, asks)
         return manifest
 
-    def _ask_witness(self, home: Path, statement: Dict[str, Any], leaves: List[str]) -> None:
+    def _ask_witness(self, home: Path, statement: Dict[str, Any], leaves: List[str], asks: bool) -> None:
         """Once the root statement is durable, ask the witness the home names to cosign it; the run is sealed whatever it does."""
         from prismpath.ledgers import witness_service
-        witness_service.ask_at_seal(self.dir, home, statement, leaves, run_dir_name(self.session))
+        witness_service.ask_at_seal(self.dir, home, statement, leaves, run_dir_name(self.session), asks=asks)
 
     def verify(self, keys: Path, oracle=None, replay=None, seal: bool = True, witness_pin: Optional[bytes] = None,
-               ask_witness: Optional[str] = None) -> Dict[str, Any]:
+               ask_witness: Optional[str] = None, seal_asks_witness: bool = True) -> Dict[str, Any]:
         """Seal if the run is open or stale (recovery), then verify it with `core_evidence.verify`: every
         receipt replayed, both keys pinned. With `seal=False` the run is verified as it stands. `witness_pin` is the
         reader's own witness key (else the home's `witness.pub`) and `ask_witness` a witness to ask for the last root
-        it cosigned for this run (`_witness_report`)."""
+        it cosigned for this run (`_witness_report`). `seal_asks_witness` is the seal's `asks`."""
         sealed_now = None
         if seal:
             state = self.summary()["seal"]
             sealed_now = state if state != "sealed" else None     # what it was before this call signed the journal
-            self.seal(keys)
+            self.seal(keys, asks=seal_asks_witness)
         stream = (Path(keys) / "dist" / "anchor.json").is_file() and not (Path(keys) / "authority.pub").exists()
         with _locked(self.dir / LOCK):
             result = core_evidence.verify(

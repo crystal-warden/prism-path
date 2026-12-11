@@ -711,7 +711,7 @@ pub struct PolicyHost {
     pub envelope: Value,
     pub revoked: Vec<String>,
     pub audit: AuditLog,
-    clock: Clock,
+    pub(crate) clock: Clock,
     state: Mutex<HostState>,
     hook: Mutex<Option<CommitHook>>,
     version_path: String,

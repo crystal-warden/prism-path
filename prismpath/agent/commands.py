@@ -38,6 +38,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from prismpath.agent import dist_kind  # noqa: F401 - registers the agent kind for every reader of a home
 from prismpath.agent import hook_errors, outcome_text
+from prismpath.agent.verify_findings import verify_findings
 from prismpath.agent.outcome_text import outcome_line  # noqa: F401 - `status` prints it, older callers import it here
 from prismpath.onion import home as onion_home
 from prismpath.reading import session_state
@@ -611,8 +612,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Opti
                     row["was"] = "sealed over other receipts than the journal's"
                 result = run.verify(home, seal=summary["seal"] != "diverged", witness_pin=pin, ask_witness=ask_witness)
                 counts = run.outcome_counts()
-                checks = (result["disagree"] == 0 and result["root_statement"] == "signed"
-                          and result["witness"]["ok"] and not counts["refused_reported_run"])
+                checks = not verify_findings(result, counts)
                 # a run this call had to seal is signed over what the journal holds now: a record cut before that
                 # shows nothing, so it is reported as sealed now and never counted as verified
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],

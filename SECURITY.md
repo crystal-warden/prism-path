@@ -64,8 +64,20 @@ vulnerability we want to hear about **at highest priority**:
     owner's statement.
 13. **Receipt forgery.** A receipt, journal, outcome line or Gemara export that verifies after it was
     forged, rewritten or cut, within what the signature covers.
+14. **Outside witness bypass.** A witness (`prismpath witness serve`, `prismpath/ledgers/witness.py`) that
+    cosigns a root which does not extend the last root it cosigned for that signer, log and run. A run that
+    `prismpath agent verify`, `prismpath gateway verify`, `prismpath agent doctor` or the Gemara export counts as
+    witnessed under the pinned witness key when the witness never cosigned its current root. A cut or a fork made
+    after the witness saw a root that these readers do not report.
 
 ## Scope · what does not count
+
+- **What the outside witness does not see.** A cosign request the witness refuses leaves no record at the
+  witness, which keeps only what it cosigned. A run that is deleted whole is not shown, since the witness answers
+  for one run name at a time and lists none. Only the reader's own copy of the witness key counts, and a key taken
+  from the run's home or directory proves nothing, so `prismpath agent doctor`, which reads the key the home pins,
+  checks the home's setup and is not a reader's proof. A return of the whole run directory to an earlier seal the
+  witness also cosigned shows only when the reader asks the witness with `verify --ask-witness`.
 
 - **Malicious or compromised workers in the flow engine.** Flow workers (including CLI workers) are arbitrary
   code you chose to run; the trust boundary is documented in AUTHORING §3 and GETTING_STARTED. The

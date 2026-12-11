@@ -86,7 +86,9 @@ def test_queue_event_records_the_event_decided_by_the_session_actor(client, cons
     assert [event["action"] for event in log.events] == ["queue.event", "queue.event.result"]
     intent, result = log.events
     assert intent["actor"] == result["actor"] == _actor()
-    assert intent["data"] == {"id": "w1", "event": "stand_down"}
+    # the intent names the receipt of the core's decision that allowed it (mission_control/governance.py)
+    assert {key: value for key, value in intent["data"].items() if key != "receipt"} == {"id": "w1", "event": "stand_down"}
+    assert intent["data"]["receipt"]["index"] == 0
     assert result["data"]["intent"] == intent["idx"] and result["data"]["ok"] is True
     assert checkpoint.resume(str(ckpt), _scripted_worker([])).path == ["hold", "clear"]
 

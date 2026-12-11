@@ -3107,7 +3107,10 @@ each closes at its answer or after 600 seconds. Before it acts on an answer the 
 escalation as answered, durably, so the same answer after a restart is `dist:answer-unbound`. An `allow`
 lets the one request of that escalation through once, uncounted by AF8. The answer leaves a receipt of
 its own, with basis `operator`, the envelope id of the answer and the receipt hash it answered. A
-refused answer reports `refused` with subject 5 (H10).
+refused answer reports `refused` with subject 5 (H10). On `agent` and `gateway` the PEP keeps the sealed answer it
+verified and its body beside its floor receipts before the receipt that names it, the receipt carries `kept` as
+`true`, and the PEP seals the floor receipts again, so a reader checks the answer itself (SI11 item 7). On `cfs` the
+run holds each answer the PEP applied in `install.jsonl` (RC4).
 
 **OP4.** An operator's answers are visible and bounded. Every answer the PEP applies sends a record with
 event `answered` and subject 5, and the controller shows each one in the fleet view beside the PEP. An
@@ -3323,5 +3326,14 @@ Evidence layer and are held as any run's receipts are. These rules apply.
    in force.
 6. Every egress floor receipt names its host. A floor that cannot be asked or whose receipt cannot be written refuses
    the call it was asked about, in the egress proxy and in the MCP proxy. It is never silent.
+7. An operator answer's receipt (OP3) goes into this file. The PEP keeps the sealed answer and its body as
+   `<envelope id>.sealed` and `<envelope id>.body` in `floor-receipts.jsonl.answers`, each written whole and durably
+   before the receipt, and the seal names each kept file with its SHA-256 in `answers`. A cut between the two leaves a
+   kept answer no receipt names, never a receipt whose answer is not kept, and a kept file swapped or removed later
+   fails the seal. A reader holds each receipt with `kept` to its kept answer. Its envelope id is the one the receipt
+   names, its body is the one it signs, an operator key of the anchor the reader pins signs it, and it is bound to the
+   receipt's floor policy, the receipt it answers, the PEP and the receipt's outcome. A reader refuses the file when
+   any of these fails. A receipt without `kept` was written before answers were kept, and a reader says its answer
+   was not checked again.
 
 Cases 326 to 343 test this part.

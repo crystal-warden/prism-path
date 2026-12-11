@@ -9,12 +9,15 @@ before it or 64 zeros for the first. A line left half written by a cut is cut of
 no receipt is ever joined to a fragment. `seal` signs the head, the count and the hash of the last line, with the
 instance key into `<file>.seal`, and `verify` checks the chain and that the sealed head is still in it. The seal
 also names the SHA-256 of the floor's policy the home held when it was signed, so a reader sees which floor the
-receipts belong to. So an edited,
+receipts belong to. An operator answer the PEP applied is kept whole in `<file>.answers`, its sealed envelope and its
+body, before the receipt that names it is written, and the seal names each kept file with its SHA-256, so a reader can
+check the answer's signature again and a kept file swapped later fails the seal. So an edited,
 removed, reordered or cut line is found, and so is a file removed while its seal is there. A file and its seal both
 removed is the limit SI1 names, which only a witness outside the home closes."""
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from prismpath import canon
@@ -22,6 +25,10 @@ from prismpath import canon
 ZERO = "0" * 64
 SEAL_FORMAT = "prismpath.floor-receipts-seal/1"
 SEAL_PAYLOAD = "application/vnd.prismpath.floor-receipts"
+ANSWERS_SUFFIX = ".answers"                       # the directory of kept operator answers, beside the log and its seal
+KEPT_SEALED, KEPT_BODY = ".sealed", ".body"       # an answer's sealed envelope and its body, named by its envelope id
+# only these names are kept answers, so a temporary file a cut left behind is never sealed or read
+KEPT_NAME = re.compile(r"^[0-9a-f]{64}\.(sealed|body)$")
 
 
 class FloorLog:
@@ -30,6 +37,7 @@ class FloorLog:
     def __init__(self, path: str):
         self.path = path
         self.seal_path = path + ".seal"
+        self.answers_path = path + ANSWERS_SUFFIX
 
     def _read(self) -> Tuple[List[bytes], bool]:
         """(the whole lines, whether a fragment with no line end follows them)."""
@@ -74,9 +82,45 @@ class FloorLog:
             os.fsync(handle.fileno())
         return data, digest
 
+    def keep_answer(self, envelope_id: str, sealed: bytes, body: bytes) -> None:
+        """OP3: keep the sealed operator answer the PEP verified and its body, each written whole and durably, before
+        the receipt that names the answer is appended. A cut between the two leaves a kept answer no receipt names,
+        never a receipt that names an answer that is not kept. Keeping the same answer again writes the same bytes."""
+        if not isinstance(envelope_id, str) or not re.fullmatch(r"[0-9a-f]{64}", envelope_id):
+            raise ValueError("an answer is kept under its envelope id, 64 lower case hex digits")
+        os.makedirs(self.answers_path, mode=0o700, exist_ok=True)
+        for suffix, data in ((KEPT_SEALED, sealed), (KEPT_BODY, body)):
+            canon.atomic_write_bytes(os.path.join(self.answers_path, envelope_id + suffix), bytes(data), mode=0o600)
+        canon.fsync_dir(self.answers_path)
+        canon.fsync_dir(os.path.dirname(self.answers_path) or ".")
+
+    def kept_answers(self) -> Dict[str, str]:
+        """{file name: SHA-256} of every kept answer file, empty when none is kept."""
+        try:
+            names = sorted(name for name in os.listdir(self.answers_path) if KEPT_NAME.match(name))
+        except FileNotFoundError:
+            return {}
+        kept = {}
+        for name in names:
+            with open(os.path.join(self.answers_path, name), "rb") as handle:
+                kept[name] = canon.sha256_hex(handle.read())
+        return kept
+
+    def kept_answer(self, envelope_id: str) -> Optional[Tuple[bytes, bytes]]:
+        """(sealed envelope, body) of the answer kept under `envelope_id`, None when either file is not there."""
+        try:
+            with open(os.path.join(self.answers_path, envelope_id + KEPT_SEALED), "rb") as handle:
+                sealed = handle.read()
+            with open(os.path.join(self.answers_path, envelope_id + KEPT_BODY), "rb") as handle:
+                body = handle.read()
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        return sealed, body
+
     def seal(self, signer, policy_sha256: Optional[str] = None) -> Dict[str, Any]:
         """Sign the head with `signer` (the instance key) into the seal file, naming `policy_sha256`, the floor's
-        policy, when the caller holds one. Nothing to seal leaves none."""
+        policy, when the caller holds one, and `answers`, each kept answer file with its SHA-256, when one is kept. A
+        log with no kept answer gets the seal it had before answers were kept. Nothing to seal leaves none."""
         from prismpath.ledgers.intoto import pae
         count, head = self.head()
         if count == 0:
@@ -85,6 +129,9 @@ class FloorLog:
                "node": bytes(signer.public_raw).hex()}
         if policy_sha256 is not None:
             doc["policy_sha256"] = policy_sha256
+        kept = self.kept_answers()
+        if kept:
+            doc["answers"] = kept
         signature = signer.sign(pae(SEAL_PAYLOAD, canon.canon2_bytes(doc)))
         canon.atomic_write_bytes(self.seal_path, canon.canon2_bytes({**doc, "sig": signature.hex()}))
         if os.name != "nt":
@@ -94,8 +141,10 @@ class FloorLog:
 
     def verify(self, node: Optional[bytes] = None) -> Dict[str, Any]:
         """Check the chain and the seal. `node` is the instance public key the seal must be signed by (the one it names
-        when None). Answers {receipts, sealed, policy_sha256, problems}, `problems` empty when every check holds.
-        `policy_sha256` is the floor policy the seal names, None for a seal that names none."""
+        when None). Answers {receipts, sealed, policy_sha256, answers, problems}, `problems` empty when every check
+        holds. `policy_sha256` is the floor policy the seal names, None for a seal that names none, and `answers` the
+        kept answer files it names with their SHA-256, None for a seal that names none. A kept file the seal names
+        that is gone or whose bytes changed is a problem."""
         from prismpath.ledgers.intoto import pae
         from prismpath.onion import keys
         problems: List[str] = []
@@ -114,7 +163,7 @@ class FloorLog:
             prev = canon.sha256_hex(line)
         if torn:
             problems.append("the last line is cut")
-        sealed, policy = None, None
+        sealed, policy, answers = None, None, None
         if os.path.exists(self.seal_path):
             try:
                 with open(self.seal_path, "rb") as handle:
@@ -126,7 +175,10 @@ class FloorLog:
                 if seal.get("format") != SEAL_FORMAT or not keys.verify(
                         public, signature, pae(SEAL_PAYLOAD, canon.canon2_bytes(seal))):
                     raise ValueError("a seal that does not verify")
-                sealed, policy = seal["count"], seal.get("policy_sha256")
+                sealed, policy, answers = seal["count"], seal.get("policy_sha256"), seal.get("answers")
+                if answers is not None and not (isinstance(answers, dict) and all(
+                        isinstance(name, str) and KEPT_NAME.match(name) for name in answers)):
+                    raise ValueError("a seal whose kept answers do not read")
             except Exception as error:  # noqa: BLE001 - a seal that does not read is a finding
                 problems.append(f"the seal does not hold: {error}")
             else:
@@ -134,7 +186,11 @@ class FloorLog:
                     problems.append("the receipt file is gone and its seal is there")
                 elif len(lines) < sealed or canon.sha256_hex(lines[sealed - 1]) != seal["head"]:
                     problems.append("the sealed head is no longer in the file")
-        return {"receipts": len(lines), "sealed": sealed, "policy_sha256": policy, "problems": problems}
+                kept = self.kept_answers()
+                problems.extend(f"the kept answer {name} is not the one the seal names"
+                                for name, digest in sorted((answers or {}).items()) if kept.get(name) != digest)
+        return {"receipts": len(lines), "sealed": sealed, "policy_sha256": policy, "answers": answers,
+                "problems": problems}
 
 
 def _loads(raw: bytes) -> Any:

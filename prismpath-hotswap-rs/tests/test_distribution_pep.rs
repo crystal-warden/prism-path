@@ -923,6 +923,98 @@ fn a_lapse_whose_active_record_cannot_be_written_leaves_the_release_active() {
     assert!(enforcement_point.pep.active().is_some() && !enforcement_point.pep.is_reconciling());
 }
 
+/// What a lapse that died after the audit event and before its active record leaves in `pending.json`, the intent
+/// record of the lapse of release 1 at its expiry.
+fn lapse_intent_of_release_one(tag: &str) -> Vec<u8> {
+    let mut enforcement_point = EnforcementPoint::new(tag);
+    enforcement_point.commit_at(&old(), 1);
+    enforcement_point.now.set(EXPIRES);
+    enforcement_point.pep.set_commit_hook(Some(Box::new(|at| if at == PepStep::ActiveRecord { Err("died".into()) } else { Ok(()) })));
+    assert!(enforcement_point.pep.tick().is_err());
+    std::fs::read(enforcement_point.pep.store_path("pending.json")).unwrap()
+}
+
+fn audited(enforcement_point: &EnforcementPoint, action: &str) -> usize {
+    enforcement_point.pep.audit.events().iter().filter(|event| event["action"] == action).count()
+}
+
+/// X1, H4, C12: a lapse whose audit event cannot be written leaves the release active, so the next tick sends the
+/// lapse, and the lapsed audit event is written once even when a restart finds the lapse again after it was written.
+#[test]
+fn a_lapse_whose_report_fails_is_sent_later_and_audited_once() {
+    let mut enforcement_point = EnforcementPoint::new("lapse_audit");
+    enforcement_point.commit_at(&old(), 1);
+    enforcement_point.pep.drain();
+    enforcement_point.now.set(EXPIRES);
+    let log = std::path::PathBuf::from(&enforcement_point.pep.audit.path);
+    set_mode(&log, 0o444);
+    let failed = enforcement_point.pep.tick();
+    set_mode(&log, 0o644);
+    assert!(failed.is_err(), "the audit event could not be written");
+    assert!(enforcement_point.pep.active().is_some() && enforcement_point.pep.drain().is_empty(), "nothing is sent for it");
+    assert_eq!(event_cause(&rec!(enforcement_point, enforcement_point.pep.tick().unwrap())), ("lapsed", Some("dist:expired")));
+    assert_eq!(audited(&enforcement_point, "lapsed"), 1);
+
+    // a crash after the audit event and before the active record, then a restart that lapses the release again
+    let mut enforcement_point = EnforcementPoint::new("lapse_audit_restart");
+    enforcement_point.commit_at(&old(), 1);
+    enforcement_point.now.set(EXPIRES);
+    enforcement_point.pep.set_commit_hook(Some(Box::new(|at| if at == PepStep::ActiveRecord { Err("died".into()) } else { Ok(()) })));
+    assert!(enforcement_point.pep.tick().is_err());
+    assert_eq!(audited(&enforcement_point, "lapsed"), 1);
+    enforcement_point.reopen();
+    let sent: Vec<_> = enforcement_point.pep.drain().iter().map(|signed| enforcement_point.read(signed)).collect();
+    assert_eq!(sent.iter().filter(|record| event_cause(record) == ("lapsed", Some("dist:expired"))).count(), 1);
+    assert_eq!(audited(&enforcement_point, "lapsed"), 1, "the restart does not audit the lapse a second time");
+}
+
+/// C7, C12: the intent record of a lapse is believed only where the lapse reached its active record. With the
+/// release still active it is a lapse that never flipped, and a locked start leaves it to provisioning.
+#[test]
+fn an_owed_lapse_is_believed_only_where_it_happened() {
+    let intent = lapse_intent_of_release_one("owed_source");
+    let mut enforcement_point = EnforcementPoint::new("owed_stale");
+    enforcement_point.commit_at(&old(), 1);
+    enforcement_point.pep.drain();
+    std::fs::write(enforcement_point.pep.store_path("pending.json"), &intent).unwrap();
+    enforcement_point.reopen();
+    let sent: Vec<_> = enforcement_point.pep.drain().iter().map(|signed| enforcement_point.read(signed).event).collect();
+    assert_eq!((enforcement_point.pep.state(), sent), ("active", vec![]), "with a release active");
+    assert!(!enforcement_point.state_dir().join("dist/pending.json").exists());
+    assert_eq!(audited(&enforcement_point, "lapsed"), 0);
+
+    std::fs::write(enforcement_point.pep.store_path("pending.json"), &intent).unwrap();
+    std::fs::write(enforcement_point.pep.store_path("floor.json"), b"{").unwrap();
+    enforcement_point.reopen();
+    let sent: Vec<_> = enforcement_point.pep.drain().iter().map(|signed| enforcement_point.read(signed).event).collect();
+    assert_eq!((enforcement_point.pep.state(), sent), ("locked", vec![]), "on a locked start");
+    assert!(enforcement_point.state_dir().join("dist/pending.json").exists());
+    let fingerprint = enforcement_point.pep.provision(&enforcement_point.anchor()).unwrap();
+    enforcement_point.pep.confirm(&fingerprint).unwrap();
+    assert!(!enforcement_point.state_dir().join("dist/pending.json").exists());
+}
+
+/// X1, C7: a lapse whose active record cannot be written sends nothing and leaves the release active, and the
+/// restart that finds its intent record lapses the release once, so the lapse is neither lost nor sent twice.
+#[test]
+fn a_lapse_that_cannot_write_its_record_is_sent_once_and_never_before_it_is_durable() {
+    let mut enforcement_point = EnforcementPoint::new("owed_cleared");
+    enforcement_point.commit_at(&old(), 1);
+    enforcement_point.pep.drain();
+    enforcement_point.now.set(EXPIRES);
+    let blocker = enforcement_point.state_dir().join("dist/active.json.tmp");
+    std::fs::create_dir_all(&blocker).unwrap();
+    assert!(enforcement_point.pep.tick().is_err());
+    std::fs::remove_dir_all(&blocker).unwrap();
+    assert!(enforcement_point.pep.drain().is_empty(), "no record is made for a lapse that is not durable");
+    assert!(enforcement_point.pep.active().is_some() && !enforcement_point.pep.is_reconciling());
+    enforcement_point.reopen();
+    let sent: Vec<_> = enforcement_point.pep.drain().iter().map(|signed| enforcement_point.read(signed)).collect();
+    assert_eq!(sent.iter().filter(|record| record.event == "lapsed").count(), 1);
+    assert_eq!(audited(&enforcement_point, "lapsed"), 1);
+    assert!(enforcement_point.pep.active().is_none());
+}
+
 /// K2: every private key block of a file is read, so a trusted key after an untrusted one, or after a public key
 /// block, is found.
 #[test]

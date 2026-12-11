@@ -25,7 +25,7 @@ from pydantic import BaseModel
 
 from fastapi import APIRouter, Request
 
-from . import core
+from . import core, governance
 from .posture import WRITE
 
 router = APIRouter(prefix="/quality", tags=["quality"])
@@ -113,7 +113,7 @@ def lock(req: LockReq, request: Request):
         intent = {"flow_md": req.flow_md, "sha256_flow": _sha256_of(flow_path),
                   "centroids": req.centroids, "sha256_centroids": _sha256_of(centroids_path) if centroids_path else None,
                   "prior": repr(req.prior)}           # a float has no canonical form; its repr is exact
-        with core.audit.audited("quality.lock", intent, core.audit.actor(request, "operating")) as outcome:
+        with governance.governed("quality.lock", intent, core.audit.actor(request, "operating")) as outcome:
             # When a caller asks to pin learned centroids, read the labeled records from the confined
             # path and build per-condition centroids against this flow's semantic conditions.
             centroids = counts = None
