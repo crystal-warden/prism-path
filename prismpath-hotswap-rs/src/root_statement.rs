@@ -151,7 +151,7 @@ pub fn statements_path_for(log_path: &str) -> String {
 
 // ------------------------------------------------------------------ one statement
 
-fn well_formed(statement: &Value, log: &str) -> bool {
+pub(crate) fn well_formed(statement: &Value, log: &str) -> bool {
     if statement.get("format").and_then(Value::as_str) != Some(STATEMENT_FORMAT)
         || statement.get("log").and_then(Value::as_str) != Some(log)
     {
@@ -179,7 +179,7 @@ fn public_raw(statement: &Value) -> Vec<u8> {
     statement["public_key"].as_str().and_then(from_hex).unwrap_or_default()
 }
 
-fn signature_verifies(statement: &Value) -> bool {
+pub(crate) fn signature_verifies(statement: &Value) -> bool {
     let (Some(message), Some(signature)) = (signed_bytes(statement), statement["sig"].as_str().and_then(from_hex)) else {
         return false;
     };

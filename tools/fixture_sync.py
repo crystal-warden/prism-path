@@ -29,6 +29,7 @@ COPIES = {
                                                     "predicates", "reach", "reading", "rules_source"]),
                                                     "predicates", "reach", "rules_source", "guard", "safety"]),
     "prismpath-hotswap-rs/tests/fixtures": (KERNEL_CORPUS, ["distribution", "host_trace", "hotswap", "install_larger", "receipts"]),
+    "prismpath-hotswap-rs/tests/fixtures": (KERNEL_CORPUS, ["distribution", "host_trace", "hotswap", "install_larger", "merkle_consistency", "receipts", "verify_proofs"]),
     "prismpath-telemetry-rs/tests/fixtures": (WIRE_CORPUS, ["boundary", "concentrator", "decisions", "defined_wire", "inputs",
                                                             "policy_forms", "receipt_stream", "receipts", "refresh", "replay", "spiral", "telemetry_tools"]),
     "prismpath-preflight/tests/fixtures": (WIRE_CORPUS, ["telemetry_tools"]),
