@@ -2286,6 +2286,7 @@ the bound pair the owner decided the same day (IS16).
 | 366 | A held statement whose binding digest no longer matches the disk (a test file changed and not indexed again) | the agnostic answer, the statement named `unbound` and handed to no question | AF1 | P |
 | 367 | A contract naming a statement this Context Cloud does not know | the agnostic answer, the statement named `unchecked` and handed to no question | AF1 | P |
 | 370 | A `host` PEP is sent a commit with a delay of 120 milliseconds, asked 119 milliseconds later and again at 120, and asked by another entry point after the time has come. Another is sent a delayed commit whose release expires inside the delay, and a delayed commit for a release that is not staged | not active at 119 and active at 120, and active after the next entry point. The expired release is dropped and a commit for it is `dist:not-staged`, and the one that is not staged is `dist:not-staged` at once | B8, C3 | P R |
+| 371 | A `host` and a `mesh` PEP whose action floor has a rate of one override in a window spend it, then both copies of the rate counts are removed and then damaged, and the call after each is asked. A rate book written by the Python PEP, with its `answers` and `open` members, is read by the Rust PEP, and the book the Rust PEP wrote is read by the Python PEP | the release decides the call after each loss, never the floor again. Each runtime reads the other's book to the same counts and finds the same rate spent | SI11, AF8 | P R |
 
 Cases 346 to 351 are what reaching a zone means (AF1). Cases 326 to 341 are the state integrity of section 21.8, and each
 stays on the open list until every implementation its row names has its tests. The trace test keeps them on an open cases list that only shrinks, and a case leaves it when every implementation its row names has tests for it.
@@ -3321,7 +3322,8 @@ Evidence layer and are held as any run's receipts are. These rules apply.
 3. A line left half written by a cut is cut off before the next line is written, so no receipt is joined to a
    fragment.
 4. A floor whose rate counts no copy of which reads starts every window spent (AF8), as the C core does. A removed
-   rates file gives back no allow.
+   rates file gives back no allow. A `host`, `mesh` and `agent` PEP keep one rate book under one format name, and
+   a PEP writes the first book when its action floor is applied, so a book no copy of which reads later was lost.
 5. A floor replaced in the middle of a session is answered under the new floor in a run of its own, named by the new
    floor's policy hash, so the floor answers in every state (AF1) and the file never records an allow that was not
    in force.

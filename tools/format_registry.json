@@ -552,7 +552,7 @@
    "version": 1,
    "owner": "prismpath/distribution/floor_vocabulary.py",
    "readers": [
-    "prismpath-hotswap-rs/src/dist/mod.rs"
+    "prismpath-hotswap-rs/src/dist/rate_book.rs"
    ],
    "held_by": [
     "prismpath/telemetry/tests/test_preflight.py",

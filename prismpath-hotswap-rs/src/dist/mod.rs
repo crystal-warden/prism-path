@@ -22,6 +22,7 @@ pub mod artifact_checks;
 pub mod floor;
 pub mod install;
 pub mod pep;
+pub mod rate_book;
 pub mod state_record;
 pub mod statement;
 pub mod trust;
@@ -443,7 +444,6 @@ fixed_string!(
     /// AF10: the layout document a table kind is built with, and AF8 the rate counts (`floor`).
     LayoutFormat = "prismpath.dist-layout/1"
 );
-fixed_string!(RatesFormat = "prismpath.dist-rates/1");
 fixed_string!(PendingInstallFormat = "prismpath.dist-install-pending/1");
 fixed_string!(
     /// The enforcement point's durable documents (`pep`), each written whole.

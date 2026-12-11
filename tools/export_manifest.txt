@@ -89,6 +89,7 @@ prismpath-hotswap-rs/src/dist/floor.rs
 prismpath-hotswap-rs/src/dist/install.rs
 prismpath-hotswap-rs/src/dist/mod.rs
 prismpath-hotswap-rs/src/dist/pep.rs
+prismpath-hotswap-rs/src/dist/rate_book.rs
 prismpath-hotswap-rs/src/dist/reconcile.rs
 prismpath-hotswap-rs/src/dist/state_record.rs
 prismpath-hotswap-rs/src/dist/statement.rs
@@ -170,6 +171,7 @@ prismpath-hotswap-rs/tests/test_distribution_cross_language.rs
 prismpath-hotswap-rs/tests/test_distribution_install.rs
 prismpath-hotswap-rs/tests/test_distribution_larger.rs
 prismpath-hotswap-rs/tests/test_distribution_pep.rs
+prismpath-hotswap-rs/tests/test_distribution_rate_book_cross_language.rs
 prismpath-hotswap-rs/tests/test_distribution_reconciling.rs
 prismpath-hotswap-rs/tests/test_distribution_state_integrity.rs
 prismpath-hotswap-rs/tests/test_distribution_statement.rs

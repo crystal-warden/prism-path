@@ -15,7 +15,6 @@
 //!
 //! ```text
 //! ask               the answer of one core to one reading, with the rule that gave it
-//! Book              the rate counts of AF8 and the open escalations of OP3, in both copies
 //! ask_home_floor    the floor asked for a home, its receipt and its counts written
 //! floor_hook        the whole PreToolUse step: read the call, ask the floor, answer and receipt it
 //! end_of_session    the seals of a session's end: the floor's runs and the floor's receipts
@@ -49,7 +48,7 @@ use super::search::{link_out_of, searched_directory};
 use super::zones::{SharedInformationPoint, Terms};
 use super::session::AgentFold;
 use crate::core_image::{target_decision, Decision as CoreDecision, DecisionKind, Policy, Verdict};
-use crate::dist::install::Rate;
+use crate::dist::rate_book::Book;
 use crate::dist::ArtifactKind;
 use crate::floor_log::{self, FloorLog};
 use crate::host::atomic_write_private_bytes;
@@ -64,8 +63,6 @@ pub const RATE: &str = "dist:floor-rate";
 pub const UNABLE: &str = "dist:floor-unable";
 const UNABLE_ZONE_UNKNOWN: &str = "zone_reach_unknown";
 const UNABLE_SAVE_FAILED: &str = "save_failed";
-const RATES_FORMAT: &str = "prismpath.dist-rates/1";
-const MAX_OPEN: usize = 8;
 const FLOOR_RUN: &str = "floor-";
 const FLOOR_SPOOL: &str = "floor-answers.jsonl";
 const FLOOR_UNABLE_SPOOL: &str = "floor-unable.jsonl";
@@ -345,93 +342,6 @@ pub fn ask(image: Option<&[u8]>, request: &Map<String, Value>, floor: bool, ceil
     Answer { zone, ..answer }
 }
 
-// ------------------------------------------------------------------ AF8, OP3: the rate counts
-
-fn int_pair(value: &Value) -> Option<[i64; 2]> {
-    let items = value.as_array().filter(|items| items.len() == 2)?;
-    Some([items[0].as_i64()?, items[1].as_i64()?])
-}
-
-/// The durable rate counts of floor overrides and the open escalations an operator may answer, kept beside the
-/// install record in both copies (IS10, AF8). `rules` maps a floor rule to [window start, overrides counted in it].
-#[derive(Debug, Clone)]
-pub struct Book {
-    paths: [String; 2],
-    rules: BTreeMap<String, [i64; 2]>,
-    answers: [i64; 2],
-    open: Vec<Map<String, Value>>,
-    /// No copy reads, so every window starts spent (SI11, AF8).
-    lost: bool,
-}
-
-impl Book {
-    /// The book from the first copy that reads, else a lost one.
-    pub fn load(paths: [String; 2]) -> Book {
-        for path in &paths {
-            let Ok(raw) = std::fs::read(path) else { continue };
-            let Ok(Value::Object(doc)) = canon2::read(&raw).map(|doc| doc.to_json()) else { continue };
-            if doc.get("format").and_then(Value::as_str) != Some(RATES_FORMAT) {
-                continue;
-            }
-            let rules: Option<BTreeMap<String, [i64; 2]>> = doc.get("rules").and_then(Value::as_object).and_then(|members| members.iter().map(|(key, value)| int_pair(value).map(|pair| (key.clone(), pair))).collect());
-            let answers = doc.get("answers").and_then(int_pair);
-            let open: Option<Vec<Map<String, Value>>> = doc.get("open").and_then(Value::as_array).and_then(|items| items.iter().map(|item| item.as_object().cloned()).collect());
-            if let (Some(rules), Some(answers), Some(open)) = (rules, answers, open) {
-                return Book { paths, rules, answers, open, lost: false };
-            }
-        }
-        Book { paths, rules: BTreeMap::new(), answers: [0, 0], open: Vec::new(), lost: true }
-    }
-
-    fn save(&self) -> std::io::Result<()> {
-        let doc = json!({"encoding": "canon/2", "format": RATES_FORMAT, "answers": self.answers, "open": self.open, "rules": self.rules});
-        let raw = canon2::write_json(&doc).map_err(|failure| std::io::Error::other(failure.rule().to_string()))?;
-        for path in &self.paths {
-            atomic_write_private_bytes(path, &raw).map_err(|failure| std::io::Error::other(failure.to_string()))?;
-        }
-        Ok(())
-    }
-
-    /// A fixed window of the PEP's own time: a new one starts once `window` seconds passed since the start. A time
-    /// before the start, a clock set back, keeps the window and its count, so it never grants a fresh allowance.
-    fn window(slot: [i64; 2], rate: Rate, now: i64) -> [i64; 2] {
-        let [start, count] = slot;
-        if count == 0 || now >= start + rate.window { [now, 0] } else { [start, count] }
-    }
-
-    /// AF8: count one override of `rule` under `rate` in memory, and answer (window start, count after it), or None
-    /// when the rate is spent. A lost book starts each window spent at `now` (SI11). `save` makes it durable, which
-    /// the floor does after its receipt is.
-    fn count(&mut self, rule: &str, rate: Rate, now: i64) -> Option<(i64, i64)> {
-        if self.lost && !self.rules.contains_key(rule) {
-            self.rules.insert(rule.to_string(), [now, rate.allows]);
-        }
-        let [start, count] = Book::window(self.rules.get(rule).copied().unwrap_or([0, 0]), rate, now);
-        if count >= rate.allows {
-            return None;
-        }
-        self.rules.insert(rule.to_string(), [start, count + 1]);
-        Some((start, count + 1))
-    }
-
-    /// Record an open floor escalation, dropping the oldest beyond the bound.
-    fn escalated(&mut self, receipt_sha256: &str, policy_sha256: &str, now: i64, rule: Option<&str>) -> std::io::Result<()> {
-        let mut entry = Map::new();
-        entry.insert("answered".to_string(), json!(false));
-        entry.insert("at".to_string(), json!(now));
-        entry.insert("policy_sha256".to_string(), json!(policy_sha256));
-        entry.insert("receipt".to_string(), json!(receipt_sha256));
-        if let Some(rule) = rule {
-            entry.insert("rule".to_string(), json!(rule));
-        }
-        let unanswered: Vec<Map<String, Value>> = self.open.iter().filter(|one| one.get("answered") != Some(&json!(true))).cloned().collect();
-        let keep = unanswered.len().saturating_sub(MAX_OPEN - 1);
-        self.open = unanswered[keep..].to_vec();
-        self.open.push(entry);
-        self.save()
-    }
-}
-
 // ------------------------------------------------------------------ asking the floor of a home
 
 /// What an unable floor tells the requester: the cause, the reason and the purpose of the rule, nothing more
@@ -605,10 +515,10 @@ pub fn ask_home_floor(home: &Path, reading: &Map<String, Value>, now: i64, sessi
     let (_data, digest) = log.append(&receipt, &floor_log::receipt).map_err(|error| failure(error.to_string()))?;
     let saved = (|| -> std::io::Result<()> {
         if counted.is_some() {
-            book.save()?;
+            book.save().map_err(|failure| std::io::Error::other(failure.to_string()))?;
         }
         if outcome == ESCALATE {
-            book.escalated(&digest, &policy_sha256, now, rule.as_deref())?;
+            book.escalated(&digest, &policy_sha256, now, rule.as_deref()).map_err(|failure| std::io::Error::other(failure.to_string()))?;
         }
         append_line(&install_dir(home).join(FLOOR_SPOOL), &canon2::write_json(&json!({"override": overriding})).map_err(|error| std::io::Error::other(error.rule().to_string()))?)
     })();

@@ -2812,7 +2812,8 @@ fn floor_unable_save_failed_stays_fail_closed() {
         },
     ));
     enforcement_point.pep.drain();
-    // Place a directory where rates.json lives so saving the rate count fails.
+    // Place a directory where rates.json lives so saving the rate count fails. Applying the floor wrote the first book.
+    std::fs::remove_file(enforcement_point.dist().join("install/rates.json")).unwrap();
     std::fs::create_dir_all(enforcement_point.dist().join("install/rates.json")).unwrap();
     let decision = enforcement_point.pep.decide_request(Some(&request([3, 4, 1, 0])), || "release").unwrap();
     assert_eq!(decision.decision, None);
