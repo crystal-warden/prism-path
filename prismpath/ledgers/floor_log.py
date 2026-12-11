@@ -176,6 +176,10 @@ class FloorLog:
                         public, signature, pae(SEAL_PAYLOAD, canon.canon2_bytes(seal))):
                     raise ValueError("a seal that does not verify")
                 sealed, policy, answers = seal["count"], seal.get("policy_sha256"), seal.get("answers")
+                # a signature vouches for who wrote the seal, never for what it holds, so what the check below takes
+                # as a count and a head is read as one first
+                if type(sealed) is not int or sealed < 1 or not isinstance(seal.get("head"), str):
+                    raise ValueError("a seal whose count or head does not read")
                 if answers is not None and not (isinstance(answers, dict) and all(
                         isinstance(name, str) and KEPT_NAME.match(name) for name in answers)):
                     raise ValueError("a seal whose kept answers do not read")
