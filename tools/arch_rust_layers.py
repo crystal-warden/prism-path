@@ -192,3 +192,10 @@ def rust_layer_findings(root, config):
                                  "fix": f"{names[other]} sits above {names[own]}; move what this needs down to a layer that {names[own]} may import, "
                                         f"or pass it in"})
     return findings, problems
+
+
+def layer_issue_lines(root, config):
+    """The findings and problems of `rust_layer_findings` as the one line each that the guard's layer section prints."""
+    findings, problems = rust_layer_findings(root, config)
+    return problems + [f"{finding['file']}:{finding['line']} {finding['module']} ({finding['layer']}) imports {finding['imports']} "
+                       f"({finding['imported_layer']}); {finding['fix']}" for finding in findings]

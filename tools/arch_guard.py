@@ -3,7 +3,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """The architecture guard: the Dictionary's enforceable contract, checked, plus the adapter scorecard.
 
-Ten things fail the build, each with the file, the line and what to do. The first four are the original contract.
+Nine things fail the build, each with the file, the line and what to do. The first four are the original contract.
   * a domain noun or an adapter import inside a CORE module (the hexagonal bright line, Signal 1);
   * a declared path that does not exist: a core module, an adapter's code or flow, an orchestration
     module, the console. A checker that skips a missing module is a checker that can be silenced by
@@ -16,16 +16,13 @@ Ten things fail the build, each with the file, the line and what to do. The firs
     keyword, function, class or type one of whose words is the banned word with no qualifier the entry allows just before it,
     outside the paths that use the word in another field's sense and outside certified paths (Dictionary rule 15
     bans a bare `point`, so `point` and `points` must be `information_point` or `enforcement_point`);
-  * a production file that is in no layer, or in two, or a declared one that is gone (S1);
+  * a production file that is in no layer, or in two, or a declared one that is gone (S1), and in a Rust crate `rust_layers` names, a module in no layer or one importing a higher layer (arch_rust_layers.py);
   * a wrong way import between layers, function level imports included, an adapter importing another adapter
     package, another module's private name used, a file outside the onion that both calls a `decide` and calls an
     `append` of two arguments (S2, S3, S5, S7), or a function outside the onion and tooling whose decision, followed
     through its names and the package's functions, reaches a journal append or another write, or steers an act no
     receipt follows (`decision_flows`, one numbered line per site). Each is one line of tools/arch_baseline.json. A
     line that is not there fails, and so does a line there that is gone (--shrink-baseline deletes, nothing adds);
-  * in a Rust crate whose layers `rust_layers` of the config names, a module that is in no layer, or one that imports
-    a module of a higher layer through a `use crate::`, `crate::`, `super::` or `self::` path, with no baseline, since
-    the crate holds none (tools/arch_rust_layers.py);
   * a target kind name written as a string literal in the generic enforcement point machinery, since every such
     literal is knowledge of one kind that belongs in that kind's row of the kind table (`kind_names`, one numbered
     line per site, tools/arch_kind_names.py), and a model call no guard routes (`model_calls`, tools/arch_model_calls.py);
@@ -1024,7 +1021,7 @@ def layer_findings(root, config):
     model_lines, model_problems = arch_model_calls.model_call_sites(package_directory, config)
     return {"import_direction": sorted(imports), "private_use": sorted(private),
             "decides_outside_onion": sorted(deciders), "decision_flow": decision_flow_lines(decision_flows(trees, resolver, table)),
-            "kind_names": sorted(kind_lines), "model_calls": model_lines}, problems + kind_problems + model_problems
+            "kind_names": sorted(kind_lines), "model_calls": model_lines}, problems + kind_problems + model_problems + arch_rust_layers.layer_issue_lines(root, config)
 
 
 FROZEN_BRANCH = re.compile(r"^refactor-")
@@ -1106,7 +1103,6 @@ def run(root, config_path, baseline=None, branch=None):
                        "pct_logic_in_md": round(markdown_loc / total, 3) if total else None})
 
     found, layer_issues = layer_findings(root, config)
-    rust_layer_imports, rust_layer_problems = arch_rust_layers.rust_layer_findings(root, config)
     baseline = read_baseline(os.path.join(root, config.get("baseline", "tools/arch_baseline.json")))
     new_lines, stale_lines = compare_baseline(found, baseline)
     if "frozen_paths" in config:
@@ -1115,7 +1111,7 @@ def run(root, config_path, baseline=None, branch=None):
         frozen, frozen_note = [], "the config names no frozen paths"
     ratchet_failures = sum(len(lines) for lines in new_lines.values()) + sum(len(lines) for lines in stale_lines.values())
 
-    hard_failures = len(violations) + len(missing) + len(deprecated) + len(bare) + len(drift) + len(layer_issues) + ratchet_failures + len(frozen) + len(rust_layer_imports) + len(rust_layer_problems)
+    hard_failures = len(violations) + len(missing) + len(deprecated) + len(bare) + len(drift) + len(layer_issues) + ratchet_failures + len(frozen)
     result = {
         "signal_1_core_purity": {"PASS": not violations, "violations": violations},
         "declared_paths": {"PASS": not missing, "missing": missing,
@@ -1125,9 +1121,6 @@ def run(root, config_path, baseline=None, branch=None):
         "vocabulary_drift": {"PASS": not drift, "problems": drift},
         "layers": {"PASS": not layer_issues, "problems": layer_issues,
                    "fix": "every production file is in exactly one layer of tools/arch_guard.config.json (refactor plan 1.3)"},
-        "rust_layers": {"PASS": not rust_layer_imports and not rust_layer_problems, "imports": rust_layer_imports, "problems": rust_layer_problems,
-                        "fix": "a Rust module imports only its own layer and the layers below it, in the order tools/arch_guard.config.json lists "
-                               "under rust_layers; move the shared piece down to the lowest layer that needs it"},
         "ratchet": {"PASS": ratchet_failures == 0, "counts": {section: len(found[section]) for section in BASELINE_SECTIONS},
                     "baseline_counts": {section: len(baseline[section]) for section in BASELINE_SECTIONS},
                     "new": new_lines, "stale": stale_lines,
@@ -1212,8 +1205,6 @@ def main():
                "bare_word_findings": [f"{finding['file']}:{finding['line']} {finding['identifier']}" for finding in result["bare_words"]["findings"][:12]],
                "vocabulary_drift": result["vocabulary_drift"]["problems"],
                "layer_problems": result["layers"]["problems"][:12],
-               "rust_layer_imports": [f"{finding['file']}:{finding['line']} {finding['layer']} imports {finding['imports']} ({finding['imported_layer']})" for finding in result["rust_layers"]["imports"][:12]],
-               "rust_layer_problems": result["rust_layers"]["problems"][:12],
                "baseline_new": result["ratchet"]["new"], "baseline_stale": result["ratchet"]["stale"],
                "frozen_paths_changed": result["frozen_paths"]["changed"],
                "core_total_loc": result["signal_3_core_churn"]["core_total_loc"],

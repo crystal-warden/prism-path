@@ -878,4 +878,4 @@ def test_the_guard_fails_on_a_rust_upward_import(tree):
     rust_tree(tree, replace={"low.rs": "use crate::top::peak;\npub fn bottom() { peak(); }\n"})
     path.write_text(json.dumps({**original, "rust_layers": json.loads(path.read_text())["rust_layers"]}))
     code, summary, out = guard(tree)
-    assert code == 1 and len(summary["rust_layer_imports"]) == 1, out
+    assert code == 1 and any(" imports top (top)" in problem for problem in summary["layer_problems"]), out
