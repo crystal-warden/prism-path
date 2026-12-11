@@ -46,6 +46,7 @@ pub fn cases() -> Vec<Case> {
         ("process_limit_cgroup_is_exact_under_bwrap", cgroup_exact_under_bwrap),
         ("process_limit_scope_is_exact_under_landlock", scope_exact_under_landlock),
         ("process_limit_scope_is_exact_under_bwrap", scope_exact_under_bwrap),
+        ("process_limit_scope_hands_bwrap_none_of_the_callers_environment", scope_hands_bwrap_no_environment),
         ("process_limit_rlimit_fallback_is_named_and_still_stops_a_fork", rlimit_fallback_named_and_holds),
         ("process_limit_both_runners_name_the_same_method_and_start_the_same_count", both_runners_agree),
     ]
@@ -226,6 +227,19 @@ fn scope_exact_under_bwrap() {
     drop(churn);
     assert_eq!(done.limit_method, "systemd-scope");
     assert_eq!(started(&done), ALLOWANCE - 1);
+}
+
+fn scope_hands_bwrap_no_environment() {
+    if !have_scope() {
+        return;
+    }
+    std::env::set_var("PRISMPATH_LIMIT_SECRET", "kept-out");
+    let shown = bwrap_run(&["systemd-scope"], "cat /proc/1/environ /proc/self/environ | tr '\\0' '\\n'");
+    std::env::remove_var("PRISMPATH_LIMIT_SECRET");
+    let Some(done) = shown else { return };
+    assert_eq!(done.limit_method, "systemd-scope");
+    let text = String::from_utf8_lossy(&done.stdout).to_string();
+    assert!(!text.contains("kept-out") && !text.contains("XDG_RUNTIME_DIR"), "the sandbox saw the caller's environment: {text}");
 }
 
 fn rlimit_fallback_named_and_holds() {
