@@ -178,6 +178,7 @@ impl Gateway {
     /// the state `source` answers. It never fails to be built: a gateway that cannot decide holds the reason in `failure`
     /// and refuses every request with it.
     pub fn new(options: Options, image: &[u8], source: Box<dyn StateSource>) -> Result<Gateway, String> {
+        let image = image.strip_suffix(b"\n").unwrap_or(image); // the one line feed a recorded policy file may end with
         let target = parse_upstream(&options.upstream)?;
         let forward_headers: Vec<String> = {
             let mut names: Vec<String> = FORWARDED_REQUEST_HEADERS.iter().map(|name| name.to_string()).collect();
