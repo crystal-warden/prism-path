@@ -94,10 +94,36 @@ field.load: fixed scale=100 unit=ratio rounding=floor min=0 max=100 absent=allow
 """
 
 
+PROFILE_OPERATORS_FLOW = """---
+name: profile_operators
+start: decide
+---
+## decide
+-> low: when level <= 3 or level < 2
+-> high: when level > 9000 or level >= 9500
+-> odd: when level != 7 and level not in [11, 13]
+-> listed: when level in [5, 6] or level == True
+-> mark: when kind != "bad" and kind not in ["x", "y"]
+-> flagged: when armed == False
+-> pinned: when level >= 20 and level <= 20 and level > 19 and level < 21
+-> above: when level > 30 and level == 30
+-> rest: else
+## pinned
+## above
+## low
+## high
+## odd
+## listed
+## mark
+## flagged
+## rest
+"""
+
+
 def profile_cases():
     flows = []
-    for name, text in (("plain", PROFILE_PLAIN_FLOW), ("defined", PROFILE_DEFINED_FLOW),
-                       ("absent_number", PROFILE_ABSENT_NUMBER_FLOW)):
+    for name, text in (("plain", PROFILE_PLAIN_FLOW), ("operators", PROFILE_OPERATORS_FLOW),
+                       ("defined", PROFILE_DEFINED_FLOW), ("absent_number", PROFILE_ABSENT_NUMBER_FLOW)):
         graph = parse(text)
         parts = quantizer.build_partitions(graph)
         probes = [(field, symbol) for field in sorted(parts) for symbol in range(-1, parts[field].n + 1)]

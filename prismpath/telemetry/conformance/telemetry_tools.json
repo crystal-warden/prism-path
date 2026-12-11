@@ -6813,6 +6813,1807 @@
     "cases": [
      {
       "error": "IndexError",
+      "field": "armed",
+      "symbol": -1
+     },
+     {
+      "field": "armed",
+      "profile": {
+       "atoms": [
+        {
+         "const": false,
+         "op": "==",
+         "truth": true
+        }
+       ],
+       "cell": {
+        "rep": false
+       },
+       "field": "armed",
+       "kind": "boolean",
+       "n_cells": 2,
+       "symbol": 0
+      },
+      "symbol": 0,
+      "wire_bytes": 127
+     },
+     {
+      "field": "armed",
+      "profile": {
+       "atoms": [
+        {
+         "const": false,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "rep": true
+       },
+       "field": "armed",
+       "kind": "boolean",
+       "n_cells": 2,
+       "symbol": 1
+      },
+      "symbol": 1,
+      "wire_bytes": 127
+     },
+     {
+      "error": "IndexError",
+      "field": "armed",
+      "symbol": 2
+     },
+     {
+      "error": "IndexError",
+      "field": "kind",
+      "symbol": -1
+     },
+     {
+      "field": "kind",
+      "profile": {
+       "atoms": [
+        {
+         "const": "bad",
+         "op": "!=",
+         "truth": false
+        },
+        {
+         "const": [
+          "x",
+          "y"
+         ],
+         "op": "not in",
+         "truth": true
+        }
+       ],
+       "cell": {
+        "const": "bad",
+        "rep": "bad"
+       },
+       "field": "kind",
+       "kind": "categorical",
+       "n_cells": 4,
+       "symbol": 0
+      },
+      "symbol": 0,
+      "wire_bytes": 192
+     },
+     {
+      "field": "kind",
+      "profile": {
+       "atoms": [
+        {
+         "const": "bad",
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          "x",
+          "y"
+         ],
+         "op": "not in",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "const": "x",
+        "rep": "x"
+       },
+       "field": "kind",
+       "kind": "categorical",
+       "n_cells": 4,
+       "symbol": 1
+      },
+      "symbol": 1,
+      "wire_bytes": 188
+     },
+     {
+      "field": "kind",
+      "profile": {
+       "atoms": [
+        {
+         "const": "bad",
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          "x",
+          "y"
+         ],
+         "op": "not in",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "const": "y",
+        "rep": "y"
+       },
+       "field": "kind",
+       "kind": "categorical",
+       "n_cells": 4,
+       "symbol": 2
+      },
+      "symbol": 2,
+      "wire_bytes": 188
+     },
+     {
+      "field": "kind",
+      "profile": {
+       "atoms": [
+        {
+         "const": "bad",
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          "x",
+          "y"
+         ],
+         "op": "not in",
+         "truth": true
+        }
+       ],
+       "cell": {
+        "const": "\u0000__other__",
+        "rep": "\u0000__other__"
+       },
+       "field": "kind",
+       "kind": "categorical",
+       "n_cells": 4,
+       "symbol": 3
+      },
+      "symbol": 3,
+      "wire_bytes": 215
+     },
+     {
+      "error": "IndexError",
+      "field": "kind",
+      "symbol": 4
+     },
+     {
+      "error": "IndexError",
+      "field": "level",
+      "symbol": -1
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": true
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 0,
+        "lo": null,
+        "rep": 0
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 0
+      },
+      "symbol": 0,
+      "wire_bytes": 624
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": true
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": true
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 1,
+        "lo": 1,
+        "rep": 1
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 1
+      },
+      "symbol": 1,
+      "wire_bytes": 620
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 3,
+        "lo": 2,
+        "rep": 2
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 2
+      },
+      "symbol": 2,
+      "wire_bytes": 622
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 4,
+        "lo": 4,
+        "rep": 4
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 3
+      },
+      "symbol": 3,
+      "wire_bytes": 623
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": true
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 6,
+        "lo": 5,
+        "rep": 5
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 4
+      },
+      "symbol": 4,
+      "wire_bytes": 622
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": false
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 7,
+        "lo": 7,
+        "rep": 7
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 5
+      },
+      "symbol": 5,
+      "wire_bytes": 624
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 10,
+        "lo": 8,
+        "rep": 8
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 6
+      },
+      "symbol": 6,
+      "wire_bytes": 624
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": false
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 11,
+        "lo": 11,
+        "rep": 11
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 7
+      },
+      "symbol": 7,
+      "wire_bytes": 627
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 12,
+        "lo": 12,
+        "rep": 12
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 8
+      },
+      "symbol": 8,
+      "wire_bytes": 626
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": false
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 13,
+        "lo": 13,
+        "rep": 13
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 9
+      },
+      "symbol": 9,
+      "wire_bytes": 627
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 19,
+        "lo": 14,
+        "rep": 14
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 10
+      },
+      "symbol": 10,
+      "wire_bytes": 627
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": true
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": true
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": true
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 20,
+        "lo": 20,
+        "rep": 20
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 11
+      },
+      "symbol": 11,
+      "wire_bytes": 625
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": true
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": true
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 29,
+        "lo": 21,
+        "rep": 21
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 12
+      },
+      "symbol": 12,
+      "wire_bytes": 627
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": true
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": true
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": true
+        }
+       ],
+       "cell": {
+        "hi": 30,
+        "lo": 30,
+        "rep": 30
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 13
+      },
+      "symbol": 13,
+      "wire_bytes": 626
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": false
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": true
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": true
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 9000,
+        "lo": 31,
+        "rep": 31
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 14
+      },
+      "symbol": 14,
+      "wire_bytes": 628
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": true
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": false
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": true
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": true
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": 9499,
+        "lo": 9001,
+        "rep": 9001
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 15
+      },
+      "symbol": 15,
+      "wire_bytes": 631
+     },
+     {
+      "field": "level",
+      "profile": {
+       "atoms": [
+        {
+         "const": 3,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 2,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 9000,
+         "op": ">",
+         "truth": true
+        },
+        {
+         "const": 9500,
+         "op": ">=",
+         "truth": true
+        },
+        {
+         "const": 7,
+         "op": "!=",
+         "truth": true
+        },
+        {
+         "const": [
+          11,
+          13
+         ],
+         "op": "not in",
+         "truth": true
+        },
+        {
+         "const": [
+          5,
+          6
+         ],
+         "op": "in",
+         "truth": false
+        },
+        {
+         "const": true,
+         "op": "==",
+         "truth": false
+        },
+        {
+         "const": 20,
+         "op": ">=",
+         "truth": true
+        },
+        {
+         "const": 20,
+         "op": "<=",
+         "truth": false
+        },
+        {
+         "const": 19,
+         "op": ">",
+         "truth": true
+        },
+        {
+         "const": 21,
+         "op": "<",
+         "truth": false
+        },
+        {
+         "const": 30,
+         "op": ">",
+         "truth": true
+        },
+        {
+         "const": 30,
+         "op": "==",
+         "truth": false
+        }
+       ],
+       "cell": {
+        "hi": null,
+        "lo": 9500,
+        "rep": 9500
+       },
+       "field": "level",
+       "kind": "numeric",
+       "n_cells": 17,
+       "symbol": 16
+      },
+      "symbol": 16,
+      "wire_bytes": 630
+     },
+     {
+      "error": "IndexError",
+      "field": "level",
+      "symbol": 17
+     },
+     {
+      "error": "KeyError",
+      "field": "never_routed",
+      "symbol": 0
+     }
+    ],
+    "flow": "---\nname: profile_operators\nstart: decide\n---\n## decide\n-> low: when level <= 3 or level < 2\n-> high: when level > 9000 or level >= 9500\n-> odd: when level != 7 and level not in [11, 13]\n-> listed: when level in [5, 6] or level == True\n-> mark: when kind != \"bad\" and kind not in [\"x\", \"y\"]\n-> flagged: when armed == False\n-> pinned: when level >= 20 and level <= 20 and level > 19 and level < 21\n-> above: when level > 30 and level == 30\n-> rest: else\n## pinned\n## above\n## low\n## high\n## odd\n## listed\n## mark\n## flagged\n## rest\n",
+    "name": "operators"
+   },
+   {
+    "cases": [
+     {
+      "error": "IndexError",
       "field": "load",
       "symbol": -1
      },

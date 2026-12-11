@@ -26,9 +26,9 @@ fn error_name(error: &ProfileError) -> &'static str {
 fn corpus_pinned() {
     let corpus = corpus();
     let flows = corpus["profile"]["flows"].as_array().unwrap();
-    assert_eq!(flows.len(), 3);
+    assert_eq!(flows.len(), 4);
     let probes: usize = flows.iter().map(|flow| flow["cases"].as_array().unwrap().len()).sum();
-    assert_eq!(probes, 37);
+    assert_eq!(probes, 67);
 }
 
 #[test]
