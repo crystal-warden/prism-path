@@ -37,7 +37,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from prismpath.agent import dist_kind  # noqa: F401 - registers the agent kind for every reader of a home
+from prismpath.agent import hook_errors, outcome_text
+from prismpath.agent.verify_findings import verify_findings
+from prismpath.agent.outcome_text import outcome_line  # noqa: F401 - `status` prints it, older callers import it here
 from prismpath.onion import home as onion_home
+from prismpath.reading import session_state
 # The home, its keys and its attestation live in the onion (prismpath/onion/home.py), which the gateway reads too.
 # The names stay here for every caller that reads them from the agent's commands.
 from prismpath.onion.home import (AGENT_DIR, ATTESTATION_FILE, KEY_ROLES, LOCAL_KINDS, POLICY_CASE,  # noqa: F401
@@ -578,9 +582,9 @@ def hook_main() -> int:
 
 
 # ------------------------------------------------------------------------------------------ verify, status
-def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
-    from prismpath.reading import session_state
-    from prismpath.ledgers.run_store import RunError
+def verify(as_json: bool, tamper_demo: bool = False, out=None, witness_pub: Optional[str] = None,
+           ask_witness: Optional[str] = None) -> int:
+    from prismpath.ledgers import run_store, witness_service
     out = out or sys.stdout
     home = config_dir()
     stream = onion_home.is_distributed(home)
@@ -590,6 +594,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                 raise AgentError(f"no instance key at {path}; run `prismpath agent init --follow`")
     else:
         require_keys(home)
+    pin = witness_service.read_pin_file(witness_pub, AgentError)
     store = session_state.store(home / RUNS_DIR)
     results: List[Dict[str, Any]] = []
     for run in store.runs():
@@ -605,17 +610,18 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                 # over, so a changed seal file is refused rather than repaired
                 if summary["seal"] == "diverged":
                     row["was"] = "sealed over other receipts than the journal's"
-                result = run.verify(home, seal=summary["seal"] != "diverged")
-                checks = (result["disagree"] == 0 and result["root_statement"] == "signed"
-                          and result["witness"]["status"] != "invalid")
+                result = run.verify(home, seal=summary["seal"] != "diverged", witness_pin=pin, ask_witness=ask_witness)
+                counts = run.outcome_counts()
+                checks = not verify_findings(result, counts)
                 # a run this call had to seal is signed over what the journal holds now: a record cut before that
                 # shows nothing, so it is reported as sealed now and never counted as verified
                 row.update(receipts=result["receipts"], replayed=result["replayed"], disagree=result["disagree"],
                            root_statement=result["root_statement"], observations=result.get("observations", 0),
-                           outcomes=result.get("outcomes", 0), bound=result.get("bound", {}),
+                           outcomes=result.get("outcomes", 0),
+                           refused_reported_run=counts["refused_reported_run"], outcomes_unbound=counts["unbound"], bound=result.get("bound", {}),
                            marks=result["marks"], witness=result["witness"], sealed_now=result["sealed_now"],
                            refused=not checks, verified=checks and result["sealed_now"] is None)
-        except (RunError, Exception) as exc:  # noqa: BLE001 - one bad run does not stop the others
+        except (run_store.RunError, Exception) as exc:  # noqa: BLE001 - one bad run does not stop the others
             row.update(verified=False, refused=True, error=home_detail(exc))
         results.append(row)
     refused = any(r.get("refused") for r in results)
@@ -652,8 +658,7 @@ def verify(as_json: bool, tamper_demo: bool = False, out=None) -> int:
                       + witness_text(row.get("witness"))
                       + (f"; {row['observations']} sandbox observations bound to their receipts, none of them a decision"
                          if row.get("observations") else "")
-                      + (f"; {row['outcomes']} outcome entries chained and bound to their receipts (outside the signed root, none of them a decision)"
-                         if row.get("outcomes") else "")
+                      + outcome_text.verify_clause(row)
                       + (f"; allowed host list sha256 {', '.join(row['bound']['hosts_sha256'])} (kept on the journal lines, "
                          f"{marks_text(row)})"
                          if row.get("bound", {}).get("hosts_sha256") else "")
@@ -680,9 +685,8 @@ def marks_text(row: Dict[str, Any]) -> str:
 
 def witness_text(report: Optional[Dict[str, Any]]) -> str:
     """`; witness <status>` for a verify line when the home pins a witness key, else nothing."""
-    if not report or report.get("status") == "not pinned":
-        return ""
-    return f"; witness {report['status']}" + (f" ({len(report['findings'])} findings)" if report.get("findings") else "")
+    from prismpath.ledgers import witness_service
+    return witness_service.verify_suffix(report)
 
 
 def _tamper_demo(home: Path, verified_rows) -> Dict[str, Any]:
@@ -888,17 +892,8 @@ def zones_cmd(action: str, project: Path, protected: Optional[List[str]], protec
     return 0
 
 
-def outcome_line(c: Dict[str, int]) -> str:
-    """One line of what became of the calls: `allowed 5 (4 ran, 1 no outcome); asked 3 (1 approved and ran, 1 failed or interrupted,
-    1 no outcome); refused 3`. A call still waiting for its outcome shows as no outcome."""
-    return (f"allowed {c['allowed']} ({c['allowed_ran']} ran, {c['allowed_no_outcome']} no outcome); "
-            f"asked {c['asked']} ({c['asked_approved']} approved and ran, {c['asked_failed']} failed or interrupted, {c['asked_no_outcome']} no outcome); "
-            f"refused {c['refused']}" + (f"; {c['unbound']} outcome events could not be bound" if c.get("unbound") else ""))
-
-
 def status(project: Path, as_json: bool, out=None) -> int:
     from prismpath.agent.policy import STARTERS, control_check, older_date, older_starter_of, starter_of
-    from prismpath.reading import session_state
     out = out or sys.stdout
     home = config_dir()
     keys = {role: {"present": all(p.is_file() for p in key_paths(home, role)), "id": key_id(home, role)}
@@ -951,7 +946,7 @@ def status(project: Path, as_json: bool, out=None) -> int:
         for key, value in (r.get("outcomes") or {}).items():
             totals[key] = totals.get(key, 0) + value
     report = {"config_dir": str(home), "keys": keys, "policy": policy, "runs": runs, "shell": confinement,
-              "outcomes": totals, "project": {"settings": str(settings_path), "hooks": installed}}
+              "outcomes": totals, "hook_errors": hook_errors.count(home), "project": {"settings": str(settings_path), "hooks": installed}}
     try:
         report["manifest_reset"] = json.loads((home / RESET_NOTICE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -977,6 +972,9 @@ def status(project: Path, as_json: bool, out=None) -> int:
         print(f"hooks in {settings_path}: " + ", ".join(f"{e} {'yes' if v else 'no'}" for e, v in installed.items()),
               file=out)
         print(f"shell commands: {confinement['detail']}", file=out)
+        if report["hook_errors"]:
+            print(f"hook errors: {report['hook_errors']} calls were refused with cause 126 and left no receipt "
+                  f"(see {home / hook_errors.HOOK_ERRORS_FILE})", file=out)
         if not runs:
             print("runs: none", file=out)
         for r in runs:

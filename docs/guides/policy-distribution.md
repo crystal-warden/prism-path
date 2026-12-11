@@ -247,8 +247,9 @@ logger.
 In OCSF a commit or a lapse is Device Config State Change (5019) with activity 99, named `Commit` or
 `Lapse`, and a finding is Detection Finding (2004). The record is in `raw_data` and its SHA-256 in
 `raw_data_hash`. Every PrismPath field is under `unmapped`. Other events go to the OpenTelemetry export
-only. This mapping is not yet checked against the OCSF 1.10.0 schema files. It follows the published class
-and attribute names.
+only. A test checks every exported commit, lapse and finding against a compiled subset of the OCSF 1.10.0
+schema for these two classes and the objects they reach, so each has its required attributes, no unknown one and
+values in their type and enum. The rest of the OCSF schema is not checked.
 
 The in-toto export is one Statement v1 per commit, in a DSSE envelope signed by the controller's instance
 key. Its subject is the record by its SHA-256 and the committed policy and release by theirs. Its predicate
@@ -276,7 +277,9 @@ reader's own copies of the public keys, `instance.pub` and `authority.pub`, or `
 check `prismpath agent verify` makes, with the root statement signed by the pinned instance key, the policy image
 signed by the pinned authority key, and every receipt replayed through the reference kernel. The journal's receipts
 must be the sealed receipts byte for byte, and every line of the outcomes file must hold its hash chain and fit the
-receipt it names. A floor log must hold its hash chain and carry a seal by the pinned instance key over every line.
+receipt it names. When the keys directory pins a witness as `witness.pub` or names one in `witness.url`, the run must
+also be witnessed as `agent verify` reads it, with a cosignature under the run's own name, so a run `agent verify`
+refuses exports nothing. A floor log must hold its hash chain and carry a seal by the pinned instance key over every line.
 Evidence that fails any check exports nothing, and the command exits 1 and names the check. A rewritten journal is
 never exported as Clear, and a forged outcome line is never exported as an approval.
 
@@ -289,10 +292,18 @@ The verification has limits. It covers what the run's signature covers. Receipts
 its seal files leave a run that reads as never sealed, which exports only as unverified. The marks a journal line
 carries beside its receipt, such as the uncovered flags, the grant and the route table digest, are covered through the
 journal's hash in the signed manifest, so a run whose journal changed after the seal exports nothing. A run sealed before
-the manifest named that hash binds no mark. The outcomes file is chained and bound to the journal but is not under the
+the manifest named that hash binds no mark, and each log's description says so. The outcomes file is chained and bound to the journal but is not under the
 signed root, so a cut tail of it cannot be told from a file that never had more lines. Verification covers the
 receipts present and claims no completeness, since an older complete sealed set verifies and a receipt never written
-leaves no trace, and each log's description says so. The audited target is the session and not a resource, so the
+leaves no trace, and each log's description says so. The agent's hook answers a decision not made within its 30
+second deadline with a deny and the cause `agent:hook-error` and writes no receipt, so no action shows that refusal,
+and a run of such denies is invisible to the logs. A decision still running at that deadline can leave a journal line
+for an answer Claude Code never received, which exports as the decision the line records. Claude Code was told deny,
+so such a line can only show less protection than happened (SPEC.md, the hook's time bound). An allowed call whose
+outcome line is bound to it names that outcome and its source in the action's message, so a call that ran, one that
+failed and one with no outcome are told apart. The Gemara logs cover decisions on requests. A change of the policy itself, such as a release accepted or refused
+at a point, a widening, a rollback, a lapse or a revocation, is exported in the OpenTelemetry, OCSF and in-toto forms
+only, and no Gemara document records it. The audited target is the session and not a resource, so the
 logs name the session id as their target and no workspace or route.
 
 Each decision receipt becomes an action in a Gemara EnforcementLog. Refusals map to Enforced, calls that ran after
@@ -339,8 +350,15 @@ under the launcher is a claim of the agent's own process. So a call that ran aft
 ran after an escalation, with the approval inferred from the outcome event and not recorded, and its exception
 names the PrismPath Outcome Record. The message says whether the export checked the outcome line against its receipt
 and the chain. A policy reference is titled signed only when the export checked the authority's signature over that
-image, which it does for a verified run. A floor log's seal covers its receipts and not the floor's policy, and the
-export does not check an operator answer's signature, so neither is called signed.
+image, which it does for a verified run. A floor log's seal covers its receipts and names the SHA-256 of the floor's
+policy the home held when it sealed. A PEP that applies an operator answer keeps the sealed answer it verified and its
+body beside the floor log, in `floor-receipts.jsonl.answers`, before it writes the receipt that names it, and the seal
+names each kept file with its SHA-256. The export checks each kept answer again. Its envelope id must be the one the
+sealed receipt names, an operator key of the anchor pinned in `--keys` (`dist/anchor.json`) must sign it, and it must
+be bound to the floor's policy, to the receipt it answers and to this PEP. A log that fails any of these exports
+nothing. An operator key enrolled later by an `install.trust` is not in that anchor, so the reader pins an anchor that
+holds it. A floor log written before the PEP kept answers still exports, and each of its operator answers says the
+export did not re-verify it. The export does not call the floor's policy or an operator answer signed.
 
 A core receipt records the target a decision took and not the rule that matched, so the export works out the rule
 again from the reading and the image. A test holds that to the reference kernel. For each shipped starter and a seeded
@@ -350,7 +368,10 @@ A reading the export cannot attribute gets no rule index and is named by its tar
 An `Enforced` action on a receipt of the agent's hook means the hook answered deny and Claude Code is trusted to obey
 that answer. No test runs Claude Code to show that a denied call never ran, which is a stated limit. Under
 `prismpath agent run` the sandbox also holds what it confines. A recorded Claude Code run that shows a denied call
-never ran is future work (SPEC.md, what a hook receipt shows).
+never ran is future work (SPEC.md, what a hook receipt shows). When Claude Code sends a PostToolUse or
+PostToolUseFailure event for a call the hook refused, the run keeps it as an unbound outcome line with the reason
+`receipt-was-a-refusal`. The export puts that line to the refusal with the same tool use id and exports the refusal as
+Undetermined with a message naming the event, so its rule is a Finding in the AuditLog and never a Strength.
 
 #### The Policy of a signed release
 
@@ -372,7 +393,9 @@ hosts and the protected names of the zone file and of `policy.cc_protected`. It 
 method for each rule of the image (`rule:N`), for each refusal the kernel gives before any rule (`core-refusal:<cause>`),
 for each rule target (`target:<target>`, what the logs name when a decision cannot be put to a rule) and for
 `undetermined`, so every method a log of a run under that image names resolves to it. It also declares the kernel's
-decision as its one evaluation method, `kernel-decision`.
+decision as its one evaluation method, `kernel-decision`. Each method names the PrismPath software and its version as
+its executor, the same actor the logs name as their author, and the Policy's `non-compliance` says what follows a
+request that does not comply.
 
 A Policy needs people, and PrismPath holds keys and not people. The owner writes them in a file beside the manifest
 named `<name>.people.json` for the manifest `<name>.policy.md`. It is JSON with these members, and every one is
@@ -405,6 +428,75 @@ release's Policy.
 The Policy has limits of its own. A floor receipt and an operator answer cite the floor's policy, which is an install
 set and not a release, so no Policy is emitted for it and those methods resolve to no Policy document. No control
 catalog or guidance catalog exists, so the Policy imports none and names no risks and no retention.
+
+#### The AuditLog of a verified run
+
+`--kind audit` emits one Gemara AuditLog for the run named with `--run`, and `all` emits it beside the logs. With
+`--out`, `--kind audit` also writes the EnforcementLog and the EvaluationLog the AuditLog cites. Printed to standard
+output the AuditLog comes alone, and standard error says the cited logs were not written.
+
+```bash
+prismpath dist export --format gemara --run runs/session1 --keys ~/.config/prismpath --manifest agent-default.policy.md --out gemara/
+prismpath dist export --format gemara --run runs/session1 --keys ~/.config/prismpath --manifest agent-default.policy.md --kind audit
+```
+
+An AuditLog is made only from a run that verified under the reader's pinned keys. With `--unverified` there is none:
+`--kind audit` exits 1 and says so, and `all` writes the logs and says the AuditLog was skipped. `--manifest` names the
+people file only, `<name>.people.json` beside the manifest, which is the file the Policy reads. It is not checked as a
+release here, so `--pub` is not needed, and the run's own policy image is the criterion. The owner's defaults are these.
+
+- The author, the owner and the stakeholders come from the people file. The person who runs the export is the party
+  the file assigns a role with the id `auditor`, and the file must declare that role and assign it, or the AuditLog is
+  skipped and the message names what is missing. The owner's RACI makes `auditor` the responsible role and takes the
+  accountable, consulted and informed roles from the file's `contacts`. PrismPath is never named as an auditor, author
+  or party. A file that makes it one is refused. When the people file is absent the AuditLog is skipped with the same
+  plain message the Policy gives.
+- The criterion is the signed policy image, by the mapping reference id the Policy uses (`prismpath-policy-` and the
+  first 16 hex digits of the image hash). The reference has a url only if the Policy has one, and the Policy has none,
+  so the AuditLog has none either, and a reader finds the image by its hash. A Policy document with that id exists only
+  where a signed manifest of the image was exported, and a home made from a starter with no manifest has none, which
+  the criterion's remarks say.
+- One result is made for each rule that decided in the run (`rule:N`, or the kernel refusal or target a decision
+  could not be put to a rule under). A rule whose calls were all answered with a refusal or held is a Strength. On a
+  receipt of the agent's hook that refusal is the hook's deny, which Claude Code is trusted to obey, and the summary
+  repeats that limit.
+  A rule that decided any allowed or tolerated call, which includes an escalation that ran after an approval inferred
+  from its outcome line, is an Observation. A rule with any call that was not settled, such as an escalation with no
+  recorded outcome, is a Finding, and a Finding outranks an Observation. Allowed calls are Observations by the
+  exporter's own reading, since the owner's defaults name only the other three. No result is a Gap, by design. The
+  AuditLog states no retention period and does not say the audit was independent, since neither is in the run.
+- Each result cites the files its statements rest on, each as evidence by the digest of the whole file and its size.
+  It cites the EvaluationLog and the EnforcementLog with the entry id of the rule, which selects the control or the
+  actions of that rule. It cites the run's `receipts.jsonl` and `receipts.roots.jsonl`, which the signature covers,
+  `run.json`, which binds the keys and the journal's hash to it, `journal.jsonl`, whose marks the dispositions read,
+  and, when the run holds them, `outcomes.jsonl` and `receipts.roots.witness.jsonl`. The log digests are over the bytes
+  the export writes for each log (indented JSON, sorted keys, a closing newline), so an AuditLog cites the files `--out`
+  writes in the same command and no other copy. A log exported later, under another PrismPath version or without the
+  same floor log, has other bytes and does not match. When a floor log is exported in the same command, the logs hold its
+  actions too, and the digests cover them. No result covers those floor decisions and operator answers, and the
+  summary says how many there are.
+- The summary names the keys the run verified under, the instance key, the authority key or trust anchor and, for a
+  witnessed run, the witness key, each by the SHA-256 of its public bytes. A run directory carries its own public
+  keys, so `--keys` naming the run directory itself, or any copy taken from it, proves nothing. The reader's own
+  copies, held apart from the run, are the ones that count, and the reader compares the ids in the summary with them.
+- Retention is not stated. No Policy carries a retention obligation yet, so no evidence item names one, and the summary
+  says so.
+- The summary states what the record cannot show. A run is witnessed when the reader pins a witness key as
+  `witness.pub` beside the other keys and the run verifies under it as `agent verify` reads it, with a cosignature in
+  `receipts.roots.witness.jsonl` under the run's own name. Then the summary says a cut after the witness saw a root
+  shows in this record, except a return of the whole run to an earlier seal the witness also cosigned, which shows only
+  by asking the witness with `prismpath agent verify --ask-witness`. A run the witness does not let verify exports
+  nothing. With no witness pinned the summary says a cut together with its seal files is not detectable from this
+  record. In both cases the record holds only what reached a receipt. Every seal asks the witness a home names in
+  `witness.url` (`prismpath witness serve`), so a run is witnessed when its home names a witness that answered.
+
+The AuditLog's date and every evidence time are the run's seal time, since a receipt carries no clock of its own, and
+the author is whoever the owner wrote. Its description names PrismPath and its version as the software that generated
+it and says each result was typed by a fixed rule from the dispositions. An owner who wants the author to say so too
+can give the author the type `Software Assisted`. It does not say the audit was independent, because the schema has no field for
+independence. The CI Gemara job runs `cue vet -c -d '#AuditLog'` on an AuditLog emitted from a test run and a test
+people file, beside the Policy check, and the local test does the same when `GEMARA_CUE` and `GEMARA_SCHEMAS` are set.
+The people file still needs the same members as for a Policy, and an `auditor` role besides.
 
 Every document states `gemara-version` 1.1.0, the specification version the pinned Gemara schema commit's own examples
 declare. The repository's VERSION file is its build version and not that. A test reads the examples of the pinned

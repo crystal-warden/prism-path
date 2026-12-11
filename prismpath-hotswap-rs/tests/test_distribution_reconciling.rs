@@ -99,7 +99,7 @@ impl Adapter for Flaky {
     }
 
     fn reset(
-        &self,
+        &mut self,
         fallback: Option<&Release>,
         cause: &str,
         floor: Option<&prismpath_hotswap_rs::dist::install::InstallSet>,
@@ -967,10 +967,18 @@ fn a_withdrawal_that_worked_is_in_the_intent_record_a_restart_reads() {
 }
 
 /// C10, X1. A start holds the held release to the tests before its runtime step: a release that expired while the
-/// PEP was down is lapsed, never installed, and the commit's record is not sent.
+/// PEP was down is lapsed, never installed, and the commit's record is not sent. The PEP enters the state ten seconds
+/// before the expiry, so the start comes inside the reconcile deadline (C14), where a start would time out instead.
 #[test]
 fn a_start_tests_the_held_release_before_it_installs_it() {
-    let mut rig = withdrawn_commit("start_tests");
+    let mut rig = Rig::new("start_tests");
+    rig.commit_at(&old(), 1);
+    rig.now.set(EXPIRES - 10);
+    rig.stage(&ppt(&new(), &at(2)), &new());
+    rig.switches.set(true, false);
+    rig.pep.commit(STREAM, 2, &h(&new()), 0).unwrap();
+    assert_eq!((rig.pep.state(), rig.host_active()), ("reconciling", json!(null)));
+    rig.pep.drain();
     let activations = rig.switches.tries().0;
     rig.switches.set(false, false);
     rig.now.set(EXPIRES);
@@ -1185,6 +1193,8 @@ fn reconcile_deadline_survives_restart_and_ignores_high_epoch() {
     assert_eq!(outcome.status().unwrap() & 0x0F, 4);
 }
 
+/// case_317, C15. A reset that fails retries at each tick, speaks under AF13 naming the running release and
+/// refuses every decision, and the PEP is contained once a reset works.
 #[test]
 fn failed_reset_retries_with_unable_notices_naming_running_release_then_enters_contained() {
     let mut rig = Rig::installing("reconcile_reset_retry");
@@ -1229,6 +1239,31 @@ fn failed_reset_retries_with_unable_notices_naming_running_release_then_enters_c
     assert!(contained_errors.iter().any(|item| item.as_str().unwrap_or("").contains("reset failed")));
 }
 
+/// C15. A reset starts a fresh runtime and does not ask the old one, so a fault the old host carries in memory, here
+/// a commit hook that fails every withdrawal, leaves nothing in the runtime the reset starts.
+#[test]
+fn a_reset_leaves_no_state_of_the_old_runtime() {
+    let mut rig = Rig::installing("reconcile_reset_fresh");
+    rig.ceil(&[&old(), &new()], 1);
+    let held_policy = rig.pep.installed.held(prismpath_hotswap_rs::dist::install::SetKind::Floor).unwrap().doc.policy_sha256.as_str().to_string();
+    assert_eq!(rig.send(&floor_with_reconcile(2, Some(60), false, &held_policy)).event, "install-applied");
+    rig.commit_at(&old(), 1);
+    rig.stage(&ppt(&new(), &at(2)), &new());
+    rig.switches.set(true, true);
+    assert_eq!(read(&rig.pep.commit(STREAM, 2, &h(&new()), 0).unwrap()).event, "reconciling");
+    assert_eq!(rig.host_active(), json!(h(&old()).as_str()), "the old runtime still runs the release it held");
+    host_fails_at(&rig, CommitStep::Clear, usize::MAX);
+
+    rig.now.set(NOW + 60);
+    let contained = read(&rig.pep.tick().unwrap().expect("contained record"));
+    assert_eq!((contained.event, contained.state), ("lapsed", "contained"), "a reused host would fail its withdrawal here");
+    assert_eq!(rig.host_active(), json!(null));
+    // the fault went with the old host, so the new one withdraws and installs without it
+    assert!(rig.pep.adapter.host.host.withdraw("dist:policy-lapsed").is_ok());
+}
+
+/// case_321, C16. In `contained` the PEP decides by its fallback policy, a rollback and a release that does not
+/// widen from empty are refused, and it leaves only by a commit widened from empty or by a provisioning.
 #[test]
 fn contained_decides_by_fallback_survives_restart_and_leaves_only_by_widened_commit_or_provisioning() {
     let mut rig = Rig::installing("reconcile_contained_exits");
@@ -1293,4 +1328,32 @@ fn contained_decides_by_fallback_survives_restart_and_leaves_only_by_widened_com
     let provisioned = read(&rig.pep.confirm(&fp).unwrap());
     assert_eq!((provisioned.event, provisioned.state), ("provisioned", "no-policy"));
     assert_eq!(rig.pep.state(), "no-policy");
+}
+
+/// case_321, C16, C4. The commit out of `contained` writes its active record and then removes the contained
+/// document. A cut between the two leaves both, and the start finishes the way out: the PEP is `active` under the
+/// committed release with status 1 and the document is gone, not `contained` over a release that decides.
+#[test]
+fn a_start_after_a_cut_between_the_active_record_and_the_contained_document_is_active() {
+    let mut rig = Rig::installing("contained_cut");
+    rig.ceil(&[&old(), &new()], 1);
+    let held_policy = rig.pep.installed.held(prismpath_hotswap_rs::dist::install::SetKind::Floor).unwrap().doc.policy_sha256.as_str().to_string();
+    assert_eq!(rig.send(&floor_with_reconcile(2, Some(30), false, &held_policy)).event, "install-applied");
+    rig.commit_at(&old(), 1);
+    rig.switches.set(true, true);
+    assert_eq!(read(&rig.pep.lapse("dist:expired").unwrap()).event, "reconciling");
+    rig.now.set(NOW + 30);
+    assert_eq!(read(&rig.pep.tick().unwrap().expect("contained record")).state, "contained");
+    let contained_document = std::fs::read(rig.path("contained.json")).unwrap();
+    rig.switches.set(false, false);
+    rig.stage_covered(&new(), 2);
+    assert_eq!(read(&rig.pep.commit(STREAM, 2, &h(&new()), 0).unwrap()).state, "active");
+    std::fs::write(rig.path("contained.json"), &contained_document).unwrap(); // the cut: not yet removed
+
+    rig.reopen();
+    assert_eq!(rig.pep.state(), "active");
+    assert_eq!(rig.pep.active().map(|release| release.seq), Some(2));
+    assert!(!rig.path("contained.json").exists());
+    let beat = read(&rig.pep.record("beat", None).unwrap());
+    assert_eq!((beat.state, beat.status().unwrap() & 0x0F), ("active", 1));
 }

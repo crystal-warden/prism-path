@@ -90,7 +90,7 @@ asserted. That is the same C1 compensation the ledger spec calls "bind the logic
 ### 3.6 Separate authorship, separate signing
 Floor and augmentation are separate documents with separate `authority:` fields and separate source
 hashes. They are reviewed on different cadences by different people and should be signed by different
-keys. The `Policy.source_hash` is the hook for that; signing itself is future work (§5).
+keys. The `Policy.source_hash` is the hook for that; signing itself shipped as Ed25519 signed packs (§5, [spec-secure-hotswap.md](spec-secure-hotswap.md)).
 
 ## 4. What this does NOT do *(read before claiming anything)*
 
@@ -123,7 +123,10 @@ keys. The `Policy.source_hash` is the hook for that; signing itself is future wo
    and a decision flow rule, which follows a decision through the package to the writes and acts it can see.
    The agent's hook, MCP proxy and egress proxy and the gateway decide through `prismpath/onion/governor.py`, and
    [architecture.md](architecture.md) section 6 lists what does not. The signal that flags a model call not routed
-   through a guard is not written and remains open)*
+   through a guard is `tools/arch_model_calls.py`. It lists each post to a chat completions endpoint and each call of a
+   model port's `generate` that sits in a function with no `guarded_exchange` call, and a new one fails
+   `arch_guard`. The existing sites are in the baseline under `model_calls`. The rule reads the function a call sits
+   in and does not follow a model client passed into it)*
 
 ## 6. Claim upgrade gate
 

@@ -149,7 +149,8 @@ def test_the_journal_hash_is_one_member_of_run_json(tmp_path, monkeypatch):
     manifest = run.seal(home)
     assert manifest["journal_sha256"] == core_evidence.sha256_hex((run.dir / "journal.jsonl").read_bytes())
     assert set(manifest) == {"format", "decider", "cases", "receipts", "excluded", "cases_sha256", "images_sha256",
-                             "authority_key_id", "instance_key_id", "journal_sha256"}
+                             "authority_key_id", "instance_key_id", "journal_sha256", "observations_sealed",
+                             "outcomes_sealed"}
 
 
 def test_stripping_a_mark_kept_beside_a_receipt_fails_verify(tmp_path, monkeypatch):
@@ -215,14 +216,14 @@ def _cosign(run, wkey, wpub, tmp_path, name="w"):
     signers = [(run.dir / "instance.pub").read_bytes()]
     w = witness.Witness(wkey, signers, str(tmp_path / f"{name}.state"))
     statement = canon2.loads(_lines(run.dir / "receipts.roots.jsonl")[0])
-    witness.append(witness.witness_path_for(str(run.dir / "receipts.roots.jsonl")), w.cosign(statement))
+    witness.append(witness.witness_path_for(str(run.dir / "receipts.roots.jsonl")), w.cosign(statement, run=run.dir.name))
 
 
 def test_with_no_witness_pinned_the_result_says_so(tmp_path, monkeypatch):
     home = _home(tmp_path, monkeypatch)
     run = _run(home / "runs")
     run.seal(home)
-    assert run.verify(home)["witness"] == {"status": "not pinned"}
+    assert run.verify(home)["witness"] == {"status": "not pinned", "ok": True}
 
 
 def test_a_pinned_witness_with_no_cosignature_reads_unwitnessed(tmp_path, monkeypatch):
@@ -231,7 +232,8 @@ def test_a_pinned_witness_with_no_cosignature_reads_unwitnessed(tmp_path, monkey
     (home / "witness.pub").write_bytes(wpub)
     run = _run(home / "runs")
     run.seal(home)
-    assert run.verify(home)["witness"]["status"] == "unwitnessed"
+    report = run.verify(home)["witness"]
+    assert report["status"] == "unwitnessed" and report["ok"] is False     # pinned, so not a quiet pass
 
 
 def test_a_cosigned_run_reads_witnessed(tmp_path, monkeypatch):
@@ -273,4 +275,5 @@ def test_a_cut_resealed_with_no_cosignature_to_contradict_it_reads_unwitnessed(t
     _cut_last_receipt(run)
     run = Run(run.dir, "s1")
     run.seal(home)
-    assert run.verify(home)["witness"]["status"] == "unwitnessed"
+    report = run.verify(home)["witness"]
+    assert report["status"] == "unwitnessed" and report["ok"] is False     # pinned, so not a quiet pass

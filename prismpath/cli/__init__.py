@@ -44,7 +44,7 @@ PERSONAS = (
     ("Operator: run the system day to day, swap and attest policy (Mission Control is the console; this is the scripted path)",
      ("run", "resume", "compose", "swap", "trail", "agent", "gateway", "dist")),
     ("Assessor: anchor, verify, and read the evidence",
-     ("ledger", "evidence", "facet")),
+     ("ledger", "evidence", "witness", "facet")),
 )
 
 

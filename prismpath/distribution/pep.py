@@ -251,6 +251,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
                 self.pending = {"op": "unknown", "release": None}
         self.reconcile_since, self.reconcile_timed_out, self.reconcile_errors, self.contained = (
             reconcile.load_state(self.store))
+        self.contained = reconcile.finish_leaving_contained(self.store, self.contained, self.active is not None)
         self.kept = self._read_fresh()
 
     def _check_setting(self) -> None:
@@ -344,7 +345,10 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
             self._run_tests(never_ran=False)      # C10: the tests come before the step, as in every try
             state, self.reconciling = self.reconciling, None
             owed, running, withdrawn = (state["owed"], state["cause"]), state["running"], state["withdrawn"]
-        if self.reconcile_timed_out and not self.locked:
+        # C14: a start is a try (C9), and a try past the saved deadline is the timeout. Testing only the flag a
+        # timeout sets would let a PEP that died reconciling and starts after its deadline leave the state by a
+        # runtime step that now works, which moves the deadline to never.
+        if not self.locked and self._deadline_reached():
             self.reconciling = self._state((self._lapse_event(), RECONCILE_TIMEOUT), running, withdrawn)
             self._handle_reconcile_timeout()
             return
@@ -413,6 +417,13 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
         if self.reconciling is not None:
             return bool(self.reconciling["withdrawn"])
         return self.own_refusal() is not None
+
+    def fallback_reported(self) -> bool:
+        """H1: the fallback bit of a state record. A contained PEP whose runtime reset attached the floor alone (C15,
+        `xdp`) does not report the fallback policy, because the runtime does not run it."""
+        if self.contained and not getattr(self.adapter, "reset_runs_fallback", True):
+            return False
+        return self.fallback_decides()
 
     # ------------------------------------------------------------------ what the PEP is
     def state(self) -> str:
@@ -535,7 +546,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
             staged_release=state_record.prefix(staged.release if staged else None),
             staged_seq=staged.seq if staged else 0, trust_seq=self.trust.trust_seq if self.trust.readable else 0,
             staged=staged is not None, dev_build=devbuild.is_dev_build(), held=self.held,
-            fallback=self.fallback_decides(), body=body,
+            fallback=self.fallback_reported(), body=body,
             extensions=(self.install_entry(event, subject)
                         + (entry.extension() if entry is not None else b"")
                         + self.reconcile_deadline_entry()))

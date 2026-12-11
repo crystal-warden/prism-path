@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from prismpath.agent import dist_kind  # noqa: F401 - registers the agent kind for every reader of a home
+from prismpath.agent import hook_errors
 from prismpath.onion import home as onion_home
 from prismpath.reading import session_state
 from prismpath.onion.home import (RUNS_DIR, AgentError, Committed, config_dir, hook_code_paths,  # noqa: F401
@@ -63,6 +64,8 @@ def _cause_code(name: str = HOOK_ERROR) -> Optional[int]:
 
 
 def deny_answer(detail: str, name: str = HOOK_ERROR) -> Dict[str, Any]:
+    if name == HOOK_ERROR:
+        hook_errors.record(detail)          # no receipt is written for this answer, so this line is its only record
     code = _cause_code(name)
     cause = f"{code} {name}" if code is not None else name
     return {"hookSpecificOutput": {
@@ -139,7 +142,9 @@ def _seal_floor_receipts(home: Path) -> None:
     from prismpath.ledgers import root_statement
     key = Path(home) / "instance.key"
     if key.is_file():
-        agent_home.floor_receipts(home).seal(root_statement.InstanceKey.load(str(key)))
+        held, _installed = onion_home.held_floor(home)
+        agent_home.floor_receipts(home).seal(root_statement.InstanceKey.load(str(key)),
+                                             held.policy_sha256 if held is not None else None)
 
 
 def floor_session(session: str) -> str:
@@ -200,7 +205,7 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
         hc = claude_code.hook_call(hook_input, env)
         claude_code.bind_edits(information_point, hook_input, hc)
         try:
-            call, reading = hc.call, claude_code.hook_reading(hook_input, hc, config)
+            call, reading = hc.call, claude_code.decided_reading(hook_input, hc, config)
             reach, name = classifier.zone_of(call, reading, config)
         finally:
             claude_code.release_edits(information_point)

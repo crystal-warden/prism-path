@@ -249,7 +249,8 @@ provisioning over a lost record starts each install sequence at that floor. The 
 start over one that others can write locks. Every frozen, locked or held state shows in status and in the cause and
 subject bytes of every beat. A home that follows a stream seals its runs with its instance key, with the committed
 release's signature block as the image attestation, and the action floor's receipts are chained and sealed through
-the Evidence layer. A whole older copy of every part on every medium is the one change the node cannot see itself,
+the Evidence layer. An operator answer the PEP applies is kept beside those receipts under the same seal, so the Gemara
+export checks its signature and binding again instead of trusting the PEP. A whole older copy of every part on every medium is the one change the node cannot see itself,
 and the controller's counter check catches it.
 
 **Grammar.** A definition is a kind word followed by `option=value` pairs separated by spaces, in any
@@ -492,6 +493,42 @@ count, with no heap and no recursion. The streaming forms are `root_statement.Me
 every leaf, the root over every prefix in `prismpath/portable/conformance/merkle_stream.json`, which the
 Python batch tree wrote.
 
+**Outside witness.** A witness is a party with its own Ed25519 key, never an instance or authority key, that
+cosigns a root statement (`prismpath-root-witness/1`, one canon/2 line per cosignature in
+`<statements>.witness.jsonl` beside the statements file). It keeps the last root it cosigned per signer key, log and,
+for a governed run, run name, and writes it to its state before it answers. It cosigns a new root only when the new
+one has no fewer leaves than that root and an RFC 6962 consistency proof shows the old tree is a prefix of the new
+one. The same number of leaves under another root or another statement is a fork and is refused. A governed run has
+one `prismpath.core-run-root/2` statement that each seal replaces, so its cosignature carries the member `run`, the
+run's directory name, which the signature covers and which a reader holds equal to the run it reads. A reader that
+pins the witness key counts a cosignature of the run's statement as witnessed, and a cosignature of an earlier root
+as consistent only when that root is the Merkle root of the first that many receipts of the run. Any other, and any
+cosignature naming another run, is a finding, and a finding is `invalid`. With no counted cosignature of the
+current statement the run is `unwitnessed`, and a reader that pins a witness, or a home that names one, refuses an
+unwitnessed run, including one whose cosignature file is missing, with the cause the seal recorded when there is one.
+`unwitnessed` passes only where no witness is pinned. The readers that apply these rules are `prismpath agent verify`,
+`prismpath gateway verify`, `prismpath agent doctor` and the Gemara export (`dist export --format gemara`). The doctor
+judges a sealed run as `agent verify` does with the witness the home pins and reports how many runs it counted as
+witnessed. It seals an open run only on a throwaway copy and never asks the witness about that copy, so an open run's
+witness is read at its next real seal. `prismpath evidence verify`, the Mission Control auditing view and the in-toto
+export read no witness. A witness also answers `GET /witness/v1/head?signer=&format=&log=&run=`
+with `{"format": "prismpath-witness-head/1", "cosignature"}`, the last cosignature it gave for that head or null, and a
+reader that asks (`verify --ask-witness`) checks it under the pinned key and refuses a record shorter than its root or
+whose first that many receipts do not have its root. Over HTTP a witness answers `POST /witness/v1/cosign` with a JSON request
+`{"format": "prismpath-witness-request/1", "statement", "proof", "run"}` and a JSON answer
+`{"format": "prismpath-witness-answer/1"}` holding `cosignature`, or `refused` and `cause`. A seal that cannot get a
+cosignature is still a seal, and the run carries the cause. The record alone shows a cut or a fork
+made after the witness saw a root, except a return of the whole run directory to an earlier seal the witness also
+cosigned, which is a complete witnessed record of its own and needs no key. Asking the witness (`verify
+--ask-witness`) shows that too. It does not show a decision left out before the first root it saw, or anything a witness that
+colludes with the key holder signs. A request it refuses leaves no record at the witness, which saves only what it
+cosigned, and the one trace is the unsigned `witness.attempt.json` in the asking run, which the next seal overwrites.
+A whole run that is deleted is not shown, since the witness answers for one run name at a time and lists none. A
+witness key is the reader's own copy, held apart from the run, and a key taken from the run's home or directory proves
+nothing. A cosignature's `time_us` is the witness's own claim until the statement hash it
+names is anchored (`prismpath ledger anchor --cosignatures`, or an RFC 3161 request with `prismpath ledger rfc3161
+--cosignatures`).
+
 A float is refused in content an implementation hashes but did not write (a connector's data, a decision
 outcome, a composer item, a proof, an operator's control data): the caller supplies an integer of a stated
 unit or a decimal string, and the implementation writes no spelling of a float of its own. JSON that is not
@@ -587,21 +624,22 @@ file, `.gitmodules`, and <!-- control-git-paths:begin (generated by tools/gen_co
 run a program or change where they fetch code from (<!-- control-tool-files:begin (generated by tools/gen_control_lists.py; do not edit by hand) -->`.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.pnpmfile.cjs`, `.envrc`, `.pre-commit-config.yaml`, `pip.conf`, `pip.ini`, `.pypirc`, `pyvenv.cfg`, `uv.toml`, `rust-toolchain`, `rust-toolchain.toml`, `.gdbinit`, `.gdbearlyinit`, `.vimrc`, `.exrc`, `.gvimrc`, `sitecustomize.py`, `usercustomize.py`, `.cargo/config`, `.cargo/config.toml`, `.vscode/settings.json`, `.vscode/tasks.json`, `.vscode/launch.json`, `.vscode/extensions.json` and `.idea/workspace.xml`<!-- control-tool-files:end -->), while ordinary git data (`objects/`, `refs/`, `index`,
 `HEAD`, `logs/`) and project source and build files (`Makefile`, `package.json`, `pyproject.toml`, `setup.py`), pipeline definition
 files (a CI workflow such as `.github/workflows/ci.yml`) and test configuration that runs code (`conftest.py`) stay
-ordinary writable workspace files. What stands between such an edit and its effect is the gate on the push and the
-owner's review, and a pipeline definition runs with the repository's secrets once it is pushed. The per call sandbox holds the tool configuration files that already exist read
+ordinary writable workspace files. Project code, build files and pipeline definitions are the work the agent is there
+to do. They take effect when the owner runs or pushes them, and the push is governed. A pipeline definition runs with
+the repository's secrets once it is pushed. The per call sandbox holds the tool configuration files that already exist read
 only alongside the other control files, and creates no placeholder for one that does not exist, since dozens of
 empty files in the owner's tree would change what the owner's tools do. The classifier reads a `mv`, `cp`, `ln` or `git
 mv` that names a directory holding a listed control file (`.git`, `.cargo`, `.vscode`, `.idea` or `.claude`, derived from
 the lists above) as a change to a control path, so every starter refuses a move of a prepared directory onto one of
 those names. A shell command the hook allowed can still create a new tool configuration file inside the sandbox by
-another route, such as a build script or an interpreter, which is a stated limit. Dependency trees under the workspace (<!-- control-dependency-trees:begin (generated by tools/gen_control_lists.py; do not edit by hand) -->`node_modules/`, `.venv/`, `venv/`, `site-packages/` and `target/`<!-- control-dependency-trees:end -->) are control files for a direct Write or Edit of a file inside them so an agent cannot hand edit an
+another route, such as a build script or an interpreter, which is a stated limit, and the call's observation records
+that it appeared. Dependency trees under the workspace (<!-- control-dependency-trees:begin (generated by tools/gen_control_lists.py; do not edit by hand) -->`node_modules/`, `.venv/`, `venv/`, `site-packages/` and `target/`<!-- control-dependency-trees:end -->) are control files for a direct Write or Edit of a file inside them so an agent cannot hand edit an
 installed package or a script in `node_modules/.bin`, while a shell command such as a package manager installing into
-them through the per call sandbox stays allowed; this limit means the hook stops direct file edits inside dependency
-trees rather than package manager writes from a shell command. Every path inside a git directory (`.git/`, including
+them through the per call sandbox stays allowed. Installing packages is shell work the policy decides. Editing an installed package by hand is refused. Every path inside a git directory (`.git/`, including
 linked worktree and submodule git directories under `.git/worktrees/*/` and `.git/modules/*/`) is a control path for
 direct file tool writes and edits, so file tools cannot write inside a git directory. A shell command the hook allowed
 can still write ordinary refs through git inside the per call sandbox, so the owner's next push carries what such a
-command committed, which is a stated limit. A read only bind holds a file's content but not its name, so control directories are held as mount points, which
+command committed. Commits are local work. A push is the boundary, and every starter asks or refuses there. A read only bind holds a file's content but not its name, so control directories are held as mount points, which
 cannot be renamed. Bubblewrap binds every directory between the workspace root and a control path, and every git
 directory, onto itself before the read only binds, in the per call sandbox and in the launcher's outer sandbox, so a
 command cannot rename, move or remove `.git`, `.claude`, a directory that holds a CLAUDE.md, the directory of hook code,
@@ -613,7 +651,14 @@ creates a missing `.git`. The classifier reads `git init` as a change to a contr
 build tool or an interpreter, can still make a git directory with its own configuration under bubblewrap, at the root of
 a workspace with no `.git` or in any subdirectory, and under Landlock in an existing subdirectory, and the owner's next
 git command there reads it. That is a stated limit (Landlock refuses one at the root because the workspace root takes
-no new entries). A control directory reached through a link is not held either.
+no new entries). A control path that is a symbolic link is held at its target when the
+target lies below the workspace, under both backends, and one whose target lies outside is left to the sandbox's own
+view of that place, as an outside zone index is. The link itself is not held, so a command can replace it with a real
+directory. A `.git`, `.venv` or `venv` that is a link is not followed. The per call runner lists the control names
+(those `walk_names` finds in its first 20,000 entries, and `.git` at the root) before and after each command, and when
+one appeared or changed kind, a link replaced by a directory among them, it writes a line on standard error that the
+observation bound to the receipt records as `appeared`. Under bubblewrap that is detection and not prevention. The new
+path stays, and the next shell command holds it.
 Every path inside the PrismPath home (including `authority.key`, `instance.key` and any private key
 file the home holds, and hard links to them) is also treated as outside the workspace, so reads of key material and
 writes into the home are refused even if the home lies inside the workspace. The PrismPath home and the hook's own
@@ -843,7 +888,7 @@ Normatively, as follows.
     reading `none`. test_roots holds only when no production file can read a file under the roots as data (the
     reflection allowlist holds and no production file names an outside name that reaches the file system by a path),
     else it is unchecked. Under a held `test_roots`, Context Cloud's walks drop every test file, which changes only the
-    evidence. No contract statement allows an edit today (the owner's decision of 2026-12-06): a review of the held
+    evidence. An edit is allowed only on a reading that names what it reaches, so no contract statement allows one (the owner's decision of 2026-12-06): a review of the held
     test roots allow found 34 edits under held test roots that changed what protected code returns, because the check
     rests on what it cannot show (that the index is the program, that a module has one name, that its allowlist reads
     no file, and how the program is started), so an edit confined to the test roots reads as any other edit does.
@@ -892,9 +937,13 @@ Normatively, as follows.
     is not put to the floor and the release decides it as above. Claude Code's Write and Edit tools write from outside
     the per call sandbox, so an edit the person approves still lands. The hold covers programs started through the shell
     tool and nothing else, and these stay open. A process started without a tool call (an MCP server, a hook child, a
-    language server, any child of a launched program that is not Claude Code) writes the file freely. Files that reach
-    protected code without defining it (a helper it calls, a configuration it reads, a dependency) are not held. A new
-    module or package directory that shadows a protected module can be made beside it under bubblewrap. A shell command
+    language server, any child of a launched program that is not Claude Code) writes the file freely. The hold covers
+    the files that define protected code. A change to anything that code calls or reads (a helper, a configuration, a
+    dependency) is decided by the policy through `zone_reach`. A new
+    module or package directory that shadows a protected module can be made beside it under bubblewrap. The runner
+    looks before and after each command for the package directory and the compiled extension modules that would shadow
+    a held module, and writes a line that the observation records as `appeared` when one is made, so the change is
+    seen though it is not stopped. A shell command
     the person approves that names a held file now fails, so such an edit goes through Write or Edit. A `git checkout`,
     `git stash pop` or `git rebase` that touches a held file stops partway and can leave the working tree mixed.
 
@@ -1102,13 +1151,15 @@ missing) changes nothing and says to run `agent init --policy` again; recording 
 requires `--accept-loosening unverified` and each loosened key. The MCP proxy and the egress gate of `agent
 run` run the hook's check for every call (the keys, the attestation, the recorded policy is still the one the run
 decides with, and the manifest's terms), and the MCP proxy reads the same zone information point. What `agent run` fixes at launch
-is not read again: the agent sandbox's process limit, the hosts the egress gate allows, the local model route, the
+is not read again, so a run keeps the terms it was launched under and a change to hosts, limits or the profile takes
+effect at the next launch. That covers the agent sandbox's process limit, the hosts the egress gate allows, the local model route, the
 sandbox profile and the zone control paths the launcher binds. The four
 starters ship a manifest each (`agent_default.policy.md`, `agent_rules.policy.md`, `agent_review.policy.md`,
 `agent_session.policy.md`) with today's defaults. `prismpath agent run --allow-host`, `--local-model`,
-`--max-processes` and `--ro` change what a run allows by a value no signature names: each one given is said on stderr
-and marks every receipt the run's hook writes (`uncovered`, the sorted flags, beside the reading on the journal line
-and outside the sealed root). `agent verify` and `agent status` report the marked receipts of each run. A line without
+`--max-processes` and `--ro` change what a run allows by a value no signature names. A launch flag the signed policy
+does not name is said aloud and marks every receipt of the run, so no unsigned widening is silent. Each one given is
+said on stderr and marks every receipt the run's hook writes (`uncovered`, the sorted flags, beside the reading on the journal line
+and under the signed root through the journal hash in `run.json`). `agent verify` and `agent status` report the marked receipts of each run. A line without
 the mark is byte for byte what it was before the mark existed.
 
 **The journal line.** Each line of a run's `journal.jsonl` carries `"format": "prismpath.journal-line/1"` beside its
@@ -1123,16 +1174,20 @@ kinds of line, since a receipt appended to an earlier run is written in the curr
 exported as a Gemara `Enforced` action (`prismpath/exports/gemara.py`), means the hook answered deny and Claude
 Code is trusted to obey that answer. No test runs Claude Code to show that a denied call never ran. The live test
 replays inputs recorded from Claude Code and checks the hook's answer only. That is a stated limit. Under `prismpath
-agent run` the sandbox also holds, so what it confines stays confined whatever Claude Code does with the answer. For
-`Grep` and `Glob` calls whose named path lies inside the workspace, the hook allows the call without walking descendant
-directories for symbolic links, so in hook only mode a search can follow a symlink pointing outside the workspace if
-Claude Code's search tool follows symlinks, which is a stated limit (under `prismpath agent run`, host paths outside the
-workspace are not mounted in the sandbox). A
+agent run` the sandbox also holds, so what it confines stays confined whatever Claude Code does with the answer. Before
+a `Grep` or `Glob` is decided, the hook walks the searched directory for a symbolic link whose target lies outside the
+workspace (`prismpath/agent/search_links.py`), through links that stay inside it, and decides the search as a listing of
+the first such link, which every starter refuses as outside the workspace. The walk examines at most a million entries
+or two seconds, whichever comes first, and skips the directories the control file walk skips (`.git`,
+`node_modules`, `target`, `.venv`, `venv` and `__pycache__`). A search the walk cannot finish inside that bound reads
+`unknown` and is never allowed, and a link out inside a skipped directory is not seen. The walk reads the disk at the moment of the call, so a link made after it is
+not seen either (under `prismpath agent run`, host paths outside the workspace are not mounted in the sandbox). A
 recorded Claude Code run whose transcript shows that a denied call never ran is future work.
 
 **The hook's time bound.** The hook keeps its own deadline of 30 seconds in every mode. A decision that is not made by
-then is answered with a deny and the registered cause 126 `agent:hook-error`, and no receipt is written for it. Under
-`prismpath agent run` the hook client also times out after 30 seconds and denies, and the direct hook entry
+then is answered with a deny and the registered cause 126 `agent:hook-error`, and no receipt is written for it. The hook fails closed inside 30 seconds whatever Claude Code's own timeout is, and
+each such answer leaves one unsigned line in the home's hook error file, which `agent status` and `agent doctor`
+count. Under `prismpath agent run` the hook client also times out after 30 seconds and denies, and the direct hook entry
 `prismpath agent init` installs does the same inside the hook process. The entry for the event that decides a call
 also carries `timeout` set to 35 seconds, a little above that deadline, and `onFailure` set to `"block"`, so that in
 Claude Code 2.1.295 and later a hook that crashes or is cancelled at its timeout stops the tool call as well. Without
@@ -1145,7 +1200,8 @@ happened, never more. A hook's first call for a policy it has not seen compiles 
 **Secrets inside the workspace.** A secret stored inside the workspace (such as a `.env` file or a token in a remote URL
 in `.git/config`) is readable by the hook's allowed read tools, the per call sandbox and the launched agent, and the
 launched agent can send what it reads to the allowed model host while the egress proxy and outer sandbox block unallowed
-hosts, which is a stated limit. Keep a secret out of the workspace by holding it in the gateway's secret broker
+hosts. The workspace is what the agent is granted to read, and the model host receives what the agent reads. A secret
+belongs outside the workspace, in the gateway's secret broker
 (`prismpath/gateway`), which attaches it to allowed requests so the agent never sees its value.
 
 **The gateway's route.** The gateway decides every request that reaches it. That it is the only route to its service

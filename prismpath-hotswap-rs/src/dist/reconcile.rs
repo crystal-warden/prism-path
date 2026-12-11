@@ -137,7 +137,10 @@ impl<A: Adapter> Pep<A> {
         })
     }
 
-    pub(super) fn load_reconcile_state(&mut self) {
+    /// The durable deadline and the contained document. C16: only a commit makes a release active in `contained`,
+    /// and it removes the contained document just after it writes the active record, so a start that finds both
+    /// finishes that commit's way out rather than report status 4 over a release that decides.
+    pub(super) fn load_reconcile_state(&mut self) -> Result<(), PepError> {
         if self.store.exists("reconcile.json") {
             if let Ok(doc) = self.store.read::<ReconcileDoc>("reconcile.json") {
                 if (0..=MAX_SEQ).contains(&doc.since) {
@@ -151,6 +154,11 @@ impl<A: Adapter> Pep<A> {
         if self.store.exists("contained.json") {
             self.contained = true;
         }
+        if self.contained && self.active.is_some() {
+            self.store.remove("contained.json")?;
+            self.contained = false;
+        }
+        Ok(())
     }
 
     pub(super) fn reset_reconcile_on_provision(&mut self) {
@@ -226,6 +234,13 @@ impl<A: Adapter> Pep<A> {
         }
         let (deadline_seconds, _defaulted) = self.reconcile_deadline();
         self.time() - since >= deadline_seconds
+    }
+
+    /// C14: a start is a try (C9), and a try past the saved deadline is the timeout. Testing only the flag a
+    /// timeout sets would let a PEP that died reconciling and starts after its deadline leave the state by a
+    /// runtime step that now works, which moves the deadline to never. A locked PEP stays under Q5 (C13).
+    pub(super) fn start_past_deadline(&self) -> bool {
+        !self.locked && self.deadline_reached()
     }
 
     pub(super) fn enter_reconciling(

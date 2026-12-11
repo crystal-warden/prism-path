@@ -644,6 +644,25 @@ def test_case_273_an_xdp_swap_that_fails_withdraws_to_the_floor_and_the_fallback
     assert "dist:reconciling" in controller.members[pep_id].findings
 
 
+def test_a_contained_xdp_pep_reports_the_floor_alone_and_not_the_fallback_policy(tmp_path):
+    """C15, H1. An xdp reset attaches the floor program alone even when the PEP holds a fallback policy, so the state
+    record of the contained PEP does not carry the fallback bit, and a PEP that has not reset still carries it."""
+    enforcement_point = EdgePep(tmp_path / "contained", **INSTALL)
+    enforcement_point.send(_set(enforcement_point, "install.floor", FLOOR_CORE, FLOOR_DESTS) + ceiling(enforcement_point))
+    enforcement_point.release(DEFAULT, 1)
+    assert enforcement_point.send(_set(enforcement_point, "install.fallback", ALLOW_HOSTS, DESTS))[-1].event == "install-widened"
+    enforcement_point.loader.rc = 2
+    entered = enforcement_point.release(ALLOW_HOSTS, 2, dests=_dests(docs_example_org=[OTHER_DOCS]))[-1]
+    assert (entered.event, enforcement_point.pep.reconciling["withdrawn"]) == ("reconciling", False)
+    enforcement_point.loader.rc = 0
+    enforcement_point.clock.now += 300
+    contained = _read(enforcement_point, enforcement_point.pep.tick())
+    assert (contained.event, contained.state) == ("fallback", "contained")
+    assert enforcement_point.pep.adapter.last_reset_mode == "floor"
+    assert contained.fallback is False, "the kernel runs the floor program alone"
+    assert enforcement_point.pep.fallback_decides() is True, "the fallback policy is still the one the PEP holds"
+
+
 def test_case_272_an_xdp_floor_whose_load_and_withdrawal_fail_is_named_by_the_floor_before(tmp_path, monkeypatch):
     """case_272: C10, H14, AF3. An xdp PEP with a release and an action floor applies a new floor whose load fails and
     whose withdrawal fails too. The kernel keeps the table it had, with the floor before, so every record names the

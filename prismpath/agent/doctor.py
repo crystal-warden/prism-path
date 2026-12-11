@@ -20,8 +20,10 @@ Checks, in the order they are reported:
   hook-PostToolUse, hook-PostToolUseFailure   the same for the two events that record outcomes; a missing
                             entry is a warning, since calls are still decided and only outcomes go unrecorded
   hook-dry-run              a recorded Read of a file in the project answers allow within the budget
-  runs                      an open run older than a day (warn), a run that fails verification (fail)
+  runs                      an open run older than a day (warn), a run that fails verification as `agent verify`
+                            judges it, with the witness the home pins, on a sealed run (fail)
   disk                      free space under the runs directory (warn under 1 GiB)
+  hook-errors               the calls refused with cause 126 that left no receipt (warn when there are any)
 """
 from __future__ import annotations
 
@@ -37,7 +39,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from prismpath.agent import commands
+from prismpath.agent import hook_errors
 from prismpath.agent import policy as policy_mod
+from prismpath.agent.verify_findings import verify_findings
 from prismpath.agent.commands import (ATTESTATION_FILE, KEY_ROLES, POLICY_FILE, RUNS_DIR, home_detail, is_ours,
                                       key_paths, sha256_hex)
 
@@ -355,7 +359,7 @@ def _check_dry_run(home: Path, project: Path, interpreter: Optional[str], budget
 
 # -------------------------------------------------------------------------------------------- runs
 def _check_runs(home: Path, now: float) -> Dict[str, Any]:
-    from prismpath.ledgers import run_store as runmod
+    from prismpath.ledgers import run_store as runmod, witness
     from prismpath.reading import session_state
     store = runmod.RunStore(home / RUNS_DIR, fold=session_state.FOLD)
     try:
@@ -364,7 +368,7 @@ def _check_runs(home: Path, now: float) -> Dict[str, Any]:
         return _check("runs", "fail", f"the runs directory does not read ({home_detail(exc)})", "prismpath agent verify")
     if not runs:
         return _check("runs", "ok", "no runs yet", runs=0)
-    failed, stale, opened = [], [], 0
+    failed, stale, opened, witnessed = [], [], 0, 0
     scratch = Path(tempfile.mkdtemp(prefix="prismpath-doctor-"))
     try:
         for index, original in enumerate(runs):
@@ -374,7 +378,14 @@ def _check_runs(home: Path, now: float) -> Dict[str, Any]:
                 run = runmod.Run(copy, original.session, session_state.FOLD)
                 summary = run.summary()
                 if summary["receipts"]:
-                    run.verify(home, seal=summary["seal"] != "diverged")
+                    # judged as `prismpath agent verify` judges it, with the witness the home pins. An open run is
+                    # sealed here on the copy without asking the witness, so its witness is read at its next seal
+                    result = run.verify(home, seal=summary["seal"] != "diverged", seal_asks_witness=False)
+                    findings = verify_findings(result, run.outcome_counts(), witness=not summary["open"])
+                    if findings:
+                        failed.append(f"{original.session}: " + ", ".join(findings))
+                    elif result["witness"].get("status") == witness.WITNESSED and not summary["open"]:
+                        witnessed += 1
                 if summary["open"]:
                     opened += 1
                     journal = original.dir / runmod.JOURNAL
@@ -391,7 +402,9 @@ def _check_runs(home: Path, now: float) -> Dict[str, Any]:
     if stale:
         return _check("runs", "warn", "open for more than a day: " + ", ".join(stale), "prismpath agent verify",
                       runs=len(runs), stale=len(stale))
-    return _check("runs", "ok", f"{len(runs)} runs verify ({opened} still open)", runs=len(runs))
+    witness_note = f", {witnessed} witnessed by the pinned witness" if witnessed else ""
+    return _check("runs", "ok", f"{len(runs)} runs verify ({opened} still open{witness_note})", runs=len(runs),
+                  witnessed=witnessed)
 
 
 def _check_disk(home: Path) -> Dict[str, Any]:
@@ -404,6 +417,15 @@ def _check_disk(home: Path) -> Dict[str, Any]:
         return _check("disk", "warn", f"{gib:.2f} GiB free under {home / RUNS_DIR}, under 1 GiB; a run that cannot write "
                       f"its receipt is refused", f"free space on the disk that holds {_q(home / RUNS_DIR)}", free_bytes=free)
     return _check("disk", "ok", f"{gib:.1f} GiB free under {home / RUNS_DIR}", free_bytes=free)
+
+
+def _check_hook_errors(home: Path) -> Dict[str, Any]:
+    count = hook_errors.count(home)
+    if count:
+        return _check("hook-errors", "warn", f"{count} calls were refused with cause 126 and left no receipt; each is a "
+                      f"line in {home / hook_errors.HOOK_ERRORS_FILE}", f"read {_q(home / hook_errors.HOOK_ERRORS_FILE)}",
+                      hook_errors=count)
+    return _check("hook-errors", "ok", "no call was refused for a hook error", hook_errors=0)
 
 
 # ----------------------------------------------------------------------------------------- report
@@ -432,7 +454,8 @@ def diagnose(project: Path, budget_ms: float = BUDGET_MS, now: Optional[float] =
                   _check("hook-dry-run", "fail", "not run: there is no configuration directory", "prismpath agent init",
                          budget_ms=budget_ms))
     if home.is_dir():
-        checks += [_check_runs(home, time.time() if now is None else now), _check_disk(home)]
+        checks += [_check_runs(home, time.time() if now is None else now), _check_disk(home),
+                   _check_hook_errors(home)]
     counts = {s: sum(1 for c in checks if c["status"] == s) for s in ("ok", "warn", "fail")}
     return {"config_dir": str(home), "project": str(project), "budget_ms": budget_ms, "ok": counts["fail"] == 0,
             "counts": counts, "checks": checks}

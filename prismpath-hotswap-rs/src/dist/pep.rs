@@ -314,7 +314,7 @@ pub trait Adapter {
     }
 
     /// Replace the runtime after a reconcile deadline so it holds only the action floor and fallback policy.
-    fn reset(&self, fallback: Option<&Release>, cause: &str, _floor: Option<&InstallSet>) -> Result<(), PepError> {
+    fn reset(&mut self, fallback: Option<&Release>, cause: &str, _floor: Option<&InstallSet>) -> Result<(), PepError> {
         match fallback {
             Some(release) => self.withdraw_to(release, cause),
             None => self.deactivate(cause),
@@ -1101,7 +1101,7 @@ impl<A: Adapter> Pep<A> {
                 withdrawn: false,
             }));
         }
-        self.load_reconcile_state();
+        self.load_reconcile_state()?;
         self.kept = self.read_fresh();
         Ok(())
     }
@@ -1265,7 +1265,7 @@ impl<A: Adapter> Pep<A> {
             tested?;
             (owed, running) = (state.owed, state.running);
         }
-        if self.reconcile_timed_out && !self.locked {
+        if self.start_past_deadline() {
             return self.recover_timed_out_reconcile(running, withdrawn);
         }
         let stepped = self.step(&owed);
@@ -3645,8 +3645,8 @@ impl Adapter for HostAdapter {
         Ok(())
     }
 
-    fn reset(&self, fallback: Option<&Release>, cause: &str, _floor: Option<&InstallSet>) -> Result<(), PepError> {
-        self.host.withdraw(cause).map_err(host_error)?;
+    fn reset(&mut self, fallback: Option<&Release>, cause: &str, _floor: Option<&InstallSet>) -> Result<(), PepError> {
+        self.host = self.host.fresh_withdrawn(cause).map_err(host_error)?; // C15
         if let Some(release) = fallback {
             self.activate(release)?;
         }

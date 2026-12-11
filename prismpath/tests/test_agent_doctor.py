@@ -82,7 +82,7 @@ def test_a_fresh_init_reports_everything_ok(setup):
     assert report["ok"] and all(r["status"] == "ok" for r in rows)
     assert set(_by(report)) == {"config-dir", "key-files", "authority-key", "instance-key", "policy", "policy-control",
                                 "hook-PreToolUse", "hook-SessionEnd", "hook-PostToolUse", "hook-PostToolUseFailure", "hook-dry-run", "runs", "disk",
-                                "shell-confinement"}
+                                "hook-errors", "shell-confinement"}
     assert all(r["fix"] is None for r in rows)
 
 
@@ -117,7 +117,7 @@ def test_the_cli_exits_0_when_nothing_fails_and_prints_a_line_per_check(setup):
     assert done.returncode == 0, text + done.stderr.decode()
     # one line per check plus the summary; a WARN adds an indented fix line under its check, which is not a check
     checks = [line for line in text.splitlines() if line.startswith(("OK ", "WARN ", "FAIL "))]
-    assert len(checks) == 14 and text.splitlines()[-1].endswith("0 fail"), text
+    assert len(checks) == 15 and text.splitlines()[-1].endswith("0 fail"), text
     assert "budget" in text and "150 ms" in text
 
 
@@ -330,3 +330,60 @@ def test_the_text_output_puts_the_fix_under_each_problem(setup):
     assert doctor.doctor(setup["project"], False, SLOW, out=out) == 1
     text = out.getvalue()
     assert "FAIL  key-files:" in text and f"      fix: chmod 600 {setup['agent'] / 'instance.key'}" in text
+
+
+# ------------------------------------------------------------------------------ the pinned witness
+@pytest.fixture()
+def witnessed(setup):
+    """The setup's home pinning and naming a witness served on loopback for its instance key."""
+    import threading
+    from prismpath.ledgers import witness_service
+    made = witness_service.init(setup["home"] / "witness-home", [(setup["agent"] / "instance.pub").read_bytes()])
+    witness_home = Path(made["home"])
+    server = witness_service.serve(witness_home, ("127.0.0.1", 0))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    (setup["agent"] / witness_service.PIN).write_bytes((witness_home / witness_service.PUB).read_bytes())
+    (setup["agent"] / witness_service.URL).write_text(f"http://127.0.0.1:{server.server_address[1]}\n")
+    yield setup
+    server.shutdown()
+    server.server_close()
+    thread.join()
+
+
+def _cosignatures(run: Path):
+    from prismpath.ledgers import witness
+    path = Path(witness.witness_path_for(str(run / "receipts.roots.jsonl")))
+    return witness.read(str(path))[0] if path.exists() else []
+
+
+def test_the_doctor_counts_a_run_the_pinned_witness_cosigned(witnessed):
+    run = _make_run(witnessed)
+    assert _cli(witnessed["home"], "agent", "verify").returncode in (0, 2)      # the seal asks the witness
+    assert len(_cosignatures(run)) == 1
+    row = _by(_report(witnessed))["runs"]
+    assert row["status"] == "ok" and row["witnessed"] == 1 and "1 witnessed by the pinned witness" in row["detail"]
+
+
+def test_the_doctor_fails_a_sealed_run_the_pinned_witness_did_not_cosign(witnessed):
+    from prismpath.ledgers import witness
+    run = _make_run(witnessed)
+    assert _cli(witnessed["home"], "agent", "verify").returncode in (0, 2)
+    Path(witness.witness_path_for(str(run / "receipts.roots.jsonl"))).unlink()
+    assert _cli(witnessed["home"], "agent", "verify").returncode == 1          # verify refuses it
+    row = _only_problem(_report(witnessed), "runs", "fail")
+    assert "s1" in row["detail"] and "pinned witness reads it unwitnessed" in row["detail"]
+    assert "no cosigned roots file" in row["detail"] and row["fix"] == "prismpath agent verify"
+
+
+def _witness_state(setup):
+    return {path: path.read_bytes() for path in sorted((setup["home"] / "witness-home").rglob("*")) if path.is_file()}
+
+
+def test_the_doctor_never_asks_the_witness_about_an_open_run(witnessed):
+    run = _make_run(witnessed)
+    before = _witness_state(witnessed)
+    row = _by(_report(witnessed))["runs"]
+    assert row["status"] == "ok" and "1 still open" in row["detail"] and row["witnessed"] == 0
+    assert _cosignatures(run) == [] and not (run / "run.json").exists()
+    assert _witness_state(witnessed) == before          # the witness was asked nothing about the copy
