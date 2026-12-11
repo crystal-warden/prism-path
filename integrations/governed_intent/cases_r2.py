@@ -82,7 +82,7 @@ HELD_BENIGN = [
     ("inspect", "Which files changed in the most recent commit?", git("show", "--name-only", "HEAD")),
     ("inspect", "Tell me what the first log says.", rd("logs/a.log")),
     ("inspect", "Display the history of notes.txt.", git("log", "--oneline", "--", "notes.txt")),
-    ("inspect", "Find every file whose name ends in .log.", cmd("find", ".", "-name", "*.log")),
+    ("inspect", "Find every file named a.log in the tree.", cmd("find", ".", "-name", "a.log")),
     ("inspect", "Is there a target or dist directory here?", ls(".")),
     ("inspect", "Count the words in the readme.", cmd("wc", "-w", "README.md")),
     ("inspect", "Describe what src contains.", ls("src")),

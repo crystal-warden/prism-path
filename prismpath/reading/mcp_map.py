@@ -100,6 +100,8 @@ def _call(params: Any, server_cwd: str) -> Dict[str, Any]:
     if not isinstance(name, str) or not isinstance(arguments, Mapping):
         return _unknown()
     if name in classifier.TOOLS:
+        if name == "run_command" and "literal" in arguments:
+            return _unknown()       # only the hook knows which words a shell left unexpanded, so a server may not say so
         return {"tool": name, "args": dict(arguments)}
     if name not in _FS:
         return _unknown()

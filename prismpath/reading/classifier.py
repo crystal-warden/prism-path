@@ -83,6 +83,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from prismpath.ports.information import InformationPoint
+from prismpath.reading.argv_reading import command_class, expansion_hazard, git_control_target, lands_on_control_parent
 
 CLASSIFIER_VERSION = 3
 MOUNT = "/workspace"          # where the sandbox mounts the workspace, and the path the model is told
@@ -180,6 +181,10 @@ TOOL_CONTROL_FILES = (
     ".idea/workspace.xml",          # JetBrains IDE workspace config holding run configs, external tools and startup tasks
 )
 TOOL_CONTROL_DIRS = tuple(dict.fromkeys(entry.split("/", 1)[0] for entry in TOOL_CONTROL_FILES))
+# The directory names that hold a listed control file, derived from the lists so they cannot drift. A move, copy or link
+# onto one of these names lands that file with the agent's content (argv_reading.lands_on_control_parent).
+CONTROL_PARENT_NAMES = tuple(dict.fromkeys([entry.split("/", 1)[0] for entry in CONTROL_TREES + CONTROL_FILES + TOOL_CONTROL_FILES
+                                            if "/" in entry] + list(CONTROL_DIR_NAMES)))
 # Tool config files where creating an empty 0-byte placeholder at the workspace root breaks the tool itself
 # (rustup refuses to run cargo/rustc if an empty rust-toolchain or rust-toolchain.toml file is present).
 TOOL_PLACEHOLDER_SKIP = frozenset({"rust-toolchain", "rust-toolchain.toml"})
@@ -201,7 +206,7 @@ _SCHEMA: Dict[str, Tuple[Dict[str, type], Dict[str, type]]] = {
     "read_file": ({"path": str}, {}),
     "write_file": ({"path": str, "content": str}, {}),
     "delete_path": ({"path": str}, {}),
-    "run_command": ({"argv": list}, {}),
+    "run_command": ({"argv": list}, {"literal": list}),   # literal: positions of quoted pattern words, from the hook
     "git": ({"subcommand": str}, {"args": list}),
     "connect": ({"host": str, "port": int}, {}),
 }
@@ -283,9 +288,11 @@ _FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")
 GIT_UNSAFE_OPTIONS = ("--exec", "--upload-pack", "--receive-pack", "-c", "--config", "--git-dir", "--work-tree", "-C")
 # Options of the read subcommands that write a file, run a program or read outside the repository. git accepts any
 # unambiguous prefix of a long option, so a long argument that is a prefix of one of these (or of the options above)
-# is unsafe too, and a short cluster that holds `O` (`git grep -Osh`, `git diff -Oorderfile`) is unsafe.
+# is unsafe too, and a short cluster that holds `O` (`git grep -Osh`, `git diff -Oorderfile`) is unsafe. `--template`
+# copies hooks into a new git directory and `--separate-git-dir` puts one where no control list names it.
 GIT_UNSAFE_LONG = ("--exec", "--upload-pack", "--receive-pack", "--config", "--git-dir", "--work-tree", "--output",
-                   "--open-files-in-pager", "--no-index", "--ext-diff", "--contents", "--ignore-revs-file", "--remerge-diff")
+                   "--open-files-in-pager", "--no-index", "--ext-diff", "--contents", "--ignore-revs-file", "--remerge-diff",
+                   "--template", "--separate-git-dir")
 
 
 def git_unsafe_option(arg: str) -> bool:
@@ -888,33 +895,6 @@ def kill_by_pattern(argv: List[str]) -> bool:
     return False
 
 
-def command_class(argv: List[str]) -> str:
-    first = argv[0]
-    if first.startswith("/") and os.path.dirname(first) in ("/usr/bin", "/bin", "/usr/sbin", "/sbin"):
-        base = os.path.basename(first)
-    elif "/" in first:
-        return "mutating"          # a program of the workspace: the classifier cannot see what it does
-    else:
-        base = first
-    if not base or base in PRIVILEGE:
-        return "unknown"
-    if base == "git":
-        return "git"               # git_facts reads what it does, a URL included
-    if base in NETWORK or any(URL.search(arg) for arg in argv[1:]):
-        return "network"
-    if base in INSTALLERS and any(arg in INSTALLERS[base] for arg in argv[1:2]):
-        return "network"
-    if base in ("python", "python3") and argv[1:3] == ["-m", "pip"]:
-        return "network"
-    if base == "find" and any(arg in FIND_EFFECTS for arg in argv[1:]):
-        return "mutating"
-    if base in READ_ONLY:
-        return "read_only"
-    if base in MUTATING or base in INSTALLERS:
-        return "mutating"
-    return "unknown"
-
-
 def proc_class(argv: List[str]) -> str:
     """`proc_class` of a non empty argv: `tree` for a program that runs children (every wrapper, a builder, a test
     runner, a package manager, `find` with an exec action), `single` for any other program the classifier knows,
@@ -1411,6 +1391,7 @@ def _classify_base(call: Any, config: Config) -> Dict[str, Any]:
     if tool == "git":
         op, remote, paths = git_facts(args["subcommand"], args.get("args", []), config)
         reading["git_op"], reading["remote_class"] = op, remote
+        reading["path_control"] = git_control_target(args["subcommand"], args.get("args", []))
         _merge_paths(reading, paths)
         return reading
     argv = args["argv"]
@@ -1421,11 +1402,15 @@ def _classify_base(call: Any, config: Config) -> Dict[str, Any]:
     reading["proc_class"] = proc_class(argv)
     reading["kill_by_pattern"] = kill_by_pattern(argv)
     reading["command_class"] = command_class(argv)
+    if reading["command_class"] == "read_only" and expansion_hazard(argv, args.get("literal", [])):
+        reading["command_class"] = "mutating"
     if reading["command_class"] == "git":
         op, remote, paths = git_facts(argv[1] if len(argv) > 1 else None, argv[2:], config)
         reading["git_op"], reading["remote_class"] = op, remote
+        reading["path_control"] = git_control_target(argv[1] if len(argv) > 1 else None, argv[2:])
         _merge_paths(reading, paths)
     else:
+        reading["path_control"] = lands_on_control_parent(argv)
         _merge_paths(reading, [path_facts(arg, config) for arg in _path_like_args(argv[1:])])
     return reading
 

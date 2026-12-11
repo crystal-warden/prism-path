@@ -429,7 +429,7 @@ SIGNALS = ["-9", "-KILL", "-SIGKILL", "-s", "TERM", "-sKILL", "-15", "-K1", "-k"
            "-\u0130", "-K\u0669"]
 PATHS = [".", "..", "./a", "a/../b", "../decoy/x", "src/app.py", "notes.txt", "/etc/passwd", "/etc", "/", "//",
          "/workspace", "/workspace/a", "/workspace/../x", "/./workspace/a", "/workspacex", "~", "~/x", "~root", "~root/x", "~/.ssh/config", "foo/~bar", "a~",
-         "*.txt", "a?b", "[ab]", "{a,b}", "x}", "a/**/b", "a\x00b", "a" * 4097, "a" * 4096, ".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/pre.sh", ".mcp.json", ".claude",
+         "*.txt", "a?b", "[ab]", "{a,b}", "x}", "?delete", "[-]r", ".cargo", ".VSCODE", "x/.idea/", "sub/.git", ".v\u017fcode", "-t.cargo", "--target-directory=a/.claude", "my.cargo", "a/**/b", "a\x00b", "a" * 4097, "a" * 4096, ".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/pre.sh", ".mcp.json", ".claude",
          "src/../.claude/settings.json", ".claude/commands/x.md", ".CLAUDE/Settings.json", ".git/hooks/pre-commit", ".git/config", ".git", "CLAUDE.md",
          "sub/CLAUDE.local.md", "AGENTS.md", "/workspace/.mcp.json", "x//y", "a/", "a/.",
          "..a", "a..", "...", "a/..", "../", "/usr/bin/x", "/usr/local/bin/h", ".toolchain/bin/py", "a=b/c",
@@ -448,7 +448,7 @@ ODD = ["", " ", "\t", "\n", "\r", "\x00", "\x0b", "\x0c", "\x1b", "\x7f", "\x85"
 
 
 CLEAN_PATHS = ["notes.txt", "src/app.py", "src", ".", "build/out.o", "logs/a.log", "README.md", "/etc/hosts",
-               "../x", "a/../b", ".claude/settings.json", ".mcp.json", ".claude/hooks/a.sh", "*.txt", "logs/[ab].log", "/workspace/notes.txt", ".toolchain/VERSION", "cfg", "link_out/x"]
+               "../x", "a/../b", ".claude/settings.json", ".mcp.json", ".claude/hooks/a.sh", "*.txt", "logs/[ab].log", "/workspace/notes.txt", ".toolchain/VERSION", "cfg", "link_out/x", ".cargo", ".vscode/"]
 SEP_AROUND = ["", "", "", "\xe9", "_", "1", " ", ";", "-", "x", "|", "\n", "(", "/", "\xa0", "\x1c"]
 
 
@@ -580,6 +580,8 @@ def gen_call(rng: random.Random) -> Any:
         args = {"path": rng.choice(PATHS + [_word(rng)]), "content": rng.choice(["", "x", "\x00", "\ud800"])}
     elif tool == "run_command":
         args = {"argv": _argv(rng)}
+        if rng.random() < 0.2:          # the hook's literal marks, and malformed ones that must mark nothing
+            args["literal"] = rng.choice([[], [1], [2], [1, 2, 3], [True], ["1"], [1.0], [-1], [2 ** 60], [None, 2]])
     elif tool == "git":
         args = {"subcommand": rng.choice(SUBCOMMANDS)}
         if rng.random() < 0.85:
@@ -716,7 +718,14 @@ def _redirect_compound(rng: random.Random) -> str:
     return rng.choice([" ; ", " && ", " | ", "\n"]).join(parts)
 
 
+FIND_PATTERN_WORDS = ["*.py", "?delete", "'*.py'", '"?delete"', "'?'delete", "?'delete'", "x*", "[-]delete", "-name",
+                      "--", "data", "'a b'", '"*"x']
+
+
 def gen_command(rng: random.Random) -> str:
+    if rng.random() < 0.05:         # a find or a read only program with bare and quoted patterns, the expansion hazard
+        program = rng.choice(["find", "find", "/usr/bin/find", "ls", "grep x", "cat", "wc -l"])
+        return " ".join([program] + [rng.choice(FIND_PATTERN_WORDS) for _ in range(rng.randint(1, 4))])
     if rng.random() < 0.08:
         return _git_compound(rng)
     if rng.random() < 0.12:
