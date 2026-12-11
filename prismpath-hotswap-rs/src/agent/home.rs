@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Crystal Warden Supply Chain Labs LLC
+//! The agent home the hook reads before it decides anything (`prismpath/onion/home.py`, `load_checked`, and the
+//! check of `prismpath/agent/manifest_home.py` that a home holds no manifest).
+//!
+//! A home that holds its own authority key keeps two key pairs, the recorded policy image and its attestation, a sealed
+//! `policy.core` distribution envelope signed with the authority key. Every call loads all of it again and checks it,
+//! and a home that does not verify decides nothing. The home of a stream follower, a recorded policy manifest, a zone
+//! file and the older `prismpath.core-image/1` attestation are Python's to read. This reader refuses each of them
+//! with a sentence that says so, which is a deny and never an allow.
+
+use std::path::{Path, PathBuf};
+
+use ed25519_dalek::VerifyingKey;
+use prismpath_rs::canon2::Doc;
+
+use super::tables::{AGENT_DOMAIN_JSON, CLASSIFIER_FIELDS};
+use crate::core_image::{Policy, ReadingDomain};
+use crate::dist::envelope;
+use crate::dist::{ArtifactKind, Meta, TargetKind};
+use crate::keys::{check_separation, load_public, FileKey, Signer};
+
+/// Something the person can fix; the message says what (`onion.home.AgentError`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentError(pub String);
+
+impl std::fmt::Display for AgentError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for AgentError {}
+
+pub(crate) fn error(message: impl Into<String>) -> AgentError {
+    AgentError(message.into())
+}
+
+pub const POLICY_FILE: &str = "policy.core.json";
+pub const ATTESTATION_FILE: &str = "policy.attestation.json";
+pub const RUNS_DIR: &str = "runs";
+pub const KEY_ROLES: [&str; 2] = ["authority", "instance"];
+/// How far a signed envelope's start may be ahead of the clock (section 7 of the distribution spec).
+const SKEW_SECONDS: i64 = 300;
+
+/// The variables of the process that move the agent home and the workspace, and its working directory
+/// (`config_dir(env)` and `claude_code.workspace_for` read them).
+#[derive(Debug, Clone, Default)]
+pub struct Environment {
+    pub home: Option<String>,
+    pub user_profile: Option<String>,
+    pub xdg_config_home: Option<String>,
+    pub project_dir: Option<String>,
+    pub working_directory: String,
+}
+
+impl Environment {
+    pub fn from_process() -> Environment {
+        let variable = |name: &str| std::env::var(name).ok();
+        Environment {
+            home: variable("HOME"),
+            user_profile: variable("USERPROFILE"),
+            xdg_config_home: variable("XDG_CONFIG_HOME"),
+            project_dir: variable("CLAUDE_PROJECT_DIR"),
+            working_directory: std::env::current_dir().map(|path| path.to_string_lossy().into_owned()).unwrap_or_else(|_| "/".to_string()),
+        }
+    }
+
+    /// The home directory of the user: `HOME`, else `USERPROFILE`, else the root, where Python asks the password file.
+    pub fn user_home(&self) -> String {
+        [&self.home, &self.user_profile].into_iter().flatten().find(|text| !text.is_empty()).cloned().unwrap_or_else(|| "/".to_string())
+    }
+
+    /// `config_dir`: `<config>/prismpath/agent`.
+    pub fn config_dir(&self) -> PathBuf {
+        let home = PathBuf::from(self.user_home());
+        let base = if cfg!(target_os = "macos") {
+            home.join("Library").join("Application Support")
+        } else {
+            match self.xdg_config_home.as_deref() {
+                Some(xdg) if Path::new(xdg).is_absolute() => PathBuf::from(xdg),
+                _ => home.join(".config"),
+            }
+        };
+        base.join("prismpath").join("agent")
+    }
+}
+
+/// The agent's reading domain, read from the generated table.
+pub fn agent_domain() -> ReadingDomain {
+    let document: serde_json::Value = serde_json::from_str(AGENT_DOMAIN_JSON).expect("the generated agent domain is JSON");
+    ReadingDomain::from_json(&document).expect("the generated agent domain is a reading domain")
+}
+
+/// `sha256` of a file, hex, or None when it is not a file.
+fn file_digest(path: &Path) -> Option<String> {
+    path.is_file().then(|| std::fs::read(path).ok()).flatten().map(|bytes| crate::sha256_hex(&bytes))
+}
+
+/// A home that follows a stream: its PEP store holds a trust store.
+pub fn is_distributed(home: &Path) -> bool {
+    home.join("dist").join("trust.json").is_file()
+}
+
+/// The sealed envelope of the recorded policy checked as the verifier's V2 to V9 check it, for a home that holds its
+/// own authority key (`onion.home.check_sealed`). Returns the envelope's sequence number and the manifest hash its
+/// `meta` names, "" for none.
+fn check_sealed(sealed: &[u8], image: &[u8], authority: &VerifyingKey, now: i64) -> Result<(i64, String), AgentError> {
+    let unreadable = |cause: &str| error(format!("the recorded policy's attestation envelope does not read ({cause})"));
+    let (envelope_bytes, entries) = envelope::unseal(sealed).map_err(|refused| unreadable(refused.cause))?;
+    let read = envelope::read(envelope_bytes).map_err(|refused| unreadable(refused.cause))?;
+    let local_kinds = read.targets.iter().filter(|kind| matches!(kind, TargetKind::Agent | TargetKind::Gateway)).count();
+    if read.artifact != ArtifactKind::PolicyCore || local_kinds != 1 {
+        return Err(error("the recorded policy's attestation envelope is not a policy.core for an agent or gateway home"));
+    }
+    let message = envelope::signed_message(envelope_bytes);
+    let signed = entries.iter().any(|entry| {
+        ed25519_dalek::Signature::from_slice(&entry.signature).is_ok_and(|signature| authority.verify_strict(&message, &signature).is_ok())
+    });
+    let digest = crate::sha256_hex(image);
+    let cause = if !signed {
+        Some("sig:invalid")
+    } else if read.not_before - now > SKEW_SECONDS {
+        Some("dist:not-yet-valid")
+    } else if now >= read.expires {
+        Some("dist:expired")
+    } else if image.len() as i64 != read.body_size || read.body_sha256.as_str() != digest || read.policy_sha256.as_str() != digest {
+        Some("image:sha256-mismatch")
+    } else {
+        None
+    };
+    if let Some(cause) = cause {
+        return Err(error(format!("the recorded policy's attestation envelope does not verify under the authority key ({cause})")));
+    }
+    let named = match read.form() {
+        Meta::PolicyCore(meta) => meta.manifest_sha256.as_ref().map(|hash| hash.as_str().to_string()).unwrap_or_default(),
+        _ => String::new(),
+    };
+    Ok((read.seq, named))
+}
+
+/// The terms the home decides under, when it holds no manifest: `DEFAULT` (`manifest_home.recorded`). A home that has
+/// held a manifest, or whose image reads an information point's evidence, is refused, since this reader does not
+/// verify a manifest or build an information point.
+fn check_no_manifest(home: &Path, attested: &(i64, String), image: &Doc) -> Result<(), AgentError> {
+    let (generation, named) = attested;
+    let not_read = |what: &str| error(format!("the home holds {what}, which the Rust hook does not read; decide with the Python hook, or record a policy that is no manifest's with `prismpath agent init`"));
+    if home.join("manifest.floor.json").exists() {
+        return Err(not_read("a signed manifest floor"));
+    }
+    if home.join("manifest").exists() {
+        return Err(not_read("a recorded policy manifest"));
+    }
+    if !named.is_empty() || *generation != 1 {
+        return Err(not_read("an attestation that goes with a policy manifest"));
+    }
+    if let Doc::Obj(members) = image {
+        let fields = members.iter().find(|(name, _)| name == "fields").map(|(_, value)| value);
+        if let Some(Doc::Obj(declared)) = fields {
+            if declared.iter().any(|(name, _)| !CLASSIFIER_FIELDS.contains(&name.as_str())) {
+                return Err(not_read("a policy that reads an information point's evidence"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The policy a hook decides under and the key files its runs are sealed with.
+#[derive(Debug)]
+pub struct Checked {
+    pub policy: Policy,
+}
+
+/// `onion.home.load_checked` and the manifest check of `decide.load_checked`: both key pairs present and read, the
+/// instance key not the authority key, and the recorded policy's attestation verified under the authority key at
+/// `now` (Unix seconds). The error is what the hook answers a deny with.
+pub fn load_checked(home: &Path, now: i64) -> Result<Checked, AgentError> {
+    if is_distributed(home) {
+        return Err(error(format!("{} follows a stream, which the Rust hook does not read; decide with the Python hook", home.display())));
+    }
+    for role in KEY_ROLES {
+        for name in [format!("{role}.key"), format!("{role}.pub")] {
+            if !home.join(&name).is_file() {
+                return Err(error(format!("no {role} key at {}; run `prismpath agent init`", home.join(&name).display())));
+            }
+        }
+    }
+    let authority_raw = load_public(home.join("authority.pub")).map_err(|failure| error(failure.to_string()))?;
+    let authority = VerifyingKey::from_bytes(&authority_raw).map_err(|failure| error(failure.to_string()))?;
+    let authority_id = crate::sha256_hex(&authority_raw);
+    FileKey::load(home.join("authority.key")).map_err(|failure| error(failure.to_string()))?; // the private half must read too
+    let instance = FileKey::load(home.join("instance.key")).map_err(|failure| error(failure.to_string()))?;
+    if Some(instance.key_id()) != file_digest(&home.join("instance.pub")) {
+        return Err(error("instance.key and instance.pub are not one key pair"));
+    }
+    check_separation(Some(&instance), std::slice::from_ref(&authority_id)).map_err(error)?;
+    let (policy_path, attestation_path) = (home.join(POLICY_FILE), home.join(ATTESTATION_FILE));
+    if !policy_path.is_file() || !attestation_path.is_file() {
+        return Err(error(format!("no recorded policy in {}; run `prismpath agent init`", home.display())));
+    }
+    let image = std::fs::read(&policy_path).map_err(|failure| error(failure.to_string()))?;
+    let record = std::fs::read(&attestation_path).map_err(|failure| error(failure.to_string()))?;
+    if !record.starts_with(envelope::MAGIC) {
+        return Err(error("the recorded policy's attestation is the older prismpath.core-image/1 form, which the Rust hook does not read; run `prismpath agent init` to record it again"));
+    }
+    let attested = check_sealed(&record, &image, &authority, now)?;
+    let bare = image.strip_suffix(b"\n").unwrap_or(&image);
+    let document = prismpath_rs::canon2::read(bare).map_err(|failure| error(format!("the recorded policy does not read ({})", failure.rule())))?;
+    check_no_manifest(home, &attested, &document)?;
+    let policy = Policy::new(&image, agent_domain()).map_err(|failure| error(failure.to_string()))?;
+    Ok(Checked { policy })
+}

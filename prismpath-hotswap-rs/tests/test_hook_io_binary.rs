@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Crystal Warden Supply Chain Labs LLC
+//! The program `prismpath-agent-hook`, run as Claude Code runs a hook: bytes on standard input, one JSON line on
+//! standard output, exit status 0. Where the platform has the per call sandbox (Linux) it is the Python hook's to
+//! build, so the Rust program refuses a shell command it would have to rewrite, with its own cause and no receipt.
+
+#[path = "common/mod.rs"]
+mod common;
+#[path = "common/agent_support.rs"]
+mod support;
+
+use serde_json::Value;
+use std::io::Write;
+use std::process::{Command, Stdio};
+use support::{corpus, Arena};
+
+/// The program run in the arena's home for `starter`, with `stdin` on its standard input.
+fn run_program(arena: &Arena, starter: &str, stdin: &[u8], project_dir: Option<&str>) -> (String, i32) {
+    let home = arena.homes[starter].display().to_string();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_prismpath-agent-hook"));
+    command.env_clear().env("HOME", &home).env("USERPROFILE", &home).current_dir(env!("CARGO_MANIFEST_DIR"));
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if let Some(directory) = project_dir {
+        command.env("CLAUDE_PROJECT_DIR", directory);
+    }
+    let mut child = command.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    let done = child.wait_with_output().unwrap();
+    (String::from_utf8(done.stdout).unwrap(), done.status.code().unwrap())
+}
+
+fn case<'a>(corpus: &'a Value, name: &str) -> &'a Value {
+    corpus["cases"].as_array().unwrap().iter().find(|one| one["name"] == name).unwrap_or_else(|| panic!("no case {name}"))
+}
+
+#[test]
+fn the_program_answers_a_call_that_needs_no_sandbox_as_python_did() {
+    let corpus = corpus();
+    let arena = Arena::new(&corpus);
+    // a read, a refused write outside the workspace, a control file, an input that is no object, and bytes that are not UTF-8
+    for name in ["recorded-ok-1", "generated-000", "generated-007", "generated-301", "generated-305"] {
+        let one = case(&corpus, name);
+        if one["stdin"]["json"]["tool_name"] == "Bash" {
+            continue;
+        }
+        for starter in ["strict", "default"] {
+            let (stdout, code) = run_program(&arena, starter, &arena.stdin_bytes(&one["stdin"], starter), None);
+            assert_eq!(code, 0, "{name} under {starter}");
+            assert_eq!(arena.tokens_back(&stdout, starter), one["results"][starter]["stdout"].as_str().unwrap(), "{name} under {starter}");
+        }
+    }
+}
+
+#[test]
+fn a_shell_command_the_program_would_have_to_rewrite_is_refused_where_the_platform_has_a_sandbox() {
+    let corpus = corpus();
+    let arena = Arena::new(&corpus);
+    let one = corpus["cases"].as_array().unwrap().iter().find(|one| one["label"] == "Bash 'ls'").unwrap(); // from the workspace, which the default starter allows
+    assert_eq!(one["stdin"]["json"]["tool_input"]["command"], "ls");
+    let (stdout, code) = run_program(&arena, "default", &arena.stdin_bytes(&one["stdin"], "default"), None);
+    assert_eq!(code, 0);
+    let answer: Value = serde_json::from_str(&stdout).unwrap();
+    let output = &answer["hookSpecificOutput"];
+    if cfg!(target_os = "linux") {
+        assert_eq!(output["permissionDecision"], "deny");
+        assert!(output["permissionDecisionReason"].as_str().unwrap().contains("cause 129 agent:sandbox-unavailable"), "{stdout}");
+        let session = one["stdin"]["json"]["session_id"].as_str().unwrap();
+        assert!(!arena.agent_dir("default").join("runs").join(session).join("journal.jsonl").exists(), "no receipt is written for a call that was not decided");
+    } else {
+        assert_eq!(output["permissionDecision"], "allow");
+    }
+}
+
+#[test]
+fn a_hook_that_cannot_decide_denies_and_counts_the_error() {
+    let corpus = corpus();
+    let arena = Arena::new(&corpus);
+    let (stdout, code) = run_program(&arena, "default", b"not json", None);
+    assert_eq!(code, 0, "a nonzero exit would let Claude Code run the call");
+    let answer: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
+    let recorded = std::fs::read_to_string(arena.agent_dir("default").join("hook-errors.jsonl")).unwrap();
+    let line: Value = serde_json::from_str(recorded.lines().last().unwrap()).unwrap();
+    assert_eq!(line["detail"], "Expecting value: line 1 column 1 (char 0)");
+    assert!(line["time"].as_i64().unwrap() > 1_700_000_000);
+}
+
+#[test]
+fn a_home_that_does_not_verify_denies_every_call() {
+    let corpus = corpus();
+    let arena = Arena::new(&corpus);
+    let one = case(&corpus, "generated-000");
+    let attestation = arena.agent_dir("default").join("policy.attestation.json");
+    let mut sealed = std::fs::read(&attestation).unwrap();
+    let last = sealed.len() - 1;
+    sealed[last] ^= 1; // the envelope's last byte is inside the signed document, so the signature no longer covers it
+    std::fs::write(&attestation, sealed).unwrap();
+    let (stdout, _) = run_program(&arena, "default", &arena.stdin_bytes(&one["stdin"], "default"), None);
+    let answer: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert!(answer["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("cause 126 agent:hook-error"), "{stdout}");
+    let session = one["stdin"]["json"]["session_id"].as_str().unwrap();
+    assert!(!arena.agent_dir("default").join("runs").join(session).exists(), "nothing is decided, so no run is made");
+}
