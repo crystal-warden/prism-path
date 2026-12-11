@@ -338,6 +338,7 @@
       "gateway/proxy.py",
       "gateway/secret_store.py",
       "gateway/target.py",
+      "gateway/upstream_socket.py",
       "routing/__init__.py",
       "routing/calibrate.py",
       "routing/centroid.py",
