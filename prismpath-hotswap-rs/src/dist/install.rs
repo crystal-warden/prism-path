@@ -56,6 +56,7 @@ use super::{
     RecordFormat, Refused, SortedSet, StagedSetsFormat, TargetKind, Verdict, WitnessFormat, BAD_FORMAT, MAX_SEQ, ROTATION_INVALID, SIG_INVALID, SIG_REVOKED_KEY, TOO_LARGE, UNKNOWN_KEY, WIDENING_UNSIGNED,
 };
 use crate::host::{atomic_write_private_bytes, HostError};
+use crate::pyval::is_lower_hex;
 use ed25519_dalek::{Signer, SigningKey};
 use prismpath_rs::canon2::{codec, Doc};
 use serde::de;
@@ -1120,9 +1121,6 @@ fn witness_pae(unsigned: &[u8]) -> Vec<u8> {
     out
 }
 
-fn is_hex128(text: &str) -> bool {
-    text.len() == 128 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
 
 fn owed_event_name(name: &str) -> Option<&'static str> {
     match name {
@@ -1201,7 +1199,7 @@ impl Witness {
     /// under the key it names, else None.
     pub fn read(raw: &[u8], node: Option<&[u8; 32]>) -> Option<Witness> {
         let doc: WitnessDoc = load(raw, "witness").ok()?;
-        if !(0..=MAX_SEQ).contains(&doc.gen) || !is_hex128(&doc.sig) {
+        if !(0..=MAX_SEQ).contains(&doc.gen) || !is_lower_hex(&doc.sig, 128) {
             return None;
         }
         let expected_floors: BTreeSet<&str> = [

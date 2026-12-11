@@ -197,7 +197,7 @@ fn compose_pair(first: char, second: char) -> Option<char> {
         return char::from_u32(syllable);
     }
     if (HANGUL_FIRST..=HANGUL_LAST).contains(&first_code)
-        && (first_code - HANGUL_FIRST) % TRAIL_COUNT == 0
+        && (first_code - HANGUL_FIRST).is_multiple_of(TRAIL_COUNT)
         && (TRAIL_BASE + 1..TRAIL_BASE + TRAIL_COUNT).contains(&second_code)
     {
         return char::from_u32(first_code + (second_code - TRAIL_BASE));

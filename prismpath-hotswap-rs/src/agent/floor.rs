@@ -50,7 +50,7 @@ use super::zones::{SharedInformationPoint, Terms};
 use super::session::AgentFold;
 use crate::core_image::{target_decision, Decision as CoreDecision, DecisionKind, Policy, Verdict};
 use crate::dist::install::{AsName, Rate};
-use crate::dist::ArtifactKind;
+use crate::dist::{ArtifactKind, RatesFormat, FLOOR_ALLOWED, FLOOR_RATE, FLOOR_UNABLE};
 use crate::floor_log::{self, FloorLog};
 use crate::host::atomic_write_private_bytes;
 use crate::keys::{FileKey, Signer};
@@ -59,12 +59,8 @@ use crate::run_store::{Run, RunStore};
 
 pub const ALLOW: &str = "allow";
 pub const ESCALATE: &str = "escalate";
-pub const ALLOWED: &str = "dist:floor-allowed";
-pub const RATE: &str = "dist:floor-rate";
-pub const UNABLE: &str = "dist:floor-unable";
 const UNABLE_ZONE_UNKNOWN: &str = "zone_reach_unknown";
 const UNABLE_SAVE_FAILED: &str = "save_failed";
-const RATES_FORMAT: &str = "prismpath.dist-rates/1";
 const MAX_OPEN: usize = 8;
 const FLOOR_RUN: &str = "floor-";
 const FLOOR_SPOOL: &str = "floor-answers.jsonl";
@@ -319,7 +315,7 @@ pub fn ask(image: Option<&[u8]>, request: &Map<String, Value>, floor: bool, ceil
     }
     if !matches!(answer.outcome, Some(ALLOW | ESCALATE)) {
         return match unable_rule(image, &reading, "policy.core") {
-            Some(key) => Answer { outcome: None, cause: Some(UNABLE.to_string()), rule: Some(key), zone: None, unable_reason: Some(UNABLE_ZONE_UNKNOWN) },
+            Some(key) => Answer { outcome: None, cause: Some(FLOOR_UNABLE.to_string()), rule: Some(key), zone: None, unable_reason: Some(UNABLE_ZONE_UNKNOWN) },
             None => answer,
         };
     }
@@ -329,7 +325,7 @@ pub fn ask(image: Option<&[u8]>, request: &Map<String, Value>, floor: bool, ceil
     let reach = reading.get("zone_reach").and_then(Value::as_str).unwrap_or("unknown").to_string();
     let mut zone = None;
     if reach == "unknown" {
-        return Answer { outcome: None, cause: Some(UNABLE.to_string()), rule: answer.rule, zone: None, unable_reason: Some(UNABLE_ZONE_UNKNOWN) };
+        return Answer { outcome: None, cause: Some(FLOOR_UNABLE.to_string()), rule: answer.rule, zone: None, unable_reason: Some(UNABLE_ZONE_UNKNOWN) };
     }
     if reach == "protected" {
         let named = equal.get("zone_name").and_then(Value::as_str).filter(|name| !name.is_empty()).map(str::to_string);
@@ -370,7 +366,7 @@ impl Book {
         for path in &paths {
             let Ok(raw) = std::fs::read(path) else { continue };
             let Ok(Value::Object(doc)) = canon2::read(&raw).map(|doc| doc.to_json()) else { continue };
-            if doc.get("format").and_then(Value::as_str) != Some(RATES_FORMAT) {
+            if doc.get("format").and_then(Value::as_str) != Some(RatesFormat::TEXT) {
                 continue;
             }
             let rules: Option<BTreeMap<String, [i64; 2]>> = doc.get("rules").and_then(Value::as_object).and_then(|members| members.iter().map(|(key, value)| int_pair(value).map(|pair| (key.clone(), pair))).collect());
@@ -384,7 +380,7 @@ impl Book {
     }
 
     fn save(&self) -> std::io::Result<()> {
-        let doc = json!({"encoding": "canon/2", "format": RATES_FORMAT, "answers": self.answers, "open": self.open, "rules": self.rules});
+        let doc = json!({"encoding": "canon/2", "format": RatesFormat::TEXT, "answers": self.answers, "open": self.open, "rules": self.rules});
         let raw = canon2::write_json(&doc).map_err(|failure| std::io::Error::other(failure.rule().to_string()))?;
         for path in &self.paths {
             atomic_write_private_bytes(path, &raw).map_err(|failure| std::io::Error::other(failure.to_string()))?;
@@ -442,7 +438,7 @@ pub struct Notice(pub Map<String, Value>);
 impl Notice {
     fn new(reason: &str, purpose: Option<&str>) -> Notice {
         let mut members = Map::new();
-        members.insert("cause".to_string(), json!(UNABLE));
+        members.insert("cause".to_string(), json!(FLOOR_UNABLE));
         members.insert("reason".to_string(), json!(reason));
         if let Some(purpose) = purpose {
             members.insert("purpose".to_string(), json!(purpose));
@@ -574,12 +570,12 @@ pub fn ask_home_floor(home: &Path, reading: &Map<String, Value>, now: i64, sessi
             counted = book.count(rule.as_deref().unwrap_or(""), rate, now);
             if counted.is_none() {
                 // an agent floor escalates, so a spent rate asks the person (AF8)
-                (outcome, cause) = (ESCALATE, Some(RATE.to_string()));
+                (outcome, cause) = (ESCALATE, Some(FLOOR_RATE.to_string()));
             }
         }
     }
     if outcome == ALLOW {
-        cause = Some(ALLOWED.to_string());
+        cause = Some(FLOOR_ALLOWED.to_string());
     }
     let policy_sha256 = held.policy_sha256().as_str().to_string();
     let mut receipt = Map::new();
@@ -778,7 +774,7 @@ pub fn floor_hook(home: &Path, data: &Map<String, Value>, session: &str, options
     if runs_in_sandbox(data, &decision, options) {
         return Ok(Step::Sandbox(SANDBOX_REASON.to_string()));
     }
-    if asked.cause == RATE {
+    if asked.cause == FLOOR_RATE {
         let receipt = format!("floor receipt {}", asked.receipt_sha256);
         return Ok(Step::Answered(reason_of(decision.kind, decision.cause.as_deref().unwrap_or("None"), decision.cause_code, &receipt)));
     }

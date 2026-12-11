@@ -691,7 +691,7 @@ fn base64_decode(bytes: &[u8]) -> Option<Vec<u8>> {
 /// names the basis and the policy hash of the set that decided (RC1), and `floor` is the action floor's answer
 /// when it answered (AF1, AF7).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Decision<T> {
+pub struct PepDecision<T> {
     pub decision: Option<T>,
     pub cause: Option<&'static str>,
     pub mark: Option<&'static str>,
@@ -2768,7 +2768,7 @@ impl<A: Adapter> Pep<A> {
     /// it is refused with the cause of X3 or C8 and `under_release` is not called, unless the fallback policy decides
     /// (FB1): the runtime then runs the fallback set, so `under_release` decides under it. No decision tries the
     /// runtime. `decide_request` asks the action floor first.
-    pub fn decide<T>(&mut self, under_release: impl FnOnce() -> T) -> Result<Decision<T>, PepError> {
+    pub fn decide<T>(&mut self, under_release: impl FnOnce() -> T) -> Result<PepDecision<T>, PepError> {
         self.decide_request(None, under_release)
     }
 
@@ -2856,7 +2856,7 @@ impl<A: Adapter> Pep<A> {
     /// age of each independent register's value, in every state. When the floor allows, nothing else decides, and
     /// `under_release` is not called. Otherwise the decision is made as with no floor, carrying `floor_unable` if a
     /// matched action floor rule could not answer.
-    pub fn decide_request<T>(&mut self, request: Option<&Request>, under_release: impl FnOnce() -> T) -> Result<Decision<T>, PepError> {
+    pub fn decide_request<T>(&mut self, request: Option<&Request>, under_release: impl FnOnce() -> T) -> Result<PepDecision<T>, PepError> {
         self.check_active()?;
         let receipts = self.installed.record.is_some() || self.installed.record_lost;
         let floor = self.installed.held(SetKind::Floor).filter(|_| self.ceiling_bound()).cloned(); // IS3: none alone
@@ -2864,7 +2864,7 @@ impl<A: Adapter> Pep<A> {
         if let (Some(request), Some(floor)) = (request, floor) {
             let (answered, unable) = self.floor_answer(&floor, request)?;
             if let Some(answer) = answered {
-                return Ok(Decision {
+                return Ok(PepDecision {
                     decision: None,
                     cause: Some(FLOOR_ALLOWED), // RC3
                     mark: self.receipt_mark(),
@@ -2876,7 +2876,7 @@ impl<A: Adapter> Pep<A> {
             }
             floor_unable = unable;
         }
-        let decided = |decision, basis: Option<&'static str>, policy: Option<Hex64>, mark, unable| Decision {
+        let decided = |decision, basis: Option<&'static str>, policy: Option<Hex64>, mark, unable| PepDecision {
             decision,
             cause: None,
             mark,
@@ -2890,7 +2890,7 @@ impl<A: Adapter> Pep<A> {
                 let policy = self.installed.held(SetKind::Fallback).map(|set| set.policy_sha256().clone());
                 decided(Some(under_release()), Some("fallback"), policy, None, floor_unable)
             }
-            Some(cause) => Decision {
+            Some(cause) => PepDecision {
                 decision: None,
                 cause: Some(cause),
                 mark: None,

@@ -22,7 +22,6 @@
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use prismpath_rs::durable::{self, CanonicalError};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 #[cfg(target_os = "linux")]
@@ -109,9 +108,7 @@ pub fn write_signed_document(path: &str, doc: &Value) -> Result<(), String> {
     std::fs::write(path, bytes).map_err(|error| error.to_string())
 }
 
-pub fn sha256_hex(data: &[u8]) -> String {
-    hex::encode(Sha256::digest(data))
-}
+pub use prismpath_rs::merkle::sha256_hex;
 
 /// Check an Ed25519 signature given the raw 32 byte public key, the message and the raw 64 byte
 /// signature. A key or signature of any other length, a key that is not a curve point, and a

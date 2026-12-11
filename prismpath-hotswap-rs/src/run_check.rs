@@ -12,6 +12,7 @@
 
 use crate::deciders::{allowed_deciders, receipts_match};
 use crate::merkle::merkle_root;
+use crate::pyval::value_is_lower_hex;
 use crate::run_seal::{
     problem_with, read_manifest, root_signed_bytes, CoreImage, FILES, IMAGE_DOMAIN, IMAGE_FORMAT, JOURNAL_MEMBER, LOG_CORE_RUN, ROOT_FORMAT,
 };
@@ -23,10 +24,6 @@ use std::path::Path;
 
 const ROOT_MEMBERS: [&str; 10] = ["format", "log", "root", "leaves", "time_us", "trigger", "key_id", "public_key", "policy", "sig"];
 const OLD_ROOT_FORMAT: &str = "prismpath.core-run-root/1";
-
-fn is_hex_of(value: &Value, size: usize) -> bool {
-    value.as_str().is_some_and(|text| text.len() == 2 * size && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
-}
 
 fn nonnegative(value: &Value) -> bool {
     !value.is_boolean() && value.as_i64().is_some_and(|number| number >= 0)
@@ -53,7 +50,7 @@ fn check_root_statement(data: &[u8], leaves: &[String], manifest_bytes: &[u8], i
             return Err(format!("the root statement's {key} is not a nonnegative integer"));
         }
     }
-    if !members["root"].is_string() || !is_hex_of(&members["key_id"], 32) || !is_hex_of(&members["public_key"], 32) || !is_hex_of(&members["sig"], 64) {
+    if !members["root"].is_string() || !value_is_lower_hex(Some(&members["key_id"]), 64) || !value_is_lower_hex(Some(&members["public_key"]), 64) || !value_is_lower_hex(Some(&members["sig"]), 128) {
         return Err("the root statement's root, key or signature is malformed".to_string());
     }
     if members["public_key"] != hex::encode(instance_raw).as_str() || members["key_id"] != sha256_hex(instance_raw).as_str() {

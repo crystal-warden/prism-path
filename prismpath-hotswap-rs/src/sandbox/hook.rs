@@ -12,7 +12,7 @@
 use super::bwrap;
 use super::profile::{join, Profile};
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
+use crate::sha256_hex;
 use std::path::{Path, PathBuf};
 
 pub const PROFILES_DIR: &str = "profiles";
@@ -210,10 +210,6 @@ pub fn sandbox_input(hook_input: &Value, workspace: &str, profile: &Profile, opt
     let rewritten = rewrite_command(command, workspace, cwd, profile, options.python, options.runner, Some(call_timeout_seconds(tool_input)), options.observe, options.backend, options.control_paths, options.held);
     out.insert("command".to_string(), Value::String(rewritten));
     Ok(Value::Object(out))
-}
-
-fn sha256_hex(data: &[u8]) -> String {
-    hex::encode(Sha256::digest(data))
 }
 
 /// What ties a cached profile to the policy image it was compiled from and to the compiler that compiled it.

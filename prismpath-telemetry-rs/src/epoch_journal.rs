@@ -42,8 +42,8 @@ use std::path::{Path, PathBuf};
 
 use prismpath_rs::canon2::{self, Doc};
 use prismpath_rs::durable;
+use prismpath_rs::merkle::sha256_hex;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
 use crate::ackchannel::{self, AckResponse, CanonicalError};
 use crate::epochs::{chain_root, Epoch, EpochStore};
@@ -121,10 +121,6 @@ impl Finding {
             Finding::CompletedGap { epoch_id } => json!({"finding": "completed_gap", "epoch_id": epoch_id}),
         }
     }
-}
-
-fn sha256_hex(data: &[u8]) -> String {
-    hex::encode(Sha256::digest(data))
 }
 
 /// A reader of Python's `json.loads` grammar that builds no value: it says whether a line is complete JSON.

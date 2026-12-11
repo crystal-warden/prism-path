@@ -19,7 +19,7 @@ use super::manifest;
 use super::tables::{AGENT_DOMAIN_JSON, CLASSIFIER_FIELDS};
 use crate::core_image::{Policy, ReadingDomain};
 use crate::dist::envelope;
-use crate::dist::{ArtifactKind, Meta, TargetKind};
+use crate::dist::{ArtifactKind, Meta, TargetKind, EXPIRED, NOT_YET_VALID, SIG_INVALID};
 use crate::keys::{check_separation, load_public, FileKey, Signer};
 
 /// Something the person can fix; the message says what (`onion.home.AgentError`).
@@ -121,11 +121,11 @@ fn check_sealed(sealed: &[u8], image: &[u8], authority: &VerifyingKey, now: i64)
     });
     let digest = crate::sha256_hex(image);
     let cause = if !signed {
-        Some("sig:invalid")
+        Some(SIG_INVALID)
     } else if read.not_before - now > SKEW_SECONDS {
-        Some("dist:not-yet-valid")
+        Some(NOT_YET_VALID)
     } else if now >= read.expires {
-        Some("dist:expired")
+        Some(EXPIRED)
     } else if image.len() as i64 != read.body_size || read.body_sha256.as_str() != digest || read.policy_sha256.as_str() != digest {
         Some("image:sha256-mismatch")
     } else {

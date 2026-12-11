@@ -19,7 +19,7 @@
 //! that has no canon/2 form) these functions return `Err`, so a damaged record is told apart from a verdict.
 
 use crate::merkle::merkle_root;
-use crate::pyval::{from_hex, py_int};
+use crate::pyval::{from_hex, is_lower_hex, py_int, value_is_lower_hex};
 use crate::root_statement::{self, key_id_of, STATEMENT_FORMAT};
 use crate::{sha256_hex, verify_ed25519};
 use prismpath_rs::durable;
@@ -73,11 +73,6 @@ fn refused(message: &str) -> SubjectError {
 
 // ------------------------------------------------------------------ small readings the reference does
 
-fn is_hex(value: Option<&Value>, size: usize) -> bool {
-    value
-        .and_then(Value::as_str)
-        .is_some_and(|text| text.len() == 2 * size && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
-}
 
 /// `witness.valid_run_name`: Python's full match of `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`, so a name with a line feed
 /// after it is refused there and here.
@@ -155,7 +150,7 @@ pub fn cosignature_problem(cosignature: &Value) -> Option<&'static str> {
             return Some("bad_cosignature");
         }
     }
-    if !is_hex(object.get("witness_public_key"), 32) || !is_hex(object.get("sig"), 64) || !is_hex(object.get("statement_sha256"), 32) {
+    if !value_is_lower_hex(object.get("witness_public_key"), 64) || !value_is_lower_hex(object.get("sig"), 128) || !value_is_lower_hex(object.get("statement_sha256"), 64) {
         return Some("bad_cosignature");
     }
     let Some(public_key) = member(object, "witness_public_key").as_str().and_then(from_hex) else { return Some("bad_cosignature") };
@@ -190,8 +185,8 @@ pub fn subject_of(statement: &Value) -> Result<Subject, SubjectError> {
         if members != expected
             || py_int(&object["leaves"]).is_none()
             || !object["root"].is_string()
-            || !is_hex(object.get("public_key"), 32)
-            || !is_hex(object.get("sig"), 64)
+            || !value_is_lower_hex(object.get("public_key"), 64)
+            || !value_is_lower_hex(object.get("sig"), 128)
         {
             return Err(refused("the statement is not a well formed prismpath.core-run-root/2"));
         }
@@ -491,7 +486,7 @@ fn is_falsy(value: &Value) -> bool {
 // ------------------------------------------------------------------ the consistency proof, in hex
 
 fn hash_of(text: &str) -> Option<Vec<u8>> {
-    (text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))).then(|| hex::decode(text).unwrap_or_default())
+    is_lower_hex(text, 64).then(|| hex::decode(text).unwrap_or_default())
 }
 
 /// `root_statement.verify_consistency`: the RFC 9162 check with lowercase hex roots and proof, as a witness's
@@ -598,9 +593,9 @@ pub fn home_statement_problem(statement: &Value, pinned_authorities: &[Vec<u8>])
         || member(object, "encoding").as_str() != Some(durable::CANON2)
         || whole(member(object, "generation")).is_none()
         || !is_integer(member(object, "time_us"))
-        || !is_hex(object.get("floor_sha256"), 32)
-        || !is_hex(object.get("public_key"), 32)
-        || !is_hex(object.get("sig"), 64)
+        || !value_is_lower_hex(object.get("floor_sha256"), 64)
+        || !value_is_lower_hex(object.get("public_key"), 64)
+        || !value_is_lower_hex(object.get("sig"), 128)
         || !member(object, "home").is_string()
     {
         return Some("bad_format");
@@ -697,10 +692,10 @@ pub fn home_cosignature_problem(cosignature: &Value) -> Option<&'static str> {
         || !is_integer(member(object, "time_us"))
         || !(reset_from.is_null() || whole(reset_from).is_some())
         || !member(object, "home").is_string()
-        || !is_hex(object.get("floor_sha256"), 32)
-        || !is_hex(object.get("statement_sha256"), 32)
-        || !is_hex(object.get("witness_public_key"), 32)
-        || !is_hex(object.get("sig"), 64)
+        || !value_is_lower_hex(object.get("floor_sha256"), 64)
+        || !value_is_lower_hex(object.get("statement_sha256"), 64)
+        || !value_is_lower_hex(object.get("witness_public_key"), 64)
+        || !value_is_lower_hex(object.get("sig"), 128)
     {
         return Some("bad_cosignature");
     }
