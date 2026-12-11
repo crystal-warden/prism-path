@@ -17,6 +17,7 @@
  *   staged <stream> <seq> <policy hex> <release hex> <replaces hex or -> <widens 0|1>
  *   ikey <public hex>   an install key of the PEP's install record, and then
  *   install <threshold> the PEP holds that record (section 21)
+ *   counting_twice   prints the cause pp_counting gives when the first entry of `sealed` is offered twice (S4)
  *   now <seconds>
  *   sealed <hex or ->
  *   body <hex or ->
@@ -787,6 +788,15 @@ int main(void) {
             int r = machine(rest, &trust);
             if (r) return r;
             memset(&trust, 0, sizeof trust);
+        } else if (strcmp(word, "counting_twice") == 0) { /* S4: the sealed container's first entry offered twice */
+            static uint8_t message[PP_MAX_ENVELOPE + 64];
+            const uint8_t *envelope;
+            size_t envelope_len, n_entries;
+            pp_entry entries[PP_MAX_ENTRIES];
+            if (pp_unseal(sealed, sealed_len, &envelope, &envelope_len, entries, &n_entries) != 0) return 2;
+            entries[1] = entries[0];
+            printf("counting_twice %u\n", pp_counting(&trust, entries, 2, message,
+                                                      pp_signed_message(envelope, envelope_len, message)));
         } else if (strcmp(word, "end") == 0) {
             pp_verify(sealed, sealed_len, body, body_len, &trust, &pep, now, &verdict);
             char floor_text[32] = "-", id[65] = "-";

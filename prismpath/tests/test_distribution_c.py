@@ -888,6 +888,16 @@ def test_a_rotation_that_names_a_key_it_may_not_answers_as_the_python_machine(ho
     assert _records(lines[6])[0].trust_seq == 2
 
 
+def test_a_key_offered_twice_counts_once_toward_the_threshold(host_check):
+    """S4. The container reader refuses a repeated key id (case 373), so counting is never handed one, and this holds
+    the counting itself: at a threshold of 2 the first entry offered twice is dist:below-threshold, never a pass."""
+    case = next(case for case in CORPUS["cases"] if case["name"] == "372_one_of_three_on_mesh")
+    lines = [line for line in _lines(case) if line != "end"] + ["counting_twice", "end"]
+    done = subprocess.run([str(host_check)], input="\n".join(lines) + "\n", capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert f"counting_twice {causes.NAMES['dist:below-threshold']}" in done.stdout.splitlines()
+
+
 def _anchor_cause(host_check, names: tuple, threshold: int) -> int:
     """The cause the C core's anchor reader answers for an anchor of the authority keys `names` at `threshold`."""
     from prismpath.distribution import install
