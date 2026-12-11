@@ -49,6 +49,8 @@ prismpath-hotswap-rs/src/agent/answer.rs
 prismpath-hotswap-rs/src/agent/evaluate.rs
 prismpath-hotswap-rs/src/agent/home.rs
 prismpath-hotswap-rs/src/agent/hook.rs
+prismpath-hotswap-rs/src/agent/manifest.rs
+prismpath-hotswap-rs/src/agent/manifest_text.rs
 prismpath-hotswap-rs/src/agent/mod.rs
 prismpath-hotswap-rs/src/agent/pyerr.rs
 prismpath-hotswap-rs/src/agent/search.rs
@@ -145,6 +147,7 @@ prismpath-hotswap-rs/tests/test_distribution_pep.rs
 prismpath-hotswap-rs/tests/test_distribution_reconciling.rs
 prismpath-hotswap-rs/tests/test_distribution_state_integrity.rs
 prismpath-hotswap-rs/tests/test_distribution_statement.rs
+prismpath-hotswap-rs/tests/test_hook_homes.rs
 prismpath-hotswap-rs/tests/test_hook_io.rs
 prismpath-hotswap-rs/tests/test_hook_io_binary.rs
 prismpath-hotswap-rs/tests/test_hook_io_cross_language.rs

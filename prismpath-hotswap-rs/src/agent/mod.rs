@@ -19,6 +19,8 @@ pub mod answer;
 pub mod evaluate;
 pub mod home;
 pub mod hook;
+pub mod manifest;
+pub mod manifest_text;
 pub mod pyerr;
 pub mod search;
 pub mod session;

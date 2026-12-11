@@ -355,6 +355,14 @@ fn run(raw: &[u8], options: &Options, event: &mut Option<Value>) -> Result<Strin
     };
     let home = options.environment.config_dir();
     let checked = load_checked(&home, now_seconds())?;
+    // names the home's manifest protects, with no zone file to say where the project is, read `unknown` (`zones.information_point`)
+    let named_zones;
+    let options = if !checked.terms.protected.is_empty() && options.zone == ZoneSetting::FromHome {
+        named_zones = Options { zone: ZoneSetting::Fixed("unknown"), ..options.clone() };
+        &named_zones
+    } else {
+        options
+    };
     let name = event.as_ref().and_then(Value::as_str).unwrap_or("");
     if name == "SessionEnd" {
         return end_session(&home, &session, options);

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::VerifyingKey;
 use prismpath_rs::canon2::Doc;
 
+use super::manifest;
 use super::tables::{AGENT_DOMAIN_JSON, CLASSIFIER_FIELDS};
 use crate::core_image::{Policy, ReadingDomain};
 use crate::dist::envelope;
@@ -139,26 +140,15 @@ fn check_sealed(sealed: &[u8], image: &[u8], authority: &VerifyingKey, now: i64)
     Ok((read.seq, named))
 }
 
-/// The terms the home decides under, when it holds no manifest: `DEFAULT` (`manifest_home.recorded`). A home that has
-/// held a manifest, or whose image reads an information point's evidence, is refused, since this reader does not
-/// verify a manifest or build an information point.
-fn check_no_manifest(home: &Path, attested: &(i64, String), image: &Doc) -> Result<(), AgentError> {
-    let (generation, named) = attested;
-    let not_read = |what: &str| error(format!("the home holds {what}, which the Rust hook does not read; decide with the Python hook, or record a policy that is no manifest's with `prismpath agent init`"));
-    if home.join("manifest.floor.json").exists() {
-        return Err(not_read("a signed manifest floor"));
-    }
-    if home.join("manifest").exists() {
-        return Err(not_read("a recorded policy manifest"));
-    }
-    if !named.is_empty() || *generation != 1 {
-        return Err(not_read("an attestation that goes with a policy manifest"));
-    }
+/// An image that declares a field the classifier does not read declares an information point's evidence, which this
+/// reader does not build the point for (`manifest_home.implied_information_points`): the home is refused, which is a
+/// deny and never an allow.
+fn check_classifier_fields(image: &Doc) -> Result<(), AgentError> {
     if let Doc::Obj(members) = image {
         let fields = members.iter().find(|(name, _)| name == "fields").map(|(_, value)| value);
         if let Some(Doc::Obj(declared)) = fields {
             if declared.iter().any(|(name, _)| !CLASSIFIER_FIELDS.contains(&name.as_str())) {
-                return Err(not_read("a policy that reads an information point's evidence"));
+                return Err(error("the home's policy reads an information point's evidence, which the Rust hook does not read; decide with the Python hook"));
             }
         }
     }
@@ -169,6 +159,13 @@ fn check_no_manifest(home: &Path, attested: &(i64, String), image: &Doc) -> Resu
 #[derive(Debug)]
 pub struct Checked {
     pub policy: Policy,
+    /// What the home's recorded manifest adds to the policy: the names it protects.
+    pub terms: manifest::Terms,
+}
+
+fn declares(image: &Doc, field: &str) -> bool {
+    let Doc::Obj(members) = image else { return false };
+    matches!(members.iter().find(|(name, _)| name == "fields"), Some((_, Doc::Obj(declared))) if declared.iter().any(|(name, _)| name == field))
 }
 
 /// `onion.home.load_checked` and the manifest check of `decide.load_checked`: both key pairs present and read, the
@@ -203,10 +200,12 @@ pub fn load_checked(home: &Path, now: i64) -> Result<Checked, AgentError> {
     if !record.starts_with(envelope::MAGIC) {
         return Err(error("the recorded policy's attestation is the older prismpath.core-image/1 form, which the Rust hook does not read; run `prismpath agent init` to record it again"));
     }
-    let attested = check_sealed(&record, &image, &authority, now)?;
+    let (generation, named) = check_sealed(&record, &image, &authority, now)?;
     let bare = image.strip_suffix(b"\n").unwrap_or(&image);
     let document = prismpath_rs::canon2::read(bare).map_err(|failure| error(format!("the recorded policy does not read ({})", failure.rule())))?;
-    check_no_manifest(home, &attested, &document)?;
+    check_classifier_fields(&document)?;
     let policy = Policy::new(&image, agent_domain()).map_err(|failure| error(failure.to_string()))?;
-    Ok(Checked { policy })
+    let facts = manifest::ImageFacts { sha256: crate::sha256_hex(bare), declares_zone_reach: declares(&document, "zone_reach") };
+    let terms = manifest::recorded(home, &authority_raw, &facts, &manifest::Attested { named, generation }, now).map_err(error)?;
+    Ok(Checked { policy, terms })
 }
