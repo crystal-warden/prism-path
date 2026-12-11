@@ -1238,6 +1238,7 @@ prismpath/tests/test_guard_ledger.py
 prismpath/tests/test_guard_rust_parity.py
 prismpath/tests/test_guard_semantic.py
 prismpath/tests/test_hermes_swarm.py
+prismpath/tests/test_generator_drift.py
 prismpath/tests/test_hook_io_corpus.py
 prismpath/tests/test_hook_io_rs.py
 prismpath/tests/test_host_trace_corpus.py

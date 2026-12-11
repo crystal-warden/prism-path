@@ -10,13 +10,10 @@ Usage: gen_decisions_corpus.py   # writes conformance/decisions.json
 """
 import itertools
 import json
-import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
 REPO = HERE.parent.parent
-sys.path.insert(0, str(REPO))
 
 from prismpath.telemetry import quantizer          # noqa: E402
 from prismpath.telemetry import wire              # noqa: E402
@@ -150,7 +147,10 @@ def _case(name, graph):
     return {"name": name, "flow": None, "decision_nodes": nodes, "readings": entries}
 
 
-def main():
+OUT = HERE / "conformance" / "decisions.json"
+
+
+def render() -> str:
     flows = {
         "incident_severity": (parse_file(str(_INCIDENT)), _INCIDENT.read_text()),
         "cat": (parse(CAT), CAT),
@@ -172,13 +172,13 @@ def main():
                 "reconstruct wire round-trip must too (decision preservation).",
         "cases": cases,
     }
-    out = HERE / "conformance" / "decisions.json"
-    out.parent.mkdir(exist_ok=True)
-    out.write_text(json.dumps(doc, indent=1) + "\n")
-    total = sum(len(case["readings"]) for case in cases)
-    print(f"wrote {out}  ({len(cases)} flows, {total} readings)")
-    for case in cases:
-        print(f"  {case['name']:20} nodes={case['decision_nodes']}  readings={len(case['readings'])}")
+    return json.dumps(doc, indent=1) + "\n"
+
+
+def main() -> int:
+    OUT.parent.mkdir(exist_ok=True)
+    OUT.write_text(render())
+    print(f"wrote {OUT}")
     return 0
 
 

@@ -18,12 +18,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sys
 import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent.parent))
 
 from prismpath.ledgers import ledger_airgap as la# noqa: E402
 from prismpath.ledgers.checkpoint import run_durable, resume, load_checkpoint  # noqa: E402
@@ -166,7 +164,7 @@ def _scenarios(tmp: Path) -> list:
     return out
 
 
-def main() -> int:
+def render() -> str:
     root = "b" * 64
     prior = la.provenance_manifest(root, "demo", policy_hash="sha256:deadbeef",
                                    gate_id="wazuh_triage@v3",
@@ -202,8 +200,12 @@ def main() -> int:
                  {"leaf": "0" * 64, "secret": "s2", "expected": la.salt_leaf("0" * 64, "s2")}],
         "checkpoints": scenarios,
     }
-    OUT.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
-    print(f"wrote {OUT}  ({len(scenarios)} checkpoint scenarios)")
+    return json.dumps(doc, indent=1, sort_keys=True) + "\n"
+
+
+def main() -> int:
+    OUT.write_text(render())
+    print(f"wrote {OUT}")
     return 0
 
 

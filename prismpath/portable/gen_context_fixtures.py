@@ -10,11 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent.parent))
 
 from prismpath.ledgers.context_ledger import ContextLedger, verify_chain  # noqa: E402
 from prismpath import canon
@@ -40,7 +38,7 @@ _CASES = [
 ]
 
 
-def main() -> int:
+def render() -> str:
     cases = []
     for spec in _CASES:
         led = ContextLedger()
@@ -64,8 +62,12 @@ def main() -> int:
                    "reproduce every segment leaf/chain, head, root, and the bound manifest "
                    "(created pinned) exactly.",
            "cases": cases}
-    OUT.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
-    print(f"wrote {OUT}  ({len(cases)} cases)")
+    return json.dumps(doc, indent=1, sort_keys=True) + "\n"
+
+
+def main() -> int:
+    OUT.write_text(render())
+    print(f"wrote {OUT}")
     return 0
 
 

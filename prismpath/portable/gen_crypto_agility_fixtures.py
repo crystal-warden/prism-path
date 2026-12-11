@@ -135,12 +135,13 @@ def build() -> dict:
             "registry_hash": rh, "envelope": env, "cases": out_cases}
 
 
+def render() -> str:
+    return json.dumps(build(), indent=1, sort_keys=True) + "\n"
+
+
 def main() -> int:
-    data = build()
-    OUT.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
-    n_ok = sum(1 for case in data["cases"] if case["expected"]["ok"])
-    print(f"wrote {OUT.relative_to(HERE.parent.parent)}: {len(data['cases'])} cases "
-          f"({n_ok} all-pass, {len(data['cases']) - n_ok} deliberate-fail), registry_hash={data['registry_hash'][:12]}…")
+    OUT.write_text(render())
+    print(f"wrote {OUT}")
     return 0
 
 

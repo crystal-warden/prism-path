@@ -24,7 +24,6 @@ import base64
 import json
 import math
 import struct
-import sys
 from pathlib import Path
 
 from prismpath.kernel.engine import run
@@ -32,6 +31,7 @@ from prismpath.kernel.parser import parse
 from prismpath.routing.router import LockedEmbeddingRouter
 
 OUT_DIR = Path(__file__).parent / "conformance"
+OUT = OUT_DIR / "locked_flows.json"
 VERSION = 1
 
 
@@ -320,17 +320,16 @@ def generate():
     }
 
 
+def render() -> str:
+    return json.dumps(generate(), indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+
+
 def main() -> int:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    doc = generate()
-    path = OUT_DIR / "locked_flows.json"
-    path.write_text(
-        json.dumps(doc, indent=1, sort_keys=True, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    print(f"wrote {path}  ({len(doc['cases'])} cases)")
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(render(), encoding="utf-8")
+    print(f"wrote {OUT}")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
