@@ -12,13 +12,17 @@ use std::collections::HashMap;
 /// One matching block: `a[a_start..a_start + size] == b[b_start..b_start + size]`.
 type Block = (usize, usize, usize);
 
-fn longest_match(old: &[&str], new_index: &HashMap<&str, Vec<usize>>, a_range: (usize, usize), b_range: (usize, usize)) -> Block {
+fn longest_match(old: &[&str], new_index: &HashMap<&str, Vec<usize>>, new_length: usize, a_range: (usize, usize), b_range: (usize, usize)) -> Block {
     let (a_low, a_high) = a_range;
     let (b_low, b_high) = b_range;
     let (mut best_i, mut best_j, mut best_size) = (a_low, b_low, 0usize);
-    let mut lengths: HashMap<usize, usize> = HashMap::new();
+    // the length of the run that ends at `j` of the line before, and of this line, held by `j + 1` so that `j - 1` of 0 is the
+    // empty run, and cleared by the places that were set
+    let mut lengths = vec![0usize; new_length + 1];
+    let mut next_lengths = vec![0usize; new_length + 1];
+    let mut set: Vec<usize> = Vec::new();
+    let mut next_set: Vec<usize> = Vec::new();
     for (i, line) in old.iter().enumerate().take(a_high).skip(a_low) {
-        let mut next_lengths: HashMap<usize, usize> = HashMap::new();
         if let Some(indices) = new_index.get(line) {
             for &j in indices {
                 if j < b_low {
@@ -27,8 +31,9 @@ fn longest_match(old: &[&str], new_index: &HashMap<&str, Vec<usize>>, a_range: (
                 if j >= b_high {
                     break;
                 }
-                let size = if j > 0 { lengths.get(&(j - 1)).copied().unwrap_or(0) } else { 0 } + 1;
-                next_lengths.insert(j, size);
+                let size = lengths[j] + 1;
+                next_lengths[j + 1] = size;
+                next_set.push(j + 1);
                 if size > best_size {
                     best_i = i + 1 - size;
                     best_j = j + 1 - size;
@@ -36,7 +41,11 @@ fn longest_match(old: &[&str], new_index: &HashMap<&str, Vec<usize>>, a_range: (
                 }
             }
         }
-        lengths = next_lengths;
+        for place in set.drain(..) {
+            lengths[place] = 0;
+        }
+        std::mem::swap(&mut lengths, &mut next_lengths);
+        std::mem::swap(&mut set, &mut next_set);
     }
     (best_i, best_j, best_size)
 }
@@ -50,7 +59,7 @@ fn matching_blocks(old: &[&str], new: &[&str]) -> Vec<Block> {
     let mut queue = vec![(0usize, old.len(), 0usize, new.len())];
     let mut blocks: Vec<Block> = Vec::new();
     while let Some((a_low, a_high, b_low, b_high)) = queue.pop() {
-        let (i, j, size) = longest_match(old, &new_index, (a_low, a_high), (b_low, b_high));
+        let (i, j, size) = longest_match(old, &new_index, new.len(), (a_low, a_high), (b_low, b_high));
         if size > 0 {
             blocks.push((i, j, size));
             if a_low < i && b_low < j {

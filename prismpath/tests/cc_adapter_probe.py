@@ -447,6 +447,7 @@ def world_edits(root: Path) -> Dict[str, Any]:
     builder.db.execute("INSERT INTO symbols VALUES ('pkg/lib.py', 'saved', 'pkg.lib.Box', 'class', 1)")
     builder.db.execute("INSERT INTO symbols VALUES ('pkg/lib.py', 'saved', 'pkg.lib.Box.kind', 'variable', 1)")
     builder.db.execute("INSERT INTO symbols VALUES ('pkg/lib.py', 'saved', 'pkg.lib.COUNTER', 'variable', 1)")
+    builder.add("tests/test_a.py", b"def test_one():\n    pass\n", ["test_one"], module="tests.test_a")
     builder.add("pkg/helper.py", b"class Thing:\n    pass\n\ndef util():\n    pass\n", ["util"], module="pkg.helper")
     builder.db.execute("INSERT INTO symbols VALUES ('pkg/helper.py', 'saved', 'pkg.helper.Thing', 'class', 1)")
     hooks = b"class Hooks:\n    def __getattr__(self, name):\n        return name\n    def __eq__(self, other):\n        return True\n    def gen(self):\n        yield 1\n"
@@ -477,10 +478,32 @@ def world_edits_unanswered(root: Path) -> Dict[str, Any]:
     return {**description, "world": "edits_unanswered"}
 
 
+CONTRACT_CHECK = """
+if sys.argv[1] == "contracts":
+    import hashlib, sqlite3
+    rows = sorted(sqlite3.connect(sys.argv[sys.argv.index("--index") + 1]).execute("SELECT file, sha256 FROM files WHERE tier = 'saved'"))
+    digest = hashlib.sha256("".join(f + "\\t" + h + "\\n" for f, h in rows).encode()).hexdigest()
+    spec = json.loads(sys.stdin.read())
+    print(json.dumps({"binding": digest, "statements": [{"statement": s["statement"], "state": "holds"} for s in spec["statements"]]}))
+    sys.exit(0)
+"""
+CONTRACT_USED = """
+if "--contract" in sys.argv:
+    handed = json.loads(sys.stdin.read())["statements"]
+    payload["contracts"] = {"statements": [{"statement": s["statement"], "used": True} for s in handed]}
+"""
+
+
 def world_edits_contract(root: Path) -> Dict[str, Any]:
-    """The edits again with a contract in the zone document, so each path reads `zone_contract` and the questions are handed
-    the statements that hold."""
+    """The edits again with a contract in the zone document, and a stand in program that says both statements hold and uses
+    each it is handed, so each path reads `zone_contract`, the questions are handed the statements that hold, and the journal
+    records what each statement did."""
     description = world_edits(root)
+    program = Path(description["executable"])
+    text = program.read_text()
+    text = text.replace("name = sys.argv[2]\n", CONTRACT_CHECK + "name = sys.argv[2]\n", 1)
+    text = text.replace("print(json.dumps(payload))", CONTRACT_USED + "print(json.dumps(payload))", 1)
+    program.write_text(text)
     document = dict(description["document"])
     document["contracts"] = {"format": 1, "statements": [{"statement": "test_roots", "globs": ["tests/**"]}, {"statement": "no_rebinding"}]}
     return {**description, "document": document, "world": "edits_contract"}

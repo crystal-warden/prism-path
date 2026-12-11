@@ -7,6 +7,8 @@
 //! text, where `ast` counts lines at `\n`, `\r\n` and `\r` and columns in UTF-8 bytes of the line. This module rebuilds
 //! the `ast` shape.
 
+use std::collections::BTreeMap;
+
 use rustpython_parser::ast::{self, Ranged};
 use rustpython_parser::lexer::lex_starts_at;
 use rustpython_parser::text_size::{TextRange, TextSize};
@@ -63,9 +65,9 @@ struct Builder {
     lines: Lines,
     /// Every parenthesis and bracket of the text as (start, end, opens), in order. A call whose only argument is a
     /// generator expression is read from these (`call_genexp_range`).
-    brackets: Vec<(usize, usize, bool)>,
+    brackets: BTreeMap<usize, (usize, bool)>,
     /// Every string token of the text, in order (`place_joined`).
-    strings: Vec<StringToken>,
+    strings: BTreeMap<usize, StringToken>,
     text: String,
     /// The f-strings built, with their spans, and the generator expressions that are the only argument of a call, with the
     /// call's span. Both are placed once the whole tree is built (`finish`), since the tokens of a string written inside
@@ -137,9 +139,10 @@ fn parse_text(text: &str) -> Result<Tree, ParseError> {
 }
 
 /// The limits of CPython's tokenizer, read from the tokens: nesting of brackets and levels of indentation.
+// A lexer that meets an error may go on to give errors for ever, so the walk stops at the first one (the parse says what it was).
 fn check_token_limits(text: &str) -> Result<(), ParseError> {
     let (mut brackets, mut indents) = (0usize, 0usize);
-    for (token, _) in lex_starts_at(text, Mode::Module, TextSize::default()).filter_map(Result::ok) {
+    for (token, _) in lex_starts_at(text, Mode::Module, TextSize::default()).map_while(Result::ok) {
         match token {
             Tok::Lpar | Tok::Lsqb | Tok::Lbrace => {
                 brackets += 1;
@@ -165,7 +168,7 @@ fn parse_on_this_thread(text: &str) -> Result<Tree, ParseError> {
     check_token_limits(text)?;
     let module = ast::ModModule::parse(text, "<edit>").map_err(|error| ParseError(error.to_string()))?;
     let mut builder =
-        Builder { nodes: Vec::new(), lines: Lines::new(text), brackets: Vec::new(), strings: Vec::new(), text: text.to_string(), joined: Vec::new(), generators: Vec::new(), depth: 0, too_deep: false };
+        Builder { nodes: Vec::new(), lines: Lines::new(text), brackets: BTreeMap::new(), strings: BTreeMap::new(), text: text.to_string(), joined: Vec::new(), generators: Vec::new(), depth: 0, too_deep: false };
     builder.read_tokens(text, 0);
     let body: Vec<NodeId> = module.body.iter().map(|statement| builder.statement(statement)).collect();
     if builder.too_deep {
@@ -247,30 +250,33 @@ impl Builder {
 
     /// Remember the parentheses and strings of a piece of the text that starts at `offset`.
     fn read_tokens(&mut self, piece: &str, offset: usize) {
-        for (token, range) in lex_starts_at(piece, Mode::Module, TextSize::try_from(offset).unwrap_or_default()).filter_map(Result::ok) {
+        for (token, range) in lex_starts_at(piece, Mode::Module, TextSize::try_from(offset).unwrap_or_default()).map_while(Result::ok) {
             let (start, end) = (range.start().to_usize(), range.end().to_usize());
             match token {
-                Tok::Lpar => self.brackets.push((start, end, true)),
-                Tok::Rpar => self.brackets.push((start, end, false)),
-                Tok::String { .. } => self.strings.push(StringToken { start, end }),
+                Tok::Lpar => {
+                    self.brackets.insert(start, (end, true));
+                }
+                Tok::Rpar => {
+                    self.brackets.insert(start, (end, false));
+                }
+                Tok::String { .. } => {
+                    self.strings.insert(start, StringToken { start, end });
+                }
                 _ => {}
             }
         }
-        self.brackets.sort_by_key(|bracket| bracket.0);
-        self.strings.sort_by_key(|token| token.start);
     }
 
     /// Whether the text from `start` to `end` is one parenthesized group, `( ... )` with the first parenthesis closed by the last.
     fn wrapped_in_parentheses(&self, start: usize, end: usize) -> bool {
-        let Ok(first) = self.brackets.binary_search_by_key(&start, |bracket| bracket.0) else { return false };
-        if !self.brackets[first].2 {
+        if !self.brackets.get(&start).is_some_and(|(_, opens)| *opens) {
             return false;
         }
         let mut depth = 0usize;
-        for bracket in &self.brackets[first..] {
-            depth = if bracket.2 { depth + 1 } else { depth.saturating_sub(1) };
+        for (_, (bracket_end, opens)) in self.brackets.range(start..) {
+            depth = if *opens { depth + 1 } else { depth.saturating_sub(1) };
             if depth == 0 {
-                return bracket.1 == end;
+                return *bracket_end == end;
             }
         }
         false
@@ -290,8 +296,8 @@ impl Builder {
             if self.wrapped_in_parentheses(start, end) {
                 continue;
             }
-            let Some(open) = self.brackets.iter().rev().find(|bracket| bracket.2 && bracket.0 < start) else { continue };
-            self.set_span(id, open.0, call.end().to_usize());
+            let Some((open, _)) = self.brackets.range(..start).rev().find(|(_, (_, opens))| *opens) else { continue };
+            self.set_span(id, *open, call.end().to_usize());
         }
     }
 
@@ -304,8 +310,7 @@ impl Builder {
     /// Give the parts of an f-string the spans CPython gives them (`fstring.rs`).
     fn place_joined(&mut self, id: NodeId, span: TextRange) {
         let (start, end) = (span.start().to_usize(), span.end().to_usize());
-        let first = self.strings.partition_point(|token| token.start < start);
-        let tokens: Vec<StringToken> = self.strings[first..].iter().take_while(|token| token.end <= end).copied().collect();
+        let tokens: Vec<StringToken> = self.strings.range(start..).map(|(_, token)| *token).take_while(|token| token.end <= end).collect();
         let parts = joined_parts(&self.text, &tokens);
         self.place_parts(id, &parts, None);
     }
@@ -820,6 +825,16 @@ impl Builder {
                 let generators = self.comprehensions(&inner.generators);
                 self.add("GeneratorExp", range, vec![("elt", Field::Node(element)), ("generators", generators)])
             }
+            _ => self.expression_rest(item, range),
+        }
+    }
+
+    /// The expressions `expression_node` leaves to this: awaits and yields, comparisons and calls, the parts of a string,
+    /// attributes, names and slices.
+    fn expression_rest(&mut self, item: &ast::Expr, range: Option<TextRange>) -> NodeId {
+        use ast::Expr as E;
+        let span = range.expect("an expression has a span");
+        match item {
             E::Await(inner) => {
                 let value = self.expression(&inner.value);
                 self.add("Await", range, vec![("value", Field::Node(value))])
@@ -897,6 +912,7 @@ impl Builder {
                 let step = self.optional_expression(&inner.step);
                 self.add("Slice", range, vec![("lower", lower), ("upper", upper), ("step", step)])
             }
+            _ => unreachable!("expression_node holds the other kinds"),
         }
     }
 }

@@ -146,6 +146,15 @@ fn class_values(sources: &Sources, file: &str, module: &str, class: &str, name: 
     Some((tree, out))
 }
 
+/// The rows `_facts` reads from the index.
+struct Tables {
+    symbol_rows: Vec<(String, String, String)>,
+    file_rows: Vec<(String, String, String)>,
+    edges: Vec<Edge>,
+    read_files: HashSet<String>,
+    run_symbols: HashSet<String>,
+}
+
 /// One row of the `edges` table the adapter reads: (kind, subject, name, target), each absent as the empty text.
 type Edge = (String, Option<String>, Option<String>, Option<String>);
 
@@ -175,9 +184,8 @@ fn text_of(value: &super::sqlite::Value) -> Option<String> {
 }
 
 impl Facts {
-    /// `_facts`: read the tables. An error when the tables cannot be read.
-    pub fn read(index: &str, project: &Path) -> Result<Facts, Error> {
-        let database = Database::open(Path::new(index))?;
+    /// The rows of the tables `_facts` reads, and the files and functions value flow says were parsed or run.
+    fn read_tables(database: &Database) -> Result<Tables, Error> {
         let mut symbol_rows: Vec<(String, String, String)> = Vec::new();
         database.scan("symbols", &["symbol", "symbol_kind", "file", "tier"], |values| {
             if values[3].text() == Some("saved") {
@@ -232,6 +240,13 @@ impl Facts {
             Ok(())
         })();
         let _ = flow;
+        Ok(Tables { symbol_rows, file_rows, edges, read_files, run_symbols })
+    }
+
+    /// `_facts`: read the tables. An error when the tables cannot be read.
+    pub fn read(index: &str, project: &Path) -> Result<Facts, Error> {
+        let database = Database::open(Path::new(index))?;
+        let Tables { symbol_rows, file_rows, edges, read_files, run_symbols } = Self::read_tables(&database)?;
         let mut kinds: BTreeMap<String, String> = BTreeMap::new();
         for (symbol, kind, _) in &symbol_rows {
             kinds.insert(symbol.clone(), kind.clone());
@@ -303,6 +318,33 @@ impl Facts {
         let files = file_rows.iter().map(|(file, _, _)| file.clone()).collect();
         Ok(Facts { symbols, by_last, modules, decorated, bases, holders, implicit, variables, files, roots, all_kinds, module_files, shas, sources, descriptors, module_of, symbol_file })
     }
+}
+
+/// The classes with a base outside the index that is not a builtin type, and every class below one in the index: the
+/// methods of each may be called by name by the outside base.
+fn classes_with_outside_bases(symbols: &BTreeMap<String, String>, bases: &HashMap<String, Vec<String>>) -> BTreeSet<String> {
+    let classes: HashSet<&String> = symbols.iter().filter(|(_, kind)| kind.as_str() == "class").map(|(name, _)| name).collect();
+    let mut below: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+    let mut outside_based: BTreeSet<String> = BTreeSet::new();
+    for (class, targets) in bases {
+        for target in targets {
+            if classes.contains(target) {
+                below.entry(target).or_default().insert(class);
+            } else if !target.starts_with("builtins.") {
+                outside_based.insert(class.clone());
+            }
+        }
+    }
+    let mut todo: Vec<String> = outside_based.iter().cloned().collect();
+    while let Some(class) = todo.pop() {
+        for sub in below.get(class.as_str()).into_iter().flatten() {
+            if outside_based.insert((*sub).to_string()) {
+                todo.push((*sub).to_string());
+            }
+        }
+    }
+
+    outside_based
 }
 
 /// `_implicit_set`: (every function code may run without a call that names it, the last names of the class variables
@@ -417,28 +459,8 @@ fn implicit_set(
             }
         }
     }
-    let classes: HashSet<&String> = symbols.iter().filter(|(_, kind)| kind.as_str() == "class").map(|(name, _)| name).collect();
-    let mut below: HashMap<&str, BTreeSet<&str>> = HashMap::new();
-    let mut outside_based: BTreeSet<String> = BTreeSet::new();
-    for (class, targets) in bases {
-        for target in targets {
-            if classes.contains(target) {
-                below.entry(target).or_default().insert(class);
-            } else if !target.starts_with("builtins.") {
-                outside_based.insert(class.clone());
-            }
-        }
-    }
-    let mut todo: Vec<String> = outside_based.iter().cloned().collect();
-    while let Some(class) = todo.pop() {
-        for sub in below.get(class.as_str()).into_iter().flatten() {
-            if outside_based.insert((*sub).to_string()) {
-                todo.push((*sub).to_string());
-            }
-        }
-    }
-    for class in &outside_based {
-        implicit.extend(methods(class));
+    for class in classes_with_outside_bases(symbols, bases) {
+        implicit.extend(methods(&class));
     }
     (implicit, descriptors)
 }

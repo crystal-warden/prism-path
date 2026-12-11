@@ -107,3 +107,12 @@ fn the_limits_of_the_python_parser_hold() {
     assert!(!reads("x = 1\0\n".to_string()));
     assert!(!reads("\u{feff}x = 1\n".to_string()));
 }
+
+/// A text whose tokens end in an error (an unterminated triple quoted string, a stray quote) is read as a text that does not
+/// parse. A lexer that meets such an error can go on giving errors without end, so this holds the reading to finishing.
+#[test]
+fn a_text_the_lexer_cannot_finish_is_not_read_and_does_not_hang() {
+    for text in ["x = \"\"\"never closed\n", "x = 'never closed\n", "def f():\n    return \"\"\"a\n", "x = (1,\n", "\\\n"] {
+        assert!(read_edit(text, &format!("{text}# edited\n"), "pkg.mod", false).is_err(), "{text:?}");
+    }
+}
