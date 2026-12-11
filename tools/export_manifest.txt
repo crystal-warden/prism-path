@@ -257,6 +257,7 @@ prismpath/agent/profile_search.py
 prismpath/agent/rules.py
 prismpath/agent/sandbox_exec.py
 prismpath/agent/sandbox_hook.py
+prismpath/agent/search_links.py
 prismpath/reading/session_state.py
 prismpath/agent/target.py
 prismpath/agent/verify_findings.py

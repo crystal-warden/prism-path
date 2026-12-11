@@ -1167,11 +1167,14 @@ kinds of line, since a receipt appended to an earlier run is written in the curr
 exported as a Gemara `Enforced` action (`prismpath/exports/gemara.py`), means the hook answered deny and Claude
 Code is trusted to obey that answer. No test runs Claude Code to show that a denied call never ran. The live test
 replays inputs recorded from Claude Code and checks the hook's answer only. That is a stated limit. Under `prismpath
-agent run` the sandbox also holds, so what it confines stays confined whatever Claude Code does with the answer. For
-`Grep` and `Glob` calls whose named path lies inside the workspace, the hook allows the call without walking descendant
-directories for symbolic links, so in hook only mode a search can follow a symlink pointing outside the workspace if
-Claude Code's search tool follows symlinks, which is a stated limit (under `prismpath agent run`, host paths outside the
-workspace are not mounted in the sandbox). A
+agent run` the sandbox also holds, so what it confines stays confined whatever Claude Code does with the answer. Before
+a `Grep` or `Glob` is decided, the hook walks the searched directory for a symbolic link whose target lies outside the
+workspace (`prismpath/agent/search_links.py`), through links that stay inside it, and decides the search as a listing of
+the first such link, which every starter refuses as outside the workspace. The walk examines at most a million entries
+or two seconds, whichever comes first, and skips the directories the control file walk skips (`.git`,
+`node_modules`, `target`, `.venv`, `venv` and `__pycache__`). A search the walk cannot finish inside that bound reads
+`unknown` and is never allowed, and a link out inside a skipped directory is not seen. The walk reads the disk at the moment of the call, so a link made after it is
+not seen either (under `prismpath agent run`, host paths outside the workspace are not mounted in the sandbox). A
 recorded Claude Code run whose transcript shows that a denied call never ran is future work.
 
 **The hook's time bound.** The hook keeps its own deadline of 30 seconds in every mode. A decision that is not made by

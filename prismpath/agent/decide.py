@@ -205,7 +205,7 @@ def floor_decide(home: Path, call: Any, workspace, *, env: Optional[Mapping[str,
         hc = claude_code.hook_call(hook_input, env)
         claude_code.bind_edits(information_point, hook_input, hc)
         try:
-            call, reading = hc.call, claude_code.hook_reading(hook_input, hc, config)
+            call, reading = hc.call, claude_code.decided_reading(hook_input, hc, config)
             reach, name = classifier.zone_of(call, reading, config)
         finally:
             claude_code.release_edits(information_point)
