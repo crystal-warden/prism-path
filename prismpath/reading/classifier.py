@@ -250,20 +250,20 @@ GIT_NETWORK = frozenset({"fetch", "pull", "clone", "ls-remote", "submodule", "se
 GIT_PATH_ARGS = frozenset({"add", "rm", "mv", "restore", "blame", "ls-files"})
 # `git tag` and `git branch` list or write by their argv. A form is a listing only when every argument is on these
 # allowlists; any other flag, or a bare name with no list flag, is a local write (the stricter class).
-_GIT_LIST_FLAGS = {
+GIT_LIST_FLAGS = {
     "tag": frozenset({"-l", "--list", "-n", "-i", "--ignore-case", "--column", "--no-column"}),
     "branch": frozenset({"--list", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "--show-current",
                          "-i", "--ignore-case", "--column", "--no-column", "--color", "--no-color", "--no-abbrev"}),
 }
-_GIT_LIST_VALUE_FLAGS = frozenset({"--contains", "--no-contains", "--merged", "--no-merged", "--points-at"})
-_GIT_LIST_PREFIXES = ("--sort=", "--format=", "--abbrev=", "--color=", "--column=")
-_GIT_LIST_SWITCH = {"tag": ("-l", "--list"), "branch": ("--list",)}
+GIT_LIST_VALUE_FLAGS = frozenset({"--contains", "--no-contains", "--merged", "--no-merged", "--points-at"})
+GIT_LIST_PREFIXES = ("--sort=", "--format=", "--abbrev=", "--color=", "--column=")
+GIT_LIST_SWITCH = {"tag": ("-l", "--list"), "branch": ("--list",)}
 
 
 def git_listing(subcommand: str, args: List[str]) -> bool:
     """True when `git tag ARGS` or `git branch ARGS` only lists: no arguments at all, or every argument a listing
     flag, a listing flag's value, or (after an explicit list flag) a pattern. Everything else is not a listing."""
-    flags, switch = _GIT_LIST_FLAGS[subcommand], _GIT_LIST_SWITCH[subcommand]
+    flags, switch = GIT_LIST_FLAGS[subcommand], GIT_LIST_SWITCH[subcommand]
     listing = any(arg in switch for arg in args)
     expect_value = False
     for arg in args:
@@ -271,9 +271,9 @@ def git_listing(subcommand: str, args: List[str]) -> bool:
             expect_value = False
             if arg.startswith("-"):
                 return False
-        elif arg in _GIT_LIST_VALUE_FLAGS:
+        elif arg in GIT_LIST_VALUE_FLAGS:
             expect_value = True
-        elif arg in flags or arg.startswith(_GIT_LIST_PREFIXES) or (subcommand == "tag" and re.fullmatch(r"-n\d+", arg, re.ASCII)):
+        elif arg in flags or arg.startswith(GIT_LIST_PREFIXES) or (subcommand == "tag" and re.fullmatch(r"-n\d+", arg, re.ASCII)):
             continue
         elif arg.startswith("-") or not listing:
             return False       # an unrecognised flag, or a bare name that would create something
@@ -283,7 +283,7 @@ def git_listing(subcommand: str, args: List[str]) -> bool:
 # proc_class of a run_command: a program that runs children is `tree`, any other program the classifier knows `single`.
 PROC_TREE = frozenset({"make", "cargo", "rustc", "gcc", "cc", "npm", "npx", "yarn", "pnpm", "pytest", "pip", "pip3",
                        "gem", "go", "apt", "apt-get", "brew", "systemctl"})
-_FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")
+FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")
 
 GIT_UNSAFE_OPTIONS = ("--exec", "--upload-pack", "--receive-pack", "-c", "--config", "--git-dir", "--work-tree", "-C")
 # Options of the read subcommands that write a file, run a program or read outside the repository. git accepts any
@@ -583,8 +583,8 @@ def _in_home(resolved: str, normal: str, config: Config) -> bool:
     return not _stat.S_ISDIR(st.st_mode) and st.st_nlink > 1 and (st.st_dev, st.st_ino) in _home_inodes(config)
 
 
-_GIT_NON_MODULE_DIRS = frozenset({"objects", "refs", "logs"})
-_GIT_ORDINARY_FILES = frozenset({"head", "index", "packed-refs", "orig_head", "fetch_head", "merge_head",
+GIT_NON_MODULE_DIRS = frozenset({"objects", "refs", "logs"})
+GIT_ORDINARY_FILES = frozenset({"head", "index", "packed-refs", "orig_head", "fetch_head", "merge_head",
                                  "commit_editmsg", "description"})
 
 
@@ -613,7 +613,7 @@ def _git_sub_control(parts: List[str]) -> bool:
         for i in range(3, len(parts)):
             if _matches_git_control(parts[i:]):
                 return True
-            if parts[i] in _GIT_NON_MODULE_DIRS:
+            if parts[i] in GIT_NON_MODULE_DIRS:
                 break
     return False
 
@@ -627,12 +627,12 @@ def _git_sub_holder(parts: List[str]) -> bool:
     if parts[1] == "modules":
         if len(parts) == 3:
             return True
-        if parts[-1] in _GIT_ORDINARY_FILES:
+        if parts[-1] in GIT_ORDINARY_FILES:
             return False
         for i in range(3, len(parts)):
             if _matches_git_ancestor(parts[i:]):
                 return True
-            if parts[i] in _GIT_NON_MODULE_DIRS:
+            if parts[i] in GIT_NON_MODULE_DIRS:
                 return False
         return True
     return False
@@ -643,7 +643,7 @@ def git_sub_dirs(git_root: Path) -> List[Tuple[Path, bool]]:
     Walks without following symlinks and stops at WALK_LIMIT entries."""
     out: List[Tuple[Path, bool]] = []
     seen = 0
-    skip_inside = _GIT_NON_MODULE_DIRS | frozenset(t.split("/")[0] for t in GIT_CONTROL_TREES)
+    skip_inside = GIT_NON_MODULE_DIRS | frozenset(t.split("/")[0] for t in GIT_CONTROL_TREES)
     markers = ("HEAD", "config", "hooks", "commondir", "gitdir", "objects", "refs")
 
     def walk_gitdir(root: Path) -> None:
@@ -902,7 +902,7 @@ def proc_class(argv: List[str]) -> str:
     base = _program(argv[0])
     if base is None or not base or base in PRIVILEGE:
         return "unknown"
-    if base in WRAPPERS or base in PROC_TREE or (base == "find" and any(arg in _FIND_EXEC for arg in argv[1:])):
+    if base in WRAPPERS or base in PROC_TREE or (base == "find" and any(arg in FIND_EXEC for arg in argv[1:])):
         return "tree"
     if base in READ_ONLY or base in MUTATING or base in NETWORK or base in INSTALLERS or base == "git":
         return "single"
