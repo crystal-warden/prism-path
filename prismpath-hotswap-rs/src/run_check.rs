@@ -10,6 +10,7 @@
 //! the `CoreImage` port. A run that excludes a case, names a basis other than a release, or comes from a home that
 //! follows a stream is refused as one this check does not read (DIVERGENCES.md), and the witness is not consulted.
 
+use crate::deciders::{allowed_deciders, receipts_match};
 use crate::merkle::merkle_root;
 use crate::run_seal::{
     problem_with, read_manifest, root_signed_bytes, CoreImage, FILES, IMAGE_DOMAIN, IMAGE_FORMAT, JOURNAL_MEMBER, LOG_CORE_RUN, ROOT_FORMAT,
@@ -17,6 +18,7 @@ use crate::run_seal::{
 use crate::run_store::{complete_lines, dumps, loads, Run, RunError, JOURNAL};
 use crate::{sha256_hex, verify_ed25519};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 const ROOT_MEMBERS: [&str; 10] = ["format", "log", "root", "leaves", "time_us", "trigger", "key_id", "public_key", "policy", "sig"];
@@ -190,6 +192,8 @@ pub fn check_core_run(directory: &Path, pin_authority: &Path, pin_instance: &Pat
     for (case, line) in cases.iter().zip(&image_lines) {
         check_attestation(case, line, &authority_raw, &authority_id).map_err(bad)?;
     }
+    let deciders = allowed_deciders(manifest.get("decider"), manifest.get("deciders")).map_err(bad)?;
+    let mut seen = BTreeSet::new();
     let mut decided = 0;
     let mut index = 0;
     for case in &cases {
@@ -197,9 +201,11 @@ pub fn check_core_run(directory: &Path, pin_authority: &Path, pin_instance: &Pat
             let line = receipt_lines.get(index).ok_or_else(|| bad(format!("{} receipts for more decisions", receipt_lines.len())))?;
             let receipt = loads(line).ok().filter(|receipt| dumps(receipt).is_ok_and(|bytes| bytes == *line)).ok_or_else(|| bad(format!("receipt {index} is not in its canonical canon/2 spelling")))?;
             let want: Map<String, Value> = [("format", json!(crate::run_store::RECEIPT_FORMAT)), ("idx", json!(index)), ("case", json!(case.id)), ("reading", json!(reading_index)),
-                ("image_sha256", json!(sha256_hex(&case.image))), ("reading_sha256", json!(sha256_hex(reading))), ("decider", manifest["decider"].clone())]
+                ("image_sha256", json!(sha256_hex(&case.image))), ("reading_sha256", json!(sha256_hex(reading))), ("decider", receipt.get("decider").cloned().unwrap_or(Value::Null))]
                 .into_iter().map(|(key, value)| (key.to_string(), value)).collect();
             check_receipt(&receipt, &want).map_err(bad)?;
+            let decider = receipt["decider"].as_str().ok_or_else(|| bad(format!("receipt {index} does not bind case {} reading {reading_index}", case.id)))?;
+            seen.insert(decider.to_string());
             if replay {
                 let verdict = image_api.decide(&case.image, reading).map_err(bad)?;
                 if comparable_verdict(&verdict) != comparable_verdict(&receipt) {
@@ -213,9 +219,12 @@ pub fn check_core_run(directory: &Path, pin_authority: &Path, pin_instance: &Pat
     if index != receipt_lines.len() {
         return Err(bad(format!("{} receipts for {index} decisions", receipt_lines.len())));
     }
+    if !receipts_match(&deciders, &seen) {
+        return Err(bad("run.json names a decider no receipt names"));
+    }
     let mut summary = Map::new();
     summary.insert("run".into(), json!(directory.display().to_string()));
-    summary.insert("decider".into(), manifest["decider"].clone());
+    summary.insert("decider".into(), json!(deciders.join("+")));
     summary.insert("cases".into(), json!(cases.len()));
     summary.insert("excluded".into(), json!(0));
     summary.insert("receipts".into(), json!(index));

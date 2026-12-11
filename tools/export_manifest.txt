@@ -112,6 +112,7 @@ prismpath-hotswap-rs/src/root_statement.rs
 prismpath-hotswap-rs/src/run_check.rs
 prismpath-hotswap-rs/src/run_extras.rs
 prismpath-hotswap-rs/src/run_outcomes.rs
+prismpath-hotswap-rs/src/deciders.rs
 prismpath-hotswap-rs/src/run_seal.rs
 prismpath-hotswap-rs/src/run_store.rs
 prismpath-hotswap-rs/src/witness_verify.rs

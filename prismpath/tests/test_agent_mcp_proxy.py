@@ -392,6 +392,40 @@ def test_unreadable_lines_and_repeated_keys_are_never_forwarded(client):
     assert not (client.log / "received.bin").exists()
 
 
+def test_a_five_mebibyte_line_is_refused_as_a_line_that_does_not_parse_and_the_next_message_is_served(client):
+    assert mcp_proxy.MAX_LINE == 4_194_304
+    client.send_bytes(b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"p":"' + b"x" * (5 * 1024 * 1024) + b'"}}\n')
+    answer = client.recv()
+    assert (answer["error"]["code"], answer["id"]) == (-32700, None)
+    client.send_bytes(LIST)
+    assert client.recv()["id"] == "list-1"
+    client.close()
+    assert not (client.log / "received.bin").exists() or b"xxxx" not in (client.log / "received.bin").read_bytes()
+
+
+def test_a_line_of_exactly_four_mebibytes_before_its_newline_is_still_read(client):
+    head, tail = b'{"jsonrpc":"2.0","id":2,"method":"ping","params":{"p":"', b'"}}'
+    client.send_bytes(head + b"y" * (mcp_proxy.MAX_LINE - len(head) - len(tail)) + tail + b"\n")
+    client.send_bytes(head + b"y" * (mcp_proxy.MAX_LINE - len(head) - len(tail) + 1) + tail + b"\n")
+    client.send_bytes(LIST)
+    got = {str(one.get("id")): one for one in (client.recv() for _ in range(3))}    # the proxy's answer and the server's race
+    assert sorted(got) == ["2", "None", "list-1"]
+    assert got["None"]["error"]["code"] == -32700
+
+
+def test_a_line_over_the_cap_from_the_server_is_answered_to_the_client_and_dropped(tmp_path):
+    script = ("import sys\nsys.stdout.buffer.write(b'z' * (5 * 1024 * 1024) + b'\\n' + b'{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}\\n')\n"
+              "sys.stdout.buffer.flush()\nsys.stdin.buffer.read()\n")
+    c = Client(tmp_path, server=[sys.executable, "-c", script])
+    try:
+        assert c.recv(timeout=10)["error"]["code"] == -32700
+        assert c.recv(timeout=10)["id"] == 3
+        c.close()
+    finally:
+        if c.proc.poll() is None:
+            c.proc.kill()
+
+
 def _nested(depth, inner=b""):
     return b"[" * depth + inner + b"]" * depth
 

@@ -99,6 +99,7 @@ from . import policy as policymod
 PROTOCOL_VERSION = "2026-07-28"
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
 PARSE_ERROR, INVALID_REQUEST = -32700, -32600
+MAX_LINE = 4 * 1024 * 1024   # bytes of a line before its newline; a longer one is answered as a line that does not parse
 REFUSED = -32001           # a server error code of JSON-RPC: PrismPath refused the request
 
 # The client methods with no effect on a resource, relayed with no decision, each with why. The list is closed: a
@@ -426,10 +427,39 @@ class Proxy:
         self.to_client(encode_message(rpc_error(INVALID_REQUEST, "the message is not a JSON-RPC object or batch")))
 
 
+class TooLong:
+    """What `bounded_lines` yields in place of a line longer than `MAX_LINE`, which it has read to its end and dropped."""
+
+
+def bounded_lines(source: BinaryIO):
+    """The lines of `source`, each as `readline` gives it, with the bytes held at once never past `MAX_LINE` plus the
+    newline: a longer line is dropped as it arrives (its end is read in small pieces and thrown away) and the session goes
+    on with the next one, `TooLong` standing for it."""
+    while True:
+        line = source.readline(MAX_LINE + 1)
+        if not line:
+            return
+        if len(line) <= MAX_LINE or line.endswith(b"\n"):
+            yield line
+            continue
+        while True:
+            piece = source.readline(65536)
+            if not piece or piece.endswith(b"\n"):
+                break
+        yield TooLong()
+
+
+def _too_long(proxy: "Proxy") -> None:
+    proxy.to_client(encode_message(rpc_error(PARSE_ERROR, f"the line is longer than {MAX_LINE} bytes")))
+
+
 def _relay(source: BinaryIO, proxy: Proxy, done: threading.Event) -> None:
     try:
-        for line in iter(source.readline, b""):
-            proxy.to_client(line)
+        for line in bounded_lines(source):
+            if isinstance(line, TooLong):
+                _too_long(proxy)
+            else:
+                proxy.to_client(line)
     except (OSError, ValueError):
         pass
     finally:
@@ -438,8 +468,11 @@ def _relay(source: BinaryIO, proxy: Proxy, done: threading.Event) -> None:
 
 def _pump(source: BinaryIO, proxy: Proxy, done: threading.Event) -> None:
     try:
-        for line in iter(source.readline, b""):
-            proxy.client_line(line)
+        for line in bounded_lines(source):
+            if isinstance(line, TooLong):
+                _too_long(proxy)
+            else:
+                proxy.client_line(line)
     except (BrokenPipeError, OSError, ValueError):
         pass
     finally:

@@ -34,6 +34,7 @@ pub mod agent_policy;
 pub mod agent;
 pub mod audit_log;
 pub mod core_image;
+pub mod deciders;
 pub mod dist;
 pub mod floor_log;
 pub mod flow_authority;
