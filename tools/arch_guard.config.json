@@ -276,6 +276,7 @@
       "information/projecttests.py",
       "information/protectedfacts.py",
       "reading/__init__.py",
+      "reading/argv_reading.py",
       "reading/classifier.py",
       "reading/control_list.py",
       "reading/controls.py",

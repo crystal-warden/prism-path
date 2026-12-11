@@ -216,6 +216,7 @@ prismpath/agent/__init__.py
 prismpath/agent/appeared_paths.py
 prismpath/agent/classifier.py
 prismpath/reading/__init__.py
+prismpath/reading/argv_reading.py
 prismpath/reading/classifier.py
 prismpath/agent/claude_code.py
 prismpath/agent/commands.py
@@ -831,6 +832,7 @@ prismpath/tests/test_agent_profile.py
 prismpath/tests/test_agent_rerecord_warning.py
 prismpath/tests/test_agent_rules.py
 prismpath/tests/test_agent_run.py
+prismpath/tests/test_agent_shell_routes_closed.py
 prismpath/tests/test_agent_starters.py
 prismpath/tests/test_agent_target.py
 prismpath/tests/test_agent_tool_config_control.py
