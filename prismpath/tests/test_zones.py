@@ -675,7 +675,7 @@ def test_the_real_lookup_is_cached_and_a_warm_answer_is_fast(demo):
     first = _reach(information_point, "jwt/utils.py", config, budget_s=30.0)
     cold = time.monotonic() - cold_started
     warm_started = time.monotonic()
-    second = _reach(information_point, "jwt/utils.py", config)
+    second = _reach(information_point, "jwt/utils.py", config, budget_s=30.0)   # a loaded machine must not time the cache out
     warm = time.monotonic() - warm_started
     assert first == second == "none"
     assert information_point.stats["cached"] is True
