@@ -2,9 +2,9 @@
   "_doc": "The size ratchet. Every module over 1000 lines and every function over 120 lines, with its size today. tools/size_ratchet.py fails when one of these grows or when anything else crosses its limit. Lower the numbers with python tools/size_ratchet.py --shrink-baseline after a split. The file only shrinks.",
   "modules": {
     "prismpath-hotswap-rs/src/dist/install.rs": 2181,
-    "prismpath-hotswap-rs/src/dist/mod.rs": 1056,
+    "prismpath-hotswap-rs/src/dist/mod.rs": 1054,
     "prismpath-hotswap-rs/src/dist/pep.rs": 3574,
-    "prismpath-hotswap-rs/src/host.rs": 1303,
+    "prismpath-hotswap-rs/src/host.rs": 1290,
     "prismpath-rs/src/contract.rs": 1465,
     "prismpath-rs/src/engine.rs": 1239,
     "prismpath-rs/src/field_definitions.rs": 1359,
@@ -55,7 +55,6 @@
     "prismpath/portable/gen_receipt_fixtures.py::bundle_cases": 169,
     "prismpath/portable/gen_receipt_fixtures.py::flow_cases": 187,
     "prismpath/portable/gen_receipt_fixtures.py::trail_cases": 321,
-    "prismpath/telemetry/canary_verify.py::main": 123,
     "prismpath/telemetry/preflight.py::render_markdown": 141,
     "prismpath/telemetry/preflight.py::scan_sample": 141
   }

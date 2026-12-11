@@ -719,7 +719,7 @@ pub struct FloorUnable {
 pub struct FloorAnswer {
     pub rule: String,
     pub purpose: Option<String>,
-    pub would: Option<(&'static str, Option<&'static str>, Hex64)>,
+    pub would: Option<(&'static str, Option<String>, Hex64)>,
     pub overrides: bool,
     pub counted: Option<(i64, i64)>,
 }

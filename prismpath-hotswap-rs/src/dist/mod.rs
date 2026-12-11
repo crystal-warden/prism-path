@@ -20,6 +20,8 @@
 pub mod envelope;
 pub mod artifact_checks;
 pub mod floor;
+pub mod floor_match;
+pub mod floor_vocabulary;
 pub mod install;
 pub mod pep;
 pub mod rate_book;
@@ -29,6 +31,7 @@ pub mod trust;
 pub mod verify;
 pub mod widen;
 
+pub use floor_vocabulary::{FLOOR_ALLOWED, FLOOR_BROAD, FLOOR_RATE, FLOOR_UNABLE};
 pub use artifact_checks::{check_policy_core, check_policy_ppt, check_policy_spiral, DomainFn, DomainOf, IMAGE_SHA_MISMATCH, OUT_OF_DOMAIN};
 
 use self::envelope::Envelope;
@@ -69,11 +72,6 @@ pub const INSTALL_LOST: &str = "dist:install-lost";
 pub const INSTALL_WIDENED: &str = "dist:install-widened";
 pub const ABOVE_CEILING: &str = "dist:above-ceiling";
 pub const FALLBACK: &str = "dist:fallback";
-pub const FLOOR_ALLOWED: &str = "dist:floor-allowed";
-pub const FLOOR_RATE: &str = "dist:floor-rate";
-pub const FLOOR_BROAD: &str = "dist:floor-broad";
-/// Matched action floor rule that cannot answer because of staleness, spent rate, save error, or runtime mismatch.
-pub const FLOOR_UNABLE: &str = "dist:floor-unable";
 /// IS3: a release on a PEP that does not hold both bounds.
 pub const BOUNDS_MISSING: &str = "dist:bounds-missing";
 /// D2: a dev build is the cargo feature `dev-hatches`, off by default, and no environment or setting makes one.
