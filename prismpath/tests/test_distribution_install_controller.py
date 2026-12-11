@@ -632,7 +632,7 @@ def test_case_239_the_tool_and_the_controller_keep_every_retired_id(tmp_path):
     """case_239: K4, K5, IS11. Seventeen authority keys and nine install keys are retired, so the PEP no longer
     holds the first id of each. The sealing tool and the controller, which keep every retired id, refuse a rotation
     and an `install.trust` that add back the first of each."""
-    from prismpath.distribution import cli as dist_cli
+    from prismpath.distribution import cli as dist_cli, trust_cli
     fleet = Fleet(tmp_path)
     controller, enforcement_point = fleet.controller, fleet.first
     current = "A"
@@ -677,7 +677,7 @@ def test_case_239_the_tool_and_the_controller_keep_every_retired_id(tmp_path):
         path.write_bytes(GEN.test_key(name).private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8,
                                                           ser.NoEncryption()))
         return str(path)
-    rotate = dist_cli.rotate_cmd(_Args(new=pem("A"), retire="", seq=18, target=["agent"], key=[pem(current)],
+    rotate = trust_cli.rotate_cmd(_Args(new=pem("A"), retire="", seq=18, threshold=None, target=["agent"], key=[pem(current)],
                                        held=str(tmp_path / "controller"), not_before=NOT_BEFORE,
                                        out=str(tmp_path / "back.sealed")))
     assert rotate == 1 and not (tmp_path / "back.sealed").exists()

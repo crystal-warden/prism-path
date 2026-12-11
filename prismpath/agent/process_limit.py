@@ -48,7 +48,7 @@ EVENTS_WAIT_MS = 2000
 # systemd-run needs these to find the user's manager; nothing else of the caller's environment is handed on
 MANAGER_VARIABLES = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
 # the join step of a command started through a shell: write "0" (the writer itself) to cgroup.procs, then exec the command
-JOIN_SCRIPT = 'echo 0 > "$1" || exit 125; shift; exec "$@"'
+JOIN_SCRIPT = 'echo 0 > "$1" || exit 125; shift; exec /usr/bin/env -i "$@"'   # env -i: the shell's own PWD and SHLVL must not reach bwrap
 
 
 @dataclass

@@ -31,7 +31,7 @@ pub const CGROUP_NAME_PREFIX: &str = "prismpath-sandbox-";
 /// systemd-run needs these to find the user's manager; nothing else of the caller's environment is handed on.
 pub const MANAGER_VARIABLES: [&str; 2] = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
 /// The join step of a command started through a shell: write "0" (the writer itself) to cgroup.procs, then exec the command.
-pub const JOIN_SCRIPT: &str = "echo 0 > \"$1\" || exit 125; shift; exec \"$@\"";
+pub const JOIN_SCRIPT: &str = "echo 0 > \"$1\" || exit 125; shift; exec /usr/bin/env -i \"$@\""; // env -i: the shell's own PWD and SHLVL must not reach bwrap
 /// bubblewrap itself and the init it forks for the sandbox's PID namespace, both inside the command's cgroup.
 pub const BWRAP_WRAPPER_TASKS: u64 = 2;
 /// The Landlock child execs into the command, so its cgroup holds the command's tasks and nothing else.

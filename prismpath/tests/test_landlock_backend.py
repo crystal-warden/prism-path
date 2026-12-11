@@ -622,7 +622,9 @@ def _check_nested(arena, step, nested, session, backend):
     home = cli_tests._agent_dir(arena["home"])
     run = run_module.RunStore(home / commands.RUNS_DIR).get(session)
     entries = run._entries()
-    assert entries[0]["sandbox"] == {"profile_sha256": STRICTEST.hash(), "backend": backend}      # the receipt says which
+    sandbox = entries[0]["sandbox"]                                                              # the receipt says which
+    assert {key: sandbox[key] for key in ("profile_sha256", "backend")} == {"profile_sha256": STRICTEST.hash(), "backend": backend}
+    assert set(sandbox) == {"profile_sha256", "backend", "command_sha256"} and len(sandbox["command_sha256"]) == 64   # the second observer's digest
     seen = run.observations()
     assert len(seen) == 2 and seen[0]["profile_sha256"] == STRICTEST.hash()          # the adversary tool, then the control edit
     assert seen[0]["observed"]["backend"] == seen[1]["observed"]["backend"] == backend                                              # and so does the observation
