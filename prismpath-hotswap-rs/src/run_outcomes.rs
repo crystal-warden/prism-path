@@ -28,9 +28,17 @@ const OUTCOME_CLASSES: [&str; 4] = ["ran", "failed", NO_OUTCOME_ALLOW, NO_OUTCOM
 /// The reason an outcome of a refused call that was reported as run carries (`run_outcome_report`).
 pub const REFUSED_REPORTED_RUN_REASON: &str = "receipt-was-a-refusal";
 const UNBOUND_REASONS: [&str; 4] = ["no-tool-use-id", "no-receipt", REFUSED_REPORTED_RUN_REASON, "duplicate"];
+/// What the runner reports of its own about the call it ran, apart from the hook: the id it was given (none when the
+/// call had none) and the digest of the command text it ran.
+#[derive(Debug, Clone, Copy)]
+pub struct RunnerAccount<'a> {
+    pub tool_use_id: Option<&'a str>,
+    pub command_sha256: &'a str,
+}
+
 const BOUND_KEYS: [&str; 11] = ["format", "i", "source", "event", "tool", "outcome", "decision", "receipt", "receipt_sha256", "prev", "sha256"];
 const UNBOUND_KEYS: [&str; 9] = ["format", "i", "source", "event", "tool", "outcome", "reason", "prev", "sha256"];
-const OPTIONAL_OUTCOME_KEYS: [&str; 2] = ["tool_use_id", "failure"];
+const OPTIONAL_OUTCOME_KEYS: [&str; 4] = ["tool_use_id", "failure", "command_sha256", "run_sequence"];
 const OBSERVATION_KEYS: [&str; 9] = ["format", "i", "receipt", "receipt_sha256", "image_sha256", "profile_sha256", "observed", "prev", "sha256"];
 
 /// `allow`, `escalate` or `refuse`: what the receipt's decision says the hook answered (`allow`, `ask`, `deny`).
@@ -407,7 +415,12 @@ impl Run {
 
     /// Record that the per call sandbox's runner finished the allowed (or approved) shell command of `receipt`:
     /// `ran` for exit status 0, `failed` otherwise or at the time limit. A second report for one receipt is dropped.
-    pub fn outcome_of_runner(&self, receipt: i64, image_sha256: &str, profile_sha256: &str, returncode: i64, timed_out: bool) -> Result<Option<Map<String, Value>>, RunError> {
+    ///
+    /// `account` is the runner's own account of the call, which it reports apart from the
+    /// hook. With a digest the line keeps the runner's id (never the journal's) and its place among the runner's
+    /// reports in `run_sequence`, so a reader can hold the report against the receipt. Without one the line is the
+    /// older kind, which keeps the journal's id and nothing more.
+    pub fn outcome_of_runner(&self, receipt: i64, image_sha256: &str, profile_sha256: &str, returncode: i64, timed_out: bool, account: Option<RunnerAccount>) -> Result<Option<Map<String, Value>>, RunError> {
         let _lock = self.lock()?;
         let entries = self.entries()?;
         let index = self.receipt_in_range(receipt, &entries, "an outcome")?;
@@ -421,7 +434,18 @@ impl Run {
         }
         let failed = timed_out || returncode != 0;
         let failure = if timed_out { Some("timed-out") } else if failed { Some("exit-nonzero") } else { None };
-        let fields = Self::bound_fields(&entries[index], "runner", "runner", &json!("Bash"), if failed { "failed" } else { "ran" }, failure)?;
+        let mut fields = Self::bound_fields(&entries[index], "runner", "runner", &json!("Bash"), if failed { "failed" } else { "ran" }, failure)?;
+        if let Some(RunnerAccount { tool_use_id, command_sha256: digest }) = account {
+            if !crate::run_extras::is_hex(digest, 64) {
+                return Err(error(format!("session {}: the runner's command digest is not a SHA-256", self.session)));
+            }
+            fields.insert("command_sha256".into(), json!(digest));
+            fields.insert("run_sequence".into(), json!(lines.iter().filter(|line| text_of(line, "source") == "runner" && line.contains_key("run_sequence")).count()));
+            match tool_use_id.filter(|id| valid_tool_use_id(&json!(id))) {
+                Some(id) => fields.insert("tool_use_id".into(), json!(id)),
+                None => fields.remove("tool_use_id"),
+            };
+        }
         self.add_outcome(&mut lines, fields).map(Some)
     }
 
