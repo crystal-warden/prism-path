@@ -57,8 +57,7 @@ def test_provision_writes_one_authority_key_per_threshold_step_and_names_the_thr
     assert document["threshold"] == threshold and len(document["keys"]) == threshold
     held = {path.name for path in keys.glob("authority*.pub")}
     assert held == {"authority.pub", *(f"authority{number}.pub" for number in range(2, threshold + 1))}
-    warned = "authority signatures" in capsys.readouterr().err
-    assert warned == (threshold > 1)
+    assert "authority signatures" not in capsys.readouterr().err      # the boot release carries all of them now
 
 
 def test_the_command_line_passes_the_threshold_on(tmp_path, monkeypatch):
