@@ -41,11 +41,12 @@ def test_policy_hash_matches_and_invalidates(tmp_path):
     assert cache.lookup("doc a again").hit is True                         # unversioned lookup ignores it
 
 
-def test_unversioned_entry_is_eligible_under_any_policy(tmp_path):
-    # entries learned WITHOUT a policy_hash (existing corpora) stay usable when a caller starts versioning
+def test_unversioned_entry_is_not_reused_once_a_policy_is_in_force(tmp_path):
+    # an entry that records no policy cannot show it was decided under the one now in force
     cache = make_cache(tmp_path)
     cache.learn("doc a", "contain", 0.95, key="k")                        # no policy_hash
-    assert cache.lookup("doc a again", policy_hash="p1").hit is True
+    assert cache.lookup("doc a again", policy_hash="p1").hit is False
+    assert cache.lookup("doc a again").hit is True                        # a caller that does not version
 
 
 # --- shadow-sample selection -------------------------------------------------------------

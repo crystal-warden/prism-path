@@ -544,10 +544,21 @@ in per flow, and only when **all three** hold:
    only the *stable* alert fields, not the volatile 24-hour context: a scoping choice that
    trades context-sensitivity for cache stability. Make that choice explicitly.)
 
-Operational caveats: entries never expire and the corpus grows without bound: reseed to reset
-(TTL/invalidation is future work). Before enabling, replay your real stream
-(`measure_prefilter.py` is the template) and look at both cold-start and steady-state hit
-rates; if they're low, don't ship it.
+Operational caveats: an entry is reused only while it is younger than the time to live and was
+decided under the policy in force. Otherwise the lookup is a miss, the call is made again, and the
+new verdict replaces the old one. A corpus holds at most a fixed number of entries, and the least
+recently used one is removed when it is full. The similarity bound for a hit is unchanged.
+
+| Setting | Argument | Environment | Default |
+|---|---|---|---|
+| Time to live in seconds | `ttl_seconds` | `PREFILTER_TTL_SECONDS` | 604800 (one week); `0` turns expiry off |
+| Largest corpus | `max_entries` | `PREFILTER_MAX_ENTRIES` | 10000 |
+
+Pass `policy_hash` to `lookup()` and `learn()`. A different hash always invalidates, whatever the
+time to live, and an entry that records no policy is not reused once one is in force. A corpus
+saved before entries carried a time reads as expired and is decided again. Before enabling, replay
+your real stream (`measure_prefilter.py` is the template) and look at both cold-start and
+steady-state hit rates; if they're low, don't ship it.
 
 ---
 

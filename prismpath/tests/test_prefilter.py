@@ -93,10 +93,10 @@ def test_legacy_field_names_migrate_on_load(tmp_path):
         "recommended_action": "ignore", "confidence": 0.9,
         "alert_key": "1002|host|none", "description": "old entry"}]))
     cache = make_cache(tmp_path)
-    lookup_result = cache.lookup("doc a")
-    assert lookup_result.hit is True
-    assert lookup_result.record["action"] == "ignore"
-    assert lookup_result.record["key"] == "1002|host|none"
+    _embeddings, records = cache.load()
+    assert records[0]["action"] == "ignore"
+    assert records[0]["key"] == "1002|host|none"
+    assert cache.lookup("doc a").hit is False      # no time on the entry, so it reads as expired
 
 
 def test_learn_accepts_raw_document_string(tmp_path):
