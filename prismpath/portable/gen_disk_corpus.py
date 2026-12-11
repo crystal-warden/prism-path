@@ -457,7 +457,7 @@ def random_cases(count: int, seed: int) -> List[Dict[str, Any]]:
 
 
 # ----------------------------------------------------------------- the zone evidence cases
-ZONE_PATHS = ["a.txt", "sub/b.txt", "CLAUDE.md", "docs/x.md"]
+ZONE_PATHS = ["a.txt", "sub/b.txt", "CLAUDE.md", "notes/x.md"]
 READING_OF = {"write_file": {"tool": "write_file", "command_class": "none", "git_op": "none"},
               "delete_path": {"tool": "delete_path", "command_class": "none", "git_op": "none"},
               "mutating": {"tool": "run_command", "command_class": "mutating", "git_op": "none"},
