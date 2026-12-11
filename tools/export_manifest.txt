@@ -81,6 +81,7 @@ prismpath-hotswap-rs/tests/common/dist.rs
 prismpath-hotswap-rs/tests/common/install.rs
 prismpath-hotswap-rs/tests/common/mod.rs
 prismpath-hotswap-rs/tests/explore_replay.rs
+prismpath-hotswap-rs/tests/fixtures/core_image.json
 prismpath-hotswap-rs/tests/fixtures/distribution.json
 prismpath-hotswap-rs/tests/fixtures/host_trace.json
 prismpath-hotswap-rs/tests/fixtures/hotswap.json
@@ -90,6 +91,7 @@ prismpath-hotswap-rs/tests/fixtures/stream_floor_run.json
 prismpath-hotswap-rs/tests/fixtures/stream_run.json
 prismpath-hotswap-rs/tests/parity_dump.rs
 prismpath-hotswap-rs/tests/test_cause_names.rs
+prismpath-hotswap-rs/tests/test_core_image.rs
 prismpath-hotswap-rs/tests/test_distribution_conformance.rs
 prismpath-hotswap-rs/tests/test_distribution_cross_language.rs
 prismpath-hotswap-rs/tests/test_distribution_install.rs
@@ -230,6 +232,8 @@ prismpath/__main__.py
 prismpath/agent/__init__.py
 prismpath/agent/appeared_paths.py
 prismpath/agent/classifier.py
+prismpath/portable/conformance/core_image.json
+prismpath/portable/gen_core_image_fixtures.py
 prismpath/reading/__init__.py
 prismpath/reading/argv_reading.py
 prismpath/reading/classifier.py
@@ -899,6 +903,7 @@ prismpath/tests/test_contract.py
 prismpath/tests/test_contract_corpus.py
 prismpath/tests/test_control_dirs_rename.py
 prismpath/tests/test_control_lists.py
+prismpath/tests/test_core_image_corpus.py
 prismpath/tests/test_crypto_agility.py
 prismpath/tests/test_crypto_host.py
 prismpath/tests/test_crypto_migration.py

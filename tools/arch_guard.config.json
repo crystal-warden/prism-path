@@ -516,6 +516,7 @@
       "portable/gen_connector_fixtures.py",
       "portable/gen_context_fixtures.py",
       "portable/gen_contract_fixtures.py",
+      "portable/gen_core_image_fixtures.py",
       "portable/gen_crypto_agility_fixtures.py",
       "portable/gen_crypto_migration_fixtures.py",
       "portable/gen_distribution_corpus.py",

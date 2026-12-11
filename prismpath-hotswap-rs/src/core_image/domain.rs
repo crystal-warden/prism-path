@@ -237,9 +237,10 @@ fn options_of<'a>(words: &[&'a str]) -> BTreeMap<&'a str, &'a str> {
 
 /// The finite list of values of a field from its definition, or a `DomainError` saying why there is none.
 pub fn field_values(name: &str, text: &str, domain: &ReadingDomain) -> Result<Vec<FieldValue>, DomainError> {
+    let quoted_name = python_repr_text(name);
     let words = split_words(text);
     let Some(kind) = words.first() else {
-        return domain_error(format!("field {name:?} has an empty definition"));
+        return domain_error(format!("field {quoted_name} has an empty definition"));
     };
     let options = options_of(&words);
     let mut values: Vec<FieldValue> = match *kind {
@@ -248,11 +249,11 @@ pub fn field_values(name: &str, text: &str, domain: &ReadingDomain) -> Result<Ve
             let (Some(low), Some(high)) =
                 (options.get("min").and_then(|text| python_int(text)), options.get("max").and_then(|text| python_int(text)))
             else {
-                return domain_error(format!("field {name:?} is an int without a readable min and max: {}", python_repr_text(text)));
+                return domain_error(format!("field {quoted_name} is an int without a readable min and max: {}", python_repr_text(text)));
             };
             if !(0..MAX_INT_RANGE).contains(&(high - low)) {
                 return domain_error(format!(
-                    "field {name:?} is an int with {} values, past the {MAX_INT_RANGE} the walk enumerates",
+                    "field {quoted_name} is an int with {} values, past the {MAX_INT_RANGE} the walk enumerates",
                     high - low + 1
                 ));
             }
@@ -261,10 +262,10 @@ pub fn field_values(name: &str, text: &str, domain: &ReadingDomain) -> Result<Ve
         "category" => match domain.categories.get(name) {
             Some(listed) => listed.iter().map(|value| FieldValue::Str(value.clone())).collect(),
             None => {
-                return domain_error(format!("field {name:?} is a category the classifier does not produce, so it has no finite domain"))
+                return domain_error(format!("field {quoted_name} is a category the classifier does not produce, so it has no finite domain"))
             }
         },
-        other => return domain_error(format!("field {name:?} is a {}, which has no finite domain", python_repr_text(other))),
+        other => return domain_error(format!("field {quoted_name} is a {}, which has no finite domain", python_repr_text(other))),
     };
     if options.get("absent") == Some(&"allowed") {
         values.push(FieldValue::Null);
@@ -361,11 +362,12 @@ pub fn unproduced(names: &[String], combination: &[&[FieldValue]], domain: &Read
 /// alike, so they meet every class `classes` makes of the whole range. A `DomainError` when an atom is not a
 /// comparison with integer constants.
 fn boundary_domain(name: &str, text: &str, atoms: &[&Doc]) -> Result<Vec<FieldValue>, DomainError> {
+    let quoted_name = python_repr_text(name);
     let words = split_words(text);
     let options = options_of(&words);
     let (Some(low), Some(high)) = (options.get("min").and_then(|text| python_int(text)), options.get("max").and_then(|text| python_int(text)))
     else {
-        return domain_error(format!("field {name:?} is an int without a readable min and max: {}", python_repr_text(text)));
+        return domain_error(format!("field {quoted_name} is an int without a readable min and max: {}", python_repr_text(text)));
     };
     let integer = |constant: &Doc| match constant_value(constant) {
         Some(Some(FieldValue::Int(number))) => Some(number),
@@ -380,7 +382,7 @@ fn boundary_domain(name: &str, text: &str, atoms: &[&Doc]) -> Result<Vec<FieldVa
                 items(&parts[2]).unwrap_or(&[]).iter().filter_map(integer).collect()
             }
             Some("truthy") => vec![0],
-            _ => return domain_error(format!("field {name:?} is an int with an atom the boundary walk does not read")),
+            _ => return domain_error(format!("field {quoted_name} is an int with an atom the boundary walk does not read")),
         };
         for constant in constants {
             stand_ins.extend([constant - 1, constant, constant + 1].into_iter().filter(|value| low <= *value && *value <= high));
@@ -512,7 +514,8 @@ pub fn domain_classes(docs: &[Doc], domain: &ReadingDomain, read_also: &[&str], 
     sorted_fields.sort_by(|left, right| left.0.cmp(&right.0));
     let mut domains: BTreeMap<&str, Vec<FieldValue>> = BTreeMap::new();
     for (name, definition) in sorted_fields {
-        let Doc::Str(text) = definition else { return domain_error(format!("field {name:?} has a definition that is not text")) };
+        let quoted_name = python_repr_text(name);
+        let Doc::Str(text) = definition else { return domain_error(format!("field {quoted_name} has a definition that is not text")) };
         let is_category = split_words(text).first() == Some(&"category");
         if domain.name_field.as_deref() == Some(name.as_str()) && is_category {
             let problem = docs.iter().flat_map(rules_of).any(|rule| field_of(rule, "when").is_some_and(|when| name_problem(when, domain)));
@@ -541,13 +544,15 @@ pub fn domain_classes(docs: &[Doc], domain: &ReadingDomain, read_also: &[&str], 
     let mut constant = BTreeMap::new();
     for (name, values) in &domains {
         if !read.iter().any(|read_name| read_name == name) {
-            let Some(first_value) = values.first() else { return domain_error(format!("field {name:?} has no value to give")) };
+            let quoted_name = python_repr_text(name);
+            let Some(first_value) = values.first() else { return domain_error(format!("field {quoted_name} has no value to give")) };
             constant.insert(name.to_string(), first_value.clone());
         }
     }
     let mut groups = Vec::new();
     for name in &read {
-        let Some(values) = domains.get(name.as_str()) else { return domain_error(format!("field {name:?} is not a field of the policy")) };
+        let quoted_name = python_repr_text(name);
+        let Some(values) = domains.get(name.as_str()) else { return domain_error(format!("field {quoted_name} is not a field of the policy")) };
         groups.push(if understood { classes(values, &atoms[name.as_str()]) } else { values.iter().map(|value| vec![value.clone()]).collect() });
     }
     Ok(DomainWalk { names: read, constant, groups })
