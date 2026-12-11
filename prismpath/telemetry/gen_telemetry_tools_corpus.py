@@ -206,6 +206,35 @@ packing: spiral
 ## ok
 """
 
+SPIRAL_ABSENT_FLOW = """---
+name: absent_cells
+start: decide
+packing: spiral
+field.load: fixed scale=100 unit=ratio rounding=floor min=0 max=100 absent=allowed
+---
+## decide
+-> bad: when load == None
+-> hot: when load >= 0.9
+-> ok: else
+## bad
+## hot
+## ok
+"""
+
+SPIRAL_WIDE_BOUND_FLOW = """---
+name: wide_bound
+start: decide
+packing: spiral
+---
+## decide
+-> hot: when level >= 3000000000
+-> ok: else
+## hot
+## ok
+"""
+
+SPIRAL_LONG_NAME_FLOW = SPIRAL_WIDE_BOUND_FLOW.replace("level", "f" * 300)
+
 SPIRAL_UNPACKED_FLOW = SPIRAL_FUSION_FLOW.replace("packing: spiral\n", "")
 
 SPIRAL_NO_FIELDS_FLOW = """---
@@ -234,7 +263,10 @@ def spiral_pack_cases():
              ("two_nodes", SPIRAL_TWO_NODE_FLOW, None), ("two_nodes_chosen_order", SPIRAL_TWO_NODE_FLOW, ["second", "first"]),
              ("signed_cells", SPIRAL_NEGATIVE_FLOW, None),
              ("category_refused", SPIRAL_CATEGORY_FLOW, None), ("not_declared", SPIRAL_UNPACKED_FLOW, None),
-             ("no_packable_node", SPIRAL_NO_FIELDS_FLOW, None))
+             ("no_packable_node", SPIRAL_NO_FIELDS_FLOW, None),
+             ("absent_numeric_refused", SPIRAL_ABSENT_FLOW, None),
+             ("bound_beyond_32_bits_refused", SPIRAL_WIDE_BOUND_FLOW, None),
+             ("name_over_255_bytes_refused", SPIRAL_LONG_NAME_FLOW, None))
     for name, text, nodes in bakes:
         graph = parse(text)
         case = {"name": name, "flow": text, "nodes": nodes, "lint_errors": _lint_errors(graph)}

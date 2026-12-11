@@ -109,3 +109,30 @@ def test_band_tier_matches_derived_routing():
                  in enumerate(zip(layout.band_base, layout.band_width))
                  if bs <= layout.n_of[cell] < bs + bw)]
         assert band["route"] == derived_route
+
+
+ABSENT_FLOW = """---
+name: absent_cells
+start: decide
+packing: spiral
+field.load: fixed scale=100 unit=ratio rounding=floor min=0 max=100 absent=allowed
+---
+## decide
+-> bad: when load == None
+-> hot: when load >= 0.9
+-> ok: else
+## bad
+## hot
+## ok
+"""
+
+
+@pytest.mark.parametrize("flow, reason", [
+    (ABSENT_FLOW, "no whole number representative"),
+    (FLOW.replace("300", "3000000000"), "does not fit the sidecar"),
+    (FLOW.replace("range", "r" * 300), "name length 300 does not fit the sidecar"),
+])
+def test_a_value_the_sidecar_cannot_hold_is_refused_not_raised(flow, reason):
+    with pytest.raises(ValueError, match="refusing to bake") as refusal:
+        spk.serialize_layouts(parse(flow))
+    assert reason in str(refusal.value)

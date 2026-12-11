@@ -9439,6 +9439,27 @@
     "refused": "refusing to bake: no packable nodes (no decision-relevant fields)"
    },
    {
+    "flow": "---\nname: absent_cells\nstart: decide\npacking: spiral\nfield.load: fixed scale=100 unit=ratio rounding=floor min=0 max=100 absent=allowed\n---\n## decide\n-> bad: when load == None\n-> hot: when load >= 0.9\n-> ok: else\n## bad\n## hot\n## ok\n",
+    "lint_errors": [],
+    "name": "absent_numeric_refused",
+    "nodes": null,
+    "refused": "refusing to bake: field 'load' has a cell with no whole number representative"
+   },
+   {
+    "flow": "---\nname: wide_bound\nstart: decide\npacking: spiral\n---\n## decide\n-> hot: when level >= 3000000000\n-> ok: else\n## hot\n## ok\n",
+    "lint_errors": [],
+    "name": "bound_beyond_32_bits_refused",
+    "nodes": null,
+    "refused": "refusing to bake: a cell bound 2999999999 does not fit the sidecar"
+   },
+   {
+    "flow": "---\nname: wide_bound\nstart: decide\npacking: spiral\n---\n## decide\n-> hot: when ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff >= 3000000000\n-> ok: else\n## hot\n## ok\n",
+    "lint_errors": [],
+    "name": "name_over_255_bytes_refused",
+    "nodes": null,
+    "refused": "refusing to bake: the field name length 300 does not fit the sidecar"
+   },
+   {
     "flow": "---\nname: fusion\nstart: decide\npacking: spiral\n---\n## decide\n-> ok: else\n-> alarm: when range < 200 and level >= 300\n-> warn: when level >= 300\n-> notice: when range < 200\n## alarm\n## warn\n## notice\n## ok\n",
     "lint_errors": [
      "spiral-baseline-not-last@decide"

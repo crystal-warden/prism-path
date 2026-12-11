@@ -48,7 +48,7 @@ fn error_kind(error: &SidecarError) -> &'static str {
 #[test]
 fn corpus_pinned() {
     let corpus = corpus();
-    assert_eq!(corpus["spiral_pack"]["bake"].as_array().unwrap().len(), 9);
+    assert_eq!(corpus["spiral_pack"]["bake"].as_array().unwrap().len(), 12);
     assert_eq!(corpus["spiral_pack"]["damaged"].as_array().unwrap().len(), 14);
 }
 
