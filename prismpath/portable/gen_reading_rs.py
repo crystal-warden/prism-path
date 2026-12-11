@@ -26,7 +26,7 @@ REPO = HERE.parent.parent
 sys.path.insert(0, str(REPO))
 
 from prismpath.agent import claude_code  # noqa: E402
-from prismpath.reading import argv_reading, classifier, mcp_map  # noqa: E402
+from prismpath.reading import argv_reading, classifier, controls, mcp_map  # noqa: E402
 
 RUST_OUT = REPO / "prismpath-rs" / "src" / "reading" / "tables.rs"
 
@@ -135,6 +135,10 @@ def build_rust() -> str:
     out += _list("DEPENDENCY_TREES", "Dependency trees a direct write may not reach into.", c.DEPENDENCY_TREES)
     out += _list("GIT_NON_MODULE_DIRS", "Directories of a git directory that are not submodule names.", c.GIT_NON_MODULE_DIRS)
     out += _list("GIT_ORDINARY_FILES", "Ordinary files of a git directory.", c.GIT_ORDINARY_FILES)
+    out += _number("WALK_LIMIT", "The entries a walk below a directory examines for a control file before it stops.", c.WALK_LIMIT)
+    out += _list("WALK_SKIP", "Directory names a walk for control files does not enter.", c.WALK_SKIP)
+    out += _list("TOOL_PLACEHOLDER_SKIP", "Tool configuration files that get no empty placeholder.", c.TOOL_PLACEHOLDER_SKIP)
+    out += _list("ROOT_CONTROL_NAMES", "Control file names the sandbox holds at the workspace root.", controls.ROOT_CONTROL_NAMES)
     out += _list("READ_ONLY", "Programs that write nothing and run nothing.", c.READ_ONLY)
     out += _list("MUTATING", "Programs that change files or run others.", c.MUTATING)
     out += _list("NETWORK", "Programs that reach the network.", c.NETWORK)

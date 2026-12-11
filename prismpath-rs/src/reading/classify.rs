@@ -319,7 +319,13 @@ fn zone_fact(raw: &str, config: &Config, facts: &mut dyn Facts) -> &'static str 
         Zones::NoneDeclared => "none",
         Zones::Asked => {
             let answer = facts.zone(raw);
-            ZONE_ANSWERS.iter().find(|known| **known == answer).copied().unwrap_or("unknown")
+            match ZONE_ANSWERS.iter().find(|known| **known == answer) {
+                Some(known) => known,
+                None => {
+                    facts.note_unknown("cc_failed");
+                    "unknown"
+                }
+            }
         }
     }
 }
@@ -353,20 +359,29 @@ fn changed_paths<'a>(reading: &Reading, args: &'a Value, argv: Option<&[&'a str]
     }
 }
 
-fn git_changing(reading: &Reading) -> bool {
+pub(super) fn git_changing(reading: &Reading) -> bool {
     let is_git = reading.tool == "git" || (reading.tool == "run_command" && reading.command_class == "git");
     is_git && matches!(reading.git_op, "local_write" | "mutating")
 }
 
 fn zone_reach(reading: &Reading, args: &Value, argv: Option<&[&str]>, config: &Config, facts: &mut dyn Facts) -> &'static str {
     if git_changing(reading) {
-        return if config.zones == Zones::NoneDeclared { "none" } else { "unknown" };
+        if config.zones == Zones::NoneDeclared {
+            return "none";
+        }
+        if config.zones == Zones::Asked {
+            facts.note_unknown("git_writes_unnamed_paths");
+        }
+        return "unknown";
     }
     let Some(raws) = changed_paths(reading, args, argv) else {
         return "none";
     };
     let queried: Vec<&str> = raws.into_iter().filter(|raw| path_ok(raw)).collect();
     if queried.is_empty() {
+        if config.zones == Zones::Asked {
+            facts.note_unknown("no_path");
+        }
         return "unknown";
     }
     let answers: Vec<&str> = queried.iter().map(|raw| zone_fact(raw, config, facts)).collect();
