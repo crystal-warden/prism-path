@@ -24,6 +24,10 @@ Checks, in the order they are reported:
                             judges it, with the witness the home pins, on a sealed run (fail)
   disk                      free space under the runs directory (warn under 1 GiB)
   hook-errors               the calls refused with cause 126 that left no receipt (warn when there are any)
+  home-generation           only when the home names a witness (`witness.url`): the home's generation and floor
+                            against the head the witness holds, asked live. A home older than the witness's or emptied
+                            fails, one the witness has not heard from warns. A home that agrees keeps the witness's
+                            answer, which is the one file doctor writes, so the hook has the newest one
 """
 from __future__ import annotations
 
@@ -407,6 +411,24 @@ def _check_runs(home: Path, now: float) -> Dict[str, Any]:
                   witnessed=witnessed)
 
 
+def _check_home_generation(home: Path) -> Optional[Dict[str, Any]]:
+    """The home's generation against the head its outside witness holds, asked live, when the home names a witness."""
+    from prismpath.agent import home_witness
+    from prismpath.ledgers import home_generation
+    standing = home_witness.check_live(home)
+    if standing is None:
+        return None
+    if standing["status"] == home_generation.NOT_REPORTED:
+        return _check("home-generation", "warn", standing["detail"], "prismpath agent init", standing=standing["status"])
+    if not standing["ok"]:
+        fix = ("prismpath agent witness-reset --reason TEXT, if this is a restored backup or a moved home, else put the "
+               "home's newer files back" if standing.get("cause") else "check the witness and the pinned key")
+        return _check("home-generation", "fail", standing["detail"], fix, standing=standing["status"],
+                      cause=standing.get("cause"))
+    return _check("home-generation", "ok", standing["detail"], standing=standing["status"],
+                  generation=standing["generation"])
+
+
 def _check_disk(home: Path) -> Dict[str, Any]:
     target = home / RUNS_DIR
     while not target.exists() and target != target.parent:
@@ -456,6 +478,9 @@ def diagnose(project: Path, budget_ms: float = BUDGET_MS, now: Optional[float] =
     if home.is_dir():
         checks += [_check_runs(home, time.time() if now is None else now), _check_disk(home),
                    _check_hook_errors(home)]
+        generation_row = _check_home_generation(home)
+        if generation_row is not None:
+            checks.append(generation_row)
     counts = {s: sum(1 for c in checks if c["status"] == s) for s in ("ok", "warn", "fail")}
     return {"config_dir": str(home), "project": str(project), "budget_ms": budget_ms, "ok": counts["fail"] == 0,
             "counts": counts, "checks": checks}
