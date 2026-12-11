@@ -39,6 +39,17 @@ needs Landlock for its Landlock legs (`PRISMPATH_REQUIRE_LANDLOCK=1` makes a mis
 bubblewrap legs where the host forbids user namespaces. The control path lists, the zone hold and the profile compiler
 are not here, so a caller passes the control paths it found.
 
+## The proxies of `agent run` (Linux only)
+
+`src/agent_mcp` is the stdio MCP proxy (`prismpath/agent/mcp_proxy.py`): it decides each client request through the
+readings of `prismpath-rs`, the core image `Policy` and the governor, and writes the receipt before it forwards.
+`src/agent_egress` is the HTTP CONNECT proxy on a unix socket (`prismpath/agent/egress.py`) with the policy gate
+(`egress_policy.py`). Both use threads, blocking IO and `libc::poll`, with no async runtime and no HTTP crate, and
+neither reaches past loopback and unix sockets in its tests. `tests/fixtures/agent_proxies.json` freezes what Python's
+proxies answer, and `tests/test_agent_proxies_cross_language.rs` runs the same scripted server and client through the
+Python proxy and `examples/agent_proxies.rs`. Both decide under a policy image and a runs directory, with no agent home
+(see DIVERGENCES.md).
+
 ## Verifying receipts the Python engine produced
 
 Release 0.1.2 signs: a deployment's instance key signs a chained root statement over each audit log,

@@ -45,6 +45,7 @@ docs/standards/taxonomies/nist_ai_rmf.json
 docs/standards/taxonomies/owasp_agentic_top10.json
 prismpath-hotswap-rs/Cargo.toml
 prismpath-hotswap-rs/README.md
+prismpath-hotswap-rs/src/agent_policy.rs
 prismpath-hotswap-rs/src/audit_log.rs
 prismpath-hotswap-rs/src/core_image/core_policy.rs
 prismpath-hotswap-rs/src/core_image/core_render.rs
@@ -100,11 +101,18 @@ prismpath-hotswap-rs/src/sandbox/mod.rs
 prismpath-hotswap-rs/src/sandbox/paths.rs
 prismpath-hotswap-rs/src/sandbox/profile.rs
 prismpath-hotswap-rs/src/sandbox/seccomp.rs
+prismpath-hotswap-rs/src/agent_egress/address.rs
+prismpath-hotswap-rs/src/agent_egress/gate.rs
+prismpath-hotswap-rs/src/agent_egress/mod.rs
+prismpath-hotswap-rs/src/agent_mcp/json.rs
+prismpath-hotswap-rs/src/agent_mcp/mod.rs
+prismpath-hotswap-rs/tests/common/agent_proxies_support.rs
 prismpath-hotswap-rs/tests/common/dist.rs
 prismpath-hotswap-rs/tests/common/install.rs
 prismpath-hotswap-rs/tests/common/mod.rs
 prismpath-hotswap-rs/tests/common/run_store_support.rs
 prismpath-hotswap-rs/tests/explore_replay.rs
+prismpath-hotswap-rs/tests/fixtures/agent_proxies.json
 prismpath-hotswap-rs/tests/fixtures/core_image.json
 prismpath-hotswap-rs/tests/fixtures/distribution.json
 prismpath-hotswap-rs/tests/fixtures/host_trace.json
@@ -119,6 +127,8 @@ prismpath-hotswap-rs/tests/fixtures/stream_floor_run.json
 prismpath-hotswap-rs/tests/fixtures/stream_run.json
 prismpath-hotswap-rs/tests/fixtures/verify_proofs.json
 prismpath-hotswap-rs/tests/parity_dump.rs
+prismpath-hotswap-rs/tests/test_agent_proxies.rs
+prismpath-hotswap-rs/tests/test_agent_proxies_cross_language.rs
 prismpath-hotswap-rs/tests/sandbox/behaviour.rs
 prismpath-hotswap-rs/tests/sandbox/corpus.rs
 prismpath-hotswap-rs/tests/test_cause_names.rs
@@ -144,6 +154,7 @@ prismpath-hotswap-rs/tests/test_run_store.rs
 prismpath-hotswap-rs/tests/test_run_store_cross_language.rs
 prismpath-hotswap-rs/tests/test_verify_proofs_cross_language.rs
 prismpath-hotswap-rs/tests/test_sandbox_cross_language.rs
+prismpath-hotswap-rs/examples/agent_proxies.rs
 prismpath-preflight/Cargo.toml
 prismpath-preflight/README.md
 prismpath-preflight/src/canary.rs
@@ -683,8 +694,10 @@ prismpath/plugins/registry.py
 prismpath/policies/p1_lockfile.json
 prismpath/policies/statutory_floor.md
 prismpath/portable/__init__.py
+prismpath/portable/agent_proxies_driver.py
 prismpath/portable/canon2.mjs
 prismpath/portable/conformance/README.md
+prismpath/portable/conformance/agent_proxies.json
 prismpath/portable/conformance/canon2.json
 prismpath/portable/conformance/capability.json
 prismpath/portable/conformance/causes.json
@@ -719,6 +732,7 @@ prismpath/portable/conformance/verify_proofs.json
 prismpath/portable/disk_answers.py
 prismpath/portable/engine_surface_fixtures.py
 prismpath/portable/flow_fixtures.py
+prismpath/portable/gen_agent_proxies_fixtures.py
 prismpath/portable/gen_canon2_fixtures.py
 prismpath/portable/gen_capability.py
 prismpath/portable/gen_causes_rs.py
@@ -1307,6 +1321,7 @@ tools/tree.py
 prismpath/tests/test_test_shards.py
 tools/gen_control_lists.py
 prismpath/tests/test_agent_hook_deadline.py
+prismpath/tests/test_agent_proxies_corpus.py
 prismpath-preflight/tests/fixtures/telemetry_tools.json
 prismpath/tests/test_reading_rs.py
 prismpath/tests/test_verify_proofs_corpus.py
