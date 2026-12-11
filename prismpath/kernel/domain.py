@@ -164,6 +164,12 @@ def _wide_atoms(when, out) -> bool:
     return False
 
 
+def _integer_constant(constant: Any) -> bool:
+    """True for a `[kind, value]` constant whose value is an integer. The absence constant `["none"]` has no value, so
+    it is not one, and the boundary walk refuses it instead of reading past its end."""
+    return isinstance(constant, list) and len(constant) == 2 and isinstance(constant[1], int)
+
+
 def _boundary_domain(name: str, text: str, atoms: List[list]) -> List[Any]:
     """The values of a wide integer field that stand for all of them: its ends and each constant an atom on it
     compares with, with its neighbours, inside the declared range. Between two of them every atom is true or
@@ -173,9 +179,9 @@ def _boundary_domain(name: str, text: str, atoms: List[list]) -> List[Any]:
     low, high = int(options["min"]), int(options["max"])
     points = {low, high}
     for atom in atoms:
-        if atom[0] == "cmp" and isinstance(atom[3], list) and isinstance(atom[3][1], int):
+        if atom[0] == "cmp" and _integer_constant(atom[3]):
             constants = [atom[3][1]]
-        elif atom[0] in ("in", "not in") and all(isinstance(const, list) and isinstance(const[1], int) for const in atom[2]):
+        elif atom[0] in ("in", "not in") and all(_integer_constant(const) for const in atom[2]):
             constants = [const[1] for const in atom[2]]
         elif atom[0] == "truthy":
             constants = [0]
@@ -362,7 +368,9 @@ def outside_domain(doc, domain: ReadingDomain) -> Optional[str]:
                     inside = (op not in ("==", "!=", "in", "not in") or not isinstance(value, int)
                               or isinstance(value, bool) or bounds[0] <= value <= bounds[1])
                 else:
-                    inside = value in bounds and type(value) is type(next(iter(bounds)))
+                    # a list or an object cannot be a member of a set, and it is no value of the domain
+                    inside = (not isinstance(value, (list, dict)) and value in bounds
+                              and type(value) is type(next(iter(bounds))))
                 if not inside:
                     return f"a rule names {name} {value!r}, which is outside the field's reading domain"
     return None

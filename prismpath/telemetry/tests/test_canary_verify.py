@@ -124,3 +124,31 @@ def test_strict_mode_refuses_an_event_without_identity(tmp_path):
     result = _run(tmp_path, raw, decoded, "--id-field", "id")
     assert result.returncode == 1 and "2 without identity" in result.stdout
 
+
+
+def test_input_the_tool_cannot_read_prints_a_reason_and_exits_one(tmp_path):
+    result = _run(tmp_path, _RAW, [{"facet_route": route} for route in _ROUTES])
+    assert result.returncode == 0
+    missing = _run(tmp_path, _RAW, [], "--decoded", str(tmp_path / "gone.ndjson"))
+    assert missing.returncode == 1 and "Traceback" not in missing.stderr
+    assert missing.stdout.startswith("cannot read ") and "gone.ndjson" in missing.stdout
+
+
+def test_an_identity_that_is_a_list_is_refused_not_raised(tmp_path):
+    raw = [{**_RAW[0], "id": ["a"]}, {**_RAW[1], "id": "b"}, {**_RAW[2], "id": "c"}]
+    decoded = [{"facet_route": route, "id": name} for route, name in zip(_ROUTES, "abc")]
+    result = _run(tmp_path, raw, decoded, "--id-field", "id")
+    assert result.returncode == 1 and "Traceback" not in result.stderr
+    assert "an event identity must be a string, a number, a boolean or null" in result.stdout
+
+
+def test_a_flow_the_codec_cannot_carry_is_refused_with_its_reason(tmp_path):
+    flow = tmp_path / "flow.md"
+    flow.write_text("---\nname: uncarried\nstart: classify\n---\n## classify\n-> unread: when temp == None\n-> ok: else\n"
+                    "## unread\n## ok\n")
+    raw = tmp_path / "raw.ndjson"
+    raw.write_text("")
+    result = subprocess.run([sys.executable, "-m", _VERIFIER_MODULE, str(flow), "--raw", str(raw), "--decoded", str(raw),
+                             "--route-node", "classify"], capture_output=True, text=True)
+    assert result.returncode == 1 and "Traceback" not in result.stderr
+    assert "cannot be carried by the codec" in result.stdout

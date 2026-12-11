@@ -42,22 +42,30 @@ from prismpath.telemetry import quantizer
 from prismpath.telemetry import wire
 
 
+class _Refused(Exception):
+    """Input the tool cannot compare, with the reason to print. The run ends with exit status 1."""
+
+
 def _read_ndjson(path: str) -> Tuple[List[dict], int]:
     events, bad = [], 0
-    with open(path, encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                ev = canon.plain_loads(line)
-            except json.JSONDecodeError:
-                bad += 1
-                continue
-            if isinstance(ev, dict):
-                events.append(ev)
-            else:
-                bad += 1
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.readlines()
+    except (OSError, UnicodeDecodeError) as error:
+        raise _Refused(f"cannot read {path!r}: {error}") from error
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            ev = canon.plain_loads(line)
+        except json.JSONDecodeError:
+            bad += 1
+            continue
+        if isinstance(ev, dict):
+            events.append(ev)
+        else:
+            bad += 1
     return events, bad
 
 
@@ -69,6 +77,12 @@ def _lookup(event: dict, dotted_path: str):
             return None
         value = value[segment]
     return value
+
+
+def _refuse_unhashable(identifiers: List[Any]) -> None:
+    """An identity the comparison cannot count: a list or an object has no identity to compare."""
+    if any(isinstance(identifier, (list, dict)) for identifier in identifiers):
+        raise _Refused("an event identity must be a string, a number, a boolean or null")
 
 
 def _compare_identities(raw_ids: List[Any], decoded_ids: List[Any]) -> dict:
@@ -91,6 +105,15 @@ def _compare_identities(raw_ids: List[Any], decoded_ids: List[Any]) -> dict:
 
 
 def main() -> int:
+    try:
+        return _run()
+    except _Refused as refusal:
+        print(refusal)
+        return 1
+
+
+def _argument_parser() -> argparse.ArgumentParser:
+    """The command line of the verifier."""
     ap = argparse.ArgumentParser(
         prog="canary-verify",
         description="Diff the routes of a canary's raw JSON leg against its decoded Facet leg.")
@@ -110,6 +133,11 @@ def main() -> int:
                     help="the decoded event field carrying the identity (default: the last segment of --id-field)")
     ap.add_argument("--json", dest="json_out", default=None, metavar="OUT.json",
                     help="also write the full comparison as JSON")
+    return ap
+
+
+def _run() -> int:
+    ap = _argument_parser()
     args = ap.parse_args()
 
     field_paths: Dict[str, str] = {}
@@ -117,8 +145,14 @@ def main() -> int:
         field, _, raw_path = m.partition("=")
         field_paths[field] = raw_path
 
-    graph = parse_file(args.flow)
-    parts = quantizer.build_partitions(graph)
+    try:
+        graph = parse_file(args.flow)
+    except (OSError, UnicodeDecodeError) as error:
+        raise _Refused(f"cannot read flow {args.flow!r}: {error}") from error
+    try:
+        parts = quantizer.build_partitions(graph)
+    except ValueError as refusal:
+        raise _Refused(f"NOT READY: policy {args.flow!r} cannot be carried by the codec: {refusal}") from refusal
     if args.route_node not in wire.decision_nodes(graph):
         ap.error(f"--route-node {args.route_node!r} is not a decision node of the flow")
     order = sorted(parts.keys())
@@ -153,6 +187,8 @@ def main() -> int:
         decoded_id_field = args.decoded_id_field or args.id_field.split(".")[-1]
         raw_ids = [_lookup(event, args.id_field) for event, route in zip(raw, expected) if route is not None]
         decoded_ids = [event.get(decoded_id_field) for event in decoded]
+        _refuse_unhashable(raw_ids)
+        _refuse_unhashable(decoded_ids)
         identity = _compare_identities(raw_ids, decoded_ids)
 
     mismatches: List[dict] = []

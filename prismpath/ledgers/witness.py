@@ -54,7 +54,7 @@ CORE_RUN_ROOT_DOMAIN = b"prismpath.core-run-root/2\x00"
 _BODY = ("format", "encoding", "statement_format", "statement_sha256", "log", "seq", "leaves", "root",
          "signer_key_id", "witness_key_id", "witness_public_key", "time_us")
 RUN = "run"                        # the one optional member: the governed run a core run root belongs to
-_RUN_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_RUN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 # Statuses a reader reports. A missing witness is never a failure unless the reader asks for one.
 WITNESSED = "witnessed"          # the last statement carries a cosignature under a pinned witness key
@@ -79,7 +79,7 @@ def witness_path_for(statements_path: str) -> str:
 
 def valid_run_name(name) -> bool:
     """A run name a cosignature can carry: the run's directory name (`run_store.run_dir_name`)."""
-    return isinstance(name, str) and bool(_RUN_NAME.match(name)) and name not in (".", "..")
+    return isinstance(name, str) and bool(_RUN_NAME.fullmatch(name)) and name not in (".", "..")
 
 
 def head_key(signer_key_id: str, fmt: str, log: str, run: Optional[str] = None) -> str:

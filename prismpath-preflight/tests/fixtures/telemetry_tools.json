@@ -1084,6 +1084,86 @@
      "unencodable_raw": 0
     },
     "status": 1
+   },
+   {
+    "argv": [
+     "flow.md",
+     "--raw",
+     "raw.ndjson",
+     "--decoded",
+     "decoded.ndjson",
+     "--route-node",
+     "classify"
+    ],
+    "files": {
+     "decoded.ndjson": "{\"facet_route\": \"critical\"}\n{\"facet_route\": \"warn\"}\n{\"facet_route\": \"ok\"}\n",
+     "flow.md": "---\nname: canary_guard\nstart: classify\n---\n## classify\n-> critical: when temp >= 90 and armed\n-> warn: when temp >= 50\n-> ok: else\n## critical\n## warn\n## ok\n"
+    },
+    "markdown": "cannot read 'raw.ndjson': [Errno 2] No such file or directory: 'raw.ndjson'",
+    "name": "a_raw_capture_that_is_not_there",
+    "report": null,
+    "status": 1
+   },
+   {
+    "argv": [
+     "flow.md",
+     "--raw",
+     "raw.ndjson",
+     "--decoded",
+     "decoded.ndjson",
+     "--route-node",
+     "classify"
+    ],
+    "files": {
+     "decoded.ndjson": "{\"facet_route\": \"critical\"}\n{\"facet_route\": \"warn\"}\n{\"facet_route\": \"ok\"}\n",
+     "raw.ndjson": "{\"temp\": 95, \"armed\": true, \"id\": \"a\"}\n{\"temp\": 60, \"armed\": false, \"id\": \"b\"}\n{\"temp\": 10, \"armed\": true, \"id\": \"c\"}\n"
+    },
+    "markdown": "cannot read flow 'flow.md': [Errno 2] No such file or directory: 'flow.md'",
+    "name": "a_flow_that_is_not_there",
+    "report": null,
+    "status": 1
+   },
+   {
+    "argv": [
+     "flow.md",
+     "--raw",
+     "raw.ndjson",
+     "--decoded",
+     "decoded.ndjson",
+     "--route-node",
+     "classify"
+    ],
+    "files": {
+     "decoded.ndjson": "{\"facet_route\": \"critical\"}\n{\"facet_route\": \"warn\"}\n{\"facet_route\": \"ok\"}\n",
+     "flow.md": "---\nname: uncarried\nstart: classify\n---\n## classify\n-> unread: when temp == None\n-> ok: else\n## unread\n## ok\n",
+     "raw.ndjson": "{\"temp\": 95, \"armed\": true, \"id\": \"a\"}\n{\"temp\": 60, \"armed\": false, \"id\": \"b\"}\n{\"temp\": 10, \"armed\": true, \"id\": \"c\"}\n"
+    },
+    "markdown": "NOT READY: policy 'flow.md' cannot be carried by the codec: a comparison with None tests for an absent field, and the codec does not carry absence yet",
+    "name": "a_flow_the_codec_cannot_carry",
+    "report": null,
+    "status": 1
+   },
+   {
+    "argv": [
+     "flow.md",
+     "--raw",
+     "raw.ndjson",
+     "--decoded",
+     "decoded.ndjson",
+     "--route-node",
+     "classify",
+     "--id-field",
+     "id"
+    ],
+    "files": {
+     "decoded.ndjson": "{\"facet_route\": \"critical\"}\n{\"facet_route\": \"warn\"}\n{\"facet_route\": \"ok\"}\n",
+     "flow.md": "---\nname: canary_guard\nstart: classify\n---\n## classify\n-> critical: when temp >= 90 and armed\n-> warn: when temp >= 50\n-> ok: else\n## critical\n## warn\n## ok\n",
+     "raw.ndjson": "{\"temp\": 95, \"armed\": true, \"id\": [\"a\"]}\n{\"temp\": 60, \"armed\": false, \"id\": \"b\"}\n{\"temp\": 10, \"armed\": true, \"id\": \"c\"}\n"
+    },
+    "markdown": "an event identity must be a string, a number, a boolean or null",
+    "name": "an_identity_that_is_a_list_has_none_to_compare",
+    "report": null,
+    "status": 1
    }
   ],
   "flow": "---\nname: canary_guard\nstart: classify\n---\n## classify\n-> critical: when temp >= 90 and armed\n-> warn: when temp >= 50\n-> ok: else\n## critical\n## warn\n## ok\n"
@@ -5252,6 +5332,645 @@
       }
      }
     ]
+   },
+   {
+    "name": "a_data_file_that_is_not_a_list_of_blocks_is_corrupt",
+    "steps": [
+     {
+      "block_bits": 64,
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open",
+      "state": {
+       "acked_through": null,
+       "chain": [],
+       "files": {},
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {},
+       "verify_chain": true
+      }
+     },
+     {
+      "bits": "11011001110110001110011010110000111000110100110010111010110000011100001101000110010011101001100010111001011010101100000011100000110100001100100011101000110001001110010011010100110000101110001011010010110010101110101011000000011100000011010000011001000011101000011000100011",
+      "op": "seal",
+      "state": {
+       "acked_through": null,
+       "chain": [
+        "93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887"
+       ],
+       "files": {
+        "chain.jsonl": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n",
+        "epochs/0.json": "[\"1101100111011000111001101011000011100011010011001011101011000001\",\"1100001101000110010011101001100010111001011010101100000011100000\",\"1101000011001000111010001100010011100100110101001100001011100010\",\"1101001011001010111010101100000001110000001101000001100100001110\",\"1000011000100011\"]"
+       },
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {
+        "0": [
+         "1101100111011000111001101011000011100011010011001011101011000001",
+         "1100001101000110010011101001100010111001011010101100000011100000",
+         "1101000011001000111010001100010011100100110101001100001011100010",
+         "1101001011001010111010101100000001110000001101000001100100001110",
+         "1000011000100011"
+        ]
+       },
+       "verify_chain": true
+      }
+     },
+     {
+      "bits": "011001110110001110011010110000111000110100110010111010110000011100001101000110010011101001100010111001011010101100000011100000110100001100100011101000110001001110010011010100110000101110001011010010110010101110101011000000011100000011010000011001000011101000011000100011100100011",
+      "op": "seal",
+      "state": {
+       "acked_through": null,
+       "chain": [
+        "93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887",
+        "794e7a0825eed228a473f7c22bc927f0f2027a63f6b56658cf3b1f8310a63d48"
+       ],
+       "files": {
+        "chain.jsonl": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n{\"chained_root\":\"794e7a0825eed228a473f7c22bc927f0f2027a63f6b56658cf3b1f8310a63d48\",\"data_length\":295,\"data_sha256\":\"9f282dbcd1a8414e32062b3985e7494c46131d22e4e8347ed623c3cb5598eb2e\",\"encoding\":\"canon/2\",\"epoch_id\":1,\"merkle_root\":\"930b546659f0c199687a8f3f4893d315f821fd73deb95954b9ba6f447f3c8316\"}\n",
+        "epochs/0.json": "[\"1101100111011000111001101011000011100011010011001011101011000001\",\"1100001101000110010011101001100010111001011010101100000011100000\",\"1101000011001000111010001100010011100100110101001100001011100010\",\"1101001011001010111010101100000001110000001101000001100100001110\",\"1000011000100011\"]",
+        "epochs/1.json": "[\"0110011101100011100110101100001110001101001100101110101100000111\",\"0000110100011001001110100110001011100101101010110000001110000011\",\"0100001100100011101000110001001110010011010100110000101110001011\",\"0100101100101011101010110000000111000000110100000110010000111010\",\"00011000100011100100011\"]"
+       },
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {
+        "0": [
+         "1101100111011000111001101011000011100011010011001011101011000001",
+         "1100001101000110010011101001100010111001011010101100000011100000",
+         "1101000011001000111010001100010011100100110101001100001011100010",
+         "1101001011001010111010101100000001110000001101000001100100001110",
+         "1000011000100011"
+        ],
+        "1": [
+         "0110011101100011100110101100001110001101001100101110101100000111",
+         "0000110100011001001110100110001011100101101010110000001110000011",
+         "0100001100100011101000110001001110010011010100110000101110001011",
+         "0100101100101011101010110000000111000000110100000110010000111010",
+         "00011000100011100100011"
+        ]
+       },
+       "verify_chain": true
+      }
+     },
+     {
+      "op": "write",
+      "path": "epochs/1.json",
+      "text": "{\"a\":1}"
+     },
+     {
+      "op": "write",
+      "path": "chain.jsonl",
+      "text": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n{\"chained_root\":\"794e7a0825eed228a473f7c22bc927f0f2027a63f6b56658cf3b1f8310a63d48\",\"data_length\":7,\"data_sha256\":\"015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862\",\"encoding\":\"canon/2\",\"epoch_id\":1,\"merkle_root\":\"930b546659f0c199687a8f3f4893d315f821fd73deb95954b9ba6f447f3c8316\"}\n"
+     },
+     {
+      "block_bits": 64,
+      "error": "JournalCorrupt",
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open"
+     }
+    ]
+   },
+   {
+    "name": "a_data_file_with_a_block_that_is_not_text_is_corrupt",
+    "steps": [
+     {
+      "block_bits": 64,
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open",
+      "state": {
+       "acked_through": null,
+       "chain": [],
+       "files": {},
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {},
+       "verify_chain": true
+      }
+     },
+     {
+      "bits": "11011001110110001110011010110000111000110100110010111010110000011100001101000110010011101001100010111001011010101100000011100000110100001100100011101000110001001110010011010100110000101110001011010010110010101110101011000000011100000011010000011001000011101000011000100011",
+      "op": "seal",
+      "state": {
+       "acked_through": null,
+       "chain": [
+        "93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887"
+       ],
+       "files": {
+        "chain.jsonl": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n",
+        "epochs/0.json": "[\"1101100111011000111001101011000011100011010011001011101011000001\",\"1100001101000110010011101001100010111001011010101100000011100000\",\"1101000011001000111010001100010011100100110101001100001011100010\",\"1101001011001010111010101100000001110000001101000001100100001110\",\"1000011000100011\"]"
+       },
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {
+        "0": [
+         "1101100111011000111001101011000011100011010011001011101011000001",
+         "1100001101000110010011101001100010111001011010101100000011100000",
+         "1101000011001000111010001100010011100100110101001100001011100010",
+         "1101001011001010111010101100000001110000001101000001100100001110",
+         "1000011000100011"
+        ]
+       },
+       "verify_chain": true
+      }
+     },
+     {
+      "bits": "011001110110001110011010110000111000110100110010111010110000011100001101000110010011101001100010111001011010101100000011100000110100001100100011101000110001001110010011010100110000101110001011010010110010101110101011000000011100000011010000011001000011101000011000100011100100011",
+      "op": "seal",
+      "state": {
+       "acked_through": null,
+       "chain": [
+        "93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887",
+        "794e7a0825eed228a473f7c22bc927f0f2027a63f6b56658cf3b1f8310a63d48"
+       ],
+       "files": {
+        "chain.jsonl": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n{\"chained_root\":\"794e7a0825eed228a473f7c22bc927f0f2027a63f6b56658cf3b1f8310a63d48\",\"data_length\":295,\"data_sha256\":\"9f282dbcd1a8414e32062b3985e7494c46131d22e4e8347ed623c3cb5598eb2e\",\"encoding\":\"canon/2\",\"epoch_id\":1,\"merkle_root\":\"930b546659f0c199687a8f3f4893d315f821fd73deb95954b9ba6f447f3c8316\"}\n",
+        "epochs/0.json": "[\"1101100111011000111001101011000011100011010011001011101011000001\",\"1100001101000110010011101001100010111001011010101100000011100000\",\"1101000011001000111010001100010011100100110101001100001011100010\",\"1101001011001010111010101100000001110000001101000001100100001110\",\"1000011000100011\"]",
+        "epochs/1.json": "[\"0110011101100011100110101100001110001101001100101110101100000111\",\"0000110100011001001110100110001011100101101010110000001110000011\",\"0100001100100011101000110001001110010011010100110000101110001011\",\"0100101100101011101010110000000111000000110100000110010000111010\",\"00011000100011100100011\"]"
+       },
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {
+        "0": [
+         "1101100111011000111001101011000011100011010011001011101011000001",
+         "1100001101000110010011101001100010111001011010101100000011100000",
+         "1101000011001000111010001100010011100100110101001100001011100010",
+         "1101001011001010111010101100000001110000001101000001100100001110",
+         "1000011000100011"
+        ],
+        "1": [
+         "0110011101100011100110101100001110001101001100101110101100000111",
+         "0000110100011001001110100110001011100101101010110000001110000011",
+         "0100001100100011101000110001001110010011010100110000101110001011",
+         "0100101100101011101010110000000111000000110100000110010000111010",
+         "00011000100011100100011"
+        ]
+       },
+       "verify_chain": true
+      }
+     },
+     {
+      "op": "write",
+      "path": "epochs/1.json",
+      "text": "[\"0101\",7]"
+     },
+     {
+      "op": "write",
+      "path": "chain.jsonl",
+      "text": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n{\"chained_root\":\"794e7a0825eed228a473f7c22bc927f0f2027a63f6b56658cf3b1f8310a63d48\",\"data_length\":10,\"data_sha256\":\"12ef64af70cbe477c167065ae5dff91912a88b94296d91bbcce94f757b5ec78b\",\"encoding\":\"canon/2\",\"epoch_id\":1,\"merkle_root\":\"930b546659f0c199687a8f3f4893d315f821fd73deb95954b9ba6f447f3c8316\"}\n"
+     },
+     {
+      "block_bits": 64,
+      "error": "JournalCorrupt",
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open"
+     }
+    ]
+   },
+   {
+    "name": "a_data_file_that_is_not_canon_2_is_corrupt",
+    "steps": [
+     {
+      "block_bits": 64,
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open",
+      "state": {
+       "acked_through": null,
+       "chain": [],
+       "files": {},
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {},
+       "verify_chain": true
+      }
+     },
+     {
+      "bits": "11011001110110001110011010110000111000110100110010111010110000011100001101000110010011101001100010111001011010101100000011100000110100001100100011101000110001001110010011010100110000101110001011010010110010101110101011000000011100000011010000011001000011101000011000100011",
+      "op": "seal",
+      "state": {
+       "acked_through": null,
+       "chain": [
+        "93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887"
+       ],
+       "files": {
+        "chain.jsonl": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n",
+        "epochs/0.json": "[\"1101100111011000111001101011000011100011010011001011101011000001\",\"1100001101000110010011101001100010111001011010101100000011100000\",\"1101000011001000111010001100010011100100110101001100001011100010\",\"1101001011001010111010101100000001110000001101000001100100001110\",\"1000011000100011\"]"
+       },
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {
+        "0": [
+         "1101100111011000111001101011000011100011010011001011101011000001",
+         "1100001101000110010011101001100010111001011010101100000011100000",
+         "1101000011001000111010001100010011100100110101001100001011100010",
+         "1101001011001010111010101100000001110000001101000001100100001110",
+         "1000011000100011"
+        ]
+       },
+       "verify_chain": true
+      }
+     },
+     {
+      "bits": "011001110110001110011010110000111000110100110010111010110000011100001101000110010011101001100010111001011010101100000011100000110100001100100011101000110001001110010011010100110000101110001011010010110010101110101011000000011100000011010000011001000011101000011000100011100100011",
+      "op": "seal",
+      "state": {
+       "acked_through": null,
+       "chain": [
+        "93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887",
+        "794e7a0825eed228a473f7c22bc927f0f2027a63f6b56658cf3b1f8310a63d48"
+       ],
+       "files": {
+        "chain.jsonl": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n{\"chained_root\":\"794e7a0825eed228a473f7c22bc927f0f2027a63f6b56658cf3b1f8310a63d48\",\"data_length\":295,\"data_sha256\":\"9f282dbcd1a8414e32062b3985e7494c46131d22e4e8347ed623c3cb5598eb2e\",\"encoding\":\"canon/2\",\"epoch_id\":1,\"merkle_root\":\"930b546659f0c199687a8f3f4893d315f821fd73deb95954b9ba6f447f3c8316\"}\n",
+        "epochs/0.json": "[\"1101100111011000111001101011000011100011010011001011101011000001\",\"1100001101000110010011101001100010111001011010101100000011100000\",\"1101000011001000111010001100010011100100110101001100001011100010\",\"1101001011001010111010101100000001110000001101000001100100001110\",\"1000011000100011\"]",
+        "epochs/1.json": "[\"0110011101100011100110101100001110001101001100101110101100000111\",\"0000110100011001001110100110001011100101101010110000001110000011\",\"0100001100100011101000110001001110010011010100110000101110001011\",\"0100101100101011101010110000000111000000110100000110010000111010\",\"00011000100011100100011\"]"
+       },
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {
+        "0": [
+         "1101100111011000111001101011000011100011010011001011101011000001",
+         "1100001101000110010011101001100010111001011010101100000011100000",
+         "1101000011001000111010001100010011100100110101001100001011100010",
+         "1101001011001010111010101100000001110000001101000001100100001110",
+         "1000011000100011"
+        ],
+        "1": [
+         "0110011101100011100110101100001110001101001100101110101100000111",
+         "0000110100011001001110100110001011100101101010110000001110000011",
+         "0100001100100011101000110001001110010011010100110000101110001011",
+         "0100101100101011101010110000000111000000110100000110010000111010",
+         "00011000100011100100011"
+        ]
+       },
+       "verify_chain": true
+      }
+     },
+     {
+      "op": "write",
+      "path": "epochs/1.json",
+      "text": "[\"0101\", \"1100\"]"
+     },
+     {
+      "op": "write",
+      "path": "chain.jsonl",
+      "text": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n{\"chained_root\":\"794e7a0825eed228a473f7c22bc927f0f2027a63f6b56658cf3b1f8310a63d48\",\"data_length\":16,\"data_sha256\":\"1dd762242923639066656a971b1f9a80ae0bd06a598cf88dac80dff867a6ced3\",\"encoding\":\"canon/2\",\"epoch_id\":1,\"merkle_root\":\"930b546659f0c199687a8f3f4893d315f821fd73deb95954b9ba6f447f3c8316\"}\n"
+     },
+     {
+      "block_bits": 64,
+      "error": "JournalCorrupt",
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open"
+     }
+    ]
+   },
+   {
+    "name": "a_file_in_the_epochs_directory_not_named_for_an_epoch_is_corrupt",
+    "steps": [
+     {
+      "block_bits": 64,
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open",
+      "state": {
+       "acked_through": null,
+       "chain": [],
+       "files": {},
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {},
+       "verify_chain": true
+      }
+     },
+     {
+      "bits": "11011001110110001110011010110000111000110100110010111010110000011100001101000110010011101001100010111001011010101100000011100000110100001100100011101000110001001110010011010100110000101110001011010010110010101110101011000000011100000011010000011001000011101000011000100011",
+      "op": "seal",
+      "state": {
+       "acked_through": null,
+       "chain": [
+        "93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887"
+       ],
+       "files": {
+        "chain.jsonl": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n",
+        "epochs/0.json": "[\"1101100111011000111001101011000011100011010011001011101011000001\",\"1100001101000110010011101001100010111001011010101100000011100000\",\"1101000011001000111010001100010011100100110101001100001011100010\",\"1101001011001010111010101100000001110000001101000001100100001110\",\"1000011000100011\"]"
+       },
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {
+        "0": [
+         "1101100111011000111001101011000011100011010011001011101011000001",
+         "1100001101000110010011101001100010111001011010101100000011100000",
+         "1101000011001000111010001100010011100100110101001100001011100010",
+         "1101001011001010111010101100000001110000001101000001100100001110",
+         "1000011000100011"
+        ]
+       },
+       "verify_chain": true
+      }
+     },
+     {
+      "op": "write",
+      "path": "epochs/notes.json",
+      "text": "[]"
+     },
+     {
+      "block_bits": 64,
+      "error": "JournalCorrupt",
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open"
+     }
+    ]
+   },
+   {
+    "name": "an_acknowledgment_state_of_the_wrong_type_is_corrupt",
+    "steps": [
+     {
+      "block_bits": 64,
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open",
+      "state": {
+       "acked_through": null,
+       "chain": [],
+       "files": {},
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {},
+       "verify_chain": true
+      }
+     },
+     {
+      "bits": "11011001110110001110011010110000111000110100110010111010110000011100001101000110010011101001100010111001011010101100000011100000110100001100100011101000110001001110010011010100110000101110001011010010110010101110101011000000011100000011010000011001000011101000011000100011",
+      "op": "seal",
+      "state": {
+       "acked_through": null,
+       "chain": [
+        "93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887"
+       ],
+       "files": {
+        "chain.jsonl": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n",
+        "epochs/0.json": "[\"1101100111011000111001101011000011100011010011001011101011000001\",\"1100001101000110010011101001100010111001011010101100000011100000\",\"1101000011001000111010001100010011100100110101001100001011100010\",\"1101001011001010111010101100000001110000001101000001100100001110\",\"1000011000100011\"]"
+       },
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {
+        "0": [
+         "1101100111011000111001101011000011100011010011001011101011000001",
+         "1100001101000110010011101001100010111001011010101100000011100000",
+         "1101000011001000111010001100010011100100110101001100001011100010",
+         "1101001011001010111010101100000001110000001101000001100100001110",
+         "1000011000100011"
+        ]
+       },
+       "verify_chain": true
+      }
+     },
+     {
+      "op": "write",
+      "path": "acks.json",
+      "text": "{\"acked_through\":5,\"encoding\":\"canon/2\",\"last_seq\":1}"
+     },
+     {
+      "block_bits": 64,
+      "error": "JournalCorrupt",
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open"
+     }
+    ]
+   },
+   {
+    "name": "a_sequence_that_is_a_boolean_is_corrupt",
+    "steps": [
+     {
+      "block_bits": 64,
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open",
+      "state": {
+       "acked_through": null,
+       "chain": [],
+       "files": {},
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {},
+       "verify_chain": true
+      }
+     },
+     {
+      "bits": "11011001110110001110011010110000111000110100110010111010110000011100001101000110010011101001100010111001011010101100000011100000110100001100100011101000110001001110010011010100110000101110001011010010110010101110101011000000011100000011010000011001000011101000011000100011",
+      "op": "seal",
+      "state": {
+       "acked_through": null,
+       "chain": [
+        "93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887"
+       ],
+       "files": {
+        "chain.jsonl": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n",
+        "epochs/0.json": "[\"1101100111011000111001101011000011100011010011001011101011000001\",\"1100001101000110010011101001100010111001011010101100000011100000\",\"1101000011001000111010001100010011100100110101001100001011100010\",\"1101001011001010111010101100000001110000001101000001100100001110\",\"1000011000100011\"]"
+       },
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {
+        "0": [
+         "1101100111011000111001101011000011100011010011001011101011000001",
+         "1100001101000110010011101001100010111001011010101100000011100000",
+         "1101000011001000111010001100010011100100110101001100001011100010",
+         "1101001011001010111010101100000001110000001101000001100100001110",
+         "1000011000100011"
+        ]
+       },
+       "verify_chain": true
+      }
+     },
+     {
+      "op": "write",
+      "path": "acks.json",
+      "text": "{\"acked_through\":null,\"encoding\":\"canon/2\",\"last_seq\":true}"
+     },
+     {
+      "block_bits": 64,
+      "error": "JournalCorrupt",
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open"
+     }
+    ]
+   },
+   {
+    "name": "a_gap_line_with_no_epoch_is_corrupt",
+    "steps": [
+     {
+      "block_bits": 64,
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open",
+      "state": {
+       "acked_through": null,
+       "chain": [],
+       "files": {},
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {},
+       "verify_chain": true
+      }
+     },
+     {
+      "bits": "11011001110110001110011010110000111000110100110010111010110000011100001101000110010011101001100010111001011010101100000011100000110100001100100011101000110001001110010011010100110000101110001011010010110010101110101011000000011100000011010000011001000011101000011000100011",
+      "op": "seal",
+      "state": {
+       "acked_through": null,
+       "chain": [
+        "93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887"
+       ],
+       "files": {
+        "chain.jsonl": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n",
+        "epochs/0.json": "[\"1101100111011000111001101011000011100011010011001011101011000001\",\"1100001101000110010011101001100010111001011010101100000011100000\",\"1101000011001000111010001100010011100100110101001100001011100010\",\"1101001011001010111010101100000001110000001101000001100100001110\",\"1000011000100011\"]"
+       },
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {
+        "0": [
+         "1101100111011000111001101011000011100011010011001011101011000001",
+         "1100001101000110010011101001100010111001011010101100000011100000",
+         "1101000011001000111010001100010011100100110101001100001011100010",
+         "1101001011001010111010101100000001110000001101000001100100001110",
+         "1000011000100011"
+        ]
+       },
+       "verify_chain": true
+      }
+     },
+     {
+      "op": "write",
+      "path": "gaps.jsonl",
+      "text": "{\"encoding\":\"canon/2\",\"reason\":\"pressure\"}\n"
+     },
+     {
+      "block_bits": 64,
+      "error": "JournalCorrupt",
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open"
+     }
+    ]
+   },
+   {
+    "name": "a_chain_line_with_no_chained_root_is_corrupt",
+    "steps": [
+     {
+      "block_bits": 64,
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open",
+      "state": {
+       "acked_through": null,
+       "chain": [],
+       "files": {},
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {},
+       "verify_chain": true
+      }
+     },
+     {
+      "bits": "11011001110110001110011010110000111000110100110010111010110000011100001101000110010011101001100010111001011010101100000011100000110100001100100011101000110001001110010011010100110000101110001011010010110010101110101011000000011100000011010000011001000011101000011000100011",
+      "op": "seal",
+      "state": {
+       "acked_through": null,
+       "chain": [
+        "93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887"
+       ],
+       "files": {
+        "chain.jsonl": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n",
+        "epochs/0.json": "[\"1101100111011000111001101011000011100011010011001011101011000001\",\"1100001101000110010011101001100010111001011010101100000011100000\",\"1101000011001000111010001100010011100100110101001100001011100010\",\"1101001011001010111010101100000001110000001101000001100100001110\",\"1000011000100011\"]"
+       },
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {
+        "0": [
+         "1101100111011000111001101011000011100011010011001011101011000001",
+         "1100001101000110010011101001100010111001011010101100000011100000",
+         "1101000011001000111010001100010011100100110101001100001011100010",
+         "1101001011001010111010101100000001110000001101000001100100001110",
+         "1000011000100011"
+        ]
+       },
+       "verify_chain": true
+      }
+     },
+     {
+      "bits": "011001110110001110011010110000111000110100110010111010110000011100001101000110010011101001100010111001011010101100000011100000110100001100100011101000110001001110010011010100110000101110001011010010110010101110101011000000011100000011010000011001000011101000011000100011100100011",
+      "op": "seal",
+      "state": {
+       "acked_through": null,
+       "chain": [
+        "93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887",
+        "794e7a0825eed228a473f7c22bc927f0f2027a63f6b56658cf3b1f8310a63d48"
+       ],
+       "files": {
+        "chain.jsonl": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n{\"chained_root\":\"794e7a0825eed228a473f7c22bc927f0f2027a63f6b56658cf3b1f8310a63d48\",\"data_length\":295,\"data_sha256\":\"9f282dbcd1a8414e32062b3985e7494c46131d22e4e8347ed623c3cb5598eb2e\",\"encoding\":\"canon/2\",\"epoch_id\":1,\"merkle_root\":\"930b546659f0c199687a8f3f4893d315f821fd73deb95954b9ba6f447f3c8316\"}\n",
+        "epochs/0.json": "[\"1101100111011000111001101011000011100011010011001011101011000001\",\"1100001101000110010011101001100010111001011010101100000011100000\",\"1101000011001000111010001100010011100100110101001100001011100010\",\"1101001011001010111010101100000001110000001101000001100100001110\",\"1000011000100011\"]",
+        "epochs/1.json": "[\"0110011101100011100110101100001110001101001100101110101100000111\",\"0000110100011001001110100110001011100101101010110000001110000011\",\"0100001100100011101000110001001110010011010100110000101110001011\",\"0100101100101011101010110000000111000000110100000110010000111010\",\"00011000100011100100011\"]"
+       },
+       "gaps": [],
+       "last_seq": -1,
+       "recovery": [],
+       "retained": {
+        "0": [
+         "1101100111011000111001101011000011100011010011001011101011000001",
+         "1100001101000110010011101001100010111001011010101100000011100000",
+         "1101000011001000111010001100010011100100110101001100001011100010",
+         "1101001011001010111010101100000001110000001101000001100100001110",
+         "1000011000100011"
+        ],
+        "1": [
+         "0110011101100011100110101100001110001101001100101110101100000111",
+         "0000110100011001001110100110001011100101101010110000001110000011",
+         "0100001100100011101000110001001110010011010100110000101110001011",
+         "0100101100101011101010110000000111000000110100000110010000111010",
+         "00011000100011100100011"
+        ]
+       },
+       "verify_chain": true
+      }
+     },
+     {
+      "op": "write",
+      "path": "chain.jsonl",
+      "text": "{\"chained_root\":\"93a6b6ffaf1a0c7bbe560c19893465ee46041779f2c29859ef999ce70d1bf887\",\"data_length\":288,\"data_sha256\":\"ed7161562dd15e843ec26bd530e4cb780be920078218c7dbbecc5f0c55cd5c26\",\"encoding\":\"canon/2\",\"epoch_id\":0,\"merkle_root\":\"e99fe1a391412441841417bf559e5ec786f0429f661a081323a5d046817e59cc\"}\n{\"data_length\":295,\"data_sha256\":\"9f282dbcd1a8414e32062b3985e7494c46131d22e4e8347ed623c3cb5598eb2e\",\"encoding\":\"canon/2\",\"epoch_id\":1,\"merkle_root\":\"930b546659f0c199687a8f3f4893d315f821fd73deb95954b9ba6f447f3c8316\"}\n"
+     },
+     {
+      "block_bits": 64,
+      "error": "JournalCorrupt",
+      "max_bytes": null,
+      "max_data_epochs": 5,
+      "op": "open"
+     }
+    ]
    }
   ],
   "secret_hex": "736861726564"
@@ -6090,6 +6809,72 @@
      "route_mismatches": [],
      "sample": "sample.ndjson",
      "stream_bytes_per_event": 0.75
+    },
+    "status": 0
+   },
+   {
+    "argv": [
+     "flow.md",
+     "sample.ndjson",
+     "--privacy",
+     "--json",
+     "report.json"
+    ],
+    "files": {
+     "flow.md": "---\nname: absent_number\nstart: classify\nfield.load: fixed scale=100 unit=ratio rounding=floor min=0 max=100 absent=allowed\n---\n## classify\n-> unread: when load == None\n-> critical: when load >= 0.9\n-> ok: else\n## unread\n## critical\n## ok\n",
+     "sample.ndjson": "{\"load\": 95}\n{\"load\": 10}\n"
+    },
+    "markdown": "the privacy audit cannot measure field `load`: its absent cell has no bounds",
+    "name": "privacy_on_a_numeric_field_that_allows_absence_is_refused",
+    "report": null,
+    "status": 1
+   },
+   {
+    "argv": [
+     "flow.md",
+     "sample.ndjson",
+     "--json",
+     "report.json"
+    ],
+    "files": {
+     "flow.md": "---\nname: absent_number\nstart: classify\nfield.load: fixed scale=100 unit=ratio rounding=floor min=0 max=100 absent=allowed\n---\n## classify\n-> unread: when load == None\n-> critical: when load >= 0.9\n-> ok: else\n## unread\n## critical\n## ok\n",
+     "sample.ndjson": "{\"load\": 95}\n{\"load\": 10}\n"
+    },
+    "markdown": "# prismpath-preflight: flow.md x 2 events\n\n## Codebook (derived from the flow, nothing learned)\n\n| field | kind | cells | decision cells |\n|---|---|---|---|\n| `load` | numeric | 3 | [-inf..89] [90..+inf] [-inf..+inf] |\n\nWire order is sorted field names (zero header). 1 fields, 3 joint cells: every event collapses to one of 3 decision-distinct messages.\n\n## Sample scan\n\n- events read: 2\n- encoded cleanly: 2 (100.0%)\n\n## Wire cost (projected)\n\n| | bytes/event |\n|---|---|\n| raw NDJSON (your sample) | 12.000 |\n| Facet, framed (one reading per frame, as the Vector codec sends) | 1.000 |\n| Facet, continuous stream (no per event alignment) | 0.312 |\n\nProjected shrink: **12.0x** framed, 38.4x continuous. Framing (length_delimited) and transport headers are extra on both sides of the comparison.\n\n## Decision preservation (round trip on your events)\n\n2 route checks (2 events x 1 decision nodes): reconstructed representative routes **identically** to the original every time.\n\n## Route distribution\n\nfrom `classify`:\n\n- `critical`: 1 (50.0%)\n- `ok`: 1 (50.0%)\n\n## Verdict\n\n**READY.** 2 of 2 events encode, every route is preserved. Vector config: `encoding.codec = \"facet\"` + `encoding.policy = \"flow.md\"` on the sink; `decoding.codec = \"facet\"` + `framing.method = \"length_delimited\"` on the source.",
+    "name": "a_numeric_field_that_allows_absence_without_privacy",
+    "report": {
+     "bad_json": 0,
+     "codebook": {
+      "load": {
+       "cells": 3,
+       "desc": "[-inf..89] [90..+inf] [-inf..+inf]",
+       "kind": "numeric"
+      }
+     },
+     "encoded": 2,
+     "events": 2,
+     "field_paths": {},
+     "fields_never_seen": [],
+     "flow": "flow.md",
+     "framed_bytes_per_event": 1.0,
+     "joint_cells": 3,
+     "missing_by_field": {},
+     "missing_events": 0,
+     "non_decision_keys": {},
+     "on_missing": "error",
+     "out_of_partition": {},
+     "raw_bytes_per_event": 12.0,
+     "ready": true,
+     "refused_by_field": {},
+     "route_distribution": {
+      "classify": {
+       "critical": 1,
+       "ok": 1
+      }
+     },
+     "route_mismatches": [],
+     "sample": "sample.ndjson",
+     "stream_bytes_per_event": 0.3125
     },
     "status": 0
    },
@@ -9371,6 +10156,27 @@
     "name": "no_packable_node",
     "nodes": null,
     "refused": "refusing to bake: no packable nodes (no decision-relevant fields)"
+   },
+   {
+    "flow": "---\nname: absent_cells\nstart: decide\npacking: spiral\nfield.load: fixed scale=100 unit=ratio rounding=floor min=0 max=100 absent=allowed\n---\n## decide\n-> bad: when load == None\n-> hot: when load >= 0.9\n-> ok: else\n## bad\n## hot\n## ok\n",
+    "lint_errors": [],
+    "name": "absent_numeric_refused",
+    "nodes": null,
+    "refused": "refusing to bake: field 'load' has a cell with no whole number representative"
+   },
+   {
+    "flow": "---\nname: wide_bound\nstart: decide\npacking: spiral\n---\n## decide\n-> hot: when level >= 3000000000\n-> ok: else\n## hot\n## ok\n",
+    "lint_errors": [],
+    "name": "bound_beyond_32_bits_refused",
+    "nodes": null,
+    "refused": "refusing to bake: a cell bound 2999999999 does not fit the sidecar"
+   },
+   {
+    "flow": "---\nname: wide_bound\nstart: decide\npacking: spiral\n---\n## decide\n-> hot: when ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff >= 3000000000\n-> ok: else\n## hot\n## ok\n",
+    "lint_errors": [],
+    "name": "name_over_255_bytes_refused",
+    "nodes": null,
+    "refused": "refusing to bake: the field name length 300 does not fit the sidecar"
    },
    {
     "flow": "---\nname: fusion\nstart: decide\npacking: spiral\n---\n## decide\n-> ok: else\n-> alarm: when range < 200 and level >= 300\n-> warn: when level >= 300\n-> notice: when range < 200\n## alarm\n## warn\n## notice\n## ok\n",

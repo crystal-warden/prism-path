@@ -81,7 +81,7 @@ fn write_files(case: &Value, directory: &std::path::Path) {
 
 #[test]
 fn corpus_pinned() {
-    assert_eq!(corpus()["canary"]["cases"].as_array().unwrap().len(), 22);
+    assert_eq!(corpus()["canary"]["cases"].as_array().unwrap().len(), 26);
 }
 
 #[test]
@@ -101,7 +101,20 @@ fn every_comparison_writes_the_verdict_python_wrote() {
                 assert_eq!(report, case["report"], "[{name}] json report");
             }
             Err(CanaryError::Usage(_)) => assert_eq!(expected_status, 2, "[{name}] a usage error exits 2"),
-            Err(CanaryError::Failed(message)) => panic!("[{name}] failed: {message}"),
+            Err(CanaryError::Failed(message)) => {
+                // an input the tool cannot compare prints its reason and exits 1, with no report written
+                assert_eq!(expected_status, 1, "[{name}] exit status");
+                assert!(case["report"].is_null(), "[{name}] a refusal writes no report");
+                let wanted = case["markdown"].as_str().unwrap();
+                if wanted.starts_with("cannot read") {
+                    // the operating system's words and the path differ, so only what could not be read is held
+                    let what = if wanted.starts_with("cannot read flow") { "cannot read flow" } else { "cannot read" };
+                    assert!(message.starts_with(what) && (what.ends_with("flow") || !message.starts_with("cannot read flow")), "[{name}] {message}");
+                } else {
+                    // the flow is named as the command line gave it, which is a scratch path here
+                    assert_eq!(message.replace(&format!("\"{}\"", scratch.0.join("flow.md").display()), "'flow.md'"), wanted, "[{name}] reason");
+                }
+            }
         }
     }
 }

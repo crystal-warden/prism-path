@@ -322,7 +322,10 @@ def _recovery_cases(add):
               ("a_receipt_of_another_session", '"case":"s13"', '"case":"zz"'),
               ("a_reading_that_is_not_the_receipts", '"reading":"', '"reading":"00'),
               ("a_line_of_another_format", "prismpath.journal-line/1", "prismpath.journal-line/" + "2"),   # not a format, a damage
-              ("a_line_with_a_member_it_may_not_have", '"i":1,', '"i":1,"surprise":1,')]
+              ("a_line_with_a_member_it_may_not_have", '"i":1,', '"i":1,"surprise":1,'),
+              ("a_line_whose_index_is_true", '"i":1,', '"i":true,'),
+              ("a_line_whose_receipt_index_is_true", '"idx":1,', '"idx":true,'),
+              ("a_line_whose_receipt_reading_is_true", '"reading":1,', '"reading":true,')]
     for number, (label, old, new) in enumerate(damage):
         session = f"s{12 + number * 10}"
         add(f"damage_{label}", session, [
@@ -452,7 +455,7 @@ def _seal_cases(add, sandboxed, profile_sha):
 
 def dir_name_cases():
     from prismpath.ledgers import run_store
-    names = ["s1", "a.b-c_d", ".", "..", ".hidden", "-lead", "a/b", "a b", "x" * 128, "x" * 129, "end\n", "end\n\n", "\n", "é", "x-0"]
+    names = ["s1", "a.b-c_d", ".", "..", ".hidden", "-lead", "a/b", "a b", "x" * 128, "x" * 129, "end\n", "end\n\n", "\n", "é", "x-0", "s1\n", "a.b-c_d\n"]
     return [{"session": name, "name": run_store.run_dir_name(name)} for name in names]
 
 

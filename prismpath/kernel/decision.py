@@ -118,8 +118,9 @@ class Policy:
             reading = None
         outside = domains.reading_outside_domain(self.doc["fields"], reading, self.domain)
         if outside is not None:
-            return Decision("refuse", "policy:out-of-domain", causes.code("policy:out-of-domain"),
-                            {"verdict": "refuse", "cause": "policy:out-of-domain", "detail": outside})
+            code = causes.code("policy:out-of-domain")
+            return Decision("refuse", "policy:out-of-domain", code,
+                            {"verdict": "refuse", "cause": "policy:out-of-domain", "code": code, "detail": outside})
         verdict = self.verdict(raw)
         if verdict.get("verdict") == "route":
             kind, cause, code = target_decision(verdict["target"])

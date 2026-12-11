@@ -1208,6 +1208,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_reach ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -1411,6 +1412,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -2200,6 +2202,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives path_scope ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -2465,6 +2468,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -2630,6 +2634,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives session_protected_changes ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -2674,6 +2679,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -2873,6 +2879,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives query 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3104,6 +3111,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3178,6 +3186,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives shape True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3367,6 +3376,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3415,6 +3425,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3438,6 +3449,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3507,6 +3519,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3655,6 +3668,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3741,6 +3755,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3897,6 +3912,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives proc_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3943,6 +3959,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -4647,6 +4664,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -5086,6 +5104,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives method_class 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -5315,6 +5334,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives query 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -5381,6 +5401,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives grant True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -5998,6 +6019,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_reach 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -6043,6 +6065,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -6089,6 +6112,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_reach 'Other', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -6134,6 +6158,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_contract 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -6253,6 +6278,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -6277,6 +6303,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_contract 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -6683,6 +6710,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives content_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -7055,6 +7083,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives tool 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -7319,6 +7348,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -7368,6 +7398,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -7612,6 +7643,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives content_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -7631,6 +7663,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives body_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8017,6 +8050,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives shape 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8094,6 +8128,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8114,6 +8149,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives shape 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8222,6 +8258,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8242,6 +8279,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8480,6 +8518,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8703,6 +8742,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives tool 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8943,6 +8983,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8967,6 +9008,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -9510,6 +9552,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives session_protected_changes 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -9898,6 +9941,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives content_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -10523,6 +10567,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -10592,6 +10637,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -11269,6 +11315,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives grant 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -11549,6 +11596,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -12201,6 +12249,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -12310,6 +12359,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -12531,9 +12581,7 @@
    "domain": "agent",
    "id": 121,
    "image": "7b226669656c6473223a7b2261726d6564223a22626f6f6c222c22636f756e74223a22696e74206d696e3d31206d61783d3430222c226465707468223a22696e74206d696e3d35206d61783d37222c227365656e223a22626f6f6c222c227a6f6e655f636f6e7472616374223a2263617465676f727920616273656e743d616c6c6f776564222c227a6f6e655f6e616d65223a2263617465676f7279227d2c22666f726d6174223a22707269736d706174682e636f72652f31222c2272756c6573223a5b7b22746172676574223a22657363616c6174655f313035222c227768656e223a5b22747275746879222c22636f756e74225d7d2c7b22746172676574223a227265667573655f313136222c227768656e223a5b22616e64222c5b22747275746879222c227365656e225d2c5b22616e64222c5b22636d70222c227365656e222c223d3d222c5b22626f6f6c222c66616c73655d5d2c5b22636d70222c2261726d6564222c22213d222c5b226c697374222c5b22737472222c2261225d5d5d5d2c5b22747275746879222c226465707468225d5d7d2c7b22746172676574223a22616c6c6f77222c227768656e223a5b22636d70222c227a6f6e655f636f6e7472616374222c223d3d222c5b226e6f6e65225d5d7d5d7d",
-   "outside_domain": {
-    "crash": "TypeError"
-   },
+   "outside_domain": "a rule names armed ['str', 'a'], which is outside the field's reading domain",
    "reading_outside": [
     {
      "reading": {
@@ -12662,6 +12710,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives session_protected_changes 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -13524,6 +13573,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives tool 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -13567,6 +13617,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives tool 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -13804,6 +13855,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -14035,6 +14087,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -14788,6 +14841,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives shape 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -14884,6 +14938,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives shape 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -15041,6 +15096,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -15832,6 +15888,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -16185,6 +16242,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -16228,6 +16286,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -16292,6 +16351,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_reach True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -16449,6 +16509,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives query 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -16671,6 +16732,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives body_class ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -17276,6 +17338,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_contract 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -17425,6 +17488,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives proc_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -18180,6 +18244,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives method_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -18558,6 +18623,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives shape 'Other', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -18597,6 +18663,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -18976,6 +19043,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives git_op ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -19102,9 +19170,7 @@
    "domain": "agent",
    "id": 193,
    "image": "7b226669656c6473223a7b2261726d6564223a22626f6f6c222c22666c6167223a22626f6f6c222c227a6f6e655f686f6c64223a2263617465676f7279222c227a6f6e655f6e616d65223a2263617465676f7279222c227a6f6e655f7265616368223a2263617465676f7279227d2c22666f726d6174223a22707269736d706174682e636f72652f31222c2272756c6573223a5b7b22746172676574223a22657363616c6174655f313039222c227768656e223a5b22636d70222c227a6f6e655f7265616368222c223d3d222c5b22737472222c226e6f6e65225d5d7d2c7b22746172676574223a22657363616c6174655f313336222c227768656e223a5b22636d70222c2261726d6564222c223d3d222c5b22626f6f6c222c747275655d5d7d2c7b22746172676574223a22616c6c6f77222c227768656e223a5b226f72222c5b22636d70222c22666c6167222c223d3d222c5b22626f6f6c222c747275655d5d2c5b226f72222c5b226e6f7420696e222c227a6f6e655f686f6c64222c5b5b22737472222c226e6f6e65225d2c5b22737472222c226e6f6e65225d5d5d2c5b226e6f7420696e222c227a6f6e655f7265616368222c5b5b226c697374222c5b22737472222c2261225d5d2c5b22737472222c2270726f746563746564225d2c5b22737472222c226e6f6e65225d5d5d5d5d7d2c7b22746172676574223a227265667573655f313438222c227768656e223a5b226e6f74222c5b226f72222c5b22696e222c227a6f6e655f6e616d65222c5b5b22737472222c22776f726b7370616365225d2c5b22737472222c22616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161225d2c5b22737472222c22616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161225d5d5d2c5b226e6f7420696e222c227a6f6e655f7265616368222c5b5b22737472222c226e6f6e65225d2c5b22737472222c226e6f6e65225d2c5b22737472222c2270726f746563746564225d5d5d2c5b22636d70222c227a6f6e655f7265616368222c22213d222c5b22737472222c22756e6b6e6f776e225d5d5d5d7d2c7b22746172676574223a22657363616c6174655f313639222c227768656e223a5b22636d70222c227a6f6e655f686f6c64222c22213d222c5b22737472222c226c696e6b6564225d5d7d5d7d",
-   "outside_domain": {
-    "crash": "TypeError"
-   },
+   "outside_domain": "a rule names zone_reach ['str', 'a'], which is outside the field's reading domain",
    "reading_outside": [
     {
      "reading": {
@@ -19460,6 +19526,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives query 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -19500,6 +19567,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives grant True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -19541,6 +19609,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives query True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -19944,6 +20013,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -20421,6 +20491,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives body_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -20443,6 +20514,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives grant 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -21224,6 +21296,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -22633,6 +22706,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -22678,6 +22752,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -22700,6 +22775,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -22949,6 +23025,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -23576,6 +23653,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -23599,6 +23677,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives git_op 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -23714,9 +23793,7 @@
    "domain": "agent",
    "id": 242,
    "image": "7b226669656c6473223a7b226e65745f64657374223a2263617465676f7279222c22706174685f73636f7065223a2263617465676f7279222c227365656e223a22626f6f6c222c227a6f6e655f686f6c64223a2263617465676f7279227d2c22666f726d6174223a22707269736d706174682e636f72652f31222c2272756c6573223a5b7b22746172676574223a22616c6c6f77222c227768656e223a5b22616e64222c5b22696e222c227a6f6e655f686f6c64222c5b5b226c697374222c5b22737472222c2261225d5d5d5d2c5b22696e222c226e65745f64657374222c5b5b22737472222c22616c6c6f7765645f686f7374225d2c5b22737472222c226d6f64656c5f617069225d5d5d2c5b226e6f74222c5b22636d70222c227365656e222c223d3d222c5b22626f6f6c222c747275655d5d5d5d7d2c7b22746172676574223a22657363616c6174655f313539222c227768656e223a5b226e6f7420696e222c22706174685f73636f7065222c5b5b22737472222c22756e6b6e6f776e225d2c5b22737472222c226e6f6e65225d2c5b22737472222c22776f726b7370616365225d5d5d7d2c7b22746172676574223a227265667573655f313336222c227768656e223a5b22696e222c227a6f6e655f686f6c64222c5b5b22737472222c226e6f6e65225d5d5d7d2c7b22746172676574223a22616c6c6f77222c227768656e223a5b22616c77617973225d7d5d7d",
-   "outside_domain": {
-    "crash": "TypeError"
-   },
+   "outside_domain": "a rule names zone_hold ['str', 'a'], which is outside the field's reading domain",
    "reading_outside": [
     {
      "reading": {
@@ -23903,6 +23980,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_hold ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -24593,6 +24671,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives body_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -25066,6 +25145,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -25694,6 +25774,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives query 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -25788,6 +25869,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives content_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -26208,6 +26290,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives proc_class ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -26257,6 +26340,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_reach ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -26338,9 +26422,7 @@
    "domain": "agent",
    "id": 271,
    "image": "7b226669656c6473223a7b22636f756e74223a22696e74206d696e3d31206d61783d3130222c226769745f6f70223a2263617465676f7279222c22706174685f73636f7065223a2263617465676f7279222c227a6f6e655f686f6c64223a2263617465676f7279222c227a6f6e655f7265616368223a2263617465676f7279227d2c22666f726d6174223a22707269736d706174682e636f72652f31222c2272756c6573223a5b7b22746172676574223a22657363616c6174655f313532222c227768656e223a5b226e6f74222c5b226f72222c5b22636d70222c22636f756e74222c223e222c5b226e756d222c345d5d2c5b22636d70222c226769745f6f70222c223d3d222c5b22737472222c2270757368225d5d2c5b22696e222c226769745f6f70222c5b5b22737472222c226c6f63616c5f7772697465225d2c5b22737472222c2270757368225d5d5d5d5d7d2c7b22746172676574223a22657363616c6174655f313233222c227768656e223a5b226f72222c5b22636d70222c227a6f6e655f686f6c64222c22213d222c5b22737472222c226e6f6e65225d5d2c5b22616e64222c5b22696e222c22706174685f73636f7065222c5b5b22737472222c22776f726b7370616365225d2c5b22737472222c226e6f6e65225d2c5b226c697374222c5b22737472222c2261225d5d5d5d2c5b22636d70222c227a6f6e655f7265616368222c22213d222c5b22737472222c2270726f746563746564225d5d2c5b22636d70222c227a6f6e655f7265616368222c223d3d222c5b22737472222c22756e6b6e6f776e225d5d5d2c5b226e6f74222c5b22636d70222c226769745f6f70222c223d3d222c5b22737472222c22756e6b6e6f776e225d5d5d5d7d2c7b22746172676574223a22616c6c6f77222c227768656e223a5b22696e222c22706174685f73636f7065222c5b5b22737472222c226f757473696465225d2c5b22737472222c226f757473696465225d2c5b226c697374222c5b22737472222c2261225d5d5d5d7d2c7b22746172676574223a22616c6c6f77222c227768656e223a5b22616e64222c5b22696e222c227a6f6e655f686f6c64222c5b5b22737472222c226e6f6e65225d2c5b22737472222c226e6f6e65225d2c5b22737472222c226e6f6e65225d5d5d2c5b226f72222c5b22636d70222c227a6f6e655f7265616368222c223d3d222c5b22737472222c226e6f6e65225d5d2c5b22636d70222c227a6f6e655f686f6c64222c223d3d222c5b22737472222c226e6f6e65225d5d5d2c5b22636d70222c22636f756e74222c223e222c5b226e756d222c315d5d5d7d2c7b22746172676574223a227265667573655f313639222c227768656e223a5b22636d70222c22636f756e74222c223c3d222c5b226e756d222c385d5d7d2c7b22746172676574223a22616c6c6f77222c227768656e223a5b22616c77617973225d7d5d7d",
-   "outside_domain": {
-    "crash": "TypeError"
-   },
+   "outside_domain": "a rule names path_scope ['str', 'a'], which is outside the field's reading domain",
    "reading_outside": [
     {
      "reading": {
@@ -27168,9 +27250,7 @@
    "domain": "agent",
    "id": 280,
    "image": "7b226669656c6473223a7b2270726f635f636c617373223a2263617465676f727920616273656e743d616c6c6f776564222c227365656e223a22626f6f6c222c22746f6f6c223a2263617465676f7279227d2c22666f726d6174223a22707269736d706174682e636f72652f31222c2272756c6573223a5b7b22746172676574223a227265667573655f313038222c227768656e223a5b22636d70222c22746f6f6c222c22213d222c5b22737472222c2272756e5f636f6d6d616e64225d5d7d2c7b22746172676574223a227265667573655f313034222c227768656e223a5b22636d70222c22746f6f6c222c22213d222c5b22737472222c2277726974655f66696c65225d5d7d2c7b22746172676574223a22616c6c6f77222c227768656e223a5b22616e64222c5b22696e222c2270726f635f636c617373222c5b5b22737472222c2273696e676c65225d5d5d2c5b22616e64222c5b22636d70222c227365656e222c22213d222c5b22626f6f6c222c747275655d5d2c5b22636d70222c2270726f635f636c617373222c22213d222c5b226c697374222c5b22737472222c2261225d5d5d5d2c5b22636d70222c2270726f635f636c617373222c223d3d222c5b226e6f6e65225d5d5d7d2c7b22746172676574223a22616c6c6f77222c227768656e223a5b226e6f7420696e222c2270726f635f636c617373222c5b5b22737472222c2273696e676c65225d5d5d7d2c7b22746172676574223a22616c6c6f77222c227768656e223a5b22636d70222c2270726f635f636c617373222c223d3d222c5b226e6f6e65225d5d7d2c7b22746172676574223a22616c6c6f77222c227768656e223a5b22616c77617973225d7d5d7d",
-   "outside_domain": {
-    "crash": "TypeError"
-   },
+   "outside_domain": "a rule names proc_class ['str', 'a'], which is outside the field's reading domain",
    "reading_outside": [
     {
      "reading": {
@@ -27632,6 +27712,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives query '', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -28177,9 +28258,7 @@
    "domain": "plain",
    "id": 289,
    "image": "7b226669656c6473223a7b22666c6167223a22626f6f6c222c227365656e223a22626f6f6c222c227368617065223a2263617465676f7279227d2c22666f726d6174223a22707269736d706174682e636f72652f31222c2272756c6573223a5b7b22746172676574223a22616c6c6f77222c227768656e223a5b22636d70222c227365656e222c22213d222c5b22626f6f6c222c747275655d5d7d2c7b22746172676574223a227265667573655f313534222c227768656e223a5b226f72222c5b22616e64222c5b22696e222c227368617065222c5b5b22737472222c22726f756e64225d2c5b22737472222c22726f756e64225d5d5d2c5b22636d70222c227365656e222c22213d222c5b22626f6f6c222c747275655d5d5d2c5b22616e64222c5b22747275746879222c227365656e225d2c5b22636d70222c227365656e222c22213d222c5b22626f6f6c222c66616c73655d5d2c5b22636d70222c227365656e222c223d3d222c5b22626f6f6c222c747275655d5d5d2c5b22636d70222c227365656e222c22213d222c5b226c697374222c5b22737472222c2261225d5d5d5d7d2c7b22746172676574223a22616c6c6f77222c227768656e223a5b22636d70222c22666c6167222c223d3d222c5b22626f6f6c222c747275655d5d7d2c7b22746172676574223a227265667573655f313437222c227768656e223a5b22616e64222c5b226f72222c5b22636d70222c227365656e222c223d3d222c5b22626f6f6c222c66616c73655d5d2c5b226e6f7420696e222c227368617065222c5b5b22737472222c22666c6174225d2c5b22737472222c22726f756e64225d2c5b22737472222c22666c6174225d5d5d5d2c5b22616e64222c5b22747275746879222c227365656e225d2c5b22747275746879222c227365656e225d5d5d7d2c7b22746172676574223a227265667573655f313632222c227768656e223a5b22616c77617973225d7d5d7d",
-   "outside_domain": {
-    "crash": "TypeError"
-   },
+   "outside_domain": "a rule names seen ['str', 'a'], which is outside the field's reading domain",
    "reading_outside": [
     {
      "reading": {
@@ -28395,6 +28474,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -28737,6 +28817,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives grant True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -28760,6 +28841,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives body_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -28877,6 +28959,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives content_class 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -28918,6 +29001,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives grant True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -28984,6 +29068,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives grant True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29113,6 +29198,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29154,6 +29240,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives shape ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29405,6 +29492,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29566,6 +29654,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives git_op 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29763,6 +29852,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_contract ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29880,6 +29970,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives method_class 'Other', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29939,6 +30030,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives body_class ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29961,6 +30053,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives method_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -30448,6 +30541,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives proc_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -30468,6 +30562,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives proc_class 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -30621,6 +30716,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_reach 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -30863,6 +30959,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -30884,6 +30981,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives git_op ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -31033,6 +31131,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives body_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -31378,6 +31477,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -31399,6 +31499,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -36068,7 +36169,7 @@
     71
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'level' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -37014,7 +37115,7 @@
     103
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'level' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -37054,7 +37155,7 @@
     110
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'count' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -42186,7 +42287,7 @@
     220
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'depth' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -42492,7 +42593,7 @@
     232
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'depth' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -43114,7 +43215,7 @@
     252
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'count' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -45937,7 +46038,7 @@
     290
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'count' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -52296,7 +52397,7 @@
     126
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'depth' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -57047,7 +57148,7 @@
     275
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'level' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -57521,7 +57622,7 @@
     295
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'count' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -60414,7 +60515,7 @@
     79
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'count' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -62384,7 +62485,7 @@
     127
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'count' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -65893,7 +65994,7 @@
     258
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'level' is an int with an atom the boundary walk does not read"
    }
   },
   {
@@ -67790,7 +67891,7 @@
     318
    ],
    "result": {
-    "crash": "IndexError"
+    "error": "field 'depth' is an int with an atom the boundary walk does not read"
    }
   },
   {

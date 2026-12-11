@@ -35,12 +35,11 @@ fn is_hex(text: &str, size: usize) -> bool {
     text.len() == size && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// `re.match(r"^[class]{1,max}$")` as Python runs it: `$` also matches before one final line feed, so a body
-/// that is valid followed by a single `\n` is a match. The run directory name and the tool use id both read this
-/// way in Python, and the bytes of a directory name show it.
-pub fn python_dollar_match(text: &str, first: impl Fn(char) -> bool, rest: impl Fn(char) -> bool, max: usize) -> bool {
-    let body = text.strip_suffix('\n').unwrap_or(text);
-    let mut chars = body.chars();
+/// `re.fullmatch(r"[class]{1,max}")` as Python runs it: the whole text must be the pattern, so a valid body
+/// followed by a line feed is not a match. The run directory name and the tool use id both read this way, and the
+/// bytes of a directory name show it.
+pub fn full_match(text: &str, first: impl Fn(char) -> bool, rest: impl Fn(char) -> bool, max: usize) -> bool {
+    let mut chars = text.chars();
     match chars.next() {
         Some(head) if first(head) => {}
         _ => return false,
@@ -61,7 +60,7 @@ fn tool_use_id_char(character: char) -> bool {
 
 /// Whether `value` is shaped like a Claude Code tool use id: 1 to 128 of letters, digits, `_` and `-`.
 pub fn valid_tool_use_id(value: &Value) -> bool {
-    value.as_str().is_some_and(|text| python_dollar_match(text, tool_use_id_char, tool_use_id_char, 128))
+    value.as_str().is_some_and(|text| full_match(text, tool_use_id_char, tool_use_id_char, 128))
 }
 
 fn python_int(value: &Value) -> Option<i64> {
