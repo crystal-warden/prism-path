@@ -325,7 +325,7 @@ fn printable(character: char) -> bool {
     if character.is_ascii() {
         return (' '..='~').contains(&character);
     }
-    let shown = prismpath_rs::guard::unicode::py_repr(&character.to_string());
+    let shown = prismpath_rs::unicode::py_repr(&character.to_string());
     shown.chars().count() == 3 && shown.chars().nth(1) == Some(character)
 }
 

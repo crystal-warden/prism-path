@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use sha2::{Digest, Sha256};
 
 use super::policy::{Direction, Guard, Verdict};
-use super::unicode::{is_space, py_repr};
+use crate::unicode::{is_space, py_repr};
 
 /// Exemplar phrasings per floor rule, which build the intent centroids. `PROHIBITED_INTENT_EXEMPLARS` in
 /// guard_semantic.py is the authority, and `conformance/guard.json` carries its copy for the test that holds the two equal.

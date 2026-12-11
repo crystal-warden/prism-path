@@ -268,8 +268,8 @@ def test_rust_skips_a_directory_it_cannot_read_as_python_does(rust_disk, tmp_pat
 
 
 def _pinned_unicode_version():
-    tables = REPO / "prismpath-rs" / "src" / "reading" / "unicode_tables.rs"
-    match = re.search(r'UNICODE_VERSION: &str = "([^"]+)"', tables.read_text(encoding="utf-8")) if tables.is_file() else None
+    tables = REPO / "prismpath-rs" / "src" / "unicode_tables" / "mod.rs"
+    match = re.search(r"Unicode (\d+\.\d+\.\d+)\)", tables.read_text(encoding="utf-8")) if tables.is_file() else None
     return match.group(1) if match else None
 
 

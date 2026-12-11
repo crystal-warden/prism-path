@@ -14,5 +14,3 @@ pub mod pattern;
 mod pattern_syntax;
 pub mod policy;
 pub mod semantic;
-pub mod unicode;
-mod unicode_tables;
