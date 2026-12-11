@@ -21,6 +21,8 @@ pub mod parser;
 pub mod partial;
 pub mod reach;
 pub mod reading;
+pub mod unicode;
+mod unicode_tables;
 pub mod value;
 
 #[cfg(feature = "durable")]

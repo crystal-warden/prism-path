@@ -330,10 +330,11 @@ fn sweepable_path(path: &[u8], allowed: &[Bytes]) -> bool {
 fn python_int(value: &Json) -> Result<i64, Raised> {
     match value {
         Json::Bool(flag) => Ok(i64::from(*flag)),
-        Json::Number(text) => match text.parse::<i64>() {
+        Json::Int(text) => match text.parse::<i64>() {
             Ok(number) => Ok(number),
             Err(_) => text.parse::<f64>().ok().filter(|number| number.is_finite()).map(|number| number.trunc() as i64).ok_or(Raised),
         },
+        Json::Float(number) if number.is_finite() => Ok(number.trunc() as i64),
         Json::Text(text) => text.trim().parse::<i64>().map_err(|_| Raised),
         _ => Err(Raised),
     }

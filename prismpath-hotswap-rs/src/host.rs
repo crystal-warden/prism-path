@@ -56,7 +56,7 @@
 //! same event. The intent record and the active policy record are canon/2 documents too.
 
 use crate::audit_log::AuditLog;
-use crate::pyval::py_strip;
+use crate::pyval::{is_lower_hex, py_strip};
 use crate::{check_envelope, read_ppt_header, sha256_hex, validate_image, verify_pack};
 use prismpath_rs::durable;
 use serde_json::{json, Map, Value};
@@ -346,7 +346,7 @@ pub fn image_file_name(sha256: &str) -> String {
 fn is_image_file(name: &str) -> bool {
     name.strip_prefix("active-")
         .and_then(|rest| rest.strip_suffix(".ppt"))
-        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+        .is_some_and(|hex| is_lower_hex(hex, 64))
 }
 
 /// An image file, or the temp file of one, that a finished commit removes unless the record names it.

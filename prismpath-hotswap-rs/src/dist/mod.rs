@@ -38,6 +38,7 @@ pub use floor_vocabulary::{FLOOR_ALLOWED, FLOOR_BROAD, FLOOR_RATE, FLOOR_UNABLE}
 pub use artifact_checks::{check_policy_core, check_policy_core_of_kind, check_policy_ppt, check_policy_spiral, DomainFn, DomainOf, IMAGE_SHA_MISMATCH, OUT_OF_DOMAIN};
 
 use self::envelope::Envelope;
+use crate::pyval::is_lower_hex;
 use self::verify::PepView;
 use prismpath_rs::canon2::{self, codec, Doc};
 use serde::de::{self, DeserializeOwned};
@@ -57,8 +58,7 @@ pub const REVOKED: &str = "dist:revoked";
 pub const TRUST_REPLAY: &str = "dist:trust-replay";
 pub const TOO_LARGE: &str = "dist:too-large";
 pub const INCOMPLETE: &str = "dist:incomplete";
-pub const SIG_INVALID: &str = "sig:invalid";
-pub const SIG_REVOKED_KEY: &str = "sig:revoked-key";
+pub use crate::flow_authority::{SIG_INVALID, SIG_REVOKED_KEY};
 pub const ROTATION_INVALID: &str = "dist:rotation-invalid";
 /// S5: some counting authority signatures, and fewer than the threshold.
 pub const BELOW_THRESHOLD: &str = "dist:below-threshold";
@@ -177,10 +177,6 @@ pub fn load<T: DeserializeOwned>(raw: &[u8], what: &str) -> Result<T, Refused> {
 
 // ------------------------------------------------------------------ the value forms
 
-pub fn is_hex64(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 pub fn is_stream(text: &str) -> bool {
     (1..=64).contains(&text.len())
         && text.bytes().all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'/' | b'-'))
@@ -222,7 +218,7 @@ impl Hex64 {
 impl TryFrom<String> for Hex64 {
     type Error = String;
     fn try_from(text: String) -> Result<Hex64, String> {
-        if is_hex64(&text) {
+        if is_lower_hex(&text, 64) {
             Ok(Hex64(text))
         } else {
             Err(format!("{text:?} is not 64 lower case hex digits"))

@@ -6,6 +6,7 @@
 use crate::core_image::document::{int_of, member, obj, text, unhex};
 use crate::core_image::evidence::LOG_CORE_RUN;
 use crate::merkle::merkle_root;
+use crate::pyval::is_lower_hex;
 use crate::{sha256_hex, verify_ed25519};
 use ed25519_dalek::{Signer, SigningKey};
 use prismpath_rs::canon2::{self, Doc};
@@ -32,10 +33,6 @@ fn root_signed_bytes(statement: &Doc) -> Result<Vec<u8>, String> {
     let mut out = ROOT_DOMAIN.to_vec();
     out.extend(canon2::write(&body).map_err(|error| error.to_string())?);
     Ok(out)
-}
-
-fn is_hex_of(value: &str, size: usize) -> bool {
-    value.len() == 2 * size && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 /// The run's root statement checked in full, as `core_evidence.verify_root_statement` checks it.
@@ -67,7 +64,7 @@ pub(super) fn verify_root_statement(data: &[u8], leaves: &[String], manifest_byt
         }
     }
     let (root, key_id, public_key, sig) = match (member(&statement, "root"), member(&statement, "key_id"), member(&statement, "public_key"), member(&statement, "sig")) {
-        (Some(Doc::Str(root)), Some(Doc::Str(key_id)), Some(Doc::Str(public_key)), Some(Doc::Str(sig))) if is_hex_of(key_id, 32) && is_hex_of(public_key, 32) && is_hex_of(sig, 64) => (root, key_id, public_key, sig),
+        (Some(Doc::Str(root)), Some(Doc::Str(key_id)), Some(Doc::Str(public_key)), Some(Doc::Str(sig))) if is_lower_hex(key_id, 64) && is_lower_hex(public_key, 64) && is_lower_hex(sig, 128) => (root, key_id, public_key, sig),
         _ => return Err("the root statement's root, key or signature is malformed".to_string()),
     };
     if *public_key != hex::encode(instance_raw) || *key_id != sha256_hex(instance_raw) {

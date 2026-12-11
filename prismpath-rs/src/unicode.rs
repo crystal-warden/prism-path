@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
-//! Python's Unicode behaviour for the guard: the normalization forms, `str.casefold`, the canonical
-//! combining class, and the character classes and case mappings a Python `re` pattern reads.
+//! Python's Unicode behaviour: the normalization forms, `str.casefold`, the canonical combining class, and the
+//! character classes and case mappings a Python `re` pattern reads. The guard and the classifier's name fold both
+//! stand on it, so there is one implementation of NFC and of the case fold in the crate.
 //! Rust's standard library has no normalization and a different casefold, so every answer here comes from
-//! the tables `prismpath/portable/gen_guard_tables_rs.py` takes from the Python reference.
+//! the tables `prismpath/portable/gen_unicode_rs.py` takes from the Python reference.
 
-use super::unicode_tables as tables;
+use crate::unicode_tables as tables;
 
 fn in_ranges(ranges: &[(u32, u32)], character: char) -> bool {
     let code = character as u32;
@@ -231,6 +232,13 @@ fn compose(chars: &[char]) -> String {
         result.push(character);
     }
     result.into_iter().collect()
+}
+
+/// NFC, which `unicodedata.normalize("NFC", text)` returns.
+pub fn nfc(text: &str) -> String {
+    let mut chars = decompose(text, false);
+    order_marks(&mut chars);
+    compose(&chars)
 }
 
 /// NFKC, which `unicodedata.normalize("NFKC", text)` returns.

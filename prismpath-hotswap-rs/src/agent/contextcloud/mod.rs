@@ -191,7 +191,7 @@ impl ContextCloudInformationPoint {
         let index = pure(document.get("index").and_then(Value::as_str).unwrap_or(""));
         let real_executable = String::from_utf8_lossy(&posix::realpath(settings.executable.as_bytes())).to_string();
         let contract = document.get("contracts").filter(|value| value.as_object().is_some_and(|object| !object.is_empty())).cloned();
-        let zones_sha = cache::sha256_hex(&python_text::dumps_sorted(document));
+        let zones_sha = crate::sha256_hex(python_text::dumps_sorted(document).as_bytes());
         let config = DiskConfig::new(settings.workspace.as_bytes(), &[], None, &[]);
         let requirement_why = requirement_problem(&settings.required_certainty, settings.engine_agreement);
         let confined = !settings.host_write && settings.unconfined == Some(false);
@@ -474,7 +474,7 @@ impl ContextCloudInformationPoint {
             self.because("not_indexed", None, None);
             return unknown();
         };
-        if indexed_sha != cache::sha256_bytes(content) {
+        if indexed_sha != crate::sha256_hex(content) {
             self.because("stale_file", None, None);
             return unknown();
         }

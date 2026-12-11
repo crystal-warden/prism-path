@@ -436,7 +436,7 @@ impl Run {
         let failure = if timed_out { Some("timed-out") } else if failed { Some("exit-nonzero") } else { None };
         let mut fields = Self::bound_fields(&entries[index], "runner", "runner", &json!("Bash"), if failed { "failed" } else { "ran" }, failure)?;
         if let Some(RunnerAccount { tool_use_id, command_sha256: digest }) = account {
-            if !crate::run_extras::is_hex(digest, 64) {
+            if !crate::pyval::is_lower_hex(digest, 64) {
                 return Err(error(format!("session {}: the runner's command digest is not a SHA-256", self.session)));
             }
             fields.insert("command_sha256".into(), json!(digest));

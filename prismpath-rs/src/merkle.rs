@@ -16,6 +16,11 @@ use sha2::{Digest, Sha256};
 /// The scheme name the formats that carry these roots stand for (`ledger_ots.MERKLE_SCHEME`).
 pub const MERKLE_SCHEME: &str = "rfc6962-sha256";
 
+/// The lower case hex SHA-256 of `data`, the one spelling of a digest every crate writes.
+pub fn sha256_hex(data: &[u8]) -> String {
+    hex::encode(Sha256::digest(data))
+}
+
 /// SHA-256(0x00 || leaf): the hash of a leaf's bytes.
 pub fn leaf_hash(leaf: &[u8]) -> Vec<u8> {
     let mut hasher = Sha256::new();

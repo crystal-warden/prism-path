@@ -36,14 +36,12 @@ use crate::dist::envelope::{self as env, Entry};
 use crate::dist::install::{self, AsName, InstallSet, Installed, SetKind};
 use crate::dist::pep::{HeldDoc, Release, ReleaseDoc};
 use crate::dist::trust::{read_anchor, TrustStore};
-use crate::dist::{ArtifactKind, Hex64, Refused, Stream, AUTHORITY, BAD_FORMAT, EXPIRED, FLOOR_LOST, POLICY_LAPSED, REVOKED, UNKNOWN_KEY};
+use crate::dist::{
+    ActiveFormat, ArtifactKind, CounterFormat, FloorFormat, Hex64, Refused, SettingFormat, Stream, AUTHORITY, BAD_FORMAT, EXPIRED, FLOOR_LOST, MAX_SEQ,
+    POLICY_LAPSED, REVOKED, UNKNOWN_KEY,
+};
 use crate::keys::FileKey;
 
-const COUNTER_FORMAT: &str = "prismpath.dist-counter/1";
-const FLOOR_FORMAT: &str = "prismpath.dist-floor/1";
-const SETTING_FORMAT: &str = "prismpath.dist-setting/1";
-const ACTIVE_FORMAT: &str = "prismpath.dist-active/1";
-const MAX_SEQ: i64 = canon2::EXACT_LIMIT;
 
 /// `<home>/dist`, the PEP's store.
 pub fn dist_dir(home: &Path) -> PathBuf {
@@ -201,14 +199,14 @@ pub fn read_release_in_force(home: &Path, now: i64) -> Result<Release, Refused> 
     }
     let lost = || Refused::new(FLOOR_LOST, "the PEP's anchor, setting, counter or floor cannot be read");
     let anchored = std::fs::read(dist.join("anchor.json")).ok().and_then(|raw| read_anchor(&raw).ok()).ok_or_else(lost)?;
-    let counter = read_document(&dist, "counter.json", COUNTER_FORMAT).map_err(|_| lost())?;
-    let floor = read_document(&dist, "floor.json", FLOOR_FORMAT).map_err(|_| lost())?;
-    let setting = read_document(&dist, "setting.json", SETTING_FORMAT).map_err(|_| lost())?;
+    let counter = read_document(&dist, "counter.json", CounterFormat::TEXT).map_err(|_| lost())?;
+    let floor = read_document(&dist, "floor.json", FloorFormat::TEXT).map_err(|_| lost())?;
+    let setting = read_document(&dist, "setting.json", SettingFormat::TEXT).map_err(|_| lost())?;
     let counter_ok = in_range(counter.get("counter"), 0, MAX_SEQ);
     if !counter_ok || setting.get("expiry").is_none() || floor.get("stream").and_then(Value::as_str) != Some(anchored.stream.as_str()) || !in_range(floor.get("seq"), 0, MAX_SEQ) {
         return Err(lost());
     }
-    let active = read_document(&dist, "active.json", ACTIVE_FORMAT).ok().and_then(|doc| doc.get("release").cloned());
+    let active = read_document(&dist, "active.json", ActiveFormat::TEXT).ok().and_then(|doc| doc.get("release").cloned());
     let doc = active.filter(|value| !value.is_null()).and_then(|value| serde_json::from_value::<ReleaseDoc>(value).ok());
     let release = doc.and_then(|doc| read_release(&dist, &trust, &doc).ok());
     let Some(release) = release else { return Err(Refused::new(POLICY_LAPSED, "no release is active")) };

@@ -16,7 +16,7 @@
 
 use crate::intoto_verify::pae;
 use crate::keys::Signer;
-use crate::pyval::from_hex;
+use crate::pyval::{from_hex, is_lower_hex};
 use crate::sha256_hex;
 use crate::verify_ed25519;
 use prismpath_rs::canon2;
@@ -105,11 +105,7 @@ fn read_canon2(bytes: &[u8]) -> Result<Value, String> {
 fn is_kept_name(name: &str) -> bool {
     let name = name.strip_suffix('\n').unwrap_or(name);
     let Some((stem, suffix)) = name.split_once('.') else { return false };
-    stem.len() == 64 && stem.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) && (suffix == "sealed" || suffix == "body")
-}
-
-fn is_envelope_id(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    is_lower_hex(stem, 64) && (suffix == "sealed" || suffix == "body")
 }
 
 /// The old file or the new one, never a torn one, at mode 0600 from before its first byte (`canon.atomic_write_bytes`).
@@ -259,7 +255,7 @@ impl FloorLog {
     /// answer is appended. A cut between the two leaves a kept answer no receipt names, never a receipt that names an
     /// answer that is not kept. Keeping the same answer again writes the same bytes.
     pub fn keep_answer(&self, envelope_id: &str, sealed: &[u8], body: &[u8]) -> Result<(), FloorLogError> {
-        if !is_envelope_id(envelope_id) {
+        if !is_lower_hex(envelope_id, 64) {
             return Err(invalid("an answer is kept under its envelope id, 64 lower case hex digits"));
         }
         if !self.answers_path.is_dir() {

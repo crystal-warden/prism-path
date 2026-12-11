@@ -13,7 +13,8 @@
 //! window, and the enrolled agent's name otherwise.
 
 use super::base64;
-use super::{is_class_name, is_lower_hex};
+use super::is_class_name;
+use crate::pyval::is_lower_hex;
 use p256::ecdsa::signature::{Signer, Verifier};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};

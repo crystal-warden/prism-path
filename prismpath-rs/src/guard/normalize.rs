@@ -9,7 +9,7 @@
 
 use sha2::{Digest, Sha256};
 
-use super::unicode;
+use crate::unicode;
 
 /// `NORMALIZATION_VERSION` in guard.py.
 pub const NORMALIZATION_VERSION: u32 = 1;

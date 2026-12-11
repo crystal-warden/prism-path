@@ -1,115 +1,197 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""Generate the Rust reading's Unicode tables from the running Python's `unicodedata`, so the two fold names alike.
+"""Generate the Unicode tables of the Rust crate from the Python interpreter that is the reference.
 
-    python prismpath/portable/gen_unicode_rs.py          writes prismpath-rs/src/reading/unicode_tables.rs
-    python prismpath/portable/gen_unicode_rs.py --check  exits 1 if that file is not what this Python writes now
+    python prismpath/portable/gen_unicode_rs.py          writes the files of prismpath-rs/src/unicode_tables/
+    python prismpath/portable/gen_unicode_rs.py --check  exits 1 if the file is not what this interpreter generates
 
-The classifier compares every name it meets as `unicodedata.normalize("NFC", name).casefold()`. Rust has no such
-function in its standard library, and a crate for it would be one more dependency to pin, so the tables Python uses
-are written out here: the canonical decompositions, the combining classes, the canonical compositions (every pair
-whose result NFC keeps) and the full case folding of each code point. Hangul is algorithmic and is written in
-`unicode.rs`. The tables name the Unicode version they came from. A Python with another version folds a newly assigned
-character differently, so the check compares only when the versions match.
+The guard and the classifier's name fold both read these tables, through `prismpath-rs/src/unicode.rs`. They fold text
+with Python's own Unicode behaviour: `str.casefold`, the NFD, NFKD and NFC forms, the canonical combining class, and
+the word, space and decimal classes a `re` pattern reads for `\\w`, `\\s` and `\\d`.
+Rust's standard library has none of the normalization forms and a different casefold, so the tables are taken from
+the interpreter itself and the Rust code only applies them. A different Unicode version changes a table, and the
+check above says so. Nothing in this file lists a character by hand.
 """
 from __future__ import annotations
 
+import argparse
 import sys
 import unicodedata
 from pathlib import Path
-from typing import Dict, List, Tuple
 
-HERE = Path(__file__).resolve().parent
-REPO = HERE.parent.parent
-RUST_OUT = REPO / "prismpath-rs" / "src" / "reading" / "unicode_tables.rs"
+import _sre
+from re import _casefix
+
+OUT_DIR = Path(__file__).resolve().parents[2] / "prismpath-rs" / "src" / "unicode_tables"
+LINE_WIDTH = 118
 HANGUL_FIRST, HANGUL_LAST = 0xAC00, 0xD7A3
-SURROGATES = range(0xD800, 0xE000)
+SURROGATE_FIRST, SURROGATE_LAST = 0xD800, 0xDFFF
 
 
-def _code_points() -> List[int]:
-    return [scalar_value for scalar_value in range(0x110000) if scalar_value not in SURROGATES]
-
-
-def decompositions() -> Dict[int, Tuple[int, ...]]:
-    """The one step canonical decomposition of every code point that has one (a compatibility mapping has a tag)."""
-    out: Dict[int, Tuple[int, ...]] = {}
-    for scalar_value in _code_points():
-        if HANGUL_FIRST <= scalar_value <= HANGUL_LAST:
+def _scalar_values():
+    for code in range(0x110000):
+        if SURROGATE_FIRST <= code <= SURROGATE_LAST:
             continue
-        text = unicodedata.decomposition(chr(scalar_value))
-        if text and not text.startswith("<"):
-            out[scalar_value] = tuple(int(part, 16) for part in text.split())
-    return out
+        yield code
 
 
-def combining_classes() -> Dict[int, int]:
-    return {scalar_value: unicodedata.combining(chr(scalar_value)) for scalar_value in _code_points() if unicodedata.combining(chr(scalar_value))}
+def _ranges(codes):
+    """Maximal runs of consecutive code points, as (first, last)."""
+    runs = []
+    for code in codes:
+        if runs and runs[-1][1] + 1 == code:
+            runs[-1][1] = code
+        else:
+            runs.append([code, code])
+    return runs
 
 
-def compositions(decomposed: Dict[int, Tuple[int, ...]]) -> Dict[Tuple[int, int], int]:
-    """Every pair that composes: a two part canonical decomposition whose result NFC leaves alone (this leaves out the
-    composition exclusions, the singletons and the non starter decompositions without listing them)."""
-    return {parts: scalar_value for scalar_value, parts in decomposed.items()
-            if len(parts) == 2 and unicodedata.normalize("NFC", chr(scalar_value)) == chr(scalar_value)}
+def _string_literal(text):
+    return '"' + "".join("\\u{%x}" % ord(char) for char in text) + '"'
 
 
-def foldings() -> Dict[int, Tuple[int, ...]]:
-    out: Dict[int, Tuple[int, ...]] = {}
-    for scalar_value in _code_points():
-        folded = chr(scalar_value).casefold()
-        if folded != chr(scalar_value):
-            out[scalar_value] = tuple(ord(char) for char in folded)
-    return out
+def _packed(entries):
+    """The entries as comma separated rows no wider than the line width, so a large table stays a few hundred lines."""
+    lines, current = [], "   "
+    for entry in entries:
+        piece = f" {entry},"
+        if len(current) + len(piece) > LINE_WIDTH and current.strip():
+            lines.append(current)
+            current = "   "
+        current += piece
+    if current.strip():
+        lines.append(current)
+    return "\n".join(lines)
 
 
-def _lines(name: str, doc: str, rows: List[str], row_type: str) -> List[str]:
-    out = [f"/// {doc}", f"pub static {name}: &[{row_type}] = &["]
-    for start in range(0, len(rows), 6):
-        out.append("    " + " ".join(f"{row}," for row in rows[start:start + 6]))
-    out.append("];")
-    out.append("")
-    return out
+def _table(name, doc, element_type, entries):
+    return f"/// {doc}\npub static {name}: &[{element_type}] = &[\n{_packed(entries)}\n];\n"
 
 
-def build_rust() -> str:
-    decomposed = decompositions()
-    composed = compositions(decomposed)
-    out = ["// SPDX-License-Identifier: Apache-2.0", "// Copyright 2026 Crystal Warden Supply Chain Labs LLC",
-           "//! GENERATED by prismpath/portable/gen_unicode_rs.py from Python's `unicodedata`. Do not edit.",
-           "//!",
-           "//! The tables behind `unicode::fold`, which is `unicodedata.normalize(\"NFC\", text).casefold()`.",
-           "",
-           "/// The Unicode version of the Python these tables came from.",
-           f"pub const UNICODE_VERSION: &str = \"{unicodedata.unidata_version}\";",
-           ""]
-    out += _lines("DECOMPOSITIONS", "Code point, then its one step canonical decomposition (one or two points, zero padded), sorted.",
-                  [f"(0x{scalar_value:x}, [{', '.join('0x%x' % part for part in (parts + (0, 0))[:2])}])"
-                   for scalar_value, parts in sorted(decomposed.items())], "(u32, [u32; 2])")
-    out += _lines("COMBINING_CLASSES", "Code point, then its canonical combining class, sorted. A point that is not here is 0.",
-                  [f"(0x{scalar_value:x}, {value})" for scalar_value, value in sorted(combining_classes().items())], "(u32, u8)")
-    out += _lines("COMPOSITIONS", "First point, second point, then the point they compose to, sorted by the pair.",
-                  [f"(0x{first:x}, 0x{second:x}, 0x{result:x})" for (first, second), result in sorted(composed.items())],
-                  "(u32, u32, u32)")
-    out += _lines("FOLDINGS", "Code point, then its full case folding (one to three points, zero padded), sorted. A point that is not here folds to itself.",
-                  [f"(0x{scalar_value:x}, [{', '.join('0x%x' % part for part in (parts + (0, 0, 0))[:3])}])"
-                   for scalar_value, parts in sorted(foldings().items())], "(u32, [u32; 3])")
-    return "\n".join(out)
+def _range_table(name, doc, codes):
+    return _table(name, doc, "(u32, u32)", [f"(0x{first:x}, 0x{last:x})" for first, last in _ranges(codes)])
 
 
-def main(argv: List[str]) -> int:
-    text = build_rust()
-    if "--check" in argv:
-        committed = RUST_OUT.read_text(encoding="utf-8") if RUST_OUT.exists() else ""
-        if f'"{unicodedata.unidata_version}"' not in committed:
-            print(f"the tables were made from another Unicode version than this Python's {unicodedata.unidata_version}; not compared")
-            return 0
-        if committed != text:
-            print(f"{RUST_OUT} is not what this generator writes now")
-            return 1
-        return 0
-    RUST_OUT.write_text(text, encoding="utf-8")
+def _mapping_tables(name, doc, pairs):
+    """A mapping to text, split in two: the characters that map to one character, as number pairs, and the rest, as text."""
+    single = [(key, ord(value)) for key, value in pairs if len(value) == 1]
+    multiple = [(key, value) for key, value in pairs if len(value) != 1]
+    return (_table(f"{name}_SINGLE", f"{doc} The ones that map to one character.", "(u32, u32)", [f"(0x{key:x}, 0x{value:x})" for key, value in single])
+            + "\n"
+            + _table(f"{name}_TEXT", f"{doc} The ones that map to more than one.", "(u32, &str)", [f"(0x{key:x}, {_string_literal(value)})" for key, value in multiple]))
+
+
+def _combining_classes():
+    runs = []
+    for code in _scalar_values():
+        klass = unicodedata.combining(chr(code))
+        if not klass:
+            continue
+        if runs and runs[-1][1] + 1 == code and runs[-1][2] == klass:
+            runs[-1][1] = code
+        else:
+            runs.append([code, code, klass])
+    return _table("COMBINING_CLASS", "Canonical combining class by range, for every code point whose class is not zero.", "(u32, u32, u8)",
+                  [f"(0x{first:x}, 0x{last:x}, {klass})" for first, last, klass in runs])
+
+
+def _compositions():
+    """Primary composites: the pairs whose canonical composition is one character (composition exclusions drop out
+    because the interpreter does not compose them back)."""
+    rows = []
+    for code in _scalar_values():
+        if HANGUL_FIRST <= code <= HANGUL_LAST:
+            continue
+        decomposition = unicodedata.decomposition(chr(code))
+        if not decomposition or decomposition.startswith("<"):
+            continue
+        parts = [int(part, 16) for part in decomposition.split()]
+        if len(parts) != 2:
+            continue
+        if unicodedata.normalize("NFC", chr(parts[0]) + chr(parts[1])) == chr(code):
+            rows.append((parts[0], parts[1], code))
+    rows.sort()
+    return _table("COMPOSITIONS", "Canonical composition pairs (first, second, composite), sorted for binary search.", "(u32, u32, u32)",
+                  [f"(0x{first:x}, 0x{second:x}, 0x{composite:x})" for first, second, composite in rows])
+
+
+HEADER = ("// SPDX-License-Identifier: Apache-2.0\n"
+          "// Copyright 2026 Crystal Warden Supply Chain Labs LLC\n"
+          "// GENERATED by prismpath/portable/gen_unicode_rs.py from the Python interpreter that is the reference\n"
+          f"// (Python {sys.version_info.major}.{sys.version_info.minor}, Unicode {unicodedata.unidata_version}). Do not edit by hand.\n")
+
+
+def build_files():
+    """The generated files, by name: the module that re-exports them and one file per family of tables."""
+    canonical, compatibility, casefold, lower, upper = [], [], [], [], []
+    for code in _scalar_values():
+        char = chr(code)
+        if not HANGUL_FIRST <= code <= HANGUL_LAST:
+            nfd = unicodedata.normalize("NFD", char)
+            nfkd = unicodedata.normalize("NFKD", char)
+            if nfd != char:
+                canonical.append((code, nfd))
+            if nfkd != nfd:
+                compatibility.append((code, nfkd))
+        folded = char.casefold()
+        if folded != char:
+            casefold.append((code, folded))
+        simple_lower = _sre.unicode_tolower(code)
+        if simple_lower != code:
+            lower.append((code, simple_lower))
+        full_upper = char.upper()
+        if full_upper != char and len(full_upper) == 1:
+            upper.append((code, ord(full_upper)))
+    extra_cases = sorted((key, ) + tuple(values) for key, values in _casefix._EXTRA_CASES.items())
+    extra = _table("EXTRA_CASES", "The extra case equivalences `re` adds when ignoring case: each row is a set of lowered characters that match one another.",
+                   "&[u32]", ["&[" + ", ".join(f"0x{member:x}" for member in row) + "]" for row in extra_cases])
+    lower_pairs = [(code, chr(value)) for code, value in lower]
+    upper_pairs = [(code, chr(value)) for code, value in upper]
+    files = {
+        "canonical.rs": "\n".join([
+            HEADER + "//! Full canonical (NFD) decompositions, Hangul syllables aside.\n",
+            _mapping_tables("CANONICAL_DECOMPOSITION", "Full canonical decomposition of each character it changes.", canonical)]),
+        "compatibility.rs": "\n".join([
+            HEADER + "//! Full compatibility (NFKD) decompositions, Hangul syllables aside.\n",
+            _mapping_tables("COMPATIBILITY_DECOMPOSITION", "Full compatibility decomposition of each character it changes beyond its NFD.", compatibility)]),
+        "composition.rs": "\n".join([HEADER + "//! Canonical combining classes and composition pairs.\n", _combining_classes(), _compositions()]),
+        "case.rs": "\n".join([
+            HEADER + "//! Case folding and the case mappings `re` reads when it ignores case.\n",
+            _mapping_tables("CASEFOLD", "`str.casefold` of each character it changes.", casefold),
+            _table("SIMPLE_LOWER", "The simple lower case mapping `re` uses to match a pattern ignoring case, for each character it changes.", "(u32, u32)",
+                   [f"(0x{key:x}, 0x{ord(value):x})" for key, value in lower_pairs]),
+            _table("SIMPLE_UPPER", "The single character upper case mapping of each character that has one.", "(u32, u32)",
+                   [f"(0x{key:x}, 0x{ord(value):x})" for key, value in upper_pairs]),
+            extra]),
+        "classes.rs": "\n".join([
+            HEADER + "//! The character classes a Python `re` pattern and `repr` read.\n",
+            _range_table("WORD", "Characters `\\w` matches: `str.isalnum` or an underscore.", [c for c in _scalar_values() if chr(c).isalnum() or c == 0x5f]),
+            _range_table("SPACE", "Characters `\\s` matches: `str.isspace`.", [c for c in _scalar_values() if chr(c).isspace()]),
+            _range_table("DECIMAL", "Characters `\\d` matches: `str.isdecimal`.", [c for c in _scalar_values() if chr(c).isdecimal()]),
+            _range_table("NOT_PRINTABLE", "Characters `str.isprintable` refuses, which `repr` writes as an escape.", [c for c in _scalar_values() if not chr(c).isprintable()])]),
+    }
+    files["mod.rs"] = (HEADER + "//! The Unicode tables the crate folds text with, as the Python reference reads them.\n\n"
+                       + "".join(f"mod {name[:-3]};\n" for name in sorted(files)) + "\n"
+                       + "".join(f"pub use {name[:-3]}::*;\n" for name in sorted(files)))
+    return files
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args(argv)
+    files = build_files()
+    if args.check:
+        stale = [name for name, text in files.items() if not (OUT_DIR / name).exists() or (OUT_DIR / name).read_text(encoding="utf-8") != text]
+        for name in stale:
+            print(f"{OUT_DIR / name}: not what this interpreter generates now")
+        return 1 if stale else 0
+    OUT_DIR.mkdir(exist_ok=True)
+    for name, text in files.items():
+        (OUT_DIR / name).write_text(text, encoding="utf-8")
+        print(f"wrote {OUT_DIR / name} ({len(text.splitlines())} lines)")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

@@ -287,7 +287,7 @@ impl Proxy {
             return Withheld::Answer(rpc_error(INVALID_REQUEST, "the method is not a string", Json::Null));
         };
         if DECIDED.contains(&method.as_str()) {
-            let params = message.get("params").map_or(Value::Null, Json::to_value);
+            let params = message.get("params").map_or(Value::Null, json::to_value);
             let outcome = self.governor.decide(method, &params);
             if outcome.kind == "allow" {
                 return Withheld::Forward;

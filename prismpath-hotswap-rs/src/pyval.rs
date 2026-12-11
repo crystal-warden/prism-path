@@ -20,6 +20,16 @@ pub fn from_hex(text: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// Whether `text` is exactly `length` lower case hex digits, the spelling every digest, key and signature of the formats takes.
+pub fn is_lower_hex(text: &str, length: usize) -> bool {
+    text.len() == length && text.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Whether a JSON value is a string of exactly `length` lower case hex digits.
+pub fn value_is_lower_hex(value: Option<&Value>, length: usize) -> bool {
+    value.and_then(Value::as_str).is_some_and(|text| is_lower_hex(text, length))
+}
+
 /// A JSON integer as Python's `isinstance(value, int)` sees it, except that a boolean is not one
 /// (Python's `True` is an `int`; a verifier that fails closed is the safer reading) and an integer
 /// past the `i64` range is not one either.
