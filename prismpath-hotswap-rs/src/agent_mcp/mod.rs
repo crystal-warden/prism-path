@@ -45,6 +45,8 @@ pub use json::float_repr;
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
 pub const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 pub const PARSE_ERROR: i64 = -32700;
+/// Bytes of a line before its newline. A longer line, from either side, is answered as a line that does not parse and dropped.
+pub const MAX_LINE: usize = 4 * 1024 * 1024;
 pub const INVALID_REQUEST: i64 = -32600;
 /// A server error code of JSON-RPC: PrismPath refused the request.
 pub const REFUSED: i64 = -32001;
@@ -317,6 +319,11 @@ impl Proxy {
         Withheld::Answer(rpc_error(REFUSED, &text, message.get("id").cloned().unwrap_or(Json::Null)))
     }
 
+    /// A line of more than [`MAX_LINE`] bytes came from either side and was dropped: the client is told it did not parse.
+    pub fn line_too_long(&self) {
+        self.to_client(&encode_message(&rpc_error(PARSE_ERROR, &format!("the line is longer than {MAX_LINE} bytes"), Json::Null)));
+    }
+
     /// One line from the client: decide it, and forward it, answer it or drop it.
     pub fn client_line(&self, line: &[u8]) {
         if line.iter().all(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)) {
@@ -403,6 +410,43 @@ fn send_signal(pid: u32, signal: i32) {
     }
 }
 
+/// What `read_bounded_line` found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Bounded {
+    /// Nothing more to read (or the read failed).
+    End,
+    /// A line, in the buffer, with its newline when it had one.
+    Line,
+    /// A line longer than [`MAX_LINE`], read to its end and dropped, so the buffer is empty.
+    TooLong,
+}
+
+/// The next line of `source` into `line` (which it clears first), holding at most `MAX_LINE` bytes and the newline at once:
+/// a longer line is thrown away as it arrives, in the pieces the reader's buffer gives, and the session goes on with the
+/// next one.
+pub fn read_bounded_line<R: BufRead>(source: &mut R, line: &mut Vec<u8>) -> Bounded {
+    line.clear();
+    match source.by_ref().take(MAX_LINE as u64 + 1).read_until(b'\n', line) {
+        Ok(0) | Err(_) => return Bounded::End,
+        Ok(count) if count <= MAX_LINE || line.ends_with(b"\n") => return Bounded::Line,
+        Ok(_) => {}
+    }
+    line.clear();
+    loop {
+        let (finished, used) = match source.fill_buf() {
+            Ok([]) | Err(_) => (true, 0),
+            Ok(piece) => match piece.iter().position(|byte| *byte == b'\n') {
+                Some(end) => (true, end + 1),
+                None => (false, piece.len()),
+            },
+        };
+        source.consume(used);
+        if finished {
+            return Bounded::TooLong;
+        }
+    }
+}
+
 /// Run `command` as the MCP server and relay between it and `client_in` and `client_out` until either side closes.
 /// Returns the server's exit status.
 pub fn serve(command: &[String], governor: McpGovernor, client_in: Box<dyn Read + Send>, client_out: Box<dyn Write + Send>) -> std::io::Result<i32> {
@@ -419,9 +463,12 @@ pub fn serve(command: &[String], governor: McpGovernor, client_in: Box<dyn Read 
     std::thread::spawn(move || {
         let mut source = std::io::BufReader::new(child_out);
         let mut line = Vec::new();
-        while matches!(source.read_until(b'\n', &mut line), Ok(count) if count > 0) {
-            relay_proxy.to_client(&line);
-            line.clear();
+        loop {
+            match read_bounded_line(&mut source, &mut line) {
+                Bounded::End => break,
+                Bounded::Line => relay_proxy.to_client(&line),
+                Bounded::TooLong => relay_proxy.line_too_long(),
+            }
         }
         let _ = relay_done.send("relay");
         let _ = relay_tx.send(());
@@ -430,9 +477,12 @@ pub fn serve(command: &[String], governor: McpGovernor, client_in: Box<dyn Read 
     std::thread::spawn(move || {
         let mut source = std::io::BufReader::new(client_in);
         let mut line = Vec::new();
-        while matches!(source.read_until(b'\n', &mut line), Ok(count) if count > 0) {
-            pump_proxy.client_line(&line);
-            line.clear();
+        loop {
+            match read_bounded_line(&mut source, &mut line) {
+                Bounded::End => break,
+                Bounded::Line => pump_proxy.client_line(&line),
+                Bounded::TooLong => pump_proxy.line_too_long(),
+            }
         }
         let _ = done_tx.send("pump");
     });

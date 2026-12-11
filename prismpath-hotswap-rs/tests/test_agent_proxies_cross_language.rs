@@ -249,6 +249,40 @@ fn the_mcp_proxy_under_the_review_policy_gives_the_same_transcript() {
     compare_mcp("review", None, &[2, 5]);
 }
 
+/// A ping, padded inside a string so the line holds `length` bytes before its newline.
+fn ping_of_length(ident: &str, length: usize) -> Vec<u8> {
+    let (head, tail) = (format!("{{\"jsonrpc\":\"2.0\",\"id\":\"{ident}\",\"method\":\"ping\",\"params\":{{\"p\":\""), "\"}}".to_string());
+    [head.as_bytes(), &vec![b'x'; length - head.len() - tail.len()], tail.as_bytes()].concat()
+}
+
+#[test]
+fn a_line_over_four_mebibytes_is_answered_as_one_that_does_not_parse_and_the_next_is_served_by_both() {
+    let Some((python_side, rust_side, python)) = sides() else { return };
+    let corpus = corpus();
+    let scratch = Scratch::new();
+    build_tree(&corpus, &scratch.0);
+    let image = scratch.0.join("policy.core.json");
+    std::fs::write(&image, corpus["policies"]["default"].as_str().unwrap()).unwrap();
+    let limit = 4 * 1024 * 1024;
+    let lines = vec![
+        ping_of_length("at-the-limit", limit),
+        ping_of_length("over-by-one", limit + 1),
+        ping_of_length("five-mebibytes", 5 * 1024 * 1024),
+        b"{\"jsonrpc\":\"2.0\",\"id\":\"after\",\"method\":\"tools/list\",\"params\":{}}".to_vec(),
+    ];
+    let from_python = run_mcp(&python_side, &python, &scratch.0, &lines, &image, None);
+    let from_rust = run_mcp(&rust_side, &python, &scratch.0, &lines, &image, None);
+    assert_eq!(from_rust.reactions, from_python.reactions, "the two proxies answered the long lines differently");
+    let refused = |reaction: &Vec<String>| reaction.iter().filter(|answer| answer.contains("-32700") && answer.contains("\"id\":null")).count();
+    assert_eq!((refused(&from_python.reactions[0]), refused(&from_python.reactions[1]), refused(&from_python.reactions[2])), (0, 1, 1));
+    assert!(from_python.reactions[0].iter().any(|answer| answer.contains("at-the-limit")), "the line at the limit was served");
+    assert!(from_python.reactions[3].iter().any(|answer| answer.contains("after")), "the message after the long lines was served");
+    assert_eq!(from_rust.server_log, from_python.server_log, "the server was sent different bytes");
+    assert!(from_rust.server_log.contains("at-the-limit") && from_rust.server_log.contains("after"));
+    assert!(!from_rust.server_log.contains("over-by-one") && !from_rust.server_log.contains("five-mebibytes"), "a dropped line reached the server");
+    assert_eq!((from_rust.status, from_python.status), (Some(0), Some(0)));
+}
+
 // ------------------------------------------------------------------------------------------------ the egress proxy
 
 struct Egress {
