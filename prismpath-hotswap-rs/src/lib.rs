@@ -32,6 +32,7 @@ pub mod agent_policy;
 #[cfg(unix)]
 pub mod agent;
 pub mod audit_log;
+pub mod core_evidence;
 pub mod core_image;
 pub mod deciders;
 pub mod dist;

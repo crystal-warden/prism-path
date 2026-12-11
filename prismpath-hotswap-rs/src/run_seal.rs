@@ -47,6 +47,19 @@ pub trait CoreImage {
     fn flow_of(&self, image: &[u8]) -> Option<String>;
     /// The verdict on one reading under the image.
     fn decide(&self, image: &[u8], reading: &[u8]) -> Result<Value, String>;
+    /// The sealed release or floor install statement a home that follows a stream holds for `image`, which only the
+    /// agent's image code can find, since the distribution store is read above this layer. An image code that follows
+    /// no stream holds none, so a stream home is never sealed under it and its run stays open.
+    fn sealed_release(&self, _home: &Path, _image: &[u8]) -> Option<SealedRelease> {
+        None
+    }
+}
+
+/// What attests the image of a run of a home that follows a stream: the sealed envelope, and whether it is the action
+/// floor's install statement and not a `policy.core` release.
+pub struct SealedRelease {
+    pub sealed: Vec<u8>,
+    pub install: bool,
 }
 
 fn line_of(value: &Value) -> Result<Vec<u8>, RunError> {
@@ -290,14 +303,8 @@ impl Run {
     /// statement. A run whose image no envelope there holds stays open, since nothing the anchor signed can attest it.
     /// The witness is never asked (DIVERGENCES.md).
     fn seal_stream(&self, home: &Path, entries: &[Map<String, Value>], image: &[u8], time_us: Option<i64>, decider: &str, image_api: &dyn CoreImage) -> Result<Map<String, Value>, RunError> {
-        let (sealed, install) = match crate::agent::follower::sealed_policy_core(home, image) {
-            Some(sealed) => (sealed, false),
-            None => match crate::agent::follower::sealed_floor(home, image) {
-                Some(sealed) => (sealed, true),
-                None => {
-                    return Err(error(format!("session {}: no release the home holds names this run's image, so the run stays open", self.session)));
-                }
-            },
+        let Some(SealedRelease { sealed, install }) = image_api.sealed_release(home, image) else {
+            return Err(error(format!("session {}: no release the home holds names this run's image, so the run stays open", self.session)));
         };
         let instance = FileKey::load(home.join("instance.key")).map_err(key_failure)?;
         let anchor = std::fs::read(home.join("dist").join("anchor.json"))?;
