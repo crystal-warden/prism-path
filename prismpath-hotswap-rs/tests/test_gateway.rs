@@ -574,7 +574,21 @@ fn gateway_of(case: &Value, corpus: &Value, home: &std::path::Path, upstream: St
     if let Some(names) = options["forward_headers"].as_array() {
         settings.forward_headers = names.iter().map(|name| text(name).to_string()).collect();
     }
-    let state = State { routes, grants: verifier, identity, agents: None };
+    let mut state = State { routes, grants: verifier, identity, agents: None };
+    if let Some(held) = case.get("agents") {
+        use prismpath_hotswap_rs::dist::trust::Role;
+        use prismpath_hotswap_rs::gateway::agents::Agents;
+        use prismpath_hotswap_rs::gateway::kind::{read_agent_binding, read_agent_enrollment};
+        // a home that follows a stream: the grants are verified under a store, and the agents are the release's
+        let store = TrustStore::with_keys(&[raw32(text(&corpus["grants"]["authority"]))], &Role::authority());
+        state.grants = Verifier::following(store, &prismpath_hotswap_rs::sha256_hex(&image), text(&held["stream"]), fixed_clock(now));
+        state.agents = Some(Agents::from_docs(read_agent_enrollment(&bytes(&held["enrollment"])).unwrap(), read_agent_binding(&bytes(&held["binding"])).unwrap(), fixed_clock(now)).unwrap());
+        if let Some(secrets) = held["secrets"].as_object() {
+            let secrets = secrets.iter().map(|(name, value)| (name.clone(), text(value).to_string())).collect();
+            prismpath_hotswap_rs::gateway::secret_store::write(home, &secrets).unwrap();
+        }
+        settings.fixed_clock = Some(now as f64);
+    }
     Arc::new(Gateway::new(settings, &image, Box::new(FixedState(Arc::new(state)))).expect("a gateway"))
 }
 

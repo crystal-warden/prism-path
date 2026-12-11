@@ -1212,6 +1212,42 @@ def fixed_home(home: Path) -> bytes:
     return DIST.public_raw(DIST.test_key("A"))
 
 
+def following_home(home: Path, setup: dict, image: bytes, table) -> list:
+    """Make the gateway at `home` read its state as a home that follows a stream does, without a PEP: the policy, the route
+    table, a grant verifier over a trust store, and the agent reader over the enrollment and binding come from `setup`.
+    Returns the functions that put what was changed back."""
+    from prismpath.onion import home as onion_home
+    from prismpath.gateway import secret_store
+    restores = []
+
+    def patch(owner, name, value):
+        held = getattr(owner, name)
+        setattr(owner, name, value)
+        restores.append(lambda: setattr(owner, name, held))
+
+    patch(onion_home, "clock", lambda: NOW)
+    patch(onion_home, "is_distributed", lambda home_: True)
+    policy = onion_home.policy_of("gateway", image)
+    pub = DIST.public_raw(DIST.test_key("A"))
+    stream = setup["stream"]
+    enrollment = dist_kind.read_agent_enrollment(setup["enrollment"])
+    binding = dist_kind.read_agent_binding(setup["binding"])
+
+    class Following:
+        def __init__(self, home_, setting=None):
+            self.state = dist_kind.State(policy, table, grants.Verifier(None, sha(image), trust=TrustStore.with_keys([pub]), stream=stream,
+                                                                        clock=lambda: onion_home.clock()),
+                                         {}, None, agents.Agents.from_docs(enrollment, binding, clock=lambda: onion_home.clock()))
+
+        def current(self):
+            return self.state
+
+    patch(dist_kind, "Following", Following)
+    if setup.get("secrets") is not None:
+        secret_store.write(home, setup["secrets"])
+    return restores
+
+
 def session_cases() -> list:
     import http.client
     import threading
@@ -1222,7 +1258,7 @@ def session_cases() -> list:
     results = []
 
     def run(name: str, requests: list, answers: List[bytes], *, unix=False, options=None, policy=None, routes=None,
-            home_setup=None, identity_setup=None, secret_setup=None):
+            home_setup=None, identity_setup=None, agent_setup=None):
         options = dict(options or {})
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1237,13 +1273,17 @@ def session_cases() -> list:
             service = Service(answers, socket_path)
             upstream = f"unix:{socket_path}" if unix else f"http://127.0.0.1:{service.port}"
             table = routes or _routes()
+            patched = []
+            if agent_setup is not None:
+                patched = following_home(home, agent_setup, policy or image, table)
             identity_bodies = identity_setup["bodies"] if identity_setup else None
             identity_setting = identity.Setting.of(identity_setup["header"], identity_setup["front"]) if identity_setup else None
-            gateway = proxy.Gateway(upstream, table, home, session=SESSION, identity_setting=identity_setting,
-                                    identity_bodies=identity_bodies, **options)
+            gateway = proxy.Gateway(upstream, None if agent_setup is not None else table, home, session=SESSION,
+                                    identity_setting=identity_setting, identity_bodies=identity_bodies, **options)
             if gateway.failure:
                 raise SystemExit(f"{name}: {gateway.failure}")
-            gateway.grants.clock = lambda: NOW
+            if agent_setup is None:
+                gateway.grants.clock = lambda: NOW
             if gateway.identity is not None:
                 object.__setattr__(gateway.identity, "clock", lambda: NOW)
             server = proxy.make_server(gateway, "127.0.0.1", 0)
@@ -1266,10 +1306,14 @@ def session_cases() -> list:
                 server.shutdown()
                 server.server_close()
                 service.close()
+                for restore in reversed(patched):
+                    restore()
             marker = f"127.0.0.1:{service.port}".encode() if service.port else None
             seen = [(request.replace(marker, b"UPSTREAM") if marker else request).hex() for request in service.seen]
         results.append({"name": name, "policy": (policy or image).hex(), "routes": table.canonical().hex(), "unix": unix,
                         "options": options, "answers": [answer.hex() for answer in answers],
+                        **({"agents": {key: (value.hex() if isinstance(value, bytes) else value) for key, value in agent_setup.items()
+                                       if key in ("enrollment", "binding", "secrets", "stream", "forward")}} if agent_setup else {}),
                         **({"identity": {"bundle": identity_setup["bodies"][0].hex(), "map": identity_setup["bodies"][1].hex(),
                                          "header": identity_setup["header"], "front": identity_setup["front"]}} if identity_setup else {}),
                         "exchanges": exchanges, "upstream_saw": seen, "journal": journal.hex(), "prefix": prefix.hex()})
@@ -1399,6 +1443,53 @@ def session_cases() -> list:
         identity_setup={"bodies": (bundle, mapping), "header": "X-Client-Cert", "front": ["127.0.0.1"]})
     run("a certificate header from a peer that is not the front proxy", workload_requests[:2], [plain] * 2, policy=agent_images()["workload"],
         identity_setup={"bodies": (bundle, mapping), "header": "X-Client-Cert", "front": ["192.0.2.7"]})
+    # a policy that reads the agent, in a home that follows a stream: the signature of a request, the secrets attached
+    deployer_key, reader_key, stranger_key = ec_key("agent deployer"), ec_key("agent reader"), ec_key("agent stranger")
+    expires = NOW + 86400
+    agent_enrollment = canon.canon2_bytes({"agents": sorted((entry.row() for entry in (
+        agents.Enrolled("deployer", point_of(deployer_key), expires), agents.Enrolled("reader", point_of(reader_key), expires))),
+        key=lambda row: (row["name"], row["key"])), "encoding": "canon/2", "format": agents.ENROLLMENT_FORMAT, "revoked": []})
+    agent_binding = canon.canon2_bytes({
+        "agents": {"deployer": ["deploy", "viewer"], "reader": ["viewer"]}, "encoding": "canon/2", "format": agents.BINDING_FORMAT,
+        "roles": {"deploy": [{"route": "admin", "secret": "admin_token"}, {"route": "orders", "secret": "orders_key"}],
+                  "viewer": [{"route": "admin", "secret": "admin_token"}]},
+        "secrets": {"admin_token": "authorization", "orders_key": "x-orders-key"}})
+    source = (POLICY_DIR / "demo.rules.md").read_text(encoding="utf-8")
+    both_agents = policy_source.compile_source(source.split("---\n## ")[0].replace("field.grant: category", "field.grant: category\nfield.agent: category")
+                                               + "---\n## core_decision\n-> refuse gateway:request-refused: when agent == \"invalid\" or path_class == \"unknown\" or method_class == \"unknown\" or body_class in [\"unknown\", \"oversize\"]"
+                                               "\n-> allow: when agent in [\"deployer\", \"reader\"] and method_class == \"read\" and body_class == \"none\"\n"
+                                               "-> allow: when path_class == \"other\" and method_class == \"read\" and body_class == \"none\"\n"
+                                               "-> refuse gateway:request-refused: always\n")
+    both_agents = both_agents[:-1] if both_agents.endswith(b"\n") else both_agents
+
+    def signed(key, method="GET", target="/admin/x", body=b"", created=NOW, nonce_="a1b2c3d4e5f6a7b8", headers=(), **kw):
+        value = signed_header(key, method, target, body, created, nonce_, **kw)
+        return request(method, target, list(headers) + [(agents.HEADER, value)], body)
+
+    agent_requests = [
+        signed(deployer_key, headers=[("Authorization", "spoofed"), ("Accept", "text/plain")]),
+        signed(deployer_key, "GET", "/api/orders/7", nonce_="b" * 16, headers=[("X-Orders-Key", "spoofed")]),
+        signed(deployer_key, "GET", "/health", nonce_="c" * 16),
+        request("GET", "/admin/x"),
+        signed(reader_key, "GET", "/admin/x", nonce_="d" * 16),
+        signed(reader_key, "GET", "/api/orders/7", nonce_="e" * 16),
+        signed(deployer_key, nonce_="a1b2c3d4e5f6a7b8"),
+        signed(deployer_key, nonce_="f" * 16, created=NOW - 40),
+        signed(stranger_key, nonce_="g" * 16),
+        signed(deployer_key, nonce_="h" * 16, signature_of=b"other"),
+        request("GET", "/admin/x", [(agents.HEADER, "keyid=nonsense")]),
+        request("GET", "/admin/x", [(agents.HEADER, "a"), (agents.HEADER, "b")]),
+        signed(deployer_key, "GET", "/admin/y", nonce_="i" * 16),
+        signed(reader_key, "GET", "/health", nonce_="j" * 16)]
+    echo = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 9\r\n\r\nBearer a1"
+    agent_answers = [plain, plain, plain, echo, plain, plain]
+    agent_setup = {"enrollment": agent_enrollment, "binding": agent_binding, "stream": "gateway/demo",
+                   "secrets": {"admin_token": "Bearer a1", "orders_key": "k-orders-2"}}
+    run("a policy that reads the agent", agent_requests, agent_answers, policy=both_agents, agent_setup=agent_setup,
+        options={"forward_headers": ["authorization", "x-orders-key"]})
+    run("a secret store that lacks a secret", agent_requests[:3], [plain] * 3, policy=both_agents,
+        agent_setup=dict(agent_setup, secrets={"admin_token": "Bearer a1"}), options={"forward_headers": ["authorization"]})
+    run("no secret store", agent_requests[:3], [plain] * 3, policy=both_agents, agent_setup=dict(agent_setup, secrets=None))
     run("over a unix socket", flow[:2] + flow[8:10] + flow[3:5], [plain] * 6, unix=True)
     run("over a unix socket that others can open", [flow[0], dict(flow[0], before="unsafe-socket"), flow[0]], [plain, plain, plain], unix=True)
     return results

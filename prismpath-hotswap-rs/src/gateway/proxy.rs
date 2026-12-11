@@ -92,6 +92,8 @@ pub struct Options {
     pub decider: String,
     /// The name of the certificate header, which is read here and never passed on.
     pub identity_header: Option<String>,
+    /// A fixed clock in Unix seconds for the nonces of agent signatures, for a test that must not read the wall clock.
+    pub fixed_clock: Option<f64>,
 }
 
 impl Default for Options {
@@ -108,6 +110,7 @@ impl Default for Options {
             max_connections: 64,
             decider: crate::run_store::DECIDER.to_string(),
             identity_header: None,
+            fixed_clock: None,
         }
     }
 }
@@ -222,7 +225,11 @@ impl Gateway {
             return Err(format!("AgentError: the recorded policy's fields {:?} are not the gateway reading's", policy.fields));
         }
         if policy.fields.iter().any(|name| name == agents::FIELD) {
-            self.nonces = Some(Nonces::new(Box::new(super::grants::wall_seconds)));
+            let clock: Box<dyn Fn() -> f64 + Send + Sync> = match options.fixed_clock {
+                Some(fixed) => Box::new(move || fixed),
+                None => Box::new(super::grants::wall_seconds),
+            };
+            self.nonces = Some(Nonces::new(clock));
             self.secrets = Some(Arc::new(SecretStore::new(&options.home)));
         }
         let store = RunStore::new(options.home.join("runs"), None);
