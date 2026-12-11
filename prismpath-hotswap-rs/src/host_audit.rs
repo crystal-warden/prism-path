@@ -76,19 +76,6 @@ pub fn iso_from_epoch(secs: u64) -> String {
 /// One step of an inclusion path: the side the sibling is on (`'R'` or `'L'`) and its hash in hex.
 pub type ProofStep = prismpath_rs::merkle::Step;
 
-/// The RFC 6962 Merkle root over hex leaves (`prismpath_rs::merkle`). None for an empty list.
-pub fn merkle_root(leaves_hex: &[String]) -> Option<String> {
-    let leaves: Vec<Vec<u8>> = leaves_hex.iter().map(|leaf| hex::decode(leaf).unwrap_or_default()).collect();
-    prismpath_rs::merkle::root_of_bytes(&leaves).map(hex::encode)
-}
-
-/// `ledger_ots.merkle_root_and_paths`: the root and an inclusion path for every leaf.
-pub fn merkle_root_and_paths(leaves_hex: &[String]) -> (Option<String>, Vec<Vec<ProofStep>>) {
-    let leaves: Vec<Vec<u8>> = leaves_hex.iter().map(|leaf| hex::decode(leaf).unwrap_or_default()).collect();
-    let (root, paths) = prismpath_rs::merkle::root_and_paths_of_bytes(&leaves);
-    (root.map(hex::encode), paths)
-}
-
 /// `ledger_ots.verify_leaf`: fold the path over the leaf and compare with the root.
 pub fn verify_leaf(leaf_hex: &str, path: &[ProofStep], root_hex: &str) -> bool {
     let Ok(leaf) = hex::decode(leaf_hex) else { return false };
