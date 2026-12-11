@@ -423,6 +423,7 @@ def test_witness_serve_on_loopback_in_a_temp_home_seals_two_runs(tmp_path, monke
             process.wait()
         process.stdout.close()
         process.stderr.close()
+    (home / ws.URL).unlink()     # the witness has stopped, and verify asks a named witness for the home's own generation
     code, report = _verify_out(home)
     assert code == 0 and [r["witness"]["status"] for r in report["runs"]] == [witness.WITNESSED] * 2
     assert [c["leaves"] for c in _witness_lines(runs[0])] == [2, 3]
@@ -549,7 +550,7 @@ def test_a_home_that_holds_a_witness_key_is_not_made_again(tmp_path, monkeypatch
     whome, _made = _witness_home(tmp_path, home)
     with pytest.raises(ws.WitnessError, match="already holds a witness key"):
         ws.init(whome, [(home / "instance.pub").read_bytes()])
-    with pytest.raises(ws.WitnessError, match="at least one instance key"):
+    with pytest.raises(ws.WitnessError, match="at least one key"):
         ws.init(tmp_path / "w0", [])
     with pytest.raises(ws.WitnessError, match="raw 32 byte"):
         ws.init(tmp_path / "w1", [b"short"])

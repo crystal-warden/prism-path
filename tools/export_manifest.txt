@@ -145,6 +145,7 @@ prismpath-hotswap-rs/tests/fixtures/agent_starters/agent_rules.core.json
 prismpath-hotswap-rs/tests/fixtures/agent_starters/agent_session.core.json
 prismpath-hotswap-rs/tests/fixtures/core_image.json
 prismpath-hotswap-rs/tests/fixtures/distribution.json
+prismpath-hotswap-rs/tests/fixtures/home_generation.json
 prismpath-hotswap-rs/tests/fixtures/hook_io.json
 prismpath-hotswap-rs/tests/fixtures/host_trace.json
 prismpath-hotswap-rs/tests/fixtures/hotswap.json
@@ -177,6 +178,7 @@ prismpath-hotswap-rs/tests/test_distribution_reconciling.rs
 prismpath-hotswap-rs/tests/test_distribution_state_integrity.rs
 prismpath-hotswap-rs/tests/test_distribution_statement.rs
 prismpath-hotswap-rs/tests/test_hook_homes.rs
+prismpath-hotswap-rs/tests/test_home_generation_cross_language.rs
 prismpath-hotswap-rs/tests/test_hook_followers.rs
 prismpath-hotswap-rs/tests/test_hook_io.rs
 prismpath-hotswap-rs/tests/test_hook_io_binary.rs
@@ -413,6 +415,7 @@ prismpath/agent/egress.py
 prismpath/agent/egress_policy.py
 prismpath/reading/fields.py
 prismpath/agent/hook_client.py
+prismpath/agent/home_witness.py
 prismpath/agent/hook_errors.py
 prismpath/agent/hook_settings.py
 prismpath/agent/landlock.py
@@ -638,6 +641,7 @@ prismpath/ledgers/context_ledger.py
 prismpath/ledgers/core_evidence.py
 prismpath/ledgers/evidence.py
 prismpath/ledgers/floor_log.py
+prismpath/ledgers/home_generation.py
 prismpath/ledgers/interactions.py
 prismpath/ledgers/intoto.py
 prismpath/ledgers/journal_reader.py
@@ -766,6 +770,7 @@ prismpath/portable/conformance/field_definitions.json
 prismpath/portable/conformance/flows.json
 prismpath/portable/conformance/hook_io.json
 prismpath/portable/conformance/guard.json
+prismpath/portable/conformance/home_generation.json
 prismpath/portable/conformance/host_trace.json
 prismpath/portable/conformance/hotswap.json
 prismpath/portable/conformance/install_larger.json
@@ -799,6 +804,7 @@ prismpath/portable/gen_disk_corpus.py
 prismpath/portable/gen_distribution_corpus.py
 prismpath/portable/gen_durable_fixtures.py
 prismpath/portable/gen_field_definitions.py
+prismpath/portable/gen_home_generation_fixtures.py
 prismpath/portable/gen_hook_io_fixtures.py
 prismpath/portable/gen_hook_io_followers.py
 prismpath/portable/gen_hook_io_zones.py
@@ -1320,6 +1326,8 @@ prismpath/tests/test_swarm_runner.py
 prismpath/tests/test_trail.py
 prismpath/tests/test_wait_event.py
 prismpath/tests/test_run_record_sound.py
+prismpath/tests/test_home_generation.py
+prismpath/tests/test_home_generation_corpus.py
 prismpath/tests/test_witness.py
 prismpath/tests/test_witness_everywhere.py
 prismpath/tests/test_witness_service.py

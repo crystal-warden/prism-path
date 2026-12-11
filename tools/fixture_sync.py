@@ -29,7 +29,7 @@ COPIES = {
                                                     "parse_limits", "predicates", "reach", "reading", "rules_source",
                                                     "safety"]),
     "prismpath-hotswap-rs/tests/fixtures": (KERNEL_CORPUS, ["agent_proxies", "core_image", "distribution",
-                                                            "floor_trail", "hook_io", "host_trace", "hotswap",
+                                                            "floor_trail", "home_generation", "hook_io", "host_trace", "hotswap",
                                                             "install_larger", "merkle_consistency", "merkle_stream",
                                                             "profile", "receipts", "run_store", "sandbox",
                                                             "verify_proofs", "widening_compare", "zone_hold",

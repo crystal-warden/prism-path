@@ -3750,6 +3750,66 @@
     "rationale": "Withholds a shell command that could change protected code through a link the sandbox cannot hold until a person reviews it, enforcing access control (AC-3) and access restrictions for change (CM-5).",
     "does_not_satisfy": "Pauses only shell commands the hook rewrites; processes started without a tool call, approver authentication and the removal of the link remain the deployer's."
    }
+  },
+  "176": {
+   "name": "agent:home-generation-older",
+   "class": "authority",
+   "kind": "security-control",
+   "owasp_asi": {
+    "ids": [
+     "ASI04"
+    ],
+    "rationale": "Putting back an earlier signed set of an agent home's files reinstates the policy and zones the owner has since replaced."
+   },
+   "mitre_atlas": {
+    "ids": [],
+    "none": "ATLAS has no rollback technique. T0081 concerns an agent's own configuration, not the policy that governs it."
+   },
+   "cwe": {
+    "ids": [
+     "CWE-1328",
+     "CWE-294"
+    ],
+    "rationale": "A generation the outside witness holds stops an older valid set of the home's files being accepted again."
+   },
+   "nist_800_53_r5": {
+    "ids": [
+     "cm-5",
+     "si-7.5"
+    ],
+    "rationale": "Enforces a monotonic generation held outside the home so an older signed policy set cannot be put back to downgrade the home (CM-5), automatically refusing the home when it is found (SI-7(5)).",
+    "does_not_satisfy": "Covers a home that names a witness and is checked at init, zones set, doctor and verify, and at the hook against the last answer cached in the home; the witness's own storage, a deployment that names no witness, and organizational change restrictions (CM-5) and incident alerting (SI-7(5)) remain the deployer's."
+   }
+  },
+  "177": {
+   "name": "agent:home-emptied",
+   "class": "state",
+   "kind": "security-control",
+   "owasp_asi": {
+    "ids": [
+     "ASI04"
+    ],
+    "rationale": "Emptying an agent home of its floor and initialising it again discards the terms the owner recorded and starts under the defaults."
+   },
+   "mitre_atlas": {
+    "ids": [],
+    "none": "ATLAS has no rollback technique. T0081 concerns an agent's own configuration, not the policy that governs it."
+   },
+   "cwe": {
+    "ids": [
+     "CWE-1328",
+     "CWE-294"
+    ],
+    "rationale": "A generation the outside witness holds stops a home that lost its floor being accepted as a new one."
+   },
+   "nist_800_53_r5": {
+    "ids": [
+     "cm-5",
+     "si-7.5"
+    ],
+    "rationale": "Enforces a monotonic generation held outside the home so a home emptied of its recorded policy cannot be started again as if new (CM-5), automatically refusing it when it is found (SI-7(5)).",
+    "does_not_satisfy": "Covers a home that names a witness and is checked at init, zones set, doctor and verify; a deployment that names no witness, a home whose witness files were also removed, and organizational change restrictions (CM-5) and incident alerting (SI-7(5)) remain the deployer's."
+   }
   }
  }
 }
