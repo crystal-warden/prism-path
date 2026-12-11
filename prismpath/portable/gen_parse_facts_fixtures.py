@@ -420,6 +420,15 @@ BROKEN = [
     pair("an unexpected indent", "x = 1\n", "  x = 1\n"),
     pair("an unindent that matches no level", "if a:\n    x = 1\n  y = 2\n", "if a:\n    x = 1\n"),
     pair("a block with no body", "def f():\n    pass\n", "def f():\nx = 1\n"),
+    # texts the grammar of CPython refuses once it has read them, where an expression stands in a place that takes a narrower
+    # one. The Rust reading refuses each too (`pyast/validate.rs`), so a comment edit of one reads `code` and `false` in both
+    pair("an assignment to a literal in a text CPython refuses", "1 = x\n", "1 = x  # note\n"),
+    pair("an augmented assignment to a tuple", "a, b += 1\n", "a, b += 1  # note\n"),
+    pair("a deletion of a call", "del f()\n", "del f()  # note\n"),
+    pair("a positional argument after a keyword", "f(a=1, b)\n", "f(a=1, b)  # note\n"),
+    pair("a generator as a class base", "class C(a for a in b):\n    pass\n", "class C(a for a in b):\n    pass  # note\n"),
+    pair("a starred expression in a place that takes none", "x = (*a)\n", "x = (*a)  # note\n"),
+    pair("a name that is not an identifier", "\U0001f600 = 1\n", "\U0001f600 = 1  # note\n"),
     pair("tabs and spaces mixed", "if a:\n    x = 1\n", "if a:\n\tx = 1\n        y = 2\n"),
     pair("a string that is not closed", "x = 1\n", "x = 'abc\n"),
     pair("a null byte", "x = 1\n", "x = 1\0\n"),
@@ -470,8 +479,7 @@ ELSEWHERE = [
 
 # Texts the Rust reading, by design, does not read as Python does. Each is (label, old, new, the `edit_kind` Rust reads,
 # the `behaviour_preserving` it reads). The first three are texts the Rust parser cannot read, which it refuses, so they
-# read at the restrictive values. The fourth is a text CPython refuses and the Rust parser reads, so it reads `comment`
-# and `true` where Python reads `code` and `false`: the one divergence that is not restrictive. The last two are trees in
+# read at the restrictive values. The last two are trees in
 # the band between the 900 frames Rust keeps and the 1000 Python does, which read `comment` and `false` where Python
 # reads `comment` and `true`.
 DIVERGENT: List[Tuple[str, str, str, str, bool]] = [
@@ -479,7 +487,6 @@ DIVERGENT: List[Tuple[str, str, str, str, bool]] = [
     ("a surrogate spelled by an escape in a string", "x = '\\ud800'\n", "x = '\\ud800'  # note\n", "code", False),
     ("a surrogate spelled by an escape and a docstring edit", "def f():\n    '''One.'''\n    return '\\udfff'\n",
      "def f():\n    '''Two.'''\n    return '\\udfff'\n", "code", False),
-    ("an assignment to a literal that CPython refuses", "1 = x\n", "1 = x  # note\n", "comment", True),
     ("a chain of two hundred and thirty additions", "x = " + "+".join(["1"] * 230) + "\n", "x = " + "+".join(["1"] * 230) + "  # note\n", "comment", False),
     ("lists nested a hundred and sixty deep", "x = " + "[" * 160 + "1" + "]" * 160 + "\n", "x = " + "[" * 160 + "1" + "]" * 160 + "  # note\n", "comment", False),
 ]

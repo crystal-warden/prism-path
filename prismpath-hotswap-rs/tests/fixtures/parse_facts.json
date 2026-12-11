@@ -82,33 +82,6 @@
    }
   },
   {
-   "label": "an assignment to a literal that CPython refuses",
-   "new": "1 = x  # note\n",
-   "old": "1 = x\n",
-   "path": "pkg/mod.py",
-   "python": {
-    "behaviour": [
-     false,
-     "a version does not parse: SyntaxError"
-    ],
-    "facts": {
-     "readings": {
-      "behaviour_preserving": false,
-      "edit_kind": "code"
-     },
-     "stats": {
-      "behaviour": "a version does not parse: SyntaxError"
-     },
-     "why": "a version does not parse: SyntaxError"
-    },
-    "kind": "code"
-   },
-   "rust": {
-    "behaviour_preserving": true,
-    "edit_kind": "comment"
-   }
-  },
-  {
    "label": "a chain of two hundred and thirty additions",
    "new": "x = 1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1  # note\n",
    "old": "x = 1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1+1\n",
@@ -23369,6 +23342,160 @@
    "label": "a block with no body",
    "new": "def f():\nx = 1\n",
    "old": "def f():\n    pass\n",
+   "path": "pkg/mod.py"
+  },
+  {
+   "behaviour": [
+    false,
+    "a version does not parse: SyntaxError"
+   ],
+   "budget": 1000000000.0,
+   "facts": {
+    "readings": {
+     "behaviour_preserving": false,
+     "edit_kind": "code"
+    },
+    "stats": {
+     "behaviour": "a version does not parse: SyntaxError"
+    },
+    "why": "a version does not parse: SyntaxError"
+   },
+   "kind": "code",
+   "label": "an assignment to a literal in a text CPython refuses",
+   "new": "1 = x  # note\n",
+   "old": "1 = x\n",
+   "path": "pkg/mod.py"
+  },
+  {
+   "behaviour": [
+    false,
+    "a version does not parse: SyntaxError"
+   ],
+   "budget": 1000000000.0,
+   "facts": {
+    "readings": {
+     "behaviour_preserving": false,
+     "edit_kind": "code"
+    },
+    "stats": {
+     "behaviour": "a version does not parse: SyntaxError"
+    },
+    "why": "a version does not parse: SyntaxError"
+   },
+   "kind": "code",
+   "label": "an augmented assignment to a tuple",
+   "new": "a, b += 1  # note\n",
+   "old": "a, b += 1\n",
+   "path": "pkg/mod.py"
+  },
+  {
+   "behaviour": [
+    false,
+    "a version does not parse: SyntaxError"
+   ],
+   "budget": 1000000000.0,
+   "facts": {
+    "readings": {
+     "behaviour_preserving": false,
+     "edit_kind": "code"
+    },
+    "stats": {
+     "behaviour": "a version does not parse: SyntaxError"
+    },
+    "why": "a version does not parse: SyntaxError"
+   },
+   "kind": "code",
+   "label": "a deletion of a call",
+   "new": "del f()  # note\n",
+   "old": "del f()\n",
+   "path": "pkg/mod.py"
+  },
+  {
+   "behaviour": [
+    false,
+    "a version does not parse: SyntaxError"
+   ],
+   "budget": 1000000000.0,
+   "facts": {
+    "readings": {
+     "behaviour_preserving": false,
+     "edit_kind": "code"
+    },
+    "stats": {
+     "behaviour": "a version does not parse: SyntaxError"
+    },
+    "why": "a version does not parse: SyntaxError"
+   },
+   "kind": "code",
+   "label": "a positional argument after a keyword",
+   "new": "f(a=1, b)  # note\n",
+   "old": "f(a=1, b)\n",
+   "path": "pkg/mod.py"
+  },
+  {
+   "behaviour": [
+    false,
+    "a version does not parse: SyntaxError"
+   ],
+   "budget": 1000000000.0,
+   "facts": {
+    "readings": {
+     "behaviour_preserving": false,
+     "edit_kind": "code"
+    },
+    "stats": {
+     "behaviour": "a version does not parse: SyntaxError"
+    },
+    "why": "a version does not parse: SyntaxError"
+   },
+   "kind": "code",
+   "label": "a generator as a class base",
+   "new": "class C(a for a in b):\n    pass  # note\n",
+   "old": "class C(a for a in b):\n    pass\n",
+   "path": "pkg/mod.py"
+  },
+  {
+   "behaviour": [
+    false,
+    "a version does not parse: SyntaxError"
+   ],
+   "budget": 1000000000.0,
+   "facts": {
+    "readings": {
+     "behaviour_preserving": false,
+     "edit_kind": "code"
+    },
+    "stats": {
+     "behaviour": "a version does not parse: SyntaxError"
+    },
+    "why": "a version does not parse: SyntaxError"
+   },
+   "kind": "code",
+   "label": "a starred expression in a place that takes none",
+   "new": "x = (*a)  # note\n",
+   "old": "x = (*a)\n",
+   "path": "pkg/mod.py"
+  },
+  {
+   "behaviour": [
+    false,
+    "a version does not parse: SyntaxError"
+   ],
+   "budget": 1000000000.0,
+   "facts": {
+    "readings": {
+     "behaviour_preserving": false,
+     "edit_kind": "code"
+    },
+    "stats": {
+     "behaviour": "a version does not parse: SyntaxError"
+    },
+    "why": "a version does not parse: SyntaxError"
+   },
+   "kind": "code",
+   "label": "a name that is not an identifier",
+   "new": "\ud83d\ude00 = 1  # note\n",
+   "old": "\ud83d\ude00 = 1\n",
    "path": "pkg/mod.py"
   },
   {
