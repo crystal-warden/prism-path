@@ -355,7 +355,7 @@ def test_case_249_a_commit_killed_around_its_record_is_reported_at_the_restart_a
     rig.stage(OLD, 1)
     rig.pep.drain()
     if step == "cleanup":
-        monkeypatch.setattr(rig.pep, "_cleanup", lambda: (_ for _ in ()).throw(Died("the clean up")))
+        monkeypatch.setattr(rig.pep.committing, "_cleanup", lambda: (_ for _ in ()).throw(Died("the clean up")))
     else:
         rig.switches.die = True
     with pytest.raises(Died):

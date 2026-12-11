@@ -66,7 +66,7 @@ def marked(rec: DecisionRecord, text: str) -> str:
 def action_steps_for(rec: DecisionRecord) -> List[str]:
     held = gemara_holding_enforcement_points.HOLDING_ENFORCEMENT_POINT_STEPS.get(rec.held_at or "", [])
     if rec.basis == "operator":
-        return ["prismpath.distribution.pep:Pep._apply_answer"]
+        return ["prismpath.distribution.pep_staging:Staging._apply_answer"]
     if rec.basis == "floor":
         return ["prismpath.distribution.floor:ask"]
     if rec.decider == "python":

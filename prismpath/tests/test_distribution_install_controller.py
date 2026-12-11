@@ -203,7 +203,7 @@ def test_case_181_the_controller_verifies_offers_trust_first_and_attributes_by_s
     # a release on offer, and a refused record with subject 1
     fleet.put(_release(enforcement_point, RELEASE, 1))
     rollout = controller.offer("fleet", STREAM, 1)
-    refusal = enforcement_point.pep._refuse("dist:floor-broad", subject=FLOOR)
+    refusal = enforcement_point.pep.staging.refuse("dist:floor-broad", subject=FLOOR)
     enforcement_point.pep.drain()
     controller.receive(refusal)
     assert rollout.members[fleet.ids["p1"]] == "offered"

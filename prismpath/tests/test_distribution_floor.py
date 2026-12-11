@@ -1201,10 +1201,10 @@ def test_case_346_an_action_floor_alone_allows_nothing_and_a_held_fallback_does_
     asked = {"regs": regs(cmd=3, p=3)}
     decided = enforcement_point.pep.decide(lambda: "release", request=asked)
     assert (decided["decision"], decided["cause"]) == (None, "dist:policy-lapsed") and "basis" not in decided
-    monkeypatch.setattr(enforcement_point.pep, "_ceiling_bound", lambda: True)           # a fallback held from before the rule
+    monkeypatch.setattr(enforcement_point.pep.staging, "ceiling_bound", lambda: True)           # a fallback held from before the rule
     assert enforcement_point.send(enforcement_point.install_set(FALLBACK, {"policy.ppt": body}, 1, widens=True))[-1].event \
         == "install-widened"
-    monkeypatch.delattr(enforcement_point.pep, "_ceiling_bound")
+    monkeypatch.delattr(enforcement_point.pep.staging, "ceiling_bound")
     assert enforcement_point.pep.installed.fallback is not None and not enforcement_point.pep.fallback_decides()
     decided = enforcement_point.pep.decide(lambda: "fallback", request={"regs": regs(cmd=4, p=3)})
     assert (decided["decision"], decided["cause"]) == (None, "dist:policy-lapsed") and "basis" not in decided
@@ -1221,7 +1221,7 @@ def test_case_346_a_runtime_is_never_given_a_fallback_policy_with_no_ceiling(mak
     body = image(5)
     enforcement_point = _table_enforcement_point(make, tmp_path, "pep")
     with monkeypatch.context() as patched:                       # a fallback held from before the rule
-        patched.setattr(type(enforcement_point.pep), "_ceiling_bound", lambda self: True)
+        patched.setattr(type(enforcement_point.pep.staging), "ceiling_bound", lambda self: True)
         assert enforcement_point.send(enforcement_point.install_set(FALLBACK, {"policy.ppt": body}, 1, widens=True))[-1].event \
             == "install-widened"
     calls = []

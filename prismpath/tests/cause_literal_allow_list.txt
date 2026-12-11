@@ -265,7 +265,7 @@ prismpath/distribution/kinds.py | name | image:sha256-mismatch | the distributio
 prismpath/distribution/kinds.py | name | packing:unknown-profile | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/kinds.py | name | policy:out-of-domain | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/kinds.py | name | policy:unreadable | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
-prismpath/distribution/pep.py | name | dist:fallback | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
+prismpath/distribution/pep_start.py | name | dist:fallback | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/pep_commit.py | name | dist:floor-lost | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/pep_commit.py | name | dist:held | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted
 prismpath/distribution/pep_commit.py | name | dist:incomplete | the distribution module that raises this refusal names its cause where it is raised, and moves to the registry constant when its sites are converted

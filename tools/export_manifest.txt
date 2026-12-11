@@ -562,8 +562,15 @@ prismpath/distribution/manifest_cli.py
 prismpath/distribution/pep.py
 prismpath/distribution/pep_commit.py
 prismpath/distribution/pep_decision.py
+prismpath/distribution/pep_fresh.py
+prismpath/distribution/pep_load.py
 prismpath/distribution/pep_provision.py
+prismpath/distribution/pep_receipts.py
+prismpath/distribution/pep_recorder.py
 prismpath/distribution/pep_release.py
+prismpath/distribution/pep_service.py
+prismpath/distribution/pep_start.py
+prismpath/distribution/pep_state.py
 prismpath/distribution/pep_staging.py
 prismpath/distribution/reconcile.py
 prismpath/distribution/seal.py
@@ -1182,6 +1189,7 @@ prismpath/tests/test_crypto_registry.py
 prismpath/tests/test_data_paths.py
 prismpath/tests/test_deferral.py
 prismpath/tests/test_disk_rs.py
+prismpath/tests/test_distribution_adapter_defaults.py
 prismpath/tests/test_distribution_agent_home.py
 prismpath/tests/test_distribution_agent_session_end.py
 prismpath/tests/test_distribution_c.py
@@ -1217,6 +1225,7 @@ prismpath/tests/test_distribution_legacy.py
 prismpath/tests/test_distribution_ocsf_schema.py
 prismpath/tests/test_distribution_parity.py
 prismpath/tests/test_distribution_pep.py
+prismpath/tests/test_distribution_pep_parts.py
 prismpath/tests/test_distribution_reconcile_deadline.py
 prismpath/tests/test_distribution_reconciling.py
 prismpath/tests/test_distribution_revocation.py

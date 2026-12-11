@@ -722,11 +722,11 @@ class _Cut(BaseException):
 
 def _cut_lapse(monkeypatch):
     """Make the next lapse a power loss, after whatever was durable before it."""
-    from prismpath.distribution.pep import Pep
+    from prismpath.distribution.pep_commit import Commit
 
     def lapse(self, cause):
         raise _Cut(cause)
-    monkeypatch.setattr(Pep, "lapse", lapse)
+    monkeypatch.setattr(Commit, "lapse", lapse)
 
 
 def test_case_306_a_power_loss_between_a_narrower_ceiling_and_its_lapse_still_lapses_the_release(tmp_path,

@@ -22,6 +22,7 @@ from prismpath.hotswap import policy_pack
 
 class HostAdapter(Adapter):
     kind = "host"
+    reset_runs_fallback = True                         # C15: the reset runs the fallback policy as well as the floor
 
     def __init__(self, host, *, restart_runtime=None):
         self.host = host

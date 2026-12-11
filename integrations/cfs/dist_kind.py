@@ -101,6 +101,7 @@ class CfsAdapter(Adapter):
     """A model of the cFS app. `activate` holds the committed table, `deactivate` drops it, and `decide(reading)`
     is the verdict of the table's core image on one reading. `layout` is the layout the app is built for."""
     kind = "cfs"
+    reset_runs_fallback = True                         # C15: the reset runs the fallback policy as well as the floor
 
     def __init__(self):
         self.table: Optional[bytes] = None
