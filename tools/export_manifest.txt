@@ -1147,6 +1147,7 @@ prismpath/tests/test_crypto_registry.py
 prismpath/tests/test_data_paths.py
 prismpath/tests/test_deferral.py
 prismpath/tests/test_disk_rs.py
+prismpath/tests/test_distribution_adapter_defaults.py
 prismpath/tests/test_distribution_agent_home.py
 prismpath/tests/test_distribution_agent_session_end.py
 prismpath/tests/test_distribution_c.py

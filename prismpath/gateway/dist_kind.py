@@ -46,6 +46,7 @@ from prismpath.ports.target import CANNOT_DECIDE, LARGER, NOT_LARGER, ActionFloo
 class GatewayHomeAdapter(Adapter):
     """The adapter of one gateway home at `home`. `home` is also the directory K2 looks in for an authority key."""
     kind = "gateway"
+    reset_runs_fallback = True                         # C15: the reset runs the fallback policy as well as the floor
 
     def __init__(self, home):
         self.home = str(home)

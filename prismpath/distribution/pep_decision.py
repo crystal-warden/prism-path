@@ -181,8 +181,6 @@ class DecisionMixin:
         """Consume unable floor events spooled by another process of the home or by the edge loader."""
         if self.installed.record is None or self.installed.record_lost:
             return
-        if not hasattr(self.adapter, "floor_unable_events"):
-            return
         for event in self.adapter.floor_unable_events():
             if isinstance(event, dict):
                 self._record_floor_unable(str(event.get("rule") or "floor"), str(event.get("reason") or "save_failed"),
@@ -204,7 +202,7 @@ class DecisionMixin:
         fallback or release still decides without failing open."""
         kind = self.adapter.kind
         meta = next(iter(held.envelopes.values())).meta if held.envelopes else {}
-        layout = getattr(self.adapter, "floor_layout", None)
+        layout = self.adapter.floor_layout
         if (self.reconciling is not None and self.reconciling.get("running_floor") is not None
                 and self.reconciling.get("running_floor") != held.set_id):
             matched = floors.matched_action_rule(kind, held.bodies, request, layout=layout)

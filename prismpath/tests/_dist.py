@@ -427,6 +427,7 @@ class ModelAgent(Adapter):
     """A model of an agent home that holds the committed release in memory, as the mesh model holds its table.
     The agent home itself is PR 9's."""
     kind = "agent"
+    reset_runs_fallback = True                         # C15: as the real agent adapter
 
     def __init__(self):
         self.running = None

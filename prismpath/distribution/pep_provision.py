@@ -291,7 +291,7 @@ class ProvisionMixin:
                            instance_key_id=self.instance_key.key_id,
                            install=InstallView(record=record, staged=dict(staged),
                                                ceiling=self._held_in(record, install.CEILING), message=False,
-                                               layout=getattr(self.adapter, "floor_layout", None), lost=lost))
+                                               layout=self.adapter.floor_layout, lost=lost))
             verdict = verify(sealed, body, trust=trust, pep=view, now=int(self.clock()))
             envelope = verdict.envelope
             if envelope is None or envelope.artifact not in kinds.INSTALL_ARTIFACTS:

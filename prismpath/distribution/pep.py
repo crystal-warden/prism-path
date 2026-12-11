@@ -276,7 +276,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
         of a trusted authority key."""
         if self.instance_key.key_id in trust.keys:
             raise PepRefused("the instance key is also a key the trust store holds (K2, K4)")
-        home = getattr(self.adapter, "home", None)
+        home = self.adapter.home
         if not home or not trust.keys or not os.path.isdir(home):
             return
         from prismpath.onion import keys
@@ -421,7 +421,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
     def fallback_reported(self) -> bool:
         """H1: the fallback bit of a state record. A contained PEP whose runtime reset attached the floor alone (C15,
         `xdp`) does not report the fallback policy, because the runtime does not run it."""
-        if self.contained and not getattr(self.adapter, "reset_runs_fallback", True):
+        if self.contained and not self.adapter.reset_runs_fallback:
             return False
         return self.fallback_decides()
 
@@ -491,7 +491,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
                        has_clock=self.has_clock, instance_key_id=self.instance_key.key_id,
                        install=InstallView(record=self.installed.record, staged=dict(self.installed.staged),
                                            ceiling=self.installed.ceiling, message=message,
-                                           layout=getattr(self.adapter, "floor_layout", None),
+                                           layout=self.adapter.floor_layout,
                                            lost=self.installed.lost_ids()))
 
     def record(self, event: str, cause: Optional[str] = None) -> bytes:
@@ -526,7 +526,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
             self.store.write("counter.json", COUNTER_RECORD_FORMAT, {"counter": self.counter})
         active, staged = self.active, self.staged
         image = active.bodies.get("policy.core") if active is not None and self.state() == "active" else None
-        if image is not None and hasattr(self.adapter, "readings"):
+        if image is not None:
             for reading in self.adapter.readings():                   # decided in another process of the home
                 self._keep(image, reading)
         try:
@@ -570,7 +570,7 @@ class Pep(StagingMixin, CommitMixin, DecisionMixin, ProvisionMixin):
                 answers=record.answers if record is not None else 0,
                 overrides=record.overrides if record is not None else 0,
                 unable=record.unable if record is not None else 0).extension()
-        if record is not None and hasattr(self.adapter, "floor_counts"):
+        if record is not None:
             answers, overrides = self.adapter.floor_counts()         # AF7: answered in another process of the home
             if answers:
                 record = replace(record, answers=min(record.answers + answers, 2 ** 32 - 1),

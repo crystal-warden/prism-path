@@ -184,8 +184,7 @@ class CommitMixin:
         after = release.bodies.get("policy.core") if release is not None else None
         if before is None or before != after:
             self.recent.clear()
-            if hasattr(self.adapter, "readings"):
-                self.adapter.readings()                               # and what the home's other deciders noted
+            self.adapter.readings()                               # and what the home's other deciders noted
 
     def _cleanup(self) -> None:
         if self.staged is None:

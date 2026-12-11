@@ -161,7 +161,7 @@ class StagingMixin:
         installed = self.installed
         if installed.record_lost or installed.ceiling_lost or installed.floor_lost:
             return install.INSTALL_LOST
-        floor = install.takes_floor(self.adapter.kind, getattr(self.adapter, "floor_layout", None))
+        floor = install.takes_floor(self.adapter.kind, self.adapter.floor_layout)
         if installed.record is None or installed.ceiling is None or (floor and installed.held(install.FLOOR) is None):
             return install.BOUNDS_MISSING
         return None
@@ -293,8 +293,7 @@ class StagingMixin:
         self.installed.save_staged({one: held for one, held in self.installed.staged.items() if one != kind})
         if kind == install.FLOOR and bodies:
             floors.Book.begin(self._book_paths())        # SI11: a book no copy of which reads later was lost
-            if hasattr(self.adapter, "pin_floor"):
-                self.adapter.pin_floor(new)
+            self.adapter.pin_floor(new)
         detail = {"artifact": kind, "seq": staged.seq, "set_id": new.set_id,
                   "envelopes": self.installed.statement_ids(), "result": event}
         if staged.change is not None and not stands_out:
@@ -362,8 +361,7 @@ class StagingMixin:
         self.installed.save_staged({one: held for one, held in self.installed.staged.items()
                                     if one not in (install.CEILING, install.FLOOR)})
         floors.Book.begin(self._book_paths())                        # SI11: as for a floor applied alone
-        if hasattr(self.adapter, "pin_floor"):
-            self.adapter.pin_floor(new_floor)
+        self.adapter.pin_floor(new_floor)
         for kind, staged, new in ((install.CEILING, ceiling, new_ceiling), (install.FLOOR, floor, new_floor)):
             detail = {"artifact": kind, "seq": staged.seq, "set_id": new.set_id,
                       "envelopes": self.installed.statement_ids(), "pair": True, "result": events[kind]}
@@ -395,7 +393,7 @@ class StagingMixin:
         """FB8, C6: the runtime step after an install set is applied, which makes the set's record. The first ceiling,
         `bound_before` false, lets a held action floor allow (IS3), so it runs the runtime step where the runtime holds
         the floor (`xdp`)."""
-        floor_in_runtime = getattr(self.adapter, "floor_in_runtime", False)
+        floor_in_runtime = self.adapter.floor_in_runtime
         bound_now = (not bound_before and floor_in_runtime and self._ceiling_bound()
                      and self.floor_set() is not None)
         # FB8, C6: a set the runtime runs, a fallback policy, or an action floor where the runtime holds it (`xdp`)
