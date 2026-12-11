@@ -25,7 +25,7 @@ def test_the_rust_host_has_no_anchor_attestations_but_has_the_merkle_root_and_pr
     from prismpath.hotswap.policy_host import PolicyHost
     assert hasattr(PolicyHost, "anchor_attestations")
     assert not re.search(r"\bfn anchor_attestations\b", _crate_sources())
-    assert re.search(r"\bpub fn merkle_root\b", _source("host.rs"))
+    assert re.search(r"\bpub fn merkle_root\b", _source("merkle.rs"))
     assert re.search(r"\bpub fn verify_leaf\b", _source("merkle.rs"))
 
 

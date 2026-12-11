@@ -155,6 +155,7 @@ prismpath-hotswap-rs/src/sandbox/landlock_run.rs
 prismpath-hotswap-rs/src/sandbox/observe.rs
 prismpath-hotswap-rs/src/sandbox/mod.rs
 prismpath-hotswap-rs/src/sandbox/paths.rs
+prismpath-hotswap-rs/src/sandbox/process_limit.rs
 prismpath-hotswap-rs/src/sandbox/profile.rs
 prismpath-hotswap-rs/src/sandbox/seccomp.rs
 prismpath-hotswap-rs/src/agent_egress/address.rs
@@ -199,6 +200,7 @@ prismpath-hotswap-rs/tests/test_agent_proxies.rs
 prismpath-hotswap-rs/tests/test_agent_proxies_cross_language.rs
 prismpath-hotswap-rs/tests/sandbox/behaviour.rs
 prismpath-hotswap-rs/tests/sandbox/corpus.rs
+prismpath-hotswap-rs/tests/sandbox/process_limit.rs
 prismpath-hotswap-rs/tests/test_cause_names.rs
 prismpath-hotswap-rs/tests/test_contextcloud_adapter_cross_language.rs
 prismpath-hotswap-rs/tests/test_core_image.rs
@@ -1496,6 +1498,7 @@ prismpath-hotswap-rs/src/trail.rs
 prismpath-hotswap-rs/tests/fixtures/floor_trail.json
 prismpath-hotswap-rs/tests/test_floor_trail.rs
 prismpath-hotswap-rs/tests/test_floor_trail_cross_language.rs
+prismpath-hotswap-rs/tests/test_floor_tree_depth.rs
 prismpath/portable/conformance/floor_trail.json
 prismpath/portable/gen_floor_trail_fixtures.py
 prismpath/tests/test_floor_trail_corpus.py
