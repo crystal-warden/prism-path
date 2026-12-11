@@ -101,6 +101,7 @@ prismpath-hotswap-rs/src/floor_log.rs
 prismpath-hotswap-rs/src/flow_authority.rs
 prismpath-hotswap-rs/src/governor.rs
 prismpath-hotswap-rs/src/host.rs
+prismpath-hotswap-rs/src/host/audit.rs
 prismpath-hotswap-rs/src/host_fresh.rs
 prismpath-hotswap-rs/src/keys.rs
 prismpath-hotswap-rs/src/intoto_verify.rs

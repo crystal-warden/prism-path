@@ -10,6 +10,7 @@ mod common;
 #[path = "common/dist.rs"]
 mod dist;
 
+use prismpath_hotswap_rs::host::HostAudit;
 use dist::*;
 use prismpath_hotswap_rs::dist::envelope as env;
 use prismpath_hotswap_rs::dist::pep::{Adapter, HostAdapter, Pep, PepError, PepStep, Release, HOLD, REFUSE};
@@ -1042,7 +1043,7 @@ fn a_lapse_whose_report_fails_is_sent_later_and_audited_once() {
     enforcement_point.commit_at(&old(), 1);
     enforcement_point.pep.drain();
     enforcement_point.now.set(EXPIRES);
-    let log = std::path::PathBuf::from(&enforcement_point.pep.audit.path);
+    let log = std::path::PathBuf::from(&enforcement_point.pep.audit.path_text());
     set_mode(&log, 0o444);
     let failed = enforcement_point.pep.tick();
     set_mode(&log, 0o644);

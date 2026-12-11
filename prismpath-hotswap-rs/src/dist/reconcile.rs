@@ -6,6 +6,7 @@
 use super::super::floor as floors;
 use super::super::install::{self, InstallSet, SetKind};
 use super::super::{state_record, Canon2Tag, TargetKind, FALLBACK, FLOOR_LOST, MAX_SEQ};
+use crate::host::HostAudit;
 use super::{Adapter, Owed, PendingDoc, Pep, PepError, PepStep, Reconciling, Release};
 use prismpath_rs::canon2::{codec, Doc};
 use serde::de;

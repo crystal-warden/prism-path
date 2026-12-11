@@ -82,7 +82,13 @@ pub struct AuditOptions {
     pub policy_of: Option<PolicyOf>,
     /// Where the statements go, when not beside the log.
     pub statements_path: Option<PathBuf>,
+    /// The microsecond clock that stamps each event `append` writes, the wall clock when absent. Root statements
+    /// are always stamped by the wall clock.
+    pub event_clock: Option<EventClock>,
 }
+
+/// A clock the owner of a log supplies, so a trace can replay with the timestamps it recorded.
+pub type EventClock = std::sync::Arc<dyn Fn() -> i64 + Send + Sync>;
 
 enum Signing {
     Unsigned,
@@ -137,6 +143,7 @@ pub struct AuditLog {
     signing: Signing,
     sign_appends: bool,
     policy_of: Option<PolicyOf>,
+    event_clock: Option<EventClock>,
     events: Vec<Value>,
     leaves: Vec<String>,
     skipped: Vec<usize>,
@@ -183,6 +190,7 @@ impl AuditLog {
             signing: options.instance_key.map_or(Signing::Unsigned, Signing::Key),
             sign_appends: options.sign_appends,
             policy_of: options.policy_of,
+            event_clock: options.event_clock,
             events: Vec::new(),
             leaves: Vec::new(),
             skipped: Vec::new(),
@@ -243,7 +251,8 @@ impl AuditLog {
 
     /// Persist the event, then commit it to the tree, as of the wall clock. See `append_at`.
     pub fn append(&mut self, actor: &str, action: &str, data: Value) -> Result<Value, AuditError> {
-        self.append_at(actor, action, data, now_us())
+        let ts_us = self.event_clock.as_ref().map_or_else(now_us, |clock| clock());
+        self.append_at(actor, action, data, ts_us)
     }
 
     /// Persist the event stamped `ts_us`, then commit it to the tree. Refuses an event with no canon/2 form

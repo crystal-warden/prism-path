@@ -6,6 +6,7 @@
 //! install part.
 #![allow(dead_code)]
 
+use prismpath_hotswap_rs::host::HostAudit;
 use super::common::Scratch;
 use super::dist::*;
 use ed25519_dalek::SigningKey;

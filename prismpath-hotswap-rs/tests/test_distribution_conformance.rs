@@ -9,6 +9,7 @@
 //! members, each trust store from its document, and each container the Python writer sealed with the
 //! fixed test keys is sealed again by Rust to the same bytes.
 
+use prismpath_hotswap_rs::host::HostAudit;
 use ed25519_dalek::{Signer, SigningKey};
 use prismpath_hotswap_rs::dist::envelope::{self as env, Entry};
 use prismpath_hotswap_rs::dist::trust::TrustStore;

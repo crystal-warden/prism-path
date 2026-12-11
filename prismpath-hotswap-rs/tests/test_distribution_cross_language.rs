@@ -30,6 +30,7 @@ mod common;
 #[path = "common/dist.rs"]
 mod dist;
 
+use prismpath_hotswap_rs::host::HostAudit;
 use dist::*;
 use prismpath_hotswap_rs::dist::envelope as env;
 use prismpath_hotswap_rs::dist::pep::{HostAdapter, Pep, REFUSE};

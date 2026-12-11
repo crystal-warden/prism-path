@@ -203,11 +203,11 @@ fn a_damaged_floor_entry_admits_nothing() {
 
 #[test]
 fn the_rust_audit_log_writes_leaves_the_verifier_reads_the_same() {
-    use prismpath_hotswap_rs::host::HostAuditLog;
+    use prismpath_hotswap_rs::host::{open_audit, HostAudit};
     use prismpath_hotswap_rs::root_statement::{AuditLogView, UNSIGNED};
     let dir = common::Scratch::new("receipt_edges");
     let path = dir.join("swaps.log");
-    let log = HostAuditLog::open(path.to_str().unwrap()).unwrap();
+    let log = open_audit(path.to_str().unwrap()).unwrap();
     log.append("policy_host", "swap", vec![("to_hash", json!("ab")), ("version", json!(1)), ("note", json!("caf\u{e9} \u{1d11e}")), ("ratio_ppm", json!(1)), ("result", json!("accepted"))]).unwrap();
     // canon/2 has no float: an event that carries one is refused with nothing written
     assert!(log.append("policy_host", "probe", vec![("ratio", json!(1e-7))]).is_err());

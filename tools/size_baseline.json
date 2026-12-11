@@ -4,7 +4,7 @@
     "prismpath-hotswap-rs/src/dist/install.rs": 2181,
     "prismpath-hotswap-rs/src/dist/mod.rs": 1054,
     "prismpath-hotswap-rs/src/dist/pep.rs": 3574,
-    "prismpath-hotswap-rs/src/host.rs": 1290,
+    "prismpath-hotswap-rs/src/host.rs": 1187,
     "prismpath-rs/src/contract.rs": 1465,
     "prismpath-rs/src/engine.rs": 1239,
     "prismpath-rs/src/field_definitions.rs": 1359,

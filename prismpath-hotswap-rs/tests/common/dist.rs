@@ -7,6 +7,7 @@
 //! and with a ceiling listing every table a test stages, which a host built with no layout needs alone.
 #![allow(dead_code)]
 
+use prismpath_hotswap_rs::host::HostAudit;
 use super::common::Scratch;
 use ed25519_dalek::SigningKey;
 use prismpath_hotswap_rs::dist::envelope::{self as env, EnvelopeDoc};

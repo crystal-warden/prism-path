@@ -13,6 +13,7 @@ mod dist;
 #[path = "common/install.rs"]
 mod installs;
 
+use prismpath_hotswap_rs::host::HostAudit;
 use dist::*;
 use installs::*;
 use prismpath_hotswap_rs::dist::envelope as env;

@@ -86,7 +86,7 @@ use super::{
     INSTALL_WIDENED, TRUST_REPLAY,
 };
 use crate::keys::FileKey;
-use crate::host::{Clock, abspath, atomic_write_private_bytes, fsync_dir, make_private_dirs, HostAuditLog, Fields, HostError, PolicyHost};
+use crate::host::{open_audit_signing, HostAudit, Clock, abspath, atomic_write_private_bytes, fsync_dir, make_private_dirs, Fields, HostError, PolicyHost};
 use ed25519_dalek::SigningKey;
 use prismpath_rs::canon2::codec;
 use serde::de::DeserializeOwned;
@@ -746,7 +746,7 @@ pub struct InstallStatus {
 /// it is fixed for the life of the PEP (X10).
 pub struct Pep<A: Adapter> {
     pub adapter: A,
-    pub audit: HostAuditLog,
+    pub audit: std::sync::Mutex<crate::audit_log::AuditLog>,
     target: Target,
     instance_key: SigningKey,
     instance_key_id: Hex64,
@@ -890,7 +890,7 @@ impl<A: Adapter> Pep<A> {
         let store = Store::new(&format!("{state_dir}/dist"))?;
         // the instance key signs a root statement after every event, beside the log, as the Python PEP's log does
         let audit_signer = Box::new(FileKey::from_signing_key(instance_key.clone()));
-        let audit = HostAuditLog::open_signing(&store.path("audit.log"), Clock::system(), Some(audit_signer))?;
+        let audit = open_audit_signing(&store.path("audit.log"), Clock::system(), Some(audit_signer))?;
         let installed = Installed::new(&store.dir, install_copy, Some(instance_key.clone()), None);
         // SI6: a store others can write, or another user owns, cannot be believed until a provisioning
         let exposed = install::exposed(&[
