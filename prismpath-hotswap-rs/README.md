@@ -59,7 +59,10 @@ also verifies a home's recorded policy manifest and its signed floor, and the ol
 command, or one the person approves, is rewritten to run in the per call sandbox the policy compiles to (`agent::profile`
 walks the policy's reading domain to the profile, `agent::zone_hold` plans the protected files the runner holds read
 only, `agent::rewrite` makes `updatedInput`), under the interpreter and runner named in `PRISMPATH_SANDBOX_PYTHON` and
-`PRISMPATH_SANDBOX_RUNNER`. `tests/fixtures/profile.json` and `tests/fixtures/zone_hold.json` freeze the compile and the
+`PRISMPATH_SANDBOX_RUNNER`. Whoever sets the hook's environment would choose the program that confines the command, so each
+must be an absolute path to a regular file that neither the group nor others can write. Any other value, or only one of the
+two, refuses a shell command that would run, with cause 129 and the reason (`Runner::from_environment`,
+`tests/test_hook_io_binary.rs`). `tests/fixtures/profile.json` and `tests/fixtures/zone_hold.json` freeze the compile and the
 hold, `tests/fixtures/zones.json` freezes the zone file reader, and `tests/test_hook_sandbox_cross_language.rs` and
 `tests/test_hook_zones_cross_language.rs` have the Python hook and this one decide the same calls and compare
 the answers whole. Each thing it does not read is a row of the root `DIVERGENCES.md`.

@@ -32,6 +32,46 @@ pub struct Runner {
     pub script: String,
 }
 
+/// What a hook that was given no runner says when a shell command would have to be rewritten.
+pub const NO_RUNNER: &str = "no per call sandbox runner is configured for this hook (PRISMPATH_SANDBOX_PYTHON and PRISMPATH_SANDBOX_RUNNER), so the command was not run";
+
+impl Runner {
+    /// The runner the hook's environment names, or None when it names none. Whoever sets the hook's environment would
+    /// otherwise choose the program that is supposed to confine the command, so each of the two paths must be absolute,
+    /// name a regular file, and be writable by its owner alone. A path that is not is refused with its reason, and the
+    /// hook then refuses the command as it does when no sandbox can start.
+    pub fn from_environment(python: Option<String>, script: Option<String>) -> Option<Result<Runner, String>> {
+        if python.is_none() && script.is_none() {
+            return None;
+        }
+        let (Some(python), Some(script)) = (python, script) else {
+            return Some(Err("the sandbox runner needs both PRISMPATH_SANDBOX_PYTHON and PRISMPATH_SANDBOX_RUNNER, and only one is set, so the command was not run".to_string()));
+        };
+        for (name, path) in [("PRISMPATH_SANDBOX_PYTHON", &python), ("PRISMPATH_SANDBOX_RUNNER", &script)] {
+            if let Err(reason) = pinned_program(path) {
+                return Some(Err(format!("{name} is refused ({reason}), so the command was not run")));
+            }
+        }
+        Some(Ok(Runner { python, script }))
+    }
+}
+
+/// Whether `path` is an absolute path to a regular file that neither the group nor others can write.
+fn pinned_program(path: &str) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    if !Path::new(path).is_absolute() {
+        return Err("the path is not absolute".to_string());
+    }
+    let status = std::fs::metadata(path).map_err(|error| format!("the file cannot be read: {error}"))?;
+    if !status.is_file() {
+        return Err("it is not a regular file".to_string());
+    }
+    if status.permissions().mode() & 0o022 != 0 {
+        return Err("the group or others can write it".to_string());
+    }
+    Ok(())
+}
+
 /// The backend the per call sandbox of a hook not nested in `prismpath agent run` is recorded with.
 pub const BACKEND: &str = "bwrap";
 
@@ -46,7 +86,7 @@ pub struct Prepared {
 }
 
 /// The profile and the hold of one shell command, or why it cannot run in the sandbox.
-pub fn prepare(data: &Map<String, Value>, home: &Path, policy: &Policy, evaluation: &Evaluation, runner: Option<&Runner>) -> Result<Prepared, String> {
+pub fn prepare(data: &Map<String, Value>, home: &Path, policy: &Policy, evaluation: &Evaluation, runner: Result<&Runner, &str>) -> Result<Prepared, String> {
     let compile = |image: &[u8]| compile_profile(image, Role::Bash).map_err(|failure| failure.0);
     let input = Value::Object(data.clone());
     let profile = sandbox_profile_for_call(&input, home, &policy.image, None, None, &compile).map_err(|refused| refused.0)?;
@@ -58,8 +98,8 @@ pub fn prepare(data: &Map<String, Value>, home: &Path, policy: &Policy, evaluati
     if let Some(reason) = zone_hold::check_runnable(&hold, &policy.fields) {
         return Err(reason);
     }
-    if runner.is_none() {
-        return Err("no per call sandbox runner is configured for this hook (PRISMPATH_SANDBOX_PYTHON and PRISMPATH_SANDBOX_RUNNER), so the command was not run".to_string());
+    if let Err(reason) = runner {
+        return Err(reason.to_string());
     }
     let profile_sha256 = profile.hash().map_err(|failure| failure.to_string())?;
     Ok(Prepared { profile, profile_sha256, hold, zone_controls: evaluation.zone_control_paths.clone() })

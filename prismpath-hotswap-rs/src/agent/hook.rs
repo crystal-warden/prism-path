@@ -90,6 +90,10 @@ pub struct Options {
     /// would have been rewritten, since nothing could run it.
     #[cfg(target_os = "linux")]
     pub runner: Option<super::rewrite::Runner>,
+    /// Why the environment's runner was refused, when it was (`Runner::from_environment`). The command is then refused
+    /// with this reason in place of the one for a hook with no runner.
+    #[cfg(target_os = "linux")]
+    pub runner_refusal: Option<String>,
 }
 
 impl Options {
@@ -109,6 +113,8 @@ impl Options {
             now: None,
             #[cfg(target_os = "linux")]
             runner: None,
+            #[cfg(target_os = "linux")]
+            runner_refusal: None,
         }
     }
 }
@@ -352,7 +358,7 @@ fn decide_call(home: &Path, data: &Map<String, Value>, session: &str, policy: Ar
                     *refused_for_sandbox.borrow_mut() = Some(floor::SANDBOX_REASON.to_string());
                     return Err("sandbox".to_string());
                 }
-                match super::rewrite::prepare(data, home, &policy, &evaluation, options.runner.as_ref()) {
+                match super::rewrite::prepare(data, home, &policy, &evaluation, options.runner.as_ref().ok_or(options.runner_refusal.as_deref().unwrap_or(super::rewrite::NO_RUNNER))) {
                     Ok(prepared) => *sandboxed.borrow_mut() = Some((prepared, evaluation.workspace.clone())),
                     Err(reason) => {
                         *refused_for_sandbox.borrow_mut() = Some(reason);

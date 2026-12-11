@@ -14,10 +14,13 @@ fn main() {
     let mut raw = Vec::new();
     #[allow(unused_mut)]
     let mut options = Options::new(Environment::from_process());
-    // the interpreter and runner program an allowed shell command is rewritten to run under; without both, such a command is refused
+    // the interpreter and runner program an allowed shell command is rewritten to run under; without both, or with
+    // one that is not an absolute path to a regular file only its owner can write, such a command is refused
     #[cfg(target_os = "linux")]
-    if let (Ok(python), Ok(script)) = (std::env::var("PRISMPATH_SANDBOX_PYTHON"), std::env::var("PRISMPATH_SANDBOX_RUNNER")) {
-        options.runner = Some(prismpath_hotswap_rs::agent::rewrite::Runner { python, script });
+    match prismpath_hotswap_rs::agent::rewrite::Runner::from_environment(std::env::var("PRISMPATH_SANDBOX_PYTHON").ok(), std::env::var("PRISMPATH_SANDBOX_RUNNER").ok()) {
+        Some(Ok(runner)) => options.runner = Some(runner),
+        Some(Err(reason)) => options.runner_refusal = Some(reason),
+        None => {}
     }
     let text = match std::io::stdin().read_to_end(&mut raw) {
         Ok(_) => hook_within(&raw, &options, HOOK_DEADLINE),

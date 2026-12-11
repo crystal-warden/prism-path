@@ -83,7 +83,8 @@ fn a_shell_command_is_rewritten_when_the_environment_names_the_runner() {
     let corpus = corpus();
     let arena = Arena::new(&corpus);
     let one = corpus["cases"].as_array().unwrap().iter().find(|one| one["label"] == "Bash 'ls'").unwrap();
-    let environment = [("PRISMPATH_SANDBOX_PYTHON", "/usr/bin/python3"), ("PRISMPATH_SANDBOX_RUNNER", "/opt/prismpath/sandbox_exec.py")];
+    let script = runner_file(&arena, "runner.py", 0o755);
+    let environment = [("PRISMPATH_SANDBOX_PYTHON", "/usr/bin/python3"), ("PRISMPATH_SANDBOX_RUNNER", script.as_str())];
     let (stdout, code) = run_program_with(&arena, "default", &arena.stdin_bytes(&one["stdin"], "default"), None, &environment);
     assert_eq!(code, 0);
     let answer: Value = serde_json::from_str(&stdout).unwrap();
@@ -91,10 +92,66 @@ fn a_shell_command_is_rewritten_when_the_environment_names_the_runner() {
     // bubblewrap is the one thing the host may lack, and then the answer is the refusal Python gives
     if output["permissionDecision"] == "allow" {
         let command = output["updatedInput"]["command"].as_str().unwrap();
-        assert!(command.starts_with("/usr/bin/python3 -I /opt/prismpath/sandbox_exec.py --workspace "), "{command}");
+        assert!(command.starts_with(&format!("/usr/bin/python3 -I {script} --workspace ")), "{command}");
         assert!(command.ends_with(" -- ls"), "{command}");
     } else {
         assert!(output["permissionDecisionReason"].as_str().unwrap().contains("bwrap is missing"), "{stdout}");
+    }
+}
+
+/// A file in the arena with `mode`, and its path.
+#[cfg(target_os = "linux")]
+fn runner_file(arena: &Arena, name: &str, mode: u32) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = arena.root.join(name);
+    std::fs::write(&path, "# a runner\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+    path.display().to_string()
+}
+
+/// The answer to `ls` when the environment names this interpreter and runner.
+#[cfg(target_os = "linux")]
+fn answer_with_runner(arena: &Arena, corpus: &Value, python: Option<&str>, script: Option<&str>) -> String {
+    let one = corpus["cases"].as_array().unwrap().iter().find(|one| one["label"] == "Bash 'ls'").unwrap();
+    let mut environment = Vec::new();
+    if let Some(python) = python {
+        environment.push(("PRISMPATH_SANDBOX_PYTHON", python));
+    }
+    if let Some(script) = script {
+        environment.push(("PRISMPATH_SANDBOX_RUNNER", script));
+    }
+    let (stdout, code) = run_program_with(arena, "default", &arena.stdin_bytes(&one["stdin"], "default"), None, &environment);
+    assert_eq!(code, 0);
+    stdout
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_runner_from_the_environment_that_is_not_pinned_is_refused_as_the_sandbox_being_unavailable() {
+    let corpus = corpus();
+    let arena = Arena::new(&corpus);
+    let writable = runner_file(&arena, "group_writable.py", 0o775);
+    let others_writable = runner_file(&arena, "others_writable.py", 0o757);
+    let good = runner_file(&arena, "good.py", 0o755);
+    let directory = arena.root.join("a_directory");
+    std::fs::create_dir(&directory).unwrap();
+    let directory = directory.display().to_string();
+    let missing = arena.root.join("missing.py").display().to_string();
+    let refused: [(&str, Option<&str>, Option<&str>); 6] = [
+        ("PRISMPATH_SANDBOX_RUNNER is refused (the group or others can write it)", Some("/usr/bin/python3"), Some(&writable)),
+        ("PRISMPATH_SANDBOX_RUNNER is refused (the group or others can write it)", Some("/usr/bin/python3"), Some(&others_writable)),
+        ("PRISMPATH_SANDBOX_RUNNER is refused (it is not a regular file)", Some("/usr/bin/python3"), Some(&directory)),
+        ("PRISMPATH_SANDBOX_RUNNER is refused (the file cannot be read", Some("/usr/bin/python3"), Some(&missing)),
+        ("PRISMPATH_SANDBOX_PYTHON is refused (the path is not absolute)", Some("python3"), Some(&good)),
+        ("needs both PRISMPATH_SANDBOX_PYTHON and PRISMPATH_SANDBOX_RUNNER", None, Some(&good)),
+    ];
+    for (reason, python, script) in refused {
+        let stdout = answer_with_runner(&arena, &corpus, python, script);
+        let answer: Value = serde_json::from_str(&stdout).unwrap();
+        let output = &answer["hookSpecificOutput"];
+        assert_eq!(output["permissionDecision"], "deny", "{stdout}");
+        let text = output["permissionDecisionReason"].as_str().unwrap();
+        assert!(text.contains("cause 129 agent:sandbox-unavailable") && text.contains(reason), "{reason}: {stdout}");
     }
 }
 
