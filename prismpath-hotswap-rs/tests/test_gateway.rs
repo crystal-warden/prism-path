@@ -417,7 +417,7 @@ struct Service {
     wake: Box<dyn Fn() + Send>,
 }
 
-fn read_scripted_request(stream: &mut dyn Read) -> Vec<u8> {
+fn read_scripted_request<R: Read + ?Sized>(stream: &mut R) -> Vec<u8> {
     let mut data = Vec::new();
     let mut chunk = [0u8; 65536];
     while !data.windows(4).any(|window| window == b"\r\n\r\n") {

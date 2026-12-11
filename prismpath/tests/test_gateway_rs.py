@@ -17,6 +17,7 @@ import os
 import random
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -50,6 +51,8 @@ def _toolkit():
                            without_date=sessions.without_date, fixed_home=sessions.fixed_home)
 
 
+@pytest.mark.skipif(json.loads(CORPUS.read_text(encoding="utf-8")).get("python") not in (None, ".".join(str(part) for part in sys.version_info[:3])),
+                    reason="the corpus was written by another Python release, whose ipaddress spells some addresses otherwise")
 def test_the_committed_corpus_is_what_the_reference_does_now(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     generator = _generator()

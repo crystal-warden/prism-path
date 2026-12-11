@@ -39,7 +39,9 @@ OUT = HERE / "conformance" / "gateway.json"
 
 
 def main() -> None:
-    corpus = {"format": FORMAT, "note": __doc__.split("\n\n")[0], "now": NOW, "grants": grant_cases(), "identity": identity_cases(),
+    corpus = {"format": FORMAT, "note": __doc__.split("\n\n")[0], "now": NOW,
+              "python": ".".join(str(part) for part in sys.version_info[:3]),   # ipaddress spells some addresses by release
+              "grants": grant_cases(), "identity": identity_cases(),
               "agents": agent_cases(), "sessions": session_cases()}
     corpus["kind"] = kind_cases(corpus["identity"], corpus["agents"])
     OUT.write_text(json.dumps(corpus, indent=1, sort_keys=True) + "\n", encoding="utf-8")

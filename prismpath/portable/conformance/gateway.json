@@ -16232,6 +16232,7 @@
  },
  "note": "Freeze the gateway corpus: what the gateway reads and decides, as bytes in and a result out, so Python and Rust\nreplay one file (`prismpath/gateway/`, spec-policy-distribution.md section 13).",
  "now": 1800003600,
+ "python": "3.12.3",
  "sessions": [
   {
    "answers": [
