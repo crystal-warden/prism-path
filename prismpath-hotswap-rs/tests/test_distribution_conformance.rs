@@ -292,6 +292,12 @@ rust_cases! {
     case_310_egress_hosts_naming_source_sha256 => "310_egress_hosts_naming_source_sha256",
     /// case_310: E11, V4, a member of the wrong form.
     case_310_manifest_sha256_not_a_hash => "310_manifest_sha256_not_a_hash",
+    /// case_323: 9.4, V11, a gateway's `policy.core` names only the classes its reading gives.
+    case_323_gateway_names_the_classes_its_reading_gives => "323_gateway_names_the_classes_its_reading_gives",
+    /// case_323: 9.4, V11, a method class the reading never gives is `policy:out-of-domain`.
+    case_323_gateway_names_a_method_class_its_reading_never_gives => "323_gateway_names_a_method_class_its_reading_never_gives",
+    /// case_323: 9.4, V11, a field the reading does not have is `policy:out-of-domain`.
+    case_323_gateway_reads_a_field_its_reading_does_not_have => "323_gateway_reads_a_field_its_reading_does_not_have",
 }
 
 #[test]
@@ -303,13 +309,13 @@ fn every_case_the_corpus_runs_on_rust_has_its_test() {
     assert_eq!(named, rust);
 }
 
-/// case_104: I1, Rust's part. Every corpus case on the host kind replays to the verdict Python recorded.
+/// case_104: I1, Rust's part. Every corpus case on the host kind and the gateway kind replays to the verdict Python recorded.
 #[test]
 fn every_case_on_a_kind_rust_has_built_decides_as_python_did() {
     // the host cases that run on Python alone included: one verifier answers alike everywhere it runs. The
-    // mesh cases are the C core's, a kind this crate has not built.
+    // mesh cases are the C core's, and the agent cases Python's, kinds this crate has not built.
     let mut decided = 0;
-    for case in cases().iter().filter(|case| case["pep"]["kind"] == "host") {
+    for case in cases().iter().filter(|case| matches!(case["pep"]["kind"].as_str(), Some("host" | "gateway"))) {
         assert_eq!(decide(case), case["expect"], "{}", case["name"]);
         decided += 1;
     }

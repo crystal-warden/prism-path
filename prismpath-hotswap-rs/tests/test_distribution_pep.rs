@@ -1392,24 +1392,27 @@ fn case_138_an_update_whose_release_id_names_an_unstaged_artifact_keeps_the_old_
 }
 
 /// case_281: E8, V5, ID8. An envelope of `identity.bundle` or `identity.map` for target `gateway` is well formed, so
-/// a `host` PEP refuses it with `dist:target-mismatch` and not `dist:bad-format`, and an artifact name the closed
-/// list does not hold is `dist:bad-format`. Rust builds the `host` kind only, so the `mesh` refusal is the C core's and
-/// Python's, and the `gateway` PEP that accepts and reads the two bodies (ID1, ID2) is Python's; the names, the
-/// kinds' roles and their body bound are the format's, which Rust reads and writes as Python does.
+/// a `host` PEP refuses it with `dist:target-mismatch` and not `dist:bad-format`, a `gateway` PEP accepts it, and an
+/// artifact name the closed list does not hold is `dist:bad-format`. Rust builds the `host` kind's machine only, so the
+/// `mesh` refusal is the C core's and Python's, and the gateway half is the verifier's with a gateway's row (V5, V11).
 #[test]
 fn case_281_the_identity_kinds_are_artifacts_a_host_pep_reads_and_refuses_for_another_target() {
     use prismpath_hotswap_rs::dist::verify::{self, PepView};
     let enforcement_point = EnforcementPoint::new("281");
     let pep = PepView::new(TargetKind::Host, STREAM).unwrap();
-    assert!(PepView::new(TargetKind::Gateway, STREAM).is_err(), "Rust builds no gateway PEP");
-    let (bundle, map) = (canon2::write_json(&json!({"domains": {}, "encoding": "canon/2", "format": "prismpath.dist-identity-bundle/1"})).unwrap(),
-                         canon2::write_json(&json!({"encoding": "canon/2", "entries": [], "format": "prismpath.dist-identity-map/1"})).unwrap());
+    let gateway = PepView::new(TargetKind::Gateway, STREAM).unwrap();
+    // the bodies the gateway corpus holds: a bundle of two trust domains' CA certificates and an identity map
+    let corpus: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{}/tests/fixtures/gateway.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+    let held = |section: &str| hex::decode(corpus["identity"][section][0]["body"].as_str().unwrap()).unwrap();
+    let (bundle, map) = (held("bundles"), held("maps"));
     for (artifact, body) in [(ArtifactKind::IdentityBundle, &bundle), (ArtifactKind::IdentityMap, &map)] {
         assert_eq!(ArtifactKind::from_name(artifact.name()), Some(artifact));
         let args = Args { targets: vec![TargetKind::Gateway], seq: 2, ..Args::default() };
         let sealed = seal(artifact, body, &args);
         let verdict = verify::verify(&sealed, body, enforcement_point.pep.trust(), &pep, NOW);
         assert_eq!(verdict.cause.as_deref(), Some("dist:target-mismatch"), "{artifact}");
+        // a gateway PEP takes it, since the gateway uses both identity kinds
+        assert_eq!(verify::verify(&sealed, body, enforcement_point.pep.trust(), &gateway, NOW).cause, None, "{artifact} on a gateway");
         // a trusted release for the host itself is no better: no host PEP uses an identity kind
         let for_host = seal(artifact, body, &Args { seq: 2, ..Args::default() });
         assert_eq!(verify::verify(&for_host, body, enforcement_point.pep.trust(), &pep, NOW).cause.as_deref(), Some("dist:target-mismatch"), "{artifact} for host");

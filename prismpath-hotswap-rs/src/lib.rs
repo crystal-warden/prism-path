@@ -29,7 +29,6 @@ pub mod audit_log;
 pub mod core_image;
 pub mod dist;
 pub mod flow_authority;
-#[cfg(unix)]
 pub mod gateway;
 pub mod governor;
 pub mod host;

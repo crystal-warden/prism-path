@@ -42,6 +42,7 @@ REPLAYERS = {"P": REPO / "tests" / "test_distribution_corpus.py",
 # carry; the product's own boundary check covers its packages.
 RESEARCH_ONLY = {99: ROOT / "tools" / "tests" / "test_export.py"}
 C_KINDS = frozenset({"mesh", "cfs"})
+R_KINDS = frozenset({"host", "gateway"})
 OPEN_CASES_FILE = REPO / "tests" / "distribution_open_cases.json"
 
 
@@ -158,7 +159,7 @@ def test_only_case_099_is_research_only():
 
 def test_the_corpus_runs_each_case_where_the_spec_says():
     """I1: each case runs only where its row says, a C case only on a kind the C core has, a Rust case only on
-    `host`, and the copies of one case together run everywhere its row names."""
+    `host` or `gateway`, and the copies of one case together run everywhere its row names."""
     where = {}
     for case in (CORPUS["cases"] + CORPUS["release_ids"] + CORPUS["frames"] + CORPUS["widening"]
                  + CORPUS["commits"] + CORPUS.get("floor_voice", []) + CORPUS.get("reconcile_deadline", [])):
@@ -166,7 +167,7 @@ def test_the_corpus_runs_each_case_where_the_spec_says():
         assert number in SPEC and set(case["runs_on"]) <= set(SPEC[number]["runs_on"]), case["name"]
         assert case["name"].startswith(f"{number:03d}_")
         kind = case.get("pep", {}).get("kind", case.get("kind", "host"))
-        assert ("C" not in case["runs_on"] or kind in C_KINDS) and ("R" not in case["runs_on"] or kind == "host")
+        assert ("C" not in case["runs_on"] or kind in C_KINDS) and ("R" not in case["runs_on"] or kind in R_KINDS)
         where.setdefault(number, set()).update(case["runs_on"])
     assert all(runs == set(SPEC[number]["runs_on"]) for number, runs in where.items()), where
 

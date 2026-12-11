@@ -3,7 +3,9 @@
 //! The secrets a gateway attaches for an agent, held in the gateway's own home and never in a workspace
 //! (`prismpath/gateway/secret_store.py`, spec-policy-distribution.md section 13.3).
 //!
-//!     <home>/secrets.json   {"format": "prismpath.gateway-secrets/1", "secrets": {"admin_token": "Bearer ..."}}
+//! ```text
+//! <home>/secrets.json   {"format": "prismpath.gateway-secrets/1", "secrets": {"admin_token": "Bearer ..."}}
+//! ```
 //!
 //! The file is a regular file, not a link, owned by the user the gateway runs as, with no permission for its group or
 //! anyone else, in a home directory that user owns and no one else can write. The store is read when the gateway starts

@@ -2,7 +2,9 @@
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
 //! A unix socket upstream the gateway can check is reachable only by the gateway (`prismpath/gateway/upstream_socket.py`).
 //!
-//!     prismpath gateway --upstream unix:/home/service/run/service.sock
+//! ```text
+//! prismpath gateway --upstream unix:/home/service/run/service.sock
+//! ```
 //!
 //! A TCP upstream cannot be checked this way, since any process that can reach the address meets the service directly.
 //! A socket is reached through the file system, so the file system says who can open it. `refusal_reason` answers why a

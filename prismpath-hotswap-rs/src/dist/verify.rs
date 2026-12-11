@@ -272,7 +272,12 @@ pub fn verify(sealed: &[u8], body: &[u8], trust: &TrustStore, pep: &PepView, now
         }
     }
     // V11: the artifact's own check
-    if let Some(cause) = envelope.artifact.row().check.and_then(|check| check(&envelope, body, pep)) {
+    // the kind's own check of a policy.core, in the domain the kind decides in, else the artifact's
+    let own = match (envelope.artifact, target.policy_core_check) {
+        (ArtifactKind::PolicyCore, Some(check)) => check(body, envelope.policy_sha256.as_str()),
+        _ => envelope.artifact.row().check.and_then(|check| check(&envelope, body, pep)),
+    };
+    if let Some(cause) = own {
         return refuse(&cause, envelope, time_floor);
     }
     // O2 to O4, K5: the rotation's own rules
