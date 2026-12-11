@@ -15,6 +15,7 @@
 //!   zone_hold the owner's protected files a shell command holds read only (Linux)
 //!   rewrite   an allowed shell command rewritten to run in the per call sandbox (Linux)
 //!   contextcloud the Context Cloud adapter of the zone information point (Linux)
+//!   parsefacts   the `parse` information point: what an edit to a Python file is (Linux)
 //!   zones     the owner's protected code zones: the zone file, its information points and control paths
 //!
 //! Python is the reference. The same input, workspace and home give the same standard output, exit code, journal
@@ -23,6 +24,8 @@
 pub mod answer;
 #[cfg(target_os = "linux")]
 pub mod contextcloud;
+#[cfg(target_os = "linux")]
+pub mod parsefacts;
 pub mod evaluate;
 pub mod floor;
 pub mod follower;

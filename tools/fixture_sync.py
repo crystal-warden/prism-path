@@ -31,7 +31,7 @@ COPIES = {
     "prismpath-hotswap-rs/tests/fixtures": (KERNEL_CORPUS, ["agent_proxies", "core_image", "distribution",
                                                             "edit_reader", "floor_trail", "hook_io", "host_trace", "hotswap",
                                                             "install_larger", "merkle_consistency", "merkle_stream",
-                                                            "profile", "receipts", "run_store", "sandbox",
+                                                            "parse_facts", "profile", "receipts", "run_store", "sandbox",
                                                             "verify_proofs", "widening_compare", "zone_hold",
                                                             "zones"]),
     # the four starter policy images a Rust test records into the agent homes it builds

@@ -551,6 +551,8 @@
       "portable/gen_floor_trail_fixtures.py",
       "portable/gen_edit_reader_fixtures.py",
       "portable/gen_python_names_rs.py",
+      "portable/gen_parsefacts_rs.py",
+      "portable/gen_parse_facts_fixtures.py",
       "portable/gen_agent_proxies_fixtures.py",
       "portable/agent_proxies_driver.py",
       "portable/gen_guard_conformance.py",

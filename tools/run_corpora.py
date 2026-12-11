@@ -247,6 +247,10 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "py": [pytest("prismpath/tests/test_edit_reader_corpus.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_edit_reader", "prismpath-hotswap-rs/tests/test_edit_reader.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/parse_facts": {
+        "py": [pytest("prismpath/tests/test_parse_facts_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_parse_facts", "prismpath-hotswap-rs/tests/test_parse_facts.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/run_store": {
         "py": [pytest("prismpath/tests/test_run_store_corpus.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_run_store", "prismpath-hotswap-rs/tests/test_run_store.rs")],
