@@ -305,7 +305,8 @@ def test_a_reset_is_accepted_only_when_the_authority_key_signed_it(witnessed):
     with pytest.raises(witness.Refused) as stale_refused:                    # from a generation the witness no longer holds
         w.cosign_home(reset(signer, reset_from=2))
     assert stale_refused.value.reason == "reset_not_current"
-    for bad in (reset(signer, reason=""), reset(signer, reason="x" * 201), reset(signer, reason="two\nlines")):
+    for bad in (reset(signer, reason=""), reset(signer, reason="x" * 201), reset(signer, reason="two\nlines"),
+                reset(signer, reset_from=0), reset(signer, reset_from=None)):
         with pytest.raises(witness.Refused) as unreadable:
             w.cosign_home(bad)
         assert unreadable.value.reason == "bad_reset"
@@ -380,6 +381,28 @@ def test_a_witness_answering_under_another_key_stops_a_write(witnessed, world):
         init(world, manifest(world, 3))
     assert snapshot(agent) == before
     assert home_witness.check_live(agent)["status"] == "invalid"
+
+
+@pytest.mark.parametrize("what", ("another witness key", "another statement"))
+def test_a_cosignature_that_is_not_the_pinned_witnesss_of_this_statement_stops_a_write(witnessed, world, monkeypatch,
+                                                                                        what):
+    """A server in the way, or a witness that answers for something else: the home keeps nothing and writes nothing."""
+    agent, _whome, _serving = witnessed
+    (agent / home_witness.CACHE_FILE).unlink()
+    other = keys.fixed_signer(bytes([6]) * 32)
+    pinned = keys.load_signer(str(Path(world / "witness" / ws.KEY)))
+
+    def answer(url, doc, timeout=ws.TIMEOUT):
+        signer, statement = (other, doc["statement"]) if what == "another witness key" else (
+            pinned, hg.make_statement(keys.load_signer(str(agent / "authority.key")), generation=99,
+                                      floor_digest=hg.EMPTY_FLOOR_SHA256, time_us=1))
+        return {"format": ws.ANSWER_FORMAT, "cosignature": hg.make_cosignature(signer, statement, 1)}
+
+    monkeypatch.setattr(ws, "ask", answer)
+    before = snapshot(agent)
+    with pytest.raises(AgentError, match="not its cosignature of this statement under the pinned key"):
+        init(world, manifest(world, 3))
+    assert snapshot(agent) == before and not (agent / home_witness.CACHE_FILE).exists()
 
 
 def test_a_witness_that_refuses_the_authority_key_stops_a_write(world):
