@@ -45,6 +45,7 @@ docs/standards/taxonomies/nist_ai_rmf.json
 docs/standards/taxonomies/owasp_agentic_top10.json
 prismpath-hotswap-rs/Cargo.toml
 prismpath-hotswap-rs/README.md
+prismpath-hotswap-rs/src/audit_log.rs
 prismpath-hotswap-rs/src/dist/envelope.rs
 prismpath-hotswap-rs/src/dist/floor.rs
 prismpath-hotswap-rs/src/dist/install.rs
@@ -58,9 +59,11 @@ prismpath-hotswap-rs/src/dist/verify.rs
 prismpath-hotswap-rs/src/flow_authority.rs
 prismpath-hotswap-rs/src/host.rs
 prismpath-hotswap-rs/src/host_fresh.rs
+prismpath-hotswap-rs/src/keys.rs
 prismpath-hotswap-rs/src/lib.rs
 prismpath-hotswap-rs/src/merkle.rs
 prismpath-hotswap-rs/src/pyval.rs
+prismpath-hotswap-rs/src/root_signer.rs
 prismpath-hotswap-rs/src/root_statement.rs
 prismpath-hotswap-rs/tests/common/dist.rs
 prismpath-hotswap-rs/tests/common/install.rs
@@ -70,6 +73,8 @@ prismpath-hotswap-rs/tests/fixtures/distribution.json
 prismpath-hotswap-rs/tests/fixtures/host_trace.json
 prismpath-hotswap-rs/tests/fixtures/hotswap.json
 prismpath-hotswap-rs/tests/fixtures/install_larger.json
+prismpath-hotswap-rs/tests/fixtures/merkle_consistency.json
+prismpath-hotswap-rs/tests/fixtures/merkle_stream.json
 prismpath-hotswap-rs/tests/fixtures/receipts.json
 prismpath-hotswap-rs/tests/fixtures/stream_floor_run.json
 prismpath-hotswap-rs/tests/fixtures/stream_run.json
@@ -90,6 +95,7 @@ prismpath-hotswap-rs/tests/test_host_trace.rs
 prismpath-hotswap-rs/tests/test_hotswap_conformance.rs
 prismpath-hotswap-rs/tests/test_receipt_edges.rs
 prismpath-hotswap-rs/tests/test_receipt_verify.rs
+prismpath-hotswap-rs/tests/test_receipt_writer.rs
 prismpath-preflight/Cargo.toml
 prismpath-preflight/README.md
 prismpath-preflight/src/lib.rs

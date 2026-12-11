@@ -25,12 +25,15 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+pub mod audit_log;
 pub mod dist;
 pub mod flow_authority;
 pub mod host;
 mod host_fresh;
+pub mod keys;
 pub mod merkle;
 mod pyval;
+pub mod root_signer;
 pub mod root_statement;
 
 // --- .ppt format facts (read-only mirror of prismpath/kernel/ppt_compile.py / TABLE_FORMAT.md) ---
