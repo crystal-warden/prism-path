@@ -249,7 +249,8 @@ provisioning over a lost record starts each install sequence at that floor. The 
 start over one that others can write locks. Every frozen, locked or held state shows in status and in the cause and
 subject bytes of every beat. A home that follows a stream seals its runs with its instance key, with the committed
 release's signature block as the image attestation, and the action floor's receipts are chained and sealed through
-the Evidence layer. A whole older copy of every part on every medium is the one change the node cannot see itself,
+the Evidence layer. An operator answer the PEP applies is kept beside those receipts under the same seal, so the Gemara
+export checks its signature and binding again instead of trusting the PEP. A whole older copy of every part on every medium is the one change the node cannot see itself,
 and the controller's counter check catches it.
 
 **Grammar.** A definition is a kind word followed by `option=value` pairs separated by spaces, in any
