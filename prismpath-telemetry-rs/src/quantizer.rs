@@ -615,7 +615,7 @@ pub fn build_partitions(graph: &Graph) -> Result<HashMap<String, FieldPartition>
     }
     let mut parts = HashMap::new();
     for (field, atoms) in extract_flow_atoms(graph)? {
-        let kind = classify_kind(&atoms).map_err(|reason| format!("{field}: {reason}"))?;
+        let kind = classify_kind(&atoms)?;
         let part = match kind {
             FieldKind::Numeric => numeric_partition(&field, &atoms),
             FieldKind::Categorical => categorical_partition(&field, &atoms),
@@ -634,7 +634,7 @@ fn defined_partitions(graph: &Graph) -> Result<HashMap<String, FieldPartition>, 
     let mut parts = HashMap::new();
     for (field, atoms) in extract_flow_atoms(graph)? {
         let Some(definition) = graph.fields.get(&field) else {
-            let kind = classify_kind(&atoms).map_err(|reason| format!("{field}: {reason}"))?;
+            let kind = classify_kind(&atoms)?;
             let part = match kind {
                 FieldKind::Numeric => numeric_partition(&field, &atoms),
                 FieldKind::Categorical => categorical_partition(&field, &atoms),

@@ -715,7 +715,34 @@ def canary_cases():
              "decoded.ndjson": _ndjson(_decoded(CANARY_ROUTES)) + "{broken\n"}
     out.append(_canary_case("unparseable_lines", ["flow.md", "--raw", "raw.ndjson", "--decoded", "decoded.ndjson",
                                                   "--route-node", "classify", "--json", "report.json"], dirty))
+    out.extend(_canary_refusals())
     return {"flow": CANARY_FLOW, "cases": out}
+
+
+CANARY_UNCARRIED_FLOW = """---
+name: uncarried
+start: classify
+---
+## classify
+-> unread: when temp == None
+-> ok: else
+## unread
+## ok
+"""
+
+
+def _canary_refusals():
+    """Input the tool cannot compare. It prints the reason and exits 1, where it once ended in a traceback."""
+    argv = ["flow.md", "--raw", "raw.ndjson", "--decoded", "decoded.ndjson", "--route-node", "classify"]
+    legs = {"raw.ndjson": _ndjson(CANARY_RAW), "decoded.ndjson": _ndjson(_decoded(CANARY_ROUTES))}
+    listed = [{"temp": 95, "armed": True, "id": ["a"]}, *CANARY_RAW[1:]]
+    return [
+        _canary_case("a_raw_capture_that_is_not_there", argv, {"flow.md": CANARY_FLOW, "decoded.ndjson": legs["decoded.ndjson"]}),
+        _canary_case("a_flow_that_is_not_there", argv, dict(legs)),
+        _canary_case("a_flow_the_codec_cannot_carry", argv, {"flow.md": CANARY_UNCARRIED_FLOW, **legs}),
+        _canary_case("an_identity_that_is_a_list_has_none_to_compare", argv + ["--id-field", "id"],
+                     {"flow.md": CANARY_FLOW, "raw.ndjson": _ndjson(listed), "decoded.ndjson": legs["decoded.ndjson"]}),
+    ]
 
 
 def _canary_case(name, argv, files):

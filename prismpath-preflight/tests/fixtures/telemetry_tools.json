@@ -1084,6 +1084,86 @@
      "unencodable_raw": 0
     },
     "status": 1
+   },
+   {
+    "argv": [
+     "flow.md",
+     "--raw",
+     "raw.ndjson",
+     "--decoded",
+     "decoded.ndjson",
+     "--route-node",
+     "classify"
+    ],
+    "files": {
+     "decoded.ndjson": "{\"facet_route\": \"critical\"}\n{\"facet_route\": \"warn\"}\n{\"facet_route\": \"ok\"}\n",
+     "flow.md": "---\nname: canary_guard\nstart: classify\n---\n## classify\n-> critical: when temp >= 90 and armed\n-> warn: when temp >= 50\n-> ok: else\n## critical\n## warn\n## ok\n"
+    },
+    "markdown": "cannot read 'raw.ndjson': [Errno 2] No such file or directory: 'raw.ndjson'",
+    "name": "a_raw_capture_that_is_not_there",
+    "report": null,
+    "status": 1
+   },
+   {
+    "argv": [
+     "flow.md",
+     "--raw",
+     "raw.ndjson",
+     "--decoded",
+     "decoded.ndjson",
+     "--route-node",
+     "classify"
+    ],
+    "files": {
+     "decoded.ndjson": "{\"facet_route\": \"critical\"}\n{\"facet_route\": \"warn\"}\n{\"facet_route\": \"ok\"}\n",
+     "raw.ndjson": "{\"temp\": 95, \"armed\": true, \"id\": \"a\"}\n{\"temp\": 60, \"armed\": false, \"id\": \"b\"}\n{\"temp\": 10, \"armed\": true, \"id\": \"c\"}\n"
+    },
+    "markdown": "cannot read flow 'flow.md': [Errno 2] No such file or directory: 'flow.md'",
+    "name": "a_flow_that_is_not_there",
+    "report": null,
+    "status": 1
+   },
+   {
+    "argv": [
+     "flow.md",
+     "--raw",
+     "raw.ndjson",
+     "--decoded",
+     "decoded.ndjson",
+     "--route-node",
+     "classify"
+    ],
+    "files": {
+     "decoded.ndjson": "{\"facet_route\": \"critical\"}\n{\"facet_route\": \"warn\"}\n{\"facet_route\": \"ok\"}\n",
+     "flow.md": "---\nname: uncarried\nstart: classify\n---\n## classify\n-> unread: when temp == None\n-> ok: else\n## unread\n## ok\n",
+     "raw.ndjson": "{\"temp\": 95, \"armed\": true, \"id\": \"a\"}\n{\"temp\": 60, \"armed\": false, \"id\": \"b\"}\n{\"temp\": 10, \"armed\": true, \"id\": \"c\"}\n"
+    },
+    "markdown": "NOT READY: policy 'flow.md' cannot be carried by the codec: a comparison with None tests for an absent field, and the codec does not carry absence yet",
+    "name": "a_flow_the_codec_cannot_carry",
+    "report": null,
+    "status": 1
+   },
+   {
+    "argv": [
+     "flow.md",
+     "--raw",
+     "raw.ndjson",
+     "--decoded",
+     "decoded.ndjson",
+     "--route-node",
+     "classify",
+     "--id-field",
+     "id"
+    ],
+    "files": {
+     "decoded.ndjson": "{\"facet_route\": \"critical\"}\n{\"facet_route\": \"warn\"}\n{\"facet_route\": \"ok\"}\n",
+     "flow.md": "---\nname: canary_guard\nstart: classify\n---\n## classify\n-> critical: when temp >= 90 and armed\n-> warn: when temp >= 50\n-> ok: else\n## critical\n## warn\n## ok\n",
+     "raw.ndjson": "{\"temp\": 95, \"armed\": true, \"id\": [\"a\"]}\n{\"temp\": 60, \"armed\": false, \"id\": \"b\"}\n{\"temp\": 10, \"armed\": true, \"id\": \"c\"}\n"
+    },
+    "markdown": "an event identity must be a string, a number, a boolean or null",
+    "name": "an_identity_that_is_a_list_has_none_to_compare",
+    "report": null,
+    "status": 1
    }
   ],
   "flow": "---\nname: canary_guard\nstart: classify\n---\n## classify\n-> critical: when temp >= 90 and armed\n-> warn: when temp >= 50\n-> ok: else\n## critical\n## warn\n## ok\n"
