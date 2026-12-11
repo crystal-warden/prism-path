@@ -51,7 +51,6 @@ prismpath-hotswap-rs/src/agent/evaluate.rs
 prismpath-hotswap-rs/src/agent/floor.rs
 prismpath-hotswap-rs/src/agent/follower.rs
 prismpath-hotswap-rs/src/agent/home.rs
-prismpath-hotswap-rs/src/agent/install_read.rs
 prismpath-hotswap-rs/src/agent/hook.rs
 prismpath-hotswap-rs/src/agent/legacy.rs
 prismpath-hotswap-rs/src/agent/manifest.rs
@@ -87,6 +86,9 @@ prismpath-hotswap-rs/src/core_image/scope.rs
 prismpath-hotswap-rs/src/dist/envelope.rs
 prismpath-hotswap-rs/src/dist/floor.rs
 prismpath-hotswap-rs/src/dist/install.rs
+prismpath-hotswap-rs/src/dist/install/held.rs
+prismpath-hotswap-rs/src/dist/install/marks.rs
+prismpath-hotswap-rs/src/dist/install/reader.rs
 prismpath-hotswap-rs/src/dist/mod.rs
 prismpath-hotswap-rs/src/dist/pep.rs
 prismpath-hotswap-rs/src/dist/reconcile.rs

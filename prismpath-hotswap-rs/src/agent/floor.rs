@@ -49,7 +49,7 @@ use super::search::{link_out_of, searched_directory};
 use super::zones::{SharedInformationPoint, Terms};
 use super::session::AgentFold;
 use crate::core_image::{target_decision, Decision as CoreDecision, DecisionKind, Policy, Verdict};
-use crate::dist::install::Rate;
+use crate::dist::install::{AsName, Rate};
 use crate::dist::ArtifactKind;
 use crate::floor_log::{self, FloorLog};
 use crate::host::atomic_write_private_bytes;
@@ -548,7 +548,7 @@ pub fn ask_home_floor(home: &Path, reading: &Map<String, Value>, now: i64, sessi
     let (held, installed) = held_floor(home);
     let Some(held) = held else { return Ok(Floor::Silent) };
     let names = ceiling_names(&installed).map_err(|refused| failure(refused.0))?;
-    let image = held.body("policy.core").map(Vec::as_slice);
+    let image = held.bodies.get(&AsName::Artifact(ArtifactKind::PolicyCore)).map(Vec::as_slice);
     let answer = ask(image, reading, true, &names);
     let rule = answer.rule.clone();
     let purpose = rule.as_deref().and_then(|rule| held.purpose(rule)).map(str::to_string);
@@ -581,7 +581,7 @@ pub fn ask_home_floor(home: &Path, reading: &Map<String, Value>, now: i64, sessi
     if outcome == ALLOW {
         cause = Some(ALLOWED.to_string());
     }
-    let policy_sha256 = held.policy_sha256.clone();
+    let policy_sha256 = held.policy_sha256().as_str().to_string();
     let mut receipt = Map::new();
     receipt.insert("basis".to_string(), json!("floor"));
     receipt.insert("cause".to_string(), json!(cause));
@@ -629,7 +629,7 @@ pub fn floor_image(home: &Path) -> Option<Vec<u8>> {
         return None;
     }
     let (held, _installed) = held_floor(home);
-    held?.body("policy.core").cloned()
+    held?.bodies.get(&AsName::Artifact(ArtifactKind::PolicyCore)).cloned()
 }
 
 fn bytes_of(path: &str) -> Bytes {
@@ -838,7 +838,7 @@ pub fn seal_floor_receipts(home: &Path) -> Result<(), FloorFailure> {
     }
     let (held, _installed) = held_floor(home);
     let signer = FileKey::load(&key).map_err(|error| failure(error.to_string()))?;
-    let policy = held.map(|set| set.policy_sha256);
+    let policy = held.map(|set| set.doc.policy_sha256.as_str().to_string());
     floor_receipts(home).seal(&signer as &dyn Signer, policy.as_deref()).map_err(|error| failure(error.to_string()))?;
     Ok(())
 }
