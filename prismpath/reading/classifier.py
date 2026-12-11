@@ -83,7 +83,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from prismpath.ports.information import InformationPoint
-from prismpath.reading.argv_reading import command_class, git_control_target, lands_on_control_parent
+from prismpath.reading.argv_reading import command_class, expansion_hazard, git_control_target, lands_on_control_parent
 
 CLASSIFIER_VERSION = 3
 MOUNT = "/workspace"          # where the sandbox mounts the workspace, and the path the model is told
@@ -206,7 +206,7 @@ _SCHEMA: Dict[str, Tuple[Dict[str, type], Dict[str, type]]] = {
     "read_file": ({"path": str}, {}),
     "write_file": ({"path": str, "content": str}, {}),
     "delete_path": ({"path": str}, {}),
-    "run_command": ({"argv": list}, {}),
+    "run_command": ({"argv": list}, {"literal": list}),   # literal: positions of quoted pattern words, from the hook
     "git": ({"subcommand": str}, {"args": list}),
     "connect": ({"host": str, "port": int}, {}),
 }
@@ -1402,6 +1402,8 @@ def _classify_base(call: Any, config: Config) -> Dict[str, Any]:
     reading["proc_class"] = proc_class(argv)
     reading["kill_by_pattern"] = kill_by_pattern(argv)
     reading["command_class"] = command_class(argv)
+    if reading["command_class"] == "read_only" and expansion_hazard(argv, args.get("literal", [])):
+        reading["command_class"] = "mutating"
     if reading["command_class"] == "git":
         op, remote, paths = git_facts(argv[1] if len(argv) > 1 else None, argv[2:], config)
         reading["git_op"], reading["remote_class"] = op, remote

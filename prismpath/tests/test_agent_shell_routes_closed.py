@@ -2,9 +2,10 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """Three routes by which a shell command the starters allowed changed what it should not, each closed in the reading.
 
-A pattern the shell expands on the disk can become an option word, so a `find` whose arguments hold a pattern, and a
-read only program with a word that starts with a pattern character before `--`, read `mutating` and the glob rule
-refuses them. `git init` makes a git directory whose hooks the owner's next commit runs outside any sandbox, so it
+A bare pattern the shell expands on the disk can become an action of `find` (a file named `-delete`), so a `find`
+with a bare word that starts with a pattern character reads `mutating` and the glob rule refuses it. A quoted
+pattern reaches `find` as typed, and no other read only program has an option that writes or runs, so those stay read
+only. `git init` makes a git directory whose hooks the owner's next commit runs outside any sandbox, so it
 reads `path_control`, and its `--template` and `--separate-git-dir` options are unsafe. A move, copy or link onto a
 name that holds a listed control file (`.cargo`, `.vscode`, `.idea`, `.claude`, `.git`) lands that file with the
 agent's content, so it reads `path_control` too. Every case here was shown by a probe on the classifier before the
@@ -60,34 +61,60 @@ def _run(root: Path, *argv: str):
                                classifier.Config.for_workspace(root))
 
 
-# ------------------------------------------------------------------ a pattern that becomes an option word
+# ------------------------------------------------------------------ a bare pattern that becomes a find action
 @pytest.mark.parametrize("starter", sorted(STARTERS))
 def test_find_pattern_that_expands_to_delete_is_refused(starter, workspace):
     (workspace / "-delete").write_text("", encoding="utf-8")
-    for command in ("find data ?delete", "find data -name *.txt", "find data [-]delete"):
+    for command in ("find data ?delete", "find data *", "find data [-]delete", "find data -name *.txt",
+                    "find data ?'delete'", "find -- data *"):
         kind, code, reading = _bash(starter, workspace, command)
         assert reading["command_class"] == "mutating", (starter, command, reading)
         assert kind == "refuse", (starter, command, kind, code)
 
 
-def test_find_with_a_pattern_reads_mutating(workspace):
-    for argv in (("find", "data", "?delete"), ("find", ".", "-name", "*.py"), ("/usr/bin/find", "x*"),
+def test_find_with_a_bare_leading_pattern_reads_mutating(workspace):
+    for argv in (("find", "data", "?delete"), ("find", ".", "-name", "*.py"), ("/usr/bin/find", "*"),
                  ("find", "data", "{-delete,}")):
         assert _run(workspace, *argv)["command_class"] == "mutating", argv
-    assert _run(workspace, "find", "data", "-name", "x.py")["command_class"] == "read_only"
-
-
-def test_read_only_program_with_a_leading_pattern_reads_mutating(workspace):
-    for argv in (("cat", "*"), ("ls", "?delete"), ("grep", "x", "[-]r"), ("wc", "{a,b}"), ("head", "-n", "1", "*")):
-        assert _run(workspace, *argv)["command_class"] == "mutating", argv
-    for argv in (("cat", "--", "*"), ("cat", "src/*.py"), ("ls", "src"), ("grep", "-r", "x", "src")):
+    for argv in (("find", "data", "-name", "x.py"), ("find", "x*"), ("find", "src/*.py")):
         assert _run(workspace, *argv)["command_class"] == "read_only", argv
 
 
+def test_find_pattern_marked_literal_reads_read_only(workspace):
+    config = classifier.Config.for_workspace(workspace)
+    call = {"tool": "run_command", "args": {"argv": ["find", ".", "-name", "*.py"], "literal": [3]}}
+    assert classifier.classify(call, config)["command_class"] == "read_only"
+    for literal in ([2], [True], ["3"], [3.0]):
+        call["args"]["literal"] = literal
+        assert classifier.classify(call, config)["command_class"] == "mutating", literal
+
+
+def test_quoting_marks_only_fully_quoted_pattern_words():
+    assert claude_code.literal_words("find . -name '*.py'") == [3]
+    assert claude_code.literal_words('find . -name "*.py" ?x') == [3]
+    assert claude_code.literal_words("find data ?'delete'") == []
+    assert claude_code.literal_words("find data '?'delete") == [2]
+    assert claude_code.literal_words("ls 'a b'") == []
+
+
+def test_server_call_may_not_mark_words_literal(workspace):
+    from prismpath.reading import mcp_map
+    params = {"name": "run_command", "arguments": {"argv": ["find", "data", "?delete"], "literal": [2]}}
+    assert mcp_map.classifier_call(params, str(workspace))["tool"] == "unknown"
+
+
 @pytest.mark.parametrize("starter", sorted(STARTERS))
-def test_read_only_program_with_a_leading_pattern_is_refused(starter, workspace):
-    kind, code, reading = _bash(starter, workspace, "cat ?delete")
-    assert reading["command_class"] == "mutating" and kind == "refuse", (starter, kind, code, reading)
+@pytest.mark.parametrize("command", ("ls *", "grep x *.py", "cat src/*.py", "wc -l *.py", "find . -name '*.py'"))
+def test_usable_pattern_commands_stay_read_only(starter, command, workspace):
+    kind, code, reading = _bash(starter, workspace, command)
+    assert reading["command_class"] == "read_only", (starter, command, reading)
+    assert kind == "allow", (starter, command, kind, code)
+
+
+def test_read_only_programs_without_a_writing_option_keep_patterns(workspace):
+    for argv in (("cat", "*"), ("ls", "?delete"), ("grep", "x", "[-]r"), ("wc", "{a,b}"), ("head", "-n", "1", "*"),
+                 ("cat", "--", "*"), ("cat", "src/*.py")):
+        assert _run(workspace, *argv)["command_class"] == "read_only", argv
 
 
 # ------------------------------------------------------------------ git init plants hooks the owner runs

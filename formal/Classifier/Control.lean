@@ -194,13 +194,13 @@ theorem run_mutating_control_refused {pol : Core.Checked} (hs : controlSafe pol 
       true := by
   have hg : commandClass argv ≠ .git := by rw [hm]; intro e; cases e
   have hp : a ∈ (plan remotes (.obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr xs)])])).2 := by
-    rw [runCall_plan remotes xs argv h]; exact run_command_plan hg ha hd
+    rw [runCall_plan_of_not_read_only remotes xs argv h (by rw [hm]; decide)]; exact run_command_plan hg ha hd
   refine change_on_control_refused hs hp hok hc ?_
   have hk := (mergePaths_keeps (plan remotes (.obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr xs)])])).1
     ((plan remotes (.obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr xs)])])).2.map (pathFacts disk))).2.1
   rw [classify_eq]
   simp only [isChange]
-  rw [hk, runCall_plan remotes xs argv h, (runPlan_keeps remotes argv).2.1, hm]
+  rw [hk, runCall_plan_of_not_read_only remotes xs argv h (by rw [hm]; decide), (runPlan_keeps remotes argv).2.1, hm]
   simp
 
 /-! ## Removing or moving the root or a directory that holds control files -/
@@ -240,7 +240,7 @@ theorem run_destroy_holder_refused {pol : Core.Checked} (hs : controlSafe pol = 
     isRefusal (Core.decideReading pol
       (.ok (classifyD disk remotes (.obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr xs)])])).json)) =
       true := by
-  have hpl := runCall_plan remotes xs argv h
+  have hpl := runCall_plan_of_not_read_only remotes xs argv h (by rw [hm]; decide)
   have hd : a ∈ destroyPaths remotes (.obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr xs)])]) := by
     have ht := (runPlan_keeps remotes argv).1
     simp only [destroyPaths, hpl, ht]

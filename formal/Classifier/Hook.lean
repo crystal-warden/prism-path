@@ -70,6 +70,38 @@ def splitPlainGo : Nat → Option Str → Str → Option (List Str)
 /-- `claude_code.split_plain`. -/
 def splitPlain (s : Str) : Option (List Str) := splitPlainGo s.length none s
 
+/-- `claude_code.split_marked`: `splitPlainGo` with each word marked by whether a pattern character of it stood outside
+quotes, where the shell expands it. -/
+def splitMarkedGo : Nat → Option (Str × Bool) → Str → Option (List (Str × Bool))
+  | _, cur, [] => some (match cur with | some w => [w] | none => [])
+  | 0, _, _ :: _ => none
+  | fuel + 1, cur, c :: cs =>
+    if isBlank c then
+      match cur with
+      | some w => (splitMarkedGo fuel none cs).map (w :: ·)
+      | none => splitMarkedGo fuel none cs
+    else if isPlain c then
+      let w := cur.getD ([], false)
+      splitMarkedGo fuel (some (w.1 ++ [c], w.2 || isGlobChar c)) cs
+    else if c == '\'' || c == '"' then
+      match quoted c cs with
+      | some (text, rest) =>
+        let w := cur.getD ([], false)
+        splitMarkedGo fuel (some (w.1 ++ text, w.2)) rest
+      | none => none
+    else none
+
+def literalIdx : Nat → List (Str × Bool) → List Nat
+  | _, [] => []
+  | i, m :: ms => (if !m.2 && m.1.any isGlobChar then [i] else []) ++ literalIdx (i + 1) ms
+
+/-- `claude_code.literal_words`: the positions of the words that hold a pattern character with every one quoted, so
+the shell passes them as typed. None unless the marked split gives exactly the words of `splitPlain`. -/
+def literalWords (s : Str) : List Nat :=
+  match splitPlain s, splitMarkedGo s.length none s with
+  | some ws, some ms => if ms.map Prod.fst == ws then literalIdx 0 ms else []
+  | _, _ => []
+
 /-! ## The disk facts the mapping reads -/
 
 structure HookDisk where
@@ -207,7 +239,15 @@ def hookCwd (ms : List (String × J)) (ws : Str) : Str :=
   | some (.str s) => if s.isEmpty then ws else s.toList
   | _ => ws
 
-def runCall (argv : List Str) : J := .obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr (argv.map jstr))])]
+def runCall (argv : List Str) (lits : List Nat := []) : J :=
+  if lits.isEmpty then .obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr (argv.map jstr))])]
+  else .obj [("tool", .str "run_command"),
+             ("args", .obj [("argv", .arr (argv.map jstr)), ("literal", .arr (lits.map (fun n => .int (Int.ofNat n))))])]
+
+/-- The positions of a Bash command's literal pattern words (`literalWords`), none when the command is not a string. -/
+def commandLiterals : Option J → List Nat
+  | some (.str s) => literalWords s.toList
+  | _ => []
 
 /-- The call of one named Claude Code tool with its input object, from `cwd` against the workspace `ws`. -/
 def hookTool (d : HookDisk) (name : String) (ti : List (String × J)) (cwd ws : Str) : J :=
@@ -225,7 +265,7 @@ def hookTool (d : HookDisk) (name : String) (ti : List (String × J)) (cwd ws : 
   else if name == "Glob" || name == "Grep" || name == "LS" then listCall name ti cwd
   else if name == "Bash" then
     match bashArgv d (get? ti "command") cwd ws with
-    | some argv => runCall argv
+    | some argv => runCall argv (commandLiterals (get? ti "command"))
     | none => unknownCall
   else unknownCall
 
@@ -277,7 +317,9 @@ def mcpCall (params : J) (serverCwd : Str) : J :=
     let arguments := (get? ps "arguments").getD (.obj [])
     match get? ps "name", arguments with
     | some (.str name), .obj am =>
-      if TOOLS.contains name.toList then .obj [("tool", .str name), ("args", .obj am)]
+      if TOOLS.contains name.toList then
+        -- only the hook knows which words a shell left unexpanded, so a server's call may not say so
+        if name == "run_command" && has am "literal" then unknownCall else .obj [("tool", .str name), ("args", .obj am)]
       else match fsTool name with
         | none => unknownCall
         | some (tool, req, opt) =>

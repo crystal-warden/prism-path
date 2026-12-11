@@ -162,14 +162,7 @@ def installerFetches (base : Str) (args : List Str) : Bool :=
 
 def isInstaller (base : Str) : Bool := INSTALLERS.any (fun p => p.1 == base)
 
-/-- `option_pattern`: a word before `--` that starts with a pattern character. The shell expands it on the disk, so
-a file named `-r` or `-delete` turns it into an option word the reading never saw. -/
-def optionPattern : List Str → Bool
-  | [] => false
-  | a :: rest => if a == lit "--" then false else (a.head?.any isGlobChar) || optionPattern rest
-
-/-- `command_class` of a non empty argv. A `find` whose arguments hold a pattern, and a read only program with a word
-that `optionPattern` finds, change files as far as the reading can tell. -/
+/-- `command_class` of a non empty argv. -/
 def commandClass : List Str → CmdClass
   | [] => .unknown
   | first :: args =>
@@ -182,8 +175,7 @@ def commandClass : List Str → CmdClass
       else if installerFetches base args then .network
       else if (base == lit "python" || base == lit "python3") && args.take 2 == [lit "-m", lit "pip"] then .network
       else if base == lit "find" && args.any (fun a => FIND_EFFECTS.contains a) then .mutating
-      else if base == lit "find" && args.any isGlob then .mutating
-      else if READ_ONLY.contains base then (if optionPattern args then .mutating else .read_only)
+      else if READ_ONLY.contains base then .read_only
       else if MUTATING.contains base || isInstaller base then .mutating
       else .unknown
 
@@ -351,7 +343,7 @@ def schema : Tool → List (String × VKind) × List (String × VKind)
   | .read_file => ([("path", .str)], [])
   | .write_file => ([("path", .str), ("content", .str)], [])
   | .delete_path => ([("path", .str)], [])
-  | .run_command => ([("argv", .list)], [])
+  | .run_command => ([("argv", .list)], [("literal", .list)])
   | .git => ([("subcommand", .str)], [("args", .list)])
   | .connect => ([("host", .str), ("port", .int)], [])
   | .unknown => ([], [])
@@ -393,6 +385,36 @@ def runPlan (remotes : List Str) (argv : List Str) : Reading × List Str :=
                  pathControl := gitControlTarget (argv.drop 1).head? (some (argv.drop 2)) }, ps)
   else ({ base with pathControl := landsOnControlParent argv }, pathLike false (argv.drop 1))
 
+/-- `argv_reading.EXPANSION_HAZARD_PROGRAMS`: the programs of `READ_ONLY` with an option that writes, deletes or runs
+a program (`find -delete`, `find -exec`). A bare pattern given to one can expand on the disk into that option. -/
+def EXPANSION_HAZARD_PROGRAMS : List Str := wordsOf ["find"]
+
+/-- The positions a run_command's `literal` list names: its integers, anything else ignored, so a malformed entry
+marks no word literal. -/
+def literalsOf (am : List (String × J)) : List Int :=
+  match get? am "literal" with
+  | some (.arr xs) => xs.filterMap (fun x => match x with | .int n => some n | _ => none)
+  | _ => []
+
+/-- A word from position `i` on that starts with a pattern character and whose position `lits` does not name. -/
+def hazardFrom : Nat → List Int → List Str → Bool
+  | _, _, [] => false
+  | i, lits, a :: rest => (a.head?.any isGlobChar && !lits.contains (Int.ofNat i)) || hazardFrom (i + 1) lits rest
+
+/-- `argv_reading.expansion_hazard`: a program of `EXPANSION_HAZARD_PROGRAMS` with a bare word that starts with a
+pattern character, which the shell can expand into an option word such as `-delete`. -/
+def expansionHazard : List Str → List Int → Bool
+  | [], _ => false
+  | first :: args, lits =>
+    match program first with
+    | some base => EXPANSION_HAZARD_PROGRAMS.contains base && hazardFrom 1 lits args
+    | none => false
+
+/-- A read only reading of an argv with an expansion hazard reads mutating instead. Nothing else changes. -/
+def withHazard (argv : List Str) (lits : List Int) (pl : Reading × List Str) : Reading × List Str :=
+  if pl.1.commandClass == .read_only && expansionHazard argv lits then ({ pl.1 with commandClass := .mutating }, pl.2)
+  else pl
+
 /-- The reading of one call before its path facts are merged, and the paths whose facts it merges. -/
 def plan (remotes : List Str) (call : J) : Reading × List Str :=
   match call with
@@ -418,7 +440,7 @@ def plan (remotes : List Str) (call : J) : Reading × List Str :=
               match get? am "argv" with
               | some (.arr xs) =>
                 match argvOf? xs with
-                | some argv => runPlan remotes argv
+                | some argv => withHazard argv (literalsOf am) (runPlan remotes argv)
                 | none => ({ tool := .run_command, commandClass := .unknown, procClass := .unknown }, [])
               | _ => (unknownReading, [])
             | .connect =>

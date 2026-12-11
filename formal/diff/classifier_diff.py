@@ -580,6 +580,8 @@ def gen_call(rng: random.Random) -> Any:
         args = {"path": rng.choice(PATHS + [_word(rng)]), "content": rng.choice(["", "x", "\x00", "\ud800"])}
     elif tool == "run_command":
         args = {"argv": _argv(rng)}
+        if rng.random() < 0.2:          # the hook's literal marks, and malformed ones that must mark nothing
+            args["literal"] = rng.choice([[], [1], [2], [1, 2, 3], [True], ["1"], [1.0], [-1], [2 ** 60], [None, 2]])
     elif tool == "git":
         args = {"subcommand": rng.choice(SUBCOMMANDS)}
         if rng.random() < 0.85:
@@ -716,7 +718,14 @@ def _redirect_compound(rng: random.Random) -> str:
     return rng.choice([" ; ", " && ", " | ", "\n"]).join(parts)
 
 
+FIND_PATTERN_WORDS = ["*.py", "?delete", "'*.py'", '"?delete"', "'?'delete", "?'delete'", "x*", "[-]delete", "-name",
+                      "--", "data", "'a b'", '"*"x']
+
+
 def gen_command(rng: random.Random) -> str:
+    if rng.random() < 0.05:         # a find or a read only program with bare and quoted patterns, the expansion hazard
+        program = rng.choice(["find", "find", "/usr/bin/find", "ls", "grep x", "cat", "wc -l"])
+        return " ".join([program] + [rng.choice(FIND_PATTERN_WORDS) for _ in range(rng.randint(1, 4))])
     if rng.random() < 0.08:
         return _git_compound(rng)
     if rng.random() < 0.12:

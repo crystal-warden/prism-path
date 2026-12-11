@@ -4,10 +4,11 @@
 
 `command_class` is the `command_class` field of a reading (prismpath/reading/classifier.py documents the field and
 holds the program sets it reads). It lives here, beside the reading of words whose effect is decided after the
-reading by something the text does not show: a pattern the shell expands on the disk into an option word, a git
+reading by something the text does not show: a bare pattern the shell expands on the disk into an action of `find`
+(`expansion_hazard`), a git
 command that makes a control path no list names yet (`git_control_target`), and a move, copy or link onto a directory
-name that holds a listed control file (`lands_on_control_parent`). The Lean model is `commandClass`, `optionPattern`,
-`gitControlTarget` and `landsOnControlParent` in formal/Classifier/Classify.lean, held to this module by the
+name that holds a listed control file (`lands_on_control_parent`). The Lean model is `commandClass`, `expansionHazard`,
+`gitControlTarget`, `landsOnControlParent` and `withHazard` in formal/Classifier/Classify.lean, held to this module by the
 differential harness (formal/diff/classifier_diff.py).
 
 The program sets are read from the classifier module when a call is read, not when this module is imported, because
@@ -24,21 +25,23 @@ def _sets():
     return classifier
 
 
-def is_pattern(word: str) -> bool:
-    """True when a word holds a pattern character, which the shell expands against the disk before the program runs."""
-    return any(char in _sets().GLOB_CHARS for char in word)
+# The programs of READ_ONLY with an option that writes, deletes or runs a program. Checked against every program of
+# the list: only `find` has one (-delete, -exec and the rest of FIND_EFFECTS). The others (ls, cat, grep, wc, head,
+# tail, diff, du, stat and the rest) write nothing and run nothing whatever option a pattern expands into.
+EXPANSION_HAZARD_PROGRAMS = ("find",)
 
 
-def option_pattern(args: List[str]) -> bool:
-    """True when a word before `--` starts with a pattern character. The shell expands it on the disk, so a file the
-    agent named `-r` or `-delete` turns the word into an option the reading never saw."""
+def expansion_hazard(argv: List[str], literal: Any) -> bool:
+    """True when a program of EXPANSION_HAZARD_PROGRAMS has a bare word that starts with a pattern character. The
+    shell expands such a word on the disk, so with a file the agent named `-delete` it becomes that action. A word
+    whose position `literal` names was quoted in the shell command, reaches the program as typed and is no hazard.
+    `literal` comes from the hook alone (claude_code.literal_words), and an entry that is not an int marks nothing.
+    `find` reads options after `--` too, so `--` does not end the search."""
+    if program_name(argv[0]) not in EXPANSION_HAZARD_PROGRAMS:
+        return False
+    marked = {entry for entry in literal if type(entry) is int} if isinstance(literal, list) else set()
     glob_chars = _sets().GLOB_CHARS
-    for arg in args:
-        if arg == "--":
-            return False
-        if arg[:1] in glob_chars:
-            return True
-    return False
+    return any(word[:1] in glob_chars and position not in marked for position, word in enumerate(argv) if position)
 
 
 def command_class(argv: List[str]) -> str:
@@ -61,10 +64,6 @@ def command_class(argv: List[str]) -> str:
     if base in ("python", "python3") and argv[1:3] == ["-m", "pip"]:
         return "network"
     if base == "find" and any(arg in sets.FIND_EFFECTS for arg in argv[1:]):
-        return "mutating"
-    if base == "find" and any(is_pattern(arg) for arg in argv[1:]):
-        return "mutating"          # the shell expands the pattern on the disk, and a file named `-delete` is an action
-    if base in sets.READ_ONLY and option_pattern(argv[1:]):
         return "mutating"
     if base in sets.READ_ONLY:
         return "read_only"

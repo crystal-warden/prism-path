@@ -55,8 +55,10 @@ elab "#assert_standard_axioms " id:ident : command => do
 #assert_standard_axioms Classifier.privilege_unknown
 #assert_standard_axioms Classifier.url_network
 #assert_standard_axioms Classifier.workspace_program_mutating
-#assert_standard_axioms Classifier.option_pattern_not_read_only
-#assert_standard_axioms Classifier.find_pattern_not_read_only
+#assert_standard_axioms Classifier.withHazard_keeps
+#assert_standard_axioms Classifier.withHazard_eq
+#assert_standard_axioms Classifier.withHazard_not_read_only
+#assert_standard_axioms Classifier.runCall_plan_of_not_read_only
 #assert_standard_axioms Classifier.pathFacts_traversal
 #assert_standard_axioms Classifier.pathFacts_glob
 #assert_standard_axioms Classifier.pathFacts_home

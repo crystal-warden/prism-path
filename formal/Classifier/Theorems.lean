@@ -11,8 +11,7 @@ disk observations can take; the Python is held to the model by the differential 
 
 * Determinism and locality: `classify_local`, `hookCallIn_local`.
 * The Bash grammar: `bashArgv_operator`, `splitPlain_outside`, `hook_bash_unknown`, `classify_unknownCall`.
-* Read only: `commandClass_read_only`, `classify_read_only`, `option_pattern_not_read_only`,
-  `find_pattern_not_read_only`.
+* Read only: `commandClass_read_only`, `classify_read_only`, `withHazard_not_read_only`.
 * Paths: `classify_traversal`, `classify_glob`, `path_tool_plan`, `run_command_plan`, `pathLike_mem`.
 * Kill by pattern: `kill_pkill`, `kill_not_by_pid`, `kill_xargs`, `kill_wrapped`, `killArgsByPid_sound`,
   `classify_kill`.
@@ -161,7 +160,7 @@ theorem bashArgv_congr {d₁ d₂ : HookDisk} {command : Option J} {cwd ws : Str
 the facts `hookQueries` names. -/
 theorem hookTool_bash (d : HookDisk) (ti : List (String × J)) (cwd ws : Str) :
     hookTool d "Bash" ti cwd ws = match bashArgv d (get? ti "command") cwd ws with
-      | some argv => runCall argv
+      | some argv => runCall argv (commandLiterals (get? ti "command"))
       | none => unknownCall := by
   simp [hookTool, isWriteTool] <;> rfl
 
@@ -409,10 +408,6 @@ theorem commandClass_read_only {argv : List Str} (h : commandClass argv = .read_
       · simp only [h6, if_true] at h; cases h
       simp only [Bool.not_eq_true] at h6
       simp only [h6, Bool.false_eq_true, if_false] at h
-      by_cases h6' : (base == lit "find" && args.any isGlob) = true
-      · simp only [h6', if_true] at h; cases h
-      simp only [Bool.not_eq_true] at h6'
-      simp only [h6', Bool.false_eq_true, if_false] at h
       by_cases h7 : READ_ONLY.contains base = true
       · simp only [Bool.or_eq_false_iff] at h1 h3
         exact ⟨h7, h3.1, h1.2, fun e => by simp [e] at h2, h3.2⟩
@@ -425,15 +420,45 @@ theorem runPlan_keeps (remotes : List Str) (argv : List Str) :
   simp only [runPlan]
   split <;> exact ⟨rfl, rfl, rfl⟩
 
+/-- The expansion hazard changes only the command class, and only from `read_only` to `mutating`. -/
+theorem withHazard_keeps (argv : List Str) (lits : List Int) (pl : Reading × List Str) :
+    (withHazard argv lits pl).1.tool = pl.1.tool ∧ (withHazard argv lits pl).1.killByPattern = pl.1.killByPattern ∧
+    (withHazard argv lits pl).1.pathControl = pl.1.pathControl ∧ (withHazard argv lits pl).2 = pl.2 ∧
+    ((withHazard argv lits pl).1.commandClass = pl.1.commandClass ∨
+      (withHazard argv lits pl).1.commandClass = .mutating) := by
+  unfold withHazard
+  split <;> simp
+
+theorem withHazard_eq (argv : List Str) (lits : List Int) (pl : Reading × List Str)
+    (h : pl.1.commandClass ≠ .read_only) : withHazard argv lits pl = pl := by
+  unfold withHazard
+  have : (pl.1.commandClass == .read_only) = false := by simpa using h
+  simp [this]
+
+/-- **A bare pattern that could become an action of `find` is never read only.** A read only argv of a program in
+`EXPANSION_HAZARD_PROGRAMS` with a word that starts with a pattern character and that the call does not mark literal
+reads `mutating`. -/
+theorem withHazard_not_read_only (argv : List Str) (lits : List Int) (pl : Reading × List Str)
+    (h : expansionHazard argv lits = true) : (withHazard argv lits pl).1.commandClass ≠ .read_only := by
+  unfold withHazard
+  split
+  · simp
+  · rename_i hn
+    simp only [h, Bool.and_true, beq_iff_eq] at hn
+    exact hn
+
 theorem plan_commandClass (remotes : List Str) (call : J) :
     (plan remotes call).1.commandClass = .none ∨ (plan remotes call).1.commandClass = .unknown ∨
+      (plan remotes call).1.commandClass = .mutating ∨
       ∃ argv, (plan remotes call).1.commandClass = commandClass argv := by
   simp only [plan]
   repeat' split
   all_goals first
     | (left; rfl)
     | (right; left; rfl)
-    | (right; right; exact ⟨_, (runPlan_keeps _ _).2.1⟩)
+    | (rcases (withHazard_keeps _ _ (runPlan _ _)).2.2.2.2 with e | e
+       · exact Or.inr (Or.inr (Or.inr ⟨_, e.trans (runPlan_keeps _ _).2.1⟩))
+       · exact Or.inr (Or.inr (Or.inl e)))
 
 /-- At the level of the reading: a reading whose command class is `read_only` came from an argv the read only
 theorem describes. -/
@@ -441,7 +466,8 @@ theorem classify_read_only {disk : Str → Disk} {remotes : List Str} {call : J}
     (h : (classify disk remotes call).commandClass = .read_only) :
     ∃ argv, commandClass argv = .read_only := by
   rw [classify_eq, (mergePaths_keeps _ _).2.1] at h
-  rcases plan_commandClass remotes call with h' | h' | ⟨argv, h'⟩
+  rcases plan_commandClass remotes call with h' | h' | h' | ⟨argv, h'⟩
+  · rw [h'] at h; cases h
   · rw [h'] at h; cases h
   · rw [h'] at h; cases h
   · exact ⟨argv, h' ▸ h⟩
@@ -471,25 +497,6 @@ theorem workspace_program_mutating {first : Str} {args : List Str} (hslash : fir
   have : program first = none := by
     simp only [program, hc, Bool.false_eq_true, if_false, hslash, if_true]
   simp only [commandClass, this]
-
-/-- **A pattern that could become an option is never read only.** A word before `--` that starts with a pattern
-character can expand on the disk into an option word, so a command that holds one is not `read_only`, whatever the
-program. -/
-theorem option_pattern_not_read_only {first : Str} {args : List Str} (ho : optionPattern args = true) :
-    commandClass (first :: args) ≠ .read_only := by
-  intro h
-  simp only [commandClass] at h
-  repeat' split at h
-  all_goals simp_all
-
-/-- **A `find` whose arguments hold a pattern is never read only.** The shell expands the pattern on the disk, and a
-file named after an action (`-delete`) turns it into that action. -/
-theorem find_pattern_not_read_only {first : Str} {args : List Str} (hp : program first = some (lit "find"))
-    (hg : args.any isGlob = true) : commandClass (first :: args) ≠ .read_only := by
-  intro h
-  simp only [commandClass, hp, hg] at h
-  repeat' split at h
-  all_goals simp_all
 
 /-! ## Paths -/
 
@@ -581,8 +588,16 @@ theorem pathLike_mem : ∀ (after : Bool) (args : List Str) (a : Str), a ∈ arg
         | exact List.mem_cons_of_mem _ ih
 
 theorem runCall_plan (remotes : List Str) (xs : List J) (argv : List Str) (h : argvOf? xs = some argv) :
+    plan remotes (.obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr xs)])]) =
+      withHazard argv [] (runPlan remotes argv) := by
+  simp [plan, get?, Core.field?, toolOf, schemaOk, schema, has, VKind.ok, h, literalsOf]
+
+/-- A run_command call whose argv does not read `read_only` plans as its argv does. -/
+theorem runCall_plan_of_not_read_only (remotes : List Str) (xs : List J) (argv : List Str) (h : argvOf? xs = some argv)
+    (hc : commandClass argv ≠ .read_only) :
     plan remotes (.obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr xs)])]) = runPlan remotes argv := by
-  simp [plan, get?, Core.field?, toolOf, schemaOk, schema, has, VKind.ok, h]
+  rw [runCall_plan remotes xs argv h, withHazard_eq]
+  rw [(runPlan_keeps remotes argv).2.1]; exact hc
 
 /-- A run_command argv that is not git names every argument that is not an option as a path. -/
 theorem run_command_plan {remotes : List Str} {argv : List Str} (hg : commandClass argv ≠ .git) {a : Str}
@@ -680,7 +695,7 @@ theorem classify_kill (disk : Str → Disk) (remotes : List Str) (xs : List J) (
     (classify disk remotes (.obj [("tool", .str "run_command"), ("args", .obj [("argv", .arr xs)])])).killByPattern =
       killByPattern argv := by
   rw [classify_eq, (mergePaths_keeps _ _).2.2.1, runCall_plan remotes xs argv h]
-  exact (runPlan_keeps _ _).2.2
+  exact (withHazard_keeps _ _ _).2.1.trans (runPlan_keeps _ _).2.2
 
 /-- Only a command can kill: a reading with `kill_by_pattern` is a run_command reading. -/
 theorem kill_only_run_command {disk : Str → Disk} {remotes : List Str} {call : J}
@@ -692,7 +707,7 @@ theorem kill_only_run_command {disk : Str → Disk} {remotes : List Str} {call :
   repeat' split
   all_goals first
     | (intro h; cases h)
-    | (intro _; exact (runPlan_keeps _ _).1)
+    | (intro _; exact (withHazard_keeps _ _ _).1.trans (runPlan_keeps _ _).1)
 
 /-! ## git -/
 
