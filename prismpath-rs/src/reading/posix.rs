@@ -306,3 +306,9 @@ pub fn walk(top: &[u8], mut visit: impl FnMut(&mut Listing) -> bool) {
         }
     }
 }
+
+/// `os.listdir(path)`: the names in the order the file system lists them, or `None` where Python raises `OSError`.
+pub fn listdir(path: &[u8]) -> Option<Vec<Bytes>> {
+    let entries = fs::read_dir(as_path(path)).ok()?;
+    entries.map(|entry| entry.ok().map(|found| found.file_name().as_bytes().to_vec())).collect()
+}

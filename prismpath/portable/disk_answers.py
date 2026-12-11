@@ -9,9 +9,12 @@ it, and the differential test hands the same requests to the Rust binary. Bytes 
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import shlex
+import stat
 import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -19,7 +22,7 @@ from typing import Any, Dict, List, Optional
 from prismpath.agent import claude_code
 from prismpath.information import fixed
 from prismpath.ports.information import Evidence
-from prismpath.reading import classifier
+from prismpath.reading import classifier, controls
 
 ROOT_MARK = "{root}"
 
@@ -58,9 +61,14 @@ def build_tree(root: Path, entries: List[Dict[str, Any]]) -> None:
                 base = os.path.join(base, entry["name"].encode())
             os.makedirs(base, exist_ok=True)
             continue
+        if kind == "marker":
+            _build_marker(root, entry)
+            continue
         path = _entry_path(root, entry)
         if kind == "dir":
             os.makedirs(path, exist_ok=True)
+            if "mode" in entry:
+                os.chmod(path, entry["mode"])
             continue
         os.makedirs(os.path.dirname(path), exist_ok=True)
         if kind == "file":
@@ -74,6 +82,25 @@ def build_tree(root: Path, entries: List[Dict[str, Any]]) -> None:
             os.link(_entry_path(root, entry, "of"), path)
         else:
             raise ValueError(f"unknown tree entry kind {kind}")
+
+
+def _workspace_key(workspace: str) -> str:
+    """The name a marker of `workspace` starts with. controls.py holds this rule, and a marker built here that its sweep does
+    not find would fail the sweep cases, so a drift between the two cannot pass."""
+    return hashlib.sha256(os.path.realpath(workspace).encode("utf-8", "surrogateescape")).hexdigest()[:24]
+
+
+def _build_marker(root: Path, entry: Dict[str, Any]) -> None:
+    """A marker file of an earlier run, as `controls` writes one, named for the workspace it lists. `pid` is the process
+    that wrote it, `files` and `dirs` what it created, and the directory is made private."""
+    directory = os.path.join(os.fsencode(root), entry["dir"].encode())
+    os.makedirs(directory, exist_ok=True)
+    os.chmod(directory, entry.get("mode", 0o700))
+    workspace = fill_root(entry["workspace"], str(root))
+    record = {"pid": entry["pid"], "workspace": workspace, "files": fill_root(entry["files"], str(root)), "dirs": fill_root(entry["dirs"], str(root))}
+    name = f"{_workspace_key(workspace)}.{entry['pid']}.{entry.get('token', 'a')}.json".encode()
+    with open(os.path.join(directory, name), "w", encoding="utf-8") as handle:
+        handle.write(fill_root(entry["text"], str(root)) if "text" in entry else json.dumps(record))
 
 
 class ScriptedPoint:
@@ -218,7 +245,113 @@ def shlex_answer(request: Dict[str, Any]) -> Dict[str, Any]:
         return {"error": True}
 
 
-ANSWERS = {"tree": tree_answer, "zone": zone_answer, "clean": clean_answer, "fold": fold_answer, "path": path_answer,
+def _strip(path: Any, root: str) -> str:
+    text = os.fspath(path)
+    return os.fsencode(text).replace(os.fsencode(root), ROOT_MARK.encode()).hex()
+
+
+MARKER_NAME = re.compile(r"^[0-9a-f]{24}\.\d+\.[0-9a-f]+\.json$")
+MARKER_SHAPE = "<key>.<pid>.<token>.json"
+
+
+def _snapshot(top: str, root: str) -> List[List[Any]]:
+    """Every entry below `top`: its path, its kind (`d`, `f` or `l`), its mode and what it holds (a link's target, a file's
+    size and its bytes when short)."""
+    rows = []
+    for here, dirs, names in os.walk(top):
+        for name in dirs + names:
+            path = os.path.join(here, name)
+            info = os.lstat(path)
+            mode = stat.S_IMODE(info.st_mode)
+            if stat.S_ISLNK(info.st_mode):
+                rows.append([_strip(path, root), "l", mode, _strip(os.readlink(path), root)])
+            elif stat.S_ISDIR(info.st_mode):
+                rows.append([_strip(path, root), "d", mode, ""])
+            elif MARKER_NAME.match(name):
+                rows.append([_strip(os.path.join(here, MARKER_SHAPE), root), "f", mode, "marker"])      # its text is in `markers`
+            else:
+                with open(path, "rb") as handle:
+                    data = handle.read(1 << 20).replace(os.fsencode(root), ROOT_MARK.encode())     # a file that holds a path is the same size in any root
+                rows.append([_strip(path, root), "f", mode, f"{len(data)}:{data.hex() if len(data) <= 64 else ''}"])
+    return sorted(rows)
+
+
+def _markers(directory: str, root: str) -> List[List[str]]:
+    """The marker files in `directory` with the name shown as a shape and the process id of this process as `self`."""
+    if not os.path.isdir(directory):
+        return []
+    rows = []
+    for name in sorted(os.listdir(directory)):
+        with open(os.path.join(directory, name), "r", encoding="utf-8") as handle:
+            text = handle.read()
+        text = text.replace(root, ROOT_MARK)
+        text = re.sub(r'"pid": %d\b' % os.getpid(), '"pid": "self"', text)
+        shape = MARKER_SHAPE if MARKER_NAME.match(name) else name
+        rows.append([shape, text])
+    return sorted(rows)
+
+
+def _found_of(found: Any, root: str) -> Dict[str, Any]:
+    return {"binds": [_strip(path, root) for path in found.binds], "create_files": [_strip(path, root) for path in found.create_files],
+            "create_dirs": [_strip(path, root) for path in found.create_dirs],
+            "seed_bytes": sorted([_strip(path, root), seed.hex()] for path, seed in found.seed_bytes.items()),
+            "workspace": _strip(found.workspace, root), "pins": [_strip(path, root) for path in found.pins]}
+
+
+SORTED_LISTS = ("binds", "create_files", "create_dirs", "pins", "created_files", "created_dirs")
+
+
+def canonical_controls(answer: Dict[str, Any]) -> Dict[str, Any]:
+    """The answer with every list of paths sorted, since the order of a walk is the file system's, so that an answer recorded on
+    one machine holds on another."""
+    out = dict(answer)
+    for key in ("found", "out"):
+        if key in out and isinstance(out[key], dict):
+            out[key] = {name: (sorted(value) if name in SORTED_LISTS else value) for name, value in out[key].items()}
+    if "pins" in out:
+        out["pins"] = sorted(out["pins"])
+    return out
+
+
+def controls_answer(request: Dict[str, Any]) -> Dict[str, Any]:
+    """The sandbox's control paths of a workspace (controls.py): what `discover` finds, what `prepare` makes and records, what a
+    sweep removes, and the snapshot of the whole tree afterwards. Paths are written with the tree's directory as `{root}`."""
+    root = request["strip"]
+    workspace = Path(request["workspace"])
+    extra = tuple(request.get("extra", ()))
+    directory = Path(request["marker_dir"]) if request.get("marker_dir") else None
+    action = request["action"]
+    answer: Dict[str, Any] = {}
+    if action == "discover":
+        answer["found"] = _found_of(controls.discover(workspace, extra), root)
+    elif action in ("prepare", "prepare_remove"):
+        out = controls.Controls()
+        found = controls.prepare(workspace, out, directory, extra)
+        answer["found"] = _found_of(found, root)
+        answer["out"] = {"binds": [_strip(path, root) for path in out.binds], "created_files": [_strip(path, root) for path in out.created_files],
+                         "created_dirs": [_strip(path, root) for path in out.created_dirs], "pins": [_strip(path, root) for path in out.pins],
+                         "marker": out.marker is not None}
+        if action == "prepare_remove":
+            out.remove_created()
+            answer["removed_marker"] = out.marker is None
+    elif action == "sweep":
+        controls.sweep_stale(workspace, directory, extra)
+    elif action == "pin":
+        answer["pins"] = [_strip(path, root) for path in controls.pin_dirs(workspace, request["binds"], [Path(item) for item in request.get("gitdirs", ())])]
+    elif action == "held":
+        answer["held"] = [None if (held := controls.held_path(Path(path), workspace)) is None else _strip(held, root) for path in request["paths"]]
+        answer["extra_path"] = [None if controls.extra_path(named, workspace)[0] is None else [_strip(item, root) for item in controls.extra_path(named, workspace)]
+                                for named in request.get("named", ())]
+    elif action == "read_only":
+        answer["read_only"] = [controls.on_read_only_mount(path) for path in request["paths"]]
+    if request.get("marker_dir"):
+        answer["markers"] = _markers(request["marker_dir"], root)
+    if request.get("snapshot"):
+        answer["snapshot"] = _snapshot(request["snapshot"], root)
+    return answer
+
+
+ANSWERS = {"tree": tree_answer, "controls": controls_answer, "zone": zone_answer, "clean": clean_answer, "fold": fold_answer, "path": path_answer,
            "shlex": shlex_answer}
 
 

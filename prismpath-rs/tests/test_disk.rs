@@ -9,7 +9,7 @@
 
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use prismpath_rs::reading::disk_batch::answer_line;
@@ -63,7 +63,14 @@ fn build_tree(root: &Path, entries: &[Value]) {
                 }
                 fs::create_dir_all(&base).unwrap();
             }
-            "dir" => fs::create_dir_all(entry_path(root, entry, "path")).unwrap(),
+            "dir" => {
+                let path = entry_path(root, entry, "path");
+                fs::create_dir_all(&path).unwrap();
+                if let Some(mode) = entry.get("mode").and_then(Value::as_u64) {
+                    fs::set_permissions(&path, fs::Permissions::from_mode(mode as u32)).unwrap();
+                }
+            }
+            "marker" => build_marker(root, entry),
             _ => {
                 let path = entry_path(root, entry, "path");
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -90,6 +97,50 @@ fn build_tree(root: &Path, entries: &[Value]) {
     }
 }
 
+/// `json.dumps` of one text: quotes and backslashes escaped, and anything outside printable ASCII as `\\uXXXX`.
+fn ascii_json(text: &str) -> String {
+    let mut out = String::from("\"");
+    for character in text.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            ' '..='~' => out.push(character),
+            other => {
+                let mut units = [0u16; 2];
+                for unit in other.encode_utf16(&mut units) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A marker file of an earlier run, as the controls port writes one, named for the workspace it lists.
+fn build_marker(root: &Path, entry: &Value) {
+    let real = root.to_str().unwrap();
+    let directory = root.join(entry["dir"].as_str().unwrap());
+    fs::create_dir_all(&directory).unwrap();
+    let mode = entry.get("mode").and_then(Value::as_u64).unwrap_or(0o700) as u32;
+    fs::set_permissions(&directory, fs::Permissions::from_mode(mode)).unwrap();
+    let workspace = entry["workspace"].as_str().unwrap().replace(MARK, real);
+    let key = prismpath_rs::reading::controls::workspace_key(workspace.as_bytes());
+    let name = format!("{key}.{}.{}.json", entry["pid"], entry.get("token").and_then(Value::as_str).unwrap_or("a"));
+    let record = match entry.get("text").and_then(Value::as_str) {
+        Some(text) => text.replace(MARK, real),
+        None => {
+            let list = |value: &Value| -> String {
+                let items: Vec<String> = fill(value, real).as_array().unwrap().iter().map(|item| ascii_json(item.as_str().unwrap())).collect();
+                format!("[{}]", items.join(", "))
+            };
+            format!("{{\"pid\": {}, \"workspace\": {}, \"files\": {}, \"dirs\": {}}}", entry["pid"], ascii_json(&workspace), list(&entry["files"]), list(&entry["dirs"]))
+        }
+    };
+    fs::write(directory.join(name), record).unwrap();
+}
+
 fn strip_hex(hex: &Value, root: &str) -> Value {
     let bytes = hex_bytes(hex.as_str().expect("hex"));
     let needle = root.as_bytes();
@@ -110,6 +161,26 @@ fn strip_hex(hex: &Value, root: &str) -> Value {
 fn sorted(mut items: Vec<Value>) -> Value {
     items.sort_by_key(|item| item.to_string());
     Value::Array(items)
+}
+
+const SORTED_LISTS: [&str; 6] = ["binds", "create_files", "create_dirs", "pins", "created_files", "created_dirs"];
+
+/// A controls answer with every list of paths sorted, as the Python `canonical_controls` leaves it.
+fn canonical_controls(answer: &Value) -> Value {
+    let mut out = answer.clone();
+    for key in ["found", "out"] {
+        if let Some(members) = out.get_mut(key).and_then(Value::as_object_mut) {
+            for name in SORTED_LISTS {
+                if let Some(list) = members.get(name).and_then(Value::as_array) {
+                    members.insert(name.to_string(), sorted(list.clone()));
+                }
+            }
+        }
+    }
+    if let Some(pins) = answer.get("pins").and_then(Value::as_array) {
+        out["pins"] = sorted(pins.clone());
+    }
+    out
 }
 
 /// The answer with the tree's directory written `{root}` in every path and the file system ordered lists sorted.
@@ -154,8 +225,11 @@ fn every_frozen_tree_is_read_as_python_read_it() {
         let line = fill(&request, &real).to_string();
         let answer = answer_line(&line);
         let result = answer.get("result").unwrap_or(&Value::Null);
-        let got = if request["op"] == "tree" { strip_root(result, &real) } else { result.clone() };
-        let want = if request["op"] == "tree" { normalized_expectation(&case["expect"]) } else { case["expect"].clone() };
+        let (got, want) = match request["op"].as_str() {
+            Some("tree") => (strip_root(result, &real), normalized_expectation(&case["expect"])),
+            Some("controls") => (canonical_controls(result), case["expect"].clone()),
+            _ => (result.clone(), case["expect"].clone()),
+        };
         fs::remove_dir_all(&root).unwrap();
         if got != want {
             let keys: Vec<&String> = want.as_object().unwrap().keys().filter(|key| got.get(*key) != want.get(*key)).collect();
@@ -182,7 +256,7 @@ fn the_corpus_holds_every_kind_of_question() {
     let doc = corpus();
     let cases = doc["cases"].as_array().unwrap();
     let ops: std::collections::BTreeSet<&str> = cases.iter().map(|case| case["request"]["op"].as_str().unwrap()).collect();
-    assert_eq!(ops, ["clean", "tree", "zone"].into_iter().collect());
+    assert_eq!(ops, ["clean", "controls", "tree", "zone"].into_iter().collect());
     let mut flags = [0usize; 7];
     for case in cases.iter().filter(|case| case["request"]["op"] == "tree") {
         for row in case["expect"]["disk"].as_array().unwrap() {

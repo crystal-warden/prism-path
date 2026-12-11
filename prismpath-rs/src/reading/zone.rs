@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 
 use super::classify::{git_changing, is_integer, path_like_args, path_ok};
 use super::{Reading, Zones};
+use super::Raised;
 
 /// An information point that raised.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -374,14 +375,14 @@ pub fn clean_zone_unknown(raw: &Value, reasons: &Value) -> Vec<Value> {
 
 /// The paths a call changes, as the evidence reads them, or `None` for a call that changes no file by name.
 /// `Err` is a mutating command whose words were not a list (a reading the hazard scan made).
-fn changed_raws<'a>(reading: &Reading, args: &'a Value) -> Result<Option<Vec<Value>>, ()> {
+fn changed_raws(reading: &Reading, args: &Value) -> Result<Option<Vec<Value>>, Raised> {
     match reading.tool {
         "write_file" | "delete_path" => Ok(Some(vec![args.get("path").cloned().unwrap_or_else(|| Value::from("."))])),
         "run_command" if reading.command_class == "mutating" => {
             let words: Option<Vec<&str>> = args.get("argv").and_then(Value::as_array).and_then(|list| list.iter().map(Value::as_str).collect());
             match words {
                 Some(words) => Ok(Some(path_like_args(words.get(1..).unwrap_or(&[])).into_iter().map(Value::from).collect())),
-                None => Err(()),
+                None => Err(Raised),
             }
         }
         _ => Ok(None),
@@ -471,7 +472,7 @@ pub fn evidence_details(call: &Value, reading: &Reading, source: &mut ZoneSource
     let raws = match changed_raws(reading, args) {
         Ok(Some(raws)) => raws,
         Ok(None) => return (quiet_fields(), Vec::new()),
-        Err(()) => return (restrictive_fields(), Vec::new()),
+        Err(Raised) => return (restrictive_fields(), Vec::new()),
     };
     let queried: Vec<String> = raws.iter().filter_map(Value::as_str).filter(|raw| path_ok(raw)).map(str::to_string).collect();
     if queried.is_empty() {

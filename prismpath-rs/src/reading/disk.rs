@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt;
 
 use super::pyjson::{self, Json};
+use super::Raised;
 use super::posix::{self, Bytes};
 use super::tables;
 use super::unicode::{fold, sort_key};
@@ -417,22 +418,22 @@ impl<'a> DiskReader<'a> {
         out
     }
 
-    fn scan_hooks(&self, text: &str, out: &mut Vec<Bytes>) -> Result<(), ()> {
+    fn scan_hooks(&self, text: &str, out: &mut Vec<Bytes>) -> Result<(), Raised> {
         let Json::Object(top) = pyjson::loads(text)? else {
-            return Err(());
+            return Err(Raised);
         };
         let hooks = match top.iter().find(|member| member.0 == "hooks") {
             Some((_, value)) => value.clone(),
             None => Json::Object(Vec::new()),
         };
         let Json::Object(by_event) = hooks else {
-            return Err(());
+            return Err(Raised);
         };
         let workspace = String::from_utf8_lossy(&self.config.workspace).to_string();
         for (_, groups) in &by_event {
             for group in iterate(groups)? {
                 let Json::Object(members) = group else {
-                    return Err(());
+                    return Err(Raised);
                 };
                 let inner = match members.iter().find(|member| member.0 == "hooks") {
                     Some((_, value)) => value.clone(),
@@ -440,10 +441,10 @@ impl<'a> DiskReader<'a> {
                 };
                 for hook in iterate(&inner)? {
                     let Json::Object(fields) = hook else {
-                        return Err(());
+                        return Err(Raised);
                     };
                     let Some((_, Json::Text(command))) = fields.iter().find(|member| member.0 == "command") else {
-                        return Err(());
+                        return Err(Raised);
                     };
                     let words = super::shell::split(&command.replace("$CLAUDE_PROJECT_DIR", &workspace))?;
                     let names_hook = words.iter().any(|word| word == "agent")
@@ -661,12 +662,12 @@ impl<'a> DiskReader<'a> {
 
 /// What `for item in value` goes over without failing: a list's items, and nothing for an empty object or text. Anything
 /// else raises in Python (a number, null, a non empty object whose keys are text, non empty text), which ends the scan.
-fn iterate(value: &Json) -> Result<Vec<&Json>, ()> {
+fn iterate(value: &Json) -> Result<Vec<&Json>, Raised> {
     match value {
         Json::List(items) => Ok(items.iter().collect()),
         Json::Object(members) if members.is_empty() => Ok(Vec::new()),
         Json::Text(text) if text.is_empty() => Ok(Vec::new()),
-        _ => Err(()),
+        _ => Err(Raised),
     }
 }
 

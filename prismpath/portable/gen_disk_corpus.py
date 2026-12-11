@@ -36,6 +36,8 @@ ZONE_CASES = 1500
 ZONE_SEED = 31
 CLEAN_CASES = 600
 CLEAN_SEED = 32
+CONTROLS_RANDOM = 100
+CONTROLS_SEED = 41
 LONG_WALK = 20500
 WS = "{root}/ws"
 CONFIG = {"workspace": WS, "toolchain": ["{root}/tc", WS + "/.toolchain"], "home": None, "hook_code": []}
@@ -277,7 +279,7 @@ def random_tree(rng: random.Random) -> Tuple[List[Dict[str, Any]], List[str]]:
             entries.append(hard(path, rng.choice(made_files)))
             made_files.append(path)
         elif kind == "symlink":
-            target = rng.choice(made_all + ["nowhere", "..", "../..", ".", "/", path, parent])
+            target = rng.choice(made_all + ["nowhere", ".", path, parent])      # never a link out of the tree: Python walks a linked control directory whole
             style = rng.choice(["abs", "rel", "raw"])
             if style == "abs" and target in made_all:
                 target = "{root}/" + target
@@ -508,19 +510,114 @@ def clean_cases(count: int, seed: int) -> List[Dict[str, Any]]:
     return out
 
 
+# ----------------------------------------------------------------- the sandbox control path cases
+DEAD_PID = 2147483000
+CTL = {"workspace": WS, "strip": "{root}", "marker_dir": "{root}/markers", "snapshot": "{root}", "extra": []}
+
+
+def ctl_case(name: str, entries: List[Dict[str, Any]], action: str, **more: Any) -> Dict[str, Any]:
+    request = {"op": "controls", "id": f"controls:{name}", "action": action, "entries": entries, **CTL}
+    request.update(more)
+    return request
+
+
+def marker(name: str, files: List[str], dirs_: List[str], pid: int = DEAD_PID, token: str = "a", mode: int = 0o700, text: Any = None) -> Dict[str, Any]:
+    entry = {"kind": "marker", "dir": "markers", "workspace": WS, "pid": pid, "files": files, "dirs": dirs_, "token": token, "mode": mode, "note": name}
+    if text is not None:
+        entry["text"] = text
+    return entry
+
+
+def control_workspaces() -> List[Tuple[str, List[Dict[str, Any]]]]:
+    git = dirs("ws/.git/hooks", "ws/.git/refs/heads", "ws/.git/objects/info") + files("ws/.git/HEAD", "ws/.git/config", "ws/.git/objects/info/alternates")
+    return [
+        ("empty", dirs("ws")),
+        ("plain files", dirs("ws/src") + files("ws/a.txt", "ws/src/b.txt")),
+        ("existing control files", dirs("ws/.claude") + files("ws/CLAUDE.md", "ws/claude.local.md", "ws/Agents.MD", "ws/.mcp.json", "ws/.claude/settings.json")),
+        ("git directory", dirs("ws") + git),
+        ("git directory with worktrees and modules", git + dirs("ws/.git/worktrees/w1", "ws/.git/worktrees/w2/hooks", "ws/.git/modules/m1/hooks", "ws/.git/modules/a/b")
+         + files("ws/.git/worktrees/w1/HEAD", "ws/.git/worktrees/w1/gitdir", "ws/.git/modules/m1/HEAD", "ws/.git/modules/m1/config", "ws/.git/modules/a/b/HEAD")),
+        ("git with empty worktrees and modules", git + dirs("ws/.git/worktrees", "ws/.git/modules")),
+        ("git as a file", dirs("ws") + [{"kind": "file", "path": "ws/.git", "text": "gitdir: elsewhere\n"}]),
+        ("git as a link", dirs("ws", "elsewhere/.git/hooks") + [link("ws/.git", "{root}/elsewhere/.git")]),
+        ("gitmodules without git", dirs("ws") + files("ws/.gitmodules")),
+        ("tool configs", dirs("ws/.cargo", "ws/.vscode", "ws/.idea", "ws/.venv") + files("ws/.npmrc", "ws/.yarnrc.yml", "ws/pip.conf", "ws/rust-toolchain", "ws/.cargo/config.toml", "ws/.cargo/config",
+                                                                                       "ws/.vscode/tasks.json", "ws/.vscode/Settings.json", "ws/.idea/workspace.xml", "ws/.venv/pyvenv.cfg", "ws/.venv/pip.conf", "ws/.envrc")),
+        ("tool directories", dirs("ws/.VSCODE", "ws/venv") + files("ws/.VSCODE/TASKS.JSON", "ws/.VSCODE/launch.json", "ws/venv/PIP.INI", "ws/.GDBINIT")),
+        ("links", dirs("ws/real/.claude", "out/.claude", "ws/sub") + [link("ws/.claude", "real/.claude"), link("ws/CLAUDE.md", "{root}/out/CLAUDE.md"), link("ws/.mcp.json", "nowhere"),
+                                                                       link("ws/.cargo", "{root}/out"), link("ws/sub/.claude", "../real/.claude")] + files("out/CLAUDE.md")),
+        ("nested control names", dirs("ws/pkg/a/.claude", "ws/pkg/b", "ws/node_modules/x") + files("ws/pkg/a/CLAUDE.md", "ws/pkg/b/.npmrc", "ws/pkg/b/AGENTS.md", "ws/node_modules/x/CLAUDE.md", "ws/.claude")),
+        ("nested under a bound directory", dirs("ws/.claude/inner/.claude") + files("ws/.claude/inner/CLAUDE.md", "ws/.claude/settings.json")),
+        ("accents and ligatures", dirs("ws/.cargo") + files("ws/agent\u017f.md", "ws/.cargo/con\ufb01g.toml", "ws/CL\u0041UDE.md", "ws/.\uff43laude")),
+    ]
+
+
+def controls_cases() -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for name, entries in control_workspaces():
+        out.append(ctl_case(f"{name} discover", entries, "discover"))
+        out.append(ctl_case(f"{name} prepare", entries, "prepare"))
+        out.append(ctl_case(f"{name} prepare and remove", entries, "prepare_remove"))
+    zone_entries = dirs("ws/.contextcloud/idx", "ws/sub", "outside_index") + files("ws/CLAUDE.md")
+    for extra in (["{root}/ws/.contextcloud/"], ["{root}/ws/zone.index"], ["{root}/ws/.contextcloud/idx/f"], ["{root}/outside_index/", "{root}/ws/sub/"], ["{root}/ws/missing/deeper/x"], ["{root}/ws/sub/./x"], ["/"], [""]):
+        out.append(ctl_case(f"extra {extra}", zone_entries, "discover", extra=extra))
+        out.append(ctl_case(f"extra {extra} prepare", zone_entries, "prepare_remove", extra=extra))
+    base = dirs("ws/.claude", "ws/sub") + files("ws/CLAUDE.md", "ws/.claude/settings.json")
+    placeholders = dirs("ws/.claude", "ws/.git/hooks", "ws/sub") + files("ws/.mcp.json", "ws/.git/config", "ws/.git/commondir", "ws/.gitmodules", "ws/sub/keep.txt", "ws/AGENTS.md", "ws/.claude/s.json")
+    placeholders += [{"kind": "file", "path": "ws/CLAUDE.md", "text": ""}, {"kind": "file", "path": "ws/.git/commondir", "text": ".\n"}, {"kind": "file", "path": "ws/.git/gitdir", "text": "x"}]
+    swept = ["{root}/ws/.mcp.json", "{root}/ws/CLAUDE.md", "{root}/ws/.git/config", "{root}/ws/.git/commondir", "{root}/ws/.gitmodules", "{root}/ws/AGENTS.md", "{root}/ws/sub/keep.txt",
+             "{root}/ws/.claude/s.json", "{root}/ws/.git/gitdir", "{root}/elsewhere.txt", "{root}/ws/.claude/../CLAUDE.md", "{root}/ws/CLAUDE.local.md"]
+    swept_dirs = ["{root}/ws/.claude", "{root}/ws/.git/hooks", "{root}/ws/sub", "{root}/ws", "{root}/ws/.git"]
+    out.append(ctl_case("sweep a dead run's placeholders", placeholders + [marker("dead", swept, swept_dirs)], "sweep"))
+    out.append(ctl_case("sweep leaves a live run's marker", placeholders + [marker("live", swept, swept_dirs, pid=1)], "sweep"))
+    out.append(ctl_case("sweep ignores a marker directory that is not private", placeholders + [marker("open", swept, swept_dirs, mode=0o755)], "sweep"))
+    out.append(ctl_case("sweep ignores a marker directory that is a link", placeholders + [{"kind": "dir", "path": "elsewhere"}, link("markers", "{root}/elsewhere")], "sweep"))
+    two = [marker("one", swept[:3], swept_dirs[:1], token="a"), marker("two", swept[3:6], swept_dirs[1:3], token="b"), marker("live", swept[6:8], [], pid=1, token="c")]
+    out.append(ctl_case("sweep several markers", placeholders + two, "sweep"))
+    other = {"kind": "file", "path": "markers/other.json", "text": "{}"}
+    junk = [{"kind": "file", "path": "markers/%s.1.x.json" % ("0" * 24), "text": "{}"}, other]
+    out.append(ctl_case("sweep skips other workspaces", placeholders + [marker("dead", swept[:2], [])] + junk, "sweep"))
+    for index, text in enumerate(["", "not json", "[]", '{"pid": 1.5e3, "files": [], "dirs": []}', '{"files": [], "dirs": []}', '{"pid": "2147483000", "files": ["{root}/ws/.mcp.json"], "dirs": []}',
+                                  '{"pid": 2147483000, "files": "x", "dirs": []}', '{"pid": 2147483000, "files": [3], "dirs": []}', '{"pid": null, "files": [], "dirs": []}', '{"pid": true, "files": [], "dirs": []}',
+                                  '{"pid": 2147483000, "files": ["{root}/ws/.mcp.json"]}', '{"pid": 2147483000, "files": ["{root}/ws/.mcp.json"], "dirs": []}']):
+        out.append(ctl_case(f"sweep reads a marker that is {index}", placeholders + [marker("odd", [], [], text=text)], "sweep"))
+    for binds, gitdirs in [(["{root}/ws/a/b/c.txt", "{root}/ws/a/d.txt"], []), (["{root}/ws/.git/config"], ["{root}/ws/.git"]), (["{root}/ws/a", "{root}/ws/a/b/c"], []),
+                           (["{root}/other/x"], ["{root}/ws/.git/worktrees/w1"]), ([], ["{root}/ws/.git/modules/m/n"]), (["{root}/ws/real/f", "{root}/ws/l/f"], [])]:
+        out.append(ctl_case(f"pins {binds} {gitdirs}", dirs("ws/a/b", "ws/real", "ws/.git/worktrees/w1", "ws/.git/modules/m/n") + [link("ws/l", "real")], "pin", binds=binds, gitdirs=gitdirs))
+    held_entries = dirs("ws/real", "ws/sub", "out") + files("ws/real/f", "out/o") + [link("ws/in", "real"), link("ws/in_file", "real/f"), link("ws/out_link", "{root}/out"), link("ws/broken", "nowhere"),
+                                                                                   link("ws/loop", "loop"), link("ws/self_dir", "."), link("ws/chain", "in")]
+    out.append(ctl_case("held paths and extra paths", held_entries, "held", paths=["{root}/ws/real", "{root}/ws/in", "{root}/ws/in_file", "{root}/ws/out_link", "{root}/ws/broken", "{root}/ws/loop",
+                                                                                 "{root}/ws/self_dir", "{root}/ws/chain", "{root}/ws/missing"],
+                        named=["{root}/ws/x", "{root}/ws/in/x", "{root}/ws/out_link/y", "{root}/out/z", "{root}/ws/", "{root}/ws", "{root}", "/", "", "{root}/ws/real/", "{root}/ws/../out/q"]))
+    return out
+
+
+def random_controls(count: int, seed: int) -> List[Dict[str, Any]]:
+    rng = random.Random(seed)
+    out = []
+    for index in range(count):
+        entries, _queries = random_tree(rng)
+        entries = buildable(entries)
+        action = rng.choice(["discover", "prepare_remove", "prepare"])
+        extra = rng.choice([[], ["{root}/ws/.contextcloud/"], ["{root}/ws/sub/f"], ["{root}/out/x"]])
+        out.append(ctl_case(f"random {seed} {index}", entries, action, extra=extra))
+    return out
+
+
 def run_request(request: Dict[str, Any], root: Path) -> Dict[str, Any]:
     """Build the tree of `request` below `root` and return Python's answer, with the path of `root` written `{root}`."""
     real = str(root)
-    if request["op"] != "tree":
+    if request["op"] not in ("tree", "controls"):
         return json.loads(json.dumps(disk_answers.answer(request), default=list))
     disk_answers.build_tree(root, request["entries"])
     filled = disk_answers.fill_root({key: value for key, value in request.items() if key != "entries"}, real)
-    return disk_answers.strip_root(json.loads(json.dumps(disk_answers.answer(filled), default=list)), real)
+    answer = json.loads(json.dumps(disk_answers.answer(filled), default=list))
+    return disk_answers.strip_root(answer, real) if request["op"] == "tree" else disk_answers.canonical_controls(answer)
 
 
 def main() -> int:
     cases = []
-    for request in hand_cases() + random_cases(RANDOM_TREES, RANDOM_SEED) + zone_cases(ZONE_CASES, ZONE_SEED) + clean_cases(CLEAN_CASES, CLEAN_SEED):
+    for request in hand_cases() + random_cases(RANDOM_TREES, RANDOM_SEED) + zone_cases(ZONE_CASES, ZONE_SEED) + clean_cases(CLEAN_CASES, CLEAN_SEED) + controls_cases() + random_controls(CONTROLS_RANDOM, CONTROLS_SEED):
         with tempfile.TemporaryDirectory(prefix="pp-disk-") as scratch:
             root = Path(os.path.realpath(scratch))
             cases.append({"request": request, "expect": run_request(request, root)})

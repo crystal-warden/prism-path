@@ -18,7 +18,7 @@ use super::hook::{hook_call, hook_reading};
 use super::posix::{self, Bytes};
 use super::unicode::fold;
 use super::zone::{self, Evidence, InformationPoint, PointFailure, Reach, ZoneSource};
-use super::{Config, Reading, Zones};
+use super::{Config, Raised, Reading, Zones};
 
 fn hex_of(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -112,7 +112,7 @@ fn path_request(request: &Value) -> Value {
 fn shlex_request(request: &Value) -> Value {
     match super::shell::split(request.get("text").and_then(Value::as_str).unwrap_or("")) {
         Ok(words) => json!({"words": words}),
-        Err(()) => json!({"error": true}),
+        Err(Raised) => json!({"error": true}),
     }
 }
 
@@ -187,7 +187,6 @@ fn zone_request(request: &Value) -> Value {
     let reading = reading_of(request.get("reading").unwrap_or(&Value::Null));
     let (fields, disagreements) = zone::evidence_details(call, &reading, &mut source);
     let (reach, name) = zone::zone_of(call, &reading, &mut source);
-    drop(source);
     json!({"evidence": fields, "disagreements": disagreements, "zone_of": [reach, name], "notes": point.notes})
 }
 
@@ -199,6 +198,176 @@ fn clean_request(request: &Value) -> Value {
         "zone_contracts": zone::clean_zone_contracts(raw),
         "zone_unknown": zone::clean_zone_unknown(raw, request.get("reasons").unwrap_or(&null)),
     })
+}
+
+/// A path with the tree's directory written `{root}`, as hex.
+fn stripped(path: &[u8], root: &[u8]) -> String {
+    hex_of(&replace_root(path, root))
+}
+
+/// The bytes with each place the tree's directory appears written `{root}`.
+fn replace_root(path: &[u8], root: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(path.len());
+    let mut at = 0;
+    while at < path.len() {
+        if !root.is_empty() && path[at..].starts_with(root) {
+            out.extend_from_slice(b"{root}");
+            at += root.len();
+        } else {
+            out.push(path[at]);
+            at += 1;
+        }
+    }
+    out
+}
+
+#[cfg(feature = "merkle")]
+mod controls_ops {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+
+    use serde_json::{json, Value};
+
+    use super::{hex_of, replace_root, stripped, text_list};
+    use crate::reading::controls::{self, Controls, Found};
+    use crate::reading::Raised;
+    use crate::reading::posix;
+
+    fn found_of(found: &Found, root: &[u8]) -> Value {
+        let list = |paths: &[Vec<u8>]| paths.iter().map(|path| stripped(path, root)).collect::<Vec<_>>();
+        let mut seeds: Vec<Value> = found.seed_bytes.iter().map(|(path, seed)| json!([stripped(path, root), hex_of(seed)])).collect();
+        seeds.sort_by_key(|seed| seed.to_string());
+        json!({"binds": list(&found.binds), "create_files": list(&found.create_files), "create_dirs": list(&found.create_dirs), "seed_bytes": seeds,
+               "workspace": stripped(&found.workspace, root), "pins": list(&found.pins)})
+    }
+
+    fn snapshot(top: &[u8], root: &[u8]) -> Value {
+        let mut rows: Vec<Value> = Vec::new();
+        posix::walk(top, |listing| {
+            for name in listing.dirs.iter().chain(listing.files.iter()) {
+                let path = posix::join(&listing.here, name);
+                let Ok(info) = std::fs::symlink_metadata(posix::os_str(&path)) else {
+                    continue;
+                };
+                let mode = info.mode() & 0o7777;
+                let kind = info.file_type();
+                if kind.is_symlink() {
+                    let target = std::fs::read_link(posix::os_str(&path)).map(|found| found.as_os_str().as_bytes().to_vec()).unwrap_or_default();
+                    rows.push(json!([stripped(&path, root), "l", mode, stripped(&target, root)]));
+                } else if kind.is_dir() {
+                    rows.push(json!([stripped(&path, root), "d", mode, ""]));
+                } else if is_marker_name(name) {
+                    rows.push(json!([stripped(&posix::join(&listing.here, b"<key>.<pid>.<token>.json"), root), "f", mode, "marker"]));
+                } else {
+                    let data: Vec<u8> = std::fs::read(posix::os_str(&path)).unwrap_or_default().into_iter().take(1 << 20).collect();
+                    let data = replace_root(&data, root);
+                    let shown = if data.len() <= 64 { hex_of(&data) } else { String::new() };
+                    rows.push(json!([stripped(&path, root), "f", mode, format!("{}:{shown}", data.len())]));
+                }
+            }
+            false
+        });
+        rows.sort_by_key(|row| row.to_string());
+        Value::Array(rows)
+    }
+
+    /// `<24 hex digits>.<digits>.<hex digits>.json`, the name of a marker file.
+    fn is_marker_name(name: &[u8]) -> bool {
+        let plain = String::from_utf8_lossy(name);
+        let parts: Vec<&str> = plain.split('.').collect();
+        parts.len() == 4
+            && parts[0].len() == 24
+            && parts[0].bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            && !parts[1].is_empty()
+            && parts[1].bytes().all(|byte| byte.is_ascii_digit())
+            && !parts[2].is_empty()
+            && parts[2].bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            && parts[3] == "json"
+    }
+
+    fn markers(directory: &[u8], root: &[u8]) -> Value {
+        let Some(mut names) = posix::listdir(directory) else {
+            return json!([]);
+        };
+        names.sort();
+        let mut rows: Vec<Value> = Vec::new();
+        for name in names {
+            let text = std::fs::read(posix::os_str(&posix::join(directory, &name))).unwrap_or_default();
+            let mut shown = String::from_utf8_lossy(&text).replace(&String::from_utf8_lossy(root).to_string(), "{root}");
+            shown = shown.replace(&format!("\"pid\": {}", std::process::id()), "\"pid\": \"self\"");
+            let plain = String::from_utf8_lossy(&name).to_string();
+            rows.push(json!([if is_marker_name(&name) { "<key>.<pid>.<token>.json".to_string() } else { plain }, shown]));
+        }
+        rows.sort_by_key(|row| row.to_string());
+        Value::Array(rows)
+    }
+
+    pub fn request(request: &Value) -> Value {
+        let text = |name: &str| request.get(name).and_then(Value::as_str).map(|value| value.as_bytes().to_vec());
+        let root = text("strip").unwrap_or_default();
+        let workspace = text("workspace").unwrap_or_default();
+        let extra = text_list(request.get("extra"));
+        let directory = text("marker_dir");
+        let mut answer = serde_json::Map::new();
+        match request.get("action").and_then(Value::as_str).unwrap_or("") {
+            "discover" => {
+                answer.insert("found".to_string(), controls::discover(&workspace, &extra).map(|found| found_of(&found, &root)).unwrap_or(Value::Null));
+            }
+            action @ ("prepare" | "prepare_remove") => {
+                let mut out = Controls::default();
+                match controls::prepare(&workspace, &mut out, directory.as_deref(), &extra) {
+                    Ok(found) => {
+                        answer.insert("found".to_string(), found_of(&found, &root));
+                        let list = |paths: &[Vec<u8>]| paths.iter().map(|path| stripped(path, &root)).collect::<Vec<_>>();
+                        answer.insert(
+                            "out".to_string(),
+                            json!({"binds": list(&out.binds), "created_files": list(&out.created_files), "created_dirs": list(&out.created_dirs), "pins": list(&out.pins), "marker": out.marker.is_some()}),
+                        );
+                        if action == "prepare_remove" {
+                            out.remove_created();
+                            answer.insert("removed_marker".to_string(), json!(out.marker.is_none()));
+                        }
+                    }
+                    Err(Raised) => {
+                        answer.insert("error".to_string(), json!(true));
+                    }
+                }
+            }
+            "sweep" => controls::sweep_stale(&workspace, directory.as_deref(), &extra),
+            "pin" => {
+                let binds = text_list(request.get("binds"));
+                let gitdirs = text_list(request.get("gitdirs"));
+                answer.insert("pins".to_string(), json!(controls::pin_dirs(&workspace, &binds, &gitdirs).iter().map(|path| stripped(path, &root)).collect::<Vec<_>>()));
+            }
+            "held" => {
+                let held = text_list(request.get("paths")).iter().map(|path| controls::held_path(path, &workspace).map(|found| stripped(&found, &root))).collect::<Vec<_>>();
+                answer.insert("held".to_string(), json!(held));
+                let named = text_list(request.get("named")).iter().map(|name| controls::extra_path(name, &workspace).map(|(path, parent)| vec![stripped(&path, &root), stripped(&parent, &root)])).collect::<Vec<_>>();
+                answer.insert("extra_path".to_string(), json!(named));
+            }
+            "read_only" => {
+                answer.insert("read_only".to_string(), json!(text_list(request.get("paths")).iter().map(|path| controls::on_read_only_mount(path)).collect::<Vec<_>>()));
+            }
+            _ => {}
+        }
+        if let Some(directory) = request.get("marker_dir").and_then(Value::as_str) {
+            answer.insert("markers".to_string(), markers(directory.as_bytes(), &root));
+        }
+        if let Some(top) = text("snapshot") {
+            answer.insert("snapshot".to_string(), snapshot(&top, &root));
+        }
+        Value::Object(answer)
+    }
+}
+
+#[cfg(feature = "merkle")]
+fn controls_request(request: &Value) -> Value {
+    controls_ops::request(request)
+}
+
+#[cfg(not(feature = "merkle"))]
+fn controls_request(_request: &Value) -> Value {
+    json!({"error": "the controls port needs the merkle feature"})
 }
 
 /// The answer to one request line.
@@ -215,6 +384,7 @@ pub fn answer_line(line: &str) -> Value {
         Some("tree") => tree_request(&request),
         Some("zone") => zone_request(&request),
         Some("clean") => clean_request(&request),
+        Some("controls") => controls_request(&request),
         _ => return json!({"id": id, "error": "unknown op"}),
     };
     json!({"id": id, "result": result})

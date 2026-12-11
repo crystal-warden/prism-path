@@ -5,6 +5,8 @@
 //! It is the state machine of CPython's `shlex.read_token` in POSIX mode with `whitespace_split` on and no comment
 //! character, written out so that the words, and the cases that fail (a quote or a backslash left open), are the same.
 
+use super::Raised;
+
 const WHITESPACE: [char; 4] = [' ', '\t', '\r', '\n'];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,7 +23,7 @@ fn is_quote(character: char) -> bool {
 }
 
 /// The words of `text`, or `Err` where Python raises `ValueError` (no closing quotation, no escaped character).
-pub fn split(text: &str) -> Result<Vec<String>, ()> {
+pub fn split(text: &str) -> Result<Vec<String>, Raised> {
     let mut words = Vec::new();
     let mut token = String::new();
     let mut quoted = false;
@@ -76,7 +78,7 @@ pub fn split(text: &str) -> Result<Vec<String>, ()> {
         }
     }
     match state {
-        State::SingleQuote | State::DoubleQuote | State::Escape => Err(()),
+        State::SingleQuote | State::DoubleQuote | State::Escape => Err(Raised),
         State::Between | State::Word => {
             if !token.is_empty() || quoted {
                 words.push(token);

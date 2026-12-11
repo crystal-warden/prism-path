@@ -18,6 +18,8 @@
 pub mod argv;
 pub mod batch;
 pub mod classify;
+#[cfg(all(unix, feature = "merkle"))]
+pub mod controls;
 pub mod git;
 pub mod hook;
 pub mod http;
@@ -39,6 +41,10 @@ pub mod unicode_tables;
 pub mod zone;
 
 use serde_json::{json, Map, Value};
+
+/// A place where Python raises an exception the classifier does not catch, so that the Rust function has no answer to give.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Raised;
 
 /// What the classifier observed about one path on the disk. Not proved, bounded by the sandbox.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
