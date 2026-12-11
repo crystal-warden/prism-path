@@ -64,11 +64,22 @@ fn driver_path() -> String {
 }
 
 fn example_binary() -> String {
-    // the example is built beside the test binary by `cargo test`
+    // A whole `cargo test` builds the example beside the test binary, and one run with `--test` filters does not, so a
+    // missing example is built here with the cargo that runs this test.
     let mut path = std::env::current_exe().unwrap();
     path.pop();
     path.pop();
-    path.join("examples").join("agent_proxies").to_string_lossy().into_owned()
+    let binary = path.join("examples").join("agent_proxies");
+    if !binary.exists() {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+        let built = Command::new(cargo)
+            .args(["build", "-q", "-p", "prismpath-hotswap-rs", "--example", "agent_proxies"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .status()
+            .expect("run cargo to build the agent_proxies example");
+        assert!(built.success(), "cargo build --example agent_proxies failed");
+    }
+    binary.to_string_lossy().into_owned()
 }
 
 fn sides() -> Option<(Side, Side, String)> {

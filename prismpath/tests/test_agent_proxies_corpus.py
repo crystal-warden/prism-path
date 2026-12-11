@@ -31,6 +31,8 @@ def _committed() -> dict:
     return json.loads(CORPUS.read_text(encoding="utf-8"))
 
 
+@pytest.mark.skipif(_committed().get("python") not in (None, ".".join(str(part) for part in sys.version_info[:3])),
+                    reason="the corpus was written by another Python release, whose ipaddress spells some addresses otherwise")
 def test_the_corpus_is_what_the_generator_writes_now(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     text = json.dumps(_generator().build(), indent=1, sort_keys=True, ensure_ascii=True) + "\n"

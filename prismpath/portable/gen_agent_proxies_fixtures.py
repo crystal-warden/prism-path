@@ -732,6 +732,7 @@ def build() -> Dict[str, Any]:
         "about": "what the MCP proxy and the egress gate of `agent run` forward, refuse, answer and write, from "
                  "prismpath/portable/gen_agent_proxies_fixtures.py",
         "masked": "the egress log's time is 0, and the journal's decider is python in every line",
+        "python": ".".join(str(part) for part in sys.version_info[:3]),   # ipaddress spells some addresses by release
         "home": HOME,
         "policies": {name: driver.image_of(name).decode("utf-8") for name in ("default", "strict", "review", "session", "allow_hosts", "allow_any", "escalate_any")},
         "tree": TREE,
