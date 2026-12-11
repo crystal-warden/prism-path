@@ -279,7 +279,9 @@ signed by the pinned authority key, and every receipt replayed through the refer
 must be the sealed receipts byte for byte, and every line of the outcomes file must hold its hash chain and fit the
 receipt it names. When the keys directory pins a witness as `witness.pub` or names one in `witness.url`, the run must
 also be witnessed as `agent verify` reads it, with a cosignature under the run's own name, so a run `agent verify`
-refuses exports nothing. A floor log must hold its hash chain and carry a seal by the pinned instance key over every line.
+refuses exports nothing. With `--ask-witness URL` and `--run`, the export also asks that witness for the last root it
+cosigned for the run, and a run shorter than that root, or whose first receipts do not have it, exports nothing. The
+AuditLog summary then says what the witness answered. A floor log must hold its hash chain and carry a seal by the pinned instance key over every line.
 Evidence that fails any check exports nothing, and the command exits 1 and names the check. A rewritten journal is
 never exported as Clear, and a forged outcome line is never exported as an approval.
 
@@ -485,8 +487,8 @@ release here, so `--pub` is not needed, and the run's own policy image is the cr
   `witness.pub` beside the other keys and the run verifies under it as `agent verify` reads it, with a cosignature in
   `receipts.roots.witness.jsonl` under the run's own name. Then the summary says a cut after the witness saw a root
   shows in this record, except a return of the whole run to an earlier seal the witness also cosigned, which shows only
-  by asking the witness with `prismpath agent verify --ask-witness`. A run the witness does not let verify exports
-  nothing. With no witness pinned the summary says a cut together with its seal files is not detectable from this
+  by asking the witness with `prismpath agent verify --ask-witness` or `prismpath dist export --ask-witness URL`. A run
+  the witness does not let verify exports nothing. With no witness pinned the summary says a cut together with its seal files is not detectable from this
   record. In both cases the record holds only what reached a receipt. Every seal asks the witness a home names in
   `witness.url` (`prismpath witness serve`), so a run is witnessed when its home names a witness that answered.
 
