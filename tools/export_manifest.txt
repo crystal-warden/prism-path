@@ -1219,6 +1219,7 @@ prismpath/tests/test_router.py
 prismpath/tests/test_router_cache_bound.py
 prismpath/tests/test_rules_source_conformance.py
 prismpath/tests/test_run_store_corpus.py
+prismpath/tests/test_run_store_names.py
 prismpath/tests/test_rust_conformance.py
 prismpath/tests/test_safety_vectors.py
 prismpath/tests/test_sandbox.py

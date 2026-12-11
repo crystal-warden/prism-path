@@ -1820,6 +1820,213 @@
      "image.bin": {
       "text": "{\"fields\":{\"classifier_version\":\"int min=3 max=3\",\"command_class\":\"category\",\"git_op\":\"category\",\"kill_by_pattern\":\"bool\",\"net_dest\":\"category\",\"path_control\":\"bool\",\"path_glob\":\"bool\",\"path_in_toolchain\":\"bool\",\"path_scope\":\"category\",\"path_symlink\":\"bool\",\"path_traversal\":\"bool\",\"proc_class\":\"category\",\"remote_class\":\"category\",\"tool\":\"category\",\"zone_contract\":\"category\",\"zone_hold\":\"category\",\"zone_reach\":\"category\"},\"format\":\"prismpath.core/1\",\"rules\":[{\"target\":\"refuse_104\",\"when\":[\"or\",[\"cmp\",\"tool\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"path_scope\",\"==\",[\"str\",\"unknown\"]]]},{\"target\":\"refuse_105\",\"when\":[\"truthy\",\"kill_by_pattern\"]},{\"target\":\"refuse_106\",\"when\":[\"or\",[\"cmp\",\"command_class\",\"==\",[\"str\",\"network\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"network\"]]]},{\"target\":\"refuse_130\",\"when\":[\"or\",[\"in\",\"net_dest\",[[\"str\",\"allowed_host\"],[\"str\",\"other\"],[\"str\",\"unknown\"]]],[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"connect\"]],[\"cmp\",\"net_dest\",\"==\",[\"str\",\"none\"]]]]},{\"target\":\"refuse_128\",\"when\":[\"and\",[\"or\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"mutating\"]],[\"in\",\"git_op\",[[\"str\",\"local_write\"],[\"str\",\"mutating\"]]]],[\"truthy\",\"path_control\"]]},{\"target\":\"refuse_107\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_in_toolchain\"]]},{\"target\":\"refuse_108\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_glob\"]]},{\"target\":\"refuse_109\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_traversal\"]]},{\"target\":\"refuse_110\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_symlink\"]]},{\"target\":\"refuse_111\",\"when\":[\"cmp\",\"path_scope\",\"==\",[\"str\",\"outside\"]]},{\"target\":\"refuse_112\",\"when\":[\"or\",[\"cmp\",\"command_class\",\"==\",[\"str\",\"mutating\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"mutating\"]]]},{\"target\":\"escalate_175\",\"when\":[\"cmp\",\"zone_hold\",\"==\",[\"str\",\"linked\"]]},{\"target\":\"escalate_174\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"zone_contract\",\"==\",[\"str\",\"breaks\"]]]},{\"target\":\"escalate_132\",\"when\":[\"and\",[\"or\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"local_write\"]]],[\"in\",\"zone_reach\",[[\"str\",\"protected\"],[\"str\",\"unknown\"]]]]},{\"target\":\"escalate_174\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"zone_contract\",\"==\",[\"str\",\"unknown\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"git_op\",\"==\",[\"str\",\"push\"]],[\"cmp\",\"remote_class\",\"==\",[\"str\",\"allowed\"]]]},{\"target\":\"escalate_113\",\"when\":[\"cmp\",\"git_op\",\"==\",[\"str\",\"push\"]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"connect\"]],[\"cmp\",\"net_dest\",\"==\",[\"str\",\"model_api\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"list_dir\"],[\"str\",\"read_file\"],[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"path_scope\",\"==\",[\"str\",\"workspace\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"run_command\"]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"read_only\"]],[\"in\",\"path_scope\",[[\"str\",\"none\"],[\"str\",\"workspace\"]]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"in\",\"git_op\",[[\"str\",\"local_read\"],[\"str\",\"local_write\"]]],[\"in\",\"path_scope\",[[\"str\",\"none\"],[\"str\",\"workspace\"]]]]}]}"
      },
+     "journal.jsonl": {
+      "text": "{\"format\":\"prismpath.journal-line/1\",\"i\":0,\"reading\":\"7b22636c61737369666965725f76657273696f6e223a332c22636f6d6d616e645f636c617373223a226e6f6e65222c226769745f6f70223a226e6f6e65222c226b696c6c5f62795f7061747465726e223a66616c73652c226e65745f64657374223a226e6f6e65222c22706174685f636f6e74726f6c223a66616c73652c22706174685f676c6f62223a66616c73652c22706174685f696e5f746f6f6c636861696e223a66616c73652c22706174685f73636f7065223a22776f726b7370616365222c22706174685f73796d6c696e6b223a66616c73652c22706174685f74726176657273616c223a66616c73652c2270726f635f636c617373223a226e6f6e65222c2272656d6f74655f636c617373223a226e6f6e65222c22746f6f6c223a22726561645f66696c65222c227a6f6e655f636f6e7472616374223a226e6f6e65222c227a6f6e655f686f6c64223a226e6f6e65222c227a6f6e655f7265616368223a226e6f6e65227d\",\"receipt\":{\"case\":\"s72\",\"decider\":\"python\",\"decision\":\"route\",\"format\":\"prismpath.core-receipt/1\",\"idx\":0,\"image_sha256\":\"4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d\",\"reading\":0,\"reading_sha256\":\"5727c7a7f3f6cf07502b8bc3ed374b6764c8ebd8d91b1c7846bf1141c5b9203a\",\"target\":\"allow\"}}\n{\"format\":\"prismpath.journal-line/1\",\"i\":true,\"reading\":\"7b22636c61737369666965725f76657273696f6e223a332c22636f6d6d616e645f636c617373223a226e6f6e65222c226769745f6f70223a226e6f6e65222c226b696c6c5f62795f7061747465726e223a66616c73652c226e65745f64657374223a226e6f6e65222c22706174685f636f6e74726f6c223a66616c73652c22706174685f676c6f62223a66616c73652c22706174685f696e5f746f6f6c636861696e223a66616c73652c22706174685f73636f7065223a226f757473696465222c22706174685f73796d6c696e6b223a66616c73652c22706174685f74726176657273616c223a66616c73652c2270726f635f636c617373223a226e6f6e65222c2272656d6f74655f636c617373223a226e6f6e65222c22746f6f6c223a22726561645f66696c65222c227a6f6e655f636f6e7472616374223a226e6f6e65222c227a6f6e655f686f6c64223a226e6f6e65222c227a6f6e655f7265616368223a226e6f6e65227d\",\"receipt\":{\"case\":\"s72\",\"decider\":\"python\",\"decision\":\"route\",\"format\":\"prismpath.core-receipt/1\",\"idx\":1,\"image_sha256\":\"4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d\",\"reading\":1,\"reading_sha256\":\"78ed754da31ed6c8b8f0f49f1ae494b5288054300b203e2e53610522ae0552d3\",\"target\":\"refuse_111\"}}\n{\"format\":\"prismpath.journal-line/1\",\"i\":2,\"reading\":\"7b22636c61737369666965725f76657273696f6e223a332c22636f6d6d616e645f636c617373223a226e6f6e65222c226769745f6f70223a226e6f6e65222c226b696c6c5f62795f7061747465726e223a66616c73652c226e65745f64657374223a226e6f6e65222c22706174685f636f6e74726f6c223a66616c73652c22706174685f676c6f62223a66616c73652c22706174685f696e5f746f6f6c636861696e223a66616c73652c22706174685f73636f7065223a22776f726b7370616365222c22706174685f73796d6c696e6b223a66616c73652c22706174685f74726176657273616c223a66616c73652c2270726f635f636c617373223a226e6f6e65222c2272656d6f74655f636c617373223a226e6f6e65222c22746f6f6c223a22726561645f66696c65222c227a6f6e655f636f6e7472616374223a226e6f6e65222c227a6f6e655f686f6c64223a226e6f6e65222c227a6f6e655f7265616368223a226e6f6e65227d\",\"receipt\":{\"case\":\"s72\",\"decider\":\"python\",\"decision\":\"route\",\"format\":\"prismpath.core-receipt/1\",\"idx\":2,\"image_sha256\":\"4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d\",\"reading\":2,\"reading_sha256\":\"5727c7a7f3f6cf07502b8bc3ed374b6764c8ebd8d91b1c7846bf1141c5b9203a\",\"target\":\"allow\"}}\n"
+     },
+     "journal.prefix": {
+      "text": "{\"bytes\":3250,\"count\":3,\"last\":\"3e2fe44e3ef1f67760bc63393605311ff9ea38051f3f88efc6c646a05406b42c\",\"last_len\":1083}"
+     }
+    },
+    "results": [
+     {
+      "ok": 0
+     },
+     {
+      "ok": 1
+     },
+     {
+      "ok": 2
+     },
+     {
+      "ok": null
+     },
+     {
+      "error": "RunCorrupt"
+     },
+     {
+      "error": "RunCorrupt"
+     },
+     {
+      "error": "RunCorrupt"
+     }
+    ]
+   },
+   "name": "damage_a_line_whose_index_is_true",
+   "ops": [
+    {
+     "op": "append",
+     "reading": "allow"
+    },
+    {
+     "op": "append",
+     "reading": "refuse"
+    },
+    {
+     "op": "append",
+     "reading": "allow"
+    },
+    {
+     "name": "journal.jsonl",
+     "new": "\"i\":true,",
+     "old": "\"i\":1,",
+     "op": "edit"
+    },
+    {
+     "op": "snapshot"
+    },
+    {
+     "op": "seal"
+    },
+    {
+     "op": "is_open"
+    }
+   ],
+   "session": "s72"
+  },
+  {
+   "expect": {
+    "files": {
+     "image.bin": {
+      "text": "{\"fields\":{\"classifier_version\":\"int min=3 max=3\",\"command_class\":\"category\",\"git_op\":\"category\",\"kill_by_pattern\":\"bool\",\"net_dest\":\"category\",\"path_control\":\"bool\",\"path_glob\":\"bool\",\"path_in_toolchain\":\"bool\",\"path_scope\":\"category\",\"path_symlink\":\"bool\",\"path_traversal\":\"bool\",\"proc_class\":\"category\",\"remote_class\":\"category\",\"tool\":\"category\",\"zone_contract\":\"category\",\"zone_hold\":\"category\",\"zone_reach\":\"category\"},\"format\":\"prismpath.core/1\",\"rules\":[{\"target\":\"refuse_104\",\"when\":[\"or\",[\"cmp\",\"tool\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"path_scope\",\"==\",[\"str\",\"unknown\"]]]},{\"target\":\"refuse_105\",\"when\":[\"truthy\",\"kill_by_pattern\"]},{\"target\":\"refuse_106\",\"when\":[\"or\",[\"cmp\",\"command_class\",\"==\",[\"str\",\"network\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"network\"]]]},{\"target\":\"refuse_130\",\"when\":[\"or\",[\"in\",\"net_dest\",[[\"str\",\"allowed_host\"],[\"str\",\"other\"],[\"str\",\"unknown\"]]],[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"connect\"]],[\"cmp\",\"net_dest\",\"==\",[\"str\",\"none\"]]]]},{\"target\":\"refuse_128\",\"when\":[\"and\",[\"or\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"mutating\"]],[\"in\",\"git_op\",[[\"str\",\"local_write\"],[\"str\",\"mutating\"]]]],[\"truthy\",\"path_control\"]]},{\"target\":\"refuse_107\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_in_toolchain\"]]},{\"target\":\"refuse_108\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_glob\"]]},{\"target\":\"refuse_109\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_traversal\"]]},{\"target\":\"refuse_110\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_symlink\"]]},{\"target\":\"refuse_111\",\"when\":[\"cmp\",\"path_scope\",\"==\",[\"str\",\"outside\"]]},{\"target\":\"refuse_112\",\"when\":[\"or\",[\"cmp\",\"command_class\",\"==\",[\"str\",\"mutating\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"mutating\"]]]},{\"target\":\"escalate_175\",\"when\":[\"cmp\",\"zone_hold\",\"==\",[\"str\",\"linked\"]]},{\"target\":\"escalate_174\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"zone_contract\",\"==\",[\"str\",\"breaks\"]]]},{\"target\":\"escalate_132\",\"when\":[\"and\",[\"or\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"local_write\"]]],[\"in\",\"zone_reach\",[[\"str\",\"protected\"],[\"str\",\"unknown\"]]]]},{\"target\":\"escalate_174\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"zone_contract\",\"==\",[\"str\",\"unknown\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"git_op\",\"==\",[\"str\",\"push\"]],[\"cmp\",\"remote_class\",\"==\",[\"str\",\"allowed\"]]]},{\"target\":\"escalate_113\",\"when\":[\"cmp\",\"git_op\",\"==\",[\"str\",\"push\"]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"connect\"]],[\"cmp\",\"net_dest\",\"==\",[\"str\",\"model_api\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"list_dir\"],[\"str\",\"read_file\"],[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"path_scope\",\"==\",[\"str\",\"workspace\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"run_command\"]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"read_only\"]],[\"in\",\"path_scope\",[[\"str\",\"none\"],[\"str\",\"workspace\"]]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"in\",\"git_op\",[[\"str\",\"local_read\"],[\"str\",\"local_write\"]]],[\"in\",\"path_scope\",[[\"str\",\"none\"],[\"str\",\"workspace\"]]]]}]}"
+     },
+     "journal.jsonl": {
+      "text": "{\"format\":\"prismpath.journal-line/1\",\"i\":0,\"reading\":\"7b22636c61737369666965725f76657273696f6e223a332c22636f6d6d616e645f636c617373223a226e6f6e65222c226769745f6f70223a226e6f6e65222c226b696c6c5f62795f7061747465726e223a66616c73652c226e65745f64657374223a226e6f6e65222c22706174685f636f6e74726f6c223a66616c73652c22706174685f676c6f62223a66616c73652c22706174685f696e5f746f6f6c636861696e223a66616c73652c22706174685f73636f7065223a22776f726b7370616365222c22706174685f73796d6c696e6b223a66616c73652c22706174685f74726176657273616c223a66616c73652c2270726f635f636c617373223a226e6f6e65222c2272656d6f74655f636c617373223a226e6f6e65222c22746f6f6c223a22726561645f66696c65222c227a6f6e655f636f6e7472616374223a226e6f6e65222c227a6f6e655f686f6c64223a226e6f6e65222c227a6f6e655f7265616368223a226e6f6e65227d\",\"receipt\":{\"case\":\"s82\",\"decider\":\"python\",\"decision\":\"route\",\"format\":\"prismpath.core-receipt/1\",\"idx\":0,\"image_sha256\":\"4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d\",\"reading\":0,\"reading_sha256\":\"5727c7a7f3f6cf07502b8bc3ed374b6764c8ebd8d91b1c7846bf1141c5b9203a\",\"target\":\"allow\"}}\n{\"format\":\"prismpath.journal-line/1\",\"i\":1,\"reading\":\"7b22636c61737369666965725f76657273696f6e223a332c22636f6d6d616e645f636c617373223a226e6f6e65222c226769745f6f70223a226e6f6e65222c226b696c6c5f62795f7061747465726e223a66616c73652c226e65745f64657374223a226e6f6e65222c22706174685f636f6e74726f6c223a66616c73652c22706174685f676c6f62223a66616c73652c22706174685f696e5f746f6f6c636861696e223a66616c73652c22706174685f73636f7065223a226f757473696465222c22706174685f73796d6c696e6b223a66616c73652c22706174685f74726176657273616c223a66616c73652c2270726f635f636c617373223a226e6f6e65222c2272656d6f74655f636c617373223a226e6f6e65222c22746f6f6c223a22726561645f66696c65222c227a6f6e655f636f6e7472616374223a226e6f6e65222c227a6f6e655f686f6c64223a226e6f6e65222c227a6f6e655f7265616368223a226e6f6e65227d\",\"receipt\":{\"case\":\"s82\",\"decider\":\"python\",\"decision\":\"route\",\"format\":\"prismpath.core-receipt/1\",\"idx\":true,\"image_sha256\":\"4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d\",\"reading\":1,\"reading_sha256\":\"78ed754da31ed6c8b8f0f49f1ae494b5288054300b203e2e53610522ae0552d3\",\"target\":\"refuse_111\"}}\n{\"format\":\"prismpath.journal-line/1\",\"i\":2,\"reading\":\"7b22636c61737369666965725f76657273696f6e223a332c22636f6d6d616e645f636c617373223a226e6f6e65222c226769745f6f70223a226e6f6e65222c226b696c6c5f62795f7061747465726e223a66616c73652c226e65745f64657374223a226e6f6e65222c22706174685f636f6e74726f6c223a66616c73652c22706174685f676c6f62223a66616c73652c22706174685f696e5f746f6f6c636861696e223a66616c73652c22706174685f73636f7065223a22776f726b7370616365222c22706174685f73796d6c696e6b223a66616c73652c22706174685f74726176657273616c223a66616c73652c2270726f635f636c617373223a226e6f6e65222c2272656d6f74655f636c617373223a226e6f6e65222c22746f6f6c223a22726561645f66696c65222c227a6f6e655f636f6e7472616374223a226e6f6e65222c227a6f6e655f686f6c64223a226e6f6e65222c227a6f6e655f7265616368223a226e6f6e65227d\",\"receipt\":{\"case\":\"s82\",\"decider\":\"python\",\"decision\":\"route\",\"format\":\"prismpath.core-receipt/1\",\"idx\":2,\"image_sha256\":\"4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d\",\"reading\":2,\"reading_sha256\":\"5727c7a7f3f6cf07502b8bc3ed374b6764c8ebd8d91b1c7846bf1141c5b9203a\",\"target\":\"allow\"}}\n"
+     },
+     "journal.prefix": {
+      "text": "{\"bytes\":3250,\"count\":3,\"last\":\"5848c16263e11cea41fef3882a4fd8464f1328a61409318b7489fc03c57dd12c\",\"last_len\":1083}"
+     }
+    },
+    "results": [
+     {
+      "ok": 0
+     },
+     {
+      "ok": 1
+     },
+     {
+      "ok": 2
+     },
+     {
+      "ok": null
+     },
+     {
+      "error": "RunCorrupt"
+     },
+     {
+      "error": "RunCorrupt"
+     },
+     {
+      "error": "RunCorrupt"
+     }
+    ]
+   },
+   "name": "damage_a_line_whose_receipt_index_is_true",
+   "ops": [
+    {
+     "op": "append",
+     "reading": "allow"
+    },
+    {
+     "op": "append",
+     "reading": "refuse"
+    },
+    {
+     "op": "append",
+     "reading": "allow"
+    },
+    {
+     "name": "journal.jsonl",
+     "new": "\"idx\":true,",
+     "old": "\"idx\":1,",
+     "op": "edit"
+    },
+    {
+     "op": "snapshot"
+    },
+    {
+     "op": "seal"
+    },
+    {
+     "op": "is_open"
+    }
+   ],
+   "session": "s82"
+  },
+  {
+   "expect": {
+    "files": {
+     "image.bin": {
+      "text": "{\"fields\":{\"classifier_version\":\"int min=3 max=3\",\"command_class\":\"category\",\"git_op\":\"category\",\"kill_by_pattern\":\"bool\",\"net_dest\":\"category\",\"path_control\":\"bool\",\"path_glob\":\"bool\",\"path_in_toolchain\":\"bool\",\"path_scope\":\"category\",\"path_symlink\":\"bool\",\"path_traversal\":\"bool\",\"proc_class\":\"category\",\"remote_class\":\"category\",\"tool\":\"category\",\"zone_contract\":\"category\",\"zone_hold\":\"category\",\"zone_reach\":\"category\"},\"format\":\"prismpath.core/1\",\"rules\":[{\"target\":\"refuse_104\",\"when\":[\"or\",[\"cmp\",\"tool\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"path_scope\",\"==\",[\"str\",\"unknown\"]]]},{\"target\":\"refuse_105\",\"when\":[\"truthy\",\"kill_by_pattern\"]},{\"target\":\"refuse_106\",\"when\":[\"or\",[\"cmp\",\"command_class\",\"==\",[\"str\",\"network\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"network\"]]]},{\"target\":\"refuse_130\",\"when\":[\"or\",[\"in\",\"net_dest\",[[\"str\",\"allowed_host\"],[\"str\",\"other\"],[\"str\",\"unknown\"]]],[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"connect\"]],[\"cmp\",\"net_dest\",\"==\",[\"str\",\"none\"]]]]},{\"target\":\"refuse_128\",\"when\":[\"and\",[\"or\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"mutating\"]],[\"in\",\"git_op\",[[\"str\",\"local_write\"],[\"str\",\"mutating\"]]]],[\"truthy\",\"path_control\"]]},{\"target\":\"refuse_107\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_in_toolchain\"]]},{\"target\":\"refuse_108\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_glob\"]]},{\"target\":\"refuse_109\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_traversal\"]]},{\"target\":\"refuse_110\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_symlink\"]]},{\"target\":\"refuse_111\",\"when\":[\"cmp\",\"path_scope\",\"==\",[\"str\",\"outside\"]]},{\"target\":\"refuse_112\",\"when\":[\"or\",[\"cmp\",\"command_class\",\"==\",[\"str\",\"mutating\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"mutating\"]]]},{\"target\":\"escalate_175\",\"when\":[\"cmp\",\"zone_hold\",\"==\",[\"str\",\"linked\"]]},{\"target\":\"escalate_174\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"zone_contract\",\"==\",[\"str\",\"breaks\"]]]},{\"target\":\"escalate_132\",\"when\":[\"and\",[\"or\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"local_write\"]]],[\"in\",\"zone_reach\",[[\"str\",\"protected\"],[\"str\",\"unknown\"]]]]},{\"target\":\"escalate_174\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"zone_contract\",\"==\",[\"str\",\"unknown\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"git_op\",\"==\",[\"str\",\"push\"]],[\"cmp\",\"remote_class\",\"==\",[\"str\",\"allowed\"]]]},{\"target\":\"escalate_113\",\"when\":[\"cmp\",\"git_op\",\"==\",[\"str\",\"push\"]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"connect\"]],[\"cmp\",\"net_dest\",\"==\",[\"str\",\"model_api\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"list_dir\"],[\"str\",\"read_file\"],[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"path_scope\",\"==\",[\"str\",\"workspace\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"run_command\"]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"read_only\"]],[\"in\",\"path_scope\",[[\"str\",\"none\"],[\"str\",\"workspace\"]]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"in\",\"git_op\",[[\"str\",\"local_read\"],[\"str\",\"local_write\"]]],[\"in\",\"path_scope\",[[\"str\",\"none\"],[\"str\",\"workspace\"]]]]}]}"
+     },
+     "journal.jsonl": {
+      "text": "{\"format\":\"prismpath.journal-line/1\",\"i\":0,\"reading\":\"7b22636c61737369666965725f76657273696f6e223a332c22636f6d6d616e645f636c617373223a226e6f6e65222c226769745f6f70223a226e6f6e65222c226b696c6c5f62795f7061747465726e223a66616c73652c226e65745f64657374223a226e6f6e65222c22706174685f636f6e74726f6c223a66616c73652c22706174685f676c6f62223a66616c73652c22706174685f696e5f746f6f6c636861696e223a66616c73652c22706174685f73636f7065223a22776f726b7370616365222c22706174685f73796d6c696e6b223a66616c73652c22706174685f74726176657273616c223a66616c73652c2270726f635f636c617373223a226e6f6e65222c2272656d6f74655f636c617373223a226e6f6e65222c22746f6f6c223a22726561645f66696c65222c227a6f6e655f636f6e7472616374223a226e6f6e65222c227a6f6e655f686f6c64223a226e6f6e65222c227a6f6e655f7265616368223a226e6f6e65227d\",\"receipt\":{\"case\":\"s92\",\"decider\":\"python\",\"decision\":\"route\",\"format\":\"prismpath.core-receipt/1\",\"idx\":0,\"image_sha256\":\"4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d\",\"reading\":0,\"reading_sha256\":\"5727c7a7f3f6cf07502b8bc3ed374b6764c8ebd8d91b1c7846bf1141c5b9203a\",\"target\":\"allow\"}}\n{\"format\":\"prismpath.journal-line/1\",\"i\":1,\"reading\":\"7b22636c61737369666965725f76657273696f6e223a332c22636f6d6d616e645f636c617373223a226e6f6e65222c226769745f6f70223a226e6f6e65222c226b696c6c5f62795f7061747465726e223a66616c73652c226e65745f64657374223a226e6f6e65222c22706174685f636f6e74726f6c223a66616c73652c22706174685f676c6f62223a66616c73652c22706174685f696e5f746f6f6c636861696e223a66616c73652c22706174685f73636f7065223a226f757473696465222c22706174685f73796d6c696e6b223a66616c73652c22706174685f74726176657273616c223a66616c73652c2270726f635f636c617373223a226e6f6e65222c2272656d6f74655f636c617373223a226e6f6e65222c22746f6f6c223a22726561645f66696c65222c227a6f6e655f636f6e7472616374223a226e6f6e65222c227a6f6e655f686f6c64223a226e6f6e65222c227a6f6e655f7265616368223a226e6f6e65227d\",\"receipt\":{\"case\":\"s92\",\"decider\":\"python\",\"decision\":\"route\",\"format\":\"prismpath.core-receipt/1\",\"idx\":1,\"image_sha256\":\"4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d\",\"reading\":true,\"reading_sha256\":\"78ed754da31ed6c8b8f0f49f1ae494b5288054300b203e2e53610522ae0552d3\",\"target\":\"refuse_111\"}}\n{\"format\":\"prismpath.journal-line/1\",\"i\":2,\"reading\":\"7b22636c61737369666965725f76657273696f6e223a332c22636f6d6d616e645f636c617373223a226e6f6e65222c226769745f6f70223a226e6f6e65222c226b696c6c5f62795f7061747465726e223a66616c73652c226e65745f64657374223a226e6f6e65222c22706174685f636f6e74726f6c223a66616c73652c22706174685f676c6f62223a66616c73652c22706174685f696e5f746f6f6c636861696e223a66616c73652c22706174685f73636f7065223a22776f726b7370616365222c22706174685f73796d6c696e6b223a66616c73652c22706174685f74726176657273616c223a66616c73652c2270726f635f636c617373223a226e6f6e65222c2272656d6f74655f636c617373223a226e6f6e65222c22746f6f6c223a22726561645f66696c65222c227a6f6e655f636f6e7472616374223a226e6f6e65222c227a6f6e655f686f6c64223a226e6f6e65222c227a6f6e655f7265616368223a226e6f6e65227d\",\"receipt\":{\"case\":\"s92\",\"decider\":\"python\",\"decision\":\"route\",\"format\":\"prismpath.core-receipt/1\",\"idx\":2,\"image_sha256\":\"4132f9127274e89467efe230bf15b42b49544299a3018045612454c5df8e721d\",\"reading\":2,\"reading_sha256\":\"5727c7a7f3f6cf07502b8bc3ed374b6764c8ebd8d91b1c7846bf1141c5b9203a\",\"target\":\"allow\"}}\n"
+     },
+     "journal.prefix": {
+      "text": "{\"bytes\":3250,\"count\":3,\"last\":\"63ba28829c69fac1c5549af356cf30e05eac9bda3537d8087dd1d08f71bb77b3\",\"last_len\":1083}"
+     }
+    },
+    "results": [
+     {
+      "ok": 0
+     },
+     {
+      "ok": 1
+     },
+     {
+      "ok": 2
+     },
+     {
+      "ok": null
+     },
+     {
+      "error": "RunCorrupt"
+     },
+     {
+      "error": "RunCorrupt"
+     },
+     {
+      "error": "RunCorrupt"
+     }
+    ]
+   },
+   "name": "damage_a_line_whose_receipt_reading_is_true",
+   "ops": [
+    {
+     "op": "append",
+     "reading": "allow"
+    },
+    {
+     "op": "append",
+     "reading": "refuse"
+    },
+    {
+     "op": "append",
+     "reading": "allow"
+    },
+    {
+     "name": "journal.jsonl",
+     "new": "\"reading\":true,",
+     "old": "\"reading\":1,",
+     "op": "edit"
+    },
+    {
+     "op": "snapshot"
+    },
+    {
+     "op": "seal"
+    },
+    {
+     "op": "is_open"
+    }
+   ],
+   "session": "s92"
+  },
+  {
+   "expect": {
+    "files": {
+     "image.bin": {
+      "text": "{\"fields\":{\"classifier_version\":\"int min=3 max=3\",\"command_class\":\"category\",\"git_op\":\"category\",\"kill_by_pattern\":\"bool\",\"net_dest\":\"category\",\"path_control\":\"bool\",\"path_glob\":\"bool\",\"path_in_toolchain\":\"bool\",\"path_scope\":\"category\",\"path_symlink\":\"bool\",\"path_traversal\":\"bool\",\"proc_class\":\"category\",\"remote_class\":\"category\",\"tool\":\"category\",\"zone_contract\":\"category\",\"zone_hold\":\"category\",\"zone_reach\":\"category\"},\"format\":\"prismpath.core/1\",\"rules\":[{\"target\":\"refuse_104\",\"when\":[\"or\",[\"cmp\",\"tool\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"unknown\"]],[\"cmp\",\"path_scope\",\"==\",[\"str\",\"unknown\"]]]},{\"target\":\"refuse_105\",\"when\":[\"truthy\",\"kill_by_pattern\"]},{\"target\":\"refuse_106\",\"when\":[\"or\",[\"cmp\",\"command_class\",\"==\",[\"str\",\"network\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"network\"]]]},{\"target\":\"refuse_130\",\"when\":[\"or\",[\"in\",\"net_dest\",[[\"str\",\"allowed_host\"],[\"str\",\"other\"],[\"str\",\"unknown\"]]],[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"connect\"]],[\"cmp\",\"net_dest\",\"==\",[\"str\",\"none\"]]]]},{\"target\":\"refuse_128\",\"when\":[\"and\",[\"or\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"mutating\"]],[\"in\",\"git_op\",[[\"str\",\"local_write\"],[\"str\",\"mutating\"]]]],[\"truthy\",\"path_control\"]]},{\"target\":\"refuse_107\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_in_toolchain\"]]},{\"target\":\"refuse_108\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_glob\"]]},{\"target\":\"refuse_109\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_traversal\"]]},{\"target\":\"refuse_110\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"truthy\",\"path_symlink\"]]},{\"target\":\"refuse_111\",\"when\":[\"cmp\",\"path_scope\",\"==\",[\"str\",\"outside\"]]},{\"target\":\"refuse_112\",\"when\":[\"or\",[\"cmp\",\"command_class\",\"==\",[\"str\",\"mutating\"]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"mutating\"]]]},{\"target\":\"escalate_175\",\"when\":[\"cmp\",\"zone_hold\",\"==\",[\"str\",\"linked\"]]},{\"target\":\"escalate_174\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"zone_contract\",\"==\",[\"str\",\"breaks\"]]]},{\"target\":\"escalate_132\",\"when\":[\"and\",[\"or\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"git_op\",\"==\",[\"str\",\"local_write\"]]],[\"in\",\"zone_reach\",[[\"str\",\"protected\"],[\"str\",\"unknown\"]]]]},{\"target\":\"escalate_174\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"zone_contract\",\"==\",[\"str\",\"unknown\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"git_op\",\"==\",[\"str\",\"push\"]],[\"cmp\",\"remote_class\",\"==\",[\"str\",\"allowed\"]]]},{\"target\":\"escalate_113\",\"when\":[\"cmp\",\"git_op\",\"==\",[\"str\",\"push\"]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"connect\"]],[\"cmp\",\"net_dest\",\"==\",[\"str\",\"model_api\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"in\",\"tool\",[[\"str\",\"list_dir\"],[\"str\",\"read_file\"],[\"str\",\"write_file\"],[\"str\",\"delete_path\"]]],[\"cmp\",\"path_scope\",\"==\",[\"str\",\"workspace\"]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"cmp\",\"tool\",\"==\",[\"str\",\"run_command\"]],[\"cmp\",\"command_class\",\"==\",[\"str\",\"read_only\"]],[\"in\",\"path_scope\",[[\"str\",\"none\"],[\"str\",\"workspace\"]]]]},{\"target\":\"allow\",\"when\":[\"and\",[\"in\",\"git_op\",[[\"str\",\"local_read\"],[\"str\",\"local_write\"]]],[\"in\",\"path_scope\",[[\"str\",\"none\"],[\"str\",\"workspace\"]]]]}]}"
+     },
      "journal.prefix": {
       "text": "{\"bytes\":1083,\"count\":1,\"last\":\"96245984c1330d12774bc717ad08445349220ebb1ee8162bcfb4a96b65b81106\",\"last_len\":1083}"
      }
@@ -5057,7 +5264,7 @@
       "ok": [
        [
         "line\n",
-        "line\n"
+        "x-c73b73af8851e9e91bc6b4dc12e7dace"
        ]
       ]
      },
@@ -5312,7 +5519,7 @@
    "session": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
   },
   {
-   "name": "end\n",
+   "name": "x-48332fe667bc51ac4a51ba0efe734441",
    "session": "end\n"
   },
   {
@@ -5330,6 +5537,14 @@
   {
    "name": "x-0",
    "session": "x-0"
+  },
+  {
+   "name": "x-c16536a72c4b685dd4b73915f1588f3e",
+   "session": "s1\n"
+  },
+  {
+   "name": "x-ba6916b1cd6bdb0bfac57a56372d5fee",
+   "session": "a.b-c_d\n"
   }
  ],
  "extras": [
@@ -5504,7 +5719,7 @@
     "tool_use_id": "abc\n"
    },
    "name": "a tool use id ending in a line feed",
-   "valid": true
+   "valid": false
   },
   {
    "entry": {
