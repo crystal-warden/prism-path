@@ -459,7 +459,7 @@ def session_cases() -> list:
     agent_requests = [
         signed(deployer_key, headers=[("Authorization", "spoofed"), ("Accept", "text/plain")]),
         signed(deployer_key, "GET", "/api/orders/7", nonce_="b" * 16, headers=[("X-Orders-Key", "spoofed")]),
-        signed(deployer_key, "GET", "/health", nonce_="c" * 16),
+        signed(deployer_key, "GET", "/health", nonce_="c" * 16, headers=[("Authorization", "spoofed"), ("X-Orders-Key", "spoofed")]),
         request("GET", "/admin/x"),
         signed(reader_key, "GET", "/admin/x", nonce_="d" * 16),
         signed(reader_key, "GET", "/api/orders/7", nonce_="e" * 16),
