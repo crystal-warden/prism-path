@@ -15,6 +15,10 @@ permissions:
 # anyway); the weekly schedule and a manual run are the checkpoint and run everything.
 env:
   PYTEST_MARKER: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'checkpoint or not checkpoint' || 'not checkpoint' }}
+  # every job builds with the toolchain the crates declare (rust-version 1.97) and the project develops on, so a
+  # lint a newer clippy adds cannot fail CI before the floor is raised on purpose
+  RUSTUP_TOOLCHAIN: "1.97.1"
+  RUSTUP_AUTO_INSTALL: "1"
 
 jobs:
   # The package promises Python 3.10 and newer. A push or pull request runs the whole suite at the two ends, 3.10 and

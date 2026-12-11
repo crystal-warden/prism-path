@@ -26,6 +26,8 @@ with. The project has no users to keep on an older compiler, so the floor follow
 rather than the oldest release the sources happen to build on. The `msrv` job in
 `.github/workflows/ci.yml` builds them at the declared version with `--locked` and fails if a manifest
 declares anything else, so raising the floor means changing the manifests and the job together.
+CI builds every job with the same toolchain, 1.97.1, through `RUSTUP_TOOLCHAIN` in `.github/workflows/ci.yml`,
+so a lint a newer clippy adds shows only when the floor is raised on purpose.
 The three standalone crates declare no `rust-version` and are built only with the stable toolchain.
 
 ## Changing a lockfile
