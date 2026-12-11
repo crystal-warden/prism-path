@@ -89,3 +89,10 @@ def test_verify_persisted_distinguishes_structure_from_the_file(tmp_path):
     assert log.verify_log() is True, "the structure in memory is intact"
     assert log.verify_persisted() is False, "the file no longer holds the events"
     assert AuditLog("").verify_persisted() is False, "a log without a path is not evidence"
+
+
+def test_verify_persisted_answers_false_for_a_file_that_is_not_utf8_and_does_not_raise(tmp_path):
+    log = _log(tmp_path, 2)
+    with open(str(tmp_path / "audit.log"), "ab") as log_file:
+        log_file.write(b"\xff\xfe\n")
+    assert log.verify_persisted() is False
