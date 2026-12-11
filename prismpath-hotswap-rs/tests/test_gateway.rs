@@ -292,3 +292,112 @@ fn every_broker_record_of_the_corpus_is_what_python_wrote() {
         }
     }
 }
+
+// ------------------------------------------------------------------ the gateway kind
+
+fn body_map(value: &Value) -> std::collections::BTreeMap<String, Vec<u8>> {
+    value.as_object().unwrap().iter().map(|(name, body)| (name.clone(), bytes(body))).collect()
+}
+
+/// `gateway.routes` reads only as the canonical spelling of a route table, and its digest is the table's.
+#[test]
+fn every_route_table_of_the_corpus_reads_as_python_read_it() {
+    use prismpath_hotswap_rs::gateway::kind::read_routes;
+    for case in corpus()["kind"]["routes"].as_array().unwrap() {
+        let name = text(&case["name"]);
+        match read_routes(&bytes(&case["body"])) {
+            Err(refused) => assert_eq!(refused.cause, text(&case["expect"]["cause"]), "{name}"),
+            Ok(routes) => {
+                let entries: Vec<Value> = routes.entries().iter().map(|(base, prefix, class)| serde_json::json!([base, prefix, class])).collect();
+                assert_eq!(Value::Array(entries), case["expect"]["entries"], "{name}");
+                assert_eq!(serde_json::json!(routes.classes()), case["expect"]["classes"], "{name}");
+                assert_eq!(prismpath_hotswap_rs::sha256_hex(&routes.canonical()), text(&case["expect"]["digest"]), "{name}");
+            }
+        }
+    }
+}
+
+/// W1 for the gateway's artifacts: each comparator says larger, not larger or cannot decide as Python says.
+#[test]
+fn every_comparison_of_the_corpus_is_what_python_decided() {
+    use prismpath_hotswap_rs::dist::pep::Comparison;
+    use prismpath_hotswap_rs::gateway::kind::*;
+    for case in corpus()["kind"]["comparators"].as_array().unwrap() {
+        let (active, staged) = (bytes(&case["active"]), bytes(&case["staged"]));
+        let found = match text(&case["kind"]) {
+            "routes" => compare_routes(&active, &staged),
+            "bundle" => compare_bundles(&active, &staged),
+            "map" => compare_maps(&active, &staged),
+            "enrollment" => compare_enrollments(&active, &staged),
+            "binding" => compare_bindings(&active, &staged),
+            other => panic!("a comparator {other}"),
+        };
+        let name = match found {
+            Comparison::Larger => "larger",
+            Comparison::NotLarger => "not_larger",
+            Comparison::CannotDecide => "cannot_decide",
+        };
+        assert_eq!(name, text(&case["expect"]), "{} {}", case["kind"], case["name"]);
+    }
+}
+
+/// ID3 and section 13.3: the identity artifacts and the agent artifacts of a release agree with its policy.
+#[test]
+fn every_release_of_the_corpus_is_held_to_its_policy_as_python_held_it() {
+    use prismpath_hotswap_rs::gateway::kind::{agent_refusal, identity_refusal};
+    let cases = corpus()["kind"]["refusals"].as_array().unwrap().clone();
+    assert!(cases.len() >= 80);
+    for case in &cases {
+        let (image, bodies) = (bytes(&case["image"]), body_map(&case["bodies"]));
+        let label = format!("{} with {}", case["policy"], case["held"]);
+        assert_eq!(identity_refusal(&image, &bodies).map_or(Value::Null, |cause| serde_json::json!(cause)), case["identity"], "identity of {label}");
+        assert_eq!(agent_refusal(&image, &bodies).map_or(Value::Null, |cause| serde_json::json!(cause)), case["agent"], "agent of {label}");
+    }
+}
+
+/// V11 for a gateway's `policy.core`, case_323's gateway half: its fields and values are the reading's.
+#[test]
+fn every_policy_core_of_the_corpus_is_checked_as_python_checked_it() {
+    use prismpath_hotswap_rs::gateway::kind::check_policy_core;
+    for case in corpus()["kind"]["policy_core"].as_array().unwrap() {
+        let found = check_policy_core(&bytes(&case["image"]), text(&case["policy_sha256"]));
+        assert_eq!(found.map_or(Value::Null, |cause| serde_json::json!(cause)), case["expect"], "{}", case["name"]);
+    }
+}
+
+/// A release made from a manifest's side files holds the gateway's rules for what it carries.
+#[test]
+fn every_release_derived_in_the_corpus_is_what_python_derived() {
+    use prismpath_hotswap_rs::gateway::kind::derive;
+    for case in corpus()["kind"]["derive"].as_array().unwrap() {
+        let found = derive(&bytes(&case["image"]), &body_map(&case["files"]));
+        match found {
+            Err(refused) => assert_eq!(refused.cause, text(&case["expect"]["cause"]), "{}", case["name"]),
+            Ok(bodies) => {
+                let held: serde_json::Map<String, Value> = bodies.iter().map(|(name, body)| (name.clone(), serde_json::json!(hex::encode(body)))).collect();
+                assert_eq!(Value::Object(held), case["expect"]["bodies"], "{}", case["name"]);
+            }
+        }
+    }
+}
+
+/// `prismpath policy compile --target gateway` tells the author what stops the gateway from running an image, with
+/// the same words as Python.
+#[test]
+fn every_compile_check_of_the_corpus_says_what_python_said() {
+    use prismpath_hotswap_rs::gateway::target::{compile_checks_with_points, Where};
+    for case in corpus()["kind"]["compile"].as_array().unwrap() {
+        let values: std::collections::BTreeMap<String, Vec<String>> =
+            case["values"].as_object().unwrap().iter().map(|(name, list)| (name.clone(), list.as_array().unwrap().iter().map(|item| text(item).to_string()).collect())).collect();
+        let points: Vec<String> = case["points"].as_array().unwrap().iter().map(|item| text(item).to_string()).collect();
+        let found: Vec<Value> = compile_checks_with_points(&bytes(&case["image"]), &values, &points)
+            .into_iter()
+            .map(|(place, message)| match place {
+                Where::Policy => serde_json::json!(["policy", null, message]),
+                Where::Rule(index) => serde_json::json!(["rule", index, message]),
+                Where::Field(name) => serde_json::json!(["field", name, message]),
+            })
+            .collect();
+        assert_eq!(Value::Array(found), case["expect"], "{}", case["name"]);
+    }
+}

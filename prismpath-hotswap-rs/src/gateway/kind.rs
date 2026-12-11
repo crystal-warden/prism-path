@@ -209,6 +209,10 @@ pub fn compare_maps(active: &[u8], staged: &[u8]) -> Comparison {
 /// gateway's reading is a resource nobody accounted for (9.4). The ceiling's scope check of a PEP that holds an install
 /// part is not made here (DIVERGENCES.md).
 pub fn check_policy_core(body: &[u8], policy_sha256: &str) -> Option<String> {
+    // the core reads the body as it came, before the policy strips the one line feed a file may end with
+    if let Some(refusal) = core_image::core_policy::load_policy(body) {
+        return Some(refusal.cause.to_string());
+    }
     if let Some(cause) = core_image::policy_cause(body, &domain()) {
         return Some(cause.to_string());
     }
