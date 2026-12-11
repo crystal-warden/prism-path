@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
-//! Asking the `parse` information point about the edit a call makes (`prismpath/agent/parse_point.py`).
+//! Asking the `parse` information point about the edit a call makes (`prismpath/agent/parse_evidence.py`).
 //!
 //! A policy that declares `edit_kind` or `behaviour_preserving` reads the point's evidence, and the hook asks the point once
 //! per call. The point reads the file's text before and after the edit, which only a Write, Edit or MultiEdit read into
@@ -17,12 +17,12 @@ use crate::core_image::Policy;
 
 /// The point's name in the catalog (`ParseFacts.name`) and the reading of `edit_kind` it gives when it cannot answer; the
 /// point itself is built only where the parser is (`parsefacts`).
-const POINT: &str = "parse";
+const PARSE_INFORMATION_POINT: &str = "parse";
 const RESTRICTIVE_EDIT_KIND: &str = "code";
 
 /// `asked_by`: whether the policy declares a field the parse point supplies.
 pub fn asked_by(policy: &Policy) -> bool {
-    policy.fields.iter().any(|name| catalog().get(name).is_some_and(|field| field.information_point == POINT))
+    policy.fields.iter().any(|name| catalog().get(name).is_some_and(|field| field.information_point == PARSE_INFORMATION_POINT))
 }
 
 /// `readings`: `edit_kind` and `behaviour_preserving` for a call read as `tool`, given the files it edits. Both are always

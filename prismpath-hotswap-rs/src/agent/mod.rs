@@ -16,7 +16,7 @@
 //!   rewrite   an allowed shell command rewritten to run in the per call sandbox (Linux)
 //!   contextcloud the Context Cloud adapter of the zone information point (Linux)
 //!   parsefacts   the `parse` information point: what an edit to a Python file is (Linux)
-//!   parse_point  the hook asks the `parse` point about the edit a call makes
+//!   parse_evidence  the hook asks the `parse` point about the edit a call makes
 //!   zones     the owner's protected code zones: the zone file, its information points and control paths
 //!
 //! Python is the reference. The same input, workspace and home give the same standard output, exit code, journal
@@ -39,7 +39,7 @@ pub mod manifest_text;
 #[cfg(target_os = "linux")]
 pub mod profile;
 pub mod information_points;
-pub mod parse_point;
+pub mod parse_evidence;
 pub mod pyerr;
 #[cfg(target_os = "linux")]
 pub mod rewrite;

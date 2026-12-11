@@ -5,7 +5,7 @@ information point, `edit_kind` and `behaviour_preserving`.
 
 A policy that reads an information point's evidence is recorded with a manifest that names the point (`policy.points:
 parse`), and the home decides it with the policy built for that point (`manifest_home.policy`, `governed`). Both hooks ask the
-point once per call (`prismpath/agent/parse_point.py`, `agent/parse_point.rs`). A Write, Edit or MultiEdit of a Python file
+point once per call (`prismpath/agent/parse_evidence.py`, `agent/parse_evidence.rs`). A Write, Edit or MultiEdit of a Python file
 whose text the point can read gets the point's `edit_kind` and `behaviour_preserving`, so a rule that allows on a comment
 edit holds for one. Every other call, and any text the point cannot read, keeps the restrictive values `code` and `false`.
 Both hooks decide the homes below alike, and the Rust hook refuses, with the words Python uses, what Python refuses: an image whose

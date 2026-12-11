@@ -634,7 +634,7 @@ fn python_truthy(value: &Value) -> bool {
 
 /// `edit_files`: `{path: (the file's text now, the text the call gives it)}` by the path as the call names it. Only a call
 /// read into `write_file` gives one, or `None` for that path when the call cannot be applied to the file on the disk. The
-/// zone point reads the second text (`edit_texts`) and the parse point both (`parse_point::readings`).
+/// zone point reads the second text (`edit_texts`) and the parse point both (`parse_evidence::readings`).
 pub fn edit_files(hook_input: &Value, call: &Value) -> BTreeMap<String, Option<(String, String)>> {
     let mut edits = BTreeMap::new();
     if call.get("tool").and_then(Value::as_str) != Some("write_file") || !hook_input.is_object() {

@@ -430,7 +430,7 @@ prismpath/reading/mcp_map.py
 prismpath/agent/mcp_proxy.py
 prismpath/agent/observe.py
 prismpath/agent/outcome_text.py
-prismpath/agent/parse_point.py
+prismpath/agent/parse_evidence.py
 prismpath/agent/policy.py
 prismpath/agent/policy/agent_default.core.json
 prismpath/agent/policy/agent_default.policy.md
@@ -1455,5 +1455,6 @@ prismpath/tests/test_parse_facts_corpus.py
 prismpath/portable/gen_hook_io_parse.py
 prismpath/tests/parse_facts_probe.py
 prismpath-hotswap-rs/src/agent/information_points.rs
+prismpath-hotswap-rs/src/agent/parse_evidence.rs
 prismpath-hotswap-rs/tests/common/parse_support.rs
 prismpath-hotswap-rs/tests/test_parse_facts_cross_language.rs

@@ -308,6 +308,7 @@
       "agent/mcp_proxy.py",
       "agent/observe.py",
       "agent/outcome_text.py",
+      "agent/parse_evidence.py",
       "agent/policy.py",
       "agent/profile.py",
       "agent/profile_search.py",

@@ -153,7 +153,7 @@ def _readings_by_tool_use(home: dict) -> dict:
     return found
 
 
-def test_a_home_that_reads_the_parse_information_point_gives_each_edit_what_the_point_reads_of_it():
+def test_a_home_that_reads_the_parse_evidence_gives_each_edit_what_is_read_of_it():
     """The hook asks the `parse` point once per call. An edit to a Python file whose text the point reads gets its
     `edit_kind` and `behaviour_preserving`, and every other call, an edit that cannot be applied to the file and a text that
     does not parse keep the restrictive values `code` and `false`. A rule that allows a comment edit then holds for one."""

@@ -18,7 +18,7 @@ use prismpath_rs::reading::{Config, Reading};
 use serde_json::{json, Map, Value};
 
 use super::home::Environment;
-use super::parse_point;
+use super::parse_evidence;
 use super::search::{link_out_of, searched_directory};
 use super::zones::{self, SharedInformationPoint, Terms, ZoneContext};
 use crate::core_image::{Decision, Policy};
@@ -142,7 +142,7 @@ pub fn evaluate(
         information_point.with(|information_point| information_point.bind_edits(&edits));
     }
     let read = hook_reading(input, &hooked, &classifier_config, &mut reader);
-    let files = parse_point::asked_by(policy).then(|| zones::edit_files(input, &hooked.call));
+    let files = parse_evidence::asked_by(policy).then(|| zones::edit_files(input, &hooked.call));
     let mut read = searched_reading(input, &hooked.call, &hooked.workspace, read, &classifier_config, &mut reader);
     drop(reader);
     let noted = observer.as_ref().map(|information_point| information_point_notes(information_point, &read));
@@ -164,7 +164,7 @@ pub fn evaluate(
     };
     if let Some(files) = &files {
         // the parse point's evidence, or its restrictive values for a call it cannot read (`claude_code.evaluate`)
-        reading.extend(parse_point::readings(read.tool, files));
+        reading.extend(parse_evidence::readings(read.tool, files));
     }
     let (engine_disagreements, zone_unknown, zone_questions, zone_contracts) = noted.unwrap_or_default();
     let zone_control_paths = observer.as_ref().map(|information_point| information_point.control_paths().iter().map(|path| String::from_utf8_lossy(path).to_string()).collect()).unwrap_or_default();

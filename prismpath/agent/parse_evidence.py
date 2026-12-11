@@ -8,7 +8,7 @@ before and after the edit, which only a Write, Edit or MultiEdit read into `writ
 Every other call, an edit that cannot be applied to the file on the disk, a file that is not Python, a text the point
 cannot read and any failure read both fields at their restrictive values, which is what the reading domain gives a field
 nobody supplied, so asking can only make a rule that allows on the evidence hold when the text shows it should.
-The Rust hook asks the same question (`agent/parse_point.rs`), and the hook corpus holds the two to each other.
+The Rust hook asks the same question (`agent/parse_evidence.rs`), and the hook corpus holds the two to each other.
 """
 from __future__ import annotations
 

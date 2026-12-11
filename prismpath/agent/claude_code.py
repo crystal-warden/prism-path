@@ -99,7 +99,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from prismpath.reading import classifier
 from prismpath.reading import session_state
-from . import parse_point
+from . import parse_evidence
 from .policy import DEFAULT_POLICY_PATH, Decision, Policy
 
 RECEIPT_PLACEHOLDER = "{receipt}"      # the caller replaces it with the receipt's id (fill_receipt)
@@ -608,7 +608,7 @@ def edit_files(hook_input: Any, hc: HookCall) -> Dict[str, Optional[Tuple[str, s
     """{path: (the file's text now, the text the call gives it)} by the path as the call names it, for a Write, Edit or
     MultiEdit read into `write_file`; None for the path when the call cannot be applied to the file on the disk. Every
     other call gives nothing. The zone information point reads the second text (`edit_texts`) and the parse information
-    point reads both (`parse_point.readings`)."""
+    point reads both (`parse_evidence.readings`)."""
     if hc.call.get("tool") != "write_file" or not isinstance(hook_input, dict):
         return {}
     raw = hc.call.get("args", {}).get("path")
@@ -712,10 +712,10 @@ def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: O
     bind_edits(information_point, hook_input, hc)
     try:
         reading = decided_reading(hook_input, hc, config)
-        if parse_point.asked_by(policy):
+        if parse_evidence.asked_by(policy):
             # a policy that reads the parse information point's evidence is given what the point reads of the edit; a call
             # with no text to read, and any doubt, gets the restrictive values the domain would have given
-            reading = {**reading, **parse_point.readings(reading, edit_files(hook_input, hc))}
+            reading = {**reading, **parse_evidence.readings(reading, edit_files(hook_input, hc))}
         disagreements: Tuple[Dict[str, Any], ...] = ()
         if reading.get("tool") != "unknown" and any(name in policy.doc["fields"] for name in classifier.CC_FIELDS):
             # a policy that reads the Context Cloud fields reads them off the zone information point, with `zone_reach` from the
