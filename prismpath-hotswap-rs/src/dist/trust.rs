@@ -312,9 +312,6 @@ impl TrustStore {
                     || self.keys.get(*kid).is_some_and(|key| key.role.as_str() == AUTHORITY && !self.revoked_keys.contains(*kid))
             })
             .collect();
-        if !threshold_fits(threshold, signers.len()) {
-            return Some(ROTATION_INVALID); // O5: a threshold the keys it leaves cannot reach
-        }
         let valid: BTreeSet<Hex64> = entries
             .iter()
             .filter_map(|entry| {

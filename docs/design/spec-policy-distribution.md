@@ -1045,9 +1045,9 @@ the store has retired, since a retired key does not come back, and never a key t
 retired in the role `install`, `operator` or `controller` (K4). Each is `dist:rotation-invalid`.
 
 **O5.** `threshold`, when a rotation carries it, is the threshold of the store the rotation leaves, signed under
-the threshold the store holds now (O2). It is `dist:bad-format` outside 1 to 4 and `dist:rotation-invalid` above the
-number of authority keys the store leaves, which are those it holds after `add` and `retire`, neither retired nor
-revoked. The PEP holds it durably with the new key (O3). The rotation is the only message that changes it. A
+the threshold the store holds now (O2). It is `dist:bad-format` outside 1 to 4, and `dist:rotation-invalid` when
+the authority keys the store leaves, which are those it holds after `add` and `retire`, neither retired nor revoked,
+do not sign the envelope that many times, as when the threshold is above their number. The PEP holds it durably with the new key (O3). The rotation is the only message that changes it. A
 revocation that leaves fewer unrevoked authority keys than the threshold leaves the store unable to sign anything
 and fails closed, and the way back is a provisioning (P3).
 

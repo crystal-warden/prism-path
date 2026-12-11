@@ -127,11 +127,6 @@ class TrustStore:
             return None
         return held[1].public
 
-    def signing_keys(self) -> int:
-        """S4: how many authority keys can sign, those neither retired nor revoked."""
-        return sum(1 for kid, key in self.keys.items()
-                   if key.role == kinds.AUTHORITY and kid not in self.retired and kid not in self.revoked_keys)
-
     def _held_elsewhere(self, kid: str, role: str) -> bool:
         """K4: the key id is held in a role other than `role`, or retired in any role."""
         key = self.keys.get(kid)
@@ -288,7 +283,7 @@ class TrustStore:
         `add` signs it too, so it is signed under the store it leaves as well, `add` is neither the PEP's own
         instance key, a revoked key nor a key the store retired, since a retired key does not come back, and
         `retire` names a key the store holds. O5: the threshold the rotation leaves is one its keys can reach, and the
-        keys it leaves count that many signatures on this envelope. None, or `dist:rotation-invalid`."""
+        keys it leaves count that many signatures on this envelope, which a threshold above the keys it leaves never does. None, or `dist:rotation-invalid`."""
         from prismpath.onion import keys
         keys.require()
         doc = kinds.read_rotation(body)
@@ -308,8 +303,6 @@ class TrustStore:
         threshold = doc.get("threshold", self.threshold)
         signers = {kid for kid in live if kid == added_id or (self.keys[kid].role == kinds.AUTHORITY
                                                                 and kid not in self.revoked_keys)}
-        if not threshold_fits(threshold, len(signers)):
-            return ROTATION_INVALID                                  # O5: a threshold the keys it leaves cannot reach
         publics = {kid: self.keys[kid].public for kid in signers if kid != added_id}
         publics[added_id] = added
         valid = {kid for kid, signature in entries if kid in publics and keys.verify(publics[kid], signature, message)}
