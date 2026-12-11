@@ -21,12 +21,11 @@ repository's own CI and for the preflight binary, not as a statement to downstre
 
 ## Minimum supported Rust version
 
-`prismpath-rs`, `prismpath-telemetry-rs` and `prismpath-preflight` declare `rust-version = "1.82"`,
-the release that stabilised `Option::is_none_or`, the newest standard library call their sources use.
-`prismpath-hotswap-rs` declares 1.85, because the committed `Cargo.lock` resolves `ed25519-dalek`'s
-`zeroize` and `base64ct` to releases written in edition 2024. The `msrv` job in
-`.github/workflows/ci.yml` builds each group at its declared version with `--locked` and fails if the
-manifest declares anything else, so raising a floor means changing the manifest and the job together.
+The four published crates declare `rust-version = "1.97"`, the toolchain the project is built and tested
+with. The project has no users to keep on an older compiler, so the floor follows the toolchain in use
+rather than the oldest release the sources happen to build on. The `msrv` job in
+`.github/workflows/ci.yml` builds them at the declared version with `--locked` and fails if a manifest
+declares anything else, so raising the floor means changing the manifests and the job together.
 The three standalone crates declare no `rust-version` and are built only with the stable toolchain.
 
 ## Changing a lockfile

@@ -8,6 +8,11 @@ spec stable.
 
 ## [Unreleased]
 
+### Changed: the Rust crates need Rust 1.97 (2026-12-11)
+
+- **`prismpath-rs`, `prismpath-telemetry-rs`, `prismpath-preflight` and `prismpath-hotswap-rs` declare
+  `rust-version = "1.97"`**, the toolchain the project is built and tested with. They declared 1.82 and 1.85.
+
 ### Added: an agent home's generation held by an outside witness (2026-12-11)
 
 - **A home that names a witness is told apart from one put back or emptied.** The witness reads a third statement,
