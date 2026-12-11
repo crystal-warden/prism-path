@@ -58,10 +58,13 @@ prismpath-hotswap-rs/src/dist/verify.rs
 prismpath-hotswap-rs/src/flow_authority.rs
 prismpath-hotswap-rs/src/host.rs
 prismpath-hotswap-rs/src/host_fresh.rs
+prismpath-hotswap-rs/src/intoto_verify.rs
 prismpath-hotswap-rs/src/lib.rs
 prismpath-hotswap-rs/src/merkle.rs
+prismpath-hotswap-rs/src/ots_verify.rs
 prismpath-hotswap-rs/src/pyval.rs
 prismpath-hotswap-rs/src/root_statement.rs
+prismpath-hotswap-rs/src/witness_verify.rs
 prismpath-hotswap-rs/tests/common/dist.rs
 prismpath-hotswap-rs/tests/common/install.rs
 prismpath-hotswap-rs/tests/common/mod.rs
@@ -70,9 +73,11 @@ prismpath-hotswap-rs/tests/fixtures/distribution.json
 prismpath-hotswap-rs/tests/fixtures/host_trace.json
 prismpath-hotswap-rs/tests/fixtures/hotswap.json
 prismpath-hotswap-rs/tests/fixtures/install_larger.json
+prismpath-hotswap-rs/tests/fixtures/merkle_consistency.json
 prismpath-hotswap-rs/tests/fixtures/receipts.json
 prismpath-hotswap-rs/tests/fixtures/stream_floor_run.json
 prismpath-hotswap-rs/tests/fixtures/stream_run.json
+prismpath-hotswap-rs/tests/fixtures/verify_proofs.json
 prismpath-hotswap-rs/tests/parity_dump.rs
 prismpath-hotswap-rs/tests/test_cause_names.rs
 prismpath-hotswap-rs/tests/test_distribution_conformance.rs
@@ -90,6 +95,7 @@ prismpath-hotswap-rs/tests/test_host_trace.rs
 prismpath-hotswap-rs/tests/test_hotswap_conformance.rs
 prismpath-hotswap-rs/tests/test_receipt_edges.rs
 prismpath-hotswap-rs/tests/test_receipt_verify.rs
+prismpath-hotswap-rs/tests/test_verify_proofs_cross_language.rs
 prismpath-preflight/Cargo.toml
 prismpath-preflight/README.md
 prismpath-preflight/src/lib.rs
@@ -462,6 +468,7 @@ prismpath/ledgers/ledger_airgap.py
 prismpath/ledgers/ledger_ots.py
 prismpath/ledgers/ledger_runner.py
 prismpath/ledgers/otel.py
+prismpath/ledgers/ots_proof.py
 prismpath/ledgers/root_statement.py
 prismpath/ledgers/run_outcome_report.py
 prismpath/ledgers/run_seal_files.py
@@ -589,6 +596,7 @@ prismpath/portable/conformance/reach.json
 prismpath/portable/conformance/receipts.json
 prismpath/portable/conformance/rules_source.json
 prismpath/portable/conformance/safety.json
+prismpath/portable/conformance/verify_proofs.json
 prismpath/portable/engine_surface_fixtures.py
 prismpath/portable/flow_fixtures.py
 prismpath/portable/gen_canon2_fixtures.py
@@ -615,6 +623,7 @@ prismpath/portable/gen_reach.py
 prismpath/portable/gen_receipt_fixtures.py
 prismpath/portable/gen_rules_source_fixtures.py
 prismpath/portable/gen_safety_conformance.py
+prismpath/portable/gen_verify_proofs_fixtures.py
 prismpath/portable/merkle.mjs
 prismpath/portable/reconcile_corpus.py
 prismpath/portable/transparency_dev_consistency.json
@@ -1154,3 +1163,4 @@ tools/tree.py
 prismpath/tests/test_test_shards.py
 tools/gen_control_lists.py
 prismpath/tests/test_agent_hook_deadline.py
+prismpath/tests/test_verify_proofs_corpus.py

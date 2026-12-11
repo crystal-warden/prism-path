@@ -29,9 +29,12 @@ pub mod dist;
 pub mod flow_authority;
 pub mod host;
 mod host_fresh;
+pub mod intoto_verify;
 pub mod merkle;
+pub mod ots_verify;
 mod pyval;
 pub mod root_statement;
+pub mod witness_verify;
 
 // --- .ppt format facts (read-only mirror of prismpath/kernel/ppt_compile.py / TABLE_FORMAT.md) ---
 pub const MAGIC: u32 = 0x4D54_5050; // "PPTM"

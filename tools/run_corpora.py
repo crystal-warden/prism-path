@@ -152,7 +152,9 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/merkle_consistency": {
         "py": [pytest("prismpath/tests/test_merkle_consistency.py")],
-        "rs": [cargo("prismpath-rs", "test_merkle_consistency", "prismpath-rs/tests/test_merkle_consistency.rs")],
+        "rs": [cargo("prismpath-rs", "test_merkle_consistency", "prismpath-rs/tests/test_merkle_consistency.rs"),
+               cargo("prismpath-hotswap-rs", "test_verify_proofs_cross_language",
+                     "prismpath-hotswap-rs/tests/test_verify_proofs_cross_language.rs")],
         "js": [("none", "no JavaScript consumer: the in page verifier checks receipt bundles, and the collector feed's "
                         "consistency proofs are checked by the console's Python feed reader")],
         "go": [NONE_GO], "hw": [NONE_HW]},
@@ -181,6 +183,8 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
     "portable/receipts": {
         "py": [pytest("prismpath/tests/test_receipt_vectors.py")],
         "rs": [cargo("prismpath-hotswap-rs", "test_receipt_verify", "prismpath-hotswap-rs/tests/test_receipt_verify.rs"),
+               cargo("prismpath-hotswap-rs", "test_verify_proofs_cross_language",
+                     "prismpath-hotswap-rs/tests/test_verify_proofs_cross_language.rs"),
                cargo("prismpath-telemetry-rs", "test_receipts", "prismpath-telemetry-rs/tests/test_receipts.rs")],
         # the merkle and bundle cases, through merkle.mjs and Mission Control's verify.mjs; the rest are skipped
         "js": [("node", "run_vectors.mjs", "prismpath/portable/run_vectors.mjs")], "go": [NONE_GO], "hw": [NONE_HW]},
@@ -193,6 +197,11 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
     "portable/safety": {
         "py": [pytest("prismpath/tests/test_safety_vectors.py")],
         "rs": [("none", "the content guard is outside the kernel by design (prismpath-rs/CONFORMANCE.md, scope boundary)")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
+    "portable/verify_proofs": {
+        "py": [pytest("prismpath/tests/test_verify_proofs_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_verify_proofs_cross_language",
+                     "prismpath-hotswap-rs/tests/test_verify_proofs_cross_language.rs")],
         "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "telemetry/boundary": {
         "py": [pytest("prismpath/telemetry/tests/test_boundary_parity.py")],
