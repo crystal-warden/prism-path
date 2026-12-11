@@ -179,6 +179,48 @@ def test_a_tampered_image_attestation_is_refused(produced, tmp_path):
         core_evidence.verify(copy, sample=5)
 
 
+def _sign_root_statement(produced, copy, **change):
+    """The run's root statement written again with `change` applied and signed with the run's instance key, so
+    its own signature, its key and its binding of run.json all hold and only a check of its claims can refuse."""
+    base, _manifest = produced
+    statement = canon2.loads((copy / "receipts.roots.jsonl").read_bytes().rstrip(b"\n"))
+    statement.update(change)
+    instance = root_statement.InstanceKey.load(str(base / "keys" / "instance.key"))
+    statement["sig"] = instance.sign(core_evidence.root_signed_bytes(statement)).hex()
+    (copy / "receipts.roots.jsonl").write_bytes(canon2.dumps(statement) + b"\n")
+
+
+def test_an_image_signature_that_does_not_verify_is_refused_with_every_hash_consistent(produced, tmp_path):
+    """A release case's attestation with one signature digit changed, images.jsonl named again by run.json and the
+    root statement signed again over that run.json: no file hash or body signature is left to refuse it, so only
+    the check of the image signature under the authority key can."""
+    copy = _copy(produced, tmp_path)
+    path = copy / "images.jsonl"
+    path.write_bytes(_flip_signature(path.read_bytes()))
+    _rewrite_manifest(copy, images_sha256=core_evidence.sha256_hex(path.read_bytes()))
+    _sign_root_statement(produced, copy, policy={"core_run_sha256": core_evidence.sha256_hex(
+        (copy / "run.json").read_bytes().rstrip(b"\n"))})
+    case = core_evidence.read_cases(copy / "cases.jsonl")[0]
+    assert case["basis"] == "release"
+    with pytest.raises(core_evidence.Bad, match=f"case {case['id']}: the image signature does not verify"):
+        core_evidence.verify(copy, sample=5)
+
+
+@pytest.mark.parametrize("change", [
+    pytest.param(lambda leaves, root: {"leaves": leaves + 1}, id="leaf-count"),
+    pytest.param(lambda leaves, root: {"root": core_evidence.sha256_hex(b"another root")}, id="root"),
+])
+def test_a_root_statement_that_disagrees_with_the_receipts_is_refused_though_signed(produced, tmp_path, change):
+    """A root statement that states a leaf count or a root other than the receipts', signed again with the instance
+    key: its own signature verifies, so only the comparison with the receipts' Merkle tree can refuse it."""
+    copy = _copy(produced, tmp_path)
+    leaves = len(_receipts(copy))
+    root = canon2.loads((copy / "receipts.roots.jsonl").read_bytes().rstrip(b"\n"))["root"]
+    _sign_root_statement(produced, copy, **change(leaves, root))
+    with pytest.raises(core_evidence.Bad, match=MERKLE.replace("'", ".")):
+        core_evidence.verify(copy, sample=5)
+
+
 def _resign(produced, copy, lines):
     base, _manifest = produced
     (copy / "receipts.jsonl").write_bytes(b"".join(line + b"\n" for line in lines))
