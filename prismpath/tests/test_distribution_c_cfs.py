@@ -58,8 +58,9 @@ FIELDS = {"cmd_class": "int min=0 max=10", "ground_contact": "bool", "monitor_ok
 CMD, GROUND, MONITOR, SLEW, THRUST = range(5)            # the registers: the field names sorted
 COMMAND, PARAMETER, INDEPENDENT, PROPOSER = range(4)
 # AF9, AF10: the app's layout labels (fsw/inc/prismpath_app_layout.h), the monitor's verdict 5 seconds fresh
-LAYOUT_FIELDS = [(CMD, COMMAND, 0, 10, 0), (GROUND, PROPOSER, 0, 1, 0), (MONITOR, INDEPENDENT, 0, 1, 5),
-                 (SLEW, PARAMETER, 0, 180, 0), (THRUST, PARAMETER, 0, 200, 0)]
+LAYOUT_FIELDS = [(CMD, "cmd_class", COMMAND, 0, 10, 0), (GROUND, "ground_contact", PROPOSER, 0, 1, 0),
+                 (MONITOR, "monitor_ok", INDEPENDENT, 0, 1, 5), (SLEW, "slew_deg", PARAMETER, 0, 180, 0),
+                 (THRUST, "thrust_pct", PARAMETER, 0, 200, 0)]
 
 
 def _modules():
@@ -126,7 +127,7 @@ def release_body(version: int = 1) -> bytes:
 
 def node(*, hold=False, seed=None) -> list:
     lines = [f"machine {int(hold)} 1 {seed or base.INSTANCE_SEED} cfs", f"domain {base.DOMAIN}", f"layout {_layout_hash()}"]
-    return lines + [f"field {reg} {role} {low} {high} {stale}" for reg, role, low, high, stale in LAYOUT_FIELDS]
+    return lines + [f"field {reg} {role} {low} {high} {stale}" for reg, _name, role, low, high, stale in LAYOUT_FIELDS]
 
 
 def install(artifact: str, table_body: bytes = b"", *, seq=1, signers=("J", "K"), meta=None, as_=None, widens=None,
@@ -434,7 +435,7 @@ def test_case_216_a_cfs_floor_tests_only_what_the_proposer_cannot_write_and_neve
     assert [(one["outcome"], one["cause"], one["basis"]) for one in silent] == [(REFUSE, "dist:policy-lapsed", None)] * 3
     table, _gen = _modules()
     with pytest.raises(ValueError):
-        table.layout_document([(reg, role, low, high, 0) for reg, role, low, high, _stale in LAYOUT_FIELDS])
+        table.layout_document([(reg, name, role, low, high, 0) for reg, name, role, low, high, _stale in LAYOUT_FIELDS])
 
 
 ANSWER_RATE = {"allows": 2, "window": 600}
@@ -712,7 +713,7 @@ def _ground_node_lines(fleet: dict) -> list:
     rows = ground.app_layout(0)
     return [f"machine 0 1 {base.INSTANCE_SEED} cfs", f"domain {ground.domain(0)}",
             f"layout {hashlib.sha256(table.layout_document(rows)).hexdigest()}",
-            *(f"field {reg} {role} {low} {high} {stale}" for reg, role, low, high, stale in rows),
+            *(f"field {reg} {role} {low} {high} {stale}" for reg, _name, role, low, high, stale in rows),
             f"anchor_doc {(fleet['cf'] / 'pp_trust.anchor').read_bytes().hex()}",
             *(f"bring {' '.join(_statement_file(Path(path).read_bytes()))}" for path in fleet["paths"]["bounds"]),
             f"provision {table.STREAM} {N}"]
@@ -786,6 +787,43 @@ def test_the_cfs_app_refuses_a_boot_release_signed_by_one_key_at_a_threshold_of_
     refusals = {causes.name(bytes.fromhex(item)[7]) for line in out if line.startswith("records")
                 for item in line.split()[1:]}
     assert "dist:below-threshold" in refusals and state[1] == "0", out
+
+
+def _python_model_boot(fleet: dict, tmp_path) -> tuple:
+    """(event, state) of the Python cfs model, built with the app's layout document, provisioned with the ground tool's
+    anchor and bounds and given its boot release, and the bounds it holds."""
+    from integrations.cfs import dist_kind
+    from integrations.cfs.ground import table
+    from prismpath.distribution import state_record
+    from prismpath.distribution.pep import Pep
+    cf, key = fleet["cf"], _dist.instance_key()
+    adapter = dist_kind.CfsAdapter.with_floor_layout()
+    adapter.domain = adapter.floor_layout
+    pep = Pep(str(tmp_path / "model"), adapter, key, _dist.Clock(now=N))
+    brought = [tuple(bytes.fromhex(part) for part in _statement_file(Path(path).read_bytes()))
+               for path in fleet["paths"]["bounds"]]
+    pep.confirm(pep.provision((cf / "pp_trust.anchor").read_bytes(), brought))
+    assert pep.bounds_missing() is None
+    for raw in _boot_files(fleet):
+        assert state_record.read(pep.stage(*(bytes.fromhex(part) for part in _statement_file(raw))),
+                                 key.public_raw).cause is None
+    record = state_record.read(pep.commit(table.STREAM, 1, fleet["policy"]), key.public_raw)
+    return record.event, record.state
+
+
+@pytest.mark.parametrize("threshold", [1, 2])
+def test_the_python_model_the_c_core_and_the_app_commit_the_boot_release_from_the_same_provisioned_files(
+        hc, app, tmp_path, threshold):
+    """AF10, S4: one layout document, the `prismpath.dist-layout/1` bytes, names the app's action floor in all three
+    machines. Given the files the ground tool wrote at an authority threshold of 1 and of 2, the Python model takes the
+    anchor, the ceiling and the action floor and commits the boot release, as the C core and the app do."""
+    fleet = _ground_fleet(tmp_path / "fleet", threshold)
+    core = _last(run(hc, _ground_node_lines(fleet) + _boot_lines(_boot_files(fleet), fleet))[-1])
+    started = app_run(app, tmp_path / "run", _app_ground_lines(fleet, _boot_files(fleet)) + ["state"])
+    app_state = next(line for line in started if line.startswith("state ")).split()
+    assert (core["event"], core["state"]) == ("committed", "active")
+    assert _python_model_boot(fleet, tmp_path) == (core["event"], core["state"])
+    assert app_state[1:3] == ["1", "1"], started
 
 
 def _app_ground_lines(fleet: dict, boot: list) -> list:

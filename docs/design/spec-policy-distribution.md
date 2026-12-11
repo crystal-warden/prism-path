@@ -2881,9 +2881,11 @@ an obstacle would report the way clear and so allow its own resume. The layout g
 field a staleness bound in seconds, which is never 0, and a rule that tests a field whose value is
 absent or older than its bound is silent. The labels live with the layout. On `cfs` they are the kinds
 of the layout header, on `mesh` the layout compiled into the firmware, and on `host` the qualification
-envelope the tables are admitted under. The engineer writes the same labels as a layout document, a
-canon/2 list of each field's register, role, bounds and staleness bound, and gives it to the sealing
-tool and the controller, which is how they make the checks of AF9 and AF10. Its SHA-256 is `layout` in
+envelope the tables are admitted under. The engineer writes the same labels as a layout document, the
+`prismpath.dist-layout/1` canon/2 document whose `fields` give each field's `name`, `register`, `role`,
+bounds `min` and `max` and staleness bound `stale`, and gives it to the sealing
+tool and the controller, which is how they make the checks of AF9 and AF10. The cFS app and the mesh
+firmware write and hash these same bytes, and a test holds the C and Python bytes equal. Its SHA-256 is `layout` in
 the `meta` of a table floor, and a PEP refuses a floor whose `layout` is not the hash of the layout it
 was built with, with `dist:target-mismatch`. On `agent`, `gateway` and `xdp` the PEP reads every field
 from the request itself, so all of them are independent. The cFS app today takes a monitor staleness

@@ -2,9 +2,9 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """A cFS fleet provisioned at an authority threshold above one reaches its committed boot release. The ground tool
 signs the boot release with every authority key the anchor trusts and writes the bounds the app takes with the anchor
-(IS3). The Python model of the cfs kind is the app built with no layout, as the other cfs tests model it, so it takes
-the ceiling and no action floor, whose layout hash only an app built with the layout can hold. The action floor and
-the C app are held in prismpath/tests/test_distribution_c_cfs.py."""
+(IS3). The Python model of the cfs kind is built with the app's layout document, the bytes the C app writes, so it
+takes the anchor, the ceiling and the action floor and commits the boot release as the C core and the app do. The C
+core and the app are held on the same files in prismpath/tests/test_distribution_c_cfs.py."""
 import hashlib
 import struct
 
@@ -55,16 +55,16 @@ def _stage(pep, statement):
 
 def _pep_of(tmp_path, cf):
     clock = _dist.Clock(now=NOW)
-    adapter = dist_kind.CfsAdapter()
-    adapter.domain = table.layout_document(provision.app_layout())      # the app is built with a layout, and the anchor names its hash (CL4)
+    adapter = dist_kind.CfsAdapter.with_floor_layout()
+    adapter.domain = adapter.floor_layout                  # the app is built with a layout, and the anchor names its hash (CL4)
     pep = Pep(str(tmp_path / "state"), adapter, KEY, clock)
     pep.confirm(pep.provision((cf / "pp_trust.anchor").read_bytes(), _brought(cf)))
     return pep
 
 
 def _brought(cf):
-    """The ceiling statement the ground tool wrote, which the layoutless model takes with its anchor."""
-    return [_statement((cf / "pp_bring0.pps").read_bytes())]
+    """The ceiling and the action floor the ground tool wrote, which the model takes with its anchor."""
+    return [_statement(path.read_bytes()) for path in sorted(cf.glob("pp_bring*.pps"))]
 
 
 def _boot_policy(cf):
@@ -100,8 +100,8 @@ def test_a_boot_release_signed_by_fewer_keys_than_the_threshold_falls_below_it(t
 def test_a_fleet_whose_bounds_were_not_brought_refuses_with_bounds_missing(tmp_path):
     cf, _keys = _provisioned(tmp_path, 2)
     clock = _dist.Clock(now=NOW)
-    adapter = dist_kind.CfsAdapter()
-    adapter.domain = table.layout_document(provision.app_layout())
+    adapter = dist_kind.CfsAdapter.with_floor_layout()
+    adapter.domain = adapter.floor_layout
     pep = Pep(str(tmp_path / "bare"), adapter, KEY, clock)
     pep.confirm(pep.provision((cf / "pp_trust.anchor").read_bytes()))
     assert pep.bounds_missing() == "dist:bounds-missing"
@@ -112,3 +112,15 @@ def test_a_fleet_provisioned_at_one_keeps_signing_with_the_one_key(tmp_path):
     cf, _keys = _provisioned(tmp_path, 1)
     sealed, _body = _statement((cf / "pp_boot1.pps").read_bytes())
     assert len(env.unseal(sealed)[1]) == 1
+
+
+def test_a_fleet_that_was_brought_a_ceiling_and_no_action_floor_refuses_with_bounds_missing(tmp_path):
+    """The model built with the layout holds both bounds before it takes a release (IS3), so the ceiling alone is not
+    enough."""
+    cf, _keys = _provisioned(tmp_path, 1)
+    adapter = dist_kind.CfsAdapter.with_floor_layout()
+    adapter.domain = adapter.floor_layout
+    pep = Pep(str(tmp_path / "ceiling-only"), adapter, KEY, _dist.Clock(now=NOW))
+    pep.confirm(pep.provision((cf / "pp_trust.anchor").read_bytes(), _brought(cf)[:1]))
+    assert pep.bounds_missing() == "dist:bounds-missing"
+    assert _stage(pep, (cf / "pp_boot0.pps").read_bytes()).cause == "dist:bounds-missing"

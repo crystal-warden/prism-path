@@ -85,17 +85,17 @@ def anchor_document(authority_publics, *, controller_public: bytes, stream: str,
 
 
 def app_layout(monitor_stale: int = 0) -> list:
-    """The app's layout labels as (register, role, min, max, stale) rows, from its layout header, the monitor's field
+    """The app's layout labels as (register, name, role, min, max, stale) rows, from its layout header, the monitor's field
     independent with the build's staleness bound and the proposer's in a build with no monitor (AF10)."""
     from integrations.cfs.prismpath_app.policy import gen_image
     roles = {"COMMAND": table.COMMAND, "PARAMETER": table.PARAMETER, "INDEPENDENT": table.INDEPENDENT,
              "PROPOSER": table.PROPOSER}
     rows = []
-    for reg, _name, _kind, _off, _width, low, high, role in gen_image.layout_rows():
+    for reg, name, _kind, _off, _width, low, high, role in gen_image.layout_rows():
         role = roles[role]
         if role == table.INDEPENDENT and monitor_stale == 0:
             role = table.PROPOSER
-        rows.append((reg, role, low, high, monitor_stale if role == table.INDEPENDENT else 0))
+        rows.append((reg, name, role, low, high, monitor_stale if role == table.INDEPENDENT else 0))
     return rows
 
 
@@ -155,7 +155,7 @@ def bounds(keys: Path, ceiling_tables, floor: bytes, *, stream: str = table.STRE
     signers = [policy_pack._load_private(str(Path(keys) / f"{name}.key")) for name in INSTALL_KEYS]
     import hashlib
     layout = hashlib.sha256(table.layout_document(app_layout(monitor_stale))).hexdigest()
-    command = next(reg for reg, role, *_rest in app_layout(monitor_stale) if role == table.COMMAND)
+    command = next(reg for reg, _name, role, *_rest in app_layout(monitor_stale) if role == table.COMMAND)
     pairs = install.seal_set(install.CEILING, {kinds.POLICY_LIST: install.ceiling_body([*ceiling_tables, floor])},
                              stream=stream, seq=seq, target="cfs", signers=signers)
     # the app holds the floor to AF9 and AF10 against the layout it is built with, which the hash names

@@ -14,10 +14,10 @@ seconds), so a narrow action floor (AF9, AF10) can be written for it. Policy A (
 decide `command` 1 by `level`, and on the fixed test input they disagree, so a commit shows as every node's answer
 changing at once.
 
-The layout document and the domain document are this script's own reading of AF10 and CL4, whose forms the spec
-names but does not fix for `mesh`: the layout is a canon/2 list of each field's register, role, bounds and
-staleness bound in register order, and the domain a canon/2 object of each field's name and bounds. Their SHA-256
-are what the node is built with.
+The layout document is the `prismpath.dist-layout/1` document the controller and every Python model read (the
+authority is `prismpath/distribution/floor_layout.py`), the same form the cFS app writes. The domain document is this
+script's own reading of CL4, a canon/2 object of each field's name and bounds. Their SHA-256 are what the node is
+built with.
 
 The keys live beside this file, each a raw 32 byte seed and gitignored, made on first run: `authority_ed25519.key`,
 `controller_ed25519.key`, and the two install keys `install1_ed25519.key` and `install2_ed25519.key`, which the
@@ -45,6 +45,7 @@ for path in (str(HW), str(REPO)):
 
 from prismpath import canon  # noqa: E402
 from prismpath.distribution import envelope as env  # noqa: E402
+from prismpath.distribution.floor_layout import layout_body  # noqa: E402
 from prismpath.distribution import state_record  # noqa: E402
 from prismpath.distribution import statement as statements  # noqa: E402
 from prismpath.hotswap import policy_pack  # noqa: E402
@@ -99,8 +100,8 @@ def regs(command: int, level: int, clear: int) -> bytes:
 
 
 def layout_document() -> bytes:
-    return canon.canon2_bytes([{"max": high, "min": low, "register": reg, "role": ROLES[role], "stale": stale}
-                               for _name, reg, role, low, high, stale in LAYOUT])
+    return layout_body([{"max": high, "min": low, "name": name, "register": reg, "role": ROLES[role], "stale": stale}
+                        for name, reg, role, low, high, stale in LAYOUT])
 
 
 def layout_sha256() -> str:
