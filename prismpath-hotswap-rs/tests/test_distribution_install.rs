@@ -13,6 +13,7 @@ mod dist;
 #[path = "common/install.rs"]
 mod installs;
 
+use prismpath_hotswap_rs::host::HostAudit;
 use dist::*;
 use installs::*;
 use prismpath_hotswap_rs::dist::envelope as env;
@@ -1931,7 +1932,7 @@ fn case_193_a_floor_allow_records_what_the_release_would_have_done() {
     assert_eq!((allows.would.clone(), allows.overrides), (Some(("allow", None, h(&image(2)))), false));
     enforcement_point.commit(&image(5), &at(2));
     let refuses = ask(&mut enforcement_point);
-    assert_eq!((refuses.would.clone(), refuses.overrides), (Some(("refuse", Some("route:no-matching-edge"), h(&image(5)))), true));
+    assert_eq!((refuses.would.clone(), refuses.overrides), (Some(("refuse", Some("route:no-matching-edge".to_string()), h(&image(5)))), true));
     let signed = enforcement_point.pep.record("beat", None).unwrap();
     let record = enforcement_point.read(&signed);
     let entry = Installer::entry(&record);

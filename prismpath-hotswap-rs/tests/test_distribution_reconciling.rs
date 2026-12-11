@@ -13,6 +13,7 @@ mod dist;
 #[path = "common/install.rs"]
 mod installs;
 
+use prismpath_hotswap_rs::host::HostAudit;
 use dist::*;
 use prismpath_hotswap_rs::dist::pep::{Adapter, HostAdapter, Pep, PepError, PepStep, Release, REFUSE};
 use prismpath_hotswap_rs::dist::state_record::{self, ReconcilingEntry, StateRecord};

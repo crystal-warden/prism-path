@@ -384,31 +384,11 @@ pub struct Request {
     pub ages: BTreeMap<usize, i64>,
 }
 
-/// What one set answers one request: `allow` or `refuse`, or None when it cannot read it (silent), with the cause
-/// and the rule that answered, plus `unable_reason` when a matched action floor rule cannot answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Answer {
-    pub outcome: Option<&'static str>,
-    pub cause: Option<&'static str>,
-    pub rule: Option<String>,
-    pub unable_reason: Option<&'static str>,
-}
+pub use super::floor_vocabulary::{
+    Answer, ALLOW, ESCALATE, REFUSE, UNABLE_INDEPENDENT_STALE, UNABLE_RATE_SPENT, UNABLE_RUNTIME_MISMATCH, UNABLE_SAVE_FAILED,
+};
 
-pub const ALLOW: &str = "allow";
-pub const REFUSE: &str = "refuse";
 pub const NO_EDGE: &str = "route:no-matching-edge";
-pub const UNABLE_INDEPENDENT_STALE: &str = "independent_field_stale";
-pub const UNABLE_RATE_SPENT: &str = "rate_spent";
-pub const UNABLE_SAVE_FAILED: &str = "save_failed";
-pub const UNABLE_RUNTIME_MISMATCH: &str = "runtime_floor_mismatch";
-
-impl Answer {
-    pub const SILENT: Answer = Answer { outcome: None, cause: None, rule: None, unable_reason: None };
-
-    pub fn allows(&self) -> bool {
-        self.outcome == Some(ALLOW)
-    }
-}
 
 /// First edge whose command-register equality test holds and that references an absent or stale independent field.
 fn matched_independent_unable(table: &Table, layout: &Layout, request: &Request) -> Option<usize> {
@@ -469,16 +449,11 @@ pub fn ask(image: &[u8], request: &Request, floor: bool, built: Option<&[u8]>) -
                 let layout = built.and_then(|body| read_layout(body).ok());
                 if let (Some(layout), Some(table)) = (layout, read_table(image)) {
                     if let Some(edge_index) = matched_independent_unable(&table, &layout, request) {
-                        return Answer {
-                            outcome: None,
-                            cause: None,
-                            rule: Some(format!("policy.ppt:{edge_index}")),
-                            unable_reason: Some(UNABLE_INDEPENDENT_STALE),
-                        };
+                        return Answer::unable(None, Some(format!("policy.ppt:{edge_index}")), UNABLE_INDEPENDENT_STALE);
                     }
                 }
             }
-            return Answer { outcome: Some(REFUSE), cause: Some(NO_EDGE), rule: None, unable_reason: None };
+            return Answer::decided(REFUSE, Some(NO_EDGE.to_string()), None);
         }
         Ok(Some((edge, _target))) => edge,
     };
@@ -489,16 +464,11 @@ pub fn ask(image: &[u8], request: &Request, floor: bool, built: Option<&[u8]>) -
             let Some(atom) = table.atoms.get(index) else { return Answer::SILENT };
             let Some(one) = layout.fields.iter().find(|one| one.register as usize == atom.0) else { continue };
             if one.role == "independent" && request.ages.get(&atom.0).is_none_or(|age| *age < 0 || *age > one.stale) {
-                return Answer {
-                    outcome: None,
-                    cause: None,
-                    rule: Some(format!("policy.ppt:{edge}")),
-                    unable_reason: Some(UNABLE_INDEPENDENT_STALE),
-                };
+                return Answer::unable(None, Some(format!("policy.ppt:{edge}")), UNABLE_INDEPENDENT_STALE);
             }
         }
     }
-    Answer { outcome: Some(ALLOW), cause: None, rule: Some(format!("policy.ppt:{edge}")), unable_reason: None }
+    Answer::decided(ALLOW, None, Some(format!("policy.ppt:{edge}")))
 }
 
 /// Validate the signed `purpose` map on an action floor statement.

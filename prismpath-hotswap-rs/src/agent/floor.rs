@@ -3,7 +3,8 @@
 //! The action floor of a stream follower's home, asked first in every state (`prismpath/agent/decide.py`
 //! `floor_decide`, `_floor_hook`, `floor_run`, the seals of a session's end, and `prismpath/onion/home.py`
 //! `ask_home_floor`, with `prismpath/distribution/floor_ask.py`, `floor_match.py`, `floor_image.py` and
-//! `floor_book.py` for the agent kind).
+//! `floor_book.py` for the agent kind). The answer, the outcomes and the matching of a core condition are the table
+//! floor's too and live in `dist::floor_vocabulary` and `dist::floor_match`, the rate book in `dist::rate_book`.
 //!
 //! The floor is an install set the PEP holds beside its ceiling. A hook call is read as the release reads it, with
 //! the zone the call reaches named beside `zone_reach`, and the floor's `policy.core` decides it. The floor only
@@ -48,8 +49,11 @@ use super::search::{link_out_of, searched_directory};
 use super::zones::{SharedInformationPoint, Terms};
 use super::session::AgentFold;
 use crate::core_image::{target_decision, Decision as CoreDecision, DecisionKind, Policy, Verdict};
+use crate::dist::floor_match::{condition_fields, condition_holds, conjunct_equality, rule_conjuncts, rule_target, rules_of, same_value};
+use crate::dist::floor_vocabulary::{Answer, ALLOW, ESCALATE, UNABLE_SAVE_FAILED, UNABLE_ZONE_UNKNOWN};
 use crate::dist::install::{AsName, Rate};
 use crate::dist::rate_book::Book;
+use crate::dist::{FLOOR_ALLOWED, FLOOR_RATE, FLOOR_UNABLE};
 use crate::dist::ArtifactKind;
 use crate::floor_log::{self, FloorLog};
 use crate::host::atomic_write_private_bytes;
@@ -57,13 +61,6 @@ use crate::keys::{FileKey, Signer};
 use crate::run_extras::Extras;
 use crate::run_store::{Run, RunStore};
 
-pub const ALLOW: &str = "allow";
-pub const ESCALATE: &str = "escalate";
-pub const ALLOWED: &str = "dist:floor-allowed";
-pub const RATE: &str = "dist:floor-rate";
-pub const UNABLE: &str = "dist:floor-unable";
-const UNABLE_ZONE_UNKNOWN: &str = "zone_reach_unknown";
-const UNABLE_SAVE_FAILED: &str = "save_failed";
 const FLOOR_RUN: &str = "floor-";
 const FLOOR_SPOOL: &str = "floor-answers.jsonl";
 const FLOOR_UNABLE_SPOOL: &str = "floor-unable.jsonl";
@@ -72,184 +69,16 @@ const FLOOR_RECEIPTS: &str = "floor-receipts.jsonl";
 const SPOOL: &str = "recent.jsonl";
 const SPOOL_KEEP: usize = 64;
 
-// ------------------------------------------------------------------ the core's condition language
-
-/// The constant a condition compares with: `["str", s]`, `["bool", b]` or `["num", n]` (`constant_value`).
-fn constant_value(value: &Value) -> Option<Value> {
-    let parts = value.as_array().filter(|parts| parts.len() == 2)?;
-    match parts[0].as_str()? {
-        "str" | "bool" => Some(parts[1].clone()),
-        "num" => (parts[1].is_i64() || parts[1].is_u64()).then(|| parts[1].clone()),
-        _ => None,
-    }
-}
-
-/// The conjuncts of the whole rule: the operands of a top `and`, flattened.
-fn rule_conjuncts(condition: &Value) -> Vec<Value> {
-    match condition.as_array() {
-        Some(parts) if parts.first().and_then(Value::as_str) == Some("and") => parts[1..].iter().flat_map(rule_conjuncts).collect(),
-        _ => vec![condition.clone()],
-    }
-}
-
-/// (field, value) of an equality test of one field against one constant, else None. A set, a range and a negation are
-/// no equality (AF9).
-fn conjunct_equality(conjunct: &Value) -> Option<(String, Value)> {
-    let parts = conjunct.as_array().filter(|parts| parts.len() == 4 && parts[0] == "cmp" && parts[2] == "==")?;
-    let value = constant_value(&parts[3])?;
-    Some((parts[1].as_str()?.to_string(), value))
-}
-
-/// Every field a condition tests.
-fn condition_fields(condition: &Value) -> Vec<String> {
-    let Some(parts) = condition.as_array().filter(|parts| !parts.is_empty()) else { return Vec::new() };
-    let tag = parts[0].as_str().unwrap_or("");
-    match tag {
-        "truthy" if parts.len() == 2 => parts[1].as_str().map(str::to_string).into_iter().collect(),
-        "cmp" | "in" | "not in" if parts.len() >= 3 => {
-            let mut out: Vec<String> = parts[1].as_str().map(str::to_string).into_iter().collect();
-            let values: Vec<&Value> = if tag == "cmp" { parts[3..].iter().collect() } else { parts[2].as_array().map(|list| list.iter().collect()).unwrap_or_default() };
-            for value in values {
-                if let Some(pair) = value.as_array().filter(|pair| pair.first().and_then(Value::as_str) == Some("field")) {
-                    if let Some(name) = pair.get(1).and_then(Value::as_str) {
-                        out.push(name.to_string());
-                    }
-                }
-            }
-            out
-        }
-        "not" | "and" | "or" => parts[1..].iter().flat_map(condition_fields).collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// The kind a rule's target names, `allow`, `refuse` or `escalate`.
-fn rule_target(rule: &Value) -> Option<&'static str> {
-    let target = rule.get("target").and_then(Value::as_str)?;
-    target_decision(target).map(|(kind, _, _)| kind.name())
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|number| number != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(members) => !members.is_empty(),
-    }
-}
-
-/// A value equal to another of the same type, as `a == b and type(a) is type(b)` says it.
-fn same_value(have: &Value, want: &Value) -> bool {
-    std::mem::discriminant(have) == std::mem::discriminant(want) && have == want
-}
-
-fn plain_integer(value: &Value) -> Option<i64> {
-    value.as_i64()
-}
-
-/// A core condition on `reading`, None where this reader cannot tell. Only the rule that answered is taken from it,
-/// and the answer itself is the reference decision path's.
-fn condition_holds(condition: &Value, reading: &Map<String, Value>) -> Option<bool> {
-    let parts = condition.as_array().filter(|parts| !parts.is_empty())?;
-    let tag = parts[0].as_str()?;
-    match tag {
-        "always" => Some(true),
-        "never" => Some(false),
-        "truthy" if parts.len() == 2 => reading.get(parts[1].as_str()?).map(truthy),
-        "cmp" if parts.len() == 4 => {
-            let value = constant_value(&parts[3])?;
-            let have = reading.get(parts[1].as_str()?)?;
-            let op = parts[2].as_str()?;
-            if op == "==" || op == "!=" {
-                return Some(same_value(have, &value) == (op == "=="));
-            }
-            let (have, value) = (plain_integer(have)?, plain_integer(&value)?);
-            match op {
-                "<" => Some(have < value),
-                "<=" => Some(have <= value),
-                ">" => Some(have > value),
-                ">=" => Some(have >= value),
-                _ => None,
-            }
-        }
-        "in" | "not in" if parts.len() == 3 && parts[2].is_array() => {
-            let have = reading.get(parts[1].as_str()?)?;
-            let values: Vec<Option<Value>> = parts[2].as_array()?.iter().map(constant_value).collect();
-            if values.iter().any(Option::is_none) {
-                return None;
-            }
-            let inside = values.iter().flatten().any(|value| same_value(have, value));
-            Some(inside == (tag == "in"))
-        }
-        "not" if parts.len() == 2 => condition_holds(&parts[1], reading).map(|inner| !inner),
-        "and" | "or" => {
-            let held: Vec<Option<bool>> = parts[1..].iter().map(|operand| condition_holds(operand, reading)).collect();
-            if tag == "and" {
-                if held.contains(&Some(false)) { Some(false) } else if held.contains(&None) { None } else { Some(true) }
-            } else if held.contains(&Some(true)) {
-                Some(true)
-            } else if held.contains(&None) {
-                None
-            } else {
-                Some(false)
-            }
-        }
-        _ => None,
-    }
-}
-
 // ------------------------------------------------------------------ the answer of one core
-
-/// What the floor says to one reading: `allow` or `escalate` by the rule that gave it, or silent (no outcome), with
-/// the zone a floor rule overrode (AF1) and the unable reason when a matched rule could not answer.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Answer {
-    pub outcome: Option<&'static str>,
-    pub cause: Option<String>,
-    pub rule: Option<String>,
-    pub zone: Option<String>,
-    pub unable_reason: Option<&'static str>,
-}
-
-impl Answer {
-    fn silent() -> Answer {
-        Answer { outcome: None, cause: None, rule: None, zone: None, unable_reason: None }
-    }
-
-    fn of(kind: DecisionKind, cause: Option<String>, rule: Option<String>) -> Answer {
-        Answer { outcome: Some(kind.name()), cause, rule, zone: None, unable_reason: None }
-    }
-
-    /// `Answer.document`: what the receipt holds of it as the `would` of another answer.
-    fn document(&self, policy_sha256: Option<&str>) -> Value {
-        match self.outcome {
-            None => json!({"outcome": "none"}),
-            Some(outcome) => json!({"cause": self.cause, "outcome": outcome, "policy_sha256": policy_sha256}),
-        }
-    }
-}
-
-fn rules_of(image: &[u8]) -> Option<Vec<Value>> {
-    let bare = image.strip_suffix(b"\n").unwrap_or(image);
-    match canon2::read(bare).ok()?.to_json() {
-        Value::Object(mut members) => match members.remove("rules") {
-            Some(Value::Array(rules)) => Some(rules),
-            _ => None,
-        },
-        _ => None,
-    }
-}
 
 /// The reference decision of a core policy on `reading`, and the rule that made it, the first whose condition holds.
 /// The answer is the reference path's, and a rule this reader cannot find for it leaves the rule None.
 fn ask_core(image: &[u8], reading: &Map<String, Value>, name: &str) -> (Answer, Option<Value>) {
-    let Ok(policy) = Policy::new(image, agent_domain()) else { return (Answer::silent(), None) };
+    let Ok(policy) = Policy::new(image, agent_domain()) else { return (Answer::SILENT, None) };
     let Ok(members) = reading.iter().map(|(key, value)| canon2::from_json(value).map(|doc| (key.clone(), doc))).collect::<Result<Vec<(String, Doc)>, _>>() else {
-        return (Answer::silent(), None);
+        return (Answer::SILENT, None);
     };
-    let Ok(raw) = policy.reading_bytes(&members) else { return (Answer::silent(), None) };
+    let Ok(raw) = policy.reading_bytes(&members) else { return (Answer::SILENT, None) };
     let decision = policy.decide(&raw);
     let rules = rules_of(&policy.image).unwrap_or_default();
     for (index, rule) in rules.iter().enumerate() {
@@ -262,13 +91,13 @@ fn ask_core(image: &[u8], reading: &Map<String, Value>, name: &str) -> (Answer, 
                     Verdict::Refuse(_) => false,
                 };
                 if rule_target(rule) == Some(decision.kind.name()) && (decision.kind == DecisionKind::Allow || routed) {
-                    return (Answer::of(decision.kind, decision.cause.clone(), Some(format!("{name}:{index}"))), Some(rule.clone()));
+                    return (Answer::decided(decision.kind.name(), decision.cause.clone(), Some(format!("{name}:{index}"))), Some(rule.clone()));
                 }
                 break;
             }
         }
     }
-    (Answer::of(decision.kind, decision.cause.clone(), None), None)
+    (Answer::decided(decision.kind.name(), decision.cause.clone(), None), None)
 }
 
 /// The first deciding core floor rule whose action field equality matched while it is unable to answer because the
@@ -304,7 +133,7 @@ fn unable_rule(image: &[u8], reading: &Map<String, Value>, name: &str) -> Option
 /// the host (AF9).
 pub fn ask(image: Option<&[u8]>, request: &Map<String, Value>, floor: bool, ceiling: &[String]) -> Answer {
     let mut reading = request.clone();
-    let Some(image) = image else { return Answer::silent() };
+    let Some(image) = image else { return Answer::SILENT };
     let declared: Vec<String> = Policy::new(image, agent_domain()).map(|policy| policy.fields).unwrap_or_default();
     for (name, value) in [("zone_contract", "unknown"), ("zone_hold", "linked")] {
         if !reading.contains_key(name) && declared.iter().any(|field| field == name) {
@@ -317,28 +146,28 @@ pub fn ask(image: Option<&[u8]>, request: &Map<String, Value>, floor: bool, ceil
     }
     if !matches!(answer.outcome, Some(ALLOW | ESCALATE)) {
         return match unable_rule(image, &reading, "policy.core") {
-            Some(key) => Answer { outcome: None, cause: Some(UNABLE.to_string()), rule: Some(key), zone: None, unable_reason: Some(UNABLE_ZONE_UNKNOWN) },
+            Some(key) => Answer::unable(Some(FLOOR_UNABLE.to_string()), Some(key), UNABLE_ZONE_UNKNOWN),
             None => answer,
         };
     }
-    let Some(rule) = rule else { return Answer::silent() };
+    let Some(rule) = rule else { return Answer::SILENT };
     let when = rule.get("when").cloned().unwrap_or(Value::Null);
     let equal: BTreeMap<String, Value> = rule_conjuncts(&when).iter().filter_map(conjunct_equality).collect();
     let reach = reading.get("zone_reach").and_then(Value::as_str).unwrap_or("unknown").to_string();
     let mut zone = None;
     if reach == "unknown" {
-        return Answer { outcome: None, cause: Some(UNABLE.to_string()), rule: answer.rule, zone: None, unable_reason: Some(UNABLE_ZONE_UNKNOWN) };
+        return Answer::unable(Some(FLOOR_UNABLE.to_string()), answer.rule, UNABLE_ZONE_UNKNOWN);
     }
     if reach == "protected" {
         let named = equal.get("zone_name").and_then(Value::as_str).filter(|name| !name.is_empty()).map(str::to_string);
         let reached = reading.get("zone_name").and_then(Value::as_str);
         match named {
             Some(name) if equal.get("zone_reach").and_then(Value::as_str) == Some("protected") && reached == Some(name.as_str()) && !ceiling.contains(&name) => zone = Some(name),
-            _ => return Answer::silent(),
+            _ => return Answer::SILENT,
         }
     }
     if equal.get("tool").and_then(Value::as_str) == Some("connect") {
-        return Answer::silent();
+        return Answer::SILENT;
     }
     Answer { zone, ..answer }
 }
@@ -353,7 +182,7 @@ pub struct Notice(pub Map<String, Value>);
 impl Notice {
     fn new(reason: &str, purpose: Option<&str>) -> Notice {
         let mut members = Map::new();
-        members.insert("cause".to_string(), json!(UNABLE));
+        members.insert("cause".to_string(), json!(FLOOR_UNABLE));
         members.insert("reason".to_string(), json!(reason));
         if let Some(purpose) = purpose {
             members.insert("purpose".to_string(), json!(purpose));
@@ -474,7 +303,7 @@ pub fn ask_home_floor(home: &Path, reading: &Map<String, Value>, now: i64, sessi
             let core = committed.release.bodies.get(&ArtifactKind::PolicyCore).map(Vec::as_slice);
             (ask(core, reading, false, &[]), Some(committed.release.policy_sha256.as_str().to_string()))
         }
-        Err(_) => (Answer::silent(), None),
+        Err(_) => (Answer::SILENT, None),
     };
     let overriding = would.outcome != Some(ALLOW);
     let _lock = lock_floor(home)?;
@@ -485,12 +314,12 @@ pub fn ask_home_floor(home: &Path, reading: &Map<String, Value>, now: i64, sessi
             counted = book.count(rule.as_deref().unwrap_or(""), rate, now);
             if counted.is_none() {
                 // an agent floor escalates, so a spent rate asks the person (AF8)
-                (outcome, cause) = (ESCALATE, Some(RATE.to_string()));
+                (outcome, cause) = (ESCALATE, Some(FLOOR_RATE.to_string()));
             }
         }
     }
     if outcome == ALLOW {
-        cause = Some(ALLOWED.to_string());
+        cause = Some(FLOOR_ALLOWED.to_string());
     }
     let policy_sha256 = held.policy_sha256().as_str().to_string();
     let mut receipt = Map::new();
@@ -689,7 +518,7 @@ pub fn floor_hook(home: &Path, data: &Map<String, Value>, session: &str, options
     if runs_in_sandbox(data, &decision, options) {
         return Ok(Step::Sandbox(SANDBOX_REASON.to_string()));
     }
-    if asked.cause == RATE {
+    if asked.cause == FLOOR_RATE {
         let receipt = format!("floor receipt {}", asked.receipt_sha256);
         return Ok(Step::Answered(reason_of(decision.kind, decision.cause.as_deref().unwrap_or("None"), decision.cause_code, &receipt)));
     }

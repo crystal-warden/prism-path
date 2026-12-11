@@ -55,8 +55,7 @@
 //! The event line is the event's canon/2 bytes, so the file is byte for byte what Python writes for the
 //! same event. The intent record and the active policy record are canon/2 documents too.
 
-use crate::audit_log::AuditOptions;
-use crate::keys::Signer;
+use crate::audit_log::AuditLog;
 use crate::pyval::py_strip;
 use crate::{check_envelope, read_ppt_header, sha256_hex, validate_image, verify_pack};
 use prismpath_rs::durable;
@@ -64,6 +63,9 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+mod audit;
+pub use audit::{open_audit, open_audit_signing, open_audit_with, HostAudit};
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -409,19 +411,6 @@ fn py_int(text: &str) -> Option<i128> {
 /// One step of an inclusion path: the side the sibling is on (`'R'` or `'L'`) and its hash in hex.
 pub type ProofStep = prismpath_rs::merkle::Step;
 
-/// The RFC 6962 Merkle root over hex leaves (`prismpath_rs::merkle`). None for an empty list.
-pub fn merkle_root(leaves_hex: &[String]) -> Option<String> {
-    let leaves: Vec<Vec<u8>> = leaves_hex.iter().map(|leaf| hex::decode(leaf).unwrap_or_default()).collect();
-    prismpath_rs::merkle::root_of_bytes(&leaves).map(hex::encode)
-}
-
-/// `ledger_ots.merkle_root_and_paths`: the root and an inclusion path for every leaf.
-pub fn merkle_root_and_paths(leaves_hex: &[String]) -> (Option<String>, Vec<Vec<ProofStep>>) {
-    let leaves: Vec<Vec<u8>> = leaves_hex.iter().map(|leaf| hex::decode(leaf).unwrap_or_default()).collect();
-    let (root, paths) = prismpath_rs::merkle::root_and_paths_of_bytes(&leaves);
-    (root.map(hex::encode), paths)
-}
-
 /// `ledger_ots.verify_leaf`: fold the path over the leaf and compare with the root.
 pub fn verify_leaf(leaf_hex: &str, path: &[ProofStep], root_hex: &str) -> bool {
     let Ok(leaf) = hex::decode(leaf_hex) else { return false };
@@ -459,16 +448,6 @@ impl Proof {
 /// The data of one event in insertion order, which is the order the line is written in.
 pub type Fields = Vec<(&'static str, Value)>;
 
-/// Append-only JSONL audit log with Merkle-leaf commitment per event, the host's face of
-/// `audit_log::AuditLog`. `append` persists the event and only then commits it to the tree, so an event the
-/// file does not hold never has a leaf. With an instance key it also signs a root statement after every
-/// append, beside the log.
-pub struct AuditLog {
-    pub path: String,
-    inner: Mutex<crate::audit_log::AuditLog>,
-    clock: Clock,
-}
-
 /// A record the host writes and later reads back: tagged canon/2 and written as its canon/2 bytes, refused
 /// with nothing written when it has no canon/2 form (a float, an integer beyond plus or minus 2^53 minus
 /// 1), as `canon.canon2_bytes` refuses it in Python.
@@ -484,101 +463,6 @@ fn read_log_text(path: &str) -> Result<Option<String>, HostError> {
     }
     let bytes = std::fs::read(path).map_err(|error| HostError::Io(io_text(path, &error)))?;
     String::from_utf8(bytes).map(Some).map_err(|error| HostError::Io(format!("{path}: not valid UTF-8: {error}")))
-}
-
-impl AuditLog {
-    pub fn open(path: &str) -> Result<AuditLog, HostError> {
-        AuditLog::open_with(path, Clock::system())
-    }
-
-    /// Read the log at `path` (empty path or no file: an empty log). A line that is not JSON is not
-    /// an event: its number is recorded in `skipped` and the log no longer verifies. A file that
-    /// cannot be read, or is not UTF-8, is an error, as in the reference.
-    pub fn open_with(path: &str, clock: Clock) -> Result<AuditLog, HostError> {
-        AuditLog::open_signing(path, clock, None)
-    }
-
-    /// `open_with` where every append is followed by a root statement signed by `instance_key`, in the file
-    /// beside the log (`root_statement::statements_path_for`).
-    pub fn open_signing(path: &str, clock: Clock, instance_key: Option<Box<dyn Signer>>) -> Result<AuditLog, HostError> {
-        read_log_text(path)?;
-        let options = AuditOptions { sign_appends: instance_key.is_some(), instance_key, ..AuditOptions::default() };
-        let inner = if path.is_empty() {
-            crate::audit_log::AuditLog::in_memory(options)
-        } else {
-            crate::audit_log::AuditLog::open(path, options).map_err(|error| HostError::Io(error.to_string()))?
-        };
-        Ok(AuditLog { path: path.to_string(), inner: Mutex::new(inner), clock })
-    }
-
-    pub fn events(&self) -> Vec<Value> {
-        locked(&self.inner).events().to_vec()
-    }
-
-    /// The last event, without a copy of the rest.
-    pub fn last_event(&self) -> Option<Value> {
-        locked(&self.inner).events().last().cloned()
-    }
-
-    pub fn leaves(&self) -> Vec<String> {
-        locked(&self.inner).leaves().to_vec()
-    }
-
-    /// Line numbers of the lines that were not events.
-    pub fn skipped(&self) -> Vec<usize> {
-        locked(&self.inner).skipped_lines().to_vec()
-    }
-
-    /// Persist the event, then commit it to the tree, then sign when the log signs. Returns
-    /// `AuditWriteError` with the log unchanged when the file cannot take the event. When only the
-    /// statement after it could not be written the event is in the log and the error is still returned, so
-    /// the caller does not act on it.
-    pub fn append(&self, actor: &str, action: &str, data: Fields) -> Result<Value, AuditWriteError> {
-        let mut data_map = Map::new();
-        for (key, value) in &data {
-            data_map.insert((*key).to_string(), value.clone());
-        }
-        let ts_us = (self.clock.epoch)();
-        locked(&self.inner)
-            .append_at(actor, action, Value::Object(data_map), ts_us)
-            .map_err(|error| AuditWriteError(error.to_string()))
-    }
-
-    /// True when the file holds exactly the events in memory, line for line. A log with no path is
-    /// never persisted and answers false, so an in memory log cannot be mistaken for evidence. A file
-    /// that cannot be read, or is not UTF-8, is an error and not a false, as in the reference.
-    pub fn verify_persisted(&self) -> Result<bool, HostError> {
-        if read_log_text(&self.path)?.is_none() {
-            return Ok(false);
-        }
-        Ok(locked(&self.inner).verify_persisted())
-    }
-
-    /// The Merkle root over all event leaves (hex); empty string for an empty log.
-    pub fn current_root(&self) -> String {
-        locked(&self.inner).current_root()
-    }
-
-    /// Every leaf's inclusion proof verifies against the current root: structural integrity of what
-    /// is in memory, and nothing about the file. A log with a line that was not an event does not
-    /// verify. `verify_persisted` answers the persistence question.
-    pub fn verify_log(&self) -> bool {
-        locked(&self.inner).verify_log()
-    }
-
-    /// Inclusion proof for event `leaf_index`; `None` when the index is out of range (an `IndexError`).
-    pub fn prove(&self, leaf_index: i64) -> Option<Proof> {
-        let index = usize::try_from(leaf_index).ok()?;
-        let proof = locked(&self.inner).prove(index).ok()?;
-        let path = proof.path.into_iter().filter_map(|(side, sibling)| Some((side.chars().next()?, sibling))).collect();
-        Some(Proof { path, peaks: proof.peaks.into_iter().next().into_iter().collect() })
-    }
-
-    /// The root statements this log has signed so far, checked against the log (status, findings), for the
-    /// keys given as pinned. An unsigned log answers `unsigned`.
-    pub fn verify_statements(&self, pinned: &[Vec<u8>]) -> Result<crate::root_statement::ChainReport, AuditWriteError> {
-        locked(&self.inner).verify_statements(pinned).map_err(|error| AuditWriteError(error.to_string()))
-    }
 }
 
 // ---------------------------------------------------------------------------- PolicyHost
@@ -656,7 +540,7 @@ pub struct PolicyHost {
     pub pubkey_paths: Vec<String>,
     pub envelope: Value,
     pub revoked: Vec<String>,
-    pub audit: AuditLog,
+    pub audit: Mutex<AuditLog>,
     pub(crate) clock: Clock,
     state: Mutex<HostState>,
     hook: Mutex<Option<CommitHook>>,
@@ -690,7 +574,7 @@ impl PolicyHost {
             pubkey_paths,
             envelope,
             revoked,
-            audit: AuditLog::open_with(&audit_file, clock.clone())?,
+            audit: open_audit_with(&audit_file, clock.clone())?,
             clock,
             state: Mutex::new(HostState { active: None, active_file: LEGACY_IMAGE.to_string(), prev: None, recovery_recorded: false }),
             hook: Mutex::new(None),

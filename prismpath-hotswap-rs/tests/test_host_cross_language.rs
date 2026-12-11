@@ -8,6 +8,7 @@
 
 mod common;
 
+use prismpath_hotswap_rs::host::HostAudit;
 use common::{corpus, fresh_dir, pack_path, python_for_cross_language, stage};
 use prismpath_hotswap_rs::host::{CommitStep, HostError, PolicyHost};
 use serde_json::{json, Value};

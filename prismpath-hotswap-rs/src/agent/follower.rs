@@ -36,14 +36,9 @@ use crate::dist::envelope::{self as env, Entry};
 use crate::dist::install::{self, AsName, InstallSet, Installed, SetKind};
 use crate::dist::pep::{HeldDoc, Release, ReleaseDoc};
 use crate::dist::trust::{read_anchor, TrustStore};
-use crate::dist::{ArtifactKind, Hex64, Refused, Stream, AUTHORITY, BAD_FORMAT};
+use crate::dist::{ArtifactKind, Hex64, Refused, Stream, AUTHORITY, BAD_FORMAT, EXPIRED, FLOOR_LOST, POLICY_LAPSED, REVOKED, UNKNOWN_KEY};
 use crate::keys::FileKey;
 
-const POLICY_LAPSED: &str = "dist:policy-lapsed";
-const UNKNOWN_KEY: &str = "dist:unknown-key";
-const FLOOR_LOST: &str = "dist:floor-lost";
-const REVOKED: &str = "dist:revoked";
-const EXPIRED: &str = "dist:expired";
 const COUNTER_FORMAT: &str = "prismpath.dist-counter/1";
 const FLOOR_FORMAT: &str = "prismpath.dist-floor/1";
 const SETTING_FORMAT: &str = "prismpath.dist-setting/1";

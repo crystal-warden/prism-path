@@ -5,6 +5,7 @@
 
 mod common;
 
+use prismpath_hotswap_rs::host::HostAudit;
 use base64::Engine;
 use common::python_for_cross_language;
 use prismpath_hotswap_rs::host::PolicyHost;
