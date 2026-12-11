@@ -13,7 +13,7 @@ on:
             "prismpath/distribution/**", "prismpath/exports/**", "prismpath/tests/_explore.py", "prismpath/tests/_dist.py",
             "integrations/governed_population/**", "prismpath/__init__.py", "prismpath/canon.py",
             "prismpath/gateway/grants.py", "prismpath/ledgers/__init__.py", "prismpath/ledgers/core_evidence.py",
-            "prismpath/ledgers/ledger_ots.py", "prismpath/portable/gen_causes_rs.py", "prismpath/telemetry/__init__.py",
+            "prismpath/ledgers/ledger_ots.py", "prismpath/portable/gen_causes_rs.py", "prismpath/portable/gen_reading_rs.py", "prismpath/portable/gen_reading_corpus.py", "prismpath/portable/reading_answers.py", "prismpath-rs/src/reading/**", "prismpath/tests/test_reading_rs.py", "prismpath/telemetry/__init__.py",
             "prismpath/telemetry/spiral.py", "prismpath/telemetry/spiral_groups.py", "prismpath/telemetry/zeckendorf.py",
             "prismpath/tests/__init__.py", "prismpath/tests/test_causes_rs.py", "prismpath/tests/test_read_only_runs.py",
             ".github/workflows/formal.yml"]
@@ -24,7 +24,7 @@ on:
             "prismpath/distribution/**", "prismpath/exports/**", "prismpath/tests/_explore.py", "prismpath/tests/_dist.py",
             "integrations/governed_population/**", "prismpath/__init__.py", "prismpath/canon.py",
             "prismpath/gateway/grants.py", "prismpath/ledgers/__init__.py", "prismpath/ledgers/core_evidence.py",
-            "prismpath/ledgers/ledger_ots.py", "prismpath/portable/gen_causes_rs.py", "prismpath/telemetry/__init__.py",
+            "prismpath/ledgers/ledger_ots.py", "prismpath/portable/gen_causes_rs.py", "prismpath/portable/gen_reading_rs.py", "prismpath/portable/gen_reading_corpus.py", "prismpath/portable/reading_answers.py", "prismpath-rs/src/reading/**", "prismpath/tests/test_reading_rs.py", "prismpath/telemetry/__init__.py",
             "prismpath/telemetry/spiral.py", "prismpath/telemetry/spiral_groups.py", "prismpath/telemetry/zeckendorf.py",
             "prismpath/tests/__init__.py", "prismpath/tests/test_causes_rs.py", "prismpath/tests/test_read_only_runs.py",
             ".github/workflows/formal.yml"]

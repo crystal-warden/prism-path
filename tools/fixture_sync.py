@@ -26,6 +26,8 @@ COPIES = {
                                                     "crypto_migration", "durable", "field_definitions", "flows", "level_m", "locked_flows", "merkle_consistency", "merkle_stream", "parse_limits",
                                                     "predicates", "reach", "rules_source"]),
     "prismpath-hotswap-rs/tests/fixtures": (KERNEL_CORPUS, ["core_image", "distribution", "host_trace", "hotswap", "install_larger", "merkle_consistency", "merkle_stream", "receipts", "run_store"]),
+                                                    "predicates", "reach", "reading", "rules_source"]),
+    "prismpath-hotswap-rs/tests/fixtures": (KERNEL_CORPUS, ["distribution", "host_trace", "hotswap", "install_larger", "receipts"]),
     "prismpath-telemetry-rs/tests/fixtures": (WIRE_CORPUS, ["boundary", "concentrator", "decisions", "defined_wire", "inputs",
                                                             "policy_forms", "receipt_stream", "receipts", "refresh", "replay", "spiral", "telemetry_tools"]),
     "prismpath-preflight/tests/fixtures": (WIRE_CORPUS, ["telemetry_tools"]),

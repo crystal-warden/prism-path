@@ -362,15 +362,15 @@ def _list_call(name: str, tool_input: Dict[str, Any], cwd: str) -> Dict[str, Any
 
 
 # ----------------------------------------------------------------- the hazard scan
-_STRIP = frozenset("\\'\"")
+STRIP = frozenset("\\'\"")
 _NOT_WORD = re.compile(r"[^A-Za-z0-9_]")
-_TOKEN_SEPS = frozenset("=:,{}") | SHELL_OPERATORS
+TOKEN_SEPS = frozenset("=:,{}") | SHELL_OPERATORS
 
 
 def _tokens(text: str) -> List[str]:
     out, cur = [], []
     for char in text:
-        if char.isspace() or char in _TOKEN_SEPS:
+        if char.isspace() or char in TOKEN_SEPS:
             if cur:
                 out.append("".join(cur))
             cur = []
@@ -381,17 +381,17 @@ def _tokens(text: str) -> List[str]:
     return out
 
 
-_SCAN_GLOB = frozenset("*?[]")
+SCAN_GLOB = frozenset("*?[]")
 SCAN_INSTALLERS = {**{name: tuple(subs) for name, subs in classifier.INSTALLERS.items()},
                    "apt": ("install",), "apt-get": ("install",), "brew": ("install",), "dnf": ("install",),
                    "yum": ("install",), "apk": ("add",), "pipx": ("install",), "conda": ("install",), "port": ("install",)}
-_GIT_RANK = {"none": 0, "push": 1, "mutating": 2, "network": 3, "unknown": 4}
+GIT_RANK = {"none": 0, "push": 1, "mutating": 2, "network": 3, "unknown": 4}
 
 
 def _path_token(token: str, workspace: str) -> bool:
     parts = token.split("/")
     return (token.startswith("~") or (token.startswith("/") and not (token == workspace or token.startswith(workspace + "/")))
-            or ".." in parts or ".toolchain" in parts or any(c in _SCAN_GLOB for c in token)
+            or ".." in parts or ".toolchain" in parts or any(c in SCAN_GLOB for c in token)
             or len(token) > classifier.MAX_PATH or "\x00" in token)
 
 
@@ -422,7 +422,7 @@ def _git_scan(tokens: List[str]) -> str:
     op = "none"
     for at, token in enumerate(tokens):
         here = _git_op_of(tokens[at + 1:]) if os.path.basename(token) == "git" else "none"
-        if _GIT_RANK[here] >= _GIT_RANK[op]:
+        if GIT_RANK[here] >= GIT_RANK[op]:
             op = here
     return op
 
@@ -433,14 +433,14 @@ def _git_scan(tokens: List[str]) -> str:
 SCAN_WRITERS = frozenset({"rm", "rmdir", "mv", "cp", "ln", "chmod", "chown", "chgrp", "touch", "mkdir", "dd", "truncate",
                           "shred", "tee", "install", "unlink", "tar", "unzip", "zip", "gzip", "gunzip", "patch", "vim",
                           "vi", "nano", "ed", "sed", "sort", "uniq", "xxd", "tree"})
-_GIT_WRITE_WORDS = frozenset(classifier.GIT_LOCAL_WRITE | classifier.GIT_MUTATING | {"reset"})
+GIT_WRITE_WORDS = frozenset(classifier.GIT_LOCAL_WRITE | classifier.GIT_MUTATING | {"reset"})
 
 
 def _writer_at(token: str, rest: List[str]) -> bool:
     base = os.path.basename(token)
     return (base in SCAN_WRITERS
             or (base == "find" and any(arg in classifier.FIND_EFFECTS for arg in rest))
-            or (base == "git" and any(arg in _GIT_WRITE_WORDS for arg in rest)))
+            or (base == "git" and any(arg in GIT_WRITE_WORDS for arg in rest)))
 
 
 def _redirects(text: str) -> bool:
@@ -503,7 +503,7 @@ def hazard_scan(command: str, workspace: str, cwd: Optional[str] = None,
                 config: Optional[classifier.Config] = None) -> Optional[Dict[str, Any]]:
     """The reading of a Bash command the grammar does not read, when its text shows a hazard; None when the
     scan finds nothing (the command then keeps the unknown reading and asks)."""
-    text = "".join(char for char in command if char not in _STRIP)
+    text = "".join(char for char in command if char not in STRIP)
     words = [word for word in _NOT_WORD.split(text) if word]
     tokens = _tokens(text)
     kill = any(word in ("pkill", "killall", "kill") for word in words)
@@ -518,7 +518,7 @@ def hazard_scan(command: str, workspace: str, cwd: Optional[str] = None,
                   for token in tokens)
     traversal = any(".." in token.split("/") for token in tokens)
     toolchain = any(".toolchain" in token.split("/") for token in tokens)
-    glob = any(any(c in _SCAN_GLOB for c in token) for token in tokens)
+    glob = any(any(c in SCAN_GLOB for c in token) for token in tokens)
     long = any(len(token) > classifier.MAX_PATH or "\x00" in token for token in tokens)
     git = _git_scan(tokens)
     control = _control_evidence(text, tokens, cwd or workspace, config or classifier.Config.for_workspace(workspace))
