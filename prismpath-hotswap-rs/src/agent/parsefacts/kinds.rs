@@ -21,7 +21,7 @@ pub fn exception_name(error: &ParseError) -> &'static str {
         "RecursionError"
     } else if message.contains("inconsistent use of tabs") || message.contains("TabError") {
         "TabError"
-    } else if message.contains("indent") || message.contains("Indent") || message.contains("unindent") || message.contains("Dedent") {
+    } else if message.contains("indent") || message.contains("Indent") || message.contains("unindent") {
         "IndentationError"
     } else {
         "SyntaxError"

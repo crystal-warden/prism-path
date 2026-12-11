@@ -16,7 +16,8 @@ use prismpath_rs::canon2::Doc;
 
 use super::legacy;
 use super::manifest;
-use super::tables::{AGENT_DOMAIN_JSON, CLASSIFIER_FIELDS};
+use super::points::{dominance_failure, implied_points};
+use super::tables::{AGENT_DOMAIN_JSON, CLASSIFIER_FIELDS, PARSE_DOMAIN_JSON};
 use crate::core_image::{Policy, ReadingDomain};
 use crate::dist::envelope;
 use crate::dist::{ArtifactKind, Meta, TargetKind};
@@ -141,24 +142,73 @@ fn check_sealed(sealed: &[u8], image: &[u8], authority: &VerifyingKey, now: i64)
     Ok((read.seq, named))
 }
 
-/// An image that declares a field the classifier does not read declares an information point's evidence, which this
-/// reader does not build the point for (`manifest_home.implied_information_points`): the home is refused, which is a
-/// deny and never an allow.
+/// The agent's reading domain with the evidence fields of the `parse` information point, read from the generated table
+/// (`fields.agent_domain(("parse",))`).
+pub fn parse_domain() -> ReadingDomain {
+    let document: serde_json::Value = serde_json::from_str(PARSE_DOMAIN_JSON).expect("the generated parse domain is JSON");
+    ReadingDomain::from_json(&document).expect("the generated parse domain is a reading domain")
+}
+
+/// The names of the fields an image declares.
+fn declared_names(image: &Doc) -> Vec<String> {
+    let Doc::Obj(members) = image else { return Vec::new() };
+    match members.iter().find(|(name, _)| name == "fields") {
+        Some((_, Doc::Obj(declared))) => declared.iter().map(|(name, _)| name.clone()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The information points an image reads the evidence of (`manifest_home.implied_information_points`), and only if the Rust
+/// hook builds them: the `parse` point, whose fields the hook never supplies, so each reads its restrictive value exactly as
+/// the Python hook reads it. A field of any other point is not built here, and the image is refused as it was before.
+pub(crate) fn implied_of(image: &Doc) -> Vec<String> {
+    implied_points(&declared_names(image))
+}
+
+/// Whether every field an image declares beyond the classifier's belongs to the `parse` point.
+fn reads_parse_only(image: &Doc) -> bool {
+    let implied = implied_of(image);
+    implied == ["parse"]
+        && declared_names(image).iter().all(|name| CLASSIFIER_FIELDS.contains(&name.as_str()) || super::points::catalog().get(name).is_some_and(|field| field.point == "parse"))
+}
+
+/// The reading domain an image is read under: the agent's with the `parse` point when the image reads its evidence, else the
+/// agent's own. An image that reads any other point is read under the agent's, where its fields are outside the domain.
+pub(crate) fn domain_of(image: &[u8]) -> ReadingDomain {
+    let bare = image.strip_suffix(b"\n").unwrap_or(image);
+    match prismpath_rs::canon2::read(bare) {
+        Ok(document) if reads_parse_only(&document) => parse_domain(),
+        _ => agent_domain(),
+    }
+}
+
+/// An image that declares a field the classifier does not read declares an information point's evidence, and only the
+/// `parse` point is built here: any other is refused, which is a deny and never an allow.
 pub(crate) fn check_classifier_fields(image: &Doc) -> Result<(), AgentError> {
-    if let Doc::Obj(members) = image {
-        let fields = members.iter().find(|(name, _)| name == "fields").map(|(_, value)| value);
-        if let Some(Doc::Obj(declared)) = fields {
-            if declared.iter().any(|(name, _)| !CLASSIFIER_FIELDS.contains(&name.as_str())) {
-                return Err(error("the home's policy reads an information point's evidence, which the Rust hook does not read; decide with the Python hook"));
-            }
-        }
+    if declared_names(image).iter().any(|name| !CLASSIFIER_FIELDS.contains(&name.as_str())) {
+        return Err(error("the home's policy reads an information point's evidence, which the Rust hook does not read except for the parse point; decide with the Python hook"));
     }
     Ok(())
 }
 
-/// The policy an agent home decides with, built from `image`: the image read, held to the fields the classifier
-/// produces, and bound to the agent's reading domain (`manifest_home.policy`).
+/// The policy an agent home decides with, built from `image`: the image read, held to the fields the classifier produces
+/// and those of the `parse` point, bound to the agent's reading domain, and, when it reads the `parse` point, held to the
+/// dominance check (`manifest_home.policy`, `manifest_home.governed`).
 pub(crate) fn policy_of(image: &[u8]) -> Result<Policy, AgentError> {
+    let bare = image.strip_suffix(b"\n").unwrap_or(image);
+    let document = prismpath_rs::canon2::read(bare).map_err(|failure| error(format!("the recorded policy does not read ({})", failure.rule())))?;
+    if !reads_parse_only(&document) {
+        return policy_of_classifier_fields(image);
+    }
+    let policy = Policy::new(image, parse_domain()).map_err(|failure| error(failure.to_string()))?;
+    match dominance_failure(&policy, &implied_of(&document)) {
+        Some(why) => Err(error(why)),
+        None => Ok(policy),
+    }
+}
+
+/// The policy of an image that reads the classifier's fields alone: what a home that follows a stream is built with.
+pub(crate) fn policy_of_classifier_fields(image: &[u8]) -> Result<Policy, AgentError> {
     let bare = image.strip_suffix(b"\n").unwrap_or(image);
     let document = prismpath_rs::canon2::read(bare).map_err(|failure| error(format!("the recorded policy does not read ({})", failure.rule())))?;
     check_classifier_fields(&document)?;
@@ -217,7 +267,7 @@ pub fn load_checked(home: &Path, now: i64) -> Result<Checked, AgentError> {
     let bare = image.strip_suffix(b"\n").unwrap_or(&image);
     let document = prismpath_rs::canon2::read(bare).map_err(|failure| error(format!("the recorded policy does not read ({})", failure.rule())))?;
     let policy = policy_of(&image)?;
-    let facts = manifest::ImageFacts { sha256: crate::sha256_hex(bare), declares_zone_reach: declares(&document, "zone_reach") };
+    let facts = manifest::ImageFacts { sha256: crate::sha256_hex(bare), declares_zone_reach: declares(&document, "zone_reach"), implied_points: implied_of(&document) };
     let terms = manifest::recorded(home, &authority_raw, &facts, &manifest::Attested { named, generation }, now).map_err(error)?;
     Ok(Checked { policy, terms })
 }
