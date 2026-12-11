@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import errno
 import json
 import os
 import subprocess
@@ -226,7 +227,9 @@ def _landlock_child(job_text: str) -> None:
         os.closerange(errfd + 1, 1 << 16)
         os.chdir(job["cwd"])
         rules = [landlock.Rule(path, int(access)) for path, access in job["rules"]]
-        landlock.enforce_job(rules, job["abi"], int(job["nproc"]), job.get("layers"))
+        if "layers" in job:
+            raise OSError(errno.EPERM, "a job that turns a sandbox layer off is refused")      # nothing relaxes this
+        landlock.enforce(rules, job["abi"], nproc=int(job["nproc"]))
         os.execve(SHELL, [SHELL, "-c", job["command"]], job["env"])
     except BaseException as exc:    # noqa: BLE001
         try:

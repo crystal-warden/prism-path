@@ -313,20 +313,9 @@ def enforce(rules: Iterable[Rule], abi: Optional[int] = None, nproc: Optional[in
 
 # The layers of the confinement, as the three switches of the tests that show each layer stops what it should on its
 # own. Only `_enforce_layers` and `_run_landlock_layers` take one other than ALL_LAYERS, and only the test support
-# module (prismpath/tests/landlock_layers_support.py) calls them, so no production signature can turn a layer off.
+# module (prismpath/tests/landlock_layers_support.py) calls them, so no production signature can turn a layer off. The
+# production child (`sandbox_exec.py --landlock-child`) refuses any job that names layers, with nothing that relaxes it.
 ALL_LAYERS = {"net_rules": True, "seccomp": True, "scope_rules": True}
-LAYERS_MARKER = "PRISMPATH_SANDBOX_TEST_LAYERS"       # the child honours a job with a layer off only when this is set
-
-
-def enforce_job(rules: Iterable[Rule], abi: Optional[int], nproc: Optional[int], layers: Optional[dict]) -> None:
-    """What the child of `run_landlock` applies from its job document. A job that names layers is one that turns a layer
-    off, and it is refused unless the marker the test run sets is present, so a job a caller wrote cannot."""
-    if layers is None:
-        enforce(rules, abi, nproc)
-        return
-    if os.environ.get(LAYERS_MARKER) != "1":
-        raise OSError(errno.EPERM, "a job that turns a sandbox layer off is refused outside the tests")
-    _enforce_layers(rules, abi, nproc, {name: bool(on) for name, on in layers.items()})
 
 
 def _enforce_layers(rules: Iterable[Rule], abi: Optional[int], nproc: Optional[int], layers: dict) -> None:
@@ -448,9 +437,9 @@ def run_landlock(command: str, workspace: Path, profile: Optional[Profile] = Non
 
 
 def _run_landlock_layers(command: str, workspace: Path, profile: Optional[Profile], stdin: Optional[bytes], cwd: str,
-                         control_paths: Sequence[str], layers: dict) -> SandboxResult:
-    """`run_landlock` with the layers the caller names. A job that turns a layer off is marked for the child, which
-    refuses it without the marker, so only this function can start one."""
+                         control_paths: Sequence[str], layers: dict, child_script: Optional[Path] = None) -> SandboxResult:
+    """`run_landlock` with the layers the caller names, run by `child_script`, the test's own child entry point. The
+    production child refuses a job that turns a layer off, so a layer can be off only under a child a test supplies."""
     profile = profile or Profile()
     workspace = Path(os.path.realpath(workspace))
     why = landlock_refusal(profile, workspace)
@@ -482,16 +471,14 @@ def _run_landlock_layers(command: str, workspace: Path, profile: Optional[Profil
         err_r, err_w = os.pipe()
         job_fields = {"command": command, "cwd": str(where), "env": env, "abi": abi, "nproc": nproc, "errfd": err_w,
                       "rules": [[r.path, r.access] for r in rules]}
-        child_env = None
         if layers != ALL_LAYERS:
             job_fields["layers"] = layers
-            child_env = {**os.environ, LAYERS_MARKER: "1"}
         job = json.dumps(job_fields)
         try:
             # a fresh interpreter applies the confinement and execs, so no thread of this process is forked mid lock
-            proc = subprocess.Popen([sys.executable, "-I", str(RUNNER), "--landlock-child", job],
+            proc = subprocess.Popen([sys.executable, "-I", str(child_script or RUNNER), "--landlock-child", job],
                                     stdin=feed if feed is not None else subprocess.DEVNULL, stdout=out, stderr=err,
-                                    pass_fds=(err_w,), start_new_session=True, env=child_env)
+                                    pass_fds=(err_w,), start_new_session=True)
         except OSError as exc:
             os.close(err_r)
             raise SandboxUnavailable(f"the Landlock sandbox could not be started: {exc}") from exc

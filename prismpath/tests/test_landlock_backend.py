@@ -322,26 +322,24 @@ def test_no_production_signature_takes_a_layer_switch():
 
 
 @needs_landlock
-def test_a_job_that_turns_a_layer_off_is_refused_without_the_test_marker(arena, monkeypatch):
-    monkeypatch.delenv(landlock.LAYERS_MARKER, raising=False)
-    with pytest.raises(OSError, match="refused outside the tests"):
-        landlock.enforce_job([], ABI, None, {"net_rules": True, "seccomp": False, "scope_rules": True})
-    done = run_landlock_with_layers("echo ran", arena["ws"], stdin=b"", seccomp=False)
-    assert done.stdout == b"ran\n"      # the marker rides only in a child the private runner starts
+def test_the_production_child_refuses_a_job_that_turns_a_layer_off_whatever_the_environment_says(arena):
+    import subprocess, sys
+    job_fields = {"command": "echo ran", "cwd": str(arena["ws"]), "env": {}, "abi": ABI, "nproc": 100, "rules": [],
+                  "layers": {"net_rules": True, "seccomp": False, "scope_rules": True}}
+    for environment in ({}, {"PRISMPATH_SANDBOX_TEST_LAYERS": "1"}):
+        r, w = os.pipe()
+        job = json.dumps({**job_fields, "errfd": w})
+        done = subprocess.run([sys.executable, "-I", str(landlock.RUNNER), "--landlock-child", job], pass_fds=(w,),
+                              capture_output=True, env={**os.environ, **environment})
+        os.close(w)
+        assert b"ran" not in done.stdout and b"refused" in os.read(r, 4096), environment
+        os.close(r)
 
 
 @needs_landlock
-def test_a_hand_written_job_with_a_layer_off_does_not_run_the_command(arena):
-    import subprocess, sys
-    r, w = os.pipe()
-    job = json.dumps({"command": "echo ran", "cwd": str(arena["ws"]), "env": {}, "abi": ABI, "nproc": 100, "errfd": w,
-                      "rules": [], "layers": {"net_rules": True, "seccomp": False, "scope_rules": True}})
-    env = {k: v for k, v in os.environ.items() if k != landlock.LAYERS_MARKER}
-    done = subprocess.run([sys.executable, "-I", str(landlock.RUNNER), "--landlock-child", job], pass_fds=(w,),
-                          capture_output=True, env=env)
-    os.close(w)
-    assert b"ran" not in done.stdout and b"refused outside the tests" in os.read(r, 4096)
-    os.close(r)
+def test_the_test_child_runs_with_a_layer_off_so_the_refusal_above_is_the_production_childs(arena):
+    done = run_landlock_with_layers("echo ran", arena["ws"], stdin=b"", seccomp=False)
+    assert done.stdout == b"ran\n"
 
 
 @needs_landlock

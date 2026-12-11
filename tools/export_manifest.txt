@@ -967,6 +967,7 @@ prismpath/tests/_dist.py
 prismpath/tests/_explore.py
 prismpath/tests/_repo.py
 prismpath/tests/_sandbox_probes.py
+prismpath/tests/landlock_layers_child.py
 prismpath/tests/landlock_layers_support.py
 prismpath/tests/cc_adapter_probe.py
 prismpath/tests/cause_literal_allow_list.txt
