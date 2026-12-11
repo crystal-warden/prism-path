@@ -11,7 +11,7 @@
 pub const CAUSE_NONE: u8 = 0;
 
 /// `registry_sha256()` of the Python registry when this file was generated.
-pub const REGISTRY_SHA256: &str = "eb29b6da1aca8a5689dc7f5d831c363cd4dbd6e0a8add2af26096ac86dae9c15";
+pub const REGISTRY_SHA256: &str = "179be11693304489d810b448ba4f5906ef9189141a4533e670239b0265244252";
 
 /// The cause class, the semantic axis of the registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,6 +327,8 @@ pub const DIST_BOUNDS_MISSING: u8 = 173;
 pub const AGENT_ZONE_CONTRACT_ASKED: u8 = 174;
 /// `agent:zone-link-asked`
 pub const AGENT_ZONE_LINK_ASKED: u8 = 175;
+/// `dist:below-threshold`
+pub const DIST_BELOW_THRESHOLD: u8 = 178;
 
 /// Every registered cause, in registry order.
 pub const REGISTRY: &[Cause] = &[
@@ -471,6 +473,7 @@ pub const REGISTRY: &[Cause] = &[
     Cause { code: 173, name: "dist:bounds-missing", class: CauseClass::State, description: "a release refused at staging, at commit or at a rollback because the enforcement point does not hold both an installed action floor and an installed ceiling, or only a ceiling where its layout labels no command field, a fallback policy refused because it holds no ceiling, and the cause its heartbeat carries until it has held both; a policy cannot be checked as inside its bounds without both" },
     Cause { code: 174, name: "agent:zone-contract-asked", class: CauseClass::Routing, description: "an agent call that would change a file and would break a contract statement the owner signed in the zone file beside the protected names and Context Cloud found to hold (zone_contract breaks), or whose effect on one the zone information point cannot read (zone_contract unknown), with none of the earlier refusals holding, under every starter policy; escalated and not run" },
     Cause { code: 175, name: "agent:zone-link-asked", class: CauseClass::Routing, description: "an agent shell command run while a file the owner's zone protects is a symbolic link, goes through a linked directory or has another hard link, so the per call sandbox cannot hold it read only by its path; escalated and not run, and run with the other protected files held if the person approves" },
+    Cause { code: 178, name: "dist:below-threshold", class: CauseClass::Authority, description: "a distribution envelope with at least one counting authority signature and fewer than the threshold the trust store names, refused and nothing staged; no counting signature at all keeps the cause it had before the threshold went above one" },
 ];
 
 /// The engine's stop vocabulary mapped onto the registry; `terminal` and `waiting` are clean and have no cause.

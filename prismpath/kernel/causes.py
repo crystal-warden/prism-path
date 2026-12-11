@@ -227,6 +227,7 @@ REGISTRY: Tuple[Tuple[int, str, str, str], ...] = (
     # file that is a symbolic link, goes through a linked directory or has another hard link cannot be held by its path,
     # so a shell command run while one is there waits for the person instead of running without that hold.
     (175, "agent:zone-link-asked",       "routing",   "an agent shell command run while a file the owner's zone protects is a symbolic link, goes through a linked directory or has another hard link, so the per call sandbox cannot hold it read only by its path; escalated and not run, and run with the other protected files held if the person approves"),
+    (178, "dist:below-threshold",        "authority", "a distribution envelope with at least one counting authority signature and fewer than the threshold the trust store names, refused and nothing staged; no counting signature at all keeps the cause it had before the threshold went above one"),
 )
 
 DIST_RECONCILE_TIMEOUT = 172

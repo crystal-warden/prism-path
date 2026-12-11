@@ -3750,6 +3750,38 @@
     "rationale": "Withholds a shell command that could change protected code through a link the sandbox cannot hold until a person reviews it, enforcing access control (AC-3) and access restrictions for change (CM-5).",
     "does_not_satisfy": "Pauses only shell commands the hook rewrites; processes started without a tool call, approver authentication and the removal of the link remain the deployer's."
    }
+  },
+  "178": {
+   "name": "dist:below-threshold",
+   "class": "authority",
+   "kind": "security-control",
+   "owasp_asi": {
+    "ids": [
+     "ASI04"
+    ],
+    "rationale": "An artifact signed by fewer keys than the authority threshold needs carries the authority of one key where the owner asked for several, so it is not allowed to run."
+   },
+   "mitre_atlas": {
+    "ids": [
+     "AML.T0010.001"
+    ],
+    "rationale": "One stolen authority key is not enough to substitute an artifact where the store asks for several signatures, and the short envelope is refused."
+   },
+   "cwe": {
+    "ids": [
+     "CWE-347"
+    ],
+    "rationale": "Some signatures by trusted keys verify but fewer than the threshold require, so the artifact is not accepted."
+   },
+   "nist_800_53_r5": {
+    "ids": [
+     "cm-5",
+     "cm-14",
+     "si-7.15"
+    ],
+    "rationale": "Refuses to stage a distribution envelope that has a valid signature from a trusted key but fewer than the threshold the trust store names, enforcing change access restrictions (CM-5), signed component verification (CM-14) and code authentication (SI-7(15)) with more than one signer.",
+    "does_not_satisfy": "Counts distinct pinned raw Ed25519 keys at the enforcement point only; who holds each key, whether the holders are independent, the choice of threshold and host security remain the deployer's."
+   }
   }
  }
 }
