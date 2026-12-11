@@ -42,7 +42,7 @@ from typing import List, Optional
 
 from prismpath import canon
 from prismpath.distribution import envelope as env
-from prismpath.distribution import kinds, reconcile, state_record
+from prismpath.distribution import export_parser, kinds, reconcile, state_record
 from prismpath.distribution.kinds import Refused
 from prismpath.distribution.seal import (NOT_CONFIRMED, build_sealed, change_sealed, check_scope, policy_meta,
                                          read_set_dir, replaced, scope_mark, seal_release, table_comparison,
@@ -245,38 +245,7 @@ def add_parser(subparsers) -> None:
                             'or an in-toto statement about each commit signed by the controller\'s instance key')
     fleet.set_defaults(func=fleet_cmd)
 
-    exp = commands.add_parser(
-        'export',
-        help='read only export of PrismPath decision receipts and zone readings as OpenSSF Gemara logs',
-    )
-    exp.add_argument('--format', choices=('gemara',), default='gemara',
-                     help='the export format (default gemara)')
-    exp.add_argument('--run', default=None, metavar='DIR',
-                     help='a PrismPath run directory (journal.jsonl or sealed core run), read only')
-    exp.add_argument('--floor-log', dest='floor_log', default=None, metavar='FILE',
-                     help='a floor-receipts.jsonl file (FloorLog), read only')
-    exp.add_argument('--receipts', default=None, metavar='FILE',
-                     help='a JSONL file of decision receipts, read only')
-    exp.add_argument('--crosswalk', default=None, metavar='FILE',
-                     help='path to cause-crosswalk.json (default docs/standards/cause-crosswalk.json when present)')
-    exp.add_argument('--kind', choices=('all', 'enforcement', 'evaluation', 'mapping', 'policy', 'audit'), default='all',
-                     help='which Gemara document to emit: all (default), enforcement, evaluation, mapping, policy, audit')
-    exp.add_argument('--manifest', default=None, metavar='FILE',
-                     help='a signed policy manifest (<name>.policy.md), checked as `dist seal --manifest` checks it, '
-                          'whose release the Policy describes; its people (and the AuditLog\'s) are in <name>.people.json')
-    exp.add_argument('--pub', action='append', default=[], metavar='PUB',
-                     help='with --manifest, a trusted authority public key that may have signed it (repeatable)')
-    exp.add_argument('--timestamp', default=None, metavar='RFC3339',
-                     help='fallback RFC 3339 UTC timestamp for an unsealed run that carries no clock')
-    exp.add_argument('--keys', default=None, metavar='DIR',
-                     help='the directory holding the pinned public keys the run and floor log are verified under '
-                          '(instance.pub, and authority.pub or dist/anchor.json), such as the home that made them')
-    exp.add_argument('--unverified', action='store_true',
-                     help='export evidence that does not verify or cannot be verified; every entry then says it was '
-                          'not verified and no policy reference says signed')
-    exp.add_argument('--out', default=None, metavar='DIR',
-                     help='write each Gemara JSON document to this directory instead of stdout')
-    exp.set_defaults(func=export_cmd)
+    export_parser.add_export_parser(commands, export_cmd)
 
     revoke = commands.add_parser('revoke', help='seal the next revocation list (the owner, where the key is)')
     revoke.add_argument('--entry', action='append', default=[], metavar='KIND=VALUE',
@@ -1196,8 +1165,12 @@ def fleet_cmd(args) -> int:
 def export_cmd(args) -> int:
     """Read only export of PrismPath decision receipts and readings, and of a signed release's Policy, as OpenSSF Gemara
     JSON documents."""
-    from prismpath.exports import gemara, gemara_audit, gemara_sources
+    from prismpath.exports import gemara, gemara_ask_witness, gemara_audit, gemara_sources
     has_source = bool(args.run or args.floor_log or args.receipts)
+    asked, refusal = gemara_ask_witness.ask_if_named(args)
+    if refusal:
+        print(f"prismpath dist export: {refusal}", file=sys.stderr)
+        return 1
 
     def emit(named: list, skipped: dict) -> int:
         if args.out:
@@ -1265,7 +1238,7 @@ def export_cmd(args) -> int:
 
     if args.kind == "audit":
         doc, why = gemara_audit.audit_or_reason(
-            args.run, args.manifest, args.keys, args.unverified, run_records, bundle)
+            args.run, args.manifest, args.keys, args.unverified, run_records, bundle, asked)
         if doc is None:
             print(f"prismpath dist export: {why}", file=sys.stderr)
             return 1
@@ -1299,7 +1272,7 @@ def export_cmd(args) -> int:
         print(f"prismpath dist export: the Policy was skipped: {why}", file=sys.stderr)
     if bundle is not None and args.run:
         audit, why = gemara_audit.audit_or_reason(
-            args.run, args.manifest, args.keys, args.unverified, run_records, bundle)
+            args.run, args.manifest, args.keys, args.unverified, run_records, bundle, asked)
         if audit is not None:
             named.append(("audit-log.json", audit))
             if not args.out:
