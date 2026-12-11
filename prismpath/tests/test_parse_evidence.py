@@ -18,14 +18,14 @@ WRITE = {"tool": "write_file"}
 COMMENT_EDIT = {"src/app.py": ("# TODO\n", "# DONE\n")}
 
 
-def test_a_policy_is_asked_for_only_when_it_declares_a_field_the_point_supplies():
+def test_a_policy_is_asked_for_only_when_it_declares_a_field_of_the_parse_evidence():
     declares = lambda *names: SimpleNamespace(doc={"fields": {name: "category" for name in names}})      # noqa: E731
     assert parse_evidence.asked_by(declares("tool", "edit_kind"))
     assert parse_evidence.asked_by(declares("behaviour_preserving"))
     assert not parse_evidence.asked_by(declares("tool", "path_scope"))
 
 
-def test_an_edit_the_point_can_read_gives_what_it_reads():
+def test_an_edit_that_can_be_read_gives_what_is_read():
     assert parse_evidence.readings(WRITE, COMMENT_EDIT) == {"edit_kind": "comment", "behaviour_preserving": True}
     assert parse_evidence.readings(WRITE, {"src/app.py": ("x = 1\n", "x = 2\n")}) == RESTRICTIVE
 
@@ -38,7 +38,7 @@ def test_every_other_call_reads_the_restrictive_values():
     assert parse_evidence.readings(WRITE, {"notes.md": ("# a\n", "# b\n")}) == RESTRICTIVE      # not Python
 
 
-def test_a_point_that_fails_or_answers_outside_its_lists_reads_the_restrictive_values(monkeypatch):
+def test_a_reader_that_fails_or_answers_outside_its_lists_reads_the_restrictive_values(monkeypatch):
     def fails(self, change, budget_s):
         raise RuntimeError("boom")
 
