@@ -10,7 +10,7 @@
     "prismpath-rs/src/field_definitions.rs": 1359,
     "prismpath/distribution/cli.py": 1422,
     "prismpath/distribution/controller.py": 1200,
-    "prismpath/exports/gemara.py": 2225,
+    "prismpath/exports/gemara.py": 2224,
     "prismpath/information/contextcloud.py": 2229,
     "prismpath/information/editreach.py": 1249,
     "prismpath/kernel/analysis.py": 1027,
