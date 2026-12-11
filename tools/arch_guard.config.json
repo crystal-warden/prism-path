@@ -387,6 +387,7 @@
       "distribution/controller_install.py",
       "distribution/manifest_cli.py",
       "distribution/seal.py",
+      "distribution/trust_cli.py",
       "evals/annotate.py",
       "evals/kappa.py",
       "flow_files.py",
@@ -525,6 +526,7 @@
       "portable/gen_crypto_agility_fixtures.py",
       "portable/gen_crypto_migration_fixtures.py",
       "portable/gen_distribution_corpus.py",
+      "portable/gen_threshold_corpus.py",
       "portable/gen_durable_fixtures.py",
       "portable/gen_field_definitions.py",
       "portable/gen_hook_io_fixtures.py",
@@ -669,7 +671,8 @@
       "distribution/controller.py",
       "distribution/controller_install.py",
       "distribution/manifest_cli.py",
-      "distribution/seal.py"
+      "distribution/seal.py",
+      "distribution/trust_cli.py"
     ],
     "tooling": [
       "comparisons/",
