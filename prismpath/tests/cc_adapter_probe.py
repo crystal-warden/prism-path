@@ -491,6 +491,8 @@ CONTRACT_USED = """
 if "--contract" in sys.argv:
     handed = json.loads(sys.stdin.read())["statements"]
     payload["contracts"] = {"statements": [{"statement": s["statement"], "used": True} for s in handed]}
+    if all(s["statement"] != "no_rebinding" for s in handed):      # a walk without that statement reaches more
+        payload["certainty"] = "likely"
 """
 
 
@@ -504,6 +506,12 @@ def world_edits_contract(root: Path) -> Dict[str, Any]:
     text = text.replace("name = sys.argv[2]\n", CONTRACT_CHECK + "name = sys.argv[2]\n", 1)
     text = text.replace("print(json.dumps(payload))", CONTRACT_USED + "print(json.dumps(payload))", 1)
     program.write_text(text)
+    # a statement is bound only when every indexed file is on the disk as the index holds it, so the one stale file is made current
+    index = sqlite3.connect(description["document"]["index"])
+    stale = Path(description["workspace"]) / "pkg" / "stale.py"
+    index.execute("UPDATE files SET sha256 = ? WHERE file = 'pkg/stale.py'", (_sha(stale.read_bytes()),))
+    index.commit()
+    index.close()
     document = dict(description["document"])
     document["contracts"] = {"format": 1, "statements": [{"statement": "test_roots", "globs": ["tests/**"]}, {"statement": "no_rebinding"}]}
     return {**description, "document": document, "world": "edits_contract"}

@@ -226,7 +226,7 @@ BUILTIN_SAMPLES = ("str", "bytes", "bytearray", "list", "dict", "set", "frozense
 CLASS_PARAMETERS = {"json.dumps": "cls", "json.dump": "cls", "json.loads": "cls"}
 # the methods of the builtin types that look an attribute up by a name they are handed
 LOOKUP_METHODS = frozenset({"__getattribute__", "__getattr__"})
-_MODULE_ENTRIES = frozenset({"os.path"})
+MODULE_ENTRIES = frozenset({"os.path"})
 _PUBLIC: Dict[str, frozenset] = {}
 
 
@@ -255,7 +255,7 @@ def pure(full: str) -> bool:
         return False
     for m in PURE_MODULES:
         if full == m or full.startswith(m + "."):
-            name = m.rpartition(".")[2] if "." in m and m not in _MODULE_ENTRIES else ""
+            name = m.rpartition(".")[2] if "." in m and m not in MODULE_ENTRIES else ""
             rest = full[len(m) + 1:].split(".") if full != m else []
             if name:                    # a single function of a module
                 return not rest

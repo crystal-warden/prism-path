@@ -18,7 +18,9 @@ import sys
 from pathlib import Path
 from typing import List
 
-from prismpath.information import contracts, editreach
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+
+from prismpath.information import contracts, editreach  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -28,7 +30,7 @@ PYTHON_VERSION = "3.12"
 
 def _modules() -> List[str]:
     """The modules of the pure list whose public callables `editreach.pure` asks for."""
-    return [module for module in editreach.PURE_MODULES if "." not in module or module in editreach._MODULE_ENTRIES]
+    return [module for module in editreach.PURE_MODULES if "." not in module or module in editreach.MODULE_ENTRIES]
 
 
 def _strings(names) -> str:
@@ -67,7 +69,7 @@ def render() -> str:
     lines += _list("NOT_PURE", editreach.NOT_PURE, ordered=True)
     lines += _list("BUILTIN_SAMPLES", editreach.BUILTIN_SAMPLES, ordered=True)
     lines += _list("LOOKUP_METHODS", editreach.LOOKUP_METHODS)
-    lines += _list("MODULE_ENTRIES", editreach._MODULE_ENTRIES)
+    lines += _list("MODULE_ENTRIES", editreach.MODULE_ENTRIES)
     lines += _list("CLASS_PARAMETER_NAMES", sorted(editreach.CLASS_PARAMETERS), ordered=True, comment="The functions that take a class to build, with the parameter in `CLASS_PARAMETER_VALUES` at the same place.")
     lines += _list("CLASS_PARAMETER_VALUES", [editreach.CLASS_PARAMETERS[key] for key in sorted(editreach.CLASS_PARAMETERS)], ordered=True)
     lines += _list("TEST_RUNNERS", contracts.TEST_RUNNERS, ordered=True, comment="`contracts.py`.")
