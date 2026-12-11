@@ -52,7 +52,7 @@ def add_parser(subparsers) -> None:
                          default='serve', help='serve (the default), init, verify, rules, grant, revoke, identity-bundle '
                                                'or identity-map')
     gateway.add_argument('--home', default=None, help='the gateway home (default <config>/prismpath/gateway)')
-    gateway.add_argument('--upstream', default=None, metavar='URL', help='serve: the one service, http://HOST[:PORT]')
+    gateway.add_argument('--upstream', default=None, metavar='URL', help='serve: the one service, http://HOST[:PORT] or unix:/PATH to a socket only this user can open')
     gateway.add_argument('--listen', default='127.0.0.1:8080', metavar='ADDR', help='serve: HOST:PORT (default 127.0.0.1:8080)')
     gateway.add_argument('--routes', default=None, metavar='FILE',
                          help='serve: the route table, required unless the home follows a stream, where it is the committed '
@@ -189,9 +189,12 @@ def serve(args) -> int:
         setting = identity.Setting.of(args.client_cert_header, args.front_proxy)
     except identity.IdentityError as exc:
         raise SystemExit(f"prismpath gateway: {exc}")
-    gateway = Gateway(args.upstream, routes, home, args.session, args.forward_header, args.timeout,
-                      args.deadline, args.upstream_timeout, args.max_response, args.max_connections,
-                      identity_setting=setting, identity_bodies=bodies)
+    try:
+        gateway = Gateway(args.upstream, routes, home, args.session, args.forward_header, args.timeout,
+                          args.deadline, args.upstream_timeout, args.max_response, args.max_connections,
+                          identity_setting=setting, identity_bodies=bodies)
+    except ValueError as exc:
+        raise SystemExit(f"prismpath gateway: {exc}")
     if gateway.failure:
         sys.stderr.write(f"prismpath gateway: every request will be refused: {gateway.failure}\n")
     server = make_server(gateway, host or "127.0.0.1", int(port))
