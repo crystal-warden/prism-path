@@ -89,6 +89,15 @@ prismpath-hotswap-rs/src/run_outcomes.rs
 prismpath-hotswap-rs/src/run_seal.rs
 prismpath-hotswap-rs/src/run_store.rs
 prismpath-hotswap-rs/src/witness_verify.rs
+prismpath-hotswap-rs/src/sandbox/bwrap.rs
+prismpath-hotswap-rs/src/sandbox/exec.rs
+prismpath-hotswap-rs/src/sandbox/hook.rs
+prismpath-hotswap-rs/src/sandbox/landlock.rs
+prismpath-hotswap-rs/src/sandbox/landlock_run.rs
+prismpath-hotswap-rs/src/sandbox/mod.rs
+prismpath-hotswap-rs/src/sandbox/paths.rs
+prismpath-hotswap-rs/src/sandbox/profile.rs
+prismpath-hotswap-rs/src/sandbox/seccomp.rs
 prismpath-hotswap-rs/tests/common/dist.rs
 prismpath-hotswap-rs/tests/common/install.rs
 prismpath-hotswap-rs/tests/common/mod.rs
@@ -103,10 +112,13 @@ prismpath-hotswap-rs/tests/fixtures/merkle_consistency.json
 prismpath-hotswap-rs/tests/fixtures/merkle_stream.json
 prismpath-hotswap-rs/tests/fixtures/receipts.json
 prismpath-hotswap-rs/tests/fixtures/run_store.json
+prismpath-hotswap-rs/tests/fixtures/sandbox.json
 prismpath-hotswap-rs/tests/fixtures/stream_floor_run.json
 prismpath-hotswap-rs/tests/fixtures/stream_run.json
 prismpath-hotswap-rs/tests/fixtures/verify_proofs.json
 prismpath-hotswap-rs/tests/parity_dump.rs
+prismpath-hotswap-rs/tests/sandbox/behaviour.rs
+prismpath-hotswap-rs/tests/sandbox/corpus.rs
 prismpath-hotswap-rs/tests/test_cause_names.rs
 prismpath-hotswap-rs/tests/test_core_image.rs
 prismpath-hotswap-rs/tests/test_distribution_conformance.rs
@@ -128,6 +140,7 @@ prismpath-hotswap-rs/tests/test_receipt_writer.rs
 prismpath-hotswap-rs/tests/test_run_store.rs
 prismpath-hotswap-rs/tests/test_run_store_cross_language.rs
 prismpath-hotswap-rs/tests/test_verify_proofs_cross_language.rs
+prismpath-hotswap-rs/tests/test_sandbox_cross_language.rs
 prismpath-preflight/Cargo.toml
 prismpath-preflight/README.md
 prismpath-preflight/src/canary.rs
@@ -315,6 +328,8 @@ prismpath/agent/appeared_paths.py
 prismpath/agent/classifier.py
 prismpath/portable/conformance/core_image.json
 prismpath/portable/gen_core_image_fixtures.py
+prismpath/portable/conformance/sandbox.json
+prismpath/portable/gen_sandbox_fixtures.py
 prismpath/reading/__init__.py
 prismpath/reading/argv_reading.py
 prismpath/reading/classifier.py
@@ -1207,6 +1222,7 @@ prismpath/tests/test_rust_conformance.py
 prismpath/tests/test_safety_vectors.py
 prismpath/tests/test_sandbox.py
 prismpath/tests/test_sandbox_adversary.py
+prismpath/tests/test_sandbox_corpus.py
 prismpath/tests/test_sandbox_envleak.py
 prismpath/tests/test_sandbox_exec.py
 prismpath/tests/test_sandbox_fd_inheritance.py

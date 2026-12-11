@@ -45,6 +45,8 @@ pub mod run_outcomes;
 pub mod run_seal;
 pub mod run_store;
 pub mod witness_verify;
+#[cfg(target_os = "linux")]
+pub mod sandbox;
 
 // --- .ppt format facts (read-only mirror of prismpath/kernel/ppt_compile.py / TABLE_FORMAT.md) ---
 pub const MAGIC: u32 = 0x4D54_5050; // "PPTM"

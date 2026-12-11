@@ -213,6 +213,7 @@ dependencies = [
  "base64",
  "ed25519-dalek",
  "hex",
+ "libc",
  "prismpath-hotswap-rs",
  "prismpath-rs",
  "rand",

@@ -494,13 +494,18 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: pip install -e . numpy pytest cryptography
+      # The sandbox behaviour legs run the same commands under the Python and the Rust runner. The bubblewrap legs skip
+      # where the host forbids user namespaces, and the Landlock legs cannot skip.
+      - name: Install bubblewrap
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends bubblewrap
       - name: The Rust and Python hosts, packs and deferral stores check each other, and no leg may be skipped
         env:
           PRISMPATH_REQUIRE_CROSS_LANGUAGE: "1"
+          PRISMPATH_REQUIRE_LANDLOCK: "1"
         run: |
           set -o pipefail
           export PRISMPATH_PYTHON="$(command -v python)"
-          cargo test -p prismpath-hotswap-rs --test test_hotswap_conformance --test test_host_trace --test test_host_crash --test test_host_cross_language --test test_distribution_pep --test test_distribution_cross_language -- --nocapture 2>&1 | tee cross_language.log
+          cargo test -p prismpath-hotswap-rs --test test_hotswap_conformance --test test_host_trace --test test_host_crash --test test_host_cross_language --test test_distribution_pep --test test_distribution_cross_language --test test_sandbox_cross_language -- --nocapture 2>&1 | tee cross_language.log
           cargo test -p prismpath-rs --test test_connector file_deferral_store_is_cross_runtime -- --nocapture 2>&1 | tee -a cross_language.log
           cargo test -p prismpath-rs --test test_causes -- --nocapture 2>&1 | tee -a cross_language.log
           cargo test -p prismpath-rs --test test_contract --test test_engine_surface --test test_engine_cross_language --test test_parse_limits -- --nocapture 2>&1 | tee -a cross_language.log
@@ -513,6 +518,9 @@ jobs:
           grep -q "host trace: .* cases" cross_language.log
           grep -q "cross-language distribution: the Python controller accepted the Rust host PEP's records" cross_language.log
           grep -q "cross-language distribution: Rust read the Python host PEP's records of a release Rust sealed" cross_language.log
+          grep -q "test behaviour_landlock_control_files_are_held_alike ... ok" cross_language.log
+          grep -q "test behaviour_landlock_network_and_ipc_are_refused_alike ... ok" cross_language.log
+          grep -q "test corpus_bwrap_argv_equals_python ... ok" cross_language.log
           grep -q "cross-language distribution: the Python controller accepted the Rust host PEP's refused and lapsed records" cross_language.log
           grep -q "cross-language distribution: envelopes sealed from a policy manifest read and verify in both runtimes" cross_language.log
           grep -q "engine cross language: .* scenarios" cross_language.log

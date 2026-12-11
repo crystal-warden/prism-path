@@ -27,6 +27,18 @@ is generated from the Python host, `tests/test_host_trace.rs` replays it byte fo
 has each runtime open the other's state directory.
 The receipt verifiers described next sit beside the host.
 
+## The OS sandbox bindings (Linux only)
+
+`src/sandbox` ports the per call sandbox: the Landlock backend with its seccomp filter (`landlock.rs`, `landlock_run.rs`,
+`seccomp.rs`), the bubblewrap line builder and runner (`bwrap.rs`), the sandbox runner program (`exec.rs`), the profile
+(`profile.rs`) and the rewrite the Claude Code hook makes of an allowed Bash call (`hook.rs`). It uses `libc` and no
+other new dependency. `tests/fixtures/sandbox.json` freezes the pure data (the seccomp program, the Landlock rules for a
+tree, every bubblewrap line, the rewritten commands), and `tests/test_sandbox_cross_language.rs` runs the same commands
+over the same trees under the Python runner and the Rust one and compares the disk, the output and the exit status. It
+needs Landlock for its Landlock legs (`PRISMPATH_REQUIRE_LANDLOCK=1` makes a missing one a failure) and skips the
+bubblewrap legs where the host forbids user namespaces. The control path lists, the zone hold and the profile compiler
+are not here, so a caller passes the control paths it found.
+
 ## Verifying receipts the Python engine produced
 
 Release 0.1.2 signs: a deployment's instance key signs a chained root statement over each audit log,
