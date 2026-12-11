@@ -56,7 +56,10 @@ REFUSED = [
 ]
 
 
-def main() -> int:
+OUT = HERE / "conformance" / "policy_forms.json"
+
+
+def render() -> str:
     carried = []
     for field, condition, values in CARRIED:
         graph = parse(FLOW_TEMPLATE.format(condition=condition))
@@ -73,10 +76,12 @@ def main() -> int:
         "carried": carried,
         "refused": [{"condition": condition} for condition in REFUSED],
     }
-    path = HERE / "conformance" / "policy_forms.json"
-    path.write_text(json.dumps(out, indent=1) + "\n")
-    probes = sum(len(case["readings"]) for case in carried)
-    print(f"wrote {path}: {len(carried)} carried forms with {probes} probes, {len(REFUSED)} refused forms")
+    return json.dumps(out, indent=1) + "\n"
+
+
+def main() -> int:
+    OUT.write_text(render())
+    print(f"wrote {OUT}")
     return 0
 
 

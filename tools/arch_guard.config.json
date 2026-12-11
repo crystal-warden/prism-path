@@ -413,6 +413,7 @@
       "kernel/flow_test.py",
       "kernel/lint.py",
       "kinds_builtin.py",
+      "tree_modules.py",
       "lsp.py",
       "mission_control/__init__.py",
       "mission_control/__main__.py",
@@ -668,6 +669,7 @@
       "gateway/",
       "onion/",
       "kinds_builtin.py",
+      "tree_modules.py",
       "distribution/adapters/"
     ],
     "information point": [

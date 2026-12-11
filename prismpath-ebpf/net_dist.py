@@ -44,12 +44,8 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, FrozenSet, Iterable, Mapping, Optional, Sequence, Tuple
 
-HERE = Path(__file__).resolve().parent
-REPO = HERE.parent
-for extra in (REPO, HERE):
-    if str(extra) not in sys.path:
-        sys.path.insert(0, str(extra))
-
+# The flat names below are found through `prismpath.tree_modules.serve_flat_modules` when the package loads this
+# module, or through the script directory when it is run from here. Nothing here edits `sys.path`.
 import net_from_policy as nf  # noqa: E402
 import net_swap  # noqa: E402
 from prismpath import canon  # noqa: E402

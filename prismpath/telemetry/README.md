@@ -99,7 +99,7 @@ original at every decision node, so decision preservation is verified on *your* 
 the Vector codec exactly (`--map` = `field_paths`, `--on-missing` = `on_missing`, one byte-aligned
 reading per frame). Exit 0 only when nothing needs attention, so it drops straight into CI. `--privacy` adds a measured privacy audit: each field's reconstruction bound (how precisely a raw value is recoverable from its cell) and, for fusion policies, how many joint input cells produce each route (a route made by many input cells hides its inputs; one made by a single cell pins them).
 ```
-python prismpath/telemetry/preflight.py <flow.md> <sample.ndjson> \
+python -m prismpath.telemetry.preflight <flow.md> <sample.ndjson> \
     [--map FIELD=json.dot.path] [--on-missing error|skip] [--route-node N] [--privacy] [--json report.json]
 ```
 
@@ -130,7 +130,7 @@ Vector's route transform fans out to every match while a flow edge routes first 
 `--vector-toml` it emits a skeleton annotated with the discovered fields and writes no conditions
 at all.
 ```
-python prismpath/telemetry/facet_init.py <sample.ndjson> \
+python -m prismpath.telemetry.facet_init <sample.ndjson> \
     [--vector-toml vector.toml] [--out DRAFT.flow.md] [--name NAME] [--no-check]
 ```
 

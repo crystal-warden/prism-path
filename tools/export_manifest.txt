@@ -222,6 +222,7 @@ prismpath-hotswap-rs/tests/test_hook_io_binary.rs
 prismpath-hotswap-rs/tests/test_hook_io_cross_language.rs
 prismpath-hotswap-rs/tests/test_hook_zones_cross_language.rs
 prismpath-hotswap-rs/tests/test_hook_sandbox_cross_language.rs
+prismpath-hotswap-rs/tests/test_divergence_holds.rs
 prismpath-hotswap-rs/tests/test_gateway.rs
 prismpath-hotswap-rs/tests/test_host_corners.rs
 prismpath-hotswap-rs/tests/test_host_crash.rs
@@ -688,6 +689,7 @@ prismpath/kernel/policy_source.py
 prismpath/kernel/ppt_compile.py
 prismpath/kernel/predicates.py
 prismpath/kinds_builtin.py
+prismpath/tree_modules.py
 prismpath/ledgers/__init__.py
 prismpath/ledgers/audit_log.py
 prismpath/ledgers/checkpoint.py
@@ -1229,6 +1231,9 @@ prismpath/tests/test_distribution_table_compare.py
 prismpath/tests/test_distribution_trace.py
 prismpath/tests/test_distribution_verify.py
 prismpath/tests/test_distribution_widening.py
+prismpath/tests/test_tree_modules.py
+prismpath/tests/test_divergence_structure.py
+prismpath/tests/test_divergences_rows.py
 prismpath/tests/test_distribution_write_order.py
 prismpath/tests/test_distribution_xdp.py
 prismpath/tests/test_distribution_zone_reach.py
@@ -1275,6 +1280,7 @@ prismpath/tests/test_guard_ledger.py
 prismpath/tests/test_guard_rust_parity.py
 prismpath/tests/test_guard_semantic.py
 prismpath/tests/test_hermes_swarm.py
+prismpath/tests/test_generator_drift.py
 prismpath/tests/test_hook_io_corpus.py
 prismpath/tests/test_hook_io_rs.py
 prismpath/tests/test_host_trace_corpus.py
