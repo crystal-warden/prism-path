@@ -209,6 +209,7 @@ prismpath-hotswap-rs/tests/test_hook_io_binary.rs
 prismpath-hotswap-rs/tests/test_hook_io_cross_language.rs
 prismpath-hotswap-rs/tests/test_hook_zones_cross_language.rs
 prismpath-hotswap-rs/tests/test_hook_sandbox_cross_language.rs
+prismpath-hotswap-rs/tests/test_divergence_holds.rs
 prismpath-hotswap-rs/tests/test_gateway.rs
 prismpath-hotswap-rs/tests/test_host_corners.rs
 prismpath-hotswap-rs/tests/test_host_crash.rs
@@ -1193,6 +1194,8 @@ prismpath/tests/test_distribution_table_compare.py
 prismpath/tests/test_distribution_trace.py
 prismpath/tests/test_distribution_verify.py
 prismpath/tests/test_distribution_widening.py
+prismpath/tests/test_divergence_structure.py
+prismpath/tests/test_divergences_rows.py
 prismpath/tests/test_distribution_write_order.py
 prismpath/tests/test_distribution_xdp.py
 prismpath/tests/test_distribution_zone_reach.py

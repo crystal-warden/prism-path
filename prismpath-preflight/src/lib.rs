@@ -773,4 +773,19 @@ start: classify
             .unwrap();
         assert_eq!(whole.markdown, render_markdown(&cfg, &scan));
     }
+
+    // A route that differs after the round trip should never happen, so no sample reaches the line that reports
+    // it. The reading is printed as compact JSON in key order, where the Python tool prints `json.dumps` spacing.
+    #[test]
+    fn a_mismatch_line_shows_the_reading_in_compact_json() {
+        let dir = Scratch::new("mismatch");
+        let cfg = config(&dir);
+        let codebook = Codebook::from_flow(&cfg).unwrap();
+        let mut reader: &[u8] = b"{\"temp\": 95, \"armed\": true}\n";
+        let mut scan = scan_sample(codebook, &mut reader, &cfg).unwrap();
+        scan.mismatches.push(json!({"node": "classify", "reading": {"temp": 95, "armed": true},
+                                    "original": "critical", "representative": "warn"}));
+        let markdown = render_markdown(&cfg, &scan);
+        assert!(markdown.contains("- node `classify`: critical vs warn on {\"armed\":true,\"temp\":95}"), "{markdown}");
+    }
 }

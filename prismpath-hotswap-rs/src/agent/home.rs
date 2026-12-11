@@ -221,3 +221,25 @@ pub fn load_checked(home: &Path, now: i64) -> Result<Checked, AgentError> {
     let terms = manifest::recorded(home, &authority_raw, &facts, &manifest::Attested { named, generation }, now).map_err(error)?;
     Ok(Checked { policy, terms })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image(fields: &[&str]) -> Doc {
+        let mut sorted = fields.to_vec();
+        sorted.sort_unstable();
+        let members: Vec<String> = sorted.iter().map(|name| format!("\"{name}\":{{}}")).collect();
+        prismpath_rs::canon2::read(format!("{{\"fields\":{{{}}}}}", members.join(",")).as_bytes()).expect("a canon/2 document")
+    }
+
+    // The Python hook builds an information point for a field the classifier does not produce. This reader does
+    // not, so the whole home is refused, and the refusal names the Python hook as the one that decides it.
+    #[test]
+    fn an_image_that_declares_an_evidence_field_is_refused_and_the_words_name_the_python_hook() {
+        let field = CLASSIFIER_FIELDS.first().copied().expect("the classifier produces fields");
+        assert!(check_classifier_fields(&image(&[field])).is_ok());
+        let refusal = check_classifier_fields(&image(&[field, "an_information_point_field"])).expect_err("a refusal");
+        assert!(refusal.to_string().contains("which the Rust hook does not read; decide with the Python hook"), "{refusal}");
+    }
+}
