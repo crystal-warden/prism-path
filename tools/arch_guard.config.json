@@ -561,6 +561,7 @@
       "portable/gen_profile_fixtures.py",
       "portable/gen_zone_hold_fixtures.py",
       "portable/gen_zones_fixtures.py",
+      "portable/sqlite_image.py",
       "portable/zone_homes.py",
       "portable/reconcile_corpus.py",
       "portable/delay_corpus.py",

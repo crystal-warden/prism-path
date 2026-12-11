@@ -400,6 +400,7 @@ prismpath/portable/gen_profile_fixtures.py
 prismpath/portable/gen_sandbox_fixtures.py
 prismpath/portable/gen_zone_hold_fixtures.py
 prismpath/portable/gen_zones_fixtures.py
+prismpath/portable/sqlite_image.py
 prismpath/portable/zone_homes.py
 prismpath/portable/conformance/zone_hold.json
 prismpath/portable/conformance/zones.json

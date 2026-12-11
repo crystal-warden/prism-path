@@ -134,12 +134,12 @@ fn files(protected: &[&str]) -> Value {
 }
 
 /// Each recipe, with what is special about it. Every one is run against the same calls.
-fn recipes() -> Vec<(&'static str, Value)> {
+fn recipes() -> Vec<(String, Value)> {
     let index = "@WS@/.contextcloud/index.sqlite";
     let ok = || signed(document(index));
     let big: Vec<String> = (0..700).map(|number| format!("big/{}{number}", "f".repeat(100))).collect();
     let big_refs: Vec<&str> = big.iter().map(String::as_str).collect();
-    vec![
+    let mut scripted: Vec<(&str, Value)> = vec![
         ("a protected file is held", recipe(files(&["src/app.py"]), ok(), Some(index))),
         ("a protected file that is a link is asked about", recipe(files(&["src/app.py", "inner_link"]), ok(), Some(index))),
         ("a protected file with another hard link", recipe(files(&["hard_a.py"]), ok(), Some(index))),
@@ -175,7 +175,28 @@ fn recipes() -> Vec<(&'static str, Value)> {
             recording["unknown_reasons"] = json!(["stale_index"]);
             recording
         }, ok(), Some(index))),
-    ]
+    ];
+    let mut all: Vec<(String, Value)> = scripted.drain(..).map(|(name, recipe)| (name.to_string(), recipe)).collect();
+    all.extend(adapter_recipes());
+    all
+}
+
+/// The homes of the hook corpus that run the Context Cloud adapter itself, over the index and project files each writes,
+/// taken from the corpus so the two tests share one definition. The sandbox is supported here, so each is confined, and
+/// the stand in program is the one this test already wrote, so a recipe does not write it again.
+fn adapter_recipes() -> Vec<(String, Value)> {
+    let corpus = support::corpus();
+    let wanted = ["adapter-confined", "adapter-module-protected", "adapter-protected-name-in-no-file", "adapter-program-moved", "adapter-index-not-a-database", "adapter-index-of-another-version", "adapter-index-in-a-deep-directory"];
+    wanted
+        .iter()
+        .map(|name| {
+            let case = corpus["cases"].as_array().unwrap().iter().find(|case| case["label"].as_str().is_some_and(|label| label.starts_with(&format!("{name}:")))).unwrap_or_else(|| panic!("no case of {name}"));
+            let mut recipe = case["zone_home"].clone();
+            recipe["executable"] = json!(false);
+            recipe["confined"] = json!(true);
+            (name.to_string(), recipe)
+        })
+        .collect()
 }
 
 /// The calls each recipe is decided over: a shell command that is allowed, one that is asked about, one that is refused,
@@ -192,7 +213,24 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("Write", json!({"file_path": "src/app.py", "content": "x"})),
         ("Write", json!({"file_path": "README.md", "content": "x"})),
         ("Write", json!({"file_path": ".contextcloud/index.sqlite", "content": "x"})),
+        ("Bash", json!({"command": "rm pkg/auth.py"})),
+        ("Bash", json!({"command": "echo x > pkg/late.py"})),
+        ("Bash", json!({"command": "cat pkg/util.py"})),
+        ("Write", json!({"file_path": "pkg/auth.py", "content": "x"})),
+        ("Write", json!({"file_path": "pkg/util.py", "content": "def helper(): pass\n"})),
+        ("Write", json!({"file_path": "pkg/stale.py", "content": "def old(): pass\n"})),
+        ("Edit", json!({"file_path": "pkg/util.py", "old_string": "pass", "new_string": "pass"})),
     ]
+}
+
+/// A call only Python can read in a home whose index is trusted: a Write that changes the source of a file that defines no
+/// protected code, which the Rust adapter reads as `unknown` for a reason of its own (DIVERGENCES.md). The adapter
+/// homes of the hook corpus leave these out, and so do the calls here.
+fn only_python_reads(recipe_name: &str, tool: &str, tool_input: &Value) -> bool {
+    let trusted = ["adapter-confined", "adapter-module-protected", "adapter-protected-name-in-no-file"].contains(&recipe_name);
+    let changes_source = tool == "Write" && tool_input["content"] == "x";
+    let path = tool_input["file_path"].as_str().unwrap_or("");
+    trusted && changes_source && (path == "src/app.py" || (path == "pkg/auth.py" && recipe_name == "adapter-protected-name-in-no-file"))
 }
 
 fn copy_of_home(arena: &Arena, corpus: &Value, starter: &str) -> PathBuf {
@@ -233,12 +271,14 @@ fn compare_starter(starter: &str) -> (usize, usize, usize) {
     let runner = Runner { python: info["python"].as_str().unwrap().to_string(), script: info["runner"].as_str().unwrap().to_string() };
     let (mut rewritten, mut linked_asks, mut held) = (0, 0, 0);
     for (recipe_number, (recipe_name, recipe)) in recipes().iter().enumerate() {
+        let recipe_name = recipe_name.as_str();
         let made_python = zone_support::apply_at(&arena, starter, &agent_dir_of(&python_root), recipe);
         let made_rust = zone_support::apply_at(&arena, starter, &agent_dir_of(&rust_root), recipe);
         let script = zone_support::expand(&recipe["script"], &arena, starter, &zone_support::image_sha256(&arena, starter));
         let inputs: Vec<Value> = calls()
             .iter()
             .enumerate()
+            .filter(|(_, (tool, tool_input))| !only_python_reads(recipe_name, tool, tool_input))
             .map(|(number, (tool, tool_input))| {
                 json!({"hook_event_name": "PreToolUse", "session_id": format!("zc-{recipe_number}-{number}"), "tool_name": tool,
                        "tool_input": arena.fill_value(tool_input, starter), "tool_use_id": format!("toolu_{number}"), "cwd": arena.workspace.display().to_string()})
