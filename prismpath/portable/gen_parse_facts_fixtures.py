@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import inspect
 import json
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -509,7 +511,25 @@ def encoding_rows() -> List[Dict[str, Any]]:
     return [{"text": text, "utf8": parsefacts.utf8_declared(text), "too_big": parsefacts.too_big(text)} for text in texts]
 
 
+@contextmanager
+def script_depth() -> Any:
+    """The recursion limit raised by the frames above `generate`, so that a tree the passes run out of frames on is given up
+    where it is when this file runs as a script (three frames above `generate`), whoever calls it. A test calls it from
+    far deeper, and without this the two readings of a tree near the limit would differ."""
+    previous = sys.getrecursionlimit()
+    sys.setrecursionlimit(previous + max(0, len(inspect.stack(0)) - 4))
+    try:
+        yield
+    finally:
+        sys.setrecursionlimit(previous)
+
+
 def generate() -> Dict[str, Any]:
+    with script_depth():
+        return generate_corpus()
+
+
+def generate_corpus() -> Dict[str, Any]:
     sources: List[Dict[str, Any]] = []
     cases: List[Dict[str, Any]] = []
     rng = Rng(SEED)

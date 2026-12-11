@@ -77,4 +77,4 @@ def test_the_divergent_cases_are_read_by_python_otherwise_than_by_rust():
 def test_the_generator_writes_the_committed_corpus():
     if not (Path(os.environ.get("PP_DEMO_HOME") or Path.home()) / "contextcloud-demo" / "pyjwt").is_dir():
         pytest.skip("the Context Cloud demo project is not here")
-    assert _generator().generate() == _corpus()
+    assert json.loads(json.dumps(_generator().generate())) == _corpus()

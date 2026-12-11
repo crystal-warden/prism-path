@@ -1444,3 +1444,8 @@ prismpath/portable/conformance/parse_facts.json
 prismpath/portable/gen_parse_facts_fixtures.py
 prismpath/portable/gen_parsefacts_rs.py
 prismpath/tests/test_parse_facts_corpus.py
+prismpath/portable/gen_hook_io_parse.py
+prismpath/tests/parse_facts_probe.py
+prismpath-hotswap-rs/src/agent/points.rs
+prismpath-hotswap-rs/tests/common/parse_support.rs
+prismpath-hotswap-rs/tests/test_parse_facts_cross_language.rs
