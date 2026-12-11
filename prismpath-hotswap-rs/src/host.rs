@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Crystal Warden Supply Chain Labs LLC
-//! PolicyHost + AuditLog — the Attested + Audited-and-atomic half (policy_host.py / audit_log.py).
+//! PolicyHost + HostAuditLog — the Attested + Audited-and-atomic half (policy_host.py / audit_log.py).
 //!
 //! The audit log is append-only JSONL whose leaves are sha256 over each event's canonical form, rolled
 //! into an RFC 6962 Merkle root (`prismpath_rs::merkle`: domain separated, nothing duplicated), so a log
@@ -409,19 +409,6 @@ fn py_int(text: &str) -> Option<i128> {
 /// One step of an inclusion path: the side the sibling is on (`'R'` or `'L'`) and its hash in hex.
 pub type ProofStep = prismpath_rs::merkle::Step;
 
-/// The RFC 6962 Merkle root over hex leaves (`prismpath_rs::merkle`). None for an empty list.
-pub fn merkle_root(leaves_hex: &[String]) -> Option<String> {
-    let leaves: Vec<Vec<u8>> = leaves_hex.iter().map(|leaf| hex::decode(leaf).unwrap_or_default()).collect();
-    prismpath_rs::merkle::root_of_bytes(&leaves).map(hex::encode)
-}
-
-/// `ledger_ots.merkle_root_and_paths`: the root and an inclusion path for every leaf.
-pub fn merkle_root_and_paths(leaves_hex: &[String]) -> (Option<String>, Vec<Vec<ProofStep>>) {
-    let leaves: Vec<Vec<u8>> = leaves_hex.iter().map(|leaf| hex::decode(leaf).unwrap_or_default()).collect();
-    let (root, paths) = prismpath_rs::merkle::root_and_paths_of_bytes(&leaves);
-    (root.map(hex::encode), paths)
-}
-
 /// `ledger_ots.verify_leaf`: fold the path over the leaf and compare with the root.
 pub fn verify_leaf(leaf_hex: &str, path: &[ProofStep], root_hex: &str) -> bool {
     let Ok(leaf) = hex::decode(leaf_hex) else { return false };
@@ -454,16 +441,16 @@ impl Proof {
     }
 }
 
-// ------------------------------------------------------------------------------ AuditLog
+// ------------------------------------------------------------------------------ HostAuditLog
 
 /// The data of one event in insertion order, which is the order the line is written in.
 pub type Fields = Vec<(&'static str, Value)>;
 
-/// Append-only JSONL audit log with Merkle-leaf commitment per event, the host's face of
-/// `audit_log::AuditLog`. `append` persists the event and only then commits it to the tree, so an event the
+/// The host's handle on its one audit log, `audit_log::AuditLog`: the log behind a lock so a host can be shared
+/// between threads, and the clock that stamps each event. It holds no log logic of its own. `append` persists the event and only then commits it to the tree, so an event the
 /// file does not hold never has a leaf. With an instance key it also signs a root statement after every
 /// append, beside the log.
-pub struct AuditLog {
+pub struct HostAuditLog {
     pub path: String,
     inner: Mutex<crate::audit_log::AuditLog>,
     clock: Clock,
@@ -486,21 +473,21 @@ fn read_log_text(path: &str) -> Result<Option<String>, HostError> {
     String::from_utf8(bytes).map(Some).map_err(|error| HostError::Io(format!("{path}: not valid UTF-8: {error}")))
 }
 
-impl AuditLog {
-    pub fn open(path: &str) -> Result<AuditLog, HostError> {
-        AuditLog::open_with(path, Clock::system())
+impl HostAuditLog {
+    pub fn open(path: &str) -> Result<HostAuditLog, HostError> {
+        HostAuditLog::open_with(path, Clock::system())
     }
 
     /// Read the log at `path` (empty path or no file: an empty log). A line that is not JSON is not
     /// an event: its number is recorded in `skipped` and the log no longer verifies. A file that
     /// cannot be read, or is not UTF-8, is an error, as in the reference.
-    pub fn open_with(path: &str, clock: Clock) -> Result<AuditLog, HostError> {
-        AuditLog::open_signing(path, clock, None)
+    pub fn open_with(path: &str, clock: Clock) -> Result<HostAuditLog, HostError> {
+        HostAuditLog::open_signing(path, clock, None)
     }
 
     /// `open_with` where every append is followed by a root statement signed by `instance_key`, in the file
     /// beside the log (`root_statement::statements_path_for`).
-    pub fn open_signing(path: &str, clock: Clock, instance_key: Option<Box<dyn Signer>>) -> Result<AuditLog, HostError> {
+    pub fn open_signing(path: &str, clock: Clock, instance_key: Option<Box<dyn Signer>>) -> Result<HostAuditLog, HostError> {
         read_log_text(path)?;
         let options = AuditOptions { sign_appends: instance_key.is_some(), instance_key, ..AuditOptions::default() };
         let inner = if path.is_empty() {
@@ -508,7 +495,7 @@ impl AuditLog {
         } else {
             crate::audit_log::AuditLog::open(path, options).map_err(|error| HostError::Io(error.to_string()))?
         };
-        Ok(AuditLog { path: path.to_string(), inner: Mutex::new(inner), clock })
+        Ok(HostAuditLog { path: path.to_string(), inner: Mutex::new(inner), clock })
     }
 
     pub fn events(&self) -> Vec<Value> {
@@ -656,7 +643,7 @@ pub struct PolicyHost {
     pub pubkey_paths: Vec<String>,
     pub envelope: Value,
     pub revoked: Vec<String>,
-    pub audit: AuditLog,
+    pub audit: HostAuditLog,
     pub(crate) clock: Clock,
     state: Mutex<HostState>,
     hook: Mutex<Option<CommitHook>>,
@@ -690,7 +677,7 @@ impl PolicyHost {
             pubkey_paths,
             envelope,
             revoked,
-            audit: AuditLog::open_with(&audit_file, clock.clone())?,
+            audit: HostAuditLog::open_with(&audit_file, clock.clone())?,
             clock,
             state: Mutex::new(HostState { active: None, active_file: LEGACY_IMAGE.to_string(), prev: None, recovery_recorded: false }),
             hook: Mutex::new(None),
