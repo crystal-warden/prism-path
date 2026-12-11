@@ -415,6 +415,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
+      - name: Install the pinned Rust toolchain with clippy
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy
       - name: Install the Python side of the cross language legs
         run: |
           pip install -e . numpy pytest cryptography
