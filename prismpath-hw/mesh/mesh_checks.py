@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
-"""The seven checks of the mesh as a policy distribution target (the plan's PR 17), written once over a fleet of
+"""The eight checks of the mesh as a policy distribution target (the plan's PR 17), written once over a fleet of
 nodes, so the same checks run on the simulated mesh of `host/sim_fleet.py` now and on the boards through `board_run.py`
 in the board validation pass.
 
@@ -17,6 +17,9 @@ id, read under that node's own instance key:
     rebuild(node_id, variant)  one node is built again with `variant` and forgets its store
     ask(regs)                one decision on every node: {node id: (outcome, cause, basis, held mark)}
     time()                   the latest time a node reported
+    nvs(node_id)             the node's durable store as the board reports it: nvs_written (the bytes its writes
+                             took) and nvs_failures (the writes that did not take) since it booted, and the entries
+                             used and free on `nvs` (used, free) and on `nvs_copy` (copy_used, copy_free)
 
 A node built with the layout refuses every release until it holds an action floor and a ceiling (section 21, IS3).
 The checks deliver them before the first release and after every `forget`, sealed by the signer's install keys: a
@@ -35,6 +38,9 @@ from prismpath.distribution import frames
 FLIP_DELAY_MS = 120                                # B8: commit at each node's own time plus this
 ALLOW, REFUSE = 1, 2                               # pp_decision outcomes
 BASIS_RELEASE = 1
+# The durable write of one state record: the counter part, packed whole (C4, H3), which is the only part a record
+# changes. It is what `nvs_written` grows by, measured on the simulated nodes, which run the board's own source.
+RECORD_WRITE_BYTES = 24
 
 
 def _last(records, *events):
@@ -78,6 +84,30 @@ def deliver_bounds(fleet, signer) -> Dict[str, list]:
     table_a, table_b = tables.tables()
     floor = tables.floor_table()
     return deliver_all(fleet, [signer.ceiling([table_a, table_b, floor]), signer.floor(floor)])
+
+
+def nvs_report(fleet, signer, table: bytes, stream_seq: int, replaces: str) -> dict:
+    """The eighth check: a refused release makes one state record on each node, and the node's durable store takes
+    exactly the bytes of that record, with no write failing and its entries inside both partitions. A bad
+    signature is refused before the release is looked at, so the one record is the only thing written."""
+    sealed = bytearray(signer.release(table, stream_seq, replaces=replaces))
+    sealed[6 + 32] ^= 0xFF                         # the first byte of the one signature
+    before = {node_id: fleet.nvs(node_id) for node_id in fleet.ids}
+    records = fleet.deliver(bytes(sealed), table)
+    after = {node_id: fleet.nvs(node_id) for node_id in fleet.ids}
+    per, detail = {}, {}
+    for node_id in fleet.ids:
+        wrote = after[node_id]["nvs_written"] - before[node_id]["nvs_written"]
+        made = len(records[node_id])
+        inside = all(after[node_id][free] > 0 and after[node_id][used] >= 0
+                     for used, free in (("used", "free"), ("copy_used", "copy_free")))
+        per[node_id] = (made > 0 and wrote == RECORD_WRITE_BYTES * made and after[node_id]["nvs_failures"] == 0
+                        and inside)
+        detail[node_id] = (f"{made} record wrote {wrote} bytes of {RECORD_WRITE_BYTES} each; "
+                           f"{after[node_id]['nvs_failures']} failed writes; entries used {after[node_id]['used']} of "
+                           f"{after[node_id]['used'] + after[node_id]['free']} on nvs and {after[node_id]['copy_used']} "
+                           f"of {after[node_id]['copy_used'] + after[node_id]['copy_free']} on nvs_copy")
+    return _result(per, detail)
 
 
 def run_checks(fleet, signer, after_flash: Dict[str, list] = None) -> dict:
@@ -184,10 +214,14 @@ def run_checks(fleet, signer, after_flash: Dict[str, list] = None) -> dict:
          and _last(dropped, "trust-applied") is not None and _last(dropped, "trust-applied").state == "no-policy"
          and not _last(dropped, "trust-applied").held},
         {hold_id: _describe(dropped)})
+
+    # 8. the durable store takes what a record writes, loses no write and stays inside its partitions
+    out["nvs_within_partition"] = nvs_report(fleet, signer, table_a, 3, h_b)
     return out
 
 
-SEVEN = {1: "flashed", 2: "release_b_committed", 3: "bad_signature_refused", 4: "replay_refused_across_a_reset",
+NUMBERED = {1: "flashed", 2: "release_b_committed", 3: "bad_signature_refused", 4: "replay_refused_across_a_reset",
          5: "widening_refused", 6: "revocation_applied_then_refused",
-         7: ("expiry_refused_by_default", "hold_keeps_deciding", "hold_dropped_on_revocation")}
-CHECKS: List[str] = [name for names in SEVEN.values() for name in ((names,) if isinstance(names, str) else names)]
+         7: ("expiry_refused_by_default", "hold_keeps_deciding", "hold_dropped_on_revocation"),
+         8: "nvs_within_partition"}
+CHECKS: List[str] = [name for names in NUMBERED.values() for name in ((names,) if isinstance(names, str) else names)]

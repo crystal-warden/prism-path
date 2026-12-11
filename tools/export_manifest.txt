@@ -57,6 +57,7 @@ prismpath-hotswap-rs/src/dist/trust.rs
 prismpath-hotswap-rs/src/dist/verify.rs
 prismpath-hotswap-rs/src/flow_authority.rs
 prismpath-hotswap-rs/src/host.rs
+prismpath-hotswap-rs/src/host_fresh.rs
 prismpath-hotswap-rs/src/lib.rs
 prismpath-hotswap-rs/src/merkle.rs
 prismpath-hotswap-rs/src/pyval.rs

@@ -134,6 +134,7 @@ class SimFleet:
         got: Dict[str, list] = {node_id: [] for node_id in self.ids}
         self.answers: Dict[str, tuple] = {}
         self.statuses: Dict[str, list] = {}
+        self.durable: Dict[str, dict] = {}
         for line in out:
             words = line.split()
             node_id = self.ids[int(words[1])] if len(words) > 1 and words[1].isdigit() else None
@@ -149,6 +150,8 @@ class SimFleet:
                 self.answers[node_id] = tuple(int(word) for word in words[2:6])
             elif words[0] == "status":
                 self.statuses[node_id] = words[2:6]
+                self.durable[node_id] = {name: int(value) for name, value in (
+                    word.split("=", 1) for word in words[7:] if word.split("=", 1)[0] in ("nvs_written", "nvs_failures"))}
             elif words[0] == "stopped":
                 raise RuntimeError(f"{node_id} refused to start")
         return got
@@ -205,6 +208,24 @@ class SimFleet:
 
     def time(self) -> int:
         return max(record.time for records in self.records.values() for record in records)
+
+    def nvs(self, node_id: str) -> dict:
+        """What the board's status line reports of the node's durable store: the bytes its writes took, the writes
+        that failed, and the 32 byte entries used and free on `nvs` and on `nvs_copy`, counted as NVS lays out the
+        blobs the node holds against the partition table the board is flashed with."""
+        index = self.ids.index(node_id)
+        self._run([])
+        line = self.lines([f"nvs {index}"])[0].split()
+        sizes = {medium: [int(size) for size in text.split(",") if size]
+                 for medium, text in (word.split("=", 1) for word in line[5:])}
+        table = partitions(MESH / "partitions.csv")
+        report = dict(self.durable[node_id])
+        for medium, partition, prefix in (("main", "nvs", ""), ("copy", "nvs_copy", "copy_")):
+            capacity = (table[partition][3] // NVS_PAGE - 1) * NVS_ENTRIES      # one page stays free for NVS itself
+            used = sum(nvs_entries(size) for size in sizes[medium])
+            report[f"{prefix}used" if prefix else "used"] = used
+            report[f"{prefix}free" if prefix else "free"] = capacity - used
+        return report
 
     # ------------------------------------------------------------------ beyond a fleet
     def beat(self) -> Dict[str, list]:
