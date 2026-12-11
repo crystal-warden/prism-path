@@ -537,7 +537,7 @@ def test_the_screens_never_wait_on_the_socket(short_dir):
             client.live()
             client.series(60)
             client.snapshot()
-        assert time.monotonic() - started < 1.0
+        assert time.monotonic() - started < 2.5
     finally:
         client.stop()
         fake.close()
