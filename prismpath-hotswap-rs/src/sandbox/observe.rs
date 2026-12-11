@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 
 use crate::run_store::{Run, RunError};
 use crate::run_outcomes::RunnerAccount;
+use super::process_limit::METHODS;
 
 pub const METHOD: &str = "stderr-pattern";
 pub const MAX_SIGNALS: usize = 8;
@@ -101,7 +102,7 @@ pub fn signals(stderr: &[u8], timed_out: bool) -> Vec<Value> {
 
 /// The `observed` body for one finished sandboxed command, or none when its standard error shows nothing. `backend` is
 /// the per call sandbox that ran the command (`bwrap` or `landlock`).
-pub fn observed(returncode: i64, stderr: &[u8], timed_out: bool, backend: Option<&str>) -> Option<Value> {
+pub fn observed(returncode: i64, stderr: &[u8], timed_out: bool, backend: Option<&str>, limit_method: Option<&str>) -> Option<Value> {
     let found = signals(stderr, timed_out);
     if found.is_empty() {
         return None;
@@ -109,6 +110,9 @@ pub fn observed(returncode: i64, stderr: &[u8], timed_out: bool, backend: Option
     let mut body = json!({"method": METHOD, "exit_status": returncode, "timed_out": timed_out, "signals": found});
     if let Some(name) = backend.filter(|name| !name.is_empty()) {
         body["backend"] = json!(name.chars().take(16).collect::<String>());
+    }
+    if let Some(method) = limit_method.filter(|method| METHODS.contains(method)) {
+        body["limit_method"] = json!(method);
     }
     Some(body)
 }
@@ -130,6 +134,7 @@ pub struct Finished<'a> {
     pub stderr: &'a [u8],
     pub timed_out: bool,
     pub backend: Option<&'a str>,
+    pub limit_method: Option<&'a str>,
 }
 
 /// Record the observation of one finished command on the run in `run_dir`, bound to the receipt of the allowed call, and
@@ -137,7 +142,7 @@ pub struct Finished<'a> {
 /// when there was nothing to observe.
 pub fn record(run_dir: &Path, binding: &Binding, finished: &Finished) -> Result<Option<usize>, RunError> {
     let run = Run::at(run_dir, &binding.session, None);
-    let number = match observed(finished.returncode, finished.stderr, finished.timed_out, finished.backend) {
+    let number = match observed(finished.returncode, finished.stderr, finished.timed_out, finished.backend, finished.limit_method) {
         Some(body) => Some(run.observe(binding.receipt, &binding.image_sha256, &binding.profile_sha256, &body)?),
         None => None,
     };
@@ -154,7 +159,7 @@ pub fn send(socket_path: &str, binding: &Binding, finished: &Finished) -> Result
     let body = json!({"hook_event_name": EVENT, "session_id": binding.session, "receipt": binding.receipt,
         "image_sha256": binding.image_sha256, "profile_sha256": binding.profile_sha256, "returncode": finished.returncode,
         "timed_out": finished.timed_out, "stderr": String::from_utf8_lossy(tail), "backend": finished.backend.unwrap_or(""),
-        "tool_use_id": binding.tool_use_id.as_deref().unwrap_or(""), "command_sha256": binding.command_sha256});
+        "limit_method": finished.limit_method.unwrap_or(""), "tool_use_id": binding.tool_use_id.as_deref().unwrap_or(""), "command_sha256": binding.command_sha256});
     let timeout = Some(Duration::from_secs(SOCKET_TIMEOUT_SECONDS));
     let mut socket = UnixStream::connect(socket_path).map_err(|failure| failure.to_string())?;
     socket.set_read_timeout(timeout).and_then(|()| socket.set_write_timeout(timeout)).map_err(|failure| failure.to_string())?;

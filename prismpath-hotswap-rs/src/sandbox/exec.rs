@@ -216,7 +216,7 @@ fn observe_finished(parsed: &RunnerArguments, done: &SandboxResult, stderr: &[u8
             // the runner computes the digest of the command it runs itself, so the report is its own account of the call
             command_sha256: crate::sha256_hex(parsed.command.as_bytes()),
         };
-        let finished = Finished { returncode: i64::from(done.returncode), stderr, timed_out: done.timed_out, backend: Some(done.backend.as_str()) };
+        let finished = Finished { returncode: i64::from(done.returncode), stderr, timed_out: done.timed_out, backend: Some(done.backend.as_str()), limit_method: Some(done.limit_method.as_str()) };
         match (&parsed.observe_socket, &parsed.observe_run) {
             (Some(socket), _) => observe::send(socket, &binding, &finished),
             (None, Some(run_dir)) => observe::record(Path::new(run_dir), &binding, &finished).map(|_| ()).map_err(|why| why.to_string()),
@@ -231,6 +231,9 @@ fn observe_finished(parsed: &RunnerArguments, done: &SandboxResult, stderr: &[u8
 /// The runner. Returns the exit status to exit with: the command's status, 124 for a command stopped at its time limit,
 /// 126 when the sandbox could not be set up, 2 for arguments it cannot read.
 pub fn main(arguments: &[String]) -> i32 {
+    if arguments.len() == 2 && arguments[0] == landlock_run::CHILD_FLAG {
+        return landlock_run::run_child(&arguments[1]);
+    }
     let parsed = match parse_arguments(arguments) {
         Ok(parsed) => parsed,
         Err(why) => {

@@ -23,6 +23,7 @@ pub mod landlock;
 pub mod landlock_run;
 pub mod observe;
 pub mod paths;
+pub mod process_limit;
 pub mod profile;
 pub mod seccomp;
 
@@ -61,6 +62,8 @@ pub struct SandboxResult {
     pub timed_out: bool,
     /// Which backend ran it, `bwrap` or `landlock`.
     pub backend: String,
+    /// How the process limit was held, `cgroup`, `systemd-scope` or `rlimit` (`process_limit.rs`).
+    pub limit_method: String,
 }
 
 /// The control paths of a workspace as found: the existing ones to hold read only (`binds`) and the directories that
