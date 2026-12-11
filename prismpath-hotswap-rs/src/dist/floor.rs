@@ -13,15 +13,13 @@
 //! narrow        AF9, AF10: whether a floor table is narrow, `dist:floor-broad` when it is not
 //! evaluate      the embedded evaluator (`ppt_eval.h`), the first edge of a node whose program holds
 //! ask           what one table answers one request, and with `floor` the floor's narrow reading of it
-//! Book          AF8: the durable rate counts of floor overrides, per floor rule
 //! ```
 //!
 //! A request is the register file the table indexes, a 4 byte node prefix then a type and a value per register,
 //! each a little endian `i32`, and the age in seconds of the value of each independent register (AF10). The floor
 //! reads nothing more (AF6).
 
-use super::{load, Canon2Tag, LayoutFormat, RatesFormat, Refused, BAD_FORMAT, FLOOR_BROAD, TARGET_MISMATCH};
-use crate::host::{atomic_write_private_bytes, HostError};
+use super::{load, Canon2Tag, LayoutFormat, Refused, BAD_FORMAT, FLOOR_BROAD, TARGET_MISMATCH};
 use prismpath_rs::canon2::codec;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -503,56 +501,6 @@ pub fn ask(image: &[u8], request: &Request, floor: bool, built: Option<&[u8]>) -
     Answer { outcome: Some(ALLOW), cause: None, rule: Some(format!("policy.ppt:{edge}")), unable_reason: None }
 }
 
-// ------------------------------------------------------------------ AF8: the rate counts
-
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RatesDoc {
-    encoding: Canon2Tag,
-    format: RatesFormat,
-    rules: BTreeMap<String, (i64, i64)>,
-}
-
-/// AF8: the rate counts of one PEP, kept beside its install record in both copies (IS10). `rules` maps a floor rule
-/// to (window start, overrides counted in it). Every change is written before the PEP acts on it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Book {
-    paths: [String; 2],
-    pub rules: BTreeMap<String, (i64, i64)>,
-}
-
-impl Book {
-    /// The book from the first copy that reads, or an empty one.
-    pub fn load(paths: [String; 2]) -> Book {
-        let rules = paths.iter().find_map(|path| std::fs::read(path).ok().and_then(|raw| load::<RatesDoc>(&raw, "rate counts").ok()));
-        Book { rules: rules.map(|doc| doc.rules).unwrap_or_default(), paths }
-    }
-
-    fn save(&self) -> Result<(), HostError> {
-        let doc = RatesDoc { encoding: Canon2Tag, format: RatesFormat, rules: self.rules.clone() };
-        let raw = codec::to_bytes(&doc).map_err(|error| HostError::Canonical(format!("rate counts: {error}")))?;
-        for path in &self.paths {
-            atomic_write_private_bytes(path, &raw)?;
-        }
-        Ok(())
-    }
-
-    /// AF8: count one override of `rule` under `rate`, durably, and answer (window start, count after it), or None
-    /// when the rate is spent and nothing was counted. A fixed window of the PEP's own time starts once `window`
-    /// seconds passed since the start. A time before the start, a clock set back, keeps the window and its count.
-    pub fn spend(&mut self, rule: &str, rate: super::install::Rate, now: i64) -> Result<Option<(i64, i64)>, HostError> {
-        let (start, count) = self.rules.get(rule).copied().unwrap_or((0, 0));
-        let (start, count) = if count == 0 || now >= start + rate.window { (now, 0) } else { (start, count) };
-        if count >= rate.allows {
-            return Ok(None);
-        }
-        self.rules.insert(rule.to_string(), (start, count + 1));
-        self.save()?;
-        Ok(Some((start, count + 1)))
-    }
-}
-
 /// Validate the signed `purpose` map on an action floor statement.
 pub fn parse_purpose_meta(value: prismpath_rs::canon2::Doc) -> Result<BTreeMap<String, String>, prismpath_rs::canon2::codec::Error> {
     let map = prismpath_rs::canon2::codec::from_doc::<BTreeMap<String, String>>(value)?;
@@ -560,23 +508,4 @@ pub fn parse_purpose_meta(value: prismpath_rs::canon2::Doc) -> Result<BTreeMap<S
         return Err(serde::de::Error::custom("a floor purpose map names non-empty rules with safe or recover"));
     }
     Ok(map)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_clock_set_back_keeps_the_rate_window_and_its_count() {
-        // AF8, T1: a time before the window's start, a clock set back, grants no fresh allowance
-        let dir = std::env::temp_dir().join(format!("pp-book-{}", std::process::id()));
-        let paths = [dir.join("a/rates.json").display().to_string(), dir.join("b/rates.json").display().to_string()];
-        let mut book = Book::load(paths);
-        let rate = super::super::install::Rate { allows: 1, window: 60 };
-        let now = 1_800_003_600;
-        assert_eq!(book.spend("r", rate, now).unwrap(), Some((now, 1)));
-        assert_eq!(book.spend("r", rate, now - 100).unwrap(), None, "the window and its count stay");
-        assert_eq!(book.spend("r", rate, now + 60).unwrap(), Some((now + 60, 1)), "the next window allows again");
-        let _ = std::fs::remove_dir_all(dir);
-    }
 }

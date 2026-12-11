@@ -2942,7 +2942,7 @@ impl<A: Adapter> Pep<A> {
         let overrides = !would.as_ref().is_some_and(|(answer, _)| answer.allows());
         let mut counted = None;
         if let (true, Some(rate)) = (overrides, floor.rate()) {
-            let mut book = floors::Book::load(self.installed.paths("rates.json"));
+            let mut book = super::rate_book::Book::load(self.installed.paths("rates.json"));
             match book.spend(&rule, rate, self.time()) {
                 Ok(Some(spent)) => counted = Some(spent),
                 Ok(None) => {

@@ -1944,17 +1944,17 @@ impl Installed {
     /// left behind, so a set whose apply did not take is never reported at the resend of the set held before it.
     pub fn save_owed(&mut self, record: Record, owed: Option<(SetKind, &'static str)>) -> Result<(), HostError> {
         let mut owing = self.owed.clone();
-        if let Some((kind, event)) = owed {
-            owing.insert(kind, event);
-        }
-        self.save_with(record, owing)
+        owing.extend(owed);
+        let floor_held = matches!(owed, Some((SetKind::Floor, _))) && record.sets[SetKind::Floor as usize].is_some();
+        self.save_with(record, owing)?;
+        super::rate_book::Book::begin_if(floor_held, self.paths("rates.json"))
     }
 
     /// IS16: `save_owed` for a bound pair, one write of the record naming both owed events.
     pub fn save_owed_pair(&mut self, record: Record, owed: [(SetKind, &'static str); 2]) -> Result<(), HostError> {
         let mut owing = self.owed.clone();
         owing.extend(owed);
-        self.save_with(record, owing)
+        self.save_with(record, owing).and_then(|()| super::rate_book::Book::begin(self.paths("rates.json"))) // a pair holds a floor
     }
 
     /// SI4, SI8: save a provisioned record, dropping any owed event whose set was dropped by the provisioning.

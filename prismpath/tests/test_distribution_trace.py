@@ -96,8 +96,9 @@ def test_the_spec_has_289_numbered_cases_each_naming_rules_and_implementations()
     # the owner's decision that the fallback policy and the action floor need the ceiling too (IS3), and 353 a start back
     # in the record's own domain after a start in another (CL4), and 360 to 363, 366 and 367 the contract statements
     # test_roots and no_rebinding keep (AF1); 354 to 359 are the negative certificates' and 364, 365, 368 and 369 the
-    # statements not built yet, and 371 to 376 the authority threshold (S4, O5)
-    assert sorted(SPEC) == [*range(1, 144), *range(161, 354), *range(360, 364), 366, 367, *range(370, 377)]
+    # statements not built yet, 371 to 376 the authority threshold (S4, O5) and 377 the rate book a floor keeps, lost and
+    # in either runtime's shape (SI11, AF8)
+    assert sorted(SPEC) == [*range(1, 144), *range(161, 354), *range(360, 364), 366, 367, *range(370, 378)]
     assert all(case["rules"].strip() and case["runs_on"] for case in SPEC.values())
 
 

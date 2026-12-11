@@ -2314,6 +2314,7 @@ the bound pair the owner decided the same day (IS16).
 | 374 | The same PEP is sent a release signed by A and a key it does not hold, and one signed by A, B and a key it does not hold | `dist:below-threshold`, accepted | S3, S4, S5 | P R C |
 | 375 | The same PEP is sent a release signed by A and B with a bad signature by C, and one signed by A with a bad signature by C | accepted, `dist:below-threshold` | S3, S4, S5 | P R C |
 | 376 | The same PEP is sent a rotation that adds D and sets the threshold to 3, signed by A, B and D, one signed by A and D, one signed by A and B alone, one that sets 4 and is signed by A, B and D, one that sets 5, then a release signed by two keys and one by three under the store the first one leaves | accepted, `dist:below-threshold`, `dist:rotation-invalid`, `dist:rotation-invalid`, `dist:bad-format`, `dist:below-threshold`, accepted | O2, O5, S4 | P R C |
+| 377 | A `host` and a `mesh` PEP whose action floor has a rate of one override in a window spend it, then both copies of the rate counts are removed and then damaged, and the call after each is asked. A rate book written by the Python PEP, with its `answers` and `open` members, is read by the Rust PEP, and the book the Rust PEP wrote is read by the Python PEP | the release decides the call after each loss, never the floor again. Each runtime reads the other's book to the same counts and finds the same rate spent | SI11, AF8 | P R |
 
 Cases 371 to 376 are the authority threshold (S4, O5). The C core holds the threshold in its trust store and counts
 it as the others do. Its anchor reader takes a `threshold` of 1 to the number of keys and at most 4, its rotation reader
@@ -3355,7 +3356,8 @@ Evidence layer and are held as any run's receipts are. These rules apply.
 3. A line left half written by a cut is cut off before the next line is written, so no receipt is joined to a
    fragment.
 4. A floor whose rate counts no copy of which reads starts every window spent (AF8), as the C core does. A removed
-   rates file gives back no allow.
+   rates file gives back no allow. A `host`, `mesh` and `agent` PEP keep one rate book under one format name, and
+   a PEP writes the first book when its action floor is applied, so a book no copy of which reads later was lost.
 5. A floor replaced in the middle of a session is answered under the new floor in a run of its own, named by the new
    floor's policy hash, so the floor answers in every state (AF1) and the file never records an allow that was not
    in force.
