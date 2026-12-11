@@ -43,7 +43,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from prismpath import trail
 from prismpath.extras import MissingExtra
-from prismpath.ledgers import audit_log, core_evidence, root_statement
+from prismpath.ledgers import audit_log, core_evidence, root_statement, witness_reader
 
 from . import causes_view, feed, secret_material
 from .config import SETTINGS
@@ -548,12 +548,14 @@ def run_report(run_dir: Any, pins: Optional[Dict[str, Any]] = None, sample: Opti
     intent or population run, which share its layout): keys, root statement, Merkle root, image signatures,
     every receipt's binding, and a replay of `sample` receipts through the reference kernel, never more than
     `SETTINGS.evidence_sample` (`MC_EVIDENCE_SAMPLE`). `pins` names the reader's own copies of the public
-    keys, {"authority": path, "instance": path}, under the roots; with both the root statement is `signed`,
-    otherwise `signed-unpinned`. A run that does not verify is a report with `ok` false, status `invalid`
+    keys, {"authority": path, "instance": path, "witness": path}, under the roots; with both of the first two the
+    root statement is `signed`, otherwise `signed-unpinned`. A pinned witness key makes the run answer to the
+    witness as `prismpath evidence verify --pin-witness` does (`witness_reader`), and a run it does not let verify
+    is invalid with the same cause. A run that does not verify is a report with `ok` false, status `invalid`
     and the verifier's `problem`, not a refusal."""
     pins = pins or {}
-    if not isinstance(pins, dict) or set(pins) - {"authority", "instance"}:
-        raise EvidenceRefused("bad-request", "pins names an authority and an instance public key file")
+    if not isinstance(pins, dict) or set(pins) - {"authority", "instance", "witness"}:
+        raise EvidenceRefused("bad-request", "pins names an authority, an instance and a witness public key file")
     pin_paths = {role: _pin_file(path, roots, f"the pinned {role} key") for role, path in pins.items() if path}
     cap = max(1, int(SETTINGS.evidence_sample))
     replay = cap if sample is None else min(_positive(sample, "sample"), cap)
@@ -565,12 +567,16 @@ def run_report(run_dir: Any, pins: Optional[Dict[str, Any]] = None, sample: Opti
     before = _run_files(real, roots)
     command = (f"prismpath evidence verify {_quote(real)} --sample all"
                f" --pin-authority {_quote(pin_paths.get('authority', '<authority.pub>'))}"
-               f" --pin-instance {_quote(pin_paths.get('instance', '<instance.pub>'))}")
+               f" --pin-instance {_quote(pin_paths.get('instance', '<instance.pub>'))}"
+               + (f" --pin-witness {_quote(pin_paths['witness'])}" if "witness" in pin_paths else ""))
     base = {"run": real, "evidence_root": root, "verdict_of": VERDICT_OF, "sample_cap": cap, "command": command}
     try:
         summary = core_evidence.verify(Path(real), sample=replay, seed=seed,
                                        pin_authority=pin_paths.get("authority"), pin_instance=pin_paths.get("instance"))
-    except core_evidence.Bad as refused:
+        witness_pin = read_bounded(pin_paths["witness"], KEY_BYTES + 1, "the pinned witness key") \
+            if "witness" in pin_paths else None
+        standing = witness_reader.require_witness_of_core_run(Path(real), None, witness_pin)["status"]
+    except (core_evidence.Bad, witness_reader.WitnessRefusal) as refused:
         result = {**base, "ok": False, "status": root_statement.INVALID, "problem": str(refused)}
     except MissingExtra as missing:
         result = {**base, "ok": False, "status": "unavailable", "problem": str(missing)}
@@ -578,7 +584,8 @@ def run_report(run_dir: Any, pins: Optional[Dict[str, Any]] = None, sample: Opti
         result = {**base, "ok": False, "status": root_statement.INVALID,
                   "problem": "a file of the run is not UTF-8 where the verifier reads text"}
     else:
-        result = {**summary, **base, "ok": True, "status": summary["root_statement"]}
+        result = {**summary, **base, "ok": True, "status": summary["root_statement"],
+                  **({"witness": standing} if witness_pin is not None else {})}
     if _run_files(real, roots) != before:
         raise EvidenceRefused("changed-while-read", "the run changed while it was verified; verify it again")
     return result

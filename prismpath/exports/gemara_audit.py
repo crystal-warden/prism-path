@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-from prismpath.exports import gemara
+from prismpath.exports import gemara, gemara_ask_witness
 from prismpath.exports.gemara import DecisionRecord
 from prismpath.kernel import canon2
 from prismpath.ledgers import core_evidence, journal_reader, root_statement, run_store, witness
@@ -114,7 +114,7 @@ def _slug(raw: str) -> str:
 
 def check_run(run_dir: Union[str, Path], keys: Union[str, Path]) -> Dict[str, Any]:
     """What `gemara.verify_run` returns for the run. Its `witness` is the run's standing as `agent verify` reads it
-    (`gemara_witness`), `witnessed` or `not pinned`, since a run the witness does not let verify raises. `key_ids` adds
+    (`witness_reader`), `witnessed` or `not pinned`, since a run the witness does not let verify raises. `key_ids` adds
     the ids of the keys the run verified under, which `run.json` names and the check held equal to the pinned keys,
     and of the pinned witness key when the run is witnessed."""
     checked = dict(gemara.verify_run(run_dir, keys))
@@ -181,8 +181,9 @@ def _summary(records: Sequence[DecisionRecord], groups: Mapping[str, List[int]],
         + further_actions_sentence(further)
         + " A rule whose every call was answered with a refusal or held is a Strength, a tolerated call or an allowed "
         "one is an Observation, and a call with no recorded outcome is a Finding. "
-        + " ".join((HOOK_DENY_LIMIT, keys_sentence(checked.get("key_ids", {})), CLAIM_NOT_AUDIT, RETENTION_NOT_STATED,
-                    COMPLETENESS_WITNESSED if witnessed else COMPLETENESS_UNWITNESSED))
+        + " ".join(filter(None, (HOOK_DENY_LIMIT, keys_sentence(checked.get("key_ids", {})), CLAIM_NOT_AUDIT,
+                                 RETENTION_NOT_STATED, COMPLETENESS_WITNESSED if witnessed else COMPLETENESS_UNWITNESSED,
+                                 gemara_ask_witness.sentence(checked.get("asked")))))
     )
 
 
@@ -388,9 +389,11 @@ def audit_or_reason(
     unverified: bool,
     run_records: Sequence[DecisionRecord],
     bundle: Optional[Mapping[str, Any]],
+    asked: Optional[Mapping[str, Any]] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """(the AuditLog, None), or (None, why it was not made), for `dist export`. The people are read from the file
-    beside the manifest, the same file the Policy reads."""
+    beside the manifest, the same file the Policy reads. `asked` is the witness's answer when the export asked it
+    (`gemara_ask_witness`), which the summary then says."""
     if unverified:
         return None, NO_UNVERIFIED_AUDIT
     if not run or bundle is None:
@@ -400,6 +403,6 @@ def audit_or_reason(
                       else "no --keys were named, so the run cannot be verified")
     try:
         people = gemara.read_people(gemara.people_path_for(manifest))
-        return export_audit(run, run_records, bundle, check_run(run, keys), people), None
+        return export_audit(run, run_records, bundle, {**check_run(run, keys), "asked": asked}, people), None
     except gemara.GemaraExportError as error:
         return None, str(error)

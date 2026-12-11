@@ -74,6 +74,7 @@ class RawReq(_LogBody):
 class RunPins(_Body):
     authority: Optional[str] = Field(None, description="The authority public key file under the roots.")
     instance: Optional[str] = Field(None, description="The instance public key file under the roots.")
+    witness: Optional[str] = Field(None, description="The outside witness public key file under the roots.")
 
 
 class RunReq(_Body):
@@ -192,7 +193,8 @@ def raw(req: RawReq):
 @router.post("/run")
 def run(req: RunReq):
     """An evidence run verified by `core_evidence.verify`; a run that does not verify is status `invalid`."""
-    pins = {role: path for role, path in (("authority", req.pins.authority), ("instance", req.pins.instance)) if path}
+    pins = {role: path for role, path in (
+        ("authority", req.pins.authority), ("instance", req.pins.instance), ("witness", req.pins.witness)) if path}
     return _read(lambda: evidence.run_report(req.path, pins=pins, sample=req.sample, seed=req.seed))
 
 
