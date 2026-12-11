@@ -204,7 +204,12 @@ pub fn build_home(agent_dir: &Path, label: &str, starter: &str) {
     }
     let image = starter_image(starter);
     std::fs::write(agent_dir.join("policy.core.json"), &image).unwrap();
-    let digest = Hex64::of(&image);
+    attest(agent_dir, &image, "authority");
+}
+
+/// The home's attestation of `image`, signed with the key of `role`. A home attests with its authority key.
+pub fn attest(agent_dir: &Path, image: &[u8], role: &str) {
+    let digest = Hex64::of(image);
     let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
     let doc = EnvelopeDoc {
         artifact: ArtifactKind::PolicyCore,
@@ -223,7 +228,7 @@ pub fn build_home(agent_dir: &Path, label: &str, starter: &str) {
         targets: [TargetKind::Agent].into_iter().collect(),
         widens: false,
     };
-    let authority = FileKey::load(agent_dir.join("authority.key")).unwrap();
-    let sealed = env::seal(&env::build(doc, &image).unwrap(), &[authority.signing_key().clone()]).unwrap();
+    let signer = FileKey::load(agent_dir.join(format!("{role}.key"))).unwrap();
+    let sealed = env::seal(&env::build(doc, image).unwrap(), &[signer.signing_key().clone()]).unwrap();
     std::fs::write(agent_dir.join("policy.attestation.json"), sealed).unwrap();
 }

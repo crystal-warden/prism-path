@@ -86,19 +86,33 @@ fn a_hook_that_cannot_decide_denies_and_counts_the_error() {
 }
 
 #[test]
-fn a_home_that_does_not_verify_denies_every_call() {
+fn a_home_whose_policy_is_attested_by_another_key_denies_every_call() {
+    let corpus = corpus();
+    let arena = Arena::new(&corpus);
+    let one = case(&corpus, "generated-000");
+    let agent_dir = arena.agent_dir("default");
+    let image = std::fs::read(agent_dir.join("policy.core.json")).unwrap();
+    support::attest(&agent_dir, &image, "instance"); // a valid envelope, signed by a key that is not the authority
+    let (stdout, _) = run_program(&arena, "default", &arena.stdin_bytes(&one["stdin"], "default"), None);
+    let answer: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
+    let reason = answer["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
+    assert!(reason.contains("cause 126 agent:hook-error") && reason.contains("sig:invalid"), "{stdout}");
+    let session = one["stdin"]["json"]["session_id"].as_str().unwrap();
+    assert!(!agent_dir.join("runs").join(session).exists(), "nothing is decided, so no run is made");
+}
+
+#[test]
+fn a_home_whose_attestation_was_changed_denies_every_call() {
     let corpus = corpus();
     let arena = Arena::new(&corpus);
     let one = case(&corpus, "generated-000");
     let attestation = arena.agent_dir("default").join("policy.attestation.json");
     let mut sealed = std::fs::read(&attestation).unwrap();
     let last = sealed.len() - 1;
-    sealed[last] ^= 1; // the envelope's last byte is inside the signed document, so the signature no longer covers it
+    sealed[last] ^= 1;
     std::fs::write(&attestation, sealed).unwrap();
     let (stdout, _) = run_program(&arena, "default", &arena.stdin_bytes(&one["stdin"], "default"), None);
     let answer: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
-    assert!(answer["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().contains("cause 126 agent:hook-error"), "{stdout}");
-    let session = one["stdin"]["json"]["session_id"].as_str().unwrap();
-    assert!(!arena.agent_dir("default").join("runs").join(session).exists(), "nothing is decided, so no run is made");
 }

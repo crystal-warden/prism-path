@@ -39,6 +39,16 @@ needs Landlock for its Landlock legs (`PRISMPATH_REQUIRE_LANDLOCK=1` makes a mis
 bubblewrap legs where the host forbids user namespaces. The control path lists, the zone hold and the profile compiler
 are not here, so a caller passes the control paths it found.
 
+## The agent hook
+
+`prismpath_hotswap_rs::agent` is the Claude Code hook in Rust, and `prismpath-agent-hook` (`src/bin`) is the program Claude Code runs. It
+reads one hook input from standard input and answers with one JSON line, as `prismpath agent hook` does. Given the same
+input, workspace and agent home it gives the same standard output, exit code, journal lines and outcome lines, which
+`tests/test_hook_io.rs` holds to `hook_io.json` under all four starter policies. A run it writes verifies in Python
+(`tests/test_hook_io_cross_language.rs`). It reads the home's keys, recorded policy and sealed attestation itself and
+denies anything it does not read: a stream follower's home, a policy manifest, a zone file, and on Linux a shell command
+that would need the per call sandbox, which the Python hook builds. Each of those is a row of the root `DIVERGENCES.md`.
+
 ## Verifying receipts the Python engine produced
 
 Release 0.1.2 signs: a deployment's instance key signs a chained root statement over each audit log,
