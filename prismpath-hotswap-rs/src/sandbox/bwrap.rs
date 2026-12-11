@@ -5,6 +5,7 @@
 //! The words must equal Python's for the same inputs, and `tests/fixtures/sandbox.json` holds them to it.
 
 use super::paths::{realpath, relpath, text};
+use super::process_limit::{self, ProcessLimit};
 use super::profile::Profile;
 use super::{ControlPaths, SandboxError, SandboxResult};
 use std::io::{Read, Write};
@@ -258,10 +259,19 @@ pub fn with_relay(command: &[String], model_port: u16) -> Vec<String> {
 /// that cannot start is `Unavailable`. `controls` are the workspace's control paths as the caller found them.
 #[allow(clippy::too_many_arguments)]
 pub fn run_sandboxed(command: &[String], workspace: &Path, profile: &Profile, stdin: &[u8], mount: &str, cwd: &str, proxy_socket: &str, controls: &ControlPaths) -> Result<SandboxResult, SandboxError> {
+    run_sandboxed_by(command, workspace, profile, stdin, mount, cwd, proxy_socket, controls, &process_limit::METHODS)
+}
+
+/// `run_sandboxed` with the ways to hold the process limit that may be tried, in order (the tests narrow it to show each way
+/// on its own).
+#[allow(clippy::too_many_arguments)]
+pub fn run_sandboxed_by(command: &[String], workspace: &Path, profile: &Profile, stdin: &[u8], mount: &str, cwd: &str, proxy_socket: &str, controls: &ControlPaths, limit_methods: &[&str]) -> Result<SandboxResult, SandboxError> {
     if command.is_empty() {
         return Err(SandboxError::BadValue("an empty command".to_string()));
     }
-    let inner = if profile.net != "none" { limited(&with_relay(command, 0), profile.max_processes) } else { limited(command, profile.max_processes) };
+    let limit = process_limit::acquire(u64::from(profile.max_processes), process_limit::BWRAP_WRAPPER_TASKS, limit_methods, None)?;
+    let relayed = if profile.net != "none" { with_relay(command, 0) } else { command.to_vec() };
+    let inner = if limit.uses_rlimit() { limited(&relayed, profile.max_processes) } else { relayed };
     let mounts = Mounts {
         mount: mount.to_string(),
         control_binds: controls.binds.iter().map(|path| utf8(path)).collect::<Result<_, _>>()?,
@@ -269,13 +279,14 @@ pub fn run_sandboxed(command: &[String], workspace: &Path, profile: &Profile, st
         ..Mounts::default()
     };
     let argv = bwrap_argv(workspace, profile, &inner, &mounts, cwd, proxy_socket, &[], HostFacts::probe())?;
-    run_line(&argv, profile.timeout_s, stdin)
+    run_line(&argv, profile.timeout_s, stdin, &limit)
 }
 
 /// Run a built bwrap line. `--info-fd` makes bwrap write a line once its sandbox exists, so a start failure (no user
 /// namespaces, a bad mount) is told apart from the command failing. bwrap itself runs with an empty environment so
-/// nothing the caller holds appears in `/proc/1/environ` inside.
-pub fn run_line(argv: &[String], timeout_s: u64, stdin: &[u8]) -> Result<SandboxResult, SandboxError> {
+/// nothing the caller holds appears in `/proc/1/environ` inside. `limit` is how the process limit is held, which puts its
+/// own words before bwrap's (a cgroup join or a systemd scope) and says which method held it in the result.
+pub fn run_line(argv: &[String], timeout_s: u64, stdin: &[u8], limit: &ProcessLimit) -> Result<SandboxResult, SandboxError> {
     let unavailable = |why: String| SandboxError::Unavailable(why);
     if !available() {
         return Err(unavailable(format!("{BWRAP} is missing or not executable, so the command was not run")));
@@ -288,8 +299,10 @@ pub fn run_line(argv: &[String], timeout_s: u64, stdin: &[u8]) -> Result<Sandbox
     // SAFETY: both descriptors are new and owned here.
     let (read_end, write_end) = unsafe { (OwnedFd::from_raw_fd(descriptors[0]), OwnedFd::from_raw_fd(descriptors[1])) };
     let write_number = write_end.as_raw_fd();
-    let mut command = Command::new(&argv[0]);
-    command.arg("--info-fd").arg(write_number.to_string()).args(&argv[1..]).env_clear();
+    let mut line = limit.prefix(true, true);
+    line.push(argv[0].clone());
+    let mut command = Command::new(&line[0]);
+    command.args(&line[1..]).arg("--info-fd").arg(write_number.to_string()).args(&argv[1..]).env_clear().envs(limit.environment(&[]));
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // The write end must survive the exec so bwrap can write to it, which is the one descriptor to keep.
     // SAFETY: only an fcntl system call runs in the child.
@@ -365,7 +378,7 @@ pub fn run_line(argv: &[String], timeout_s: u64, stdin: &[u8]) -> Result<Sandbox
         let done = status.map_err(|error| unavailable(format!("{BWRAP} could not be waited for: {error}")))?;
         done.code().unwrap_or_else(|| -done.signal().unwrap_or(0))
     };
-    Ok(SandboxResult { returncode, stdout, stderr, timed_out, backend: "bwrap".to_string() })
+    Ok(SandboxResult { returncode, stdout, stderr, timed_out, backend: "bwrap".to_string(), limit_method: limit.method.to_string() })
 }
 
 /// True when bwrap is there to be run (it may still fail to start, which is `Unavailable` at run).

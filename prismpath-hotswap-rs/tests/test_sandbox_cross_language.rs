@@ -19,6 +19,8 @@ mod common;
 mod behaviour;
 #[path = "sandbox/corpus.rs"]
 mod corpus;
+#[path = "sandbox/process_limit.rs"]
+mod process_limit;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -26,12 +28,15 @@ type Case = (&'static str, fn());
 
 fn main() {
     let arguments: Vec<String> = std::env::args().collect();
+    // a systemd scope starts a copy of this program to confine the command, and the copy must run as the runner
+    prismpath_hotswap_rs::sandbox::landlock_run::set_child_prefix(vec!["--sandbox-runner".to_string()]);
     if arguments.get(1).map(String::as_str) == Some("--sandbox-runner") {
         std::process::exit(prismpath_hotswap_rs::sandbox::exec::main(&arguments[2..]));
     }
     let filters: Vec<&String> = arguments.iter().skip(1).filter(|argument| !argument.starts_with("--")).collect();
     let mut cases: Vec<Case> = corpus::cases();
     cases.extend(behaviour::cases());
+    cases.extend(process_limit::cases());
     let mut failed = Vec::new();
     let mut ran = 0;
     for (name, body) in cases {

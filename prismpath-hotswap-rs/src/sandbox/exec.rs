@@ -117,6 +117,9 @@ fn setup_failed(why: &dyn std::fmt::Display) -> i32 {
 /// The runner. Returns the exit status to exit with: the command's status, 124 for a command stopped at its time limit,
 /// 126 when the sandbox could not be set up, 2 for arguments it cannot read.
 pub fn main(arguments: &[String]) -> i32 {
+    if arguments.len() == 2 && arguments[0] == landlock_run::CHILD_FLAG {
+        return landlock_run::run_child(&arguments[1]);
+    }
     let parsed = match parse_arguments(arguments) {
         Ok(parsed) => parsed,
         Err(why) => {
