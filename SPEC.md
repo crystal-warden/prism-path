@@ -1207,10 +1207,15 @@ belongs outside the workspace, in the gateway's secret broker
 (`prismpath/gateway`), which attaches it to allowed requests so the agent never sees its value.
 
 **The gateway's route.** The gateway decides every request that reaches it. That it is the only route to its service
-is a deployment assumption, which the operator arranges and nothing in PrismPath checks. A client that can reach the
-service directly meets no gateway. A service bound to loopback is not enough on its own, since a worker on the same
-host reaches loopback too. A check that the service answers only the gateway, for example a unix socket upstream that
-only the gateway's user can open, is future work, since the gateway takes an `http://HOST:PORT` upstream only.
+is a deployment assumption for an `http://` or `https://` upstream, which the operator arranges and nothing in PrismPath
+checks. A client that can reach the service directly meets no gateway. A service bound to loopback is not enough on its
+own, since a worker on the same host reaches loopback too. A `unix:/path` upstream lets PrismPath check part of it. At
+startup and before every request it forwards, the gateway checks that the socket is a socket and not a link, that its
+own user owns it, that neither it nor any directory above it can be written by a group or others, and that the socket
+gives no group or other access or its directory gives no group or other search. A request that fails a check is refused
+with the gateway's refusal cause and a gateway that fails at startup does not start. The check does not see a service
+that also listens somewhere else, a process that runs as the gateway's own user, or a swap between the check and the
+connection. A TCP upstream stays the operator's assumption.
 
 **The gateway's agent field and attached secrets.** A gateway policy may read `agent`, the name of the enrolled agent
 whose own ECDSA P-256 key signed the request in `X-PrismPath-Agent-Signature` over its method, target, body digest, a

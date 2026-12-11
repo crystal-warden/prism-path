@@ -404,6 +404,7 @@ prismpath/gateway/proxy.py
 prismpath/reading/http_request.py
 prismpath/gateway/secret_store.py
 prismpath/gateway/target.py
+prismpath/gateway/upstream_socket.py
 prismpath/hotswap/__init__.py
 prismpath/hotswap/crypto_agility.py
 prismpath/hotswap/crypto_host.py
@@ -966,6 +967,7 @@ prismpath/tests/test_gates_infra_error.py
 prismpath/tests/test_gateway.py
 prismpath/tests/test_gateway_agents.py
 prismpath/tests/test_gateway_any_worker.py
+prismpath/tests/test_gateway_unix_upstream.py
 prismpath/tests/test_gateway_broker.py
 prismpath/tests/test_gateway_grants.py
 prismpath/tests/test_gateway_target.py
