@@ -174,7 +174,7 @@ surface, tooling, GRC. A term with no `Also called (deprecated)` line has no los
 
 **corpus**: the frozen set of vectors an implementation is judged by. Always qualified when more than one is in scope: the conformance corpus, the decisions corpus, the safety corpus, the comparison corpus, the pcap corpus. Layer: kernel evaluation. Not to be confused with: a single vector, a fixture table.
 
-**cosignature**: one root witness's signature over a root statement it checked, one canon/2 line of format `prismpath-root-witness/1` in a file of its own beside the statements file (`prismpath/ledgers/witness.py`). It proves that the holder of the witness key saw a statement with that hash, signed by that instance key, and that the statement extended every earlier one it cosigned for that signer and log. It does not prove the receipts are complete. Layer: evidence and receipts. Not to be confused with: the instance key's own signature on the root statement, a threshold of authority signatures on an envelope.
+**cosignature**: one root witness's signature over a root statement it checked, one canon/2 line of format `prismpath-root-witness/1` in a file of its own beside the statements file (`prismpath/ledgers/witness.py`). It proves that the holder of the witness key saw a statement with that hash, signed by that instance key, and that the statement extended every earlier one it cosigned for that signer and log. It does not prove the receipts are complete, which for shell commands the second observer checks in part. Layer: evidence and receipts. Not to be confused with: the instance key's own signature on the root statement, a threshold of authority signatures on an envelope.
 
 **crosswalk**: a table mapping the controls of one framework onto another so one assessment reaches several frameworks. Layer: GRC.
 
@@ -425,6 +425,8 @@ The fields of the governed agent's reading, each as its producer declares it (pr
 **rules source**: the readable Markdown form of a core policy image, a `.rules.md` file (SPEC.md section 9). `prismpath policy compile` turns it into the image's canonical bytes and `prismpath policy render` writes it back. The flow parser refuses one. Layer: flow authoring. Not to be confused with: a flow, whose nodes and edges the engine walks; the image, which is what is signed and decided.
 
 **run**: one traversal of a flow from its start node to a terminal, a refusal, a suspension or the step bound. Layer: kernel evaluation.
+
+**second observer**: the per call sandbox's runner, which reports each shell command it ran from a process apart from the hook, with the tool use id it was given, the digest of the command and its place among the run's reports. `prismpath agent verify` holds those reports against the journal and fails a run with cause 179 `agent:unreceipted-run` when the runner reported a command that no receipt allowed (`prismpath/ledgers/run_observer.py`). It shows a command the runner ran without a receipt. It does not show a command run outside the runner, and a run with no runner report is not checked and says so. Layer: evidence and receipts. Not to be confused with: a witness, which checks that a log was not cut or rewritten after a root it saw.
 
 **seal**: to close an epoch and commit its blocks to a Merkle root. Layer: wire and transport. Not to be confused with: anchor (which timestamps a root), receipt sealing in kernel (which should be named `emit_receipt`).
 
