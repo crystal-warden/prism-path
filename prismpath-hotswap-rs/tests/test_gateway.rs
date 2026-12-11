@@ -495,17 +495,24 @@ impl<T: Read + Write> ReadWrite for T {}
 /// What a client of the corpus sends and reads: the bytes, an optional half close, until the server closes.
 fn talk(port: u16, data: &[u8], half_close: bool) -> Vec<u8> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    stream.write_all(data).unwrap();
+    // The gateway may answer and close before it has read all of a request it refuses (an oversize line), so a failed
+    // write or half close is not a failure of the client. What the gateway answered is what is compared.
+    let _ = stream.write_all(data);
     if half_close {
-        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let _ = stream.shutdown(std::net::Shutdown::Write);
     }
-    stream.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+    // The gateway always closes the connection after its answer, so the client waits for that close. The bound only
+    // ends a hang. It is far above any delay a loaded machine adds, because a bound a loaded machine can pass would
+    // cut a late answer short and look like a different answer.
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(120))).unwrap();
     let mut out = Vec::new();
     let mut chunk = [0u8; 65536];
     loop {
         match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
             Ok(count) => out.extend_from_slice(&chunk[..count]),
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => panic!("the gateway did not close the connection within the bound"),
+            Err(_) => break, // a reset after the answer was sent
         }
     }
     out
