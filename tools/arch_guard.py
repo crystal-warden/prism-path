@@ -3,7 +3,7 @@
 # Copyright 2026 Crystal Warden Supply Chain Labs LLC
 """The architecture guard: the Dictionary's enforceable contract, checked, plus the adapter scorecard.
 
-Nine things fail the build, each with the file, the line and what to do. The first four are the original contract.
+Ten things fail the build, each with the file, the line and what to do. The first four are the original contract.
   * a domain noun or an adapter import inside a CORE module (the hexagonal bright line, Signal 1);
   * a declared path that does not exist: a core module, an adapter's code or flow, an orchestration
     module, the console. A checker that skips a missing module is a checker that can be silenced by
@@ -23,6 +23,9 @@ Nine things fail the build, each with the file, the line and what to do. The fir
     through its names and the package's functions, reaches a journal append or another write, or steers an act no
     receipt follows (`decision_flows`, one numbered line per site). Each is one line of tools/arch_baseline.json. A
     line that is not there fails, and so does a line there that is gone (--shrink-baseline deletes, nothing adds);
+  * in a Rust crate whose layers `rust_layers` of the config names, a module that is in no layer, or one that imports
+    a module of a higher layer through a `use crate::`, `crate::`, `super::` or `self::` path, with no baseline, since
+    the crate holds none (tools/arch_rust_layers.py);
   * a target kind name written as a string literal in the generic enforcement point machinery, since every such
     literal is knowledge of one kind that belongs in that kind's row of the kind table (`kind_names`, one numbered
     line per site, tools/arch_kind_names.py), and a model call no guard routes (`model_calls`, tools/arch_model_calls.py);
@@ -46,9 +49,9 @@ import subprocess
 import sys
 
 try:                                              # run as a script (tools/ on the path) or imported as a package
-    import arch_baseline_file, arch_concepts, arch_kind_names, arch_model_calls, arch_rust_words
+    import arch_baseline_file, arch_concepts, arch_kind_names, arch_model_calls, arch_rust_layers, arch_rust_words
 except ImportError:
-    from tools import arch_baseline_file, arch_concepts, arch_kind_names, arch_model_calls, arch_rust_words
+    from tools import arch_baseline_file, arch_concepts, arch_kind_names, arch_model_calls, arch_rust_layers, arch_rust_words
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -1103,6 +1106,7 @@ def run(root, config_path, baseline=None, branch=None):
                        "pct_logic_in_md": round(markdown_loc / total, 3) if total else None})
 
     found, layer_issues = layer_findings(root, config)
+    rust_layer_imports, rust_layer_problems = arch_rust_layers.rust_layer_findings(root, config)
     baseline = read_baseline(os.path.join(root, config.get("baseline", "tools/arch_baseline.json")))
     new_lines, stale_lines = compare_baseline(found, baseline)
     if "frozen_paths" in config:
@@ -1111,7 +1115,7 @@ def run(root, config_path, baseline=None, branch=None):
         frozen, frozen_note = [], "the config names no frozen paths"
     ratchet_failures = sum(len(lines) for lines in new_lines.values()) + sum(len(lines) for lines in stale_lines.values())
 
-    hard_failures = len(violations) + len(missing) + len(deprecated) + len(bare) + len(drift) + len(layer_issues) + ratchet_failures + len(frozen)
+    hard_failures = len(violations) + len(missing) + len(deprecated) + len(bare) + len(drift) + len(layer_issues) + ratchet_failures + len(frozen) + len(rust_layer_imports) + len(rust_layer_problems)
     result = {
         "signal_1_core_purity": {"PASS": not violations, "violations": violations},
         "declared_paths": {"PASS": not missing, "missing": missing,
@@ -1121,6 +1125,9 @@ def run(root, config_path, baseline=None, branch=None):
         "vocabulary_drift": {"PASS": not drift, "problems": drift},
         "layers": {"PASS": not layer_issues, "problems": layer_issues,
                    "fix": "every production file is in exactly one layer of tools/arch_guard.config.json (refactor plan 1.3)"},
+        "rust_layers": {"PASS": not rust_layer_imports and not rust_layer_problems, "imports": rust_layer_imports, "problems": rust_layer_problems,
+                        "fix": "a Rust module imports only its own layer and the layers below it, in the order tools/arch_guard.config.json lists "
+                               "under rust_layers; move the shared piece down to the lowest layer that needs it"},
         "ratchet": {"PASS": ratchet_failures == 0, "counts": {section: len(found[section]) for section in BASELINE_SECTIONS},
                     "baseline_counts": {section: len(baseline[section]) for section in BASELINE_SECTIONS},
                     "new": new_lines, "stale": stale_lines,
@@ -1205,6 +1212,8 @@ def main():
                "bare_word_findings": [f"{finding['file']}:{finding['line']} {finding['identifier']}" for finding in result["bare_words"]["findings"][:12]],
                "vocabulary_drift": result["vocabulary_drift"]["problems"],
                "layer_problems": result["layers"]["problems"][:12],
+               "rust_layer_imports": [f"{finding['file']}:{finding['line']} {finding['layer']} imports {finding['imports']} ({finding['imported_layer']})" for finding in result["rust_layers"]["imports"][:12]],
+               "rust_layer_problems": result["rust_layers"]["problems"][:12],
                "baseline_new": result["ratchet"]["new"], "baseline_stale": result["ratchet"]["stale"],
                "frozen_paths_changed": result["frozen_paths"]["changed"],
                "core_total_loc": result["signal_3_core_churn"]["core_total_loc"],

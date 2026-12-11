@@ -1399,6 +1399,7 @@ tools/arch_baseline_file.py
 tools/arch_concepts.py
 tools/arch_kind_names.py
 tools/arch_model_calls.py
+tools/arch_rust_layers.py
 tools/arch_rust_words.py
 tools/check_boundary.py
 tools/check_compatibility.py
