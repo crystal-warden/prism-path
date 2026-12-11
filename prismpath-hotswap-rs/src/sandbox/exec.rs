@@ -94,6 +94,7 @@ pub struct RunnerArguments {
     pub observe_receipt: Option<String>,
     pub observe_image: Option<String>,
     pub observe_profile: Option<String>,
+    pub observe_tool_use_id: Option<String>,
     pub command: String,
 }
 
@@ -143,6 +144,7 @@ pub fn parse_arguments(arguments: &[String]) -> Result<RunnerArguments, String> 
             "--observe-receipt" => parsed.observe_receipt = Some(value),
             "--observe-image" => parsed.observe_image = Some(value),
             "--observe-profile" => parsed.observe_profile = Some(value),
+            "--observe-tool-use-id" => parsed.observe_tool_use_id = Some(value),
             other => return Err(format!("unrecognized argument {other}")),
         }
         index += 2;
@@ -210,6 +212,9 @@ fn observe_finished(parsed: &RunnerArguments, done: &SandboxResult, stderr: &[u8
             receipt: parsed.observe_receipt.as_deref().ok_or_else(|| missing("--observe-receipt"))?.trim().parse::<i64>().map_err(|why| why.to_string())?,
             image_sha256: parsed.observe_image.clone().ok_or_else(|| missing("--observe-image"))?,
             profile_sha256: parsed.observe_profile.clone().ok_or_else(|| missing("--observe-profile"))?,
+            tool_use_id: parsed.observe_tool_use_id.clone().filter(|id| !id.is_empty()),
+            // the runner computes the digest of the command it runs itself, so the report is its own account of the call
+            command_sha256: crate::sha256_hex(parsed.command.as_bytes()),
         };
         let finished = Finished { returncode: i64::from(done.returncode), stderr, timed_out: done.timed_out, backend: Some(done.backend.as_str()) };
         match (&parsed.observe_socket, &parsed.observe_run) {

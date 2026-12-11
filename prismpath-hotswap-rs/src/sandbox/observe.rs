@@ -18,6 +18,7 @@ use prismpath_rs::reading::pystr::split_whitespace;
 use serde_json::{json, Value};
 
 use crate::run_store::{Run, RunError};
+use crate::run_outcomes::RunnerAccount;
 
 pub const METHOD: &str = "stderr-pattern";
 pub const MAX_SIGNALS: usize = 8;
@@ -119,6 +120,8 @@ pub struct Binding {
     pub receipt: i64,
     pub image_sha256: String,
     pub profile_sha256: String,
+    pub tool_use_id: Option<String>,
+    pub command_sha256: String,
 }
 
 /// What a finished command showed, as the runner reports it.
@@ -138,7 +141,8 @@ pub fn record(run_dir: &Path, binding: &Binding, finished: &Finished) -> Result<
         Some(body) => Some(run.observe(binding.receipt, &binding.image_sha256, &binding.profile_sha256, &body)?),
         None => None,
     };
-    run.outcome_of_runner(binding.receipt, &binding.image_sha256, &binding.profile_sha256, finished.returncode, finished.timed_out)?;
+    let account = RunnerAccount { tool_use_id: binding.tool_use_id.as_deref(), command_sha256: &binding.command_sha256 };
+    run.outcome_of_runner(binding.receipt, &binding.image_sha256, &binding.profile_sha256, finished.returncode, finished.timed_out, Some(account))?;
     Ok(number)
 }
 
@@ -149,7 +153,8 @@ pub fn send(socket_path: &str, binding: &Binding, finished: &Finished) -> Result
     let tail = &finished.stderr[finished.stderr.len().saturating_sub(MAX_STDERR)..];
     let body = json!({"hook_event_name": EVENT, "session_id": binding.session, "receipt": binding.receipt,
         "image_sha256": binding.image_sha256, "profile_sha256": binding.profile_sha256, "returncode": finished.returncode,
-        "timed_out": finished.timed_out, "stderr": String::from_utf8_lossy(tail), "backend": finished.backend.unwrap_or("")});
+        "timed_out": finished.timed_out, "stderr": String::from_utf8_lossy(tail), "backend": finished.backend.unwrap_or(""),
+        "tool_use_id": binding.tool_use_id.as_deref().unwrap_or(""), "command_sha256": binding.command_sha256});
     let timeout = Some(Duration::from_secs(SOCKET_TIMEOUT_SECONDS));
     let mut socket = UnixStream::connect(socket_path).map_err(|failure| failure.to_string())?;
     socket.set_read_timeout(timeout).and_then(|()| socket.set_write_timeout(timeout)).map_err(|failure| failure.to_string())?;
