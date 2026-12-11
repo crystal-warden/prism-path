@@ -56,11 +56,10 @@ fn verdict_json(verdict: &Verdict) -> Value {
     match verdict {
         Verdict::Route { target } => json!({"verdict": "route", "target": target}),
         Verdict::Refuse(refusal) => {
-            let mut out = json!({"verdict": "refuse", "cause": refusal.cause});
-            // the out of domain refusal is the policy's own and carries a sentence in place of a code
-            match &refusal.detail {
-                Some(detail) => out["detail"] = json!(detail),
-                None => out["code"] = json!(refusal.code),
+            let mut out = json!({"verdict": "refuse", "cause": refusal.cause, "code": refusal.code});
+            // the out of domain refusal is the policy's own and carries a sentence beside its code
+            if let Some(detail) = &refusal.detail {
+                out["detail"] = json!(detail);
             }
             if let Some(field) = &refusal.field {
                 out["field"] = json!(field);

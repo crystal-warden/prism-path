@@ -1208,6 +1208,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_reach ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -1411,6 +1412,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -2200,6 +2202,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives path_scope ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -2465,6 +2468,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -2630,6 +2634,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives session_protected_changes ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -2674,6 +2679,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -2873,6 +2879,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives query 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3104,6 +3111,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3178,6 +3186,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives shape True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3367,6 +3376,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3415,6 +3425,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3438,6 +3449,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3507,6 +3519,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3655,6 +3668,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3741,6 +3755,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3897,6 +3912,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives proc_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -3943,6 +3959,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -4647,6 +4664,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -5086,6 +5104,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives method_class 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -5315,6 +5334,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives query 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -5381,6 +5401,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives grant True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -5998,6 +6019,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_reach 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -6043,6 +6065,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -6089,6 +6112,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_reach 'Other', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -6134,6 +6158,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_contract 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -6253,6 +6278,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -6277,6 +6303,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_contract 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -6683,6 +6710,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives content_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -7055,6 +7083,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives tool 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -7319,6 +7348,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -7368,6 +7398,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -7612,6 +7643,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives content_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -7631,6 +7663,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives body_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8017,6 +8050,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives shape 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8094,6 +8128,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8114,6 +8149,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives shape 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8222,6 +8258,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8242,6 +8279,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8480,6 +8518,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8703,6 +8742,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives tool 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8943,6 +8983,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -8967,6 +9008,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -9510,6 +9552,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives session_protected_changes 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -9898,6 +9941,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives content_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -10523,6 +10567,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -10592,6 +10637,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -11269,6 +11315,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives grant 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -11549,6 +11596,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -12201,6 +12249,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -12310,6 +12359,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -12660,6 +12710,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives session_protected_changes 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -13522,6 +13573,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives tool 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -13565,6 +13617,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives tool 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -13802,6 +13855,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -14033,6 +14087,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -14786,6 +14841,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives shape 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -14882,6 +14938,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives shape 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -15039,6 +15096,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -15830,6 +15888,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -16183,6 +16242,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -16226,6 +16286,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -16290,6 +16351,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_reach True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -16447,6 +16509,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives query 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -16669,6 +16732,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives body_class ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -17274,6 +17338,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_contract 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -17423,6 +17488,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives proc_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -18178,6 +18244,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives method_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -18556,6 +18623,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives shape 'Other', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -18595,6 +18663,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -18974,6 +19043,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives git_op ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -19456,6 +19526,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives query 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -19496,6 +19567,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives grant True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -19537,6 +19609,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives query True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -19940,6 +20013,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -20417,6 +20491,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives body_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -20439,6 +20514,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives grant 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -21220,6 +21296,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -22629,6 +22706,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -22674,6 +22752,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -22696,6 +22775,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -22945,6 +23025,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives net_dest 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -23572,6 +23653,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -23595,6 +23677,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives git_op 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -23897,6 +23980,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_hold ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -24587,6 +24671,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives body_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -25060,6 +25145,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -25688,6 +25774,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives query 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -25782,6 +25869,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives content_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -26202,6 +26290,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives proc_class ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -26251,6 +26340,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_reach ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -27622,6 +27712,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives query '', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -28383,6 +28474,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -28725,6 +28817,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives grant True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -28748,6 +28841,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives body_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -28865,6 +28959,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives content_class 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -28906,6 +29001,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives grant True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -28972,6 +29068,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives grant True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29101,6 +29198,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives size 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29142,6 +29240,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives shape ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29393,6 +29492,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives command_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29554,6 +29654,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives git_op 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29751,6 +29852,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_contract ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29868,6 +29970,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives method_class 'Other', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29927,6 +30030,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives body_class ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -29949,6 +30053,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives method_class 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -30436,6 +30541,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives proc_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -30456,6 +30562,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives proc_class 'unlisted', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -30609,6 +30716,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives zone_reach 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -30851,6 +30959,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives remote_class True, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -30872,6 +30981,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives git_op ['a'], which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -31021,6 +31131,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives body_class 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -31366,6 +31477,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 7, which is outside the field's reading domain",
        "verdict": "refuse"
       }
@@ -31387,6 +31499,7 @@
       "kind": "refuse",
       "verdict": {
        "cause": "policy:out-of-domain",
+       "code": 160,
        "detail": "the reading gives color 'text', which is outside the field's reading domain",
        "verdict": "refuse"
       }
