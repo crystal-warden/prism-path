@@ -1266,6 +1266,7 @@ prismpath/tests/test_portability.py
 prismpath/tests/test_ppt_compile.py
 prismpath/tests/test_predicates.py
 prismpath/tests/test_prefilter.py
+prismpath/tests/test_prefilter_expiry.py
 prismpath/tests/test_prefilter_shadow.py
 prismpath/tests/test_prefilter_tune.py
 prismpath/tests/test_profile_differential.py
