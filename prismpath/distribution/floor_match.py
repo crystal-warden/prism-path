@@ -269,3 +269,19 @@ def condition_holds(condition: Any, reading: Mapping[str, Any]) -> Optional[bool
             return False if False in parts else (None if None in parts else True)
         return True if True in parts else (None if None in parts else False)
     return None
+
+
+def deciding_core_rule(rules: Sequence[Any], reading: Mapping[str, Any]) -> Optional[Tuple[int, Mapping[str, Any]]]:
+    """The first rule of a core policy whose condition holds on `reading`, with its position, and None where a rule
+    ahead of it cannot be told or none holds. The floor names the rule that answered with this, and so does the Gemara
+    export, which is how the two always cite the same rule. The rule's target is for the caller to check against the
+    decision, since the decision is the reference path's and not this reader's."""
+    for index, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            continue
+        held = condition_holds(rule.get("when"), reading)
+        if held is None:
+            return None
+        if held:
+            return index, rule
+    return None
