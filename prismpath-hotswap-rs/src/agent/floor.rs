@@ -21,10 +21,10 @@
 //! end_of_session    the seals of a session's end: the floor's runs and the floor's receipts
 //! ```
 //!
-//! What is left to the Python hook: the egress proxy's host question, the per call sandbox of a shell command (a
-//! shell command is not asked of the floor on a platform that has the sandbox, so the release decides it, which
-//! refuses it as the sandbox is the Python hook's), the operator's answers, and the local system log line of an
-//! unable rule.
+//! A shell command is asked of the floor first, like every other call. When the answer lets it run on a platform that
+//! has the sandbox, the step is `Step::Sandbox` and the hook rewrites the command to run under the per call sandbox
+//! (`runs_in_sandbox`). What is left to the Python hook: the egress proxy's host question, the operator's answers, and
+//! the local system log line of an unable rule.
 
 use std::collections::BTreeMap;
 use std::io::Write;
