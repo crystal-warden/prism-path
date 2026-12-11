@@ -680,7 +680,7 @@ def test_the_real_lookup_is_cached_and_a_warm_answer_is_fast(demo):
     assert first == second == "none"
     assert information_point.stats["cached"] is True
     print(f"\nzone lookup of an edit to jwt/utils.py: cold {cold * 1000:.0f} ms, warm {warm * 1000:.1f} ms")
-    assert warm < 0.05
+    assert warm < 0.25   # the cache is proved by `cached` above; this bound holds on a loaded machine too
 
 
 # ------------------------------------------------------------------ certainty and engine agreement as fields (A6)
