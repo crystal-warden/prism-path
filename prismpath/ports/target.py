@@ -144,6 +144,8 @@ class Adapter:
     qualification: Optional[dict] = None
     body_bound: int = 16777215
     floor_layout: Optional[bytes] = None
+    domain: Optional[bytes] = None              # P4: the domain document this adapter names itself, over its kind's
+    layout: Optional[Any] = None                # P4: the layout a kind that cannot decide was built for
     reset_runs_fallback: bool = False
     floor_in_runtime: bool = False
 
