@@ -1,7 +1,7 @@
 {
  "version": 1,
  "comment": "FROZEN. The cause registry of prismpath.kernel.causes: every row, its hash, the engine stop mapping and the lookups a consumer must answer. prismpath-rs/src/causes.rs is generated from the same registry and prismpath-rs/tests/test_causes.rs replays this file. Appending a row regenerates it.",
- "registry_sha256": "eb29b6da1aca8a5689dc7f5d831c363cd4dbd6e0a8add2af26096ac86dae9c15",
+ "registry_sha256": "8fc670fbff9997a98c001752dea54c53e8582fda60450c46d527fffc475c8428",
  "registry": [
   {
    "code": 1,
@@ -848,6 +848,12 @@
    "name": "agent:zone-link-asked",
    "class": "routing",
    "description": "an agent shell command run while a file the owner's zone protects is a symbolic link, goes through a linked directory or has another hard link, so the per call sandbox cannot hold it read only by its path; escalated and not run, and run with the other protected files held if the person approves"
+  },
+  {
+   "code": 179,
+   "name": "agent:unreceipted-run",
+   "class": "state",
+   "description": "a governed agent run whose per call sandbox runner reported running a shell command that no receipt in the run's journal allowed (no receipt, a receipt that refused it, another tool use id or another command digest, or a gap in the runner's reports), found by `prismpath agent verify` and `doctor`, so the run is not complete; it shows a command the runner ran without a receipt and cannot show one run outside the runner"
   }
  ],
  "engine_stop_to_cause": {

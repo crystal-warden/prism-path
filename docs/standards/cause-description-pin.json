@@ -2,7 +2,7 @@
  "_meta": {
   "about": "Pins the cause descriptions in prismpath/kernel/causes.py. Each code carries the hash of its description. When a description is reworded, update its hash here and set `changed` to the date of the change, then review the code's entry in cause-crosswalk.json and set its `reviewed` date to that day or later. tests/test_cause_description_pin.py fails until both are done."
  },
- "descriptions_sha256": "2ff5cc746b586292264286d6672b4627099405e578ef7216d15e4574f97c82b6",
+ "descriptions_sha256": "d13e99e03ad9b459afc626696c2d169dad768bb4343246f38712898195daf2e2",
  "codes": {
   "1": {
    "sha256": "bfcffcb57646fb91a83b102cf3e340f750205226ccae12f55451daf6b9a91a09"
@@ -428,6 +428,10 @@
   "175": {
    "sha256": "dadca89345ca32923493f8b930839fabe1539993b2668bc0634c88cf2370d0e9",
    "changed": "2026-12-10"
+  },
+  "179": {
+   "sha256": "100eae587bb9f28b898c6444e6c264ee292f1785f74313b18e546e13e1eb3c77",
+   "changed": "2026-12-11"
   }
  }
 }

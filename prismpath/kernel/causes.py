@@ -227,6 +227,10 @@ REGISTRY: Tuple[Tuple[int, str, str, str], ...] = (
     # file that is a symbolic link, goes through a linked directory or has another hard link cannot be held by its path,
     # so a shell command run while one is there waits for the person instead of running without that hold.
     (175, "agent:zone-link-asked",       "routing",   "an agent shell command run while a file the owner's zone protects is a symbolic link, goes through a linked directory or has another hard link, so the per call sandbox cannot hold it read only by its path; escalated and not run, and run with the other protected files held if the person approves"),
+    # -- the second observer of shell commands (prismpath/ledgers/run_observer.py): `prismpath agent verify` holds what the
+    # per call sandbox's runner reports of its own against the receipts, and a run it reports a command for that no
+    # receipt allowed is not complete. Numbers 176 to 178 are taken on other branches; a number is taken at merge.
+    (179, "agent:unreceipted-run",       "state",     "a governed agent run whose per call sandbox runner reported running a shell command that no receipt in the run's journal allowed (no receipt, a receipt that refused it, another tool use id or another command digest, or a gap in the runner's reports), found by `prismpath agent verify` and `doctor`, so the run is not complete; it shows a command the runner ran without a receipt and cannot show one run outside the runner"),
 )
 
 DIST_RECONCILE_TIMEOUT = 172
@@ -238,6 +242,9 @@ NAMES: Dict[str, int] = {canonical_name: cause_code for cause_code, canonical_na
 # The name a shell command run while a protected file is a link carries, for a reader that compares the cause of a
 # decision by name (prismpath/agent/zone_hold.py) and so need not spell it.
 ZONE_LINK_ASKED = CODES[175][0]
+
+# The name a run carries when the runner reported a command no receipt allowed (prismpath/ledgers/run_observer.py).
+UNRECEIPTED_RUN = CODES[179][0]
 
 # The engine's stop vocabulary (engine.py `stopped`), mapped onto the registry. 'terminal'
 # and 'waiting' are clean outcomes and deliberately have no cause code.
