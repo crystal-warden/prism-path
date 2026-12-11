@@ -22684,6 +22684,50 @@
     "why": ""
    },
    "kind": "code",
+   "label": "a name declared global is kept when another local is renamed",
+   "new": "def f():\n    global a\n    b = 1\n    return b\n",
+   "old": "def f():\n    global a\n    a = 1\n    return a\n",
+   "path": "pkg/mod.py"
+  },
+  {
+   "behaviour": [
+    false,
+    "the syntax trees differ"
+   ],
+   "budget": 1000000000.0,
+   "facts": {
+    "readings": {
+     "behaviour_preserving": false,
+     "edit_kind": "code"
+    },
+    "stats": {
+     "behaviour": "the syntax trees differ"
+    },
+    "why": ""
+   },
+   "kind": "code",
+   "label": "a name declared nonlocal is kept when another local is renamed",
+   "new": "def f():\n    a = 0\n    def g():\n        nonlocal a\n        b = 1\n        return b\n    return g\n",
+   "old": "def f():\n    a = 0\n    def g():\n        nonlocal a\n        a = 1\n        return a\n    return g\n",
+   "path": "pkg/mod.py"
+  },
+  {
+   "behaviour": [
+    false,
+    "the syntax trees differ"
+   ],
+   "budget": 1000000000.0,
+   "facts": {
+    "readings": {
+     "behaviour_preserving": false,
+     "edit_kind": "code"
+    },
+    "stats": {
+     "behaviour": "the syntax trees differ"
+    },
+    "why": ""
+   },
+   "kind": "code",
    "label": "a local renamed to the name of a parameter of a nested lambda",
    "new": "def f():\n    b = 1\n    return lambda a: a\n",
    "old": "def f():\n    a = 1\n    return lambda a: a\n",

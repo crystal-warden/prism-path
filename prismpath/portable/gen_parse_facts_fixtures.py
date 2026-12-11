@@ -381,6 +381,9 @@ RENAMES = [
     pair("an exec used in another function leaves this one renamable", "def f():\n    a = 1\n    return a\ndef g():\n    exec('1')\n", "def f():\n    b = 1\n    return b\ndef g():\n    exec('1')\n"),
     pair("a name that is also a dynamic attribute", "def f():\n    a = 1\n    return a.currentframe\n", "def f():\n    b = 1\n    return b.currentframe\n"),
     pair("a global and a local of the same name in two functions", "def f():\n    global a\n    a = 1\ndef g():\n    a = 2\n    return a\n", "def f():\n    global a\n    a = 1\ndef g():\n    b = 2\n    return b\n"),
+    pair("a name declared global is kept when another local is renamed", "def f():\n    global a\n    a = 1\n    return a\n", "def f():\n    global a\n    b = 1\n    return b\n"),
+    pair("a name declared nonlocal is kept when another local is renamed", "def f():\n    a = 0\n    def g():\n        nonlocal a\n        a = 1\n        return a\n    return g\n",
+         "def f():\n    a = 0\n    def g():\n        nonlocal a\n        b = 1\n        return b\n    return g\n"),
     pair("a local renamed to the name of a parameter of a nested lambda", "def f():\n    a = 1\n    return lambda a: a\n", "def f():\n    b = 1\n    return lambda a: a\n"),
 ]
 
