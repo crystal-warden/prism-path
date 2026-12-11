@@ -200,7 +200,7 @@ class Pep:
         inputs.fresh_statements = self.fresh_statements = FreshStatements(
             self.standing, self.freshness, self.store, time=self.services.time,
             reported_floor=self.services.reported_floor, has_clock=has_clock)
-        self.services.bind(pep=self, receipt_writer=self.receipt_writer, floor_unable=self.floor_unable,
+        self.services.bind(receipt_writer=self.receipt_writer, floor_unable=self.floor_unable,
                            fresh_statements=self.fresh_statements)
         self.committing, self.deciding = Commit(inputs, self.services), Decision(inputs, self.services)
         self.provisioning, self.staging = Provision(inputs, self.services), Staging(inputs, self.services)

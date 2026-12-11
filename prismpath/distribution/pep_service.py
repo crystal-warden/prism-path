@@ -52,6 +52,80 @@ class PepInputs:
     fresh_statements: Any = None
 
 
+class ReconcileSurface:
+    """What the reconcile functions read and write of an enforcement point (`reconcile.ReconcilePoint`), built over the
+    state groups and the services so those functions never see the PEP."""
+
+    def __init__(self, inputs: PepInputs, services: "PepServices"):
+        self.adapter, self.audit, self.store = inputs.adapter, inputs.audit, inputs.store
+        self._standing, self._releases = inputs.standing, inputs.releases
+        self._reconciliation, self._services = inputs.reconciliation, services
+
+    @property
+    def active(self):
+        return self._releases.active
+
+    @property
+    def locked(self) -> bool:
+        return self._standing.locked
+
+    @property
+    def provisioned(self) -> bool:
+        return self._standing.provisioned
+
+    @property
+    def contained(self) -> bool:
+        return self._reconciliation.contained
+
+    @contained.setter
+    def contained(self, value: bool) -> None:
+        self._reconciliation.contained = value
+
+    @property
+    def reconciling(self) -> Optional[dict]:
+        return self._reconciliation.reconciling
+
+    @reconciling.setter
+    def reconciling(self, value: Optional[dict]) -> None:
+        self._reconciliation.reconciling = value
+
+    @property
+    def reconcile_errors(self) -> list:
+        return self._reconciliation.reconcile_errors
+
+    @reconcile_errors.setter
+    def reconcile_errors(self, value: list) -> None:
+        self._reconciliation.reconcile_errors = value
+
+    @property
+    def reconcile_since(self) -> Optional[int]:
+        return self._reconciliation.reconcile_since
+
+    @reconcile_since.setter
+    def reconcile_since(self, value: Optional[int]) -> None:
+        self._reconciliation.reconcile_since = value
+
+    @property
+    def reconcile_timed_out(self) -> bool:
+        return self._reconciliation.reconcile_timed_out
+
+    @reconcile_timed_out.setter
+    def reconcile_timed_out(self, value: bool) -> None:
+        self._reconciliation.reconcile_timed_out = value
+
+    def time(self) -> int:
+        return self._services.time()
+
+    def own_refusal(self) -> Optional[str]:
+        return self._services.own_refusal()
+
+    def floor_set(self):
+        return self._services.floor_set()
+
+    def reconcile_deadline(self) -> Tuple[int, bool]:
+        return self._services.reconcile_deadline()
+
+
 class PepServices:
     """The shared operations the parts of an enforcement point call each other for. A part holds this object and never another part."""
 
@@ -59,6 +133,7 @@ class PepServices:
         self.adapter = inputs.adapter
         self.clock = inputs.clock
         self.fresh_statements = inputs.fresh_statements
+        self.reconcile_point = ReconcileSurface(inputs, self)
         self.has_clock = inputs.has_clock
         self.health = inputs.health
         self.installed = inputs.installed
@@ -70,8 +145,7 @@ class PepServices:
         self.target = inputs.target
 
     def bind(self, **parts) -> None:
-        """Hand over the parts once all are built, since each is built holding these services. `pep` is the PEP
-        itself, which the reconcile functions (`prismpath.distribution.reconcile`) take as the enforcement point."""
+        """Hand over the parts once all are built, since each is built holding these services."""
         for name, part in parts.items():
             setattr(self, name, part)
 
