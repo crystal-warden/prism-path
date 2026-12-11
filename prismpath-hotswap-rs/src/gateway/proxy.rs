@@ -49,7 +49,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
-pub const CAUSE_NAME: &str = "gateway:request-refused";
+/// The cause of a request the gateway refuses for itself, by its registered number (`prismpath/kernel/causes.py`).
+pub fn cause_name() -> &'static str {
+    causes::name(causes::GATEWAY_REQUEST_REFUSED).expect("a registered cause")
+}
 pub const FLOOR_HEADER: &str = "PrismPath-Floor";
 const FORWARDED_REQUEST_HEADERS: [&str; 4] = ["accept", "accept-language", "content-type", "user-agent"];
 const FORWARDED_RESPONSE_HEADERS: [&str; 5] = ["content-type", "cache-control", "etag", "last-modified", "content-language"];
@@ -286,13 +289,13 @@ impl Gateway {
     pub fn refusal(&self, outcome: &Outcome) -> (u16, Vec<(&'static str, Json)>) {
         let run = Json::Str(self.session.clone());
         if let Some(failure) = &outcome.failure {
-            let code = causes::code(CAUSE_NAME).map(i64::from);
+            let code = Some(i64::from(causes::GATEWAY_REQUEST_REFUSED));
             return (
                 403,
                 vec![
                     ("refused", Json::Bool(true)),
                     ("decision", Json::Str("refuse".into())),
-                    ("cause", Json::Str(CAUSE_NAME.into())),
+                    ("cause", Json::Str(cause_name().into())),
                     ("code", code.map_or(Json::Null, Json::Int)),
                     ("receipt", Json::Null),
                     ("run", run),
@@ -853,8 +856,8 @@ fn handle_request(gateway: &Gateway, head: Head, reader: &mut BufReader<TcpStrea
         let document = vec![
             ("refused", Json::Bool(true)),
             ("decision", Json::Str("allow".into())),
-            ("cause", Json::Str(CAUSE_NAME.into())),
-            ("code", causes::code(CAUSE_NAME).map_or(Json::Null, |code| Json::Int(i64::from(code)))),
+            ("cause", Json::Str(cause_name().into())),
+            ("code", Json::Int(i64::from(causes::GATEWAY_REQUEST_REFUSED))),
             ("receipt", Json::Int(receipt as i64)),
             ("run", Json::Str(gateway.session.clone())),
             ("detail", Json::Str(format!("PrismPath's policy allowed this request (receipt {receipt}), but the gateway refused it because {}. It was not sent to the service.", decide::withheld_text(refused)))),

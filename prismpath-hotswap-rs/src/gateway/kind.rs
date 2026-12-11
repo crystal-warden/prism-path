@@ -217,12 +217,12 @@ pub fn check_policy_core(body: &[u8], policy_sha256: &str) -> Option<String> {
         return Some(cause.to_string());
     }
     if crate::sha256_hex(body) != policy_sha256 {
-        return Some("image:sha256-mismatch".to_string());
+        return prismpath_rs::causes::name(prismpath_rs::causes::IMAGE_SHA256_MISMATCH).map(str::to_string);
     }
     let declared = canon2::read(body).ok().and_then(|doc| doc.to_json()["fields"].as_object().map(|fields| fields.keys().cloned().collect::<Vec<String>>()));
     match declared {
         Some(fields) if fields_ok(&fields) => None,
-        _ => Some("policy:out-of-domain".to_string()),
+        _ => prismpath_rs::causes::name(prismpath_rs::causes::POLICY_OUT_OF_DOMAIN).map(str::to_string),
     }
 }
 

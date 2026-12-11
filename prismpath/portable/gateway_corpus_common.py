@@ -25,7 +25,7 @@ kinds_builtin.load()
 
 
 POLICY_DIR = REPO / "prismpath" / "gateway" / "policy"
-FORMAT = "prismpath.gateway-corpus/" + "1"
+FORMAT = "prismpath.gateway-corpus/1"
 NOW = 1_800_003_600
 START = 1_800_000_000
 

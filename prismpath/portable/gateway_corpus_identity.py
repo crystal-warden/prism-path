@@ -8,6 +8,7 @@ import base64
 from types import SimpleNamespace
 from prismpath import canon
 from prismpath.gateway import dist_kind
+from prismpath.distribution.kinds import BAD_FORMAT
 from prismpath.gateway import identity
 from prismpath.portable.gateway_corpus_common import Authority, NOW, b64, bundle_bytes, ec_key, make_cert, map_bytes, pem_header
 
@@ -162,11 +163,11 @@ def _identity_cases_part2(context):
     add_bundle("a certificate too large", {"example.org": [b64(org.der + b"\x00" * 9000)]})
     add_bundle("seventeen trust domains", {f"d{n}.test": [b64(Authority(f"d{n}.test").der)] for n in range(17)})
     add_bundle("sixteen trust domains", {f"d{n}.test": [b64(Authority(f"d{n}.test").der)] for n in range(16)})
-    bundles.append({"name": "not an object", "body": canon.canon2_bytes([]).hex(), "expect": {"cause": "dist:bad-format"}})
+    bundles.append({"name": "not an object", "body": canon.canon2_bytes([]).hex(), "expect": {"cause": BAD_FORMAT}})
     bundles.append({"name": "an extra member", "body": canon.canon2_bytes(
         {"domains": {"example.org": [b64(org.der)]}, "encoding": "canon/2", "format": identity.BUNDLE_FORMAT, "x": 1}).hex(),
-        "expect": {"cause": "dist:bad-format"}})
-    bundles.append({"name": "not canon", "body": b'{"domains": {}}'.hex(), "expect": {"cause": "dist:bad-format"}})
+        "expect": {"cause": BAD_FORMAT}})
+    bundles.append({"name": "not canon", "body": b'{"domains": {}}'.hex(), "expect": {"cause": BAD_FORMAT}})
     for entry in bundles[-3:]:
         try:
             dist_kind.read_identity_bundle(bytes.fromhex(entry["body"]))
