@@ -6,6 +6,8 @@
 pub const MAX_CHARS: usize = 2000000;
 /// A text with more line feeds than this is not parsed (`MAX_LINES`).
 pub const MAX_LINES: usize = 20000;
+/// What the hook lets one edit take before the point reads its restrictive values (`ParseFacts.budget_s`), in seconds.
+pub const BUDGET_SECONDS: u64 = 5;
 
 /// Decorators that leave a docstring and an annotation unread (`SAFE_DECORATORS`).
 pub const SAFE_DECORATORS: [&str; 14] = ["abstractmethod", "cache", "cached_property", "classmethod", "contextmanager", "deleter", "final", "getter", "lru_cache", "overload", "property", "setter", "staticmethod", "wraps"];

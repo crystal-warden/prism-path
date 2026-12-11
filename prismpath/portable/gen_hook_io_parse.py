@@ -4,10 +4,11 @@
 information point, `edit_kind` and `behaviour_preserving`.
 
 A policy that reads an information point's evidence is recorded with a manifest that names the point (`policy.points:
-parse`), and the home decides it with the policy built for that point (`manifest_home.policy`, `governed`). The Python hook
-never asks the point a question. It gives each evidence field the restrictive value its domain names, `code` and `false`, in
-every reading it makes, so a rule that allows on a comment edit never holds and a rule that asks on a code edit holds on
-every write. The Rust hook decides the same, and refuses, with the words Python uses, what Python refuses: an image whose
+parse`), and the home decides it with the policy built for that point (`manifest_home.policy`, `governed`). Both hooks ask the
+point once per call (`prismpath/agent/parse_point.py`, `agent/parse_point.rs`). A Write, Edit or MultiEdit of a Python file
+whose text the point can read gets the point's `edit_kind` and `behaviour_preserving`, so a rule that allows on a comment
+edit holds for one. Every other call, and any text the point cannot read, keeps the restrictive values `code` and `false`.
+Both hooks decide the homes below alike, and the Rust hook refuses, with the words Python uses, what Python refuses: an image whose
 rules decide weaker evidence more permissively than stronger, an image with no manifest that names its point, and a manifest
 that names another point than the image reads.
 
@@ -87,6 +88,14 @@ def parse_inputs(host: Any) -> List[Dict[str, Any]]:
             call("MultiEdit", {"file_path": "README.md", "edits": [{"old_string": "demo", "new_string": "demo two"}]}, "toolu_multi"),
             call("Bash", {"command": "echo x > src/new.py"}, "toolu_shell_write"),
             call("Read", {"file_path": "src/app.py"}, "toolu_app"),
+            # what the hook reads of an edit to a Python file once it asks the point: src/app.py holds one comment line
+            call("Write", {"file_path": "src/app.py", "content": "# DONE\n"}, "toolu_write_comment"),
+            call("Write", {"file_path": "src/app.py", "content": "# TODO\nimport os\n"}, "toolu_write_code"),
+            call("Write", {"file_path": "src/app.py", "content": '"""A module."""\n# TODO\n'}, "toolu_write_docstring"),
+            call("Write", {"file_path": "src/app.py", "content": "x = (\n"}, "toolu_write_unparsable"),
+            call("Edit", {"file_path": "src/app.py", "old_string": "# TODO", "new_string": "x = 1"}, "toolu_edit_statement"),
+            call("MultiEdit", {"file_path": "src/app.py", "edits": [{"old_string": "TODO", "new_string": "DONE"}]}, "toolu_multi_comment"),
+            call("Edit", {"file_path": "src/missing.py", "old_string": "a", "new_string": "b"}, "toolu_edit_missing"),
             {"json": {"session_id": session, "hook_event_name": "SessionEnd", "reason": "other"}}]
 
 
@@ -133,7 +142,7 @@ def definitions(host: Any, arena: Any) -> List[Tuple[str, str, Callable[[Any], N
     both_fields = EDIT_KIND_FIELD + BEHAVIOUR_FIELD
     rows = []
     for starter in ("strict", "default", "review", "session"):
-        rows.append((f"parse-{starter}", f"a home whose {starter} starter policy reads the parse point, so every write reads code and false",
+        rows.append((f"parse-{starter}", f"a home whose {starter} starter policy reads the parse point, so an edit that only changes a comment is allowed and code is asked about",
                      held(starter), inputs))
     rows += [
         ("parse-edit-kind-only", "a policy that reads edit_kind alone", held("default", fields=EDIT_KIND_FIELD, rules=ASK_CODE), inputs),

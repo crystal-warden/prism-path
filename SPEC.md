@@ -1015,6 +1015,16 @@ Normatively, as follows.
   engines are weaker. For `tests_pass`, `not_run` sits below both `true` and `false` because an unrun suite rules
   nothing out, while `false` keeps its restrictive position below every other value. Every other evidence field keeps
   its restrictive value below every other value of its domain.
+- **Parse edit kind.** The `parse` information point supplies `edit_kind` and `behaviour_preserving`. The hook asks it once
+  for each call that gives it text, which is a Write, Edit or MultiEdit read into `write_file` whose file is on the disk and
+  ends in `.py`. The point reads the file's text before and after the edit and says whether the edit changes only a
+  comment, a docstring or an annotation and leaves behaviour as it was, or is code. Every other call, a file that is not
+  Python, a text that does not parse, a text over the size the point reads, an edit that cannot be applied to the
+  file and any failure read both fields at their restrictive values, `code` and `false`, which is also what a field reads
+  when nothing supplied it. A policy that declares either field is given both. The Python and Rust hooks ask the
+  point the same way and the hook corpus holds them equal. The Rust parser is stricter in no place and looser in none
+  that matters: a text CPython refuses reads the restrictive values in both, and a text only Rust cannot read reads them
+  too (DIVERGENCES.md).
 - **Domain.** `policy.domain` is reserved, and written it is an error. The domain of a release is the rules
   source's own typed `field.<name>:` lines, which `policy.rules_sha256` already signs, so a second statement of it
   could only repeat them or contradict them. The floor and ceiling per field it was meant to carry bound what a later

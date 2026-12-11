@@ -142,18 +142,45 @@ def _parse_homes() -> dict:
     return {home["name"]: home for home in _committed()["manifest_homes"] if home["name"].startswith("parse-")}
 
 
-def test_a_home_that_reads_the_parse_information_point_gives_every_reading_the_restrictive_values():
-    """The hook never asks the `parse` point, so each reading of such a home holds `code` and `false` whatever the call is,
-    and a rule that asks on a code edit holds on every write while one that allows an inert edit never does."""
+def _readings_by_tool_use(home: dict) -> dict:
+    """{tool_use_id: the reading the hook decided} for the calls of a home that wrote a journal line."""
+    found = {}
+    for result, case in zip(home["results"], home["inputs"]):
+        use = case["json"].get("tool_use_id") if "json" in case else None
+        for line in result["journal"]:
+            if line.get("reading") and use:
+                found[use] = line["reading"]
+    return found
+
+
+def test_a_home_that_reads_the_parse_information_point_gives_each_edit_what_the_point_reads_of_it():
+    """The hook asks the `parse` point once per call. An edit to a Python file whose text the point reads gets its
+    `edit_kind` and `behaviour_preserving`, and every other call, an edit that cannot be applied to the file and a text that
+    does not parse keep the restrictive values `code` and `false`. A rule that allows a comment edit then holds for one."""
     homes = _parse_homes()
     deciding = [name for name in homes if "weaker" not in name and not name.startswith(("parse-no-", "parse-manifest-"))]
     assert {"parse-strict", "parse-default", "parse-review", "parse-session"} <= set(deciding)
+    expected = {"toolu_edit_comment": ("comment", True), "toolu_write_comment": ("comment", True),
+                "toolu_multi_comment": ("comment", True), "toolu_write_code": ("code", False),
+                "toolu_edit_statement": ("code", False), "toolu_write_docstring": ("code", False),
+                "toolu_write_unparsable": ("code", False), "toolu_edit_missing": ("code", False),
+                "toolu_write_py": ("code", False), "toolu_write_md": ("code", False), "toolu_shell_write": ("code", False),
+                "toolu_read": ("code", False), "toolu_ls": ("code", False)}
     for name in deciding:
-        lines = [line for result in homes[name]["results"] for line in result["journal"]]
-        assert len(lines) >= 8, name
-        assert {(line["reading"]["edit_kind"], line["reading"]["behaviour_preserving"]) for line in lines} <= {("code", False)}, name
-    writes = {result["stdout"].count('"ask"') for result in homes["parse-default"]["results"]}
-    assert 1 in writes, "a write to a Python file asks in the default starter once it reads the parse point"
+        readings = _readings_by_tool_use(homes[name])
+        for use, pair in expected.items():
+            assert (readings[use]["edit_kind"], readings[use]["behaviour_preserving"]) == pair, (name, use)
+
+
+def test_a_policy_that_allows_a_comment_edit_allows_one_and_asks_about_code():
+    homes = _parse_homes()
+    decided = {}
+    for result, case in zip(homes["parse-default"]["results"], homes["parse-default"]["inputs"]):
+        use = case["json"].get("tool_use_id") if "json" in case else None
+        decided[use] = '"allow"' if '"allow"' in result["stdout"] else ('"ask"' if '"ask"' in result["stdout"] else "other")
+    assert decided["toolu_write_comment"] == decided["toolu_edit_comment"] == decided["toolu_multi_comment"] == '"allow"'
+    assert decided["toolu_write_code"] == decided["toolu_edit_statement"] == decided["toolu_write_docstring"] == '"ask"'
+    assert decided["toolu_write_unparsable"] == '"ask"'
 
 
 def test_a_home_whose_image_or_manifest_does_not_match_the_parse_information_point_is_refused_with_the_words_of_python():

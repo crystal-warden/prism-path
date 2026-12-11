@@ -99,6 +99,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from prismpath.reading import classifier
 from prismpath.reading import session_state
+from . import parse_point
 from .policy import DEFAULT_POLICY_PATH, Decision, Policy
 
 RECEIPT_PLACEHOLDER = "{receipt}"      # the caller replaces it with the receipt's id (fill_receipt)
@@ -603,10 +604,11 @@ def edited_text(current: str, tool_name: Any, tool_input: Mapping[str, Any]) -> 
     return text
 
 
-def edit_texts(hook_input: Any, hc: HookCall) -> Dict[str, Optional[str]]:
-    """{path: the text the call gives it} for the zone information point (`bind_edits`), by the path as the call names it: a
-    Write, Edit or MultiEdit read into `write_file` gives its file's new text, or None when that cannot be applied to
-    the file on disk. Every other call gives nothing, and a path with no text reads `unknown` at the information point."""
+def edit_files(hook_input: Any, hc: HookCall) -> Dict[str, Optional[Tuple[str, str]]]:
+    """{path: (the file's text now, the text the call gives it)} by the path as the call names it, for a Write, Edit or
+    MultiEdit read into `write_file`; None for the path when the call cannot be applied to the file on the disk. Every
+    other call gives nothing. The zone information point reads the second text (`edit_texts`) and the parse information
+    point reads both (`parse_point.readings`)."""
     if hc.call.get("tool") != "write_file" or not isinstance(hook_input, dict):
         return {}
     raw = hc.call.get("args", {}).get("path")
@@ -616,10 +618,17 @@ def edit_texts(hook_input: Any, hc: HookCall) -> Dict[str, Optional[str]]:
     try:
         with open(raw, "rb") as handle:
             current = handle.read().decode("utf-8")
-        return {raw: edited_text(current, hook_input.get("tool_name"), tool_input if isinstance(tool_input, dict)
-                                 else {})}
+        return {raw: (current, edited_text(current, hook_input.get("tool_name"),
+                                           tool_input if isinstance(tool_input, dict) else {}))}
     except (OSError, ValueError, AttributeError):
         return {raw: None}
+
+
+def edit_texts(hook_input: Any, hc: HookCall) -> Dict[str, Optional[str]]:
+    """{path: the text the call gives it} for the zone information point (`bind_edits`), by the path as the call names it: a
+    Write, Edit or MultiEdit read into `write_file` gives its file's new text, or None when that cannot be applied to
+    the file on disk. Every other call gives nothing, and a path with no text reads `unknown` at the information point."""
+    return {raw: (None if pair is None else pair[1]) for raw, pair in edit_files(hook_input, hc).items()}
 
 
 def bind_edits(information_point: Any, hook_input: Any, hc: HookCall) -> None:
@@ -703,6 +712,10 @@ def evaluate(hook_input: Any, env: Optional[Mapping[str, str]] = None, policy: O
     bind_edits(information_point, hook_input, hc)
     try:
         reading = decided_reading(hook_input, hc, config)
+        if parse_point.asked_by(policy):
+            # a policy that reads the parse information point's evidence is given what the point reads of the edit; a call
+            # with no text to read, and any doubt, gets the restrictive values the domain would have given
+            reading = {**reading, **parse_point.readings(reading, edit_files(hook_input, hc))}
         disagreements: Tuple[Dict[str, Any], ...] = ()
         if reading.get("tool") != "unknown" and any(name in policy.doc["fields"] for name in classifier.CC_FIELDS):
             # a policy that reads the Context Cloud fields reads them off the zone information point, with `zone_reach` from the

@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+pub use tables::BUDGET_SECONDS;
 pub use encoding::{all_utf8_declared, is_too_big, too_big, utf8_declared};
 pub use kinds::{behaviour_preserving, edit_kind, exception_name, EDIT_KINDS};
 

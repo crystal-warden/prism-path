@@ -32,6 +32,8 @@ def _list(name: str, words: Iterable[str], comment: str) -> List[str]:
 
 
 def render() -> str:
+    if parsefacts.ParseFacts.budget_s != int(parsefacts.ParseFacts.budget_s):
+        raise ValueError("the Rust budget is whole seconds")
     lines = [
         "// SPDX-License-Identifier: Apache-2.0",
         "// Copyright 2026 Crystal Warden Supply Chain Labs LLC",
@@ -41,6 +43,8 @@ def render() -> str:
         f"pub const MAX_CHARS: usize = {parsefacts.MAX_CHARS};",
         "/// A text with more line feeds than this is not parsed (`MAX_LINES`).",
         f"pub const MAX_LINES: usize = {parsefacts.MAX_LINES};",
+        "/// What the hook lets one edit take before the point reads its restrictive values (`ParseFacts.budget_s`), in seconds.",
+        f"pub const BUDGET_SECONDS: u64 = {int(parsefacts.ParseFacts.budget_s)};",
         "",
     ]
     lines += _list("SAFE_DECORATORS", parsefacts.SAFE_DECORATORS, "Decorators that leave a docstring and an annotation unread (`SAFE_DECORATORS`).")

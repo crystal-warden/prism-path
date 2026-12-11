@@ -632,10 +632,11 @@ fn python_truthy(value: &Value) -> bool {
     }
 }
 
-/// `edit_texts`: `{path: the text the call gives it}` for the point, by the path as the call names it. Only a call read
-/// into `write_file` gives one, or `None` for that path when the text cannot be had.
-pub fn edit_texts(hook_input: &Value, call: &Value) -> Edits {
-    let mut edits = Edits::new();
+/// `edit_files`: `{path: (the file's text now, the text the call gives it)}` by the path as the call names it. Only a call
+/// read into `write_file` gives one, or `None` for that path when the call cannot be applied to the file on the disk. The
+/// zone point reads the second text (`edit_texts`) and the parse point both (`parse_point::readings`).
+pub fn edit_files(hook_input: &Value, call: &Value) -> BTreeMap<String, Option<(String, String)>> {
+    let mut edits = BTreeMap::new();
     if call.get("tool").and_then(Value::as_str) != Some("write_file") || !hook_input.is_object() {
         return edits;
     }
@@ -643,7 +644,16 @@ pub fn edit_texts(hook_input: &Value, call: &Value) -> Edits {
     let empty = serde_json::Map::new();
     let tool_input = hook_input.get("tool_input").and_then(Value::as_object).unwrap_or(&empty);
     let tool_name = hook_input.get("tool_name").and_then(Value::as_str).unwrap_or("");
-    let text = std::fs::read(Path::new(std::ffi::OsStr::from_bytes(raw.as_bytes()))).ok().and_then(|bytes| String::from_utf8(bytes).ok()).and_then(|current| edited_text(&current, tool_name, tool_input));
-    edits.insert(raw.to_string(), text);
+    let pair = std::fs::read(Path::new(std::ffi::OsStr::from_bytes(raw.as_bytes())))
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|current| edited_text(&current, tool_name, tool_input).map(|new| (current, new)));
+    edits.insert(raw.to_string(), pair);
     edits
+}
+
+/// `edit_texts`: `{path: the text the call gives it}` for the point, by the path as the call names it. Only a call read
+/// into `write_file` gives one, or `None` for that path when the text cannot be had.
+pub fn edit_texts(hook_input: &Value, call: &Value) -> Edits {
+    edit_files(hook_input, call).into_iter().map(|(raw, pair)| (raw, pair.map(|(_, new)| new))).collect()
 }
