@@ -194,6 +194,10 @@ CONSUMERS: dict[str, dict[str, list[tuple]]] = {
         "js": [("node", "run_vectors.mjs", "prismpath/portable/run_vectors.mjs")],
         "go": [("go", "prismpath-go/conformance_test.go")],
         "hw": [NONE_HW]},
+    "portable/run_store": {
+        "py": [pytest("prismpath/tests/test_run_store_corpus.py")],
+        "rs": [cargo("prismpath-hotswap-rs", "test_run_store", "prismpath-hotswap-rs/tests/test_run_store.rs")],
+        "js": [NONE_JS], "go": [NONE_GO], "hw": [NONE_HW]},
     "portable/safety": {
         "py": [pytest("prismpath/tests/test_safety_vectors.py")],
         "rs": [("none", "the content guard is outside the kernel by design (prismpath-rs/CONFORMANCE.md, scope boundary)")],

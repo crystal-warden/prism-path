@@ -536,6 +536,7 @@
       "portable/gen_reach.py",
       "portable/gen_receipt_fixtures.py",
       "portable/gen_rules_source_fixtures.py",
+      "portable/gen_run_store_fixtures.py",
       "portable/gen_safety_conformance.py",
       "portable/reconcile_corpus.py",
       "safety/__init__.py",
